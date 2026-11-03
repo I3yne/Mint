@@ -619,21 +619,61 @@ pub fn compile_project(
             .as_ref()
             .map(|s| format!(": {s}"))
             .unwrap_or_default();
-        let defaults = f
-            .params
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| {
-                p.default.as_ref().map(|v| {
-                    let arg = argument_name(&f.params, i);
-                    let ty = p.type_name.as_deref().unwrap_or("any");
-                    format!(
-                        " if {arg} == nil then {arg} = {v} end; local {}: {ty} = {arg} :: {ty}",
-                        p.name
+        let mut defaults = String::new();
+        let mut search_offset = 0;
+        for (i, p) in f.params.iter().enumerate() {
+            if let Some(value) = &p.default {
+                let header = &source[f.header.clone()];
+                let found = header[search_offset..]
+                    .find(value)
+                    .map(|n| n + search_offset)
+                    .unwrap_or(0);
+                search_offset = found + value.len();
+                let base = f.header.start + found;
+                let lowered_default = prepass::transform(path, value, source, base)?;
+                let expression_body = format!("\nreturn {}", lowered_default.text);
+                let (resolved, _) = resolve_body_with_context_edits(
+                    &expression_body,
+                    &context,
+                    &[],
+                    f.line,
+                )
+                .map_err(|errors| {
+                    Diagnostics(
+                        errors
+                            .into_iter()
+                            .map(|d| {
+                                let column =
+                                    d.location.column.saturating_sub("return ".len()).max(1);
+                                let span = lowered_default.original_span(source, base, 1, column);
+                                Diagnostic::error(
+                                    d.code,
+                                    path,
+                                    source,
+                                    span,
+                                    d.message,
+                                    "use a valid default expression visible in this context",
+                                )
+                            })
+                            .collect(),
                     )
-                })
-            })
-            .collect::<String>();
+                })?;
+                let prefix = format!(
+                    "{}local function __mint_body() \nreturn ",
+                    "\n".repeat(f.line.saturating_sub(1))
+                );
+                let resolved = resolved
+                    .strip_prefix(&prefix)
+                    .and_then(|s| s.strip_suffix("\nend\n"))
+                    .expect("resolver preserves default wrapper");
+                let arg = argument_name(&f.params, i);
+                let ty = p.type_name.as_deref().unwrap_or("any");
+                defaults.push_str(&format!(
+                    " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
+                    p.name
+                ));
+            }
+        }
         let signature = match f.kind {
             MethodKind::Private => format!(
                 "function {}(self: {name}Internal{comma}{params}){ret}{defaults}",
@@ -1012,5 +1052,19 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.0[0].code, "MINT0101");
+    }
+    #[test]
+    fn defaults_resolve_instance_and_static_context() {
+        let source = "var hp := 1\nfunc Add(value: number = hp)\n hp += value\nend\n";
+        let (out, _) = compile(Path::new("Hero.mint"), source, Some(Side::Shared)).unwrap();
+        assert!(out.contains("then __mint_arg_0 = self.hp end"));
+        let source = "var hp := 1\nstatic func Bad(value: number = hp)\n print(value)\nend\n";
+        assert_eq!(
+            compile(Path::new("Hero.mint"), source, Some(Side::Shared))
+                .unwrap_err()
+                .0[0]
+                .code,
+            "MINT0313"
+        );
     }
 }

@@ -5,6 +5,8 @@ local b = Child.new(8)
 assert(a:Move(3) == 20)
 assert(a:Health() == 8)
 assert(b:Health() == 8)
+b:AddDefault()
+assert(b:Health() == 16)
 a.stats.score = 40
 assert(b.stats.score == 3)
 assert(Base.is(a) and Child.is(a))

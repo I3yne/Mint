@@ -8,8 +8,11 @@ end
 function Child.Health(self: ChildInternal): number
     return self.hp
 end
+function Child.AddDefault(self: ChildInternal, __mint_arg_0: number?) if __mint_arg_0 == nil then __mint_arg_0 = self.hp end; local value: number = __mint_arg_0 :: number
+    self.hp += value
+end
 -- [mint] generated
-export type Child = __MintParent & { bonus: number, Move: (self: Child, amount: number) -> number, Health: (self: Child) -> number }
+export type Child = __MintParent & { bonus: number, Move: (self: Child, amount: number) -> number, Health: (self: Child) -> number, AddDefault: (self: Child, value: number?) -> () }
 type ChildInternal = Child & {  }
 function Child.new(start: number): Child
     local __mint_fields = (__mint_parent :: any).__fields()
@@ -27,5 +30,5 @@ function Child.cast(obj: any): Child?
     if Child.is(obj) then return obj :: Child end
     return nil
 end
-type ChildClass = { new: (start: number) -> Child, is: (obj: any) -> boolean, cast: (obj: any) -> Child?, _init: (self: Child, start: number) -> (), Twice: (x: number) -> number, Move: (self: Child, amount: number) -> number, Health: (self: Child) -> number }
+type ChildClass = { new: (start: number) -> Child, is: (obj: any) -> boolean, cast: (obj: any) -> Child?, _init: (self: Child, start: number) -> (), Twice: (x: number) -> number, Move: (self: Child, amount: number) -> number, Health: (self: Child) -> number, AddDefault: (self: Child, value: number?) -> () }
 return Child :: ChildClass

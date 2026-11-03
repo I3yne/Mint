@@ -8,3 +8,6 @@ end
 func Health(): number
     return hp
 end
+func AddDefault(value: number = hp)
+    hp += value
+end
