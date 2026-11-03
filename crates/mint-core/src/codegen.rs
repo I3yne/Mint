@@ -1,7 +1,7 @@
 //! A deliberately limited vertical slice for self-contained classes.
 //! Unsupported features are rejected rather than silently miscompiled.
 use crate::{
-    body::{ParamSpec, SourceLocation, resolve_body_with_methods},
+    body::{ParamSpec, SourceLocation, prepass, resolve_body_with_methods},
     config::Side,
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
     lexer::tokenize,
@@ -319,10 +319,11 @@ pub fn compile(
                 }),
             });
         }
-        let wrapped_body = format!("\n{body}");
+        let lowered = prepass::transform(path, body, source, f.body.start)?;
+        let wrapped_body = format!("\n{}", lowered.text);
         let (rewritten,_) = resolve_body_with_methods(&wrapped_body,&field_names,&method_names,&specs,f.line).map_err(|errors|Diagnostics(errors.into_iter().map(|d|{
             let code=if d.message.contains("shadowing"){"MINT0311"}else if d.message.contains("plain local function"){"MINT0310"}else if d.message.contains("used as a value"){"MINT0312"}else{"MINT0301"};
-            Diagnostic::error(code,path,source,Span::at_line_column(source,d.location.line,d.location.column),d.message,if code=="MINT0301"{"Mint's parser (full-moon 3.0.0) does not support this syntax. Move this code into a plain .luau module and call it."}else{"rename the binding or use a Mint method"})
+            Diagnostic::error(code,path,source,if d.location.line <= f.line { Span::at_line_column(source,d.location.line,d.location.column) } else { lowered.original_span(source,f.body.start,d.location.line - f.line,d.location.column) },d.message,if code=="MINT0301"{"Mint's parser (full-moon 3.0.0) does not support this syntax. Move this code into a plain .luau module and call it."}else{"rename the binding or use a Mint method"})
         }).collect()))?;
         let prefix = format!(
             "{}local function __mint_body({}) ",
@@ -486,5 +487,14 @@ mod tests {
         let error = compile(Path::new("A.mint"), source, Some(Side::Shared)).unwrap_err();
         assert_eq!(error.0[0].code, "MINT0310");
         assert_eq!((error.0[0].span.line, error.0[0].span.column), (2, 9));
+    }
+    #[test]
+    fn prepass_is_and_match_reach_body_resolver() {
+        let source = "local State = { Idle = 'Idle' }\nvar state := 'Idle'\nfunc Check(value: any)\n local ok = value is State\n match state\n case State.Idle\n  print(ok)\n end\nend\n";
+        let (output, _) = compile(Path::new("Example.mint"), source, Some(Side::Shared)).unwrap();
+        assert!(output.contains("State.is(value)"));
+        assert!(output.contains("local __mint_match_0 = self.state"));
+        assert!(output.contains("if __mint_match_0 == State.Idle then"));
+        assert!(full_moon::parse(&output).is_ok());
     }
 }

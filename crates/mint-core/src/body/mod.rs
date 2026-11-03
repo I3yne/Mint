@@ -115,3 +115,5 @@ local varargs = pass(x, y)
         assert!(error[0].message.contains("shadowing"));
     }
 }
+
+pub mod prepass;

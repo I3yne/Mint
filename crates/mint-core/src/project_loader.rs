@@ -1,6 +1,6 @@
 //! Assemble a side-aware project index from parsed sources before code generation.
 use crate::{
-    body::{ParamSpec, free_references},
+    body::{ParamSpec, free_references, prepass},
     config::Side,
     diagnostics::{Diagnostic, Result, Span},
     project::{ProjectClass, ProjectIndex},
@@ -112,7 +112,14 @@ pub fn index_sources(
                     source_location: None,
                 })
                 .collect::<Vec<_>>();
-            let body = format!("\n{}", &inputs[id].1[function.body.clone()]);
+            let original_body = &inputs[id].1[function.body.clone()];
+            let lowered = prepass::transform(
+                &inputs[id].0,
+                original_body,
+                &inputs[id].1,
+                function.body.start,
+            )?;
+            let body = format!("\n{}", lowered.text);
             if let Ok(references) = free_references(&body, &params, function.line) {
                 for reference in references {
                     if schema.fields.iter().any(|f| f.name == reference.name)
@@ -140,9 +147,10 @@ pub fn index_sources(
                             code,
                             &inputs[id].0,
                             &inputs[id].1,
-                            Span::at_line_column(
+                            lowered.original_span(
                                 &inputs[id].1,
-                                reference.location.line,
+                                function.body.start,
+                                reference.location.line.saturating_sub(function.line).max(1),
                                 reference.location.column,
                             ),
                             format!(

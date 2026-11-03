@@ -31,7 +31,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [x] Golden/error test harness
 
 ### M2: Body engine
-- [ ] Prepass (`is`, `match` token handling, nesting counter) with edit list
+- [x] Prepass (`is`, `match` token handling, nesting counter) with edit list
 - [ ] Body wrapper with correct position mapping
 - [ ] Resolver: fields, methods (bare calls), statics, `super`, `self`, shadow errors, helper-function errors, interpolation, table keys vs values, member names (all 18 spike cases + new cases for methods/statics/super)
 - [ ] Parser gate `MINT0301`, `docs/parser-gaps.md`
@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Vertical slice works, but M1–M3 are not complete.** `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** build the M2 token prepass (`is`, `match`, nested blocks and line-preserving edits) in `crates/mint-core/src/body/prepass.rs`, then connect preprocessed bodies to parser gate and project reference collection. Finish remaining M1 syntax coverage alongside prepass integration; do not claim M1/M2 complete until all unchecked items pass. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
+**Next exact step:** extend `crates/mint-core/src/body/spike.rs` with private/static/super resolution and unknown-name diagnostics, then wire class metadata and scope context into codegen. Implement and document the MINT0301 parser-gap classification, and add regression tests before moving to M3. M1 still has unchecked skeleton edge cases; M2 prepass is in place and also feeds project dependency collection. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -121,3 +121,8 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 - [x] Added standalone `@ready`, annotation/modifier error tests, side-conflict and missing-side diagnostics, nested block and contextual-keyword fixtures.
 - [x] Project loader parses all classes before emission, resolves inheritance and Luau-body class references with lexical shadowing, rejects side violations/cycles and one-level inheritance violations. References in bodies with Mint-only syntax await the M2 prepass.
 - [x] Targeted tests and milestone-boundary `scripts/check-all.sh` passed on the owner-approved tools. Skeleton parsing still has edge cases and M1 remains unchecked overall.
+
+### M2 subtask checkpoint — line-preserving prepass
+- [x] Token-level `is` and nested `match` lowering with per-stage edit lists, unique temporary names, case validation, MINT0330 and MINT0811, line-count preservation, and original-position mapping.
+- [x] Integrated prepass into the body parser gate, code generator and class-reference index. Enum exhaustiveness is part of M7 and remains open. Targeted prepass/codegen/index tests passed.
+- [ ] Complete method/static/private/super/unknown-name resolution and parser-gap report before marking M2 done.
