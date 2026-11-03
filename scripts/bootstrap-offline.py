@@ -6,7 +6,7 @@ plan's pins. setup-tools.sh first tries the pinned rustup/GitHub release route.
 All wheels are SHA-256 verified; source archives are immutable commit checkouts.
 """
 from __future__ import annotations
-import argparse, concurrent.futures, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, tempfile, urllib.request, zipfile
+import argparse, concurrent.futures, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, tempfile, time, urllib.error, urllib.request, zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TMP = pathlib.Path(os.environ.get("MINT_BOOTSTRAP_DIR", "/tmp/mint-bootstrap"))
@@ -16,8 +16,13 @@ RUST_FALLBACK = "1.97.0"
 
 def fetch(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "Mint-bootstrap/1"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return r.read()
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == 3: raise
+            time.sleep(attempt + 1)
 
 def json_url(url: str):
     return json.loads(fetch(url))
@@ -83,6 +88,8 @@ def rust():
 
 # Known upstreams where the registry's repository field is absent or ambiguous.
 REPOS = {
+    "notify": "notify-rs/notify", "inotify": "inotify-rs/inotify", "inotify-sys": "inotify-rs/inotify-sys", "mio": "tokio-rs/mio", "walkdir": "BurntSushi/walkdir", "same-file": "BurntSushi/same-file", "filetime": "alexcrichton/filetime", "libc": "rust-lang/libc", "bitflags": "bitflags/bitflags", "log": "rust-lang/log", "kqueue": "meta-introspector/rust-kqueue", "wasi": "bytecodealliance/wasi-rs", "winapi-util": "BurntSushi/winapi-util",
+    "windows-sys": "microsoft/windows-rs", "windows-link": "microsoft/windows-rs", "windows-targets": "microsoft/windows-rs", "windows_x86_64_msvc": "microsoft/windows-rs", "windows_x86_64_gnu": "microsoft/windows-rs", "windows_x86_64_gnullvm": "microsoft/windows-rs", "windows_i686_gnu": "microsoft/windows-rs", "windows_i686_msvc": "microsoft/windows-rs", "windows_i686_gnullvm": "microsoft/windows-rs", "windows_aarch64_msvc": "microsoft/windows-rs", "windows_aarch64_gnullvm": "microsoft/windows-rs",
     "full_moon": "Kampfkarren/full-moon", "full_moon_derive": "Kampfkarren/full-moon",
     "serde": "serde-rs/serde", "serde_core": "serde-rs/serde", "serde_derive": "serde-rs/serde",
     "serde_json": "serde-rs/json", "zmij": "dtolnay/zmij", "smol_str": "rust-analyzer/smol_str",
@@ -120,7 +127,8 @@ def repository(meta):
 
 def revision(repo, name, version):
     refs = subprocess.check_output(["git", "ls-remote", "--tags", f"https://github.com/{repo}.git"], text=True)
-    candidates = [f"{name}-{version}", f"{name}/v{version}", f"{name}@{version}", f"v{version}", version]
+    base_version = version.split("+")[0]
+    candidates = [f"{name}-{version}", f"{name}/v{version}", f"{name}@{version}", f"v{version}", version, f"v{base_version}", base_version]
     for candidate in candidates:
         key = f"refs/tags/{candidate}"
         if key + "^{}" in refs:
@@ -173,7 +181,7 @@ def normalize_manifest(target, workspace_root, name):
             pkg[key] = ws.get("package", {}).get(key, "")
     pkg["name"] = name
     enabled_optional = {
-        "full_moon": {"serde"}, "serde": {"serde_derive"}, "serde_core": {"serde_derive"},
+        "notify": {"kqueue", "mio"}, "full_moon": {"serde"}, "serde": {"serde_derive"}, "serde_core": {"serde_derive"},
         "smol_str": {"serde_core"}, "derive_more-impl": {"unicode-xid"},
         "syn": {"quote", "proc-macro"}, "proc-macro2": {"proc-macro"}, "quote": {"proc-macro"},
     }.get(name, set())
@@ -212,8 +220,30 @@ def normalize_manifest(target, workspace_root, name):
 def vendor_one(spec):
     name, version = spec
     target = VENDOR / f"{name}-{version}"
-    if (target / ".cargo-checksum.json").exists(): return metadata(name, version)
+    if (target / ".cargo-checksum.json").exists(): return None
     meta = metadata(name, version)
+    if name == "kqueue-sys" and version == "1.0.4":
+        # Upstream lives on GitLab; fetch an immutable GitHub cargo-vendor mirror
+        # and verify every mirrored file against its cargo-vendor checksum list.
+        base = "https://api.github.com/repos/StormWorld0/storm-framework/contents/external/source/dep/vendor/kqueue-sys"
+        ref = "c6d2aa57f68b76b71777efa51370cb99cfcddb05"
+        import base64
+        def contents(path):
+            obj = json_url(f"{base}/{path}?ref={ref}")
+            return base64.b64decode(obj["content"])
+        checksums = json.loads(contents(".cargo-checksum.json"))
+        if checksums["package"] != meta["cksum"]:
+            raise RuntimeError("kqueue-sys mirror package checksum mismatch")
+        target.mkdir(parents=True, exist_ok=True)
+        for path, checksum in checksums["files"].items():
+            data = contents(path)
+            if hashlib.sha256(data).hexdigest() != checksum:
+                raise RuntimeError(f"kqueue-sys mirror checksum mismatch: {path}")
+            (target / path).parent.mkdir(parents=True, exist_ok=True)
+            (target / path).write_bytes(data)
+        (target / ".cargo-checksum.json").write_bytes(contents(".cargo-checksum.json"))
+        print("Vendored checksum-verified kqueue-sys 1.0.4 from GitHub mirror", flush=True)
+        return meta
     repo = repository(meta)
     rev = revision(repo, name, version)
     archive = TMP / f"{name}-{version}-{rev}.tar.gz"
@@ -244,9 +274,21 @@ def version_key(v):
 
 def satisfies(v, req):
     if any(c in req for c in "<>*=,"):
-        # Bootstrap dependencies use caret requirements, with a few exact pins.
-        if req.startswith("="): return v == req[1:]
-        return False
+        actual = version_key(v)
+        for clause in req.split(","):
+            match = re.fullmatch(r"\s*(>=|<=|>|<|=)?\s*([0-9]+(?:\.[0-9]+)*(?:\.\*)?)\s*", clause)
+            if not match: return False
+            op, number = match.groups()
+            wildcard = number.endswith(".*")
+            wanted = version_key(number.removesuffix(".*"))
+            if wildcard and op in ("<=", ">"):
+                wanted = tuple(999999 if i >= len(number.removesuffix(".*").split(".")) else n for i, n in enumerate(wanted))
+            if op == ">=" and not actual >= wanted: return False
+            if op == "<=" and not actual <= wanted: return False
+            if op == ">" and not actual > wanted: return False
+            if op == "<" and not actual < wanted: return False
+            if op in (None, "=") and actual != wanted: return False
+        return True
     base = v.split("-")[0]
     want = req.lstrip("^~").split(".")
     got = base.split(".")
@@ -271,6 +313,9 @@ def crates():
             seed[key] = version
     seed["serde_json"] = "1.0.154"
     seed["ariadne"] = "0.6.0"
+    seed["notify"] = "6.1.1"
+    seed["kqueue"] = "1.1.1"
+    seed["kqueue-sys"] = "1.0.4"
     # 0.3.4 is the newest immutable upstream Git release satisfying full-moon's
     # ^0.3.1 requirement. Later registry-only patches have no upstream source tag.
     seed["smol_str"] = "0.3.4"

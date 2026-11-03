@@ -1,8 +1,25 @@
 mod check;
 mod doctor;
 mod scaffold;
+mod watch;
 use mint_core::{build, config::Side, skeleton};
 use std::{env, path::Path, process::ExitCode};
+
+fn build_once(root: &Path, target: build::BuildTarget) -> std::result::Result<(), String> {
+    let report = build::build_report(root, target).map_err(|e| e.to_string())?;
+    println!(
+        "Compiled {} class(es); reused {} cached class(es); wrote {} file(s).",
+        report.compiled, report.reused, report.written
+    );
+    for warning in report.warnings {
+        eprintln!("{warning}");
+    }
+    for file in &report.files {
+        println!("{}", file.display());
+    }
+    println!("Built {} file(s).", report.files.len());
+    Ok(())
+}
 
 fn run() -> std::result::Result<(), String> {
     let mut args = env::args().skip(1);
@@ -33,21 +50,16 @@ fn run() -> std::result::Result<(), String> {
             let mut root = ".".to_owned();
             let mut root_set = false;
             let mut target = build::BuildTarget::Roblox;
+            let mut watch_mode = false;
             while let Some(arg) = args.next() {
-                if arg == "--target" {
+                if arg == "--watch" { watch_mode = true; }
+                else if arg == "--target" {
                     target = match args.next().as_deref() { Some("roblox") => build::BuildTarget::Roblox, Some("lune") => build::BuildTarget::Lune, _ => return Err("--target must be roblox or lune".into()) };
                 } else if arg.starts_with('-') || root_set { return Err("usage: mint build [project-directory] [--target roblox|lune]".into()); }
                 else { root = arg; root_set = true; }
             }
-            let report = build::build_report(Path::new(&root), target).map_err(|e| e.to_string())?;
-            println!("Compiled {} class(es); reused {} cached class(es); wrote {} file(s).", report.compiled, report.reused, report.written);
-            for warning in report.warnings { eprintln!("{warning}"); }
-            let files = report.files;
-            for file in &files {
-                println!("{}", file.display());
-            }
-            println!("Built {} file(s).", files.len());
-            Ok(())
+            if watch_mode { watch::run(Path::new(&root), target) }
+            else { build_once(Path::new(&root), target) }
         }
         Some("map") => {
             let location = args.next().ok_or("usage: mint map <out-file>:<line>[:<col>]")?;

@@ -619,3 +619,50 @@ fn check_maps_analyzer_diagnostics_and_emits_json() {
     assert!(diagnostics[0]["code"].as_str().unwrap().starts_with("MINT"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn watch_rebuilds_after_errors_and_removes_stale_outputs() {
+    use std::{
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Watcher.mint");
+    fs::write(&source, "className Watcher\nvar value := 1\n").unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune", "--watch"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let guard = Stop(child);
+    let output = root.join("out/shared/Watcher.luau");
+    let wait = |predicate: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while !predicate() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(predicate(), "watcher did not produce expected result");
+    };
+    wait(&|| output.is_file());
+    fs::write(&source, "className 123\n").unwrap();
+    thread::sleep(Duration::from_millis(500));
+    assert!(output.is_file());
+    fs::write(&source, "className Watcher\nvar value := 9876\n").unwrap();
+    wait(&|| fs::read_to_string(&output).is_ok_and(|text| text.contains("9876")));
+    fs::remove_file(&source).unwrap();
+    wait(&|| !output.exists());
+    drop(guard);
+    fs::remove_dir_all(root).unwrap();
+}
