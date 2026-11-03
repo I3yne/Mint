@@ -471,7 +471,7 @@ pub fn compile_mapped(
     source: &str,
     default_side: Option<Side>,
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
-    compile_project(path, source, default_side, None, false, &[])
+    compile_project(path, source, default_side, None, false, &[], &[])
 }
 
 pub struct Import<'a> {
@@ -492,6 +492,7 @@ pub fn compile_project(
     parent: Option<Parent<'_>>,
     used_as_parent: bool,
     imports: &[Import<'_>],
+    inferred_services: &[&str],
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
     let class = parse_class(path, source, default_side)?;
     let schema = &class.header.schema;
@@ -507,7 +508,6 @@ pub fn compile_project(
         ));
     }
     if (schema.parent != "Object" && parent.is_none())
-        || !class.header.services.is_empty()
         || class.header.pooled
         || !schema.tags.is_empty()
         || schema.dynamic_tags
@@ -520,7 +520,7 @@ pub fn compile_project(
             source,
             Span::new(source, 0, 0),
             "MINT0101",
-            "this build requires a resolved parent and does not yet support services, pooling, tags, signals or handlers",
+            "this build requires a resolved parent and does not yet support pooling, tags, signals or handlers",
             "remove the unsupported feature until its milestone is implemented",
         ));
     }
@@ -588,6 +588,13 @@ pub fn compile_project(
     }
     let mut edits: Vec<Edit> = Vec::new();
     let header_tokens = tokenize(path, source)?;
+    let mut services = class.header.services.clone();
+    for service in inferred_services {
+        if !services.iter().any(|name| name == service) {
+            services.push((*service).to_owned());
+        }
+    }
+
     let header_lines = header_tokens
         .iter()
         .filter(|t| !t.trivia && !t.text.is_empty() && t.span.start < class.header.member_offset)
@@ -597,10 +604,27 @@ pub fn compile_project(
     for (index, line) in source.split_inclusive('\n').enumerate() {
         let end = offset + line.trim_end_matches('\n').len();
         if header_lines.contains(&(index + 1)) {
+            let is_service_line = header_tokens
+                .iter()
+                .find(|token| {
+                    !token.trivia && !token.text.is_empty() && token.span.line == index + 1
+                })
+                .is_some_and(|token| token.text == "service");
+            let text = if is_service_line {
+                class
+                    .header
+                    .services
+                    .iter()
+                    .map(|name| format!("local {name} = game:GetService(\"{name}\");"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                String::new()
+            };
             edits.push(Edit {
                 start: offset,
                 end,
-                text: String::new(),
+                text,
                 mapping: None,
             });
         }
@@ -686,6 +710,7 @@ pub fn compile_project(
     }
     let mut file_locals = file_locals(&class, source);
     file_locals.extend(imports.iter().map(|import| import.name.to_owned()));
+    file_locals.extend(services.iter().cloned());
     let mut public_methods = schema
         .methods
         .iter()
@@ -1059,8 +1084,13 @@ pub fn compile_project(
             format!("local {} = {}; {alias}", import.name, import.require)
         })
         .collect::<String>();
+    let service_prologue = services
+        .iter()
+        .filter(|service| !class.header.services.contains(service))
+        .map(|service| format!("local {service} = game:GetService(\"{service}\"); "))
+        .collect::<String>();
     let prologue = format!(
-        "{import_prologue}{parent_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{forwards}"
+        "{service_prologue}{import_prologue}{parent_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -1429,5 +1459,23 @@ mod tests {
         assert_eq!(warnings[0].code, "MINT0410");
         assert_eq!(warnings[0].span.line, 1);
         assert_eq!(warnings[0].severity, crate::diagnostics::Severity::Warning);
+    }
+    #[test]
+    fn explicit_services_use_the_original_header_line() {
+        let source = "--!strict\nservice Players, RunService\nfunc Count(): number\n return #Players:GetPlayers()\nend\n";
+        let (out, _) = compile(Path::new("Hero.mint"), source, Some(Side::Shared)).unwrap();
+        assert!(
+            out.lines()
+                .nth(1)
+                .unwrap()
+                .contains("local Players = game:GetService(\"Players\");")
+        );
+        assert!(
+            out.lines()
+                .nth(1)
+                .unwrap()
+                .contains("local RunService = game:GetService(\"RunService\");")
+        );
+        assert!(full_moon::parse(&out).is_ok());
     }
 }

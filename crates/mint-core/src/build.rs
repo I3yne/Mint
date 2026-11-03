@@ -267,6 +267,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
             parent,
             parents.contains(&Some(id)),
             &imports,
+            &index.services_from(id).collect::<Vec<_>>(),
         )?;
         let rel = path.strip_prefix(&src).expect("source under project src");
         let mut target = out.join(class.header.schema.side.as_str()).join(rel);

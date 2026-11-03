@@ -248,6 +248,67 @@ pub fn index_sources(
             }
         }
     }
+    // Top-level Luau locals and plain local functions may use project classes
+    // too; resolve their free names without scanning comments or table keys.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let source = &inputs[id].1;
+        let locals = crate::codegen::file_locals(class, source);
+        for range in &class.passthrough {
+            let declaration = &source[range.clone()];
+            if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
+                for reference in references {
+                    if locals.contains(&reference.name)
+                        || crate::sides::is_service(&reference.name)
+                        || schema.fields.iter().any(|f| f.name == reference.name)
+                        || schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        continue;
+                    }
+                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                        if id != target {
+                            index
+                                .add_value_import(id, target)
+                                .expect("resolved visible class");
+                        }
+                    } else if index
+                        .classes()
+                        .iter()
+                        .any(|entry| entry.schema.class_name.as_ref() == Some(&reference.name))
+                    {
+                        let code = match schema.side {
+                            Side::Shared => "MINT0903",
+                            Side::Server => "MINT0902",
+                            Side::Client => "MINT0901",
+                        };
+                        let local_span = Span::at_line_column(
+                            declaration,
+                            reference.location.line.saturating_sub(1),
+                            reference.location.column,
+                        );
+                        let span = Span::new(
+                            source,
+                            range.start + local_span.start,
+                            range.start + local_span.end,
+                        );
+                        return Err(Diagnostic::error(
+                            code,
+                            &inputs[id].0,
+                            source,
+                            span,
+                            format!(
+                                "class '{}' is not visible on the {} side",
+                                reference.name,
+                                schema.side.as_str()
+                            ),
+                            "move the reference to a compatible side or make the dependency shared",
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+    }
     // Type positions are a separate namespace from values. Traverse parsed
     // Luau type nodes rather than scanning text (which mistakes table keys,
     // generic binders and member names for classes).
@@ -469,6 +530,32 @@ pub fn index_sources(
                         candidates.push((
                             reference.name,
                             lowered.original_span(source, base, 1, column),
+                        ));
+                    }
+                }
+            }
+        }
+        for range in &class.passthrough {
+            let declaration = &source[range.clone()];
+            if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
+                for reference in references {
+                    if crate::sides::is_service(&reference.name)
+                        && !locals.contains(&reference.name)
+                        && !schema.fields.iter().any(|f| f.name == reference.name)
+                        && !schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        let local_span = Span::at_line_column(
+                            declaration,
+                            reference.location.line.saturating_sub(1),
+                            reference.location.column,
+                        );
+                        candidates.push((
+                            reference.name,
+                            Span::new(
+                                source,
+                                range.start + local_span.start,
+                                range.start + local_span.end,
+                            ),
                         ));
                     }
                 }
@@ -930,5 +1017,18 @@ mod tests {
             idx.services_from(0).collect::<Vec<_>>(),
             vec!["DataStoreService"]
         );
+    }
+    #[test]
+    fn top_level_helpers_discover_class_and_service_dependencies() {
+        let sources = vec![
+            input("A.mint", "className Alpha\n"),
+            input(
+                "B.mint",
+                "className Beta\nlocal function helper()\n return Alpha.new(), Players:GetPlayers()\nend\n",
+            ),
+        ];
+        let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+        assert_eq!(index.value_imports_from(1).collect::<Vec<_>>(), vec![0]);
+        assert_eq!(index.services_from(1).collect::<Vec<_>>(), vec!["Players"]);
     }
 }
