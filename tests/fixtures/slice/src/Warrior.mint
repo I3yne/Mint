@@ -1,6 +1,8 @@
 --!strict
 className Warrior
 static var count := 0
+private static var hidden := 1
+static var initial: number = count + hidden
 var hp := 100
 private var secret: number = 2
 var enabled := true
@@ -18,7 +20,7 @@ private func BonusHeal()
     hp += 5
 end
 static func BumpCount()
-    count += 1
+    count += hidden
 end
 func Damage(amount: number)
     hp -= amount

@@ -310,6 +310,47 @@ fn known_globals() -> &'static Vec<String> {
     })
 }
 
+fn resolve_expression(
+    path: &Path,
+    source: &str,
+    base: usize,
+    line: usize,
+    value: &str,
+    context: &ResolveContext<'_>,
+) -> Result<String> {
+    let lowered = prepass::transform(path, value, source, base)?;
+    let expression_body = format!("\nreturn {}", lowered.text);
+    let (resolved, _) = resolve_body_with_context_edits(&expression_body, context, &[], line)
+        .map_err(|errors| {
+            Diagnostics(
+                errors
+                    .into_iter()
+                    .map(|d| {
+                        let column = d.location.column.saturating_sub("return ".len()).max(1);
+                        let span = lowered.original_span(source, base, 1, column);
+                        Diagnostic::error(
+                            d.code,
+                            path,
+                            source,
+                            span,
+                            d.message,
+                            "use a valid expression visible in this context",
+                        )
+                    })
+                    .collect(),
+            )
+        })?;
+    let prefix = format!(
+        "{}local function __mint_body() \nreturn ",
+        "\n".repeat(line.saturating_sub(1))
+    );
+    Ok(resolved
+        .strip_prefix(&prefix)
+        .and_then(|s| s.strip_suffix("\nend\n"))
+        .expect("resolver preserves expression wrapper")
+        .to_owned())
+}
+
 pub fn compile(
     path: &Path,
     source: &str,
@@ -396,16 +437,6 @@ pub fn compile_project(
             "remove the unsupported feature until its milestone is implemented",
         ));
     }
-    if schema.fields.iter().any(|f| f.is_static && f.private) {
-        return Err(err(
-            path,
-            source,
-            Span::new(source, 0, 0),
-            "MINT0101",
-            "private static fields are not yet implemented",
-            "use either private or static for this field",
-        ));
-    }
     if let Some(field) = class.fields.iter().find(|field| {
         matches!(
             field.name.as_str(),
@@ -458,28 +489,6 @@ pub fn compile_project(
             });
         }
         offset += line.len();
-    }
-    for (field, metadata) in class.fields.iter().zip(&schema.fields) {
-        let text = if metadata.is_static {
-            format!(
-                "{name}.{} = {}",
-                field.name,
-                field.initializer.as_deref().unwrap_or("nil")
-            )
-        } else {
-            field
-                .initializer
-                .as_deref()
-                .filter(|expr| !inline_default(expr))
-                .map(|expr| format!("local function __def_{}() return {} end", field.name, expr))
-                .unwrap_or_default()
-        };
-        edits.push(Edit {
-            start: field.range.start,
-            end: field.range.end,
-            text,
-            mapping: None,
-        });
     }
     let mut field_names = schema
         .fields
@@ -623,6 +632,48 @@ pub fn compile_project(
         .filter(|f| f.is_static)
         .map(|f| f.name.clone())
         .collect::<Vec<_>>();
+    let static_context = ResolveContext {
+        fields: &field_names,
+        methods: &public_methods,
+        private_methods: &private_methods,
+        static_fields: &static_fields,
+        static_methods: &static_methods,
+        file_locals: &file_locals,
+        known_globals: known_globals(),
+        class_name: name,
+        parent_name: if parent.is_some() {
+            "__mint_parent"
+        } else {
+            &schema.parent
+        },
+        static_context: true,
+        check_unknown: true,
+    };
+    for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+        let text = if metadata.is_static {
+            let expression = if let Some(value) = field.initializer.as_deref() {
+                let range = &source[field.range.clone()];
+                let base = field.range.start + range.rfind(value).unwrap_or(0);
+                resolve_expression(path, source, base, metadata.line, value, &static_context)?
+            } else {
+                "nil".to_owned()
+            };
+            format!("{name}.{} = {expression}", field.name)
+        } else {
+            field
+                .initializer
+                .as_deref()
+                .filter(|expr| !inline_default(expr))
+                .map(|expr| format!("local function __def_{}() return {} end", field.name, expr))
+                .unwrap_or_default()
+        };
+        edits.push(Edit {
+            start: field.range.start,
+            end: field.range.end,
+            text,
+            mapping: None,
+        });
+    }
     for f in &class.functions {
         if matches!(
             f.name.as_str(),
@@ -772,38 +823,7 @@ pub fn compile_project(
                     .unwrap_or(0);
                 search_offset = found + value.len();
                 let base = f.header.start + found;
-                let lowered_default = prepass::transform(path, value, source, base)?;
-                let expression_body = format!("\nreturn {}", lowered_default.text);
-                let (resolved, _) =
-                    resolve_body_with_context_edits(&expression_body, &context, &[], f.line)
-                        .map_err(|errors| {
-                            Diagnostics(
-                        errors
-                            .into_iter()
-                            .map(|d| {
-                                let column =
-                                    d.location.column.saturating_sub("return ".len()).max(1);
-                                let span = lowered_default.original_span(source, base, 1, column);
-                                Diagnostic::error(
-                                    d.code,
-                                    path,
-                                    source,
-                                    span,
-                                    d.message,
-                                    "use a valid default expression visible in this context",
-                                )
-                            })
-                            .collect(),
-                    )
-                        })?;
-                let prefix = format!(
-                    "{}local function __mint_body() \nreturn ",
-                    "\n".repeat(f.line.saturating_sub(1))
-                );
-                let resolved = resolved
-                    .strip_prefix(&prefix)
-                    .and_then(|s| s.strip_suffix("\nend\n"))
-                    .expect("resolver preserves default wrapper");
+                let resolved = resolve_expression(path, source, base, f.line, value, &context)?;
                 let arg = argument_name(&f.params, i);
                 let ty = p.type_name.as_deref().unwrap_or("any");
                 defaults.push_str(&format!(
@@ -1236,5 +1256,25 @@ mod tests {
         assert!(inline_default("Vector3.new(1, 2, 3)"));
         assert!(!inline_default("Vector3.new(getX(), 2, 3)"));
         assert!(!inline_default("Instance.new('Part')"));
+    }
+    #[test]
+    fn static_initializers_resolve_static_members_and_reject_instance_members() {
+        let source = "static var first := 1\nprivate static var second: number = first + 2\nstatic func Total(): number\n return second\nend\n";
+        let (out, _) = compile(Path::new("Hero.mint"), source, Some(Side::Shared)).unwrap();
+        assert!(out.contains("Hero.second = Hero.first + 2"));
+        assert!(out.contains("return Hero.second"));
+        let public = out
+            .lines()
+            .find(|l| l.starts_with("type HeroClass ="))
+            .unwrap();
+        assert!(!public.contains("second:"));
+        let source = "var hp := 1\nstatic var bad: number = hp\n";
+        assert_eq!(
+            compile(Path::new("Hero.mint"), source, Some(Side::Shared))
+                .unwrap_err()
+                .0[0]
+                .code,
+            "MINT0313"
+        );
     }
 }

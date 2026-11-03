@@ -1,6 +1,6 @@
 local Warrior = require("./out/shared/Warrior")
 Warrior.BumpCount()
-assert(Warrior.count == 1)
+assert(Warrior.count == 1 and Warrior.initial == 1)
 local warrior = Warrior.new(90)
 assert(Warrior.is(warrior))
 assert(Warrior.cast(warrior) == warrior)

@@ -92,10 +92,15 @@ fn golden_build_and_schema() {
         .output()
         .unwrap();
     assert!(mapped.status.success());
+    let init_line = source
+        .lines()
+        .position(|line| line.starts_with("func _init"))
+        .unwrap()
+        + 1;
     assert!(
         String::from_utf8_lossy(&mapped.stdout)
             .trim()
-            .ends_with("Warrior.mint:8:1")
+            .ends_with(&format!("Warrior.mint:{init_line}:1"))
     );
     assert!(root.join(".mint/maps/shared/Warrior.mintmap").exists());
     let output = Command::new(env!("CARGO_BIN_EXE_mint"))

@@ -143,7 +143,7 @@ Implement private local functions and statics first, then flattened inheritance/
 
 ### M3 private functions and statics checkpoint
 - [x] Emit private funcs as forward-declared locals, rewrite calls to pass `self`, reject private/file-local collisions, and omit them from exported instance types.
-- [x] Emit static vars/functions on the class table, qualify bare references, exclude statics from instance construction, and diagnose instance access from statics. Private static fields remain explicitly rejected pending a defined privacy strategy.
+- [x] Emit static vars/functions on the class table, qualify bare references, exclude statics from instance construction, and diagnose instance access from statics. Private static fields are now supported and hidden from the typed class facade (see later checkpoint).
 - [x] Return a typed class facade so consumer analysis enforces private-field and private-function hiding; fixture exercises static mutation and a private call with Lune. Both luau-lsp solver modes accept the output and reject the intentional private-access negative fixture.
 
 ### M3 identity helpers checkpoint
@@ -172,3 +172,7 @@ Implement private local functions and statics first, then flattened inheritance/
 - [x] Level-1 inference now recognizes literal values, Vector2/Vector3 constructors and constants, CFrame constructors/identity, Color3 constructors/fromRGB, UDim2.new and known `Instance.new("Class")` types from generated API data. AST shape checks prevent inferring binary expressions or arbitrary calls.
 - [x] Simple literal/vector/Color3 defaults inline; complex expressions and Instance construction retain same-line `__def_` helpers. The Roblox datatype golden is analyzer-clean in both solver modes.
 - [ ] Mint `ClassName.new(...)` inference requires M4 class auto-import metadata; add it with the project integration. MINT0410 warning emission needs the shared warning/reporting path.
+
+### M3 static initialization checkpoint
+- [x] Resolve static initializer expressions in static scope: bare static members become class-table accesses, while instance access is MINT0313. Support `private static var` and omit it from the returned class facade, matching the type-level privacy of private instance fields.
+- [x] The fixture executes static-to-static initializers and accesses a private static internally; both solvers reject external private-static access. Targeted core/CLI tests and workspace clippy pass.

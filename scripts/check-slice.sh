@@ -12,6 +12,7 @@ cat >"$tmp/private-check.luau" <<'EOF'
 local Warrior = require('./out/shared/Warrior')
 local warrior = Warrior.new(90)
 print(warrior.secret)
+print(Warrior.hidden)
 warrior:BonusHeal()
 EOF
 for solver in true false; do
@@ -22,6 +23,7 @@ for solver in true false; do
   if tools/luau-lsp analyze --platform=roblox --defs=spikes/analyze/globalTypes.d.luau --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/private-check.luau" >"$tmp/private.log" 2>&1; then echo 'Private access unexpectedly typechecked.' >&2; exit 1; fi
   grep -q "Key 'secret' not found" "$tmp/private.log"
   grep -q "Key 'BonusHeal' not found" "$tmp/private.log"
+  grep -q "Key 'hidden' not found" "$tmp/private.log"
 done
 for gap in crates/mint-core/tests/fixtures/parser-gaps/*.luau; do
   set +e
