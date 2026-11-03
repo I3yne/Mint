@@ -223,3 +223,25 @@ fn inheritance_build_and_invalid_override() {
     assert!(!root.join("out/shared/Base.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn uninitialized_field_is_warning_not_build_failure() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Warn.mint"), "var uninitialized: number\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("MINT0410")
+            && stderr.contains("Warning")
+            && stderr.contains("Warn.mint:1:1"),
+        "{stderr}"
+    );
+    assert!(root.join("out/shared/Warn.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}

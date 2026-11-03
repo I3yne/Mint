@@ -171,7 +171,7 @@ Implement private local functions and statics first, then flattened inheritance/
 ### M3 syntactic inference checkpoint
 - [x] Level-1 inference now recognizes literal values, Vector2/Vector3 constructors and constants, CFrame constructors/identity, Color3 constructors/fromRGB, UDim2.new and known `Instance.new("Class")` types from generated API data. AST shape checks prevent inferring binary expressions or arbitrary calls.
 - [x] Simple literal/vector/Color3 defaults inline; complex expressions and Instance construction retain same-line `__def_` helpers. The Roblox datatype golden is analyzer-clean in both solver modes.
-- [ ] Mint `ClassName.new(...)` inference requires M4 class auto-import metadata; add it with the project integration. MINT0410 warning emission needs the shared warning/reporting path.
+- [ ] Mint `ClassName.new(...)` inference requires M4 class auto-import metadata; add it with the project integration. MINT0410 warning emission is now implemented (see later checkpoint).
 
 ### M3 static initialization checkpoint
 - [x] Resolve static initializer expressions in static scope: bare static members become class-table accesses, while instance access is MINT0313. Support `private static var` and omit it from the returned class facade, matching the type-level privacy of private instance fields.
@@ -183,3 +183,7 @@ Implement private local functions and statics first, then flattened inheritance/
 ### M3 expanded golden checkpoint
 - [x] Added nine additional distinct class-shape goldens (empty, constructor, private method/field, boolean defaults, fresh table defaults, file-local helpers, match, Unicode interpolation, and `is`). Together with the earlier Warrior, inheritance and Roblox-inference goldens, 13 generated classes are compared byte-for-byte and analyzed with both solvers.
 - [x] Lune executes all nine additional shapes; every golden is checked for output length and the generated-epilogue boundary immediately after its source lines, while the compiler rejects edits that change newline counts.
+
+### M3 field-initialization warnings checkpoint
+- [x] `mint build` emits non-fatal MINT0410 warnings for non-optional instance fields without defaults or syntactically visible `_init` assignments. Detection supports bare/`self` multi-assignments, ignores optional/any/unknown types, and is intentionally syntactic rather than a control-flow proof. Build reports retain config warnings too.
+- [x] Targeted core/CLI tests verify diagnostic code, severity, location and successful output; clippy and all class golden/runtime checks pass.

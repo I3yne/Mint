@@ -351,6 +351,82 @@ fn resolve_expression(
         .to_owned())
 }
 
+/// Warn when a non-optional instance field has neither a default nor a
+/// syntactically visible assignment in its own `_init` body.
+pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -> Vec<Diagnostic> {
+    use full_moon::{
+        ast::{Assignment, Var},
+        visitors::Visitor,
+    };
+    #[derive(Default)]
+    struct Assigned(std::collections::BTreeSet<String>);
+    impl Visitor for Assigned {
+        fn visit_assignment(&mut self, assignment: &Assignment) {
+            for var in assignment.variables().iter() {
+                match var {
+                    Var::Name(name) => {
+                        self.0.insert(name.token().to_string());
+                    }
+                    Var::Expression(expr) => {
+                        let text = expr
+                            .to_string()
+                            .chars()
+                            .filter(|c| !c.is_whitespace())
+                            .collect::<String>();
+                        if let Some(name) = text.strip_prefix("self.")
+                            && crate::config::valid_identifier(name)
+                        {
+                            self.0.insert(name.to_owned());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut assigned = Assigned::default();
+    if let Some(init) = class.functions.iter().find(|f| f.name == "_init") {
+        let body = &source[init.body.clone()];
+        if let Ok(lowered) = prepass::transform(path, body, source, init.body.start)
+            && let Ok(ast) =
+                full_moon::parse(&format!("local function __init()\n{}\nend", lowered.text))
+        {
+            assigned.visit_ast(&ast);
+        }
+    }
+    class
+        .fields
+        .iter()
+        .zip(&class.header.schema.fields)
+        .filter(|(decl, field)| {
+            let ty = field.type_name.as_deref().unwrap_or("any").trim();
+            !field.is_static
+                && !field.ready
+                && decl.initializer.is_none()
+                && !assigned.0.contains(&field.name)
+                && !ty.ends_with('?')
+                && ty != "any"
+                && ty != "unknown"
+                && ty != "nil"
+                && !ty.split('|').any(|part| part.trim() == "nil")
+        })
+        .map(|(decl, field)| {
+            Diagnostic::error(
+                "MINT0410",
+                path,
+                source,
+                Span::new(source, decl.range.start, decl.range.end),
+                format!(
+                    "field '{}' has no default or assignment in _init",
+                    field.name
+                ),
+                "assign it in _init, provide a default, or make its type optional",
+            )
+            .warning()
+        })
+        .collect()
+}
+
 pub fn compile(
     path: &Path,
     source: &str,
@@ -1290,5 +1366,16 @@ mod tests {
         let (out, _) = compile(Path::new("Empty.mint"), source, Some(Side::Shared)).unwrap();
         assert!(out.starts_with("--!strict\nlocal Empty"));
         assert!(full_moon::parse(&out).is_ok());
+    }
+    #[test]
+    fn uninitialized_field_warnings_respect_simple_assignments_and_optional_types() {
+        let src = "var absent: number\nvar assigned: string\nvar multi: boolean\nvar optional: string?\nvar untyped: any\nfunc _init()\n self.assigned, multi = 'ok', true\nend\n";
+        let (output, class) = compile(Path::new("Warn.mint"), src, Some(Side::Shared)).unwrap();
+        assert!(full_moon::parse(&output).is_ok());
+        let warnings = initialization_warnings(Path::new("Warn.mint"), src, &class);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].code, "MINT0410");
+        assert_eq!(warnings[0].span.line, 1);
+        assert_eq!(warnings[0].severity, crate::diagnostics::Severity::Warning);
     }
 }

@@ -98,8 +98,18 @@ fn module_require(from: &Path, to: &Path, target: BuildTarget) -> String {
     }
 }
 
+pub struct BuildReport {
+    pub files: Vec<PathBuf>,
+    pub warnings: Vec<Diagnostic>,
+}
+
 pub fn build_target(root: &Path, target_kind: BuildTarget) -> Result<Vec<PathBuf>> {
-    let (config, _) = Config::load(root)?;
+    build_report(root, target_kind).map(|report| report.files)
+}
+
+pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport> {
+    let (config, config_diagnostics) = Config::load(root)?;
+    let mut warnings = config_diagnostics.0;
     let root = fs::canonicalize(root).map_err(|e| io_error(root, e))?;
     let src = root.join(&config.src);
     let out = root.join(&config.out);
@@ -229,6 +239,7 @@ pub fn build_target(root: &Path, target_kind: BuildTarget) -> Result<Vec<PathBuf
             .join("maps")
             .join(target.strip_prefix(&out).expect("output under root"));
         map_path.set_extension("mintmap");
+        warnings.extend(codegen::initialization_warnings(path, source, &compiled));
         let source_rel = path
             .strip_prefix(&root)
             .expect("source under root")
@@ -276,5 +287,8 @@ pub fn build_target(root: &Path, target_kind: BuildTarget) -> Result<Vec<PathBuf
         }
         fs::write(path, contents).map_err(|e| io_error(path, e))?;
     }
-    Ok(outputs.into_iter().map(|(path, _)| path).collect())
+    Ok(BuildReport {
+        files: outputs.into_iter().map(|(path, _)| path).collect(),
+        warnings,
+    })
 }

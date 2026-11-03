@@ -14,7 +14,9 @@ fn run() -> std::result::Result<(), String> {
                 } else if arg.starts_with('-') || root_set { return Err("usage: mint build [project-directory] [--target roblox|lune]".into()); }
                 else { root = arg; root_set = true; }
             }
-            let files = build::build_target(Path::new(&root), target).map_err(|e| e.to_string())?;
+            let report = build::build_report(Path::new(&root), target).map_err(|e| e.to_string())?;
+            for warning in report.warnings { eprintln!("{warning}"); }
+            let files = report.files;
             for file in &files {
                 println!("{}", file.display());
             }
