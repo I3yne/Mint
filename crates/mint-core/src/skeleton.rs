@@ -1,0 +1,632 @@
+//! Token-based class skeleton parsing; Luau bodies remain exact source slices.
+use crate::{
+    config::{Side, valid_identifier},
+    diagnostics::{Diagnostic, Diagnostics, Result, Span},
+    lexer::{Token, tokenize},
+    parser::{FileKind, Header, parse_header},
+    schema::{Field, Handler, Method, MethodKind, Order, Parameter, Signal},
+};
+use std::{collections::BTreeSet, ops::Range, path::Path};
+
+#[derive(Debug)]
+pub struct ParsedClass {
+    pub header: Header,
+    pub fields: Vec<FieldDecl>,
+    pub functions: Vec<FunctionDecl>,
+    pub passthrough: Vec<Range<usize>>,
+}
+#[derive(Debug)]
+pub struct FieldDecl {
+    pub name: String,
+    pub initializer: Option<String>,
+    pub inferred: bool,
+    pub range: Range<usize>,
+}
+#[derive(Debug)]
+pub struct FunctionDecl {
+    pub name: String,
+    pub kind: MethodKind,
+    pub params: Vec<Parameter>,
+    pub returns: Option<String>,
+    pub header: Range<usize>,
+    pub body: Range<usize>,
+    pub end: Range<usize>,
+    pub line: usize,
+    pub handler: bool,
+}
+
+fn diag(
+    path: &Path,
+    source: &str,
+    span: Span,
+    message: impl Into<String>,
+    fix: &str,
+) -> Diagnostics {
+    Diagnostic::error("MINT0101", path, source, span, message, fix).into()
+}
+fn line_end(source: &str, at: usize) -> usize {
+    source[at..]
+        .find('\n')
+        .map(|n| at + n)
+        .unwrap_or(source.len())
+}
+fn text(source: &str, tokens: &[&Token<'_>]) -> String {
+    if tokens.is_empty() {
+        String::new()
+    } else {
+        source[tokens[0].span.start..tokens.last().unwrap().span.end]
+            .trim()
+            .to_owned()
+    }
+}
+fn parts<'a>(ts: &'a [&'a Token<'a>], separator: &str) -> Vec<&'a [&'a Token<'a>]> {
+    let mut result = Vec::new();
+    let (mut start, mut depth) = (0, 0i32);
+    for (i, t) in ts.iter().enumerate() {
+        match t.text {
+            "(" | "{" | "[" | "<" => depth += 1,
+            ")" | "}" | "]" | ">" => depth -= 1,
+            _ => {}
+        };
+        if t.text == separator && depth == 0 {
+            result.push(&ts[start..i]);
+            start = i + 1;
+        }
+    }
+    result.push(&ts[start..]);
+    result
+}
+fn parameters(path: &Path, source: &str, ts: &[&Token<'_>]) -> Result<Vec<Parameter>> {
+    if ts.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut result = vec![];
+    for group in parts(ts, ",") {
+        if group.is_empty() || !valid_identifier(group[0].text) {
+            return Err(diag(
+                path,
+                source,
+                ts[0].span.clone(),
+                "invalid parameter",
+                "write name: Type, optionally followed by = default",
+            ));
+        }
+        let colon = group.iter().position(|t| t.text == ":");
+        let equal = group.iter().position(|t| t.text == "=");
+        let type_name = colon.map(|i| text(source, &group[i + 1..equal.unwrap_or(group.len())]));
+        if colon.is_some_and(|i| i != 1)
+            || (colon.is_none() && equal.is_some_and(|i| i != 1))
+            || type_name.as_deref() == Some("")
+        {
+            return Err(diag(
+                path,
+                source,
+                group[0].span.clone(),
+                "invalid parameter annotation",
+                "write name: Type = default",
+            ));
+        }
+        result.push(Parameter {
+            name: group[0].text.into(),
+            type_name,
+            default: equal.map(|i| text(source, &group[i + 1..])),
+        });
+    }
+    Ok(result)
+}
+fn order_clause(path: &Path, source: &str, tokens: &[&Token<'_>]) -> Result<Order> {
+    let mut order = Order::default();
+    let mut i = 0;
+    while i < tokens.len() {
+        let key = tokens[i].text;
+        i += 1;
+        if key == "priority" {
+            if order.priority.is_some() || i >= tokens.len() {
+                return Err(diag(
+                    path,
+                    source,
+                    tokens[i - 1].span.clone(),
+                    "invalid or duplicate priority",
+                    "write priority followed by an integer",
+                ));
+            }
+            let mut value = tokens[i].text.to_owned();
+            i += 1;
+            if value == "-" && i < tokens.len() {
+                value.push_str(tokens[i].text);
+                i += 1;
+            }
+            order.priority = Some(value.parse().map_err(|_| {
+                diag(
+                    path,
+                    source,
+                    tokens[i - 1].span.clone(),
+                    "invalid priority",
+                    "use an integer priority",
+                )
+            })?);
+        } else if key == "before" || key == "after" {
+            let list = if key == "before" {
+                &mut order.before
+            } else {
+                &mut order.after
+            };
+            if !list.is_empty() {
+                return Err(diag(
+                    path,
+                    source,
+                    tokens[i - 1].span.clone(),
+                    "duplicate ordering clause",
+                    "combine names in one comma-separated clause",
+                ));
+            }
+            let mut expect_name = true;
+            while i < tokens.len() && !matches!(tokens[i].text, "before" | "after" | "priority") {
+                if expect_name {
+                    if !valid_identifier(tokens[i].text) {
+                        return Err(diag(
+                            path,
+                            source,
+                            tokens[i].span.clone(),
+                            "invalid ordering target",
+                            "use class names separated by commas",
+                        ));
+                    }
+                    list.push(tokens[i].text.to_owned());
+                } else if tokens[i].text != "," {
+                    return Err(diag(
+                        path,
+                        source,
+                        tokens[i].span.clone(),
+                        "missing ordering separator",
+                        "separate class names with commas",
+                    ));
+                }
+                expect_name = !expect_name;
+                i += 1;
+            }
+            if list.is_empty() || expect_name {
+                return Err(diag(
+                    path,
+                    source,
+                    tokens[i - 1].span.clone(),
+                    "incomplete ordering clause",
+                    "supply class names separated by commas",
+                ));
+            }
+        } else {
+            return Err(diag(
+                path,
+                source,
+                tokens[i - 1].span.clone(),
+                "invalid handler ordering clause",
+                "use before, after, or priority",
+            ));
+        }
+    }
+    Ok(order)
+}
+/// Find the `end` closing a declaration, ignoring nested Luau blocks and repeat-until.
+fn block_end(ts: &[&Token<'_>], start: usize) -> Option<usize> {
+    let mut stack: Vec<&str> = vec!["function"];
+    let mut loop_do = 0usize;
+    for (i, t) in ts.iter().enumerate().skip(start) {
+        match t.text {
+            "function" | "if" | "match" => stack.push(t.text),
+            "for" | "while" => {
+                stack.push(t.text);
+                loop_do += 1;
+            }
+            "do" => {
+                if loop_do > 0 {
+                    loop_do -= 1
+                } else {
+                    stack.push("do")
+                }
+            }
+            "repeat" => stack.push("repeat"),
+            "until" => {
+                if stack.last() == Some(&"repeat") {
+                    stack.pop();
+                }
+            }
+            "end" => {
+                stack.pop()?;
+                if stack.is_empty() {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Result<ParsedClass> {
+    let mut header = parse_header(path, source, default_side)?;
+    if header.kind != FileKind::Class {
+        return Err(diag(
+            path,
+            source,
+            Span::new(source, header.member_offset, header.member_offset),
+            "enum/struct declarations are not yet supported by the class parser",
+            "use a class file for this build",
+        ));
+    }
+    let tokens = tokenize(path, source)?;
+    let ts: Vec<&Token<'_>> = tokens
+        .iter()
+        .filter(|t| !t.trivia && !t.text.is_empty() && t.span.start >= header.member_offset)
+        .collect();
+    let (mut fields, mut functions, mut passthrough) = (vec![], vec![], vec![]);
+    let (mut i, mut names) = (0, BTreeSet::new());
+    while i < ts.len() {
+        let start = i;
+        let current_line = ts[i].span.line;
+        let mut line_stop = i;
+        while line_stop < ts.len() && ts[line_stop].span.line == current_line {
+            line_stop += 1;
+        }
+        let mut annotations = vec![];
+        while i + 1 < line_stop && ts[i].text == "@" {
+            let name = ts[i + 1].text;
+            if name != "ready" {
+                let (code, fix) = if matches!(name, "remote" | "replicated" | "component") {
+                    ("MINT0121", "enable the required plugin in mint.config")
+                } else {
+                    ("MINT0120", "remove or correct the annotation")
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    path,
+                    source,
+                    ts[i + 1].span.clone(),
+                    format!("unsupported annotation '@{name}'"),
+                    fix,
+                )
+                .into());
+            }
+            annotations.push(name.to_owned());
+            i += 2;
+        }
+        let mut modifiers = vec![];
+        while i < line_stop && matches!(ts[i].text, "private" | "static" | "override" | "reactive")
+        {
+            modifiers.push(ts[i].text);
+            i += 1;
+        }
+        if i >= line_stop {
+            return Err(diag(
+                path,
+                source,
+                ts[start].span.clone(),
+                "missing declaration after modifier",
+                "write var or func after modifiers",
+            ));
+        }
+        let kind = ts[i].text;
+        let valid_mods = match kind {
+            "var" => {
+                let mut last = 0;
+                modifiers.iter().all(|m| {
+                    let n = match *m {
+                        "private" => 1,
+                        "static" => 2,
+                        "reactive" => 3,
+                        _ => 0,
+                    };
+                    let ok = n > last;
+                    last = n;
+                    ok
+                })
+            }
+            "func" => {
+                modifiers.len() <= 1
+                    && modifiers
+                        .iter()
+                        .all(|m| matches!(*m, "private" | "static" | "override"))
+            }
+            "signal" | "on" => modifiers.is_empty(),
+            _ => modifiers.is_empty(),
+        };
+        if !valid_mods {
+            return Err(diag(
+                path,
+                source,
+                ts[start].span.clone(),
+                "invalid modifier order",
+                "use annotations, private, static, reactive, then var or func",
+            ));
+        }
+        if kind == "var" {
+            if i + 1 >= line_stop || !valid_identifier(ts[i + 1].text) {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "field requires a name",
+                    "write var name: Type = value",
+                ));
+            }
+            let name = ts[i + 1].text;
+            if !names.insert(name.to_owned()) {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i + 1].span.clone(),
+                    format!("duplicate member '{name}'"),
+                    "rename one declaration",
+                ));
+            }
+            let rest = &ts[i + 2..line_stop];
+            let eq = rest.iter().position(|t| t.text == "=");
+            let inferred = eq.is_some_and(|j| j > 0 && rest[j - 1].text == ":");
+            let type_end = eq
+                .map(|j| if inferred { j - 1 } else { j })
+                .unwrap_or(rest.len());
+            let type_name = if type_end > 0 && rest[0].text == ":" {
+                Some(text(source, &rest[1..type_end]))
+            } else {
+                None
+            };
+            if type_end > 0 && rest[0].text != ":" {
+                return Err(diag(
+                    path,
+                    source,
+                    rest[0].span.clone(),
+                    "invalid field declaration",
+                    "write var name: Type = value or var name := value",
+                ));
+            }
+            let initializer = eq.map(|j| text(source, &rest[j + 1..]));
+            if initializer.as_deref() == Some("") || type_name.as_deref() == Some("") {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "incomplete field declaration",
+                    "supply a type and/or initializer",
+                ));
+            }
+            header.schema.fields.push(Field {
+                name: name.into(),
+                type_name,
+                private: modifiers.contains(&"private"),
+                is_static: modifiers.contains(&"static"),
+                reactive: modifiers.contains(&"reactive"),
+                ready: annotations.iter().any(|a| a == "ready"),
+                annotations,
+                line: current_line,
+            });
+            fields.push(FieldDecl {
+                name: name.into(),
+                initializer,
+                inferred,
+                range: ts[start].span.start..line_end(source, ts[start].span.start),
+            });
+            i = line_stop;
+            continue;
+        }
+        if matches!(kind, "func" | "signal" | "on") {
+            if !annotations.is_empty() {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[start].span.clone(),
+                    "@ready only applies to var",
+                    "remove the annotation or apply it to a field",
+                ));
+            }
+            let open = (i + 1..line_stop)
+                .find(|j| ts[*j].text == "(")
+                .ok_or_else(|| {
+                    diag(
+                        path,
+                        source,
+                        ts[i].span.clone(),
+                        "missing parameter list",
+                        "add parentheses to the declaration",
+                    )
+                })?;
+            let name = text(source, &ts[i + 1..open]);
+            if (kind != "on" && !valid_identifier(&name)) || name.is_empty() {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "invalid declaration name",
+                    "supply a valid name",
+                ));
+            }
+            if kind != "on" && !names.insert(name.clone()) {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    format!("duplicate member '{name}'"),
+                    "rename one declaration",
+                ));
+            }
+            let mut depth = 1;
+            let mut close = open + 1;
+            while close < line_stop && depth > 0 {
+                match ts[close].text {
+                    "(" => depth += 1,
+                    ")" => depth -= 1,
+                    _ => {}
+                };
+                close += 1;
+            }
+            if depth != 0 {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[open].span.clone(),
+                    "unterminated parameter list",
+                    "close the parentheses on the declaration line",
+                ));
+            }
+            let close = close - 1;
+            let params = parameters(path, source, &ts[open + 1..close])?;
+            if kind == "signal" {
+                if close + 1 != line_stop {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[close].span.clone(),
+                        "unexpected tokens after signal",
+                        "remove trailing tokens",
+                    ));
+                }
+                header.schema.signals.push(Signal {
+                    name,
+                    params,
+                    line: current_line,
+                });
+                i = line_stop;
+                continue;
+            }
+            let returns = if kind == "func" && close + 1 < line_stop && ts[close + 1].text == ":" {
+                Some(text(source, &ts[close + 2..line_stop]))
+            } else {
+                None
+            };
+            if kind == "func" && close + 1 < line_stop && returns.is_none() {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[close + 1].span.clone(),
+                    "body must start on a new line",
+                    "put the function body on the next line",
+                ));
+            }
+            let end = block_end(&ts, line_stop).ok_or_else(|| {
+                diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "unterminated function or handler",
+                    "add an end for this declaration",
+                )
+            })?;
+            let method_kind = if modifiers.contains(&"private") {
+                MethodKind::Private
+            } else if modifiers.contains(&"static") {
+                MethodKind::Static
+            } else if modifiers.contains(&"override") {
+                MethodKind::Override
+            } else {
+                MethodKind::Public
+            };
+            if kind == "func" {
+                header.schema.methods.push(Method {
+                    name: name.clone(),
+                    kind: method_kind,
+                    params: params.clone(),
+                    returns: returns.clone(),
+                    line: current_line,
+                });
+            } else {
+                let order = order_clause(path, source, &ts[close + 1..line_stop])?;
+                header.schema.ons.push(Handler {
+                    target: name.clone(),
+                    params: params.clone(),
+                    order,
+                    line: current_line,
+                });
+            }
+            let header_end = line_end(source, ts[start].span.start);
+            let body_start = if header_end < source.len() {
+                header_end + 1
+            } else {
+                header_end
+            };
+            functions.push(FunctionDecl {
+                name,
+                kind: method_kind,
+                params,
+                returns,
+                header: ts[start].span.start..header_end,
+                body: body_start..ts[end].span.start,
+                end: ts[end].span.start..ts[end].span.end,
+                line: current_line,
+                handler: kind == "on",
+            });
+            i = end + 1;
+            continue;
+        }
+        if !modifiers.is_empty() || !annotations.is_empty() {
+            return Err(diag(
+                path,
+                source,
+                ts[start].span.clone(),
+                "unexpected modifiers",
+                "place modifiers before var or func",
+            ));
+        }
+        if matches!(kind, "local" | "type" | "export") {
+            if ts[i..line_stop].iter().any(|t| t.text == "function") {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "top-level local functions are not yet supported",
+                    "move this helper into a private func",
+                ));
+            }
+            passthrough.push(ts[start].span.start..line_end(source, ts[start].span.start));
+            i = line_stop;
+            continue;
+        }
+        return Err(Diagnostic::error(
+            "MINT0102",
+            path,
+            source,
+            ts[i].span.clone(),
+            "code outside func",
+            "move this statement into a func or use a top-level local",
+        )
+        .into());
+    }
+    Ok(ParsedClass {
+        header,
+        fields,
+        functions,
+        passthrough,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fields_methods_and_nested_blocks() {
+        let s = "className Warrior\nvar hp := 100\nprivate var secret: number = 0\nfunc Damage(amount: number)\n if amount > 0 then\n  hp -= amount\n end\nend\n";
+        let c = parse_class(Path::new("Warrior.mint"), s, Some(Side::Shared)).unwrap();
+        assert_eq!(c.fields.len(), 2);
+        assert_eq!(c.functions.len(), 1);
+        assert!(s[c.functions[0].body.clone()].contains("hp -= amount"));
+        assert_eq!(c.header.schema.methods[0].params[0].name, "amount");
+    }
+    #[test]
+    fn rejects_bad_order_and_top_level_code() {
+        for s in ["reactive private var x = 1\n", "print(1)\n"] {
+            assert!(parse_class(Path::new("X.mint"), s, Some(Side::Shared)).is_err());
+        }
+    }
+    #[test]
+    fn parses_signal_and_handler() {
+        let s = "signal Died(reason: string)\non Heartbeat(dt: number)\n print(dt)\nend\n";
+        let c = parse_class(Path::new("X.mint"), s, Some(Side::Shared)).unwrap();
+        assert_eq!(c.header.schema.signals.len(), 1);
+        assert_eq!(c.header.schema.ons.len(), 1);
+        let c = parse_class(
+            Path::new("X.mint"),
+            "on Heartbeat(dt: number) after Foo, Bar priority -2\nend\n",
+            Some(Side::Shared),
+        )
+        .unwrap();
+        assert_eq!(c.header.schema.ons[0].order.after, ["Foo", "Bar"]);
+        assert_eq!(c.header.schema.ons[0].order.priority, Some(-2));
+    }
+}

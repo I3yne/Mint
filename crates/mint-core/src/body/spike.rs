@@ -46,6 +46,7 @@ struct ResolverCollector {
     repeat_extensions: Vec<Option<usize>>,
     bindings: Vec<Binding>,
     references: Vec<NameReference>,
+    direct_calls: BTreeSet<usize>,
     helpers: Vec<HelperRange>,
     type_depth: usize,
 }
@@ -227,6 +228,13 @@ impl Visitor for ResolverCollector {
         if self.type_depth == 0 {
             if let ast::Prefix::Name(token) = call.prefix() {
                 self.add_reference(token);
+                if matches!(
+                    call.suffixes().next(),
+                    Some(ast::Suffix::Call(ast::Call::AnonymousCall(_)))
+                ) {
+                    self.direct_calls
+                        .insert(token.token().start_position().bytes());
+                }
             }
         }
     }
@@ -262,6 +270,17 @@ pub struct ResolveDiagnostic {
 pub fn resolve_body(
     body: &str,
     fields: &[String],
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<(String, usize), Vec<ResolveDiagnostic>> {
+    resolve_body_with_methods(body, fields, &[], params, method_line)
+}
+
+/// Resolve fields and public instance methods while retaining original trivia.
+pub fn resolve_body_with_methods(
+    body: &str,
+    fields: &[String],
+    methods: &[String],
     params: &[ParamSpec],
     method_line: usize,
 ) -> Result<(String, usize), Vec<ResolveDiagnostic>> {
@@ -314,9 +333,10 @@ pub fn resolve_body(
     }
 
     let field_set = fields.iter().cloned().collect::<BTreeSet<_>>();
+    let method_set = methods.iter().cloned().collect::<BTreeSet<_>>();
     let mut diagnostics = Vec::new();
     for binding in &collector.bindings {
-        if field_set.contains(&binding.name) {
+        if field_set.contains(&binding.name) || method_set.contains(&binding.name) {
             diagnostics.push(ResolveDiagnostic {
                 location: binding.location.clone(),
                 message: format!(
@@ -333,7 +353,9 @@ pub fn resolve_body(
     }
     let mut edits = Vec::new();
     for reference in unique_refs.values() {
-        if !field_set.contains(&reference.name) {
+        let is_field = field_set.contains(&reference.name);
+        let is_method = method_set.contains(&reference.name);
+        if !is_field && !is_method {
             continue;
         }
         let local_binding = collector.bindings.iter().any(|binding| {
@@ -357,8 +379,16 @@ pub fn resolve_body(
                     helper.name, reference.name, reference.name
                 ),
             });
+        } else if is_method && !collector.direct_calls.contains(&reference.start) {
+            diagnostics.push(ResolveDiagnostic {
+                location: reference.location.clone(),
+                message: format!(
+                    "method '{}' used as a value; wrap it in an explicit closure",
+                    reference.name
+                ),
+            });
         } else {
-            edits.push(reference.start);
+            edits.push((reference.start, if is_method { "self:" } else { "self." }));
         }
     }
 
@@ -370,8 +400,8 @@ pub fn resolve_body(
     let mut output = wrapped;
     edits.sort_unstable();
     let edit_count = edits.len();
-    for offset in edits.into_iter().rev() {
-        output.insert_str(offset, "self.");
+    for (offset, prefix) in edits.into_iter().rev() {
+        output.insert_str(offset, prefix);
     }
     Ok((output, edit_count))
 }

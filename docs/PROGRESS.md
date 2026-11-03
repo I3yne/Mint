@@ -88,7 +88,11 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 
 ## Current checkpoint
 
-M1 in progress: config parsing, ariadne-based diagnostics, versioned schema, lossless contextual lexer, and a preliminary side-aware index with explicit import-cycle detection have unit tests. Initial header parsing and enum/struct recognition have unit tests; field/function/signal/on parsing, parser/index integration and golden/error harness remain unimplemented. Next extend `parser` to parse declarations and blocks according to sections 5 and 6; avoid presenting M1 as complete. Run `scripts/setup-tools.sh` then `scripts/check-all.sh`. M0's clean-checkout and fully pinned checks remain outstanding.
+The owner accepted sandbox fallback tool versions and designated `vendor/` as the vendor directory (D008). Local pinned-version verification is handed off in `STUDIO_TODO.md`; do not spend further sandbox effort on it.
+
+**Vertical slice works, but M1–M3 are not complete.** `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
+
+**Next exact step:** extend `crates/mint-core/src/skeleton.rs` to parse enum/struct files and multi-line top-level Luau/local functions without losing source spans; add golden/error fixtures for modifier/annotation order, nested blocks and parser failures. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -98,3 +102,10 @@ M1 in progress: config parsing, ariadne-based diagnostics, versioned schema, los
 - The baseline check covers Rust formatting, clippy, 16 Rust tests and data regeneration only; it does not yet establish analyzer-clean output, runtime behavior, examples or VSIX packaging.
 
 - Added an incremental header parser with contextual recognition, side/header validation, names/tags/services/pool metadata and enum/struct kind detection. This is not yet a complete skeleton parser; member declarations and bodies are the next work item. Rust suite now has 20 passing tests on the marked fallback.
+
+## Session 2026-11-03 — first end-to-end class slice
+
+- Added skeleton parsing for fields, functions, signals, handlers and ordering metadata; body spans retain original text. The build currently emits only ordinary fields and public methods, and rejects signals, handlers, inheritance, statics, reactive/ready fields, private functions and other unsupported constructs. Enum/struct bodies and full top-level Luau parsing remain open.
+- Added preliminary parser/index/build integration, duplicate named-class diagnostics, public-method and field body rewriting, parameter-shadow and method-value errors, simple inference and complex-default helpers. Added the CLI `build` and `schema` commands. Source mapping and full import graph resolution remain open.
+- Added a golden fixture, CLI error/integration tests and `scripts/check-slice.sh`: the generated output passes `luau-lsp` with both solvers and runs in Lune with field mutation, default arguments and a method call. `scripts/check-all.sh` runs the full slice on the owner-approved fallback toolchain.
+- The sandbox fallback is accepted permanently by the owner; local verification of the original pins is listed in `STUDIO_TODO.md`. Existing `vendor/` is authoritative. No vendor sources were modified or copied.

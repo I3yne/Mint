@@ -1,0 +1,435 @@
+//! A deliberately limited vertical slice for self-contained classes.
+//! Unsupported features are rejected rather than silently miscompiled.
+use crate::{
+    body::{ParamSpec, SourceLocation, resolve_body_with_methods},
+    config::Side,
+    diagnostics::{Diagnostic, Diagnostics, Result, Span},
+    lexer::tokenize,
+    schema::{Field, MethodKind, Parameter},
+    skeleton::{ParsedClass, parse_class},
+};
+use std::path::Path;
+
+struct Edit {
+    start: usize,
+    end: usize,
+    text: String,
+}
+fn err(
+    path: &Path,
+    source: &str,
+    span: Span,
+    code: &'static str,
+    msg: impl Into<String>,
+    fix: &str,
+) -> Diagnostics {
+    Diagnostic::error(code, path, source, span, msg, fix).into()
+}
+fn infer_type(expr: &str) -> Option<&'static str> {
+    let x = expr.trim();
+    if x == "true" || x == "false" {
+        Some("boolean")
+    } else if x.parse::<f64>().is_ok() {
+        Some("number")
+    } else if (x.starts_with('"') && x.ends_with('"')) || (x.starts_with('\'') && x.ends_with('\''))
+    {
+        Some("string")
+    } else {
+        None
+    }
+}
+fn parameter_type(p: &Parameter) -> String {
+    let t = p.type_name.as_deref().unwrap_or("any");
+    if p.default.is_some() && !t.ends_with('?') {
+        format!("{t}?")
+    } else {
+        t.into()
+    }
+}
+fn param_decl(params: &[Parameter]) -> String {
+    params
+        .iter()
+        .map(|p| format!("{}: {}", p.name, parameter_type(p)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+fn argument_name(params: &[Parameter], index: usize) -> String {
+    if params[index].default.is_none() {
+        return params[index].name.clone();
+    }
+    let mut name = format!("__mint_arg_{index}");
+    while params.iter().any(|p| p.name == name) {
+        name.push('_');
+    }
+    name
+}
+fn signature_decl(params: &[Parameter]) -> String {
+    params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!("{}: {}", argument_name(params, i), parameter_type(p)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn properties(fields: &[Field], types: &[String], private: bool) -> String {
+    fields
+        .iter()
+        .zip(types)
+        .filter(|(f, _)| f.private == private)
+        .map(|(f, t)| format!("{}: {}", f.name, t))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn compile(
+    path: &Path,
+    source: &str,
+    default_side: Option<Side>,
+) -> Result<(String, ParsedClass)> {
+    let class = parse_class(path, source, default_side)?;
+    let schema = &class.header.schema;
+    let name = &schema.name;
+    if !crate::config::valid_identifier(name) {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "file name is not a valid class identifier",
+            "rename the file to a valid identifier",
+        ));
+    }
+    if schema.parent != "Object"
+        || !class.header.services.is_empty()
+        || class.header.pooled
+        || !schema.tags.is_empty()
+        || schema.dynamic_tags
+        || !schema.tracked_tags.is_empty()
+        || !schema.signals.is_empty()
+        || !schema.ons.is_empty()
+    {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "this build slice does not yet support inheritance, services, pooling, tags, signals or handlers",
+            "remove the unsupported feature until its milestone is implemented",
+        ));
+    }
+    if schema
+        .fields
+        .iter()
+        .any(|f| f.is_static || f.reactive || f.ready)
+        || class
+            .functions
+            .iter()
+            .any(|f| !matches!(f.kind, MethodKind::Public))
+    {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "this build slice does not yet support static, reactive, ready, private or override functions",
+            "use ordinary fields and public funcs for now",
+        ));
+    }
+    if let Some(field) = class.fields.iter().find(|field| field.name == "new") {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, field.range.start, field.range.end),
+            "MINT0101",
+            "new is reserved for the constructor",
+            "rename this field",
+        ));
+    }
+    let mut types = Vec::new();
+    for (field, decl) in schema.fields.iter().zip(&class.fields) {
+        let ty = field.type_name.clone().or_else(|| {
+            decl.initializer
+                .as_deref()
+                .and_then(infer_type)
+                .map(str::to_owned)
+        });
+        let Some(ty) = ty else {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, decl.range.start, decl.range.end),
+                "MINT0401",
+                format!("cannot infer type of '{}'", field.name),
+                "write an explicit type annotation",
+            ));
+        };
+        types.push(ty);
+    }
+    let mut edits: Vec<Edit> = Vec::new();
+    let header_tokens = tokenize(path, source)?;
+    let header_lines = header_tokens
+        .iter()
+        .filter(|t| !t.trivia && !t.text.is_empty() && t.span.start < class.header.member_offset)
+        .map(|t| t.span.line)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut offset = 0;
+    for (index, line) in source.split_inclusive('\n').enumerate() {
+        let end = offset + line.trim_end_matches('\n').len();
+        if header_lines.contains(&(index + 1)) {
+            edits.push(Edit {
+                start: offset,
+                end,
+                text: String::new(),
+            });
+        }
+        offset += line.len();
+    }
+    for field in &class.fields {
+        let text = field
+            .initializer
+            .as_deref()
+            .filter(|expr| infer_type(expr).is_none() && *expr != "nil")
+            .map(|expr| format!("local function __def_{}() return {} end", field.name, expr))
+            .unwrap_or_default();
+        edits.push(Edit {
+            start: field.range.start,
+            end: field.range.end,
+            text,
+        });
+    }
+    let field_names = schema
+        .fields
+        .iter()
+        .map(|f| f.name.clone())
+        .collect::<Vec<_>>();
+    for f in &class.functions {
+        if f.name == "new" {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, f.header.start, f.header.end),
+                "MINT0101",
+                "new is reserved for the constructor",
+                "rename this func",
+            ));
+        }
+        let body = &source[f.body.clone()];
+        let body_tokens = tokenize(path, body).map_err(|mut errors| {
+            for diagnostic in &mut errors.0 {
+                diagnostic.span = Span::new(
+                    source,
+                    f.body.start + diagnostic.span.start,
+                    f.body.start + diagnostic.span.end,
+                );
+            }
+            errors
+        })?;
+        let significant: Vec<_> = body_tokens
+            .iter()
+            .filter(|t| !t.trivia && !t.text.is_empty())
+            .collect();
+        for (i, token) in significant.iter().enumerate() {
+            if token.text == "super" && (i == 0 || !matches!(significant[i - 1].text, "." | ":")) {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(
+                        source,
+                        f.body.start + token.span.start,
+                        f.body.start + token.span.end,
+                    ),
+                    "MINT0314",
+                    "super is not supported by this build slice",
+                    "use a class without inheritance until super is implemented",
+                ));
+            }
+        }
+        let method_names = schema
+            .methods
+            .iter()
+            .map(|m| m.name.clone())
+            .collect::<Vec<_>>();
+        let signature_tokens = tokenize(path, &source[f.header.clone()])?;
+        let mut specs = Vec::new();
+        for p in &f.params {
+            let position = signature_tokens
+                .iter()
+                .find(|t| !t.trivia && t.text == p.name)
+                .map(|t| {
+                    Span::new(
+                        source,
+                        f.header.start + t.span.start,
+                        f.header.start + t.span.end,
+                    )
+                });
+            specs.push(ParamSpec {
+                name: p.name.clone(),
+                source_location: position.map(|at| SourceLocation {
+                    line: at.line,
+                    column: at.column,
+                }),
+            });
+        }
+        let wrapped_body = format!("\n{body}");
+        let (rewritten,_) = resolve_body_with_methods(&wrapped_body,&field_names,&method_names,&specs,f.line).map_err(|errors|Diagnostics(errors.into_iter().map(|d|{
+            let code=if d.message.contains("shadowing"){"MINT0311"}else if d.message.contains("plain local function"){"MINT0310"}else if d.message.contains("used as a value"){"MINT0312"}else{"MINT0301"};
+            Diagnostic::error(code,path,source,Span::at_line_column(source,d.location.line,d.location.column),d.message,if code=="MINT0301"{"Mint's parser (full-moon 3.0.0) does not support this syntax. Move this code into a plain .luau module and call it."}else{"rename the binding or use a Mint method"})
+        }).collect()))?;
+        let prefix = format!(
+            "{}local function __mint_body({}) ",
+            "\n".repeat(f.line.saturating_sub(1)),
+            f.params
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let rewritten_body = rewritten
+            .strip_prefix(&prefix)
+            .and_then(|s| s.strip_suffix("\nend\n"))
+            .and_then(|s| s.strip_prefix('\n'))
+            .expect("resolver preserves wrapper");
+        edits.push(Edit {
+            start: f.body.start,
+            end: f.body.end,
+            text: rewritten_body.to_owned(),
+        });
+        let params = signature_decl(&f.params);
+        let comma = if params.is_empty() { "" } else { ", " };
+        let ret = f
+            .returns
+            .as_ref()
+            .map(|s| format!(": {s}"))
+            .unwrap_or_default();
+        let defaults = f
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                p.default.as_ref().map(|v| {
+                    let arg = argument_name(&f.params, i);
+                    let ty = p.type_name.as_deref().unwrap_or("any");
+                    format!(
+                        " if {arg} == nil then {arg} = {v} end; local {}: {ty} = {arg} :: {ty}",
+                        p.name
+                    )
+                })
+            })
+            .collect::<String>();
+        edits.push(Edit {
+            start: f.header.start,
+            end: f.header.end,
+            text: format!(
+                "function {name}.{}(self: {name}Internal{comma}{params}){ret}{defaults}",
+                f.name
+            ),
+        });
+    }
+    edits.sort_by_key(|e| e.start);
+    if edits.windows(2).any(|w| w[0].end > w[1].start) {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "overlapping compiler edits",
+            "report this compiler bug",
+        ));
+    }
+    let mut out = source.to_owned();
+    for e in edits.iter().rev() {
+        if source[e.start..e.end]
+            .bytes()
+            .filter(|x| *x == b'\n')
+            .count()
+            != e.text.bytes().filter(|x| *x == b'\n').count()
+        {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, e.start, e.end),
+                "MINT0101",
+                "compiler edit changed source line count",
+                "report this compiler bug",
+            ));
+        }
+        out.replace_range(e.start..e.end, &e.text);
+    }
+    let mut insert = 0;
+    for line in out.split_inclusive('\n') {
+        if line.trim_start().starts_with("--!") {
+            insert += line.len()
+        } else {
+            break;
+        }
+    }
+    out.insert_str(
+        insert,
+        &format!("local {name} = {{}} :: any; {name}.__index = {name}; "),
+    );
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    let mut public = properties(&schema.fields, &types, false);
+    for m in &schema.methods {
+        if !public.is_empty() {
+            public.push_str(", ");
+        }
+        let args = param_decl(&m.params);
+        let comma = if args.is_empty() { "" } else { ", " };
+        public.push_str(&format!(
+            "{}: (self: {name}{comma}{args}) -> {}",
+            m.name,
+            m.returns.as_deref().unwrap_or("()")
+        ));
+    }
+    let private = properties(&schema.fields, &types, true);
+    out.push_str(&format!("-- [mint] generated\nexport type {name} = {{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
+    let init = class.functions.iter().find(|f| f.name == "_init");
+    let params = init.map(|f| f.params.as_slice()).unwrap_or(&[]);
+    let decl = param_decl(params);
+    let args = params
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let values = class
+        .fields
+        .iter()
+        .map(|f| {
+            let expr = f.initializer.as_deref().unwrap_or("nil");
+            let value = if infer_type(expr).is_some() || expr == "nil" {
+                expr.to_owned()
+            } else {
+                format!("__def_{}()", f.name)
+            };
+            format!("{} = {}", f.name, value)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    out.push_str(&format!("function {name}.new({decl}): {name}\n    local self = (setmetatable({{ {values} }} :: any, {name}) :: any) :: {name}Internal\n"));
+    if init.is_some() {
+        out.push_str(&format!("    self:_init({args})\n"));
+    }
+    out.push_str(&format!("    return self\nend\nreturn {name}\n"));
+    Ok((out, class))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn basic_class_preserves_lines_and_rewrites_fields() {
+        let src = "--!strict\nclassName Warrior\nvar hp := 100\nfunc Damage(amount: number)\n    hp -= amount\nend\n";
+        let (out, _) = compile(Path::new("Warrior.mint"), src, Some(Side::Shared)).unwrap();
+        assert!(out.lines().nth(4).unwrap().contains("self.hp -= amount"));
+        assert!(out.contains("export type Warrior"));
+        assert!(full_moon::parse(&out).is_ok());
+    }
+    #[test]
+    fn no_silent_unsupported_codegen() {
+        let src = "signal Died()\n";
+        assert!(compile(Path::new("A.mint"), src, Some(Side::Shared)).is_err());
+    }
+}

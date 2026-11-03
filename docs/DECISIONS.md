@@ -43,3 +43,9 @@ The implementation plan is authoritative. Entries below record environment disco
 - Choice: Follow section 6.7 and list every API class tagged `Service`, without claiming the tag establishes script security or side availability. Side data remains unverified.
 - Reason: Filtering `NotCreatable` excluded ordinary services such as Players and RunService. A security-reviewed allowlist cannot be inferred reliably from the class tags alone.
 - How to flip: Replace or augment the initial side/security data with evidence from Studio and update its provenance.
+
+## D008 — Owner decisions: sandbox tools and vendor location
+- Question: Must this sandbox continue chasing pinned binary versions or copy supplied libraries into a second vendor tree?
+- Choice: Owner accepts the documented Rust 1.97.0, Lune 0.10.5 and Rojo 7.7.0 fallbacks permanently for this sandbox. Owner will verify the plan's pinned versions locally. Treat the existing `vendor/` directory as the authoritative vendor directory; do not duplicate its contents into `runtime/vendor/`. This supersedes D002's proposed copies and the sandbox-pinned gate in D003–D005.
+- Reason: Focus effort on a working compiler vertical slice; preserve supplied vendor source and licenses.
+- How to flip: Owner changes this decision; locally verify the pinned versions using the handoff in STUDIO_TODO.

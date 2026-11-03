@@ -1,7 +1,9 @@
 //! Body parsing and name resolution. The original spike remains in spikes/.
 mod spike;
 mod syntax;
-pub use spike::{ParamSpec, ResolveDiagnostic, SourceLocation, resolve_body};
+pub use spike::{
+    ParamSpec, ResolveDiagnostic, SourceLocation, resolve_body, resolve_body_with_methods,
+};
 
 #[cfg(test)]
 mod tests {
@@ -96,5 +98,19 @@ local varargs = pass(x, y)
     fn parser_gate_maps_body_line() {
         let errors = resolve_body("\n    local x =\n", &[], &[], 7).unwrap_err();
         assert!(errors[0].location.line >= 8);
+    }
+    #[test]
+    fn instance_method_calls_and_value_diagnostics() {
+        let methods = vec!["Move".to_string()];
+        let (out, _) =
+            resolve_body_with_methods("\nMove(1)\nobj.Move()\n", &[], &methods, &[], 1).unwrap();
+        assert!(out.contains("self:Move(1)"));
+        assert!(out.contains("obj.Move()"));
+        let error =
+            resolve_body_with_methods("\nlocal f = Move\n", &[], &methods, &[], 1).unwrap_err();
+        assert!(error[0].message.contains("used as a value"));
+        let error =
+            resolve_body_with_methods("\nlocal Move = 1\n", &[], &methods, &[], 1).unwrap_err();
+        assert!(error[0].message.contains("shadowing"));
     }
 }

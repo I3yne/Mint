@@ -101,3 +101,18 @@ These items require Roblox Studio or a human. They do not block implementation. 
 - Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
+
+## Owner: verify pinned versions locally
+
+The owner accepted sandbox fallback versions; this does not block implementation. On an unrestricted local machine, install Rust/cargo 1.99.1, luau-lsp 1.70.1, Lune 0.11.1 and Rojo 7.7.1. Run:
+
+```sh
+rustc --version
+cargo --version
+luau-lsp --version
+lune --version
+rojo --version
+scripts/check-all.sh
+```
+
+Report the versions and failures, if any. Do not copy the sandbox's generated `.cargo/config.toml` or Git-source vendor tree into the local checkout.

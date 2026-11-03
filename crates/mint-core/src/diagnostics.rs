@@ -30,6 +30,23 @@ impl Span {
             column: prefix.rsplit('\n').next().unwrap_or("").chars().count() + 1,
         }
     }
+    /// Map a one-based line and Unicode character column back to a byte span.
+    pub fn at_line_column(source: &str, line_number: usize, column: usize) -> Self {
+        let line = Self::line(source, line_number);
+        let text = &source[line.start..line.end];
+        let offset = text
+            .char_indices()
+            .nth(column.saturating_sub(1))
+            .map(|(i, _)| i)
+            .unwrap_or(text.len());
+        let start = line.start + offset;
+        let end = source[start..]
+            .chars()
+            .next()
+            .map(|c| start + c.len_utf8())
+            .unwrap_or(start);
+        Self::new(source, start, end)
+    }
     pub fn line(source: &str, line_number: usize) -> Self {
         let mut start = 0;
         for _ in 1..line_number.max(1) {
@@ -110,7 +127,7 @@ impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}: {:?}: {}: {}:{}: {}\nfix: {}",
+            "{}: {:?}: {}: {}:{}:{}\nfix: {}",
             self.code,
             self.severity,
             self.message,

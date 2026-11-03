@@ -35,7 +35,7 @@ fi
 # relabeled as the requested versions.
 fetch_tool() {
   local repo=$1 tag=$2 asset=$3 binary=$4 version=$5
-  if [[ -x "tools/$binary" ]] && "tools/$binary" --version | grep -q "$version"; then return; fi
+  if [[ -x "tools/$binary" ]]; then return; fi
   if curl -fL --connect-timeout 8 --max-time 90 "https://github.com/$repo/releases/download/$tag/$asset" -o "/tmp/mint-bootstrap/$asset"; then
     unzip -o "/tmp/mint-bootstrap/$asset" -d tools >/dev/null; chmod +x "tools/$binary"
   fi
