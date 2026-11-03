@@ -121,6 +121,19 @@ pub fn build_target(root: &Path, target_kind: BuildTarget) -> Result<Vec<PathBuf
 pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport> {
     let (config, config_diagnostics) = Config::load(root)?;
     let mut warnings = config_diagnostics.0;
+    if target_kind == BuildTarget::Lune && config.registry == crate::config::Registry::Lazy {
+        warnings.push(
+            Diagnostic::error(
+                "MINT0603",
+                root.join("mint.config"),
+                "",
+                Span::new("", 0, 0),
+                "Lune may not allow uncached require inside a lazy registry metamethod",
+                "use registry = eager or preload modules before accessing a lazy registry",
+            )
+            .warning(),
+        );
+    }
     let root = fs::canonicalize(root).map_err(|e| io_error(root, e))?;
     let src = root.join(&config.src);
     let out = root.join(&config.out);
@@ -286,6 +299,49 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         let contents = serde_json::to_string_pretty(&map).expect("source map serializes");
         maps.push((map_path, contents.into_bytes()));
         outputs.push((target, output.into_bytes()));
+    }
+    // Registry membership follows className visibility, not file names.
+    for side in [
+        crate::config::Side::Shared,
+        crate::config::Side::Server,
+        crate::config::Side::Client,
+    ] {
+        let registry_path = out
+            .join(side.as_str())
+            .join(format!("{}.luau", config.registry_name));
+        let visible: Vec<_> = parsed
+            .iter()
+            .enumerate()
+            .filter(|(_, class)| {
+                class.header.schema.class_name.is_some() && side.sees(&class.header.schema.side)
+            })
+            .collect();
+        let rojo = if target_kind == BuildTarget::Roblox && !visible.is_empty() {
+            Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
+        } else {
+            None
+        };
+        let mut entries = Vec::new();
+        for (id, class) in visible {
+            let require = if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &registry_path,
+                    &output_path(id),
+                    &side,
+                    &class.header.schema.side,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&registry_path, &output_path(id))
+            };
+            entries.push(crate::registry::Entry {
+                name: class.header.schema.class_name.clone().unwrap(),
+                require,
+            });
+        }
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let contents = crate::registry::emit(config.registry, &entries);
+        outputs.push((registry_path, contents.into_bytes()));
     }
     let mut paths = std::collections::BTreeSet::new();
     for (path, _) in outputs.iter().chain(&maps) {

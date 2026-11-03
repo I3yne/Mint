@@ -138,3 +138,31 @@ scripts/check-all.sh
 ```
 
 Report the versions and failures, if any. Do not copy the sandbox's generated `.cargo/config.toml` or Git-source vendor tree into the local checkout.
+
+### S15 — Lazy registry can require on first `__index`
+1. In `ReplicatedStorage`, create a ModuleScript named `LazyProbeTarget` with:
+   ```lua
+   print("LazyProbeTarget loaded")
+   return { value = 42 }
+   ```
+2. Create a second ModuleScript named `LazyProbeRegistry` alongside it:
+   ```lua
+   local loaders = { Target = function() return require(script.Parent.LazyProbeTarget) end }
+   local registry = {}
+   return setmetatable(registry, { __index = function(t, key)
+       local load = loaders[key]
+       if not load then return nil end
+       local value = load()
+       rawset(t, key, value)
+       return value
+   end })
+   ```
+3. In a server Script, run:
+   ```lua
+   local registry = require(game:GetService("ReplicatedStorage").LazyProbeRegistry)
+   print("before", rawget(registry, "Target"))
+   print("first", registry.Target.value)
+   print("again", registry.Target.value)
+   ```
+4. Expect `before nil`, one `LazyProbeTarget loaded`, and two `42` values without a yield-boundary error. Repeat from a LocalScript. Report Studio version, output and errors. Lune 0.10.5 currently requires preloading before a registry lookup; also retry the pinned Lune 0.11.1 locally.
+- Status: Not run (owner required).

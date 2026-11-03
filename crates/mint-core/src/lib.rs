@@ -11,6 +11,7 @@ pub mod project_loader;
 pub mod schema;
 pub mod skeleton;
 
+pub mod registry;
 pub mod rojo;
 pub mod sides;
 pub mod sourcemap;

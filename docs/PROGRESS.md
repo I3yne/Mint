@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Historical checkpoint (superseded below):** The initial vertical slice worked, while M1–M3 were incomplete. `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** implement M4 eager/lazy registries, manifest/stale cleanup, incremental/watch, `mint init`/`doctor` and `mint check`; then run M4 acceptance. Improve scoped top-level resolution and direct `game:GetService` side detection as part of the remaining build integration.
+**Next exact step:** implement M4 safe manifest/stale cleanup and dependency-aware incremental builds, then watch, `mint init`/`doctor` and `mint check`; finish direct-service side detection and remaining project integration.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -227,3 +227,8 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 - [x] Explicit `service` headers emit `game:GetService` locals on their consumed source line; unbound service references are auto-injected into the prologue and participate in side checking. Class and service references in top-level Luau helpers are indexed as well.
 - [x] Added a server golden exercising explicit RunService and automatic DataStoreService, checked with both Rojo-sourcemap analyzer modes. Targeted tests, the Rojo integration fixture, and clippy pass.
 - [ ] Direct `game:GetService("...")` side detection and exact file-local activation ordering need refinement; current automatic name discovery handles unbound service names.
+
+### M4 registries checkpoint
+- [x] Generate configurable eager/lazy registries for each side with className-only membership and shared visibility. Eager facades are inferred from require results; lazy facades intentionally degrade to string-keyed `any`. Classes do not import registries.
+- [x] Both modes are analyzer-clean in both solvers. Lune verifies eager membership, side isolation, cached lazy access and a synchronous-stub first-load/caching test. The fallback Lune 0.10.5 cannot yield on an uncached require inside `__index`; MINT0603 warns, D013 documents the limitation, and S15 is a paste-ready Studio/pinned-Lune test.
+- [ ] Bootstrap files/startup behavior are not emitted yet; they depend on the M6 scheduler/runtime rather than a misleading no-op script.

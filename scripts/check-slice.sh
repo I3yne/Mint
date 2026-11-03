@@ -75,6 +75,7 @@ for solver in true false; do
   if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; echo 'Class inference analyzer diagnostics.' >&2; exit 1; fi
 done
 tools/lune run "$tmp/class-inference/run.luau"
+tools/lune run "$tmp/class-inference/registry-run.luau"
 python3 - "$tmp" <<'PY'
 from pathlib import Path
 import sys

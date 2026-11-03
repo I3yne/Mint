@@ -67,3 +67,9 @@ Inherited constructors obtain a fresh table from the generated parent `__fields(
 
 ### D012 — Passthrough side precedence
 A plain `.luau` file's exact first-line `--@server`, `--@client`, or `--@shared` marker takes precedence over its `.server.luau`/`.client.luau` suffix; otherwise the suffix determines the side, and an unmarked file is shared. Contents are copied byte-for-byte and never parsed. To flip the precedence, change `passthrough_side` and its integration test.
+
+### D013 — Lazy registry and Lune's yielding require
+- Question: Lune 0.10.5 uses an asynchronous require that cannot yield across an `__index` metamethod on first load; how should lazy registries be tested?
+- Choice: Keep the specified Roblox lazy `__index`/require design and issue non-fatal MINT0603 for `--target lune` with `registry = lazy`. Test true load-once behavior with a synchronous test-only require stub, and test real module identity/caching in Lune after preloading. The lazy facade is `{[string]: any}`, so its field types intentionally degrade.
+- Reason: Changing lazy registries to eager loading for Lune would silently violate their semantics. The sandbox's fallback Lune is not the pinned 0.11.1; Studio and the pinned version need separate verification.
+- How to flip: If owner verification shows non-yielding first-load support, remove the warning and preloads; if Studio exhibits the same failure, redesign the registry API instead of silently loading eagerly.

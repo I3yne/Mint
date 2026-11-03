@@ -17,6 +17,11 @@ fn temp() -> PathBuf {
             .as_nanos()
     ));
     fs::create_dir_all(p.join("src")).unwrap();
+    fs::copy(
+        fixture().join("default.project.json"),
+        p.join("default.project.json"),
+    )
+    .unwrap();
     p
 }
 #[test]
@@ -276,5 +281,39 @@ fn passthrough_files_preserve_bytes_and_side_annotations() {
             *contents
         );
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn registries_follow_side_visibility_and_configurable_name() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("registryName = Classes", "registryName = Index");
+    fs::write(root.join("mint.config"), config).unwrap();
+    fs::write(root.join("src/Common.mint"), "className Common\n").unwrap();
+    fs::write(root.join("src/Server.mint"), "@server\nclassName Realm\n").unwrap();
+    fs::write(root.join("src/Client.mint"), "@client\nclassName Realm\n").unwrap();
+    fs::write(root.join("src/Unnamed.mint"), "var x := 1\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let shared = fs::read_to_string(root.join("out/shared/Index.luau")).unwrap();
+    let server = fs::read_to_string(root.join("out/server/Index.luau")).unwrap();
+    let client = fs::read_to_string(root.join("out/client/Index.luau")).unwrap();
+    assert!(
+        shared.contains("Common = ") && !shared.contains("Realm = ") && !shared.contains("Unnamed")
+    );
+    assert!(server.contains("Common = ") && server.contains("./Server"));
+    assert!(client.contains("Common = ") && client.contains("./Client"));
+    assert!(!root.join("out/shared/Classes.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
