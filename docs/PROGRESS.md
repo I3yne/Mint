@@ -258,3 +258,8 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 - [x] Detect literal `game:GetService(...)` calls in method bodies, field/default expressions and top-level helpers for side diagnostics without generating redundant service locals. Local/parameter `game` shadowing is respected; dynamic and escaped service names are not statically evaluated.
 - [x] Value import discovery, auto-service injection and method/static-expression resolution now use file-local bindings only after their declaration. A local initializer can still refer to a same-named project class before its own binding activates. Targeted ordering, shadowing, side, unresolved-name and workspace tests plus clippy pass.
 - [ ] Next: `typeof` value-expression indexing, then full acceptance and remaining edge cases.
+
+### M4 `typeof` value-dependency checkpoint
+- [x] Lexically collect unbound value references inside `typeof(...)` from annotations, method bodies and top-level type declarations; project-class references participate in import, side and cycle checks. Local/parameter shadowing and original byte offsets are covered by unit tests.
+- [x] Added a client class whose only Score dependency is through `typeof(Score.new())`; the basic example remains analyzer-clean, Rojo-buildable and Lune-runnable. Rojo integration and clippy pass.
+- [ ] Next: run complete M4 acceptance and address failures, then continue first unchecked milestone.

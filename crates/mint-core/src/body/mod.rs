@@ -5,7 +5,7 @@ mod type_refs;
 pub use spike::{
     FreeReference, ParamSpec, ResolveContext, ResolveDiagnostic, SourceLocation,
     direct_service_references, free_references, resolve_body, resolve_body_with_context,
-    resolve_body_with_context_edits, resolve_body_with_methods,
+    resolve_body_with_context_edits, resolve_body_with_methods, typeof_value_references,
 };
 pub use type_refs::{TypeReference, type_references};
 
@@ -173,6 +173,14 @@ local varargs = pass(x, y)
             errors.iter().map(|e| e.code).collect::<Vec<_>>(),
             ["MINT0313", "MINT0320"]
         );
+    }
+    #[test]
+    fn typeof_value_refs_respect_lexical_bindings_and_offsets() {
+        let source = "local localValue = 1\nlocal x: typeof(Project.new()) = nil :: any\nlocal y: typeof(localValue) = nil :: any\n";
+        let refs = typeof_value_references(source, &[]).unwrap();
+        assert_eq!(refs.len(), 1, "{refs:?}");
+        assert_eq!(refs[0].0, "Project");
+        assert!(source[refs[0].1..].starts_with("Project"));
     }
 }
 

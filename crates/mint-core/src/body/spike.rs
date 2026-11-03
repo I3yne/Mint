@@ -74,6 +74,9 @@ struct ResolverCollector {
     super_calls: BTreeMap<usize, SuperCall>,
     helpers: Vec<HelperRange>,
     type_depth: usize,
+    capture_typeof: bool,
+    typeof_depths: Vec<usize>,
+    typeof_ranges: Vec<(usize, usize)>,
 }
 
 fn range_of<N: Node>(node: &N) -> Option<(usize, usize)> {
@@ -241,12 +244,26 @@ impl Visitor for ResolverCollector {
         }
     }
 
-    fn visit_type_info(&mut self, _info: &ast::luau::TypeInfo) {
-        self.type_depth += 1;
+    fn visit_type_info(&mut self, info: &ast::luau::TypeInfo) {
+        if self.capture_typeof
+            && let ast::luau::TypeInfo::Typeof { inner, .. } = info
+        {
+            self.typeof_depths.push(self.type_depth);
+            self.type_depth = 0;
+            if let Some(range) = range_of(inner.as_ref()) {
+                self.typeof_ranges.push(range);
+            }
+        } else {
+            self.type_depth += 1;
+        }
     }
 
-    fn visit_type_info_end(&mut self, _info: &ast::luau::TypeInfo) {
-        self.type_depth = self.type_depth.saturating_sub(1);
+    fn visit_type_info_end(&mut self, info: &ast::luau::TypeInfo) {
+        if self.capture_typeof && matches!(info, ast::luau::TypeInfo::Typeof { .. }) {
+            self.type_depth = self.typeof_depths.pop().unwrap_or(0);
+        } else {
+            self.type_depth = self.type_depth.saturating_sub(1);
+        }
     }
 
     fn visit_function_call(&mut self, call: &ast::FunctionCall) {
@@ -642,6 +659,7 @@ fn collect_references(
     body: &str,
     params: &[ParamSpec],
     method_line: usize,
+    capture_typeof: bool,
 ) -> Result<ResolverCollector, Vec<ResolveDiagnostic>> {
     let param_names = params
         .iter()
@@ -668,7 +686,10 @@ fn collect_references(
             })
             .collect::<Vec<_>>()
     })?;
-    let mut collector = ResolverCollector::default();
+    let mut collector = ResolverCollector {
+        capture_typeof,
+        ..ResolverCollector::default()
+    };
     collector.visit_ast(&parsed);
     Ok(collector)
 }
@@ -680,12 +701,42 @@ fn is_free(bindings: &[Binding], reference: &NameReference) -> bool {
             && binding.activation <= reference.start
     })
 }
+/// Unbound value references inside typeof expressions, with byte offsets in the chunk.
+pub fn typeof_value_references(
+    body: &str,
+    params: &[ParamSpec],
+) -> Result<Vec<(String, usize)>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, 1, true)?;
+    let param_names = params
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let prefix = format!("local function __mint_body({param_names}) ").len();
+    let mut refs = BTreeMap::new();
+    for reference in collector.references {
+        if collector
+            .typeof_ranges
+            .iter()
+            .any(|(start, end)| *start <= reference.start && reference.start < *end)
+            && is_free(&collector.bindings, &reference)
+            && let Some(offset) = reference.start.checked_sub(prefix)
+            && offset < body.len()
+        {
+            refs.entry(offset).or_insert(reference.name);
+        }
+    }
+    Ok(refs
+        .into_iter()
+        .map(|(offset, name)| (name, offset))
+        .collect())
+}
 pub fn direct_service_references(
     body: &str,
     params: &[ParamSpec],
     method_line: usize,
 ) -> Result<Vec<FreeReference>, Vec<ResolveDiagnostic>> {
-    let collector = collect_references(body, params, method_line)?;
+    let collector = collect_references(body, params, method_line, false)?;
     Ok(collector
         .service_calls
         .into_iter()
@@ -701,7 +752,7 @@ pub fn free_references(
     params: &[ParamSpec],
     method_line: usize,
 ) -> Result<Vec<FreeReference>, Vec<ResolveDiagnostic>> {
-    let collector = collect_references(body, params, method_line)?;
+    let collector = collect_references(body, params, method_line, false)?;
     let mut unique = BTreeMap::new();
     for reference in collector.references {
         if is_free(&collector.bindings, &reference) {

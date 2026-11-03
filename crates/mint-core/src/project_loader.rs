@@ -1,6 +1,9 @@
 //! Assemble a side-aware project index from parsed sources before code generation.
 use crate::{
-    body::{ParamSpec, direct_service_references, free_references, prepass, type_references},
+    body::{
+        ParamSpec, direct_service_references, free_references, prepass, type_references,
+        typeof_value_references,
+    },
     config::Side,
     diagnostics::{Diagnostic, Result, Span},
     project::{ProjectClass, ProjectIndex},
@@ -307,6 +310,118 @@ pub fn index_sources(
                         .into());
                     }
                 }
+            }
+        }
+    }
+    // typeof contains value expressions. Resolve their free names using the
+    // same lexical collector as ordinary code, without rewriting the type.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let source = &inputs[id].1;
+        let mut references: Vec<(String, usize)> = Vec::new();
+        let mut type_expression = |ty: &str, base: usize| {
+            const PREFIX: &str = "type __MintType = ";
+            let chunk = format!("{PREFIX}{ty}");
+            if let Ok(found) = typeof_value_references(&chunk, &[]) {
+                references.extend(found.into_iter().filter_map(|(name, offset)| {
+                    offset
+                        .checked_sub(PREFIX.len())
+                        .map(|offset| (name, base + offset))
+                }));
+            }
+        };
+        for (decl, field) in class.fields.iter().zip(&schema.fields) {
+            if let Some(ty) = field.type_name.as_deref() {
+                let at = source[decl.range.clone()]
+                    .find(ty)
+                    .map(|offset| decl.range.start + offset)
+                    .unwrap_or(decl.range.start);
+                type_expression(ty, at);
+            }
+        }
+        for function in &class.functions {
+            let header = &source[function.header.clone()];
+            let mut position = 0;
+            for ty in function
+                .params
+                .iter()
+                .filter_map(|p| p.type_name.as_deref())
+                .chain(function.returns.as_deref())
+            {
+                let at = header[position..]
+                    .find(ty)
+                    .map(|offset| position + offset)
+                    .unwrap_or(0);
+                position = at + ty.len();
+                type_expression(ty, function.header.start + at);
+            }
+        }
+        for range in &class.passthrough {
+            if let Ok(found) = typeof_value_references(&source[range.clone()], &[]) {
+                references.extend(
+                    found
+                        .into_iter()
+                        .map(|(name, offset)| (name, range.start + offset)),
+                );
+            }
+        }
+        for function in &class.functions {
+            let lowered = prepass::transform(
+                &inputs[id].0,
+                &source[function.body.clone()],
+                source,
+                function.body.start,
+            )?;
+            let params = function
+                .params
+                .iter()
+                .map(|p| ParamSpec {
+                    name: p.name.clone(),
+                    source_location: None,
+                })
+                .collect::<Vec<_>>();
+            if let Ok(found) = typeof_value_references(&lowered.text, &params) {
+                references.extend(found.into_iter().map(|(name, offset)| {
+                    (name, function.body.start + lowered.original_offset(offset))
+                }));
+            }
+        }
+        for (name, offset) in references {
+            let locals = crate::codegen::file_locals_before(class, source, offset);
+            if locals.contains(&name)
+                || schema.fields.iter().any(|f| f.name == name)
+                || schema.methods.iter().any(|m| m.name == name)
+            {
+                continue;
+            }
+            if let Some(target) = index.resolve(&name, &schema.side) {
+                if id != target {
+                    index
+                        .add_value_import(id, target)
+                        .expect("resolved visible class");
+                }
+            } else if index
+                .classes()
+                .iter()
+                .any(|entry| entry.schema.class_name.as_ref() == Some(&name))
+            {
+                let code = match schema.side {
+                    Side::Shared => "MINT0903",
+                    Side::Server => "MINT0902",
+                    Side::Client => "MINT0901",
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    Span::new(source, offset, offset + name.len()),
+                    format!(
+                        "class '{name}' is not visible on the {} side",
+                        schema.side.as_str()
+                    ),
+                    "move the reference to a compatible side or make the dependency shared",
+                )
+                .into());
             }
         }
     }
@@ -1180,5 +1295,65 @@ mod tests {
             "local game = {}\nfunc F()\n return game:GetService('DataStoreService')\nend\n",
         );
         assert!(index_sources(&[after], Some(Side::Shared)).is_ok());
+    }
+    #[test]
+    fn typeof_value_references_create_imports_with_sides_and_scopes() {
+        for use_source in [
+            "className Beta\ntype T = typeof(Alpha.new())\n",
+            "className Beta\nvar item: typeof(Alpha.new())\n",
+            "className Beta\nfunc F(v: typeof(Alpha.new()))\nend\n",
+            "className Beta\nfunc F()\n local item: typeof(Alpha.new()) = nil :: any\nend\n",
+        ] {
+            let sources = [
+                input("Alpha.mint", "className Alpha\n"),
+                input("Beta.mint", use_source),
+            ];
+            let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+            assert_eq!(
+                index.value_imports_from(1).collect::<Vec<_>>(),
+                vec![0],
+                "{use_source}"
+            );
+        }
+        let sources = [
+            input("Alpha.mint", "@server\nclassName Alpha\n"),
+            input(
+                "Beta.mint",
+                "className Beta\ntype T = typeof(Alpha.new())\n",
+            ),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0903"
+        );
+        let sources = [
+            input("Alpha.mint", "className Alpha\n"),
+            input(
+                "Beta.mint",
+                "className Beta\nfunc F(Alpha: any)\n local x: typeof(Alpha.new()) = nil :: any\nend\n",
+            ),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared))
+                .unwrap()
+                .0
+                .value_imports_from(1)
+                .count(),
+            0
+        );
+        let sources = [
+            input(
+                "Alpha.mint",
+                "className Alpha\ntype T = typeof(Beta.new())\n",
+            ),
+            input(
+                "Beta.mint",
+                "className Beta\ntype T = typeof(Alpha.new())\n",
+            ),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0601"
+        );
     }
 }
