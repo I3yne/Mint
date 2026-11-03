@@ -5,11 +5,16 @@ fn run() -> std::result::Result<(), String> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
         Some("build") => {
-            let root = args.next().unwrap_or_else(|| ".".into());
-            if args.next().is_some() {
-                return Err("usage: mint build [project-directory]".into());
+            let mut root = ".".to_owned();
+            let mut root_set = false;
+            let mut target = build::BuildTarget::Roblox;
+            while let Some(arg) = args.next() {
+                if arg == "--target" {
+                    target = match args.next().as_deref() { Some("roblox") => build::BuildTarget::Roblox, Some("lune") => build::BuildTarget::Lune, _ => return Err("--target must be roblox or lune".into()) };
+                } else if arg.starts_with('-') || root_set { return Err("usage: mint build [project-directory] [--target roblox|lune]".into()); }
+                else { root = arg; root_set = true; }
             }
-            let files = build::build(Path::new(&root)).map_err(|e| e.to_string())?;
+            let files = build::build_target(Path::new(&root), target).map_err(|e| e.to_string())?;
             for file in &files {
                 println!("{}", file.display());
             }

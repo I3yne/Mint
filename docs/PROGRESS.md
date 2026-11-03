@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Vertical slice works, but M1–M3 are not complete.** `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** implement M3 flattened inheritance and `super` using the project index and parent `__fields`/method metadata (override/privacy diagnostics are in place); add inherited-identity coverage. Then complete M3 acceptance checks before M4 auto-import, Rojo mapping and build integration. Source maps anchor generated replacement text to its originating span; improving mapping within prepass-generated expressions can be handled when narrowing/source-map refinements are added.
+**Next exact step:** finish M3 default-expression resolution and remaining class semantic edge cases, including Object identity/runtime integration. Re-run M3 acceptance checks only when complete, then implement M4 Rojo mapping/cross-root imports, full project references, registry, incremental/watch, target support and init/doctor.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -158,3 +158,8 @@ Implement private local functions and statics first, then flattened inheritance/
 ### M3 inheritance validation checkpoint
 - [x] The project index validates required/invalid overrides (MINT0210/MINT0211), inherited field conflicts, and bare/explicit references to private parent members (MINT0212), respecting local shadows. Inheritance emission remains intentionally blocked until the parent factory and method-table work lands.
 - [x] Targeted project loader tests cover missing/extra override, private fields/methods, and local shadowing.
+
+### M3 inheritance emission checkpoint
+- [x] Indexed same-side parent classes generate an on-demand `__fields` factory and flattened public/static function table. Child prologues copy methods, set `__parent`, and constructors obtain fresh parent fields in parent module scope before child fields and `_init`. Public inherited methods/statics and `super.Method(self, ...)` are wired through the resolver and class facade.
+- [x] Added `--target lune` early to execute inheritance without Roblox; Lune fixture verifies parent-private use inside parent methods, inherited `_init`, independent table defaults, override/super, static-function inheritance without static-var copying, and parent/child `is`/`cast`. Generated base/child goldens pass both analyzer solvers; CLI covers no-partial-output override failure.
+- [ ] Cross-side Roblox requires Rojo mapping in M4; the preliminary builder explicitly rejects them rather than emitting incorrect paths. Object marker behavior remains tied to the later Object runtime.

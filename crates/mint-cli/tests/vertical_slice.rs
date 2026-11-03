@@ -172,3 +172,49 @@ fn body_errors_are_source_mapped_and_do_not_compile() {
     assert!(!root.join("out/shared/Bad.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn inheritance_build_and_invalid_override() {
+    let root = temp();
+    let fixture = fixture().parent().unwrap().join("inheritance");
+    fs::copy(fixture.join("mint.config"), root.join("mint.config")).unwrap();
+    for name in ["Base", "Child"] {
+        fs::copy(
+            fixture.join(format!("src/{name}.mint")),
+            root.join(format!("src/{name}.mint")),
+        )
+        .unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for name in ["Base", "Child"] {
+        assert_eq!(
+            fs::read_to_string(root.join(format!("out/shared/{name}.luau"))).unwrap(),
+            fs::read_to_string(fixture.join(format!("{name}.golden.luau"))).unwrap()
+        );
+    }
+    fs::remove_dir_all(root.join("out")).unwrap();
+    fs::write(
+        root.join("src/Child.mint"),
+        "extends Base\nfunc Move(amount: number)\nend\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0210"));
+    assert!(!root.join("out/shared/Base.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}

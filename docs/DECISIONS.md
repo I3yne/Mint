@@ -49,3 +49,6 @@ The implementation plan is authoritative. Entries below record environment disco
 - Choice: Owner accepts the documented Rust 1.97.0, Lune 0.10.5 and Rojo 7.7.0 fallbacks permanently for this sandbox. Owner will verify the plan's pinned versions locally. Treat the existing `vendor/` directory as the authoritative vendor directory; do not duplicate its contents into `runtime/vendor/`. This supersedes D002's proposed copies and the sandbox-pinned gate in D003–D005.
 - Reason: Focus effort on a working compiler vertical slice; preserve supplied vendor source and licenses.
 - How to flip: Owner changes this decision; locally verify the pinned versions using the handoff in STUDIO_TODO.
+
+### D009 — Parent-owned field factory
+Inherited constructors obtain a fresh table from the generated parent `__fields()` factory before assigning child fields. Although a single literal can benchmark faster, evaluating parent initializers in their defining module preserves file-local scope and per-instance allocation. The factory and flattened method table are emitted only for classes that have indexed children; static variables are not copied. The preliminary Roblox emitter currently supports same-side parent paths only; Rojo-derived cross-root imports remain M4 work.

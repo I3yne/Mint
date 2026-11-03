@@ -180,6 +180,22 @@ pub fn compile_mapped(
     source: &str,
     default_side: Option<Side>,
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
+    compile_project(path, source, default_side, None, false)
+}
+
+pub struct Parent<'a> {
+    pub class: &'a ParsedClass,
+    /// A complete target-specific Luau require expression, supplied by the builder.
+    pub require: &'a str,
+}
+
+pub fn compile_project(
+    path: &Path,
+    source: &str,
+    default_side: Option<Side>,
+    parent: Option<Parent<'_>>,
+    used_as_parent: bool,
+) -> Result<(String, ParsedClass, Vec<usize>)> {
     let class = parse_class(path, source, default_side)?;
     let schema = &class.header.schema;
     let name = &schema.name;
@@ -193,7 +209,7 @@ pub fn compile_mapped(
             "rename the file to a valid identifier",
         ));
     }
-    if schema.parent != "Object"
+    if (schema.parent != "Object" && parent.is_none())
         || !class.header.services.is_empty()
         || class.header.pooled
         || !schema.tags.is_empty()
@@ -207,12 +223,12 @@ pub fn compile_mapped(
             source,
             Span::new(source, 0, 0),
             "MINT0101",
-            "this build slice does not yet support inheritance, services, pooling, tags, signals or handlers",
+            "this build requires a resolved parent and does not yet support services, pooling, tags, signals or handlers",
             "remove the unsupported feature until its milestone is implemented",
         ));
     }
-    if schema.fields.iter().any(|f| f.reactive || f.ready)
-        || class
+    if parent.is_none()
+        && class
             .functions
             .iter()
             .any(|f| matches!(f.kind, MethodKind::Override))
@@ -221,8 +237,18 @@ pub fn compile_mapped(
             path,
             source,
             Span::new(source, 0, 0),
+            "MINT0211",
+            "override has no resolved parent method",
+            "remove override or extend a class with this method",
+        ));
+    }
+    if schema.fields.iter().any(|f| f.reactive || f.ready) {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
             "MINT0101",
-            "reactive/ready fields and inheritance overrides are not yet implemented",
+            "reactive/ready fields are not yet implemented",
             "remove the unsupported feature until its milestone is implemented",
         ));
     }
@@ -313,19 +339,43 @@ pub fn compile_mapped(
             mapping: None,
         });
     }
-    let field_names = schema
+    let mut field_names = schema
         .fields
         .iter()
         .filter(|f| !f.is_static)
         .map(|f| f.name.clone())
         .collect::<Vec<_>>();
+    if let Some(parent) = &parent {
+        field_names.extend(
+            parent
+                .class
+                .header
+                .schema
+                .fields
+                .iter()
+                .filter(|f| !f.private && !f.is_static)
+                .map(|f| f.name.clone()),
+        );
+    }
     // Plain file-level helpers are not rewritten. Reject captures of class
     // members rather than producing an unresolved or accidentally global name.
-    let method_names = schema
+    let mut method_names = schema
         .methods
         .iter()
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
+    if let Some(parent) = &parent {
+        method_names.extend(
+            parent
+                .class
+                .header
+                .schema
+                .methods
+                .iter()
+                .filter(|m| !matches!(m.kind, MethodKind::Private))
+                .map(|m| m.name.clone()),
+        );
+    }
     for range in &class.passthrough {
         let declaration = &source[range.clone()];
         let tokens = tokenize(path, declaration)?;
@@ -368,7 +418,7 @@ pub fn compile_mapped(
         }
     }
     let file_locals = file_locals(&class, source);
-    let public_methods = schema
+    let mut public_methods = schema
         .methods
         .iter()
         .filter(|m| matches!(m.kind, MethodKind::Public | MethodKind::Override))
@@ -397,12 +447,34 @@ pub fn compile_mapped(
             "rename the private function or file-local binding",
         ));
     }
-    let static_methods = schema
+    let mut static_methods = schema
         .methods
         .iter()
         .filter(|m| matches!(m.kind, MethodKind::Static))
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
+    if let Some(parent) = &parent {
+        public_methods.extend(
+            parent
+                .class
+                .header
+                .schema
+                .methods
+                .iter()
+                .filter(|m| matches!(m.kind, MethodKind::Public | MethodKind::Override))
+                .map(|m| m.name.clone()),
+        );
+        static_methods.extend(
+            parent
+                .class
+                .header
+                .schema
+                .methods
+                .iter()
+                .filter(|m| matches!(m.kind, MethodKind::Static))
+                .map(|m| m.name.clone()),
+        );
+    }
     let static_fields = schema
         .fields
         .iter()
@@ -439,7 +511,10 @@ pub fn compile_mapped(
             .filter(|t| !t.trivia && !t.text.is_empty())
             .collect();
         for (i, token) in significant.iter().enumerate() {
-            if token.text == "super" && (i == 0 || !matches!(significant[i - 1].text, "." | ":")) {
+            if parent.is_none()
+                && token.text == "super"
+                && (i == 0 || !matches!(significant[i - 1].text, "." | ":"))
+            {
                 return Err(err(
                     path,
                     source,
@@ -486,7 +561,11 @@ pub fn compile_mapped(
             file_locals: &file_locals,
             known_globals: known_globals(),
             class_name: name,
-            parent_name: &schema.parent,
+            parent_name: if parent.is_some() {
+                "__mint_parent"
+            } else {
+                &schema.parent
+            },
             static_context: matches!(f.kind, MethodKind::Static),
             check_unknown: true,
         };
@@ -621,7 +700,35 @@ pub fn compile_mapped(
         .iter()
         .map(|method| format!("local {method} = nil :: any; "))
         .collect::<String>();
-    let prologue = format!("local {name} = {{}} :: any; {name}.__index = {name}; {forwards}");
+    if parent.is_some() && file_locals.iter().any(|n| n == "__mint_parent") {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0311",
+            "file-local binding conflicts with generated parent alias",
+            "rename __mint_parent",
+        ));
+    }
+    let parent_prologue = parent
+        .as_ref()
+        .map(|parent| {
+            format!(
+                "local __mint_parent = {}; type __MintParent = __mint_parent.{}; ",
+                parent.require, parent.class.header.schema.name
+            )
+        })
+        .unwrap_or_default();
+    let parent_copy = if parent.is_some() {
+        format!(
+            "{name}.__parent = __mint_parent; for __k, __v in pairs((__mint_parent :: any).__methods) do {name}[__k] = __v end; "
+        )
+    } else {
+        String::new()
+    };
+    let prologue = format!(
+        "{parent_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{forwards}"
+    );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
     } else {
@@ -650,8 +757,21 @@ pub fn compile_mapped(
         ));
     }
     let private = properties(&schema.fields, &types, true);
-    out.push_str(&format!("-- [mint] generated\nexport type {name} = {{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
-    let init = class.functions.iter().find(|f| f.name == "_init");
+    let parent_intersection = if parent.is_some() {
+        "__MintParent & "
+    } else {
+        ""
+    };
+    out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
+    let init = class
+        .functions
+        .iter()
+        .find(|f| f.name == "_init")
+        .or_else(|| {
+            parent
+                .as_ref()
+                .and_then(|p| p.class.functions.iter().find(|f| f.name == "_init"))
+        });
     let params = init.map(|f| f.params.as_slice()).unwrap_or(&[]);
     let decl = param_decl(params);
     let args = params
@@ -675,7 +795,55 @@ pub fn compile_mapped(
         })
         .collect::<Vec<_>>()
         .join(", ");
-    out.push_str(&format!("function {name}.new({decl}): {name}\n    local self = (setmetatable({{ {values} }} :: any, {name}) :: any) :: {name}Internal\n"));
+    if used_as_parent {
+        out.push_str(&format!(
+            "function {name}.__fields(): any\n    return {{ {values} }}\nend\n"
+        ));
+        let entries = schema
+            .methods
+            .iter()
+            .filter(|m| {
+                matches!(
+                    m.kind,
+                    MethodKind::Public | MethodKind::Override | MethodKind::Static
+                )
+            })
+            .map(|m| format!("{} = {name}.{}", m.name, m.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("{name}.__methods = {{ {entries} }}\n"));
+    }
+    let initialization = if parent.is_some() {
+        let assignments = class
+            .fields
+            .iter()
+            .zip(&schema.fields)
+            .filter(|(_, f)| !f.is_static)
+            .map(|(f, _)| {
+                let expr = f.initializer.as_deref().unwrap_or("nil");
+                let value = if infer_type(expr).is_some() || expr == "nil" {
+                    expr.to_owned()
+                } else {
+                    format!("__def_{}()", f.name)
+                };
+                format!("    __mint_fields.{} = {}\n", f.name, value)
+            })
+            .collect::<String>();
+        format!(
+            "    local __mint_fields = (__mint_parent :: any).__fields()\n{assignments}    local self = (setmetatable(__mint_fields, {name}) :: any) :: {name}Internal\n"
+        )
+    } else if used_as_parent {
+        format!(
+            "    local self = (setmetatable({name}.__fields(), {name}) :: any) :: {name}Internal\n"
+        )
+    } else {
+        format!(
+            "    local self = (setmetatable({{ {values} }} :: any, {name}) :: any) :: {name}Internal\n"
+        )
+    };
+    out.push_str(&format!(
+        "function {name}.new({decl}): {name}\n{initialization}"
+    ));
     if init.is_some() {
         out.push_str(&format!("    self:_init({args})\n"));
     }
@@ -693,6 +861,46 @@ pub fn compile_mapped(
         .filter(|(f, _)| f.is_static && !f.private)
     {
         class_members.push(format!("{}: {}", field.name, ty));
+    }
+    if let Some(parent) = &parent {
+        for method in parent.class.header.schema.methods.iter().filter(|m| {
+            matches!(m.kind, MethodKind::Public | MethodKind::Override)
+                && !schema.methods.iter().any(|own| own.name == m.name)
+        }) {
+            let args = param_decl(&method.params);
+            let comma = if args.is_empty() { "" } else { ", " };
+            class_members.push(format!(
+                "{}: (self: {name}{comma}{args}) -> {}",
+                method.name,
+                method.returns.as_deref().unwrap_or("()")
+            ));
+        }
+    }
+    if let Some(parent) = &parent {
+        for method in parent.class.header.schema.methods.iter().filter(|m| {
+            matches!(m.kind, MethodKind::Static)
+                && !schema.methods.iter().any(|own| own.name == m.name)
+        }) {
+            class_members.push(format!(
+                "{}: ({}) -> {}",
+                method.name,
+                param_decl(&method.params),
+                method.returns.as_deref().unwrap_or("()")
+            ));
+        }
+    }
+    for method in schema
+        .methods
+        .iter()
+        .filter(|m| matches!(m.kind, MethodKind::Public | MethodKind::Override))
+    {
+        let args = param_decl(&method.params);
+        let comma = if args.is_empty() { "" } else { ", " };
+        class_members.push(format!(
+            "{}: (self: {name}{comma}{args}) -> {}",
+            method.name,
+            method.returns.as_deref().unwrap_or("()")
+        ));
     }
     for method in schema
         .methods

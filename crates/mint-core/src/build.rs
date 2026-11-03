@@ -49,8 +49,56 @@ fn discover(dir: &Path, root: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     }
     Ok(())
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildTarget {
+    Roblox,
+    Lune,
+}
+
 /// Parse and validate every input before writing any generated class.
 pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
+    build_target(root, BuildTarget::Roblox)
+}
+
+fn module_require(from: &Path, to: &Path, target: BuildTarget) -> String {
+    let from_dir = from.parent().expect("output parent");
+    let a: Vec<_> = from_dir.components().collect();
+    let b: Vec<_> = to.components().collect();
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let mut pieces = vec!["..".to_owned(); a.len() - common];
+    pieces.extend(
+        b[common..]
+            .iter()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned()),
+    );
+    if let Some(last) = pieces.last_mut()
+        && last.ends_with(".luau")
+    {
+        last.truncate(last.len() - 5);
+    }
+    match target {
+        BuildTarget::Lune => {
+            let mut path = pieces.join("/");
+            if !path.starts_with('.') {
+                path = format!("./{path}");
+            }
+            format!("require({})", serde_json::to_string(&path).unwrap())
+        }
+        BuildTarget::Roblox => {
+            let mut path = "script.Parent".to_string();
+            for piece in pieces {
+                if piece == ".." {
+                    path.push_str(".Parent");
+                } else {
+                    path.push_str(&format!("[{}]", serde_json::to_string(&piece).unwrap()));
+                }
+            }
+            format!("require({path})")
+        }
+    }
+}
+
+pub fn build_target(root: &Path, target_kind: BuildTarget) -> Result<Vec<PathBuf>> {
     let (config, _) = Config::load(root)?;
     let root = fs::canonicalize(root).map_err(|e| io_error(root, e))?;
     let src = root.join(&config.src);
@@ -116,10 +164,64 @@ pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
     }
     // Index the complete project first so forward references, duplicate names,
     // side violations and inheritance cycles are detected before emitting files.
-    let (_index, parsed) = project_loader::index_sources(&inputs, config.default_side.clone())?;
-    for ((path, source), class) in inputs.iter().zip(parsed.iter()) {
-        let (output, compiled, offsets) =
-            codegen::compile_mapped(path, source, config.default_side.clone())?;
+    let (index, parsed) = project_loader::index_sources(&inputs, config.default_side.clone())?;
+    let parents: Vec<Option<usize>> = parsed
+        .iter()
+        .enumerate()
+        .map(|(id, class)| {
+            let schema = &class.header.schema;
+            if schema.parent == "Object" {
+                None
+            } else {
+                let relative = inputs[id]
+                    .0
+                    .parent()
+                    .unwrap_or(Path::new(""))
+                    .join(&schema.parent)
+                    .with_extension("mint");
+                index
+                    .resolve(&schema.parent, &schema.side)
+                    .or_else(|| inputs.iter().position(|(p, _)| *p == relative))
+            }
+        })
+        .collect();
+    let output_path = |id: usize| {
+        let rel = inputs[id]
+            .0
+            .strip_prefix(&src)
+            .expect("source under project src");
+        let mut target = out.join(parsed[id].header.schema.side.as_str()).join(rel);
+        target.set_extension("luau");
+        target
+    };
+    for (id, ((path, source), class)) in inputs.iter().zip(parsed.iter()).enumerate() {
+        if let Some(parent) = parents[id]
+            && target_kind == BuildTarget::Roblox
+            && class.header.schema.side != parsed[parent].header.schema.side
+        {
+            return Err(Diagnostic::error(
+                "MINT0602",
+                path,
+                source,
+                Span::new(source, 0, 0),
+                "cross-side parent imports require Rojo mapping",
+                "use a same-side parent until Rojo mapping is enabled",
+            )
+            .into());
+        }
+        let require = parents[id]
+            .map(|parent| module_require(&output_path(id), &output_path(parent), target_kind));
+        let parent = parents[id].map(|parent| codegen::Parent {
+            class: &parsed[parent],
+            require: require.as_deref().unwrap(),
+        });
+        let (output, compiled, offsets) = codegen::compile_project(
+            path,
+            source,
+            config.default_side.clone(),
+            parent,
+            parents.contains(&Some(id)),
+        )?;
         let rel = path.strip_prefix(&src).expect("source under project src");
         let mut target = out.join(class.header.schema.side.as_str()).join(rel);
         target.set_extension("luau");

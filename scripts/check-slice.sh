@@ -32,3 +32,14 @@ for gap in crates/mint-core/tests/fixtures/parser-gaps/*.luau; do
   if grep -q 'SyntaxError:' "$tmp/gap.log"; then cat "$tmp/gap.log" >&2; echo "Analyzer rejected known-gap fixture: $gap" >&2; exit 1; fi
 done
 tools/lune run "$tmp/run.luau"
+cp -R tests/fixtures/inheritance "$tmp/inheritance"
+"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp/inheritance" --target lune
+for name in Base Child; do
+  cmp "tests/fixtures/inheritance/$name.golden.luau" "$tmp/inheritance/out/shared/$name.luau"
+done
+for solver in true false; do
+  report="$tmp/inheritance-$solver.log"
+  if ! tools/luau-lsp analyze --platform=standard --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/inheritance/out/shared/Base.luau" "$tmp/inheritance/out/shared/Child.luau" >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
+  if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; echo 'Inheritance analyzer diagnostics.' >&2; exit 1; fi
+done
+tools/lune run "$tmp/inheritance/run.luau"

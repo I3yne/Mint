@@ -1,0 +1,31 @@
+--!strict
+local __mint_parent = require("./Base"); type __MintParent = __mint_parent.Base; local Child = {} :: any; Child.__index = Child; Child.__parent = __mint_parent; for __k, __v in pairs((__mint_parent :: any).__methods) do Child[__k] = __v end;
+
+
+function Child.Move(self: ChildInternal, amount: number): number
+    return __mint_parent.Move(self, amount) + self.bonus
+end
+function Child.Health(self: ChildInternal): number
+    return self.hp
+end
+-- [mint] generated
+export type Child = __MintParent & { bonus: number, Move: (self: Child, amount: number) -> number, Health: (self: Child) -> number }
+type ChildInternal = Child & {  }
+function Child.new(start: number): Child
+    local __mint_fields = (__mint_parent :: any).__fields()
+    __mint_fields.bonus = 10
+    local self = (setmetatable(__mint_fields, Child) :: any) :: ChildInternal
+    self:_init(start)
+    return self
+end
+function Child.is(obj: any): boolean
+    if type(obj) ~= "table" then return false end
+    local mt = getmetatable(obj) :: any
+    return mt == Child or (type(mt) == "table" and mt.__parent == Child)
+end
+function Child.cast(obj: any): Child?
+    if Child.is(obj) then return obj :: Child end
+    return nil
+end
+type ChildClass = { new: (start: number) -> Child, is: (obj: any) -> boolean, cast: (obj: any) -> Child?, _init: (self: Child, start: number) -> (), Twice: (x: number) -> number, Move: (self: Child, amount: number) -> number, Health: (self: Child) -> number }
+return Child :: ChildClass
