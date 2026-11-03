@@ -87,6 +87,9 @@ impl ProjectIndex {
         self.imports.entry(from).or_default().insert(to);
         Ok(())
     }
+    pub fn imports_from(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
+        self.imports.get(&id).into_iter().flatten().copied()
+    }
     pub fn check_cycles(&self) -> Diagnostics {
         fn visit(
             index: &ProjectIndex,

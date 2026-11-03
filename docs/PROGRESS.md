@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Historical checkpoint (superseded below):** The initial vertical slice worked, while M1–M3 were incomplete. `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** finish remaining M3 class semantic edge cases, including Object identity/runtime integration. Re-run M3 acceptance checks only when complete, then implement M4 Rojo mapping/cross-root imports, full project references, registry, incremental/watch, target support and init/doctor.
+**Next exact step:** wire same-side project-class imports into M3 `ClassName.new` inference, then finish remaining class semantic edge cases; Object identity/runtime integration belongs to M5. Re-run M3 acceptance checks only when complete, then implement M4 Rojo mapping/cross-root imports, full project references, registry, incremental/watch, target support and init/doctor.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -187,3 +187,7 @@ Implement private local functions and statics first, then flattened inheritance/
 ### M3 field-initialization warnings checkpoint
 - [x] `mint build` emits non-fatal MINT0410 warnings for non-optional instance fields without defaults or syntactically visible `_init` assignments. Detection supports bare/`self` multi-assignments, ignores optional/any/unknown types, and is intentionally syntactic rather than a control-flow proof. Build reports retain config warnings too.
 - [x] Targeted core/CLI tests verify diagnostic code, severity, location and successful output; clippy and all class golden/runtime checks pass.
+
+### M3 project-inference prerequisite checkpoint
+- [x] Project dependency discovery now includes field initializers and parameter defaults, enforcing side visibility and MINT0601 cycles. File-local names suppress false class edges in bodies and initializers. Exposed deterministic dependency iteration for the emitter.
+- [x] Targeted project-index tests verify initializer cycles and file-local shadowing. Type-only dependency discovery and Rojo/cross-root resolution remain M4.

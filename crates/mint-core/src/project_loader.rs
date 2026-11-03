@@ -104,6 +104,7 @@ pub fn index_sources(
     // Bodies that need the Mint prepass are deferred to the M2 parser gate.
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
+        let file_locals = crate::codegen::file_locals(class, &inputs[id].1);
         for function in &class.functions {
             let params = function
                 .params
@@ -125,6 +126,7 @@ pub fn index_sources(
                 for reference in references {
                     if schema.fields.iter().any(|f| f.name == reference.name)
                         || schema.methods.iter().any(|m| m.name == reference.name)
+                        || file_locals.contains(&reference.name)
                     {
                         continue;
                     }
@@ -154,6 +156,83 @@ pub fn index_sources(
                                 reference.location.line.saturating_sub(function.line).max(1),
                                 reference.location.column,
                             ),
+                            format!(
+                                "class '{}' is not visible on the {} side",
+                                reference.name,
+                                schema.side.as_str()
+                            ),
+                            "move the reference to a compatible side or make the dependency shared",
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+    }
+    // Initializers and parameter defaults also execute in class modules and
+    // must contribute real dependency edges (including cycle detection).
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let file_locals = crate::codegen::file_locals(class, &inputs[id].1);
+        let mut expressions: Vec<(&str, usize, usize)> = Vec::new();
+        for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+            if let Some(value) = field.initializer.as_deref() {
+                let at =
+                    field.range.start + inputs[id].1[field.range.clone()].rfind(value).unwrap_or(0);
+                expressions.push((value, at, metadata.line));
+            }
+        }
+        for function in &class.functions {
+            let header = &inputs[id].1[function.header.clone()];
+            let mut offset = 0;
+            for parameter in &function.params {
+                if let Some(value) = parameter.default.as_deref() {
+                    let at = header[offset..]
+                        .find(value)
+                        .map(|n| n + offset)
+                        .unwrap_or(0);
+                    offset = at + value.len();
+                    expressions.push((value, function.header.start + at, function.line));
+                }
+            }
+        }
+        for (expression, base, line) in expressions {
+            let lowered = prepass::transform(&inputs[id].0, expression, &inputs[id].1, base)?;
+            let body = format!("\nreturn {}", lowered.text);
+            if let Ok(references) = free_references(&body, &[], line) {
+                for reference in references {
+                    if file_locals.contains(&reference.name)
+                        || schema.fields.iter().any(|f| f.name == reference.name)
+                        || schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        continue;
+                    }
+                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                        if id != target {
+                            index
+                                .add_import(id, target)
+                                .expect("resolved visible class");
+                        }
+                    } else if index
+                        .classes()
+                        .iter()
+                        .any(|c| c.schema.class_name.as_ref() == Some(&reference.name))
+                    {
+                        let code = match schema.side {
+                            Side::Shared => "MINT0903",
+                            Side::Server => "MINT0902",
+                            Side::Client => "MINT0901",
+                        };
+                        let column = reference
+                            .location
+                            .column
+                            .saturating_sub("return ".len())
+                            .max(1);
+                        return Err(Diagnostic::error(
+                            code,
+                            &inputs[id].0,
+                            &inputs[id].1,
+                            lowered.original_span(&inputs[id].1, base, 1, column),
                             format!(
                                 "class '{}' is not visible on the {} side",
                                 reference.name,
@@ -462,5 +541,32 @@ mod tests {
             "MINT0212"
         );
         assert!(index_sources(&[parent, input("B.mint", "extends Base\noverride func Move()\nend\nfunc Safe()\n local secret = 1\n print(secret)\nend\n")], Some(Side::Shared)).is_ok());
+    }
+    #[test]
+    fn initializer_references_contribute_cycles_and_respect_file_locals() {
+        let sources = vec![
+            input("A.mint", "className Alpha\nvar other: any = Beta.new()\n"),
+            input(
+                "B.mint",
+                "className Beta\nfunc Build()\n Alpha.new()\nend\n",
+            ),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0601"
+        );
+        let sources = vec![
+            input(
+                "A.mint",
+                "className Alpha\nlocal Beta = { new = function() return 1 end }\nvar other: any = Beta.new()\n",
+            ),
+            input(
+                "B.mint",
+                "className Beta\nfunc Build()\n Alpha.new()\nend\n",
+            ),
+        ];
+        let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+        assert_eq!(index.imports_from(0).count(), 0);
+        assert_eq!(index.imports_from(1).collect::<Vec<_>>(), vec![0]);
     }
 }

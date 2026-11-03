@@ -230,7 +230,7 @@ fn properties(fields: &[Field], types: &[String], private: bool) -> String {
         .join(", ")
 }
 
-fn file_locals(class: &ParsedClass, source: &str) -> Vec<String> {
+pub(crate) fn file_locals(class: &ParsedClass, source: &str) -> Vec<String> {
     let mut names = Vec::new();
     for range in &class.passthrough {
         if let Ok(ast) = full_moon::parse(&source[range.clone()]) {
