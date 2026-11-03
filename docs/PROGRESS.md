@@ -202,3 +202,6 @@ Implement private local functions and statics first, then flattened inheritance/
 
 ### M4 plan
 Build a Rojo model from the configured project, derive stable same-root/cross-root require paths, extend reference/side/cycle checks to types, and integrate output layout. Then implement registries, safe manifest/stale cleanup, incremental/watch, init/doctor, `mint check`, examples/basic and Rojo acceptance.
+
+### M4 client-require analyzer experiment checkpoint
+- [x] Tested the same mapped shared module using a Rojo sourcemap with luau-lsp 1.70.1 and both solver modes. Direct indexing resolves cleanly; casted `WaitForChild` chains produce `Unknown require: unsupported path` and `Unknown type`. Per the plan, changed the default `clientWaitForChild` to `false`, documented D010 and replaced S06 with exact Studio reproduction steps. Existing explicit config values are respected.

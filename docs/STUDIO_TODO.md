@@ -39,11 +39,33 @@ These items require Roblox Studio or a human. They do not block implementation. 
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
-### S06 — Client `require` of shared modules: direct indexing vs `WaitForChild` (does it race at startup?) -> decides `clientWaitForChild`
+### S06 — Client shared-module replication and `WaitForChild`
 
-- Goal: Client `require` of shared modules: direct indexing vs `WaitForChild` (does it race at startup?) -> decides `clientWaitForChild`
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
-- Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
+The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resolve the module type through `WaitForChild` even with a Rojo sourcemap. This is a typing/replication tradeoff, not a Studio verification.
+
+1. In Studio create a Folder named `MintRequireProbeTemplate` in `ServerStorage`. Inside it create a ModuleScript named `Marker` containing:
+   ```lua
+   return { value = 42 }
+   ```
+2. Put this Script in `ServerScriptService`:
+   ```lua
+   local ServerStorage = game:GetService("ServerStorage")
+   local ReplicatedStorage = game:GetService("ReplicatedStorage")
+   task.wait(2)
+   local folder = ServerStorage.MintRequireProbeTemplate:Clone()
+   folder.Name = "MintRequireProbe"
+   folder.Parent = ReplicatedStorage
+   ```
+3. Put this LocalScript in `StarterPlayerScripts`, then run Play several times:
+   ```lua
+   local storage = game:GetService("ReplicatedStorage")
+   local ok, value = pcall(function() return require(storage.MintRequireProbe.Marker).value end)
+   print("direct", ok, value)
+   local folder = storage:WaitForChild("MintRequireProbe", 10)
+   local marker = folder and folder:WaitForChild("Marker", 10)
+   print("wait", marker ~= nil, marker and require(marker).value)
+   ```
+4. Expect the deliberately delayed direct lookup to fail and the wait lookup to print `42`. Also test your real Rojo-mapped shared folders without the artificial delay; record whether direct requires ever race and the Studio/client versions. If waiting is required, set `clientWaitForChild = true` and expect the documented analyzer limitation until a typed solution is available.
 - Status: Not run (owner required).
 
 ### S07 — Bootstrap scripts: startup phases, `game:IsLoaded()` waiting, `ReplicatedFirst` implications

@@ -52,3 +52,9 @@ The implementation plan is authoritative. Entries below record environment disco
 
 ### D009 — Parent-owned field factory
 Inherited constructors obtain a fresh table from the generated parent `__fields()` factory before assigning child fields. Although a single literal can benchmark faster, evaluating parent initializers in their defining module preserves file-local scope and per-instance allocation. The factory and flattened method table are emitted only for classes that have indexed children; static variables are not copied. The preliminary Roblox emitter currently supports same-side parent paths only; Rojo-derived cross-root imports remain M4 work.
+
+### D010 — Client shared imports default to direct indexing
+- Question: Does luau-lsp resolve exported module types through `WaitForChild` chains with a Rojo sourcemap?
+- Choice: Default `clientWaitForChild` to `false`; retain the opt-in setting. With luau-lsp 1.70.1, both solvers report `Unknown require: unsupported path` and `Unknown type` for a casted `WaitForChild` chain. The same module reached through direct indexing resolves cleanly with the same Rojo sourcemap and project working directory.
+- Reason: The plan requires analyzer-clean output and explicitly selects this fallback when the experiment fails. Direct indexing may race replication in Studio; S06 contains a paste-ready test and the opt-in.
+- How to flip: Set `clientWaitForChild = true` per project when replication safety outweighs the current analyzer limitation, or revisit when luau-lsp can statically resolve the chain.

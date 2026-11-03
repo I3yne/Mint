@@ -71,7 +71,7 @@ impl Default for Config {
             registry: Registry::Eager,
             registry_name: "Classes".into(),
             bootstrap: true,
-            client_wait_for_child: true,
+            client_wait_for_child: false,
             use_read_modifier: false,
             tags_strict: false,
             tags: vec![],
