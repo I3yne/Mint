@@ -253,3 +253,8 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 - [x] `mint build --watch [--target ...]` uses `notify` with debounced source/config/Rojo project events, ignores output/cache changes, reconfigures watches after project changes, and keeps running after compilation errors. Incremental builds retain previous valid outputs until a successful rebuild. An integration test verifies edit, error recovery, and stale output deletion.
 - [x] Restored a restricted-egress `notify` bootstrap using upstream Git sources and a checksum-verified GitHub cargo-vendor mirror for the GitLab-hosted BSD `kqueue-sys` dependency. Git-source vendor limitations from D008 still apply; a fresh independent bootstrap and non-Linux watcher behavior remain owner verification.
 - [ ] Next: direct `game:GetService` side analysis, file-local activation ordering, remaining M4 tests and full `scripts/check-all.sh`.
+
+### M4 scoped values and direct service-call checkpoint
+- [x] Detect literal `game:GetService(...)` calls in method bodies, field/default expressions and top-level helpers for side diagnostics without generating redundant service locals. Local/parameter `game` shadowing is respected; dynamic and escaped service names are not statically evaluated.
+- [x] Value import discovery, auto-service injection and method/static-expression resolution now use file-local bindings only after their declaration. A local initializer can still refer to a same-named project class before its own binding activates. Targeted ordering, shadowing, side, unresolved-name and workspace tests plus clippy pass.
+- [ ] Next: `typeof` value-expression indexing, then full acceptance and remaining edge cases.

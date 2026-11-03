@@ -1,6 +1,6 @@
 //! Assemble a side-aware project index from parsed sources before code generation.
 use crate::{
-    body::{ParamSpec, free_references, prepass, type_references},
+    body::{ParamSpec, direct_service_references, free_references, prepass, type_references},
     config::Side,
     diagnostics::{Diagnostic, Result, Span},
     project::{ProjectClass, ProjectIndex},
@@ -104,8 +104,9 @@ pub fn index_sources(
     // Bodies that need the Mint prepass are deferred to the M2 parser gate.
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
-        let file_locals = crate::codegen::file_locals(class, &inputs[id].1);
         for function in &class.functions {
+            let file_locals =
+                crate::codegen::file_locals_before(class, &inputs[id].1, function.header.start);
             let params = function
                 .params
                 .iter()
@@ -174,7 +175,6 @@ pub fn index_sources(
     // must contribute real dependency edges (including cycle detection).
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
-        let file_locals = crate::codegen::file_locals(class, &inputs[id].1);
         let mut expressions: Vec<(&str, usize, usize)> = Vec::new();
         for (field, metadata) in class.fields.iter().zip(&schema.fields) {
             if let Some(value) = field.initializer.as_deref() {
@@ -198,6 +198,7 @@ pub fn index_sources(
             }
         }
         for (expression, base, line) in expressions {
+            let file_locals = crate::codegen::file_locals_before(class, &inputs[id].1, base);
             let lowered = prepass::transform(&inputs[id].0, expression, &inputs[id].1, base)?;
             let body = format!("\nreturn {}", lowered.text);
             if let Ok(references) = free_references(&body, &[], line) {
@@ -253,8 +254,8 @@ pub fn index_sources(
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
         let source = &inputs[id].1;
-        let locals = crate::codegen::file_locals(class, source);
         for range in &class.passthrough {
+            let locals = crate::codegen::file_locals_before(class, source, range.start);
             let declaration = &source[range.clone()];
             if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
                 for reference in references {
@@ -435,6 +436,7 @@ pub fn index_sources(
         let source = &inputs[id].1;
         let locals = crate::codegen::file_locals(class, source);
         let mut candidates: Vec<(String, Span)> = Vec::new();
+        let mut direct_candidates: Vec<(String, Span)> = Vec::new();
         for name in &class.header.services {
             let at = source.find(name).unwrap_or(0);
             let span = Span::new(source, at, at + name.len());
@@ -463,6 +465,10 @@ pub fn index_sources(
             candidates.push((name.clone(), span));
         }
         for function in &class.functions {
+            let locals = crate::codegen::file_locals_before(class, source, function.header.start);
+            let game_is_file_local = locals.iter().any(|name| name == "game")
+                || schema.fields.iter().any(|field| field.name == "game")
+                || schema.methods.iter().any(|method| method.name == "game");
             let original = &source[function.body.clone()];
             let lowered = prepass::transform(&inputs[id].0, original, source, function.body.start)?;
             let params = function
@@ -474,6 +480,19 @@ pub fn index_sources(
                 })
                 .collect::<Vec<_>>();
             let body = format!("\n{}", lowered.text);
+            if !game_is_file_local
+                && let Ok(refs) = direct_service_references(&body, &params, function.line)
+            {
+                for reference in refs {
+                    let span = lowered.original_span(
+                        source,
+                        function.body.start,
+                        reference.location.line.saturating_sub(function.line).max(1),
+                        reference.location.column,
+                    );
+                    direct_candidates.push((reference.name, span));
+                }
+            }
             if let Ok(refs) = free_references(&body, &params, function.line) {
                 for reference in refs {
                     if crate::sides::is_service(&reference.name)
@@ -513,8 +532,25 @@ pub fn index_sources(
             }
         }
         for (value, base, line) in expressions {
+            let locals = crate::codegen::file_locals_before(class, source, base);
+            let game_is_file_local = locals.iter().any(|name| name == "game")
+                || schema.fields.iter().any(|field| field.name == "game")
+                || schema.methods.iter().any(|method| method.name == "game");
             let lowered = prepass::transform(&inputs[id].0, value, source, base)?;
             let body = format!("\nreturn {}", lowered.text);
+            if !game_is_file_local && let Ok(refs) = direct_service_references(&body, &[], line) {
+                for reference in refs {
+                    let column = reference
+                        .location
+                        .column
+                        .saturating_sub("return ".len())
+                        .max(1);
+                    direct_candidates.push((
+                        reference.name,
+                        lowered.original_span(source, base, 1, column),
+                    ));
+                }
+            }
             if let Ok(refs) = free_references(&body, &[], line) {
                 for reference in refs {
                     if crate::sides::is_service(&reference.name)
@@ -536,7 +572,30 @@ pub fn index_sources(
             }
         }
         for range in &class.passthrough {
+            let locals = crate::codegen::file_locals_before(class, source, range.start);
+            let game_is_file_local = locals.iter().any(|name| name == "game")
+                || schema.fields.iter().any(|field| field.name == "game")
+                || schema.methods.iter().any(|method| method.name == "game");
             let declaration = &source[range.clone()];
+            if !game_is_file_local
+                && let Ok(refs) = direct_service_references(&format!("\n{declaration}"), &[], 1)
+            {
+                for reference in refs {
+                    let local_span = Span::at_line_column(
+                        declaration,
+                        reference.location.line.saturating_sub(1),
+                        reference.location.column,
+                    );
+                    direct_candidates.push((
+                        reference.name,
+                        Span::new(
+                            source,
+                            range.start + local_span.start,
+                            range.start + local_span.end,
+                        ),
+                    ));
+                }
+            }
             if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
                 for reference in references {
                     if crate::sides::is_service(&reference.name)
@@ -559,6 +618,26 @@ pub fn index_sources(
                         ));
                     }
                 }
+            }
+        }
+        for (name, span) in direct_candidates {
+            if let Some(required) = crate::sides::required_side(&name)
+                && schema.side != required
+            {
+                let code = if required == Side::Server {
+                    "MINT0901"
+                } else {
+                    "MINT0902"
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!("service '{name}' requires the {} side", required.as_str()),
+                    "move this class to the required side",
+                )
+                .into());
             }
         }
         for (name, span) in candidates {
@@ -1030,5 +1109,76 @@ mod tests {
         let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
         assert_eq!(index.value_imports_from(1).collect::<Vec<_>>(), vec![0]);
         assert_eq!(index.services_from(1).collect::<Vec<_>>(), vec!["Players"]);
+    }
+    #[test]
+    fn direct_getservice_obeys_sides_and_lexical_shadowing() {
+        let invalid = [
+            "func Save()\n local store = game:GetService(\"DataStoreService\")\nend\n",
+            "var store = game:GetService('DataStoreService')\n",
+            "local function helper()\n return game:GetService('DataStoreService')\nend\n",
+        ];
+        for source in invalid {
+            let diagnostics =
+                index_sources(&[input("A.mint", source)], Some(Side::Shared)).unwrap_err();
+            assert_eq!(diagnostics.0[0].code, "MINT0901", "{source}");
+        }
+        let (index, _) = index_sources(
+            &[input(
+                "A.mint",
+                "@server\nfunc F()\n return game:GetService('DataStoreService')\nend\n",
+            )],
+            Some(Side::Shared),
+        )
+        .unwrap();
+        assert_eq!(
+            index.services_from(0).count(),
+            0,
+            "direct calls must not create redundant service injection"
+        );
+        for source in [
+            "func F(game: any)\n return game:GetService('DataStoreService')\nend\n",
+            "func F()\n local game = {}\n return game:GetService('DataStoreService')\nend\n",
+            "func F()\n print(\"game:GetService('DataStoreService')\")\nend\n",
+            "func F()\n return game:GetService('Players')\nend\n",
+        ] {
+            assert!(
+                index_sources(&[input("A.mint", source)], Some(Side::Shared)).is_ok(),
+                "{source}"
+            );
+        }
+    }
+    #[test]
+    fn file_local_activation_order_controls_imports_and_service_checks() {
+        let alpha = input("Alpha.mint", "className Alpha\n");
+        let before = input(
+            "Use.mint",
+            "func F()\n return Alpha.new()\nend\nlocal Alpha = {}\n",
+        );
+        let (index, _) = index_sources(&[alpha, before], Some(Side::Shared)).unwrap();
+        assert_eq!(index.value_imports_from(1).collect::<Vec<_>>(), vec![0]);
+        let alpha = input("Alpha.mint", "className Alpha\n");
+        let after = input(
+            "Use.mint",
+            "local Alpha = {}\nfunc F()\n return Alpha.new()\nend\n",
+        );
+        let (index, _) = index_sources(&[alpha, after], Some(Side::Shared)).unwrap();
+        assert_eq!(index.value_imports_from(1).count(), 0);
+        let alpha = input("Alpha.mint", "className Alpha\n");
+        let initializer = input("Use.mint", "local Alpha = Alpha.new()\n");
+        let (index, _) = index_sources(&[alpha, initializer], Some(Side::Shared)).unwrap();
+        assert_eq!(index.value_imports_from(1).count(), 1);
+        let before = input(
+            "Use.mint",
+            "func F()\n return game:GetService('DataStoreService')\nend\nlocal game = {}\n",
+        );
+        assert_eq!(
+            index_sources(&[before], Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0901"
+        );
+        let after = input(
+            "Use.mint",
+            "local game = {}\nfunc F()\n return game:GetService('DataStoreService')\nend\n",
+        );
+        assert!(index_sources(&[after], Some(Side::Shared)).is_ok());
     }
 }

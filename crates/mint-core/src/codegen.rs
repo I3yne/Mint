@@ -242,8 +242,14 @@ fn properties(fields: &[Field], types: &[String], private: bool) -> String {
 }
 
 pub(crate) fn file_locals(class: &ParsedClass, source: &str) -> Vec<String> {
+    file_locals_before(class, source, usize::MAX)
+}
+pub(crate) fn file_locals_before(class: &ParsedClass, source: &str, offset: usize) -> Vec<String> {
     let mut names = Vec::new();
     for range in &class.passthrough {
+        if range.end > offset {
+            continue;
+        }
         if let Ok(ast) = full_moon::parse(&source[range.clone()]) {
             for statement in ast.nodes().stmts() {
                 match statement {
@@ -792,11 +798,18 @@ pub fn compile_project(
         check_unknown: true,
     };
     for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+        let mut scoped_locals = file_locals_before(&class, source, field.range.start);
+        scoped_locals.extend(imports.iter().map(|import| import.name.to_owned()));
+        scoped_locals.extend(services.iter().cloned());
+        let field_context = ResolveContext {
+            file_locals: &scoped_locals,
+            ..static_context
+        };
         let text = if metadata.is_static {
             let expression = if let Some(value) = field.initializer.as_deref() {
                 let range = &source[field.range.clone()];
                 let base = field.range.start + range.rfind(value).unwrap_or(0);
-                resolve_expression(path, source, base, metadata.line, value, &static_context)?
+                resolve_expression(path, source, base, metadata.line, value, &field_context)?
             } else {
                 "nil".to_owned()
             };
@@ -887,13 +900,16 @@ pub fn compile_project(
         }
         let lowered = prepass::transform(path, body, source, f.body.start)?;
         let wrapped_body = format!("\n{}", lowered.text);
+        let mut scoped_locals = file_locals_before(&class, source, f.header.start);
+        scoped_locals.extend(imports.iter().map(|import| import.name.to_owned()));
+        scoped_locals.extend(services.iter().cloned());
         let context = ResolveContext {
             fields: &field_names,
             methods: &public_methods,
             private_methods: &private_methods,
             static_fields: &static_fields,
             static_methods: &static_methods,
-            file_locals: &file_locals,
+            file_locals: &scoped_locals,
             known_globals: known_globals(),
             class_name: name,
             parent_name: if parent.is_some() {

@@ -70,6 +70,7 @@ struct ResolverCollector {
     bindings: Vec<Binding>,
     references: Vec<NameReference>,
     direct_calls: BTreeMap<usize, Option<CallInfo>>,
+    service_calls: Vec<(String, NameReference)>,
     super_calls: BTreeMap<usize, SuperCall>,
     helpers: Vec<HelperRange>,
     type_depth: usize,
@@ -255,6 +256,34 @@ impl Visitor for ResolverCollector {
             self.add_reference(token);
             let start = token.token().start_position().bytes();
             let suffixes: Vec<_> = call.suffixes().collect();
+            if token.token().to_string() == "game"
+                && let Some(ast::Suffix::Call(ast::Call::MethodCall(method))) = suffixes.first()
+                && method.name().token().to_string() == "GetService"
+            {
+                let argument = match method.args() {
+                    ast::FunctionArgs::Parentheses { arguments, .. } if arguments.len() == 1 => {
+                        match arguments.iter().next() {
+                            Some(ast::Expression::String(token)) => Some(token),
+                            _ => None,
+                        }
+                    }
+                    ast::FunctionArgs::String(token) => Some(token),
+                    _ => None,
+                };
+                if let Some(argument) = argument
+                    && let full_moon::tokenizer::TokenType::StringLiteral { literal, .. } =
+                        argument.token().token_type()
+                {
+                    self.service_calls.push((
+                        literal.to_string(),
+                        NameReference {
+                            name: "game".into(),
+                            start,
+                            location: location_of(token),
+                        },
+                    ));
+                }
+            }
             if let Some(ast::Suffix::Call(ast::Call::AnonymousCall(args))) = suffixes.first() {
                 self.direct_calls.insert(start, call_info(args));
             }
@@ -609,11 +638,11 @@ pub struct FreeReference {
     pub name: String,
     pub location: SourceLocation,
 }
-pub fn free_references(
+fn collect_references(
     body: &str,
     params: &[ParamSpec],
     method_line: usize,
-) -> Result<Vec<FreeReference>, Vec<ResolveDiagnostic>> {
+) -> Result<ResolverCollector, Vec<ResolveDiagnostic>> {
     let param_names = params
         .iter()
         .map(|p| p.name.as_str())
@@ -641,15 +670,41 @@ pub fn free_references(
     })?;
     let mut collector = ResolverCollector::default();
     collector.visit_ast(&parsed);
+    Ok(collector)
+}
+fn is_free(bindings: &[Binding], reference: &NameReference) -> bool {
+    !bindings.iter().any(|binding| {
+        binding.name == reference.name
+            && binding.scope_start <= reference.start
+            && reference.start <= binding.scope_end
+            && binding.activation <= reference.start
+    })
+}
+pub fn direct_service_references(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<FreeReference>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line)?;
+    Ok(collector
+        .service_calls
+        .into_iter()
+        .filter(|(_, reference)| is_free(&collector.bindings, reference))
+        .map(|(name, reference)| FreeReference {
+            name,
+            location: reference.location,
+        })
+        .collect())
+}
+pub fn free_references(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<FreeReference>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line)?;
     let mut unique = BTreeMap::new();
     for reference in collector.references {
-        let local = collector.bindings.iter().any(|binding| {
-            binding.name == reference.name
-                && binding.scope_start <= reference.start
-                && reference.start <= binding.scope_end
-                && binding.activation <= reference.start
-        });
-        if !local {
+        if is_free(&collector.bindings, &reference) {
             unique.entry(reference.start).or_insert(FreeReference {
                 name: reference.name,
                 location: reference.location,

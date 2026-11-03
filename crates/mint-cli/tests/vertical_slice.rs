@@ -666,3 +666,39 @@ fn watch_rebuilds_after_errors_and_removes_stale_outputs() {
     drop(guard);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn later_file_local_does_not_hide_earlier_unresolved_name() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/Test.mint"),
+        "func F()\n return notYetDeclared\nend\nlocal notYetDeclared = 1\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0320"));
+    fs::write(
+        root.join("src/Test.mint"),
+        "local declared = 1\nfunc F()\n return declared\nend\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
