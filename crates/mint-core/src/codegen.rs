@@ -79,7 +79,7 @@ fn properties(fields: &[Field], types: &[String], private: bool) -> String {
     fields
         .iter()
         .zip(types)
-        .filter(|(f, _)| f.private == private)
+        .filter(|(f, _)| f.private == private && !f.is_static)
         .map(|(f, t)| format!("{}: {}", f.name, t))
         .collect::<Vec<_>>()
         .join(", ")
@@ -201,22 +201,29 @@ pub fn compile(
             "remove the unsupported feature until its milestone is implemented",
         ));
     }
-    if schema
-        .fields
-        .iter()
-        .any(|f| f.is_static || f.reactive || f.ready)
+    if schema.fields.iter().any(|f| f.reactive || f.ready)
         || class
             .functions
             .iter()
-            .any(|f| !matches!(f.kind, MethodKind::Public))
+            .any(|f| matches!(f.kind, MethodKind::Override))
     {
         return Err(err(
             path,
             source,
             Span::new(source, 0, 0),
             "MINT0101",
-            "this build slice does not yet support static, reactive, ready, private or override functions",
-            "use ordinary fields and public funcs for now",
+            "reactive/ready fields and inheritance overrides are not yet implemented",
+            "remove the unsupported feature until its milestone is implemented",
+        ));
+    }
+    if schema.fields.iter().any(|f| f.is_static && f.private) {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "private static fields are not yet implemented",
+            "use either private or static for this field",
         ));
     }
     if let Some(field) = class.fields.iter().find(|field| field.name == "new") {
@@ -268,13 +275,21 @@ pub fn compile(
         }
         offset += line.len();
     }
-    for field in &class.fields {
-        let text = field
-            .initializer
-            .as_deref()
-            .filter(|expr| infer_type(expr).is_none() && *expr != "nil")
-            .map(|expr| format!("local function __def_{}() return {} end", field.name, expr))
-            .unwrap_or_default();
+    for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+        let text = if metadata.is_static {
+            format!(
+                "{name}.{} = {}",
+                field.name,
+                field.initializer.as_deref().unwrap_or("nil")
+            )
+        } else {
+            field
+                .initializer
+                .as_deref()
+                .filter(|expr| infer_type(expr).is_none() && *expr != "nil")
+                .map(|expr| format!("local function __def_{}() return {} end", field.name, expr))
+                .unwrap_or_default()
+        };
         edits.push(Edit {
             start: field.range.start,
             end: field.range.end,
@@ -348,6 +363,23 @@ pub fn compile(
         .filter(|m| matches!(m.kind, MethodKind::Private))
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
+    if let Some(method) = class
+        .functions
+        .iter()
+        .find(|f| matches!(f.kind, MethodKind::Private) && file_locals.contains(&f.name))
+    {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, method.header.start, method.header.end),
+            "MINT0311",
+            format!(
+                "private function '{}' conflicts with a file-local binding",
+                method.name
+            ),
+            "rename the private function or file-local binding",
+        ));
+    }
     let static_methods = schema
         .methods
         .iter()
@@ -483,13 +515,21 @@ pub fn compile(
                 })
             })
             .collect::<String>();
-        edits.push(Edit {
-            start: f.header.start,
-            end: f.header.end,
-            text: format!(
+        let signature = match f.kind {
+            MethodKind::Private => format!(
+                "function {}(self: {name}Internal{comma}{params}){ret}{defaults}",
+                f.name
+            ),
+            MethodKind::Static => format!("function {name}.{}({params}){ret}{defaults}", f.name),
+            MethodKind::Public | MethodKind::Override => format!(
                 "function {name}.{}(self: {name}Internal{comma}{params}){ret}{defaults}",
                 f.name
             ),
+        };
+        edits.push(Edit {
+            start: f.header.start,
+            end: f.header.end,
+            text: signature,
         });
     }
     edits.sort_by_key(|e| e.start);
@@ -530,15 +570,26 @@ pub fn compile(
             break;
         }
     }
-    out.insert_str(
-        insert,
-        &format!("local {name} = {{}} :: any; {name}.__index = {name}; "),
-    );
+    let forwards = private_methods
+        .iter()
+        .map(|method| format!("local {method} = nil :: any; "))
+        .collect::<String>();
+    let prologue = format!("local {name} = {{}} :: any; {name}.__index = {name}; {forwards}");
+    let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
+        prologue.trim_end()
+    } else {
+        &prologue
+    };
+    out.insert_str(insert, prologue);
     if !out.ends_with('\n') {
         out.push('\n');
     }
     let mut public = properties(&schema.fields, &types, false);
-    for m in &schema.methods {
+    for m in schema
+        .methods
+        .iter()
+        .filter(|m| matches!(m.kind, MethodKind::Public | MethodKind::Override))
+    {
         if !public.is_empty() {
             public.push_str(", ");
         }
@@ -563,7 +614,9 @@ pub fn compile(
     let values = class
         .fields
         .iter()
-        .map(|f| {
+        .zip(&schema.fields)
+        .filter(|(_, schema)| !schema.is_static)
+        .map(|(f, _)| {
             let expr = f.initializer.as_deref().unwrap_or("nil");
             let value = if infer_type(expr).is_some() || expr == "nil" {
                 expr.to_owned()
@@ -578,7 +631,31 @@ pub fn compile(
     if init.is_some() {
         out.push_str(&format!("    self:_init({args})\n"));
     }
-    out.push_str(&format!("    return self\nend\nreturn {name}\n"));
+    let mut class_members = vec![format!("new: ({decl}) -> {name}")];
+    for (field, ty) in schema
+        .fields
+        .iter()
+        .zip(&types)
+        .filter(|(f, _)| f.is_static && !f.private)
+    {
+        class_members.push(format!("{}: {}", field.name, ty));
+    }
+    for method in schema
+        .methods
+        .iter()
+        .filter(|m| matches!(m.kind, MethodKind::Static))
+    {
+        class_members.push(format!(
+            "{}: ({}) -> {}",
+            method.name,
+            param_decl(&method.params),
+            method.returns.as_deref().unwrap_or("()")
+        ));
+    }
+    out.push_str(&format!(
+        "    return self\nend\ntype {name}Class = {{ {} }}\nreturn {name} :: {name}Class\n",
+        class_members.join(", ")
+    ));
     Ok((out, class))
 }
 
@@ -624,5 +701,39 @@ mod tests {
         let errors = compile(Path::new("A.mint"), source, Some(Side::Shared)).unwrap_err();
         assert_eq!(errors.0[0].code, "MINT0301");
         assert!(errors.0[0].fix.contains("full-moon 3.0.0"));
+    }
+    #[test]
+    fn private_functions_and_statics_are_lowered() {
+        let source = "--!strict\nstatic var count := 0\nvar hp := 1\nfunc Damage(x: number)\n Bump(x)\nend\nprivate func Bump(x: number)\n hp += x\nend\nstatic func Total(): number\n return count\nend\n";
+        let (out, _) = compile(Path::new("Hero.mint"), source, Some(Side::Shared)).unwrap();
+        assert!(out.contains("local Bump = nil :: any"));
+        assert!(out.contains("function Bump(self: HeroInternal, x: number)"));
+        assert!(out.contains("Bump(self, x)"));
+        assert!(out.contains("Hero.count = 0"));
+        assert!(out.contains("return Hero.count"));
+        assert!(!out.contains("Bump: (self:"));
+        assert!(full_moon::parse(&out).is_ok());
+    }
+    #[test]
+    fn static_function_rejects_instance_access() {
+        let source = "var hp := 1\nstatic func Bad()\n print(hp)\nend\n";
+        assert_eq!(
+            compile(Path::new("Hero.mint"), source, Some(Side::Shared))
+                .unwrap_err()
+                .0[0]
+                .code,
+            "MINT0313"
+        );
+    }
+    #[test]
+    fn private_function_cannot_collide_with_file_local() {
+        let source = "local Bump = 1\nprivate func Bump()\nend\n";
+        assert_eq!(
+            compile(Path::new("Hero.mint"), source, Some(Side::Shared))
+                .unwrap_err()
+                .0[0]
+                .code,
+            "MINT0311"
+        );
     }
 }

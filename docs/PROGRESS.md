@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Vertical slice works, but M1–M3 are not complete.** `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** implement M3 private-function and static code generation using `ResolveContext` in `crates/mint-core/src/codegen.rs`; add Lune/analyzer goldens for calls, defaults, hidden private fields and static-context diagnostics. Then add inheritance and `super`, class identity `is`/`cast`, and source maps/`mint map`. M4 must extend dependency analysis to initializers, type-only references and Rojo mappings. M1 still has unchecked skeleton edge cases; M2 prepass is in place and also feeds project dependency collection. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
+**Next exact step:** implement M3 flattened inheritance and `super` using the project index, parent `__fields`/method metadata and override diagnostics; then class identity `is`/`cast`, and source maps/`mint map`. M4 must extend dependency analysis to initializers, type-only references and Rojo mappings. M1 still has unchecked skeleton edge cases; M2 prepass is in place and also feeds project dependency collection. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -140,3 +140,8 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 ### M3 plan
 Implement private local functions and statics first, then flattened inheritance/super and identity helpers, then source maps and CLI. Preserve source line count and verify every emitted golden with both analyzers and Lune where applicable.
+
+### M3 private functions and statics checkpoint
+- [x] Emit private funcs as forward-declared locals, rewrite calls to pass `self`, reject private/file-local collisions, and omit them from exported instance types.
+- [x] Emit static vars/functions on the class table, qualify bare references, exclude statics from instance construction, and diagnose instance access from statics. Private static fields remain explicitly rejected pending a defined privacy strategy.
+- [x] Return a typed class facade so consumer analysis enforces private-field and private-function hiding; fixture exercises static mutation and a private call with Lune. Both luau-lsp solver modes accept the output and reject the intentional private-access negative fixture.

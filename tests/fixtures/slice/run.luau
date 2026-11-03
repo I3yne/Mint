@@ -1,4 +1,6 @@
 local Warrior = require("./out/shared/Warrior")
+Warrior.BumpCount()
+assert(Warrior.count == 1)
 local warrior = Warrior.new(90)
 warrior:Damage(15)
 assert(warrior.hp == 80, `expected hp 80, got {warrior.hp}`)

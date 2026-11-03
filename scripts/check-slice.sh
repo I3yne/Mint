@@ -7,11 +7,21 @@ cp -R tests/fixtures/slice/. "$tmp/"
 cargo build -q -j2 -p mint-cli
 "${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp"
 cmp tests/fixtures/slice/Warrior.golden.luau "$tmp/out/shared/Warrior.luau"
+cat >"$tmp/private-check.luau" <<'EOF'
+--!strict
+local Warrior = require('./out/shared/Warrior')
+local warrior = Warrior.new(90)
+print(warrior.secret)
+warrior:BonusHeal()
+EOF
 for solver in true false; do
   report="$tmp/analyze-$solver.log"
   if ! tools/luau-lsp analyze --platform=roblox --defs=spikes/analyze/globalTypes.d.luau --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/shared/Warrior.luau" >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
   cat "$report"
   if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then echo 'Analyzer reported diagnostics.' >&2; exit 1; fi
+  if tools/luau-lsp analyze --platform=roblox --defs=spikes/analyze/globalTypes.d.luau --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/private-check.luau" >"$tmp/private.log" 2>&1; then echo 'Private access unexpectedly typechecked.' >&2; exit 1; fi
+  grep -q "Key 'secret' not found" "$tmp/private.log"
+  grep -q "Key 'BonusHeal' not found" "$tmp/private.log"
 done
 for gap in crates/mint-core/tests/fixtures/parser-gaps/*.luau; do
   set +e

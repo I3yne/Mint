@@ -1,5 +1,6 @@
 --!strict
-local Warrior = {} :: any; Warrior.__index = Warrior; 
+local Warrior = {} :: any; Warrior.__index = Warrior; local BonusHeal = nil :: any;
+Warrior.count = 0
 
 
 
@@ -13,9 +14,15 @@ end
 function Warrior.SetEnabled(self: WarriorInternal, __mint_arg_0: boolean?) if __mint_arg_0 == nil then __mint_arg_0 = true end; local value: boolean = __mint_arg_0 :: boolean
     self.enabled = value
 end
+function BonusHeal(self: WarriorInternal)
+    self.hp += 5
+end
+function Warrior.BumpCount()
+    Warrior.count += 1
+end
 function Warrior.Damage(self: WarriorInternal, amount: number)
     self.hp -= amount
-    self:Heal()
+    BonusHeal(self)
 end
 -- [mint] generated
 export type Warrior = { hp: number, enabled: boolean, bonus: number, _init: (self: Warrior, start: number) -> (), Heal: (self: Warrior, amount: number?) -> (), SetEnabled: (self: Warrior, value: boolean?) -> (), Damage: (self: Warrior, amount: number) -> () }
@@ -25,4 +32,5 @@ function Warrior.new(start: number): Warrior
     self:_init(start)
     return self
 end
-return Warrior
+type WarriorClass = { new: (start: number) -> Warrior, count: number, BumpCount: () -> () }
+return Warrior :: WarriorClass
