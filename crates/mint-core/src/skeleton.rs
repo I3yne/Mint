@@ -212,7 +212,16 @@ fn block_end(ts: &[&Token<'_>], start: usize) -> Option<usize> {
     let mut loop_do = 0usize;
     for (i, t) in ts.iter().enumerate().skip(start) {
         match t.text {
-            "function" | "if" | "match" => stack.push(t.text),
+            "function" => stack.push(t.text),
+            "if" if i == 0
+                || !matches!(
+                    ts[i - 1].text,
+                    "=" | "return" | "(" | "[" | "," | "+" | "-" | "*" | "/" | ".." | "and" | "or"
+                ) =>
+            {
+                stack.push("if")
+            }
+            "match" if (i == 0 || ts[i - 1].span.line < t.span.line) => stack.push("match"),
             "for" | "while" => {
                 stack.push(t.text);
                 loop_do += 1;
@@ -260,6 +269,7 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
         .collect();
     let (mut fields, mut functions, mut passthrough) = (vec![], vec![], vec![]);
     let (mut i, mut names) = (0, BTreeSet::new());
+    let mut pending_annotations: Vec<String> = Vec::new();
     while i < ts.len() {
         let start = i;
         let current_line = ts[i].span.line;
@@ -267,7 +277,7 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
         while line_stop < ts.len() && ts[line_stop].span.line == current_line {
             line_stop += 1;
         }
-        let mut annotations = vec![];
+        let mut annotations = std::mem::take(&mut pending_annotations);
         while i + 1 < line_stop && ts[i].text == "@" {
             let name = ts[i + 1].text;
             if name != "ready" {
@@ -286,8 +296,21 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
                 )
                 .into());
             }
+            if annotations.iter().any(|a| a == name) {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "duplicate annotation",
+                    "use an annotation only once",
+                ));
+            }
             annotations.push(name.to_owned());
             i += 2;
+        }
+        if i == line_stop && !annotations.is_empty() {
+            pending_annotations = annotations;
+            continue;
         }
         let mut modifiers = vec![];
         while i < line_stop && matches!(ts[i].text, "private" | "static" | "override" | "reactive")
@@ -555,6 +578,17 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
             i = end + 1;
             continue;
         }
+        if kind == "local" && annotations.iter().any(|a| a == "ready") {
+            return Err(Diagnostic::error(
+                "MINT0502",
+                path,
+                source,
+                ts[start].span.clone(),
+                "@ready applies only to fields",
+                "replace local with var or remove @ready",
+            )
+            .into());
+        }
         if !modifiers.is_empty() || !annotations.is_empty() {
             return Err(diag(
                 path,
@@ -625,6 +659,15 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
         )
         .into());
     }
+    if !pending_annotations.is_empty() {
+        return Err(diag(
+            path,
+            source,
+            Span::new(source, source.len(), source.len()),
+            "annotation has no declaration",
+            "place a var declaration after @ready",
+        ));
+    }
     Ok(ParsedClass {
         header,
         fields,
@@ -675,6 +718,12 @@ mod tests {
         assert_eq!(parsed.fields.len(), 1);
     }
     #[test]
+    fn nested_luau_if_expression_does_not_consume_a_block_end() {
+        let source = "func Query(flag: boolean)\n local value = if flag then 1 else 2\n if value > 0 then return value end\nend\n";
+        let parsed = parse_class(Path::new("Example.mint"), source, Some(Side::Shared)).unwrap();
+        assert!(source[parsed.functions[0].body.clone()].contains("return value end"));
+    }
+    #[test]
     fn rejects_unterminated_toplevel_luau() {
         let source = "local function helper()\n return 1\nvar hp := 1\n";
         assert!(parse_class(Path::new("Example.mint"), source, Some(Side::Shared)).is_err());
@@ -684,13 +733,15 @@ mod tests {
 /// Parse any Mint file without conflating data declarations with classes.
 #[derive(Debug)]
 pub enum ParsedFile {
-    Class(ParsedClass),
+    Class(Box<ParsedClass>),
     Data(crate::data_file::DataFile),
 }
 pub fn parse_file(path: &Path, source: &str, default_side: Option<Side>) -> Result<ParsedFile> {
     let header = parse_header(path, source, default_side.clone())?;
     match header.kind {
-        FileKind::Class => parse_class(path, source, default_side).map(ParsedFile::Class),
+        FileKind::Class => {
+            parse_class(path, source, default_side).map(|class| ParsedFile::Class(Box::new(class)))
+        }
         FileKind::Enum | FileKind::Struct => {
             crate::data_file::parse(path, source).map(ParsedFile::Data)
         }

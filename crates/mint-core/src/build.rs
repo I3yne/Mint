@@ -3,8 +3,7 @@ use crate::{
     codegen,
     config::Config,
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
-    project::{ProjectClass, ProjectIndex},
-    skeleton,
+    project_loader,
 };
 use std::{
     fs,
@@ -91,29 +90,27 @@ pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
     }
     let mut files = vec![];
     discover(&src, &src, &mut files)?;
-    let mut index = ProjectIndex::default();
-    let mut outputs = vec![];
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
     for rel in files {
         let path = src.join(&rel);
         let source = fs::read_to_string(&path).map_err(|e| io_error(&path, e))?;
         if path.extension().is_some_and(|e| e == "luau") {
-            // Without explicit side annotations, passthrough files are shared.
             outputs.push((out.join("shared").join(&rel), source));
-            continue;
+        } else {
+            inputs.push((path, source));
         }
-        let parsed = skeleton::parse_class(&path, &source, config.default_side.clone())?;
-        index.insert(ProjectClass {
-            schema: parsed.header.schema.clone(),
-            source: source.clone(),
-            declaration: Span::new(&source, 0, 0),
-        })?;
-        let (output, _) = codegen::compile(&path, &source, config.default_side.clone())?;
-        let mut target = out.join(parsed.header.schema.side.as_str()).join(&rel);
+    }
+    // Index the complete project first so forward references, duplicate names,
+    // side violations and inheritance cycles are detected before emitting files.
+    let (_index, parsed) = project_loader::index_sources(&inputs, config.default_side.clone())?;
+    for ((path, source), class) in inputs.iter().zip(parsed.iter()) {
+        let (output, _) = codegen::compile(path, source, config.default_side.clone())?;
+        let rel = path.strip_prefix(&src).expect("source under project src");
+        let mut target = out.join(class.header.schema.side.as_str()).join(rel);
         target.set_extension("luau");
         outputs.push((target, output));
     }
-    let cycles = index.check_cycles();
-    cycles.finish()?;
     let mut paths = std::collections::BTreeSet::new();
     for (path, _) in &outputs {
         if !paths.insert(path.clone()) {

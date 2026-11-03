@@ -2,7 +2,8 @@
 mod spike;
 mod syntax;
 pub use spike::{
-    ParamSpec, ResolveDiagnostic, SourceLocation, resolve_body, resolve_body_with_methods,
+    FreeReference, ParamSpec, ResolveDiagnostic, SourceLocation, free_references, resolve_body,
+    resolve_body_with_methods,
 };
 
 #[cfg(test)]

@@ -76,6 +76,8 @@ pub fn parse_header(path: &Path, source: &str, default_side: Option<Side>) -> Re
                 "extends" | "className" | "name" | "tags" | "service" | "pooled"
             ) && (line.len() == 1
                 || (first == "pooled" && line[1].text.parse::<usize>().is_ok())
+                || (first == "extends"
+                    && matches!(line[1].kind, full_moon::tokenizer::TokenKind::StringLiteral))
                 || (first != "pooled" && valid_identifier(line[1].text)))
             {
                 (
@@ -109,6 +111,17 @@ pub fn parse_header(path: &Path, source: &str, default_side: Option<Side>) -> Re
             ))
         };
         if !seen.insert(key) {
+            if key == "side" {
+                errors.push(Diagnostic::error(
+                    "MINT0904",
+                    path,
+                    source,
+                    span,
+                    "multiple side annotations",
+                    "choose either @server or @client",
+                ));
+                continue;
+            }
             error(
                 format!("duplicate header '{key}'"),
                 "write each header only once",
@@ -132,13 +145,20 @@ pub fn parse_header(path: &Path, source: &str, default_side: Option<Side>) -> Re
                 }
             }
             "extends" | "className" => {
-                if args.len() != 1 || !valid_identifier(args[0].text) {
+                if args.len() != 1
+                    || !(valid_identifier(args[0].text)
+                        || (key == "extends"
+                            && matches!(
+                                args[0].kind,
+                                full_moon::tokenizer::TokenKind::StringLiteral
+                            )))
+                {
                     error(
                         format!("'{key}' expects one identifier"),
                         "write the header followed by one class name",
                     );
                 } else if key == "extends" {
-                    schema.parent = args[0].text.into();
+                    schema.parent = args[0].text.trim_matches(['\"', '\'']).to_owned();
                 } else {
                     schema.class_name = Some(args[0].text.into());
                 }
@@ -184,7 +204,7 @@ pub fn parse_header(path: &Path, source: &str, default_side: Option<Side>) -> Re
     }
     if default_side.is_none() && !explicit_side && header.kind == FileKind::Class {
         errors.push(Diagnostic::error(
-            "MINT0101",
+            "MINT0905",
             path,
             source,
             Span::new(source, 0, 0),

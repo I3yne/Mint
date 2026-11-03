@@ -405,3 +405,60 @@ pub fn resolve_body_with_methods(
     }
     Ok((output, edit_count))
 }
+
+/// References not bound by any lexical local or parameter in a Luau body.
+/// Used by the project index before it classifies names as members, globals,
+/// services or imported classes. Type annotations are intentionally excluded.
+#[derive(Clone, Debug)]
+pub struct FreeReference {
+    pub name: String,
+    pub location: SourceLocation,
+}
+pub fn free_references(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<FreeReference>, Vec<ResolveDiagnostic>> {
+    let param_names = params
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let wrapped = format!(
+        "{}local function __mint_body({param_names}) {body}\nend\n",
+        "\n".repeat(method_line.max(1) - 1)
+    );
+    let parsed = parse(&wrapped).map_err(|errors| {
+        errors
+            .iter()
+            .map(|error| {
+                let (start, _) = error.range();
+                ResolveDiagnostic {
+                    location: SourceLocation {
+                        line: start.line(),
+                        column: start.character(),
+                    },
+                    message: error.error_message().to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+    })?;
+    let mut collector = ResolverCollector::default();
+    collector.visit_ast(&parsed);
+    let mut unique = BTreeMap::new();
+    for reference in collector.references {
+        let local = collector.bindings.iter().any(|binding| {
+            binding.name == reference.name
+                && binding.scope_start <= reference.start
+                && reference.start <= binding.scope_end
+                && binding.activation <= reference.start
+        });
+        if !local {
+            unique.entry(reference.start).or_insert(FreeReference {
+                name: reference.name,
+                location: reference.location,
+            });
+        }
+    }
+    Ok(unique.into_values().collect())
+}

@@ -1,0 +1,261 @@
+//! Assemble a side-aware project index from parsed sources before code generation.
+use crate::{
+    body::{ParamSpec, free_references},
+    config::Side,
+    diagnostics::{Diagnostic, Result, Span},
+    project::{ProjectClass, ProjectIndex},
+    skeleton::{self, ParsedClass},
+};
+use std::path::{Path, PathBuf};
+
+/// Parse every class, then resolve inheritance edges only after the complete
+/// name table exists. Callers can use this without touching the filesystem.
+pub fn index_sources(
+    inputs: &[(PathBuf, String)],
+    default_side: Option<Side>,
+) -> Result<(ProjectIndex, Vec<ParsedClass>)> {
+    let mut index = ProjectIndex::default();
+    let mut parsed = Vec::new();
+    for (path, source) in inputs {
+        let class = skeleton::parse_class(path, source, default_side.clone())?;
+        let declaration = class
+            .header
+            .schema
+            .class_name
+            .as_ref()
+            .and_then(|name| source.find(name))
+            .map(|offset| {
+                Span::new(
+                    source,
+                    offset,
+                    offset + class.header.schema.class_name.as_ref().unwrap().len(),
+                )
+            })
+            .unwrap_or_else(|| Span::new(source, 0, 0));
+        index.insert(ProjectClass {
+            schema: class.header.schema.clone(),
+            source: source.clone(),
+            declaration,
+        })?;
+        parsed.push(class);
+    }
+    for (id, class) in parsed.iter().enumerate() {
+        let parent = &class.header.schema.parent;
+        if parent == "Object" {
+            continue;
+        }
+        let side = &class.header.schema.side;
+        let relative = inputs[id]
+            .0
+            .parent()
+            .unwrap_or(Path::new(""))
+            .join(parent)
+            .with_extension("mint");
+        let target = index
+            .resolve(parent, side)
+            .or_else(|| inputs.iter().position(|(p, _)| *p == relative));
+        let Some(target) = target else {
+            let present = index
+                .classes()
+                .iter()
+                .any(|entry| entry.schema.class_name.as_ref() == Some(parent));
+            let code = if present {
+                match side {
+                    Side::Shared => "MINT0903",
+                    Side::Server => "MINT0902",
+                    Side::Client => "MINT0901",
+                }
+            } else {
+                "MINT0202"
+            };
+            return Err(Diagnostic::error(
+                code,
+                &inputs[id].0,
+                &inputs[id].1,
+                Span::new(&inputs[id].1, 0, 0),
+                format!(
+                    "parent '{parent}' is not visible on the {} side",
+                    side.as_str()
+                ),
+                "choose a visible parent or correct the side annotation",
+            )
+            .into());
+        };
+        if !side.sees(&index.classes()[target].schema.side) {
+            return Err(Diagnostic::error(
+                "MINT0903",
+                &inputs[id].0,
+                &inputs[id].1,
+                Span::new(&inputs[id].1, 0, 0),
+                format!(
+                    "parent '{parent}' is not visible on the {} side",
+                    side.as_str()
+                ),
+                "use a parent visible to this side",
+            )
+            .into());
+        }
+        index
+            .add_import(id, target)
+            .expect("validated class indices and sides");
+    }
+    // Discover value-level class references using lexical scope information.
+    // Bodies that need the Mint prepass are deferred to the M2 parser gate.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        for function in &class.functions {
+            let params = function
+                .params
+                .iter()
+                .map(|p| ParamSpec {
+                    name: p.name.clone(),
+                    source_location: None,
+                })
+                .collect::<Vec<_>>();
+            let body = format!("\n{}", &inputs[id].1[function.body.clone()]);
+            if let Ok(references) = free_references(&body, &params, function.line) {
+                for reference in references {
+                    if schema.fields.iter().any(|f| f.name == reference.name)
+                        || schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        continue;
+                    }
+                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                        if id != target {
+                            index
+                                .add_import(id, target)
+                                .expect("resolved visible class");
+                        }
+                    } else if index
+                        .classes()
+                        .iter()
+                        .any(|c| c.schema.class_name.as_ref() == Some(&reference.name))
+                    {
+                        let code = match schema.side {
+                            Side::Shared => "MINT0903",
+                            Side::Server => "MINT0902",
+                            Side::Client => "MINT0901",
+                        };
+                        return Err(Diagnostic::error(
+                            code,
+                            &inputs[id].0,
+                            &inputs[id].1,
+                            Span::at_line_column(
+                                &inputs[id].1,
+                                reference.location.line,
+                                reference.location.column,
+                            ),
+                            format!(
+                                "class '{}' is not visible on the {} side",
+                                reference.name,
+                                schema.side.as_str()
+                            ),
+                            "move the reference to a compatible side or make the dependency shared",
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+    }
+    index.check_cycles().finish()?;
+    for (id, class) in parsed.iter().enumerate() {
+        let parent = &class.header.schema.parent;
+        if parent == "Object" {
+            continue;
+        }
+        let side = &class.header.schema.side;
+        let relative = inputs[id]
+            .0
+            .parent()
+            .unwrap_or(Path::new(""))
+            .join(parent)
+            .with_extension("mint");
+        if let Some(target) = index
+            .resolve(parent, side)
+            .or_else(|| inputs.iter().position(|(p, _)| *p == relative))
+            && parsed[target].header.schema.parent != "Object"
+        {
+            return Err(Diagnostic::error(
+                "MINT0201",
+                &inputs[id].0,
+                &inputs[id].1,
+                Span::new(&inputs[id].1, 0, 0),
+                "inheritance exceeds one user-class level",
+                "extend Object or a direct child of Object",
+            )
+            .into());
+        }
+    }
+    Ok((index, parsed))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn input(name: &str, s: &str) -> (PathBuf, String) {
+        (PathBuf::from(name), s.into())
+    }
+    #[test]
+    fn resolves_forward_parent_and_detects_cycles() {
+        let sources = vec![
+            input("C.mint", "extends Base\nclassName Child\n"),
+            input("B.mint", "className Base\n"),
+        ];
+        let (idx, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+        assert_eq!(idx.classes().len(), 2);
+        let sources = vec![
+            input("A.mint", "className Alpha\nextends Beta\n"),
+            input("B.mint", "className Beta\nextends Alpha\n"),
+        ];
+        let e = index_sources(&sources, Some(Side::Shared)).unwrap_err();
+        assert_eq!(e.0[0].code, "MINT0601");
+    }
+    #[test]
+    fn rejects_side_and_depth() {
+        let sources = vec![
+            input("A.mint", "@server\nclassName Alpha\n"),
+            input("B.mint", "className Beta\nextends Alpha\n"),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0903"
+        );
+        let sources = vec![
+            input("A.mint", "className Alpha\n"),
+            input("B.mint", "className Beta\nextends Alpha\n"),
+            input("C.mint", "className Gamma\nextends Beta\n"),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0201"
+        );
+    }
+    #[test]
+    fn references_create_real_import_edges_without_local_false_positives() {
+        let inputs = vec![
+            input(
+                "A.mint",
+                "className Alpha\nfunc Make()\n return Beta.new()\nend\n",
+            ),
+            input(
+                "B.mint",
+                "className Beta\nfunc Make()\n return Alpha.new()\nend\n",
+            ),
+        ];
+        assert_eq!(
+            index_sources(&inputs, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0601"
+        );
+        let inputs = vec![
+            input(
+                "A.mint",
+                "className Alpha\nfunc Make()\n local Beta = {}\n return Beta\nend\n",
+            ),
+            input(
+                "B.mint",
+                "className Beta\nfunc Make()\n return Alpha.new()\nend\n",
+            ),
+        ];
+        assert!(index_sources(&inputs, Some(Side::Shared)).is_ok());
+    }
+}

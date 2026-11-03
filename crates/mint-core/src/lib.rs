@@ -7,5 +7,6 @@ pub mod diagnostics;
 pub mod lexer;
 pub mod parser;
 pub mod project;
+pub mod project_loader;
 pub mod schema;
 pub mod skeleton;

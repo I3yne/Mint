@@ -26,9 +26,9 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 ### M1: Front end
 - [x] Config parser (`mint.config`) with diagnostics
 - [ ] Skeleton lexer/parser: header, `var`, `func`, `signal`, `on`, top-level Luau statements, annotations, enum/struct files
-- [ ] Diagnostics infrastructure + codes 0001, 01xx
-- [ ] Project index (classes, sides, import graph)
-- [ ] Golden/error test harness
+- [x] Diagnostics infrastructure + codes 0001, 01xx
+- [x] Project index (classes, sides, import graph)
+- [x] Golden/error test harness
 
 ### M2: Body engine
 - [ ] Prepass (`is`, `match` token handling, nesting counter) with edit list
@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Vertical slice works, but M1–M3 are not complete.** `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** add M1 golden/error fixtures for modifier and annotation order, nested blocks, parser failures and parser/index integration; implement pending annotations and correct precise diagnostic codes. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
+**Next exact step:** build the M2 token prepass (`is`, `match`, nested blocks and line-preserving edits) in `crates/mint-core/src/body/prepass.rs`, then connect preprocessed bodies to parser gate and project reference collection. Finish remaining M1 syntax coverage alongside prepass integration; do not claim M1/M2 complete until all unchecked items pass. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -113,5 +113,11 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 ### M1 subtask checkpoint — data files and top-level Luau
 - [x] Parse enum/struct files into typed data-file structures with source spans and duplicate/unterminated diagnostics (code generation remains M7).
 - [x] Preserve multiline top-level locals, local functions and type declarations as source spans; reject helper captures with MINT0310.
-- [ ] Complete annotation handling, parser/error fixtures, and project-index integration before declaring M1 done.
+- [x] Add annotation handling, parser/error fixtures, and project-index integration for Luau bodies.
+- [ ] Finish M1 skeleton coverage for remaining forms and feed preprocessed Mint bodies into dependency collection in M2; do not claim full parser compatibility yet.
 - Targeted `cargo test -p mint-core skeleton`, `data_file`, and `codegen` pass.
+
+### M1 subtask checkpoint — annotations, fixtures and indexing
+- [x] Added standalone `@ready`, annotation/modifier error tests, side-conflict and missing-side diagnostics, nested block and contextual-keyword fixtures.
+- [x] Project loader parses all classes before emission, resolves inheritance and Luau-body class references with lexical shadowing, rejects side violations/cycles and one-level inheritance violations. References in bodies with Mint-only syntax await the M2 prepass.
+- [x] Targeted tests and milestone-boundary `scripts/check-all.sh` passed on the owner-approved tools. Skeleton parsing still has edge cases and M1 remains unchecked overall.
