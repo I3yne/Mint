@@ -167,3 +167,8 @@ Implement private local functions and statics first, then flattened inheritance/
 ### M3 default parameter checkpoint
 - [x] Resolve default expressions in the function's instance/static context, so fields (including inherited ones) are qualified and static functions reject instance-field defaults. Defaults still execute once on the header line and preserve explicit `false`.
 - [x] Unit/CLI tests, two-solver goldens and Lune exercise a default referring to an inherited field and reject a static function using an instance field.
+
+### M3 syntactic inference checkpoint
+- [x] Level-1 inference now recognizes literal values, Vector2/Vector3 constructors and constants, CFrame constructors/identity, Color3 constructors/fromRGB, UDim2.new and known `Instance.new("Class")` types from generated API data. AST shape checks prevent inferring binary expressions or arbitrary calls.
+- [x] Simple literal/vector/Color3 defaults inline; complex expressions and Instance construction retain same-line `__def_` helpers. The Roblox datatype golden is analyzer-clean in both solver modes.
+- [ ] Mint `ClassName.new(...)` inference requires M4 class auto-import metadata; add it with the project integration. MINT0410 warning emission needs the shared warning/reporting path.

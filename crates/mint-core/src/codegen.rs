@@ -29,17 +29,161 @@ fn err(
 ) -> Diagnostics {
     Diagnostic::error(code, path, source, span, msg, fix).into()
 }
-fn infer_type(expr: &str) -> Option<&'static str> {
-    let x = expr.trim();
-    if x == "true" || x == "false" {
-        Some("boolean")
-    } else if x.parse::<f64>().is_ok() {
-        Some("number")
-    } else if (x.starts_with('"') && x.ends_with('"')) || (x.starts_with('\'') && x.ends_with('\''))
-    {
-        Some("string")
-    } else {
-        None
+fn expression(text: &str) -> Option<full_moon::ast::Expression> {
+    use full_moon::ast::LastStmt;
+    let ast = full_moon::parse(&format!("return {text}")).ok()?;
+    let LastStmt::Return(ret) = ast.nodes().last_stmt()? else {
+        return None;
+    };
+    if ret.returns().len() != 1 {
+        return None;
+    }
+    ret.returns().iter().next().cloned()
+}
+fn dot_name(
+    prefix: &full_moon::ast::Prefix,
+    suffix: &full_moon::ast::Suffix,
+) -> Option<(String, String)> {
+    use full_moon::ast::{Index, Prefix, Suffix};
+    match (prefix, suffix) {
+        (Prefix::Name(root), Suffix::Index(Index::Dot { name, .. })) => {
+            Some((root.token().to_string(), name.token().to_string()))
+        }
+        _ => None,
+    }
+}
+fn literal(expression: &full_moon::ast::Expression) -> bool {
+    use full_moon::ast::Expression;
+    match expression {
+        Expression::Number(_) | Expression::String(_) => true,
+        Expression::Symbol(s) => matches!(s.token().to_string().as_str(), "true" | "false" | "nil"),
+        Expression::UnaryOperator { unop, expression } => {
+            unop.to_string().trim() == "-" && matches!(**expression, Expression::Number(_))
+        }
+        _ => false,
+    }
+}
+fn instance_class_exists(class: &str) -> bool {
+    static CLASSES: std::sync::OnceLock<std::collections::BTreeSet<String>> =
+        std::sync::OnceLock::new();
+    CLASSES
+        .get_or_init(|| {
+            let data: serde_json::Value =
+                serde_json::from_str(include_str!("../../../data/instance-classes.json"))
+                    .expect("generated classes JSON");
+            data["classes"]
+                .as_array()
+                .expect("classes array")
+                .iter()
+                .filter_map(|item| item.as_str())
+                .map(str::to_owned)
+                .collect()
+        })
+        .contains(class)
+}
+fn infer_type(expr: &str) -> Option<String> {
+    use full_moon::ast::{Call, Expression, FunctionArgs, Suffix, Var};
+    let expression = expression(expr)?;
+    match expression {
+        Expression::Number(_) => Some("number".into()),
+        Expression::String(_) | Expression::InterpolatedString(_) => Some("string".into()),
+        Expression::Symbol(s) if matches!(s.token().to_string().as_str(), "true" | "false") => {
+            Some("boolean".into())
+        }
+        Expression::UnaryOperator {
+            ref unop,
+            expression: ref inner,
+        } if unop.to_string().trim() == "-" && matches!(**inner, Expression::Number(_)) => {
+            Some("number".into())
+        }
+        Expression::Var(Var::Expression(v)) => {
+            let suffixes: Vec<_> = v.suffixes().collect();
+            if let [dot] = suffixes.as_slice() {
+                let (root, prop) = dot_name(v.prefix(), dot)?;
+                match (root.as_str(), prop.as_str()) {
+                    ("Vector3" | "Vector2", "zero" | "one") | ("CFrame", "identity") => Some(root),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        }
+        Expression::FunctionCall(call) => {
+            let suffixes: Vec<_> = call.suffixes().collect();
+            if let [dot, Suffix::Call(Call::AnonymousCall(args))] = suffixes.as_slice() {
+                let (root, method) = dot_name(call.prefix(), dot)?;
+                match (root.as_str(), method.as_str()) {
+                    ("Vector3" | "Vector2" | "CFrame" | "UDim2", "new")
+                    | ("Color3", "new" | "fromRGB") => Some(root),
+                    ("Instance", "new") => {
+                        let FunctionArgs::Parentheses { arguments, .. } = args.as_ref() else {
+                            return None;
+                        };
+                        if arguments.len() != 1 {
+                            return None;
+                        }
+                        let Expression::String(token) = arguments.iter().next()? else {
+                            return None;
+                        };
+                        let text = token.token().to_string();
+                        let class = text
+                            .strip_prefix('"')
+                            .and_then(|s| s.strip_suffix('"'))
+                            .or_else(|| {
+                                text.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
+                            })?;
+                        instance_class_exists(class).then(|| class.to_owned())
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+fn inline_default(expr: &str) -> bool {
+    use full_moon::ast::{Call, Expression, FunctionArgs, Suffix, Var};
+    let Some(value) = expression(expr) else {
+        return false;
+    };
+    if literal(&value) {
+        return true;
+    }
+    match value {
+        Expression::Var(Var::Expression(v)) => {
+            let suffixes: Vec<_> = v.suffixes().collect();
+            if let [dot] = suffixes.as_slice() {
+                matches!(
+                    dot_name(v.prefix(), dot)
+                        .as_ref()
+                        .map(|(a, b)| (a.as_str(), b.as_str())),
+                    Some(("Vector3" | "Vector2", "zero" | "one") | ("CFrame", "identity"))
+                )
+            } else {
+                false
+            }
+        }
+        Expression::FunctionCall(call) => {
+            let suffixes: Vec<_> = call.suffixes().collect();
+            if let [dot, Suffix::Call(Call::AnonymousCall(args))] = suffixes.as_slice() {
+                let allowed = matches!(
+                    dot_name(call.prefix(), dot)
+                        .as_ref()
+                        .map(|(a, b)| (a.as_str(), b.as_str())),
+                    Some(("Vector3" | "Vector2" | "Color3", "new"))
+                );
+                if let FunctionArgs::Parentheses { arguments, .. } = args.as_ref() {
+                    allowed && arguments.iter().all(literal)
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        _ => false,
     }
 }
 fn parameter_type(p: &Parameter) -> String {
@@ -279,12 +423,10 @@ pub fn compile_project(
     }
     let mut types = Vec::new();
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
-        let ty = field.type_name.clone().or_else(|| {
-            decl.initializer
-                .as_deref()
-                .and_then(infer_type)
-                .map(str::to_owned)
-        });
+        let ty = field
+            .type_name
+            .clone()
+            .or_else(|| decl.initializer.as_deref().and_then(infer_type));
         let Some(ty) = ty else {
             return Err(err(
                 path,
@@ -328,7 +470,7 @@ pub fn compile_project(
             field
                 .initializer
                 .as_deref()
-                .filter(|expr| infer_type(expr).is_none() && *expr != "nil")
+                .filter(|expr| !inline_default(expr))
                 .map(|expr| format!("local function __def_{}() return {} end", field.name, expr))
                 .unwrap_or_default()
         };
@@ -632,14 +774,10 @@ pub fn compile_project(
                 let base = f.header.start + found;
                 let lowered_default = prepass::transform(path, value, source, base)?;
                 let expression_body = format!("\nreturn {}", lowered_default.text);
-                let (resolved, _) = resolve_body_with_context_edits(
-                    &expression_body,
-                    &context,
-                    &[],
-                    f.line,
-                )
-                .map_err(|errors| {
-                    Diagnostics(
+                let (resolved, _) =
+                    resolve_body_with_context_edits(&expression_body, &context, &[], f.line)
+                        .map_err(|errors| {
+                            Diagnostics(
                         errors
                             .into_iter()
                             .map(|d| {
@@ -657,7 +795,7 @@ pub fn compile_project(
                             })
                             .collect(),
                     )
-                })?;
+                        })?;
                 let prefix = format!(
                     "{}local function __mint_body() \nreturn ",
                     "\n".repeat(f.line.saturating_sub(1))
@@ -826,7 +964,7 @@ pub fn compile_project(
         .filter(|(_, schema)| !schema.is_static)
         .map(|(f, _)| {
             let expr = f.initializer.as_deref().unwrap_or("nil");
-            let value = if infer_type(expr).is_some() || expr == "nil" {
+            let value = if inline_default(expr) {
                 expr.to_owned()
             } else {
                 format!("__def_{}()", f.name)
@@ -861,7 +999,7 @@ pub fn compile_project(
             .filter(|(_, f)| !f.is_static)
             .map(|(f, _)| {
                 let expr = f.initializer.as_deref().unwrap_or("nil");
-                let value = if infer_type(expr).is_some() || expr == "nil" {
+                let value = if inline_default(expr) {
                     expr.to_owned()
                 } else {
                     format!("__def_{}()", f.name)
@@ -1066,5 +1204,37 @@ mod tests {
                 .code,
             "MINT0313"
         );
+    }
+    #[test]
+    fn level_one_type_inference_is_syntactic_and_validated() {
+        for (expr, ty) in [
+            ("0xff", "number"),
+            ("-2.5", "number"),
+            ("true", "boolean"),
+            ("'hi'", "string"),
+            ("Vector3.zero", "Vector3"),
+            ("Vector2.one", "Vector2"),
+            ("CFrame.identity", "CFrame"),
+            ("Vector3.new(1, 2, 3)", "Vector3"),
+            ("CFrame.new()", "CFrame"),
+            ("Color3.fromRGB(1, 2, 3)", "Color3"),
+            ("UDim2.new(0, 0, 0, 0)", "UDim2"),
+            ("Instance.new('Part')", "Part"),
+        ] {
+            assert_eq!(infer_type(expr).as_deref(), Some(ty), "{expr}");
+        }
+        for expr in [
+            "{}",
+            "nil",
+            "Instance.new('NotARealClass')",
+            "Vector3.new() + something",
+            "Vector3.zero.X",
+            "other()",
+        ] {
+            assert_eq!(infer_type(expr), None, "{expr}");
+        }
+        assert!(inline_default("Vector3.new(1, 2, 3)"));
+        assert!(!inline_default("Vector3.new(getX(), 2, 3)"));
+        assert!(!inline_default("Instance.new('Part')"));
     }
 }

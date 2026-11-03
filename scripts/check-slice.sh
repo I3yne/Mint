@@ -43,3 +43,11 @@ for solver in true false; do
   if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; echo 'Inheritance analyzer diagnostics.' >&2; exit 1; fi
 done
 tools/lune run "$tmp/inheritance/run.luau"
+cp -R tests/fixtures/inference "$tmp/inference"
+"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp/inference"
+cmp tests/fixtures/inference/Shapes.golden.luau "$tmp/inference/out/shared/Shapes.luau"
+for solver in true false; do
+  report="$tmp/inference-$solver.log"
+  if ! tools/luau-lsp analyze --platform=roblox --defs=spikes/analyze/globalTypes.d.luau --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/inference/out/shared/Shapes.luau" >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
+  if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; echo 'Inference analyzer diagnostics.' >&2; exit 1; fi
+done
