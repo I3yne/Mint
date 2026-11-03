@@ -42,6 +42,62 @@ fn golden_build_and_schema() {
         fs::read_to_string(root.join("out/shared/Warrior.luau")).unwrap(),
         fs::read_to_string(fixture().join("Warrior.golden.luau")).unwrap()
     );
+    let source = fs::read_to_string(root.join("src/Warrior.mint")).unwrap();
+    let generated = fs::read_to_string(root.join("out/shared/Warrior.luau")).unwrap();
+    assert!(generated.lines().count() >= source.lines().count());
+    let (line_index, source_line) = source
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("hp -= amount"))
+        .unwrap();
+    let output_line = generated.lines().nth(line_index).unwrap();
+    assert!(output_line.contains("self.hp -= amount"));
+    let out_col = output_line.find("hp -=").unwrap() + 1;
+    let expected_col = source_line.find("hp -=").unwrap() + 1;
+    let location = format!(
+        "{}:{}:{}",
+        root.join("out/shared/Warrior.luau").display(),
+        line_index + 1,
+        out_col
+    );
+    let mapped = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["map", &location])
+        .output()
+        .unwrap();
+    assert!(
+        mapped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&mapped.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&mapped.stdout).trim(),
+        format!(
+            "{}:{}:{}",
+            root.join("src/Warrior.mint").display(),
+            line_index + 1,
+            expected_col
+        )
+    );
+    let constructor = generated
+        .lines()
+        .position(|line| line.starts_with("function Warrior.new"))
+        .unwrap()
+        + 1;
+    let location = format!(
+        "{}:{constructor}",
+        root.join("out/shared/Warrior.luau").display()
+    );
+    let mapped = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["map", &location])
+        .output()
+        .unwrap();
+    assert!(mapped.status.success());
+    assert!(
+        String::from_utf8_lossy(&mapped.stdout)
+            .trim()
+            .ends_with("Warrior.mint:8:1")
+    );
+    assert!(root.join(".mint/maps/shared/Warrior.mintmap").exists());
     let output = Command::new(env!("CARGO_BIN_EXE_mint"))
         .arg("schema")
         .arg(root.join("src/Warrior.mint"))

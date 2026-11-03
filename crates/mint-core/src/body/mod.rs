@@ -3,7 +3,8 @@ mod spike;
 mod syntax;
 pub use spike::{
     FreeReference, ParamSpec, ResolveContext, ResolveDiagnostic, SourceLocation, free_references,
-    resolve_body, resolve_body_with_context, resolve_body_with_methods,
+    resolve_body, resolve_body_with_context, resolve_body_with_context_edits,
+    resolve_body_with_methods,
 };
 
 #[cfg(test)]

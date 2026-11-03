@@ -352,6 +352,17 @@ pub fn resolve_body_with_context(
     params: &[ParamSpec],
     method_line: usize,
 ) -> Result<(String, usize), Vec<ResolveDiagnostic>> {
+    resolve_body_with_context_edits(body, context, params, method_line)
+        .map(|(output, edits)| (output, edits.len()))
+}
+
+/// Return edits relative to the supplied body, retaining the wrapped output.
+pub fn resolve_body_with_context_edits(
+    body: &str,
+    context: &ResolveContext<'_>,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<(String, Vec<crate::body::prepass::Edit>), Vec<ResolveDiagnostic>> {
     let line = method_line.max(1);
     let param_names = params
         .iter()
@@ -576,12 +587,18 @@ pub fn resolve_body_with_context(
     }
     let mut output = wrapped;
     edits.sort_by_key(|e| e.0);
-    let edit_count = edits.len();
-    for (start, end, text) in edits.into_iter().rev() {
-        output.replace_range(start..end, &text);
+    for (start, end, text) in edits.iter().rev() {
+        output.replace_range(*start..*end, text);
     }
-
-    Ok((output, edit_count))
+    let edits = edits
+        .into_iter()
+        .map(|(start, end, replacement)| crate::body::prepass::Edit {
+            start: start - body_offset,
+            end: end - body_offset,
+            replacement,
+        })
+        .collect();
+    Ok((output, edits))
 }
 
 /// References not bound by any lexical local or parameter in a Luau body.

@@ -2,7 +2,7 @@
 //! Unsupported features are rejected rather than silently miscompiled.
 use crate::{
     body::{
-        ParamSpec, ResolveContext, SourceLocation, prepass, resolve_body_with_context,
+        ParamSpec, ResolveContext, SourceLocation, prepass, resolve_body_with_context_edits,
         resolve_body_with_methods,
     },
     config::Side,
@@ -17,6 +17,7 @@ struct Edit {
     start: usize,
     end: usize,
     text: String,
+    mapping: Option<Vec<usize>>,
 }
 fn err(
     path: &Path,
@@ -170,6 +171,15 @@ pub fn compile(
     source: &str,
     default_side: Option<Side>,
 ) -> Result<(String, ParsedClass)> {
+    compile_mapped(path, source, default_side).map(|(output, class, _)| (output, class))
+}
+
+/// Return generated text and per-output-byte original source offsets for user lines.
+pub fn compile_mapped(
+    path: &Path,
+    source: &str,
+    default_side: Option<Side>,
+) -> Result<(String, ParsedClass, Vec<usize>)> {
     let class = parse_class(path, source, default_side)?;
     let schema = &class.header.schema;
     let name = &schema.name;
@@ -276,6 +286,7 @@ pub fn compile(
                 start: offset,
                 end,
                 text: String::new(),
+                mapping: None,
             });
         }
         offset += line.len();
@@ -299,6 +310,7 @@ pub fn compile(
             start: field.range.start,
             end: field.range.end,
             text,
+            mapping: None,
         });
     }
     let field_names = schema
@@ -478,7 +490,7 @@ pub fn compile(
             static_context: matches!(f.kind, MethodKind::Static),
             check_unknown: true,
         };
-        let (rewritten,_) = resolve_body_with_context(&wrapped_body,&context,&specs,f.line).map_err(|errors|Diagnostics(errors.into_iter().map(|d|{
+        let (rewritten,resolver_edits) = resolve_body_with_context_edits(&wrapped_body,&context,&specs,f.line).map_err(|errors|Diagnostics(errors.into_iter().map(|d|{
             let fix=match d.code {"MINT0301"=>"Mint's parser (full-moon 3.0.0) does not support this syntax. Move this code into a plain .luau module and call it.","MINT0320"=>"declare the name, import it, or correct its spelling","MINT0312"=>"wrap the method in an explicit closure", "MINT0313"=>"use instance members in an instance function", "MINT0314"=>"use super.Method(...) with a dot",_=>"rename the binding or use a Mint method"};
             Diagnostic::error(d.code,path,source,if d.location.line <= f.line { Span::at_line_column(source,d.location.line,d.location.column) } else { lowered.original_span(source,f.body.start,d.location.line - f.line,d.location.column) },d.message,fix)
         }).collect()))?;
@@ -496,10 +508,30 @@ pub fn compile(
             .and_then(|s| s.strip_suffix("\nend\n"))
             .and_then(|s| s.strip_prefix('\n'))
             .expect("resolver preserves wrapper");
+        let mut body_map: Vec<usize> = (0..lowered.text.len())
+            .map(|offset| f.body.start + lowered.original_offset(offset))
+            .collect();
+        for edit in resolver_edits.iter().rev() {
+            let start = edit
+                .start
+                .checked_sub(1)
+                .expect("body resolver does not edit its wrapper");
+            let end = edit
+                .end
+                .checked_sub(1)
+                .expect("body resolver does not edit its wrapper");
+            let mapped = f.body.start + lowered.original_offset(start);
+            body_map.splice(
+                start..end,
+                std::iter::repeat_n(mapped, edit.replacement.len()),
+            );
+        }
+        assert_eq!(body_map.len(), rewritten_body.len());
         edits.push(Edit {
             start: f.body.start,
             end: f.body.end,
             text: rewritten_body.to_owned(),
+            mapping: Some(body_map),
         });
         let params = signature_decl(&f.params);
         let comma = if params.is_empty() { "" } else { ", " };
@@ -538,6 +570,7 @@ pub fn compile(
             start: f.header.start,
             end: f.header.end,
             text: signature,
+            mapping: None,
         });
     }
     edits.sort_by_key(|e| e.start);
@@ -552,6 +585,7 @@ pub fn compile(
         ));
     }
     let mut out = source.to_owned();
+    let mut mapping: Vec<usize> = (0..source.len()).collect();
     for e in edits.iter().rev() {
         if source[e.start..e.end]
             .bytes()
@@ -569,6 +603,11 @@ pub fn compile(
             ));
         }
         out.replace_range(e.start..e.end, &e.text);
+        let replacement = e
+            .mapping
+            .clone()
+            .unwrap_or_else(|| vec![e.start; e.text.len()]);
+        mapping.splice(e.start..e.end, replacement);
     }
     let mut insert = 0;
     for line in out.split_inclusive('\n') {
@@ -589,6 +628,7 @@ pub fn compile(
         &prologue
     };
     out.insert_str(insert, prologue);
+    mapping.splice(insert..insert, std::iter::repeat_n(insert, prologue.len()));
     if !out.ends_with('\n') {
         out.push('\n');
     }
@@ -670,7 +710,7 @@ pub fn compile(
         "type {name}Class = {{ {} }}\nreturn {name} :: {name}Class\n",
         class_members.join(", ")
     ));
-    Ok((out, class))
+    Ok((out, class, mapping))
 }
 
 #[cfg(test)]

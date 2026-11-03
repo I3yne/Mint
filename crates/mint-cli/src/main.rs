@@ -16,6 +16,28 @@ fn run() -> std::result::Result<(), String> {
             println!("Built {} file(s).", files.len());
             Ok(())
         }
+        Some("map") => {
+            let location = args.next().ok_or("usage: mint map <out-file>:<line>[:<col>]")?;
+            if args.next().is_some() { return Err("usage: mint map <out-file>:<line>[:<col>]".into()); }
+            let (prefix, last) = location.rsplit_once(':').ok_or("expected <out-file>:<line>[:<col>]")?;
+            let last: usize = last.parse().map_err(|_| "line or column is not a positive integer")?;
+            let (file, line, column) = match prefix.rsplit_once(':') {
+                Some((file, maybe_line)) if maybe_line.parse::<usize>().is_ok() => (file, maybe_line.parse::<usize>().unwrap(), last),
+                _ => (prefix, last, 1),
+            };
+            let output = std::fs::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
+            let root = output.ancestors().find(|p| p.join("mint.config").is_file()).ok_or("cannot find mint.config above output file")?;
+            let (config, _) = mint_core::config::Config::load(root).map_err(|e| e.to_string())?;
+            let out = std::fs::canonicalize(root.join(&config.out)).map_err(|e| e.to_string())?;
+            let relative = output.strip_prefix(&out).map_err(|_| "output file is outside configured out directory")?;
+            let mut map_path = root.join(&config.cache).join("maps").join(relative);
+            map_path.set_extension("mintmap");
+            let map: mint_core::sourcemap::SourceMap = serde_json::from_slice(&std::fs::read(&map_path).map_err(|e| format!("{}: {e}", map_path.display()))?).map_err(|e| format!("{}: {e}", map_path.display()))?;
+            if map.version != 1 { return Err(format!("unsupported source map version {}", map.version)); }
+            let (mapped_line, mapped_column) = map.lookup(line, column).ok_or("location is outside the generated file")?;
+            println!("{}:{mapped_line}:{mapped_column}", root.join(map.source).display());
+            Ok(())
+        }
         Some("schema") => {
             let file = args.next().ok_or("usage: mint schema <file.mint>")?;
             if args.next().is_some() {
@@ -37,7 +59,7 @@ fn run() -> std::result::Result<(), String> {
             Ok(())
         }
         _ => Err(
-            "usage: mint build [project-directory] | mint schema <file.mint> | mint --version"
+            "usage: mint build [project-directory] | mint schema <file.mint> | mint map <out-file>:<line>[:<col>] | mint --version"
                 .into(),
         ),
     }

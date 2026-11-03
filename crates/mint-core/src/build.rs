@@ -4,6 +4,7 @@ use crate::{
     config::Config,
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
     project_loader,
+    sourcemap::SourceMap,
 };
 use std::{
     fs,
@@ -54,6 +55,17 @@ pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
     let root = fs::canonicalize(root).map_err(|e| io_error(root, e))?;
     let src = root.join(&config.src);
     let out = root.join(&config.out);
+    let cache = root.join(&config.cache);
+    if cache.starts_with(&out)
+        || out.starts_with(&cache)
+        || cache.starts_with(&src)
+        || src.starts_with(&cache)
+    {
+        return Err(io_error(
+            &cache,
+            "cache, source and output directories must not overlap",
+        ));
+    }
     let canonical_src = fs::canonicalize(&src).map_err(|e| io_error(&src, e))?;
     if !canonical_src.starts_with(&root) {
         return Err(io_error(
@@ -92,6 +104,7 @@ pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
     discover(&src, &src, &mut files)?;
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
+    let mut maps = Vec::new();
     for rel in files {
         let path = src.join(&rel);
         let source = fs::read_to_string(&path).map_err(|e| io_error(&path, e))?;
@@ -105,24 +118,37 @@ pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
     // side violations and inheritance cycles are detected before emitting files.
     let (_index, parsed) = project_loader::index_sources(&inputs, config.default_side.clone())?;
     for ((path, source), class) in inputs.iter().zip(parsed.iter()) {
-        let (output, _) = codegen::compile(path, source, config.default_side.clone())?;
+        let (output, compiled, offsets) =
+            codegen::compile_mapped(path, source, config.default_side.clone())?;
         let rel = path.strip_prefix(&src).expect("source under project src");
         let mut target = out.join(class.header.schema.side.as_str()).join(rel);
         target.set_extension("luau");
+        let mut map_path = cache
+            .join("maps")
+            .join(target.strip_prefix(&out).expect("output under root"));
+        map_path.set_extension("mintmap");
+        let source_rel = path
+            .strip_prefix(&root)
+            .expect("source under root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let map = SourceMap::from_offsets(source_rel, source, &output, &offsets, &compiled);
+        let contents = serde_json::to_string_pretty(&map).expect("source map serializes");
+        maps.push((map_path, contents));
         outputs.push((target, output));
     }
     let mut paths = std::collections::BTreeSet::new();
-    for (path, _) in &outputs {
+    for (path, _) in outputs.iter().chain(&maps) {
         if !paths.insert(path.clone()) {
             return Err(io_error(path, "multiple inputs map to the same output"));
         }
     }
-    for (path, contents) in &outputs {
+    for (path, contents) in outputs.iter().chain(&maps) {
         let parent = path.parent().expect("output has parent");
-        let mut current = out.clone();
+        let mut current = root.clone();
         for part in parent
-            .strip_prefix(&out)
-            .expect("output stays beneath output directory")
+            .strip_prefix(&root)
+            .expect("output stays beneath project directory")
             .components()
         {
             current.push(part);

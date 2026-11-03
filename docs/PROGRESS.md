@@ -39,7 +39,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 ### M3: Class codegen
 - [ ] Prologue/epilogue, internal/exported types, constructor (7.1, 5.4), private funcs as locals, default params (7.4), `:=` level 1 (5.5)
 - [ ] Inheritance (7.2), statics (7.3), `is`/`cast` (7.5)
-- [ ] Source map generation + `mint map`
+- [x] Source map generation + `mint map`
 - [ ] Line-preservation invariant test on all goldens
 - [ ] Narrowing rewrite (7.6) if time permits
 
@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Vertical slice works, but M1–M3 are not complete.** `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** implement M3 flattened inheritance and `super` using the project index, parent `__fields`/method metadata and override diagnostics; then inherited identity coverage and source maps/`mint map`. M4 must extend dependency analysis to initializers, type-only references and Rojo mappings. M1 still has unchecked skeleton edge cases; M2 prepass is in place and also feeds project dependency collection. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
+**Next exact step:** implement M3 flattened inheritance and `super` using the project index, parent `__fields`/method metadata and override diagnostics; add inherited-identity coverage. Then complete M3 acceptance checks before M4 auto-import, Rojo mapping and build integration. Source maps anchor generated replacement text to its originating span; improving mapping within prepass-generated expressions can be handled when narrowing/source-map refinements are added.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -149,3 +149,8 @@ Implement private local functions and statics first, then flattened inheritance/
 ### M3 identity helpers checkpoint
 - [x] Generate per-class `is` and `cast` helpers with guarded metatable/parent checks, typed class facades, and reserved generated member names. `is` prepass calls these helpers.
 - [x] Both analyzer modes and Lune cover matching/nonmatching instances, non-tables, `nil` and cast results. The CLI schema fixture assertion now searches fields by name after adding a static field; all four CLI integration tests pass. Inherited-object identity must be covered when inheritance lands; Object marker behavior belongs to the runtime Object integration.
+
+### M3 source maps checkpoint
+- [x] Emit versioned `.mint/maps/<side>/<path>.mintmap` outside `out/` with line counts, Unicode column-shift edits and generated ranges. The configured cache must not overlap the source/output directories and symlink checks apply to map writes.
+- [x] Carry resolver edit offsets through prepass transformations and skeleton/prologue edits; generated replacement text maps to its originating source span, not a fabricated interior location. Added `mint map <out-file>:<line>[:<col>]` and CLI tests for rewritten body columns and constructor blame.
+- [x] Targeted core/CLI tests and workspace clippy pass. Golden integration asserts preserved body lines and output line count.
