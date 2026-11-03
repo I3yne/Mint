@@ -194,7 +194,7 @@ Implement private local functions and statics first, then flattened inheritance/
 
 ### M3 project class inference checkpoint
 - [x] `ClassName.new(...)` infers the project class type; indexed value references generate target-specific same-side imports plus type aliases. The Lune fixture covers per-instance construction, exported type use and `is` against an imported class.
-- [x] Sixteen class goldens now pass both analyzer solvers and line-boundary checks; class inference fixtures also pass Lune. Cross-side Roblox imports and Rojo-derived paths were implemented in the M4 checkpoint below; type-only references remain open.
+- [x] Sixteen class goldens now pass both analyzer solvers and line-boundary checks; class inference fixtures also pass Lune. Cross-side Roblox imports and Rojo-derived paths were implemented in the M4 checkpoint below; type-only references are implemented in the M4 checkpoint below.
 
 ### M3 class-codegen acceptance checkpoint
 - [x] Sixteen class-shape goldens pass the required line-boundary checks and both solver modes; Lune exercises private/static members, defaults, user-class inheritance/super, identity, match, and inferred class construction. `scripts/check-all.sh` passed (59 core unit tests, 11 integration tests, data determinism and all analyzer/runtime fixtures).
@@ -213,3 +213,8 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 ### M4 Luau passthrough checkpoint
 - [x] Preserve `.luau` bytes without parsing or UTF-8 conversion, route first-line side annotations and Roblox filename suffixes to the correct output root, and retain filenames/directories. D012 records marker precedence.
 - [x] CLI integration covers all three sides, suffixes, explicit marker precedence, and non-UTF-8 bytes; targeted tests and workspace clippy pass.
+
+### M4 type-only dependency checkpoint
+- [x] Discover project classes in field, parameter, return, local and passthrough type annotations via Luau AST type nodes, including module-qualified and generic forms. Local type aliases/generic binders and table keys are not mistaken for imports. Type-only edges participate in side checking and cycle detection.
+- [x] Preserve the separate value/type namespaces when a file-local type alias has the same name as an imported class; inferred constructor types use the qualified module type. Rojo fixture covers client-to-shared type-only references and this collision under both analyzers and Lune. Targeted loader, codegen, CLI and clippy checks pass.
+- [ ] `typeof` value-expression reference discovery retains the feasibility prototype limitation and needs a dedicated scoped resolver refinement.

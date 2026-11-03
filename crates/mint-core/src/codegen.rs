@@ -81,7 +81,11 @@ fn instance_class_exists(class: &str) -> bool {
         })
         .contains(class)
 }
-fn infer_type(expr: &str, project_classes: &[&str]) -> Option<String> {
+fn infer_type(
+    expr: &str,
+    project_classes: &[&str],
+    local_type_aliases: &[String],
+) -> Option<String> {
     use full_moon::ast::{Call, Expression, FunctionArgs, Suffix, Var};
     let expression = expression(expr)?;
     match expression {
@@ -115,7 +119,13 @@ fn infer_type(expr: &str, project_classes: &[&str]) -> Option<String> {
                 match (root.as_str(), method.as_str()) {
                     ("Vector3" | "Vector2" | "CFrame" | "UDim2", "new")
                     | ("Color3", "new" | "fromRGB") => Some(root),
-                    (class, "new") if project_classes.contains(&class) => Some(root),
+                    (class, "new") if project_classes.contains(&class) => {
+                        if local_type_aliases.contains(&root) {
+                            Some(format!("{root}.{root}"))
+                        } else {
+                            Some(root)
+                        }
+                    }
                     ("Instance", "new") => {
                         let FunctionArgs::Parentheses { arguments, .. } = args.as_ref() else {
                             return None;
@@ -255,6 +265,25 @@ pub(crate) fn file_locals(class: &ParsedClass, source: &str) -> Vec<String> {
         }
     }
     names
+}
+pub(crate) fn file_type_aliases(class: &ParsedClass, source: &str) -> Vec<String> {
+    let mut aliases = Vec::new();
+    for range in &class.passthrough {
+        if let Ok(ast) = full_moon::parse(&source[range.clone()]) {
+            for statement in ast.nodes().stmts() {
+                match statement {
+                    full_moon::ast::Stmt::TypeDeclaration(t) => {
+                        aliases.push(t.type_name().token().to_string())
+                    }
+                    full_moon::ast::Stmt::ExportedTypeDeclaration(t) => {
+                        aliases.push(t.type_declaration().type_name().token().to_string())
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    aliases
 }
 fn known_globals() -> &'static Vec<String> {
     static GLOBALS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
@@ -537,12 +566,13 @@ pub fn compile_project(
     }
     let mut project_classes: Vec<&str> = imports.iter().map(|import| import.name).collect();
     project_classes.push(name);
+    let local_type_aliases = file_type_aliases(&class, source);
     let mut types = Vec::new();
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
         let ty = field.type_name.clone().or_else(|| {
             decl.initializer
                 .as_deref()
-                .and_then(|value| infer_type(value, &project_classes))
+                .and_then(|value| infer_type(value, &project_classes, &local_type_aliases))
         });
         let Some(ty) = ty else {
             return Err(err(
@@ -1021,10 +1051,12 @@ pub fn compile_project(
     let import_prologue = imports
         .iter()
         .map(|import| {
-            format!(
-                "local {} = {}; type {} = {}.{}; ",
-                import.name, import.require, import.name, import.name, import.name
-            )
+            let alias = if local_type_aliases.iter().any(|name| name == import.name) {
+                String::new()
+            } else {
+                format!("type {} = {}.{}; ", import.name, import.name, import.name)
+            };
+            format!("local {} = {}; {alias}", import.name, import.require)
         })
         .collect::<String>();
     let prologue = format!(
@@ -1344,7 +1376,7 @@ mod tests {
             ("UDim2.new(0, 0, 0, 0)", "UDim2"),
             ("Instance.new('Part')", "Part"),
         ] {
-            assert_eq!(infer_type(expr, &[]).as_deref(), Some(ty), "{expr}");
+            assert_eq!(infer_type(expr, &[], &[]).as_deref(), Some(ty), "{expr}");
         }
         for expr in [
             "{}",
@@ -1354,7 +1386,7 @@ mod tests {
             "Vector3.zero.X",
             "other()",
         ] {
-            assert_eq!(infer_type(expr, &[]), None, "{expr}");
+            assert_eq!(infer_type(expr, &[], &[]), None, "{expr}");
         }
         assert!(inline_default("Vector3.new(1, 2, 3)"));
         assert!(!inline_default("Vector3.new(getX(), 2, 3)"));

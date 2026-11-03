@@ -1,11 +1,13 @@
 //! Body parsing and name resolution. The original spike remains in spikes/.
 mod spike;
 mod syntax;
+mod type_refs;
 pub use spike::{
     FreeReference, ParamSpec, ResolveContext, ResolveDiagnostic, SourceLocation, free_references,
     resolve_body, resolve_body_with_context, resolve_body_with_context_edits,
     resolve_body_with_methods,
 };
+pub use type_refs::{TypeReference, type_references};
 
 #[cfg(test)]
 mod tests {

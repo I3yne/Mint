@@ -1,6 +1,6 @@
 //! Assemble a side-aware project index from parsed sources before code generation.
 use crate::{
-    body::{ParamSpec, free_references, prepass},
+    body::{ParamSpec, free_references, prepass, type_references},
     config::Side,
     diagnostics::{Diagnostic, Result, Span},
     project::{ProjectClass, ProjectIndex},
@@ -243,6 +243,125 @@ pub fn index_sources(
                         .into());
                     }
                 }
+            }
+        }
+    }
+    // Type positions are a separate namespace from values. Traverse parsed
+    // Luau type nodes rather than scanning text (which mistakes table keys,
+    // generic binders and member names for classes).
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let source = &inputs[id].1;
+        let locals = crate::codegen::file_locals(class, source);
+        let aliases = crate::codegen::file_type_aliases(class, source);
+        let mut refs: Vec<(crate::body::TypeReference, usize)> = Vec::new();
+        let mut type_expression = |ty: &str, base: usize| {
+            const PREFIX: &str = "type __MintType = ";
+            let chunk = format!("{PREFIX}{ty}");
+            if let Some(found) = type_references(&chunk) {
+                refs.extend(found.into_iter().filter_map(|mut reference| {
+                    reference.offset = reference.offset.checked_sub(PREFIX.len())?;
+                    Some((reference, base))
+                }));
+            }
+        };
+        for (decl, field) in class.fields.iter().zip(&schema.fields) {
+            if let Some(ty) = field.type_name.as_deref() {
+                let at = source[decl.range.clone()]
+                    .find(ty)
+                    .map(|offset| decl.range.start + offset)
+                    .unwrap_or(decl.range.start);
+                type_expression(ty, at);
+            }
+        }
+        for function in &class.functions {
+            let header = &source[function.header.clone()];
+            let mut position = 0;
+            for ty in function
+                .params
+                .iter()
+                .filter_map(|p| p.type_name.as_deref())
+                .chain(function.returns.as_deref())
+            {
+                let at = header[position..]
+                    .find(ty)
+                    .map(|offset| position + offset)
+                    .unwrap_or(0);
+                position = at + ty.len();
+                type_expression(ty, function.header.start + at);
+            }
+        }
+        for passthrough in &class.passthrough {
+            if let Some(found) = type_references(&source[passthrough.clone()]) {
+                refs.extend(
+                    found
+                        .into_iter()
+                        .map(|reference| (reference, passthrough.start)),
+                );
+            }
+        }
+        for function in &class.functions {
+            let lowered = prepass::transform(
+                &inputs[id].0,
+                &source[function.body.clone()],
+                source,
+                function.body.start,
+            )?;
+            const PREFIX: &str = "local function __mint_type_body()\n";
+            let chunk = format!("{PREFIX}{}\nend", lowered.text);
+            if let Some(found) = type_references(&chunk) {
+                refs.extend(found.into_iter().filter_map(|mut reference| {
+                    let offset = reference.offset.checked_sub(PREFIX.len())?;
+                    reference.offset = lowered.original_offset(offset);
+                    Some((reference, function.body.start))
+                }));
+            }
+        }
+        for (reference, base) in refs {
+            if aliases.contains(&reference.name) {
+                continue;
+            }
+            if locals.contains(&reference.name) && reference.module_qualified {
+                continue;
+            }
+            let span = Span::new(
+                source,
+                (base + reference.offset).min(source.len()),
+                (base + reference.offset + reference.name.len()).min(source.len()),
+            );
+            if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                if id == target {
+                    continue;
+                }
+                if locals.contains(&reference.name) {
+                    return Err(Diagnostic::error("MINT0311", &inputs[id].0, source, span, format!("type '{}' conflicts with a file-local value needed for its class import", reference.name), "rename the file-local value or declare your own type alias").into());
+                }
+                index
+                    .add_value_import(id, target)
+                    .expect("resolved visible class");
+            } else if index
+                .classes()
+                .iter()
+                .any(|entry| entry.schema.class_name.as_ref() == Some(&reference.name))
+            {
+                let code = match schema.side {
+                    Side::Shared => "MINT0903",
+                    Side::Server => "MINT0902",
+                    Side::Client => "MINT0901",
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!(
+                        "class '{}' is not visible on the {} side",
+                        reference.name,
+                        schema.side.as_str()
+                    ),
+                    "move the reference to a compatible side or make the dependency shared",
+                )
+                .into());
             }
         }
     }
@@ -568,5 +687,33 @@ mod tests {
         let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
         assert_eq!(index.imports_from(0).count(), 0);
         assert_eq!(index.imports_from(1).collect::<Vec<_>>(), vec![0]);
+    }
+    #[test]
+    fn type_only_references_detect_cycles_and_side_errors() {
+        let sources = vec![
+            input("A.mint", "className Alpha\nvar other: Beta?\n"),
+            input("B.mint", "className Beta\nfunc Take(value: Alpha)\nend\n"),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0601"
+        );
+        let sources = vec![
+            input("A.mint", "@server\nclassName Alpha\n"),
+            input("B.mint", "className Beta\nfunc Take(value: Alpha)\nend\n"),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0903"
+        );
+        let sources = vec![
+            input("A.mint", "className Alpha\n"),
+            input(
+                "B.mint",
+                "className Beta\nfunc Take()\n type Alpha = number\n local value: Alpha = 1\n print(value)\nend\n",
+            ),
+        ];
+        let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+        assert_eq!(index.value_imports_from(1).count(), 0);
     }
 }
