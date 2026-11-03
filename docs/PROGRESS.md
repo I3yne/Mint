@@ -38,10 +38,10 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 
 ### M3: Class codegen
 - [x] Prologue/epilogue, internal/exported types, constructor (7.1, 5.4), private funcs as locals, default params (7.4), `:=` level 1 (5.5)
-- [ ] Inheritance (7.2), statics (7.3), `is`/`cast` (7.5)
+- [x] User-class inheritance (7.2), statics (7.3), per-class `is`/`cast` (7.5); Object-specific marker and Object `super` deferred to runtime M5
 - [x] Source map generation + `mint map`
 - [x] Line-preservation invariant test on all goldens
-- [ ] Narrowing rewrite (7.6) if time permits
+- [ ] Narrowing rewrite (7.6), optional stretch deferred
 
 ### M4: Project build
 - [ ] Auto-import (7.7) from Rojo mapping, side checking (7.17), output layout (7.18), passthrough `.luau`, cycle detection `MINT0601`, name collisions
@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Historical checkpoint (superseded below):** The initial vertical slice worked, while M1–M3 were incomplete. `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** complete M3 identity/Object boundary and remaining class semantic edge cases, then run the M3 acceptance gate. M4 must replace same-side-only Roblox imports with Rojo mapping and implement type-only references, registry, incremental/watch, init/doctor and complete target support.
+**Next exact step:** implement M4 Rojo mapping and cross-root class imports, including type-only references; then registry, incremental/manifest/watch, `mint init`/`doctor`, and M4 acceptance. Object marker and Object `super` remain explicitly deferred to M5 runtime, and narrowing is the plan’s optional stretch.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -195,3 +195,10 @@ Implement private local functions and statics first, then flattened inheritance/
 ### M3 project class inference checkpoint
 - [x] `ClassName.new(...)` infers the project class type; indexed value references generate target-specific same-side imports plus type aliases. The Lune fixture covers per-instance construction, exported type use and `is` against an imported class.
 - [x] Sixteen class goldens now pass both analyzer solvers and line-boundary checks; class inference fixtures also pass Lune. Cross-side Roblox imports, type-only references and Rojo-derived paths remain explicitly M4.
+
+### M3 class-codegen acceptance checkpoint
+- [x] Sixteen class-shape goldens pass the required line-boundary checks and both solver modes; Lune exercises private/static members, defaults, user-class inheritance/super, identity, match, and inferred class construction. `scripts/check-all.sh` passed (59 core unit tests, 11 integration tests, data determinism and all analyzer/runtime fixtures).
+- [ ] `Object` marker checks and root-class `super` necessarily depend on the M5 Object runtime, which is not yet implemented; they are not claimed as verified by this checkpoint. Cross-side Roblox imports require M4 Rojo mapping. Narrowing is the plan’s optional stretch and is deferred.
+
+### M4 plan
+Build a Rojo model from the configured project, derive stable same-root/cross-root require paths, extend reference/side/cycle checks to types, and integrate output layout. Then implement registries, safe manifest/stale cleanup, incremental/watch, init/doctor, `mint check`, examples/basic and Rojo acceptance.
