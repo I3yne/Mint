@@ -2,8 +2,8 @@
 mod spike;
 mod syntax;
 pub use spike::{
-    FreeReference, ParamSpec, ResolveDiagnostic, SourceLocation, free_references, resolve_body,
-    resolve_body_with_methods,
+    FreeReference, ParamSpec, ResolveContext, ResolveDiagnostic, SourceLocation, free_references,
+    resolve_body, resolve_body_with_context, resolve_body_with_methods,
 };
 
 #[cfg(test)]
@@ -113,6 +113,63 @@ local varargs = pass(x, y)
         let error =
             resolve_body_with_methods("\nlocal Move = 1\n", &[], &methods, &[], 1).unwrap_err();
         assert!(error[0].message.contains("shadowing"));
+    }
+    #[test]
+    fn private_static_and_super_resolution() {
+        let fields = vec!["hp".into()];
+        let methods = vec!["Move".into()];
+        let private = vec!["Calc".into()];
+        let statics = vec!["count".into()];
+        let static_methods = vec!["Make".into()];
+        let ctx = ResolveContext {
+            fields: &fields,
+            methods: &methods,
+            private_methods: &private,
+            static_fields: &statics,
+            static_methods: &static_methods,
+            class_name: "Hero",
+            parent_name: "Parent",
+            ..Default::default()
+        };
+        let source =
+            "\nMove(dt)\nCalc()\nCalc(dt)\ncount += 1\nMake()\nsuper.Start(dt)\nsuper.Reset()\n";
+        let params = [ParamSpec {
+            name: "dt".into(),
+            source_location: None,
+        }];
+        let (out, _) = resolve_body_with_context(source, &ctx, &params, 1).unwrap();
+        for expected in [
+            "self:Move(dt)",
+            "Calc(self)",
+            "Calc(self, dt)",
+            "Hero.count += 1",
+            "Hero.Make()",
+            "Parent.Start(self, dt)",
+            "Parent.Reset(self)",
+        ] {
+            assert!(out.contains(expected), "{expected}: {out}");
+        }
+        assert!(full_moon::parse(&out).is_ok());
+        let error = resolve_body_with_context("\nsuper:Start()\n", &ctx, &[], 1).unwrap_err();
+        assert_eq!(error[0].code, "MINT0314");
+    }
+    #[test]
+    fn static_context_and_unknown_names_are_diagnostics() {
+        let fields = vec!["hp".into()];
+        let globals = vec!["print".into()];
+        let ctx = ResolveContext {
+            fields: &fields,
+            known_globals: &globals,
+            class_name: "Hero",
+            static_context: true,
+            check_unknown: true,
+            ..Default::default()
+        };
+        let errors = resolve_body_with_context("\nprint(hp, nope)\n", &ctx, &[], 1).unwrap_err();
+        assert_eq!(
+            errors.iter().map(|e| e.code).collect::<Vec<_>>(),
+            ["MINT0313", "MINT0320"]
+        );
     }
 }
 

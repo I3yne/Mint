@@ -1,7 +1,10 @@
 //! A deliberately limited vertical slice for self-contained classes.
 //! Unsupported features are rejected rather than silently miscompiled.
 use crate::{
-    body::{ParamSpec, SourceLocation, prepass, resolve_body_with_methods},
+    body::{
+        ParamSpec, ResolveContext, SourceLocation, prepass, resolve_body_with_context,
+        resolve_body_with_methods,
+    },
     config::Side,
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
     lexer::tokenize,
@@ -80,6 +83,86 @@ fn properties(fields: &[Field], types: &[String], private: bool) -> String {
         .map(|(f, t)| format!("{}: {}", f.name, t))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn file_locals(class: &ParsedClass, source: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for range in &class.passthrough {
+        if let Ok(ast) = full_moon::parse(&source[range.clone()]) {
+            for statement in ast.nodes().stmts() {
+                match statement {
+                    full_moon::ast::Stmt::LocalAssignment(a) => {
+                        names.extend(a.names().iter().map(|n| n.token().to_string()))
+                    }
+                    full_moon::ast::Stmt::LocalFunction(f) => {
+                        names.push(f.name().token().to_string())
+                    }
+                    full_moon::ast::Stmt::ConstAssignment(a) => {
+                        names.extend(a.names().iter().map(|n| n.token().to_string()))
+                    }
+                    full_moon::ast::Stmt::ConstFunction(f) => {
+                        names.push(f.name().token().to_string())
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    names
+}
+fn known_globals() -> &'static Vec<String> {
+    static GLOBALS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    GLOBALS.get_or_init(|| {
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../data/reserved-globals.json"))
+                .expect("generated globals JSON");
+        let mut names: Vec<String> = data["names"]
+            .as_array()
+            .expect("names array")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(str::to_owned)
+            .collect();
+        names.extend(
+            [
+                "assert",
+                "error",
+                "getmetatable",
+                "setmetatable",
+                "ipairs",
+                "pairs",
+                "next",
+                "pcall",
+                "xpcall",
+                "print",
+                "rawequal",
+                "rawget",
+                "rawset",
+                "select",
+                "tonumber",
+                "tostring",
+                "unpack",
+                "math",
+                "string",
+                "table",
+                "coroutine",
+                "bit32",
+                "buffer",
+                "os",
+                "utf8",
+                "debug",
+                "vector",
+                "_VERSION",
+                "gcinfo",
+                "newproxy",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        names.sort();
+        names.dedup();
+        names
+    })
 }
 
 pub fn compile(
@@ -201,6 +284,7 @@ pub fn compile(
     let field_names = schema
         .fields
         .iter()
+        .filter(|f| !f.is_static)
         .map(|f| f.name.clone())
         .collect::<Vec<_>>();
     // Plain file-level helpers are not rewritten. Reject captures of class
@@ -251,6 +335,31 @@ pub fn compile(
             }
         }
     }
+    let file_locals = file_locals(&class, source);
+    let public_methods = schema
+        .methods
+        .iter()
+        .filter(|m| matches!(m.kind, MethodKind::Public | MethodKind::Override))
+        .map(|m| m.name.clone())
+        .collect::<Vec<_>>();
+    let private_methods = schema
+        .methods
+        .iter()
+        .filter(|m| matches!(m.kind, MethodKind::Private))
+        .map(|m| m.name.clone())
+        .collect::<Vec<_>>();
+    let static_methods = schema
+        .methods
+        .iter()
+        .filter(|m| matches!(m.kind, MethodKind::Static))
+        .map(|m| m.name.clone())
+        .collect::<Vec<_>>();
+    let static_fields = schema
+        .fields
+        .iter()
+        .filter(|f| f.is_static)
+        .map(|f| f.name.clone())
+        .collect::<Vec<_>>();
     for f in &class.functions {
         if f.name == "new" {
             return Err(err(
@@ -293,11 +402,6 @@ pub fn compile(
                 ));
             }
         }
-        let method_names = schema
-            .methods
-            .iter()
-            .map(|m| m.name.clone())
-            .collect::<Vec<_>>();
         let signature_tokens = tokenize(path, &source[f.header.clone()])?;
         let mut specs = Vec::new();
         for p in &f.params {
@@ -321,9 +425,22 @@ pub fn compile(
         }
         let lowered = prepass::transform(path, body, source, f.body.start)?;
         let wrapped_body = format!("\n{}", lowered.text);
-        let (rewritten,_) = resolve_body_with_methods(&wrapped_body,&field_names,&method_names,&specs,f.line).map_err(|errors|Diagnostics(errors.into_iter().map(|d|{
-            let code=if d.message.contains("shadowing"){"MINT0311"}else if d.message.contains("plain local function"){"MINT0310"}else if d.message.contains("used as a value"){"MINT0312"}else{"MINT0301"};
-            Diagnostic::error(code,path,source,if d.location.line <= f.line { Span::at_line_column(source,d.location.line,d.location.column) } else { lowered.original_span(source,f.body.start,d.location.line - f.line,d.location.column) },d.message,if code=="MINT0301"{"Mint's parser (full-moon 3.0.0) does not support this syntax. Move this code into a plain .luau module and call it."}else{"rename the binding or use a Mint method"})
+        let context = ResolveContext {
+            fields: &field_names,
+            methods: &public_methods,
+            private_methods: &private_methods,
+            static_fields: &static_fields,
+            static_methods: &static_methods,
+            file_locals: &file_locals,
+            known_globals: known_globals(),
+            class_name: name,
+            parent_name: &schema.parent,
+            static_context: matches!(f.kind, MethodKind::Static),
+            check_unknown: true,
+        };
+        let (rewritten,_) = resolve_body_with_context(&wrapped_body,&context,&specs,f.line).map_err(|errors|Diagnostics(errors.into_iter().map(|d|{
+            let fix=match d.code {"MINT0301"=>"Mint's parser (full-moon 3.0.0) does not support this syntax. Move this code into a plain .luau module and call it.","MINT0320"=>"declare the name, import it, or correct its spelling","MINT0312"=>"wrap the method in an explicit closure", "MINT0313"=>"use instance members in an instance function", "MINT0314"=>"use super.Method(...) with a dot",_=>"rename the binding or use a Mint method"};
+            Diagnostic::error(d.code,path,source,if d.location.line <= f.line { Span::at_line_column(source,d.location.line,d.location.column) } else { lowered.original_span(source,f.body.start,d.location.line - f.line,d.location.column) },d.message,fix)
         }).collect()))?;
         let prefix = format!(
             "{}local function __mint_body({}) ",
@@ -496,5 +613,16 @@ mod tests {
         assert!(output.contains("local __mint_match_0 = self.state"));
         assert!(output.contains("if __mint_match_0 == State.Idle then"));
         assert!(full_moon::parse(&output).is_ok());
+    }
+    #[test]
+    fn unknown_names_and_parser_gate_have_distinct_codes_and_source_positions() {
+        let source = "var hp := 1\nfunc Damage()\n print(hpp)\nend\n";
+        let errors = compile(Path::new("A.mint"), source, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT0320");
+        assert_eq!((errors.0[0].span.line, errors.0[0].span.column), (3, 8));
+        let source = "func Damage()\n local x = +\nend\n";
+        let errors = compile(Path::new("A.mint"), source, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT0301");
+        assert!(errors.0[0].fix.contains("full-moon 3.0.0"));
     }
 }

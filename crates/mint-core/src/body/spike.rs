@@ -40,13 +40,37 @@ struct HelperRange {
     name: String,
 }
 
+#[derive(Clone, Debug)]
+struct CallInfo {
+    insertion: usize,
+    has_arguments: bool,
+}
+#[derive(Clone, Debug)]
+enum SuperCall {
+    Dot(CallInfo),
+    Colon,
+    Invalid,
+}
+fn call_info(args: &ast::FunctionArgs) -> Option<CallInfo> {
+    match args {
+        ast::FunctionArgs::Parentheses {
+            parentheses,
+            arguments,
+        } => Some(CallInfo {
+            insertion: parentheses.tokens().0.token().end_position().bytes(),
+            has_arguments: arguments.iter().next().is_some(),
+        }),
+        _ => None,
+    }
+}
 #[derive(Default)]
 struct ResolverCollector {
     block_stack: Vec<(usize, usize)>,
     repeat_extensions: Vec<Option<usize>>,
     bindings: Vec<Binding>,
     references: Vec<NameReference>,
-    direct_calls: BTreeSet<usize>,
+    direct_calls: BTreeMap<usize, Option<CallInfo>>,
+    super_calls: BTreeMap<usize, SuperCall>,
     helpers: Vec<HelperRange>,
     type_depth: usize,
 }
@@ -225,16 +249,28 @@ impl Visitor for ResolverCollector {
     }
 
     fn visit_function_call(&mut self, call: &ast::FunctionCall) {
-        if self.type_depth == 0 {
-            if let ast::Prefix::Name(token) = call.prefix() {
-                self.add_reference(token);
-                if matches!(
-                    call.suffixes().next(),
-                    Some(ast::Suffix::Call(ast::Call::AnonymousCall(_)))
-                ) {
-                    self.direct_calls
-                        .insert(token.token().start_position().bytes());
-                }
+        if self.type_depth == 0
+            && let ast::Prefix::Name(token) = call.prefix()
+        {
+            self.add_reference(token);
+            let start = token.token().start_position().bytes();
+            let suffixes: Vec<_> = call.suffixes().collect();
+            if let Some(ast::Suffix::Call(ast::Call::AnonymousCall(args))) = suffixes.first() {
+                self.direct_calls.insert(start, call_info(args));
+            }
+            if token.token().to_string() == "super" {
+                let info = match suffixes.as_slice() {
+                    [ast::Suffix::Call(ast::Call::MethodCall(_)), ..] => SuperCall::Colon,
+                    [
+                        ast::Suffix::Index(ast::Index::Dot { .. }),
+                        ast::Suffix::Call(ast::Call::AnonymousCall(args)),
+                        ..,
+                    ] => call_info(args)
+                        .map(SuperCall::Dot)
+                        .unwrap_or(SuperCall::Invalid),
+                    _ => SuperCall::Invalid,
+                };
+                self.super_calls.insert(start, info);
             }
         }
     }
@@ -263,6 +299,7 @@ pub struct ParamSpec {
 
 #[derive(Clone, Debug)]
 pub struct ResolveDiagnostic {
+    pub code: &'static str,
     pub location: SourceLocation,
     pub message: String,
 }
@@ -281,6 +318,37 @@ pub fn resolve_body_with_methods(
     body: &str,
     fields: &[String],
     methods: &[String],
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<(String, usize), Vec<ResolveDiagnostic>> {
+    let context = ResolveContext {
+        fields,
+        methods,
+        ..Default::default()
+    };
+    resolve_body_with_context(body, &context, params, method_line)
+}
+
+/// Name categories visible in a method body. All names are compared after
+/// lexical-local resolution; aliases and runtime imports are supplied by callers.
+#[derive(Default)]
+pub struct ResolveContext<'a> {
+    pub fields: &'a [String],
+    pub methods: &'a [String],
+    pub private_methods: &'a [String],
+    pub static_fields: &'a [String],
+    pub static_methods: &'a [String],
+    pub file_locals: &'a [String],
+    pub known_globals: &'a [String],
+    pub class_name: &'a str,
+    pub parent_name: &'a str,
+    pub static_context: bool,
+    pub check_unknown: bool,
+}
+
+pub fn resolve_body_with_context(
+    body: &str,
+    context: &ResolveContext<'_>,
     params: &[ParamSpec],
     method_line: usize,
 ) -> Result<(String, usize), Vec<ResolveDiagnostic>> {
@@ -304,6 +372,7 @@ pub fn resolve_body_with_methods(
                 .map(|error| {
                     let (start, _) = error.range();
                     ResolveDiagnostic {
+                        code: "MINT0301",
                         location: SourceLocation {
                             line: start.line(),
                             column: start.character(),
@@ -332,34 +401,34 @@ pub fn resolve_body_with_methods(
         }
     }
 
-    let field_set = fields.iter().cloned().collect::<BTreeSet<_>>();
-    let method_set = methods.iter().cloned().collect::<BTreeSet<_>>();
+    let field_set: BTreeSet<_> = context.fields.iter().map(String::as_str).collect();
+    let method_set: BTreeSet<_> = context.methods.iter().map(String::as_str).collect();
+    let private_set: BTreeSet<_> = context.private_methods.iter().map(String::as_str).collect();
+    let static_field_set: BTreeSet<_> = context.static_fields.iter().map(String::as_str).collect();
+    let static_method_set: BTreeSet<_> =
+        context.static_methods.iter().map(String::as_str).collect();
     let mut diagnostics = Vec::new();
     for binding in &collector.bindings {
-        if field_set.contains(&binding.name) || method_set.contains(&binding.name) {
-            diagnostics.push(ResolveDiagnostic {
-                location: binding.location.clone(),
-                message: format!(
-                    "Mint forbids {} '{}' from shadowing class field '{}'; rename the binding or use the field directly",
-                    binding.kind, binding.name, binding.name
-                ),
-            });
+        let name = binding.name.as_str();
+        if field_set.contains(name)
+            || method_set.contains(name)
+            || private_set.contains(name)
+            || static_field_set.contains(name)
+            || static_method_set.contains(name)
+        {
+            diagnostics.push(ResolveDiagnostic { code: "MINT0311", location: binding.location.clone(),
+                message: format!("Mint forbids {} '{}' from shadowing class member '{}'; rename the binding or use the member directly",binding.kind,name,name) });
         }
     }
-
     let mut unique_refs = BTreeMap::new();
     for reference in collector.references {
         unique_refs.entry(reference.start).or_insert(reference);
     }
-    let mut edits = Vec::new();
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
     for reference in unique_refs.values() {
-        let is_field = field_set.contains(&reference.name);
-        let is_method = method_set.contains(&reference.name);
-        if !is_field && !is_method {
-            continue;
-        }
+        let name = reference.name.as_str();
         let local_binding = collector.bindings.iter().any(|binding| {
-            binding.name == reference.name
+            binding.name == name
                 && binding.scope_start <= reference.start
                 && reference.start <= binding.scope_end
                 && binding.activation <= reference.start
@@ -367,42 +436,151 @@ pub fn resolve_body_with_methods(
         if local_binding {
             continue;
         }
-        if let Some(helper) = collector
-            .helpers
-            .iter()
-            .find(|helper| helper.start <= reference.start && reference.start <= helper.end)
+        let is_field = field_set.contains(name);
+        let is_method = method_set.contains(name);
+        let is_private = private_set.contains(name);
+        let is_static_field = static_field_set.contains(name);
+        let is_static_method = static_method_set.contains(name);
+        let member = is_field || is_method || is_private || is_static_field || is_static_method;
+        if member
+            && let Some(helper) = collector
+                .helpers
+                .iter()
+                .find(|helper| helper.start <= reference.start && reference.start <= helper.end)
+        {
+            diagnostics.push(ResolveDiagnostic {code:"MINT0310",location:reference.location.clone(),message:format!("plain local function '{}' references Mint member '{}'; move this code into a private func or pass values explicitly",helper.name,name)});
+            continue;
+        }
+        if context.static_context
+            && (is_field || is_method || is_private || name == "self" || name == "super")
         {
             diagnostics.push(ResolveDiagnostic {
+                code: "MINT0313",
                 location: reference.location.clone(),
-                message: format!(
-                    "plain local function '{}' references Mint field '{}'; helpers are not rewritten—move this code into a Mint func or use explicit self.{}",
-                    helper.name, reference.name, reference.name
-                ),
+                message: format!("instance member '{name}' cannot be used in a static function"),
             });
-        } else if is_method && !collector.direct_calls.contains(&reference.start) {
+            continue;
+        }
+        if name == "super" {
+            match collector.super_calls.get(&reference.start) {
+                Some(SuperCall::Dot(info)) => {
+                    edits.push((
+                        reference.start,
+                        reference.start + name.len(),
+                        if context.parent_name.is_empty() {
+                            "Object".into()
+                        } else {
+                            context.parent_name.into()
+                        },
+                    ));
+                    edits.push((
+                        info.insertion,
+                        info.insertion,
+                        if info.has_arguments {
+                            "self, ".into()
+                        } else {
+                            "self".into()
+                        },
+                    ));
+                }
+                Some(SuperCall::Colon) => diagnostics.push(ResolveDiagnostic {
+                    code: "MINT0314",
+                    location: reference.location.clone(),
+                    message: "super:Method() is not supported; use super.Method()".into(),
+                }),
+                _ => diagnostics.push(ResolveDiagnostic {
+                    code: "MINT0314",
+                    location: reference.location.clone(),
+                    message: "super must be used as super.Method(...)".into(),
+                }),
+            }
+        } else if is_field {
+            edits.push((reference.start, reference.start, "self.".into()));
+        } else if is_method || is_private || is_static_method {
+            match collector.direct_calls.get(&reference.start) {
+                None => diagnostics.push(ResolveDiagnostic {
+                    code: "MINT0312",
+                    location: reference.location.clone(),
+                    message: format!(
+                        "method '{name}' used as a value; wrap it in an explicit closure"
+                    ),
+                }),
+                Some(call) if is_private => {
+                    if let Some(info) = call {
+                        edits.push((
+                            info.insertion,
+                            info.insertion,
+                            if info.has_arguments {
+                                "self, ".into()
+                            } else {
+                                "self".into()
+                            },
+                        ));
+                    } else {
+                        diagnostics.push(ResolveDiagnostic {
+                            code: "MINT0312",
+                            location: reference.location.clone(),
+                            message: format!(
+                                "private method '{name}' requires parenthesized arguments"
+                            ),
+                        });
+                    }
+                }
+                Some(_) if is_method => {
+                    edits.push((reference.start, reference.start, "self:".into()))
+                }
+                Some(_) => edits.push((
+                    reference.start,
+                    reference.start,
+                    format!("{}.", context.class_name),
+                )),
+            }
+        } else if is_static_field {
+            edits.push((
+                reference.start,
+                reference.start,
+                format!("{}.", context.class_name),
+            ));
+        } else if context.check_unknown
+            && name != "self"
+            && name != context.class_name
+            && name != context.parent_name
+            && !context.file_locals.iter().any(|s| s == name)
+            && !context.known_globals.iter().any(|s| s == name)
+        {
+            let suggestion = crate::diagnostics::did_you_mean(
+                name,
+                context
+                    .fields
+                    .iter()
+                    .chain(context.methods)
+                    .chain(context.private_methods)
+                    .chain(context.static_fields)
+                    .chain(context.static_methods)
+                    .chain(context.file_locals)
+                    .map(String::as_str),
+            );
+            let hint = suggestion
+                .map(|s| format!("; did you mean '{s}'?"))
+                .unwrap_or_default();
             diagnostics.push(ResolveDiagnostic {
+                code: "MINT0320",
                 location: reference.location.clone(),
-                message: format!(
-                    "method '{}' used as a value; wrap it in an explicit closure",
-                    reference.name
-                ),
+                message: format!("unknown name '{name}'{hint}"),
             });
-        } else {
-            edits.push((reference.start, if is_method { "self:" } else { "self." }));
         }
     }
-
     if !diagnostics.is_empty() {
         diagnostics.sort_by_key(|d| (d.location.line, d.location.column));
         return Err(diagnostics);
     }
-
     let mut output = wrapped;
-    edits.sort_unstable();
+    edits.sort_by_key(|e| e.0);
     let edit_count = edits.len();
-    for (offset, prefix) in edits.into_iter().rev() {
-        output.insert_str(offset, prefix);
+    for (start, end, text) in edits.into_iter().rev() {
+        output.replace_range(start..end, &text);
     }
+
     Ok((output, edit_count))
 }
 
@@ -434,6 +612,7 @@ pub fn free_references(
             .map(|error| {
                 let (start, _) = error.range();
                 ResolveDiagnostic {
+                    code: "MINT0301",
                     location: SourceLocation {
                         line: start.line(),
                         column: start.character(),
