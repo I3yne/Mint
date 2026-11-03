@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Historical checkpoint (superseded below):** The initial vertical slice worked, while M1–M3 were incomplete. `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** implement M4 Rojo mapping and cross-root class imports, including type-only references; then registry, incremental/manifest/watch, `mint init`/`doctor`, and M4 acceptance. Object marker and Object `super` remain explicitly deferred to M5 runtime, and narrowing is the plan’s optional stretch.
+**Next exact step:** emit explicit and auto-injected services from the M4 side index, then registry, incremental/manifest/watch, `mint init`/`doctor`, and M4 acceptance. Object marker and Object `super` remain explicitly deferred to M5 runtime, and narrowing is the plan’s optional stretch.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -218,3 +218,7 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 - [x] Discover project classes in field, parameter, return, local and passthrough type annotations via Luau AST type nodes, including module-qualified and generic forms. Local type aliases/generic binders and table keys are not mistaken for imports. Type-only edges participate in side checking and cycle detection.
 - [x] Preserve the separate value/type namespaces when a file-local type alias has the same name as an imported class; inferred constructor types use the qualified module type. Rojo fixture covers client-to-shared type-only references and this collision under both analyzers and Lune. Targeted loader, codegen, CLI and clippy checks pass.
 - [ ] `typeof` value-expression reference discovery retains the feasibility prototype limitation and needs a dedicated scoped resolver refinement.
+
+### M4 service/event side-analysis checkpoint
+- [x] Check explicit and unbound referenced services against provisional generated side metadata; MINT0901/MINT0902 report server/client-only use, respecting local/member shadowing. Bare RunService handler events are checked against generated event sides before unsupported handler code reaches the emitter.
+- [x] Service names are indexed separately from class imports; targeted tests cover DataStoreService, UserInputService, RenderStepped and lexical shadowing. Service declaration/auto-injection codegen is the immediate next subtask.

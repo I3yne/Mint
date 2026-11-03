@@ -127,6 +127,7 @@ pub fn index_sources(
                     if schema.fields.iter().any(|f| f.name == reference.name)
                         || schema.methods.iter().any(|m| m.name == reference.name)
                         || file_locals.contains(&reference.name)
+                        || crate::sides::is_service(&reference.name)
                     {
                         continue;
                     }
@@ -201,7 +202,8 @@ pub fn index_sources(
             let body = format!("\nreturn {}", lowered.text);
             if let Ok(references) = free_references(&body, &[], line) {
                 for reference in references {
-                    if file_locals.contains(&reference.name)
+                    if crate::sides::is_service(&reference.name)
+                        || file_locals.contains(&reference.name)
                         || schema.fields.iter().any(|f| f.name == reference.name)
                         || schema.methods.iter().any(|m| m.name == reference.name)
                     {
@@ -360,6 +362,159 @@ pub fn index_sources(
                         schema.side.as_str()
                     ),
                     "move the reference to a compatible side or make the dependency shared",
+                )
+                .into());
+            }
+        }
+    }
+    // Infer service dependencies from unbound value references, plus explicit
+    // service declarations. Data is provisional and must be Studio-verified.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let source = &inputs[id].1;
+        let locals = crate::codegen::file_locals(class, source);
+        let mut candidates: Vec<(String, Span)> = Vec::new();
+        for name in &class.header.services {
+            let at = source.find(name).unwrap_or(0);
+            let span = Span::new(source, at, at + name.len());
+            if !crate::sides::is_service(name) {
+                return Err(Diagnostic::error(
+                    "MINT0320",
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!("unknown Roblox service '{name}'"),
+                    "use a service listed in data/services.json",
+                )
+                .into());
+            }
+            if locals.contains(name) {
+                return Err(Diagnostic::error(
+                    "MINT0311",
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!("service '{name}' conflicts with a file-local binding"),
+                    "rename the local or remove the explicit service declaration",
+                )
+                .into());
+            }
+            candidates.push((name.clone(), span));
+        }
+        for function in &class.functions {
+            let original = &source[function.body.clone()];
+            let lowered = prepass::transform(&inputs[id].0, original, source, function.body.start)?;
+            let params = function
+                .params
+                .iter()
+                .map(|p| ParamSpec {
+                    name: p.name.clone(),
+                    source_location: None,
+                })
+                .collect::<Vec<_>>();
+            let body = format!("\n{}", lowered.text);
+            if let Ok(refs) = free_references(&body, &params, function.line) {
+                for reference in refs {
+                    if crate::sides::is_service(&reference.name)
+                        && !locals.contains(&reference.name)
+                        && !schema.fields.iter().any(|f| f.name == reference.name)
+                        && !schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        let span = lowered.original_span(
+                            source,
+                            function.body.start,
+                            reference.location.line.saturating_sub(function.line).max(1),
+                            reference.location.column,
+                        );
+                        candidates.push((reference.name, span));
+                    }
+                }
+            }
+        }
+        let mut expressions = Vec::new();
+        for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+            if let Some(value) = field.initializer.as_deref() {
+                expressions.push((
+                    value,
+                    field.range.start + source[field.range.clone()].rfind(value).unwrap_or(0),
+                    metadata.line,
+                ));
+            }
+        }
+        for function in &class.functions {
+            for value in function.params.iter().filter_map(|p| p.default.as_deref()) {
+                expressions.push((
+                    value,
+                    function.header.start
+                        + source[function.header.clone()].find(value).unwrap_or(0),
+                    function.line,
+                ));
+            }
+        }
+        for (value, base, line) in expressions {
+            let lowered = prepass::transform(&inputs[id].0, value, source, base)?;
+            let body = format!("\nreturn {}", lowered.text);
+            if let Ok(refs) = free_references(&body, &[], line) {
+                for reference in refs {
+                    if crate::sides::is_service(&reference.name)
+                        && !locals.contains(&reference.name)
+                        && !schema.fields.iter().any(|f| f.name == reference.name)
+                        && !schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        let column = reference
+                            .location
+                            .column
+                            .saturating_sub("return ".len())
+                            .max(1);
+                        candidates.push((
+                            reference.name,
+                            lowered.original_span(source, base, 1, column),
+                        ));
+                    }
+                }
+            }
+        }
+        for (name, span) in candidates {
+            if let Some(required) = crate::sides::required_side(&name)
+                && schema.side != required
+            {
+                let code = if required == Side::Server {
+                    "MINT0901"
+                } else {
+                    "MINT0902"
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!("service '{name}' requires the {} side", required.as_str()),
+                    "move this class to the required side",
+                )
+                .into());
+            }
+            index.add_service(id, &name);
+        }
+        for handler in &schema.ons {
+            let event = handler
+                .target
+                .strip_prefix("RunService.")
+                .unwrap_or(&handler.target);
+            if let Some(required) = crate::sides::event_required_side(event)
+                && schema.side != required
+            {
+                let code = if required == Side::Server {
+                    "MINT0901"
+                } else {
+                    "MINT0902"
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    Span::line(source, handler.line),
+                    format!("event '{event}' requires the {} side", required.as_str()),
+                    "move this class to the required side",
                 )
                 .into());
             }
@@ -715,5 +870,65 @@ mod tests {
         ];
         let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
         assert_eq!(index.value_imports_from(1).count(), 0);
+    }
+    #[test]
+    fn service_and_event_sides_are_checked_with_local_shadowing() {
+        assert_eq!(
+            index_sources(
+                &[input(
+                    "A.mint",
+                    "func Save()\n DataStoreService:GetDataStore('x')\nend\n"
+                )],
+                Some(Side::Shared)
+            )
+            .unwrap_err()
+            .0[0]
+                .code,
+            "MINT0901"
+        );
+        assert_eq!(
+            index_sources(
+                &[input("A.mint", "@server\nservice UserInputService\n")],
+                Some(Side::Shared)
+            )
+            .unwrap_err()
+            .0[0]
+                .code,
+            "MINT0902"
+        );
+        assert_eq!(
+            index_sources(
+                &[input(
+                    "A.mint",
+                    "@server\non RenderStepped(dt: number)\nend\n"
+                )],
+                Some(Side::Shared)
+            )
+            .unwrap_err()
+            .0[0]
+                .code,
+            "MINT0902"
+        );
+        let (idx, _) = index_sources(
+            &[input(
+                "A.mint",
+                "func F()\n local DataStoreService = {}\n print(DataStoreService)\nend\n",
+            )],
+            Some(Side::Shared),
+        )
+        .unwrap();
+        assert_eq!(idx.services_from(0).count(), 0);
+        let (idx, _) = index_sources(
+            &[input(
+                "A.mint",
+                "@server\nfunc F()\n print(DataStoreService)\nend\n",
+            )],
+            Some(Side::Shared),
+        )
+        .unwrap();
+        assert_eq!(
+            idx.services_from(0).collect::<Vec<_>>(),
+            vec!["DataStoreService"]
+        );
     }
 }

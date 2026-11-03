@@ -21,6 +21,7 @@ pub struct ProjectIndex {
     named: BTreeMap<String, Vec<usize>>,
     imports: BTreeMap<usize, BTreeSet<usize>>,
     value_imports: BTreeMap<usize, BTreeSet<usize>>,
+    services: BTreeMap<usize, BTreeSet<String>>,
 }
 impl ProjectIndex {
     pub fn insert(&mut self, class: ProjectClass) -> std::result::Result<usize, Diagnostics> {
@@ -99,6 +100,19 @@ impl ProjectIndex {
     }
     pub fn value_imports_from(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
         self.value_imports.get(&id).into_iter().flatten().copied()
+    }
+    pub fn add_service(&mut self, from: usize, name: &str) {
+        self.services
+            .entry(from)
+            .or_default()
+            .insert(name.to_owned());
+    }
+    pub fn services_from(&self, id: usize) -> impl Iterator<Item = &str> + '_ {
+        self.services
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
     }
     pub fn imports_from(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
         self.imports.get(&id).into_iter().flatten().copied()
