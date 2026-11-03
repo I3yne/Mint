@@ -53,3 +53,26 @@ for solver in true false; do
   if ! tools/luau-lsp analyze --platform=roblox --defs=spikes/analyze/globalTypes.d.luau --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/inference/out/shared/Shapes.luau" >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
   if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; echo 'Inference analyzer diagnostics.' >&2; exit 1; fi
 done
+cp -R tests/fixtures/shapes "$tmp/shapes"
+"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp/shapes" --target lune
+for expected in tests/fixtures/shapes/golden/*.luau; do
+  cmp "$expected" "$tmp/shapes/out/shared/$(basename "$expected")"
+done
+for solver in true false; do
+  report="$tmp/shapes-$solver.log"
+  if ! tools/luau-lsp analyze --platform=standard --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/shapes/out/shared/"*.luau >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
+  if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; echo 'Class shape analyzer diagnostics.' >&2; exit 1; fi
+done
+tools/lune run "$tmp/shapes/run.luau"
+python3 - "$tmp" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+for case in [root, root / 'inheritance', root / 'inference', root / 'shapes']:
+    for source in sorted((case / 'src').glob('*.mint')):
+        generated = case / 'out' / 'shared' / (source.stem + '.luau')
+        original_lines = source.read_text().splitlines()
+        output_lines = generated.read_text().splitlines()
+        assert len(output_lines) >= len(original_lines), source
+        assert output_lines[len(original_lines)].startswith('-- [mint] generated'), source
+PY

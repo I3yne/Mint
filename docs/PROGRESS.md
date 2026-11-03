@@ -18,7 +18,7 @@
 
 **M0 partial result (2026-11-03):** Workspace and scripts created; setup was rerun on this host, but clean-checkout and exact pinned-tool setup still need verification. `check-all.sh` passes formatting, clippy, five Rust tests (18 resolver rewrites + syntax probes), and deterministic data regeneration. Original spikes retained; collector/wrapper ported into `mint-core::body`.
 
-**Tool qualification:** This runner blocks static.rust-lang.org, index.crates.io, and GitHub release-asset redirect hosts. Exact luau-lsp 1.70.1 was built from release source. Explicit, marked fallbacks are Rust 1.97.0, Lune 0.10.5 and Rojo 7.7.0; the requested Rust 1.99.1 / Lune 0.11.1 / Rojo 7.7.1 run remains unverified. `MINT_REQUIRE_PINNED_TOOLS=1 scripts/check-all.sh` correctly refuses to call the fallback a pinned pass. Full-moon is exactly 3.0.0. See D003–D005.
+**Tool qualification:** This runner blocks static.rust-lang.org, index.crates.io, and GitHub release-asset redirect hosts. Exact luau-lsp 1.70.1 was built from release source. Explicit, marked fallbacks are Rust 1.97.0, Lune 0.10.5 and Rojo 7.7.0; the requested Rust 1.99.1 / Lune 0.11.1 / Rojo 7.7.1 run remains unverified. The owner permanently accepted the documented sandbox fallbacks; pinned verification is queued for the owner in STUDIO_TODO. Full-moon is exactly 3.0.0. See D003–D005.
 ## Active milestone plan — M1
 
 Implement strict config parsing with stable diagnostics; a contextual skeleton lexer/parser; the project index and side/import validation; and reusable golden/error harnesses. Keep all later feature semantics represented in the schema without prematurely implementing codegen. Verify malformed headers and modifier order before starting M2.
@@ -32,7 +32,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 
 ### M2: Body engine
 - [x] Prepass (`is`, `match` token handling, nesting counter) with edit list
-- [ ] Body wrapper with correct position mapping
+- [x] Body wrapper with correct position mapping
 - [x] Resolver: fields, methods (bare calls), statics, `super`, `self`, shadow errors, helper-function errors, interpolation, table keys vs values, member names (all 18 spike cases + new cases for methods/statics/super)
 - [x] Parser gate `MINT0301`, `docs/parser-gaps.md`
 
@@ -40,7 +40,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [ ] Prologue/epilogue, internal/exported types, constructor (7.1, 5.4), private funcs as locals, default params (7.4), `:=` level 1 (5.5)
 - [ ] Inheritance (7.2), statics (7.3), `is`/`cast` (7.5)
 - [x] Source map generation + `mint map`
-- [ ] Line-preservation invariant test on all goldens
+- [x] Line-preservation invariant test on all goldens
 - [ ] Narrowing rewrite (7.6) if time permits
 
 ### M4: Project build
@@ -90,7 +90,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 
 The owner accepted sandbox fallback tool versions and designated `vendor/` as the vendor directory (D008). Local pinned-version verification is handed off in `STUDIO_TODO.md`; do not spend further sandbox effort on it.
 
-**Vertical slice works, but M1–M3 are not complete.** `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
+**Historical checkpoint (superseded below):** The initial vertical slice worked, while M1–M3 were incomplete. `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
 **Next exact step:** finish remaining M3 class semantic edge cases, including Object identity/runtime integration. Re-run M3 acceptance checks only when complete, then implement M4 Rojo mapping/cross-root imports, full project references, registry, incremental/watch, target support and init/doctor.
 
@@ -179,3 +179,7 @@ Implement private local functions and statics first, then flattened inheritance/
 
 ### M3 directive boundary checkpoint
 - [x] A file ending immediately after a `--!strict` directive now receives its generated prologue on the next line rather than inside the directive comment. Added a parser regression test.
+
+### M3 expanded golden checkpoint
+- [x] Added nine additional distinct class-shape goldens (empty, constructor, private method/field, boolean defaults, fresh table defaults, file-local helpers, match, Unicode interpolation, and `is`). Together with the earlier Warrior, inheritance and Roblox-inference goldens, 13 generated classes are compared byte-for-byte and analyzed with both solvers.
+- [x] Lune executes all nine additional shapes; every golden is checked for output length and the generated-epilogue boundary immediately after its source lines, while the compiler rejects edits that change newline counts.
