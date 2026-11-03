@@ -561,3 +561,61 @@ fn doctor_validates_config_tools_and_versions() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("expected 7.7.1"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn check_maps_analyzer_diagnostics_and_emits_json() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temp();
+    fs::remove_file(root.join("default.project.json")).unwrap();
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("init")
+            .arg(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let config = fs::read_to_string(root.join("mint.config"))
+        .unwrap()
+        .replace("analyzer = luau-lsp", "analyzer = bin/luau-lsp");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    for (name, script) in [
+        ("rojo", "#!/bin/sh\necho '{}'\n"),
+        (
+            "luau-lsp",
+            "#!/bin/sh\nfor arg do case \"$arg\" in */Hello.luau) printf '%s [game/ReplicatedStorage/MintShared/Hello]:7.12-7.15: TypeError: bad value\\n' \"$arg\";; esac; done\nexit 1\n",
+        ),
+    ] {
+        let path = bin.join(name);
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("check")
+            .arg(&root)
+            .args(["--message-format", "json"])
+            .env("PATH", &bin)
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert!(!output.status.success());
+    let diagnostics: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        diagnostics[0]["file"],
+        root.join("src/Hello.mint").to_string_lossy().as_ref()
+    );
+    assert_eq!(diagnostics[0]["line"], 7);
+    assert_eq!(diagnostics[0]["code"], "Luau.TypeError");
+    assert_eq!(diagnostics[0]["severity"], "error");
+    fs::write(root.join("src/Hello.mint"), "className 123\n").unwrap();
+    let output = run();
+    assert!(!output.status.success());
+    let diagnostics: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(diagnostics[0]["code"].as_str().unwrap().starts_with("MINT"));
+    fs::remove_dir_all(root).unwrap();
+}

@@ -1,3 +1,4 @@
+mod check;
 mod doctor;
 mod scaffold;
 use mint_core::{build, config::Side, skeleton};
@@ -10,6 +11,18 @@ fn run() -> std::result::Result<(), String> {
             let root = args.next().unwrap_or_else(|| ".".to_owned());
             if args.next().is_some() { return Err("usage: mint init [path]".into()); }
             scaffold::init(Path::new(&root))
+        }
+        Some("check") => {
+            let mut root = ".".to_owned();
+            let mut root_set = false;
+            let mut json = false;
+            while let Some(arg) = args.next() {
+                if arg == "--message-format" {
+                    json = match args.next().as_deref() { Some("human") => false, Some("json") => true, _ => return Err("--message-format must be human or json".into()) };
+                } else if arg.starts_with('-') || root_set { return Err("usage: mint check [project-directory] [--message-format human|json]".into()); }
+                else { root = arg; root_set = true; }
+            }
+            check::run(Path::new(&root), json)
         }
         Some("doctor") => {
             let root = args.next().unwrap_or_else(|| ".".to_owned());
@@ -79,7 +92,7 @@ fn run() -> std::result::Result<(), String> {
             Ok(())
         }
         _ => Err(
-            "usage: mint init [path] | mint doctor [project-directory] | mint build [project-directory] | mint schema <file.mint> | mint map <out-file>:<line>[:<col>] | mint --version"
+            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> | mint map <out-file>:<line>[:<col>] | mint --version"
                 .into(),
         ),
     }
@@ -88,7 +101,9 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("{message}");
+            if !message.is_empty() {
+                eprintln!("{message}");
+            }
             ExitCode::FAILURE
         }
     }
