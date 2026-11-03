@@ -37,7 +37,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [x] Parser gate `MINT0301`, `docs/parser-gaps.md`
 
 ### M3: Class codegen
-- [ ] Prologue/epilogue, internal/exported types, constructor (7.1, 5.4), private funcs as locals, default params (7.4), `:=` level 1 (5.5)
+- [x] Prologue/epilogue, internal/exported types, constructor (7.1, 5.4), private funcs as locals, default params (7.4), `:=` level 1 (5.5)
 - [ ] Inheritance (7.2), statics (7.3), `is`/`cast` (7.5)
 - [x] Source map generation + `mint map`
 - [x] Line-preservation invariant test on all goldens
@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Historical checkpoint (superseded below):** The initial vertical slice worked, while M1–M3 were incomplete. `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** wire same-side project-class imports into M3 `ClassName.new` inference, then finish remaining class semantic edge cases; Object identity/runtime integration belongs to M5. Re-run M3 acceptance checks only when complete, then implement M4 Rojo mapping/cross-root imports, full project references, registry, incremental/watch, target support and init/doctor.
+**Next exact step:** complete M3 identity/Object boundary and remaining class semantic edge cases, then run the M3 acceptance gate. M4 must replace same-side-only Roblox imports with Rojo mapping and implement type-only references, registry, incremental/watch, init/doctor and complete target support.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -171,7 +171,7 @@ Implement private local functions and statics first, then flattened inheritance/
 ### M3 syntactic inference checkpoint
 - [x] Level-1 inference now recognizes literal values, Vector2/Vector3 constructors and constants, CFrame constructors/identity, Color3 constructors/fromRGB, UDim2.new and known `Instance.new("Class")` types from generated API data. AST shape checks prevent inferring binary expressions or arbitrary calls.
 - [x] Simple literal/vector/Color3 defaults inline; complex expressions and Instance construction retain same-line `__def_` helpers. The Roblox datatype golden is analyzer-clean in both solver modes.
-- [ ] Mint `ClassName.new(...)` inference requires M4 class auto-import metadata; add it with the project integration. MINT0410 warning emission is now implemented (see later checkpoint).
+- [x] Mint `ClassName.new(...)` inference and MINT0410 warning emission were subsequently implemented (see later checkpoints).
 
 ### M3 static initialization checkpoint
 - [x] Resolve static initializer expressions in static scope: bare static members become class-table accesses, while instance access is MINT0313. Support `private static var` and omit it from the returned class facade, matching the type-level privacy of private instance fields.
@@ -191,3 +191,7 @@ Implement private local functions and statics first, then flattened inheritance/
 ### M3 project-inference prerequisite checkpoint
 - [x] Project dependency discovery now includes field initializers and parameter defaults, enforcing side visibility and MINT0601 cycles. File-local names suppress false class edges in bodies and initializers. Exposed deterministic dependency iteration for the emitter.
 - [x] Targeted project-index tests verify initializer cycles and file-local shadowing. Type-only dependency discovery and Rojo/cross-root resolution remain M4.
+
+### M3 project class inference checkpoint
+- [x] `ClassName.new(...)` infers the project class type; indexed value references generate target-specific same-side imports plus type aliases. The Lune fixture covers per-instance construction, exported type use and `is` against an imported class.
+- [x] Sixteen class goldens now pass both analyzer solvers and line-boundary checks; class inference fixtures also pass Lune. Cross-side Roblox imports, type-only references and Rojo-derived paths remain explicitly M4.

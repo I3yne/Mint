@@ -64,11 +64,22 @@ for solver in true false; do
   if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; echo 'Class shape analyzer diagnostics.' >&2; exit 1; fi
 done
 tools/lune run "$tmp/shapes/run.luau"
+cp -R tests/fixtures/class-inference "$tmp/class-inference"
+"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp/class-inference" --target lune
+for expected in tests/fixtures/class-inference/golden/*.luau; do
+  cmp "$expected" "$tmp/class-inference/out/shared/$(basename "$expected")"
+done
+for solver in true false; do
+  report="$tmp/class-inference-$solver.log"
+  if ! tools/luau-lsp analyze --platform=standard --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/class-inference/out/shared/"*.luau >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
+  if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; echo 'Class inference analyzer diagnostics.' >&2; exit 1; fi
+done
+tools/lune run "$tmp/class-inference/run.luau"
 python3 - "$tmp" <<'PY'
 from pathlib import Path
 import sys
 root = Path(sys.argv[1])
-for case in [root, root / 'inheritance', root / 'inference', root / 'shapes']:
+for case in [root, root / 'inheritance', root / 'inference', root / 'shapes', root / 'class-inference']:
     for source in sorted((case / 'src').glob('*.mint')):
         generated = case / 'out' / 'shared' / (source.stem + '.luau')
         original_lines = source.read_text().splitlines()

@@ -225,12 +225,46 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
             class: &parsed[parent],
             require: require.as_deref().unwrap(),
         });
+        let import_ids: Vec<_> = index.value_imports_from(id).collect();
+        if target_kind == BuildTarget::Roblox
+            && import_ids
+                .iter()
+                .any(|other| class.header.schema.side != parsed[*other].header.schema.side)
+        {
+            return Err(Diagnostic::error(
+                "MINT0602",
+                path,
+                source,
+                Span::new(source, 0, 0),
+                "cross-side class imports require Rojo mapping",
+                "use a same-side dependency until Rojo mapping is enabled",
+            )
+            .into());
+        }
+        let import_requires: Vec<_> = import_ids
+            .iter()
+            .map(|other| module_require(&output_path(id), &output_path(*other), target_kind))
+            .collect();
+        let imports: Vec<_> = import_ids
+            .iter()
+            .zip(&import_requires)
+            .map(|(other, require)| codegen::Import {
+                name: parsed[*other]
+                    .header
+                    .schema
+                    .class_name
+                    .as_deref()
+                    .expect("named class reference"),
+                require,
+            })
+            .collect();
         let (output, compiled, offsets) = codegen::compile_project(
             path,
             source,
             config.default_side.clone(),
             parent,
             parents.contains(&Some(id)),
+            &imports,
         )?;
         let rel = path.strip_prefix(&src).expect("source under project src");
         let mut target = out.join(class.header.schema.side.as_str()).join(rel);

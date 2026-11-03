@@ -133,7 +133,7 @@ pub fn index_sources(
                     if let Some(target) = index.resolve(&reference.name, &schema.side) {
                         if id != target {
                             index
-                                .add_import(id, target)
+                                .add_value_import(id, target)
                                 .expect("resolved visible class");
                         }
                     } else if index
@@ -210,7 +210,7 @@ pub fn index_sources(
                     if let Some(target) = index.resolve(&reference.name, &schema.side) {
                         if id != target {
                             index
-                                .add_import(id, target)
+                                .add_value_import(id, target)
                                 .expect("resolved visible class");
                         }
                     } else if index

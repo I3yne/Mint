@@ -81,7 +81,7 @@ fn instance_class_exists(class: &str) -> bool {
         })
         .contains(class)
 }
-fn infer_type(expr: &str) -> Option<String> {
+fn infer_type(expr: &str, project_classes: &[&str]) -> Option<String> {
     use full_moon::ast::{Call, Expression, FunctionArgs, Suffix, Var};
     let expression = expression(expr)?;
     match expression {
@@ -115,6 +115,7 @@ fn infer_type(expr: &str) -> Option<String> {
                 match (root.as_str(), method.as_str()) {
                     ("Vector3" | "Vector2" | "CFrame" | "UDim2", "new")
                     | ("Color3", "new" | "fromRGB") => Some(root),
+                    (class, "new") if project_classes.contains(&class) => Some(root),
                     ("Instance", "new") => {
                         let FunctionArgs::Parentheses { arguments, .. } = args.as_ref() else {
                             return None;
@@ -441,7 +442,12 @@ pub fn compile_mapped(
     source: &str,
     default_side: Option<Side>,
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
-    compile_project(path, source, default_side, None, false)
+    compile_project(path, source, default_side, None, false, &[])
+}
+
+pub struct Import<'a> {
+    pub name: &'a str,
+    pub require: &'a str,
 }
 
 pub struct Parent<'a> {
@@ -456,6 +462,7 @@ pub fn compile_project(
     default_side: Option<Side>,
     parent: Option<Parent<'_>>,
     used_as_parent: bool,
+    imports: &[Import<'_>],
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
     let class = parse_class(path, source, default_side)?;
     let schema = &class.header.schema;
@@ -528,12 +535,15 @@ pub fn compile_project(
             "rename this field",
         ));
     }
+    let mut project_classes: Vec<&str> = imports.iter().map(|import| import.name).collect();
+    project_classes.push(name);
     let mut types = Vec::new();
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
-        let ty = field
-            .type_name
-            .clone()
-            .or_else(|| decl.initializer.as_deref().and_then(infer_type));
+        let ty = field.type_name.clone().or_else(|| {
+            decl.initializer
+                .as_deref()
+                .and_then(|value| infer_type(value, &project_classes))
+        });
         let Some(ty) = ty else {
             return Err(err(
                 path,
@@ -644,7 +654,8 @@ pub fn compile_project(
             }
         }
     }
-    let file_locals = file_locals(&class, source);
+    let mut file_locals = file_locals(&class, source);
+    file_locals.extend(imports.iter().map(|import| import.name.to_owned()));
     let mut public_methods = schema
         .methods
         .iter()
@@ -1007,8 +1018,17 @@ pub fn compile_project(
     } else {
         String::new()
     };
+    let import_prologue = imports
+        .iter()
+        .map(|import| {
+            format!(
+                "local {} = {}; type {} = {}.{}; ",
+                import.name, import.require, import.name, import.name, import.name
+            )
+        })
+        .collect::<String>();
     let prologue = format!(
-        "{parent_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{forwards}"
+        "{import_prologue}{parent_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -1324,7 +1344,7 @@ mod tests {
             ("UDim2.new(0, 0, 0, 0)", "UDim2"),
             ("Instance.new('Part')", "Part"),
         ] {
-            assert_eq!(infer_type(expr).as_deref(), Some(ty), "{expr}");
+            assert_eq!(infer_type(expr, &[]).as_deref(), Some(ty), "{expr}");
         }
         for expr in [
             "{}",
@@ -1334,7 +1354,7 @@ mod tests {
             "Vector3.zero.X",
             "other()",
         ] {
-            assert_eq!(infer_type(expr), None, "{expr}");
+            assert_eq!(infer_type(expr, &[]), None, "{expr}");
         }
         assert!(inline_default("Vector3.new(1, 2, 3)"));
         assert!(!inline_default("Vector3.new(getX(), 2, 3)"));
