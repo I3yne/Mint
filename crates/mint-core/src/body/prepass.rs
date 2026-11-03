@@ -49,6 +49,10 @@ impl Prepass {
         Span::new(source, base + start, base + end)
     }
 }
+#[allow(
+    clippy::too_many_arguments,
+    reason = "diagnostics need the original file, relative range, code and fix"
+)]
 fn error(
     path: &Path,
     source: &str,
@@ -395,18 +399,14 @@ pub fn transform(path: &Path, body: &str, source: &str, base: usize) -> Result<P
                 }
             }
             "end" => {
-                if let Some(block) = stack.pop() {
-                    if let Block::Match { cases, .. } = block
-                        && cases == 0
-                    {
-                        return Err(mapped_error(
-                            t.span.start,
-                            t.span.end,
-                            "MINT0811",
-                            "match has no cases",
-                            "add at least one case",
-                        ));
-                    }
+                if let Some(Block::Match { cases: 0, .. }) = stack.pop() {
+                    return Err(mapped_error(
+                        t.span.start,
+                        t.span.end,
+                        "MINT0811",
+                        "match has no cases",
+                        "add at least one case",
+                    ));
                 }
             }
             _ => {}

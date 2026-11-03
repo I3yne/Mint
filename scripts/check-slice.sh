@@ -13,4 +13,12 @@ for solver in true false; do
   cat "$report"
   if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then echo 'Analyzer reported diagnostics.' >&2; exit 1; fi
 done
+for gap in crates/mint-core/tests/fixtures/parser-gaps/*.luau; do
+  set +e
+  tools/luau-lsp analyze --platform=standard --formatter=gnu "$gap" >"$tmp/gap.log" 2>&1
+  status=$?
+  set -e
+  if (( status > 1 )); then cat "$tmp/gap.log" >&2; exit "$status"; fi
+  if grep -q 'SyntaxError:' "$tmp/gap.log"; then cat "$tmp/gap.log" >&2; echo "Analyzer rejected known-gap fixture: $gap" >&2; exit 1; fi
+done
 tools/lune run "$tmp/run.luau"

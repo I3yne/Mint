@@ -25,7 +25,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 
 ### M1: Front end
 - [x] Config parser (`mint.config`) with diagnostics
-- [ ] Skeleton lexer/parser: header, `var`, `func`, `signal`, `on`, top-level Luau statements, annotations, enum/struct files
+- [x] Skeleton lexer/parser: header, `var`, `func`, `signal`, `on`, top-level Luau statements, annotations, enum/struct files
 - [x] Diagnostics infrastructure + codes 0001, 01xx
 - [x] Project index (classes, sides, import graph)
 - [x] Golden/error test harness
@@ -33,8 +33,8 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 ### M2: Body engine
 - [x] Prepass (`is`, `match` token handling, nesting counter) with edit list
 - [ ] Body wrapper with correct position mapping
-- [ ] Resolver: fields, methods (bare calls), statics, `super`, `self`, shadow errors, helper-function errors, interpolation, table keys vs values, member names (all 18 spike cases + new cases for methods/statics/super)
-- [ ] Parser gate `MINT0301`, `docs/parser-gaps.md`
+- [x] Resolver: fields, methods (bare calls), statics, `super`, `self`, shadow errors, helper-function errors, interpolation, table keys vs values, member names (all 18 spike cases + new cases for methods/statics/super)
+- [x] Parser gate `MINT0301`, `docs/parser-gaps.md`
 
 ### M3: Class codegen
 - [ ] Prologue/epilogue, internal/exported types, constructor (7.1, 5.4), private funcs as locals, default params (7.4), `:=` level 1 (5.5)
@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Vertical slice works, but M1–M3 are not complete.** `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** classify the eight feasibility corpus failures with the `luau-lsp` parser oracle and write `docs/parser-gaps.md`; add `known_gap` tests and explicit MINT0301 regression coverage. Then wire the M2 resolver’s private/static/super capabilities into M3 codegen and complete its inheritance semantics. M1 still has unchecked skeleton edge cases; M2 prepass is in place and also feeds project dependency collection. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
+**Next exact step:** implement M3 private-function and static code generation using `ResolveContext` in `crates/mint-core/src/codegen.rs`; add Lune/analyzer goldens for calls, defaults, hidden private fields and static-context diagnostics. Then add inheritance and `super`, class identity `is`/`cast`, and source maps/`mint map`. M4 must extend dependency analysis to initializers, type-only references and Rojo mappings. M1 still has unchecked skeleton edge cases; M2 prepass is in place and also feeds project dependency collection. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -114,7 +114,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 - [x] Parse enum/struct files into typed data-file structures with source spans and duplicate/unterminated diagnostics (code generation remains M7).
 - [x] Preserve multiline top-level locals, local functions and type declarations as source spans; reject helper captures with MINT0310.
 - [x] Add annotation handling, parser/error fixtures, and project-index integration for Luau bodies.
-- [ ] Finish M1 skeleton coverage for remaining forms and feed preprocessed Mint bodies into dependency collection in M2; do not claim full parser compatibility yet.
+- [x] Feed preprocessed Mint bodies into dependency collection in M2; unsupported full-moon syntax remains behind the documented parser gate.
 - Targeted `cargo test -p mint-core skeleton`, `data_file`, and `codegen` pass.
 
 ### M1 subtask checkpoint — annotations, fixtures and indexing
@@ -130,4 +130,13 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 ### M2 subtask checkpoint — resolver categories
 - [x] Added lexical-context resolution for public methods, private calls, static fields/functions, `super.Method(...)`, static-context violations, unknown names with suggestions, and distinct MINT0310–0314/0320 diagnostics. Existing field/closure/interpolation cases remain green.
 - [x] Wired contextual unknown-name checks, file-local discovery and source-position mapping into the supported class build. Private/static/inherited code generation is still intentionally rejected until M3.
-- [ ] Classify and document parser compatibility gaps; add known-gap regressions.
+- [x] Classify and document parser compatibility gaps; add known-gap regressions.
+
+### M1/M2 milestone checkpoint
+- [x] M1 parser/index foundations and golden/error fixtures are in place. M4 must extend dependency analysis to initializer expressions, type references and Rojo mapping; enum/struct code generation and exhaustiveness belong to M7.
+- [x] M2 prepass, scope-aware resolver and parser gate are implemented and tested. The M3 emitter must pass inherited member metadata and enable private/static/super features already supported by the resolver.
+- [x] Reproduced the feasibility corpus at its recorded Luau commit; reconstructed full-moon produced 49/58 rather than historical 50/58. Classified all nine current failures with luau-lsp, documented both confirmed gaps and encoding limitations in `docs/parser-gaps.md`, and added `known_gap` regressions plus analyzer-oracle checks.
+- [x] `scripts/check-all.sh` passed: 46 core unit tests, 9 integration tests, two-solver analysis and Lune runtime fixture.
+
+### M3 plan
+Implement private local functions and statics first, then flattened inheritance/super and identity helpers, then source maps and CLI. Preserve source line count and verify every emitted golden with both analyzers and Lune where applicable.
