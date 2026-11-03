@@ -317,3 +317,165 @@ fn registries_follow_side_visibility_and_configurable_name() {
     assert!(!root.join("out/shared/Classes.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn incremental_cache_and_manifest_cleanup_are_safe() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/First.mint"),
+        "className First\nfunc Build(): any\n return Second.new()\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Second.mint"),
+        "className Second\nfunc Get(): number\n return 1\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Other.mint"),
+        "className Other\nvar value := 1\n",
+    )
+    .unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let first = run();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(String::from_utf8_lossy(&first.stdout).contains("Compiled 3 class(es); reused 0"));
+    let generated = root.join("out/shared/First.luau");
+    let timestamp = fs::metadata(&generated).unwrap().modified().unwrap();
+    let second = run();
+    assert!(second.status.success());
+    assert!(
+        String::from_utf8_lossy(&second.stdout)
+            .contains("Compiled 0 class(es); reused 3 cached class(es); wrote 0")
+    );
+    assert_eq!(
+        timestamp,
+        fs::metadata(&generated).unwrap().modified().unwrap()
+    );
+    fs::write(
+        root.join("src/Second.mint"),
+        "className Second\nfunc Get(): number\n return 2\nend\n",
+    )
+    .unwrap();
+    let body_changed = run();
+    assert!(body_changed.status.success());
+    assert!(
+        String::from_utf8_lossy(&body_changed.stdout).contains("Compiled 1 class(es); reused 2")
+    );
+    fs::write(
+        root.join("src/Second.mint"),
+        "className Second\nvar extra := 2\nfunc Get(): number\n return 2\nend\n",
+    )
+    .unwrap();
+    let schema_changed = run();
+    assert!(schema_changed.status.success());
+    assert!(
+        String::from_utf8_lossy(&schema_changed.stdout).contains("Compiled 2 class(es); reused 1")
+    );
+    let expected = fs::read(&generated).unwrap();
+    fs::write(&generated, "tampered").unwrap();
+    let restored = run();
+    assert!(restored.status.success());
+    assert_eq!(fs::read(&generated).unwrap(), expected);
+    let unowned = root.join("out/shared/user-file.txt");
+    fs::write(&unowned, "leave me alone").unwrap();
+    fs::remove_file(root.join("src/First.mint")).unwrap();
+    fs::remove_file(root.join("src/Second.mint")).unwrap();
+    let cleaned = run();
+    assert!(
+        cleaned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cleaned.stderr)
+    );
+    assert!(!generated.exists() && !root.join("out/shared/Second.luau").exists());
+    assert!(!root.join(".mint/maps/shared/First.mintmap").exists());
+    assert!(!root.join(".mint/artifacts/shared/First.mintcache").exists());
+    assert_eq!(fs::read_to_string(unowned).unwrap(), "leave me alone");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn unsafe_manifest_does_not_delete_outside_the_project() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let victim = root.parent().unwrap().join(format!(
+        "victim-{}",
+        root.file_name().unwrap().to_string_lossy()
+    ));
+    fs::write(&victim, "safe").unwrap();
+    fs::create_dir_all(root.join(".mint")).unwrap();
+    fs::write(
+        root.join(".mint/manifest.json"),
+        format!(
+            "{{\"version\":1,\"outputs\":[\"../{}\"]}}",
+            victim.file_name().unwrap().to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "safe");
+    fs::remove_file(victim).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_manifest_paths_cannot_follow_symlinks() {
+    use std::os::unix::fs::symlink;
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Thing.mint"), "className Thing\n").unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    assert!(build().status.success());
+    let victim = root.join("victim.txt");
+    fs::write(&victim, "safe").unwrap();
+    let output = root.join("out/shared/Thing.luau");
+    fs::remove_file(&output).unwrap();
+    symlink(&victim, &output).unwrap();
+    fs::remove_file(root.join("src/Thing.mint")).unwrap();
+    let result = build();
+    assert!(!result.status.success());
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "safe");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn registry_collision_does_not_overwrite_class() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Classes.mint"), "var x := 1\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("duplicate output"));
+    assert!(!root.join("out/shared/Classes.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}

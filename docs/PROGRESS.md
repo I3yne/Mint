@@ -232,3 +232,9 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 - [x] Generate configurable eager/lazy registries for each side with className-only membership and shared visibility. Eager facades are inferred from require results; lazy facades intentionally degrade to string-keyed `any`. Classes do not import registries.
 - [x] Both modes are analyzer-clean in both solvers. Lune verifies eager membership, side isolation, cached lazy access and a synchronous-stub first-load/caching test. The fallback Lune 0.10.5 cannot yield on an uncached require inside `__index`; MINT0603 warns, D013 documents the limitation, and S15 is a paste-ready Studio/pinned-Lune test.
 - [ ] Bootstrap files/startup behavior are not emitted yet; they depend on the M6 scheduler/runtime rather than a misleading no-op script.
+
+### M4 manifest and incremental-build checkpoint
+- [x] Persist a versioned `.mint/manifest.json` and remove only previously listed stale files within the current output/cache roots; reject unsafe paths, symlink traversal and output collisions. Preserve unlisted user files. Manifest replacement is atomic and unchanged files are not rewritten.
+- [x] Cache generated class output/maps with exact source, dependency schemas, config, imports, target, parent use and compiler executable fingerprint; verify key and artifact checksums before reuse. Full indexing and diagnostics still run. CLI reports compiled/reused/written counts and cache hits retain warnings.
+- [x] Integration tests cover warm reuse, mtime preservation, body versus dependency-schema invalidation, tampered output restoration, stale cleanup, untouched files, unsafe manifest paths, symlinks, and registry collisions. Targeted tests, clippy, both class and Rojo analyzer/runtime scripts pass.
+- [ ] Next: implement `--watch`, then init/doctor/check and basic example acceptance. Additional scoped-reference and direct service-call refinements remain.

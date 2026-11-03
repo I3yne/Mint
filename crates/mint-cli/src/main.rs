@@ -15,6 +15,7 @@ fn run() -> std::result::Result<(), String> {
                 else { root = arg; root_set = true; }
             }
             let report = build::build_report(Path::new(&root), target).map_err(|e| e.to_string())?;
+            println!("Compiled {} class(es); reused {} cached class(es); wrote {} file(s).", report.compiled, report.reused, report.written);
             for warning in report.warnings { eprintln!("{warning}"); }
             let files = report.files;
             for file in &files {

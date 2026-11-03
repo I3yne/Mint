@@ -112,6 +112,9 @@ fn lune_require(from: &Path, to: &Path) -> String {
 pub struct BuildReport {
     pub files: Vec<PathBuf>,
     pub warnings: Vec<Diagnostic>,
+    pub compiled: usize,
+    pub reused: usize,
+    pub written: usize,
 }
 
 pub fn build_target(root: &Path, target_kind: BuildTarget) -> Result<Vec<PathBuf>> {
@@ -187,6 +190,13 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     let mut maps = Vec::new();
+    let mut artifacts = Vec::new();
+    let mut compiled_count = 0;
+    let mut reused_count = 0;
+    let compiler_hash = std::env::current_exe()
+        .ok()
+        .and_then(|path| fs::read(path).ok())
+        .map(|bytes| crate::storage::hash(&bytes));
     for rel in files {
         let path = src.join(&rel);
         if path.extension().is_some_and(|e| e == "luau") {
@@ -273,32 +283,72 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                 require,
             })
             .collect();
-        let (output, compiled, offsets) = codegen::compile_project(
-            path,
-            source,
-            config.default_side.clone(),
-            parent,
-            parents.contains(&Some(id)),
-            &imports,
-            &index.services_from(id).collect::<Vec<_>>(),
-        )?;
-        let rel = path.strip_prefix(&src).expect("source under project src");
-        let mut target = out.join(class.header.schema.side.as_str()).join(rel);
-        target.set_extension("luau");
+        let target = output_path(id);
         let mut map_path = cache
             .join("maps")
             .join(target.strip_prefix(&out).expect("output under root"));
         map_path.set_extension("mintmap");
-        warnings.extend(codegen::initialization_warnings(path, source, &compiled));
-        let source_rel = path
-            .strip_prefix(&root)
-            .expect("source under root")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let map = SourceMap::from_offsets(source_rel, source, &output, &offsets, &compiled);
-        let contents = serde_json::to_string_pretty(&map).expect("source map serializes");
-        maps.push((map_path, contents.into_bytes()));
-        outputs.push((target, output.into_bytes()));
+        let mut artifact_path = cache
+            .join("artifacts")
+            .join(target.strip_prefix(&out).expect("output under root"));
+        artifact_path.set_extension("mintcache");
+        let dependencies: Vec<_> = index
+            .imports_from(id)
+            .map(|dep| &parsed[dep].header.schema)
+            .collect();
+        let service_names: Vec<_> = index.services_from(id).collect();
+        let import_key: Vec<_> = imports
+            .iter()
+            .map(|import| (import.name, import.require))
+            .collect();
+        let key = serde_json::to_string(&serde_json::json!({
+            "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
+            "source": source, "path": path, "dependencies": dependencies,
+            "parentRequire": require, "imports": import_key, "services": service_names,
+            "usedAsParent": parents.contains(&Some(id)),
+        }))
+        .expect("cache key serializes");
+        let cached = if compiler_hash.is_some() {
+            crate::storage::load_artifact(&root, &artifact_path, &key)?
+        } else {
+            None
+        };
+        let entry = if let Some(entry) = cached {
+            reused_count += 1;
+            entry
+        } else {
+            compiled_count += 1;
+            let (output, compiled, offsets) = codegen::compile_project(
+                path,
+                source,
+                config.default_side.clone(),
+                parent,
+                parents.contains(&Some(id)),
+                &imports,
+                &service_names,
+            )?;
+            let source_rel = path
+                .strip_prefix(&root)
+                .expect("source under root")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let map = SourceMap::from_offsets(source_rel, source, &output, &offsets, &compiled);
+            let map = serde_json::to_string_pretty(&map).expect("source map serializes");
+            crate::storage::Artifact {
+                version: 1,
+                hash: crate::storage::hash(key.as_bytes()),
+                key,
+                output_hash: crate::storage::hash(output.as_bytes()),
+                map_hash: crate::storage::hash(map.as_bytes()),
+                output,
+                map,
+            }
+        };
+        warnings.extend(codegen::initialization_warnings(path, source, class));
+        let artifact = serde_json::to_vec(&entry).expect("artifact serializes");
+        outputs.push((target, entry.output.into_bytes()));
+        maps.push((map_path, entry.map.into_bytes()));
+        artifacts.push((artifact_path, artifact));
     }
     // Registry membership follows className visibility, not file names.
     for side in [
@@ -343,45 +393,16 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         let contents = crate::registry::emit(config.registry, &entries);
         outputs.push((registry_path, contents.into_bytes()));
     }
-    let mut paths = std::collections::BTreeSet::new();
-    for (path, _) in outputs.iter().chain(&maps) {
-        if !paths.insert(path.clone()) {
-            return Err(io_error(path, "multiple inputs map to the same output"));
-        }
-    }
-    for (path, contents) in outputs.iter().chain(&maps) {
-        let parent = path.parent().expect("output has parent");
-        let mut current = root.clone();
-        for part in parent
-            .strip_prefix(&root)
-            .expect("output stays beneath project directory")
-            .components()
-        {
-            current.push(part);
-            match fs::symlink_metadata(&current) {
-                Ok(meta) if meta.file_type().is_symlink() => {
-                    return Err(io_error(
-                        &current,
-                        "output path may not contain symbolic links",
-                    ));
-                }
-                Ok(meta) if !meta.is_dir() => {
-                    return Err(io_error(&current, "output component is not a directory"));
-                }
-                Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    fs::create_dir(&current).map_err(|e| io_error(&current, e))?
-                }
-                Err(e) => return Err(io_error(&current, e)),
-            }
-        }
-        if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(io_error(path, "output file may not be a symbolic link"));
-        }
-        fs::write(path, contents).map_err(|e| io_error(path, e))?;
-    }
+    let output_paths = outputs.iter().map(|(path, _)| path.clone()).collect();
+    let mut files = outputs;
+    files.extend(maps);
+    files.extend(artifacts);
+    let written = crate::storage::persist(&root, &out, &cache, &files)?;
     Ok(BuildReport {
-        files: outputs.into_iter().map(|(path, _)| path).collect(),
+        files: output_paths,
         warnings,
+        compiled: compiled_count,
+        reused: reused_count,
+        written,
     })
 }

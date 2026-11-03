@@ -15,3 +15,4 @@ pub mod registry;
 pub mod rojo;
 pub mod sides;
 pub mod sourcemap;
+pub mod storage;
