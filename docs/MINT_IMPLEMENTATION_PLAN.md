@@ -12,8 +12,18 @@ Read this whole file before starting. It is the source of truth. If anything in 
 - Commit after every meaningful step (at least every ~15 minutes of work) and push if a remote exists. Never leave the tree broken at a commit; if a step is half-done, put it behind a failing-test-free state (feature flag or `#[ignore]` with a TODO in PROGRESS.md).
 - Keep milestones small. Update `docs/PROGRESS.md` at the START of each milestone (plan) and END (results + exact next step).
 
+### 0.1b Do not end your turn early
+A checkpoint is NOT a stopping point. Passing tests, pushing a commit, or finishing a sub-task is a reason to **start the next task immediately**, not to write a summary. Write progress into `docs/PROGRESS.md` and commit, then keep working in the same turn. Only send a final reply when (a) every milestone through M12 is checked, or (b) the system stops you at a tool-call limit. Never end a turn to "report" or to ask whether to continue. Per turn, aim to finish several sub-tasks (a whole milestone or more); work for as long as you are allowed. Use fewer, larger tool calls (write whole files, batch edits, run the full check only at milestone boundaries).
+
 ### 0.2 Git
 - The feasibility run found **no git repository** in its workspace. At the start: run `git rev-parse --show-toplevel` and `git remote -v`. If you are in the project repo, proceed. If there is no repo, run `git init` in the working directory, keep committing locally, and write at the top of `docs/PROGRESS.md`: `WARNING: no remote configured; push impossible`. Never invent a remote URL.
+
+### 0.2b Inputs that may be missing from the repo
+This plan references artifacts from the feasibility run: `spikes/fullmoon/` (Rust resolver prototype), `spikes/analyze/globalTypes.d.luau`, `spikes/roblox/API-Dump.json`, `docs/feasibility-report.md`, `docs/roblox-runservice-events.md`. Check which exist. For anything missing, regenerate instead of stopping:
+- `globalTypes.d.luau`: download `https://raw.githubusercontent.com/JohnnyMorganz/luau-lsp/1.70.1/scripts/globalTypes.d.luau`
+- API dump: `https://raw.githubusercontent.com/MaximumADHD/Roblox-Client-Tracker/roblox/API-Dump.json` (record the commit you used)
+- resolver prototype: rewrite it in M2 from the specification in sections 5.3 and 5.6 (the 18 cases are listed in 5.3); events table: regenerate `data/events.json` from the dump
+Log what you regenerated in `docs/DECISIONS.md`.
 
 ### 0.3 Never block on the owner
 - Things only the owner can verify (Roblox Studio behavior, in-game performance, anything needing a human) go into `docs/STUDIO_TODO.md` as exact, paste-ready steps. **Do not stop and wait.** Make the safest default choice (stated in this plan), implement behind a config switch if the default is uncertain, log the choice in `docs/DECISIONS.md`, and continue with the next task. The owner will test everything in Studio once, then send corrections.
@@ -67,6 +77,8 @@ Move `docs/feasibility-report.md` and `docs/roblox-runservice-events.md` into `d
 The owner will place these files in the repo (expected paths):
 - `runtime/vendor/Trove.luau` (sleitnick Trove, MIT) and its license text file `runtime/vendor/LICENSE-Trove.txt`
 - `runtime/vendor/SignalPlus.luau` (AlexanderLindholt SignalPlus, MIT) and `runtime/vendor/LICENSE-SignalPlus.txt`
+
+The owner may instead provide them in Wally's layout (a folder with `init.luau`/`init.lua` plus sibling modules, e.g. `runtime/vendor/Trove/init.luau`). Accept either layout: look for `runtime/vendor/<Name>.luau` first, then `runtime/vendor/<Name>/init.(luau|lua)`. Ignore Wally link shims (files whose only content is a `require(script.Parent._Index...)`) and `_Index` folders; if you find only shims, report it in DECISIONS.md and use test fakes. Mind the Roblox require semantics of a folder with `init`: it becomes a ModuleScript with children, which Rojo handles; copy the entire folder as-is.
 
 Rules: never modify these files except the owner-approved rename described in 9.2; never delete license headers; record their source commit in the header comment if the owner provided it. If a vendor file is **missing**, write a minimal test fake at `tests/fakes/Trove.luau` / `tests/fakes/SignalPlus.luau` (first line: `-- TEST FAKE, NOT FOR SHIPPING`), make runtime tests run against the fake via a Lune require override, and make `mint build` fail with a clear error (`MINT9001 missing vendor file runtime/vendor/Trove.luau`) when a project needs the runtime and the real file is absent (the error can be downgraded by `allowFakeVendor = true` in config, only used in tests). All runtime code talks to these libraries only through two thin adapters (`runtime/Maid.luau`, `runtime/Signal.luau`) so a different API shape only changes the adapter. When the real vendor files appear, read them and adapt the adapters and tests.
 
