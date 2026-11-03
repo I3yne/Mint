@@ -17,6 +17,8 @@ python3 scripts/gen-data.py
 after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 [[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }
 bash scripts/check-slice.sh
+bash scripts/check-rojo-probe.sh
+bash scripts/check-rojo-project.sh
 if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi

@@ -58,3 +58,9 @@ Inherited constructors obtain a fresh table from the generated parent `__fields(
 - Choice: Default `clientWaitForChild` to `false`; retain the opt-in setting. With luau-lsp 1.70.1, both solvers report `Unknown require: unsupported path` and `Unknown type` for a casted `WaitForChild` chain. The same module reached through direct indexing resolves cleanly with the same Rojo sourcemap and project working directory.
 - Reason: The plan requires analyzer-clean output and explicitly selects this fallback when the experiment fails. Direct indexing may race replication in Studio; S06 contains a paste-ready test and the opt-in.
 - How to flip: Set `clientWaitForChild = true` per project when replication safety outweighs the current analyzer limitation, or revisit when luau-lsp can statically resolve the chain.
+
+### D011 — Rojo path resolution
+- Question: How should the compiler derive imports when filesystem and DataModel layouts differ?
+- Choice: Resolve each output path through the nearest `$path` mapping in the configured Rojo project tree, use `script.Parent` paths within a service and `game:GetService` across services, and reject missing/ambiguous mappings with MINT0602. Lune uses relative filesystem requires and ignores Rojo. Nested Rojo project inclusions are not yet expanded; an unmapped output fails rather than guessing.
+- Reason: Rojo may place sibling output roots under unrelated services or rename their mounted folders. File-relative paths alone are not safe across roots.
+- How to flip: Extend the mapping loader to traverse included projects, retaining ambiguity checks and the same integration fixture.

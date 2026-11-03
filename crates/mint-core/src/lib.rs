@@ -11,4 +11,5 @@ pub mod project_loader;
 pub mod schema;
 pub mod skeleton;
 
+pub mod rojo;
 pub mod sourcemap;

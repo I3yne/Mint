@@ -60,7 +60,7 @@ pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
     build_target(root, BuildTarget::Roblox)
 }
 
-fn module_require(from: &Path, to: &Path, target: BuildTarget) -> String {
+fn lune_require(from: &Path, to: &Path) -> String {
     let from_dir = from.parent().expect("output parent");
     let a: Vec<_> = from_dir.components().collect();
     let b: Vec<_> = to.components().collect();
@@ -76,26 +76,11 @@ fn module_require(from: &Path, to: &Path, target: BuildTarget) -> String {
     {
         last.truncate(last.len() - 5);
     }
-    match target {
-        BuildTarget::Lune => {
-            let mut path = pieces.join("/");
-            if !path.starts_with('.') {
-                path = format!("./{path}");
-            }
-            format!("require({})", serde_json::to_string(&path).unwrap())
-        }
-        BuildTarget::Roblox => {
-            let mut path = "script.Parent".to_string();
-            for piece in pieces {
-                if piece == ".." {
-                    path.push_str(".Parent");
-                } else {
-                    path.push_str(&format!("[{}]", serde_json::to_string(&piece).unwrap()));
-                }
-            }
-            format!("require({path})")
-        }
+    let mut path = pieces.join("/");
+    if !path.starts_with('.') {
+        path = format!("./{path}");
     }
+    format!("require({})", serde_json::to_string(&path).unwrap())
 }
 
 pub struct BuildReport {
@@ -205,46 +190,35 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         target
     };
     for (id, ((path, source), class)) in inputs.iter().zip(parsed.iter()).enumerate() {
-        if let Some(parent) = parents[id]
-            && target_kind == BuildTarget::Roblox
-            && class.header.schema.side != parsed[parent].header.schema.side
-        {
-            return Err(Diagnostic::error(
-                "MINT0602",
-                path,
-                source,
-                Span::new(source, 0, 0),
-                "cross-side parent imports require Rojo mapping",
-                "use a same-side parent until Rojo mapping is enabled",
-            )
-            .into());
-        }
-        let require = parents[id]
-            .map(|parent| module_require(&output_path(id), &output_path(parent), target_kind));
+        let import_ids: Vec<_> = index.value_imports_from(id).collect();
+        let needs_require = parents[id].is_some() || !import_ids.is_empty();
+        let rojo = if target_kind == BuildTarget::Roblox && needs_require {
+            Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
+        } else {
+            None
+        };
+        let require_for = |other: usize| -> Result<String> {
+            if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &output_path(other),
+                    &class.header.schema.side,
+                    &parsed[other].header.schema.side,
+                    config.client_wait_for_child,
+                )
+            } else {
+                Ok(lune_require(&output_path(id), &output_path(other)))
+            }
+        };
+        let require = parents[id].map(require_for).transpose()?;
         let parent = parents[id].map(|parent| codegen::Parent {
             class: &parsed[parent],
             require: require.as_deref().unwrap(),
         });
-        let import_ids: Vec<_> = index.value_imports_from(id).collect();
-        if target_kind == BuildTarget::Roblox
-            && import_ids
-                .iter()
-                .any(|other| class.header.schema.side != parsed[*other].header.schema.side)
-        {
-            return Err(Diagnostic::error(
-                "MINT0602",
-                path,
-                source,
-                Span::new(source, 0, 0),
-                "cross-side class imports require Rojo mapping",
-                "use a same-side dependency until Rojo mapping is enabled",
-            )
-            .into());
-        }
         let import_requires: Vec<_> = import_ids
             .iter()
-            .map(|other| module_require(&output_path(id), &output_path(*other), target_kind))
-            .collect();
+            .map(|other| require_for(*other))
+            .collect::<Result<_>>()?;
         let imports: Vec<_> = import_ids
             .iter()
             .zip(&import_requires)

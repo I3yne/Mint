@@ -194,14 +194,18 @@ Implement private local functions and statics first, then flattened inheritance/
 
 ### M3 project class inference checkpoint
 - [x] `ClassName.new(...)` infers the project class type; indexed value references generate target-specific same-side imports plus type aliases. The Lune fixture covers per-instance construction, exported type use and `is` against an imported class.
-- [x] Sixteen class goldens now pass both analyzer solvers and line-boundary checks; class inference fixtures also pass Lune. Cross-side Roblox imports, type-only references and Rojo-derived paths remain explicitly M4.
+- [x] Sixteen class goldens now pass both analyzer solvers and line-boundary checks; class inference fixtures also pass Lune. Cross-side Roblox imports and Rojo-derived paths were implemented in the M4 checkpoint below; type-only references remain open.
 
 ### M3 class-codegen acceptance checkpoint
 - [x] Sixteen class-shape goldens pass the required line-boundary checks and both solver modes; Lune exercises private/static members, defaults, user-class inheritance/super, identity, match, and inferred class construction. `scripts/check-all.sh` passed (59 core unit tests, 11 integration tests, data determinism and all analyzer/runtime fixtures).
-- [ ] `Object` marker checks and root-class `super` necessarily depend on the M5 Object runtime, which is not yet implemented; they are not claimed as verified by this checkpoint. Cross-side Roblox imports require M4 Rojo mapping. Narrowing is the plan’s optional stretch and is deferred.
+- [ ] `Object` marker checks and root-class `super` necessarily depend on the M5 Object runtime, which is not yet implemented; they are not claimed as verified by this checkpoint. Cross-side Roblox imports are now provided by the M4 Rojo mapping checkpoint below. Narrowing is the plan’s optional stretch and is deferred.
 
 ### M4 plan
 Build a Rojo model from the configured project, derive stable same-root/cross-root require paths, extend reference/side/cycle checks to types, and integrate output layout. Then implement registries, safe manifest/stale cleanup, incremental/watch, init/doctor, `mint check`, examples/basic and Rojo acceptance.
 
 ### M4 client-require analyzer experiment checkpoint
 - [x] Tested the same mapped shared module using a Rojo sourcemap with luau-lsp 1.70.1 and both solver modes. Direct indexing resolves cleanly; casted `WaitForChild` chains produce `Unknown require: unsupported path` and `Unknown type`. Per the plan, changed the default `clientWaitForChild` to `false`, documented D010 and replaced S06 with exact Studio reproduction steps. Existing explicit config values are respected.
+
+### M4 Rojo mapping and cross-root imports checkpoint
+- [x] Load the configured Rojo project tree, map output paths through nearest `$path` entries, reject ambiguous/unmapped modules, and generate same-service `script.Parent` or cross-service `game:GetService` requires. `clientWaitForChild` is honored for client-to-shared imports; Lune continues to use relative paths. Nested project inclusions are explicitly deferred in D011.
+- [x] The Rojo fixture covers shared-to-shared imports, client-to-shared imports and server inheritance from shared. It passes `rojo build`, sourcemap-based luau-lsp analysis under both solvers, and Lune runtime using `--target lune`. A second build verifies opt-in WaitForChild emission. Both Rojo scripts are part of `check-all.sh`.
