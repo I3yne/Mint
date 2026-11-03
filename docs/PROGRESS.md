@@ -10,17 +10,21 @@
 ## Milestones
 
 ### M0: Scaffolding and tools
-- [x] Workspace, crates, CI-less scripts, `scripts/setup-tools.sh` (idempotent: installs rustup toolchain into /tmp, downloads luau-lsp/lune/rojo into `tools/`, prints versions), `scripts/check-all.sh`
+- [ ] Workspace, crates, CI-less scripts, `scripts/setup-tools.sh` (idempotent: installs rustup toolchain into /tmp, downloads luau-lsp/lune/rojo into `tools/`, prints versions), `scripts/check-all.sh`
 - [x] `docs/PROGRESS.md`, `DECISIONS.md`, `STUDIO_TODO.md` (seeded with section 15), `ARCHITECTURE.md` (summarize section 6)
 - [x] Reuse spike code: move working parts of `spikes/fullmoon` into `crates/mint-core/body` (keep the spike dir)
 - [x] `data/` generator script and generated data files (6.7)
 
 
-**M0 result (2026-11-03):** Workspace and scripts created; setup is idempotent. `check-all.sh` passes formatting, clippy, five Rust tests (18 resolver rewrites + syntax probes), and deterministic data regeneration. Original spikes retained; collector/wrapper ported into `mint-core::body`.
+**M0 partial result (2026-11-03):** Workspace and scripts created; setup was rerun on this host, but clean-checkout and exact pinned-tool setup still need verification. `check-all.sh` passes formatting, clippy, five Rust tests (18 resolver rewrites + syntax probes), and deterministic data regeneration. Original spikes retained; collector/wrapper ported into `mint-core::body`.
 
 **Tool qualification:** This runner blocks static.rust-lang.org, index.crates.io, and GitHub release-asset redirect hosts. Exact luau-lsp 1.70.1 was built from release source. Explicit, marked fallbacks are Rust 1.97.0, Lune 0.10.5 and Rojo 7.7.0; the requested Rust 1.99.1 / Lune 0.11.1 / Rojo 7.7.1 run remains unverified. `MINT_REQUIRE_PINNED_TOOLS=1 scripts/check-all.sh` correctly refuses to call the fallback a pinned pass. Full-moon is exactly 3.0.0. See D003–D005.
+## Active milestone plan — M1
+
+Implement strict config parsing with stable diagnostics; a contextual skeleton lexer/parser; the project index and side/import validation; and reusable golden/error harnesses. Keep all later feature semantics represented in the schema without prematurely implementing codegen. Verify malformed headers and modifier order before starting M2.
+
 ### M1: Front end
-- [ ] Config parser (`mint.config`) with diagnostics
+- [x] Config parser (`mint.config`) with diagnostics
 - [ ] Skeleton lexer/parser: header, `var`, `func`, `signal`, `on`, top-level Luau statements, annotations, enum/struct files
 - [ ] Diagnostics infrastructure + codes 0001, 01xx
 - [ ] Project index (classes, sides, import graph)
@@ -84,4 +88,11 @@
 
 ## Current checkpoint
 
-M1 next: implement config, diagnostic infrastructure, skeleton parser and project index. Start with `crates/mint-core/src/config.rs` and `diagnostics.rs`; run `scripts/setup-tools.sh` then `scripts/check-all.sh`.
+M1 in progress: config parsing, ariadne-based diagnostics, versioned schema, lossless contextual lexer, and a preliminary side-aware index with explicit import-cycle detection have unit tests. The skeleton parser, parser/index integration and golden/error harness remain unimplemented. Next implement `parser` according to sections 5 and 6; avoid presenting M1 as complete. Run `scripts/setup-tools.sh` then `scripts/check-all.sh`. M0's clean-checkout and fully pinned checks remain outstanding.
+
+## Session 2026-11-03 — M1 partial checkpoint
+
+- Added config parsing, stable diagnostic model with ariadne byte-span rendering, contextual lossless full-moon lexer, versioned class schema, and a side-aware index for named classes and explicit import edges. The index is not yet connected to a parser or CLI.
+- Corrected service generation to include the API dump's Service-tagged set (344 entries); tag membership is not a security or side guarantee.
+- `scripts/setup-tools.sh && scripts/check-all.sh` passed on this host using explicitly identified fallback versions. `MINT_REQUIRE_PINNED_TOOLS=1 scripts/check-all.sh` correctly fails; exact pinned verification and clean-checkout setup remain open.
+- The baseline check covers Rust formatting, clippy, 16 Rust tests and data regeneration only; it does not yet establish analyzer-clean output, runtime behavior, examples or VSIX packaging.

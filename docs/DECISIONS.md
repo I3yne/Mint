@@ -19,27 +19,27 @@ The implementation plan is authoritative. Entries below record environment disco
 - Choice: `setup-tools.sh` tries the normal pinned route first. On this runner it uses SHA-256-verified `arena-rust-toolchain` 1.97.0 wheels and immutable upstream Git source archives for Cargo dependencies. Generated vendor manifests resolve workspace inheritance and omit unused optional/dev dependency graphs; source code is unchanged. Provenance is in each `.mint-source.json`. This is a development fallback, not a byte-identical crates.io supply-chain assertion.
 - Reason: Continue autonomously using only allowed hosts, without substituting our own parser or runtime libraries.
 - How to flip: Run with `MINT_ALLOW_TOOL_FALLBACK=0` on an unrestricted runner; remove generated `.cargo/config.toml` / vendor directory and use the committed Cargo.lock. `MINT_REQUIRE_PINNED_TOOLS=1` gates acceptance on exact pins.
-+
+
 +## D004 — Luau-lsp exact source build
 - Question: Release ZIP redirects are blocked. Can the pinned analyzer still be verified?
 - Choice: Build luau-lsp 1.70.1 from commit `0382dc76ca9b73df3c8e7c9cd85a8dd493cbd0ae`, with its exact Luau submodule `c0e346edd89066b44dca174c9f54ce84c746a540`. CMake comes from the allowed PyPI registry. Sentry and tests are disabled; the analyzer CLI is built at Release with two jobs.
 - Reason: Preserve the exact analyzer version and test real output rather than skip analysis.
 - How to flip: Replace `tools/luau-lsp` with the official release asset using the normal setup route.
-+
+
 +## D005 — Temporary Lune/Rojo binary fallback
 - Question: Exact release assets cannot be downloaded, while runtime/layout tests are needed now.
 - Choice: Use the checksum-verified public mirror `madswibejespersen-gif/roblox-lab-tools` for local tests with Lune 0.10.5 and Rojo 7.7.0. Print a warning and write `tools/.binary-fallback.json`; do not claim exact pinned acceptance.
 - Reason: These are the upstream authors’ binaries, not replacement implementations. The mirror documents its provenance and its SHA256SUMS pass.
 - How to flip: Install official 0.11.1 / 7.7.1 assets and rerun all checks; remove the marker. Exact-version verification remains a release gate.
-+
+
 +## D006 — Diagnostic renderer
 - Question: miette or ariadne?
-- Choice: Start with a small internal diagnostic model and caret renderer with stable codes/fixes, keeping serialization independent of rendering. Add ariadne only if its source database materially improves multi-file rendering.
-- Reason: The required output is simple, testable, and must work identically in CLI/JSON/extension; avoid a large optional dependency graph in the restricted bootstrap.
+- Choice: Use ariadne 0.6.0 for human caret rendering, with a stable internal diagnostic model and JSON serialization independent of rendering.
+- Reason: The plan requires one of these renderers; ariadne has a small dependency graph and supports precise source spans.
 - How to flip: Replace the human renderer while retaining the diagnostic model and golden JSON.
-+
-+## D007 — API-derived service allowlist
-- Question: The API dump tags hundreds of internal classes as Service.
-- Choice: Intersect Service-tagged classes with public `GetService` overloads in the retained luau-lsp definitions and exclude deprecated/internal/non-creatable classes. Keep all side facts unverified.
-- Reason: Auto-injection must not expose Roblox-script-security or Studio-only services to game code.
-- How to flip: Regenerate with an explicitly reviewed public service allowlist after Studio verification.
+
++## D007 — API-derived service list
+- Question: How should the initial service list handle undocumented and internal services?
+- Choice: Follow section 6.7 and list every API class tagged `Service`, without claiming the tag establishes script security or side availability. Side data remains unverified.
+- Reason: Filtering `NotCreatable` excluded ordinary services such as Players and RunService. A security-reviewed allowlist cannot be inferred reliably from the class tags alone.
+- How to flip: Replace or augment the initial side/security data with evidence from Studio and update its provenance.

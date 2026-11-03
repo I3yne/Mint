@@ -13,7 +13,8 @@ MARKER=tools/.fallback.json
 if ! command -v cargo >/dev/null || ! rustc --version | grep -q "$RUST_PIN"; then
   if [[ -x /tmp/mint-rust/prefix/bin/cargo && "$FALLBACK" != 0 ]]; then
     export PATH="/tmp/mint-rust/prefix/bin:$PATH"
-  elif [[ "$FALLBACK" != 0 ]] && curl -fsS --connect-timeout 8 --max-time 15 https://static.rust-lang.org/dist/channel-rust-$RUST_PIN.toml -o /tmp/mint-bootstrap/rust-channel.toml; then
+    printf '{"rust":"1.97.0","requestedRust":"1.99.1","reason":"restricted egress"}\n' > "$MARKER"
+  elif curl -fsS --connect-timeout 8 --max-time 15 https://static.rust-lang.org/dist/channel-rust-$RUST_PIN.toml -o /tmp/mint-bootstrap/rust-channel.toml; then
     if ! command -v rustup >/dev/null; then
       curl -fsSL --max-time 60 https://github.com/rust-lang/rustup/raw/refs/heads/main/rustup-init.sh -o /tmp/mint-bootstrap/rustup-init.sh
       sh /tmp/mint-bootstrap/rustup-init.sh -y --no-modify-path --profile minimal --default-toolchain "$RUST_PIN" --component rustfmt --component clippy
@@ -57,6 +58,17 @@ if [[ ! -x tools/lune || ! -x tools/rojo ]] && [[ "$FALLBACK" != 0 ]]; then
   done
   printf '{"lune":"0.10.5","requestedLune":"0.11.1","rojo":"7.7.0","requestedRojo":"7.7.1","source":"madswibejespersen-gif/roblox-lab-tools","reason":"release asset redirects blocked"}\n' > tools/.binary-fallback.json
 fi
+# Record and check the actual binaries even when they pre-existed setup.
+for spec in "luau-lsp:1.70.1" "lune:0.11.1" "rojo:7.7.1"; do
+  tool=${spec%:*}; expected=${spec#*:}
+  [[ -x tools/$tool ]] || { echo "Missing $tool $expected" >&2; exit 1; }
+  actual=$("tools/$tool" --version)
+  if [[ "$actual" != *"$expected"* ]]; then
+    [[ "$FALLBACK" != 0 ]] || { echo "Expected $tool $expected, found $actual" >&2; exit 1; }
+    echo "WARNING: $tool expected $expected, using $actual" >&2
+    printf '{"reason":"one or more tools do not match the pinned versions"}\n' > tools/.binary-fallback.json
+  fi
+done
 # Git source replacement is generated, never committed. The normal path uses Cargo.lock.
 if [[ ! -d .cargo/vendor ]] && [[ "$FALLBACK" != 0 ]] && ! curl -fsS --connect-timeout 5 --max-time 10 https://index.crates.io/config.json -o /dev/null; then
   python3 scripts/bootstrap-offline.py crates

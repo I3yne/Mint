@@ -33,16 +33,10 @@ def main():
     for name in ["PreStartup", "Startup", "PostStartup"]:
         events.append({"name":name,"kind":"phase","sides":["server","client"],"params":[],"signature_note":"Mint bootstrap phase, not a Roblox event.","verified":True})
     write("events.json", {"provenance":provenance,"events":events,"gated":["Misprediction","Rollback","RobloxGuiFocusedChanged"]})
-    # Only ordinary game-script services are auto-injectable. The API Service tag
-    # alone includes hundreds of internal/RobloxScriptSecurity classes.
-    security = {"None", "LocalUserSecurity"}
-    services = sorted(c["Name"] for c in classes if "Service" in c.get("Tags",[]) and not any(t in c.get("Tags",[]) for t in ["Deprecated","NotCreatable","Internal"]) and c.get("Source","") != "RobloxScriptSecurity")
-    # The dump has no top-level service security. Restrict to the public
-    # globalTypes definition's GetService overloads as a second oracle.
-    definitions = (ROOT / "spikes/analyze/globalTypes.d.luau").read_text()
-    public = set(re.findall(r'GetService\(self,\s*name:\s*"([^\"]+)"\)', definitions))
-    if public: services = sorted(set(services) & public)
-    write("services.json", {"provenance":provenance,"services":services,"note":"API Service tag intersected with public analyzer GetService overloads; internal services excluded."})
+    # Per plan section 6.7 this is the API dump Service-tagged set.  The
+    # tag alone does not establish script security or side availability.
+    services = sorted(c["Name"] for c in classes if "Service" in c.get("Tags", []))
+    write("services.json", {"provenance":provenance,"services":services,"note":"API Service-tagged classes; security and side availability are not verified by this list."})
     server = {"ServerStorage","ServerScriptService","DataStoreService","MemoryStoreService","MessagingService"}
     client = {"UserInputService","ContextActionService","GuiService","StarterGui"}
     write("sides.json", {"provenance":provenance,"status":"initial, revisit","services":{s:{"sides":["server"] if s in server else ["client"] if s in client else ["server","client"],"verified":False} for s in services}})
@@ -55,6 +49,7 @@ def main():
         ancestors[name]=result
         return result
     write("instance-classes.json", {"provenance":provenance,"classes":sorted(n for n in by_name if creatable(n))})
+    definitions = (ROOT / "spikes/analyze/globalTypes.d.luau").read_text()
     globals_set = set(re.findall(r'^declare (?:function|const) ([A-Za-z_]\w*)', definitions, re.M))
     globals_set |= set(re.findall(r'^declare ([A-Za-z_]\w*):', definitions, re.M))
     globals_set |= {"game","workspace","script","shared","self","true","false","nil","typeof","type","require"}

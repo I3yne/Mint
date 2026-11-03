@@ -15,3 +15,6 @@
 /.cargo/vendor/
 /.cargo/config.toml
 /tools/.*.json
+
+__pycache__/
+*.pyc

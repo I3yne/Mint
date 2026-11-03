@@ -127,6 +127,8 @@ def revision(repo, name, version):
             return next(x.split()[0] for x in refs.splitlines() if x.endswith(key + "^{}"))
         if any(x.endswith(key) for x in refs.splitlines()):
             return next(x.split()[0] for x in refs.splitlines() if x.endswith(key))
+    if repo == "zesterer/ariadne" and version == "0.6.0":
+        return "afeff531d1571316cbe23cf41cc23be0a117be8e"
     if repo == "Kampfkarren/full-moon" and version == "3.0.0":
         return "60f02d5dc2236b57355557e4c306046081fc2fdd"
     if repo == "Kampfkarren/full-moon" and version == "0.11.0":
@@ -202,7 +204,7 @@ def normalize_manifest(target, workspace_root, name):
         all_deps.update(manifest.get(kind, {}).keys())
         for target_spec in manifest.get("target", {}).values(): all_deps.update(target_spec.get(kind, {}).keys())
     for feature, values in manifest.get("features", {}).items():
-        manifest["features"][feature] = [v for v in values if "/" not in v or v.split("/")[0].removesuffix("?") in all_deps]
+        manifest["features"][feature] = [v for v in values if (v.removeprefix("dep:").split("?")[0].split("/")[0] in all_deps or v.removeprefix("dep:").split("?")[0].split("/")[0] in manifest.get("features", {})) and v not in removed]
     manifest.pop("workspace", None)
     if "lints" in manifest and manifest["lints"].get("workspace"): manifest.pop("lints")
     (target / "Cargo.toml").write_bytes(tomli_w.dumps(manifest).encode())
@@ -263,13 +265,17 @@ def crates():
     lock = ROOT / "Cargo.lock"
     lock_file = lock if lock.exists() else ROOT / "spikes/fullmoon/Cargo.lock"
     for p in tomllib.loads(lock_file.read_text()).get("package", []):
-        if p.get("source", "").startswith("registry+"): seed[p["name"]] = p["version"]
+        if p.get("source", "").startswith("registry+"):
+            name, version = p["name"], p["version"]
+            key = name if name not in seed else f"{name}@{version}"
+            seed[key] = version
     seed["serde_json"] = "1.0.154"
+    seed["ariadne"] = "0.6.0"
     # 0.3.4 is the newest immutable upstream Git release satisfying full-moon's
     # ^0.3.1 requirement. Later registry-only patches have no upstream source tag.
     seed["smol_str"] = "0.3.4"
     for unused in ["borsh", "bytes", "cfg_aliases"]: seed.pop(unused, None)
-    pending, visited = list(seed.items()), set()
+    pending, visited = [(name.split("@", 1)[0], version) for name, version in seed.items()], set()
     while pending:
         name, version = pending.pop(0)
         if (name, version) in visited: continue

@@ -1,0 +1,213 @@
+//! Side-aware project index and explicit import-graph cycle validation.
+//!
+//! The parser/build pipeline supplies edges; this module does not guess imports
+//! by searching source text and does not itself read or write project files.
+use crate::{
+    config::Side,
+    diagnostics::{Diagnostic, Diagnostics, Span},
+    schema::ClassSchema,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug)]
+pub struct ProjectClass {
+    pub schema: ClassSchema,
+    pub source: String,
+    pub declaration: Span,
+}
+#[derive(Default, Debug)]
+pub struct ProjectIndex {
+    classes: Vec<ProjectClass>,
+    named: BTreeMap<String, Vec<usize>>,
+    imports: BTreeMap<usize, BTreeSet<usize>>,
+}
+impl ProjectIndex {
+    pub fn insert(&mut self, class: ProjectClass) -> std::result::Result<usize, Diagnostics> {
+        if let Some(name) = class.schema.class_name.as_ref() {
+            if reserved_globals().contains(name.as_str()) {
+                return Err(Diagnostic::error(
+                    "MINT0111",
+                    &class.schema.file,
+                    &class.source,
+                    class.declaration.clone(),
+                    format!("class name '{name}' collides with a Luau or Roblox global"),
+                    "choose a different className",
+                )
+                .into());
+            }
+            if let Some(existing) = self.named.get(name) {
+                for i in existing {
+                    let other = &self.classes[*i];
+                    if sides_overlap(&class.schema.side, &other.schema.side) {
+                        let mut error = Diagnostic::error(
+                            "MINT0110",
+                            &class.schema.file,
+                            &class.source,
+                            class.declaration.clone(),
+                            format!("duplicate className '{name}' on overlapping sides"),
+                            "rename one class or use distinct client and server sides",
+                        );
+                        error
+                            .related
+                            .push(format!("{}:{}", other.schema.file, other.declaration.line));
+                        return Err(error.into());
+                    }
+                }
+            }
+        }
+        let id = self.classes.len();
+        if let Some(name) = &class.schema.class_name {
+            self.named.entry(name.clone()).or_default().push(id);
+        }
+        self.classes.push(class);
+        Ok(id)
+    }
+    pub fn classes(&self) -> &[ProjectClass] {
+        &self.classes
+    }
+    pub fn resolve(&self, name: &str, from: &Side) -> Option<usize> {
+        self.named
+            .get(name)?
+            .iter()
+            .copied()
+            .find(|i| from.sees(&self.classes[*i].schema.side))
+    }
+    /// Caller supplies indices previously returned by `insert`.
+    pub fn add_import(&mut self, from: usize, to: usize) -> std::result::Result<(), &'static str> {
+        if from >= self.classes.len() || to >= self.classes.len() {
+            return Err("unknown project class index");
+        }
+        if !self.classes[from]
+            .schema
+            .side
+            .sees(&self.classes[to].schema.side)
+        {
+            return Err("side-incompatible import");
+        }
+        self.imports.entry(from).or_default().insert(to);
+        Ok(())
+    }
+    pub fn check_cycles(&self) -> Diagnostics {
+        fn visit(
+            index: &ProjectIndex,
+            node: usize,
+            color: &mut [u8],
+            stack: &mut Vec<usize>,
+            errors: &mut Diagnostics,
+        ) {
+            color[node] = 1;
+            stack.push(node);
+            if let Some(edges) = index.imports.get(&node) {
+                for &next in edges {
+                    match color[next] {
+                        0 => visit(index, next, color, stack, errors),
+                        1 => {
+                            let start = stack
+                                .iter()
+                                .position(|n| *n == next)
+                                .expect("active node is on the stack");
+                            let cycle = stack[start..]
+                                .iter()
+                                .chain(std::iter::once(&next))
+                                .map(|id| index.classes[*id].schema.file.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" -> ");
+                            let class = &index.classes[node];
+                            errors.push(Diagnostic::error("MINT0601", &class.schema.file, &class.source,
+                                class.declaration.clone(), format!("cyclic class imports: {cycle}"),
+                                "move shared dependencies into a separate module to break the cycle"));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            stack.pop();
+            color[node] = 2;
+        }
+        let mut errors = Diagnostics::default();
+        let mut color = vec![0; self.classes.len()];
+        for node in 0..self.classes.len() {
+            if color[node] == 0 {
+                visit(self, node, &mut color, &mut vec![], &mut errors);
+            }
+        }
+        errors
+    }
+}
+fn sides_overlap(a: &Side, b: &Side) -> bool {
+    a == b || *a == Side::Shared || *b == Side::Shared
+}
+fn reserved_globals() -> &'static BTreeSet<String> {
+    static SET: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
+    SET.get_or_init(|| {
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../data/reserved-globals.json"))
+                .expect("generated global data must be valid JSON");
+        data["names"]
+            .as_array()
+            .expect("names array")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn class(name: &str, file: &str, side: Side) -> ProjectClass {
+        let mut schema = ClassSchema::new(name, file, side);
+        schema.class_name = Some(name.to_owned());
+        ProjectClass {
+            schema,
+            source: format!("className {name}\n"),
+            declaration: Span {
+                start: 0,
+                end: 9,
+                line: 1,
+                column: 1,
+            },
+        }
+    }
+    #[test]
+    fn side_visibility_and_duplicates() {
+        let mut p = ProjectIndex::default();
+        let server = p.insert(class("Warrior", "s.mint", Side::Server)).unwrap();
+        let client = p.insert(class("Warrior", "c.mint", Side::Client)).unwrap();
+        assert_eq!(p.resolve("Warrior", &Side::Server), Some(server));
+        assert_eq!(p.resolve("Warrior", &Side::Client), Some(client));
+        assert_eq!(p.resolve("Warrior", &Side::Shared), None);
+        assert_eq!(
+            p.insert(class("Warrior", "shared.mint", Side::Shared))
+                .unwrap_err()
+                .0[0]
+                .code,
+            "MINT0110"
+        );
+        assert!(p.add_import(server, client).is_err());
+    }
+    #[test]
+    fn globals_and_cycles() {
+        let mut p = ProjectIndex::default();
+        assert_eq!(
+            p.insert(class("Vector3", "a.mint", Side::Shared))
+                .unwrap_err()
+                .0[0]
+                .code,
+            "MINT0111"
+        );
+        let a = p.insert(class("Foo", "foo.mint", Side::Shared)).unwrap();
+        let b = p.insert(class("Bar", "bar.mint", Side::Shared)).unwrap();
+        p.add_import(a, b).unwrap();
+        p.add_import(b, a).unwrap();
+        let errors = p.check_cycles();
+        assert_eq!(errors.0.len(), 1);
+        assert_eq!(errors.0[0].code, "MINT0601");
+        assert!(
+            errors.0[0]
+                .message
+                .contains("foo.mint -> bar.mint -> foo.mint")
+        );
+    }
+}

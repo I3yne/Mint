@@ -8,7 +8,691 @@
   },
   "status": "initial, revisit",
   "services": {
+    "AccountService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AchievementService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ActivityHistoryEventService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AdService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AnalyticsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AnimatedImageService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AnimationClipProvider": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AnimationFromVideoCreatorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AnimationFromVideoCreatorStudioService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AnnotationsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AppAgeSignalsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AppLifecycleObserverService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AppRatingPromptService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AppStorageService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AppUpdateService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AssetCounterService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AssetDeliveryProxy": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AssetImportService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AssetManagerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AssetQualityService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AssetService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AudioFocusService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AvatarChatService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AvatarCreationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AvatarEditorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AvatarImportService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "AvatarSettings": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "BackendReplicatedStorage": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "BackendServerScriptService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "BackendServerStorage": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "BadgeService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "BranchService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "BrowserService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "BugReporterService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
     "CSGDictionaryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CacheableContentProvider": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CallingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CalloutService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CaptureService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ChangeHistoryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ChangeHistoryStreamingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Chat": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ClientStorageService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CloudCRUDService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CloudClientService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CloudExecutionService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ClusterPacketCache": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CollaboratorsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CollectionService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CommerceService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ConfigService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ConfigureServerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ConnectivityService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ContentProvider": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ContextActionService": {
+      "sides": [
+        "client"
+      ],
+      "verified": false
+    },
+    "ControllerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CookiesService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CoreGui": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CoreGuiConfiguration": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CorePackages": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CoreScriptDebuggingManagerHelper": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CoreScriptSyncService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CreationDBService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CreatorStoreService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "CrossDMScriptChangeListener": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DataStoreService": {
+      "sides": [
+        "server"
+      ],
+      "verified": false
+    },
+    "Debris": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DebugSettings": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DebuggablePluginWatcher": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DebuggerConnectionManager": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DebuggerManager": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DebuggerUIService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DeferredAssetManagerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DesignFoundationsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DeviceDisplayService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DeviceIdService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DraftsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "DraggerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "EditableService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "EditorSourceService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "EncodingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "EventIngestService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ExampleV2Service": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ExperienceAuthService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ExperienceNotificationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ExperienceService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ExperienceStateCaptureService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ExperienceStateRecordingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ExplorerServiceVisibilityService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ExternalIdentityService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FaceAnimatorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FacialAgeEstimationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FacialAnimationRecordingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FacialAnimationStreamingServiceV2": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FeatureMatchingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FeatureRestrictionManager": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FileManagerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FileSyncReplicationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FlagStandService": {
       "sides": [
         "server",
         "client"
@@ -22,7 +706,440 @@
       ],
       "verified": false
     },
+    "FriendService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FriendsCallingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "GamePassService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "GameSettings": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "GamepadService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "GenerationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "GenericChallengeService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Geometry": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "GeometryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "GongService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "GroupService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "GuiService": {
+      "sides": [
+        "client"
+      ],
+      "verified": false
+    },
+    "GuidRegistryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "HSRDataContentProvider": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "HapticService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "HarmonyService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "HeapProfilerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "HeatmapQueryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "HeatmapService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
     "HeightmapImporterService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "HiddenPlayerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Hopper": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "HttpRbxApiService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "HttpService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ILegacyStudioBridge": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "IXPService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ImageScreenCaptureService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "IncrementalPatchBuilder": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "InputReplayService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "InsertService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "InstanceExtensionsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "InstanceFileSyncService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "InstanceRegistryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "IntegrityService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "IntentService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "InternalMessagingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "InternalMessagingServiceVerifier": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "JointsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "KeyboardService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "KeyframeSequenceProvider": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LanguageService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LegacyStudioBridge": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Lighting": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LinkingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LiveScriptingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LiveSyncService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LocalStorageService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LocalizationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LodDataService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LogReporterService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LogService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LoginService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LuaSettings": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LuaWebService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LuauExpressionService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "LuauScriptAnalyzerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MLModelDeliveryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MLService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MarketplaceService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MatchmakingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MaterialGenerationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MaterialService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MemStorageService": {
       "sides": [
         "server",
         "client"
@@ -35,7 +1152,342 @@
       ],
       "verified": false
     },
+    "MeshContentProvider": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MessageBusService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MessagingService": {
+      "sides": [
+        "server"
+      ],
+      "verified": false
+    },
+    "MetaBreakpointManager": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MicroProfilerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ModerationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MomentsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MouseService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "NetworkClient": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "NetworkServer": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "NetworkSettings": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
     "NonReplicatedCSGDictionaryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "NotificationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "OmniRecommendationsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "OpenCloudService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PackageService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PackageUIService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Packages": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PartyEmulatorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PatchBundlerFileWatch": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PathfindingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PerformanceControlService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PermissionsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PhysicsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PhysicsSettings": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PinShortcutService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PlaceAssetIdsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PlaceStatsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PlacesService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PlatformCloudStorageService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PlatformFriendsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PlatformLibraries": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PlayerDataService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PlayerEmulatorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PlayerHydrationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PlayerViewService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Players": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PluginConnectionService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PluginDebugService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PluginGuiService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PluginManagementService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PluginPolicyService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PointsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PolicyService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "PopLatencyService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Preloaded": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ProceduralBehaviorSchedulerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ProcessInstancePhysicsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ProjectService": {
       "sides": [
         "server",
         "client"
@@ -49,6 +1501,626 @@
       ],
       "verified": false
     },
+    "PublishService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "QueueService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RbxAnalyticsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RecommendationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ReflectionService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RemoteCommandService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RemoteCursorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RemoteDebuggerServer": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RenderSettings": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ReplicatedFirst": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ReplicatedStorage": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RequestOrchestratorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RibbonNotificationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RobloxPluginGuiService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RobloxReplicatedStorage": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RobloxServerStorage": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RolloutValidationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RomarkRbxAnalyticsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RomarkService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RtMessagingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RunService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RuntimeContentService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "RuntimeScriptService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SafetyService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SceneAnalysisService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptChangeService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptCloneWatcher": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptCloneWatcherHelper": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptCommitService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptContext": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptDebuggerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptEditorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptProfilerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptRegistrationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptScannerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ScriptService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Selection": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SelectionHighlightManager": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SerializationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ServerScriptService": {
+      "sides": [
+        "server"
+      ],
+      "verified": false
+    },
+    "ServerStorage": {
+      "sides": [
+        "server"
+      ],
+      "verified": false
+    },
+    "ServiceVisibilityService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SessionCheckService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SessionService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SharedTableRegistry": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SlimAnimationReplicationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SlimContentProvider": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SlimDebugSettings": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SlimReplicationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SlimService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SmoothVoxelsUpgraderService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SocialService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SolidModelContentProvider": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SoundService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SoundShimService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SpawnerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StartPageService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StarterGui": {
+      "sides": [
+        "client"
+      ],
+      "verified": false
+    },
+    "StarterPack": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StarterPlayer": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StartupMessageService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Stats": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StopWatchReporter": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Studio": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioAssetService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioCameraService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioCaptureService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioData": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioDeviceEmulatorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioDeviceSimulatorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioPublishService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioScriptDebugEventListener": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioSdkService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioTestService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioUserService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StudioWidgetsService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "StylingService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "SystemThemeService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TaskScheduler": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TeamCreateData": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TeamCreatePublishService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TeamCreateService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Teams": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TelemetryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TeleportService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TemporaryCageMeshProvider": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TemporaryScriptService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TestCoordinatorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
     "TestService": {
       "sides": [
         "server",
@@ -56,7 +2128,279 @@
       ],
       "verified": false
     },
+    "TextBoxService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TextChatService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TextService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TextureGenerationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ThirdPartyUserService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TimerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ToastNotificationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TouchInputService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TraceRouteService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TracerService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TutorialService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TweenService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "UGCAvatarService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "UGCValidationService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "UIDragDetectorService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "UniqueIdLookupService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "UnvalidatedAssetService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "UserGameSettings": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "UserInputService": {
+      "sides": [
+        "client"
+      ],
+      "verified": false
+    },
+    "UserService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "UserStorageService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VRService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VRStatusService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VersionControlService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VideoCaptureService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VideoScreenCaptureService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VideoService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
     "VirtualInputManager": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VirtualUser": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VisibilityCheckDispatcher": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Visit": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VisualizationModeService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VoiceChatInternal": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VoiceChatService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "WebSocketService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "WebViewService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "WindowProtocolService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "Workspace": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "WrapContentProvider": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "WrapDeformMeshProvider": {
       "sides": [
         "server",
         "client"
