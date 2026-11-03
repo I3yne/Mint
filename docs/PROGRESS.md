@@ -44,9 +44,9 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [ ] Narrowing rewrite (7.6), optional stretch deferred
 
 ### M4: Project build
-- [ ] Auto-import (7.7) from Rojo mapping, side checking (7.17), output layout (7.18), passthrough `.luau`, cycle detection `MINT0601`, name collisions
-- [ ] Registry (eager/lazy), manifest/stale cleanup, incremental build, `--watch`, `--target lune`
-- [ ] `mint init`, `mint doctor`
+- [x] Auto-import (7.7) from Rojo mapping, side checking (7.17), output layout (7.18), passthrough `.luau`, cycle detection `MINT0601`, name collisions. Runtime copying is M5; nested Rojo inclusion remains D011.
+- [x] Registry (eager/lazy), manifest/stale cleanup, incremental build, `--watch`, `--target lune`. Lazy first-load on Roblox and pinned Lune remains owner verification (D013/S15); bootstrap belongs to M6.
+- [x] `mint init`, `mint doctor`
 
 ### M5: Runtime core
 - [ ] `Services`, `Mint`, `Object`, `Maid`, `Signal` adapters (vendor files or fakes per 1.4), `TableUtil`
@@ -263,3 +263,8 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 - [x] Lexically collect unbound value references inside `typeof(...)` from annotations, method bodies and top-level type declarations; project-class references participate in import, side and cycle checks. Local/parameter shadowing and original byte offsets are covered by unit tests.
 - [x] Added a client class whose only Score dependency is through `typeof(Score.new())`; the basic example remains analyzer-clean, Rojo-buildable and Lune-runnable. Rojo integration and clippy pass.
 - [ ] Next: run complete M4 acceptance and address failures, then continue first unchecked milestone.
+
+### M4 acceptance — 2026-11-03
+- [x] Side checking now includes ordinary direct `RunService.RenderStepped`/`PreRender` references (including literal `game:GetService("RunService")` chains), not only `on` handlers, with lexical shadowing tests. Dynamic/aliased receivers and service names are not resolved statically.
+- [x] `scripts/check-all.sh` passed: formatting, workspace clippy, 73 core unit tests, 17 CLI integration tests, 5 parser/front-end integration tests, deterministic generated data, goldens and both analyzer solvers, Rojo mapping/build, Lune runtime, registry tests, and `examples/basic` build / `mint check` / `rojo build`. Sandbox fallback versions and owner handoffs remain as documented above.
+- [x] M4 milestone acceptance is met with M5 runtime copying and M6 bootstrap explicitly deferred to their own milestones. Next milestone is M5 runtime core; exact pinned-tool and Studio checks remain owner tasks.

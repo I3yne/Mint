@@ -1,8 +1,8 @@
 //! Assemble a side-aware project index from parsed sources before code generation.
 use crate::{
     body::{
-        ParamSpec, direct_service_references, free_references, prepass, type_references,
-        typeof_value_references,
+        ParamSpec, direct_service_references, event_references, free_references, prepass,
+        type_references, typeof_value_references,
     },
     config::Side,
     diagnostics::{Diagnostic, Result, Span},
@@ -551,6 +551,7 @@ pub fn index_sources(
         let source = &inputs[id].1;
         let locals = crate::codegen::file_locals(class, source);
         let mut candidates: Vec<(String, Span)> = Vec::new();
+        let mut event_candidates: Vec<(String, Span)> = Vec::new();
         let mut direct_candidates: Vec<(String, Span)> = Vec::new();
         for name in &class.header.services {
             let at = source.find(name).unwrap_or(0);
@@ -595,6 +596,23 @@ pub fn index_sources(
                 })
                 .collect::<Vec<_>>();
             let body = format!("\n{}", lowered.text);
+            if let Ok(refs) = event_references(&body, &params, function.line) {
+                for reference in refs {
+                    if locals.contains(&reference.receiver)
+                        || schema.fields.iter().any(|f| f.name == reference.receiver)
+                        || schema.methods.iter().any(|m| m.name == reference.receiver)
+                    {
+                        continue;
+                    }
+                    let span = lowered.original_span(
+                        source,
+                        function.body.start,
+                        reference.location.line.saturating_sub(function.line).max(1),
+                        reference.location.column,
+                    );
+                    event_candidates.push((reference.name, span));
+                }
+            }
             if !game_is_file_local
                 && let Ok(refs) = direct_service_references(&body, &params, function.line)
             {
@@ -653,6 +671,25 @@ pub fn index_sources(
                 || schema.methods.iter().any(|method| method.name == "game");
             let lowered = prepass::transform(&inputs[id].0, value, source, base)?;
             let body = format!("\nreturn {}", lowered.text);
+            if let Ok(refs) = event_references(&body, &[], line) {
+                for reference in refs {
+                    if locals.contains(&reference.receiver)
+                        || schema.fields.iter().any(|f| f.name == reference.receiver)
+                        || schema.methods.iter().any(|m| m.name == reference.receiver)
+                    {
+                        continue;
+                    }
+                    let column = reference
+                        .location
+                        .column
+                        .saturating_sub("return ".len())
+                        .max(1);
+                    event_candidates.push((
+                        reference.name,
+                        lowered.original_span(source, base, 1, column),
+                    ));
+                }
+            }
             if !game_is_file_local && let Ok(refs) = direct_service_references(&body, &[], line) {
                 for reference in refs {
                     let column = reference
@@ -692,6 +729,29 @@ pub fn index_sources(
                 || schema.fields.iter().any(|field| field.name == "game")
                 || schema.methods.iter().any(|method| method.name == "game");
             let declaration = &source[range.clone()];
+            if let Ok(refs) = event_references(&format!("\n{declaration}"), &[], 1) {
+                for reference in refs {
+                    if locals.contains(&reference.receiver)
+                        || schema.fields.iter().any(|f| f.name == reference.receiver)
+                        || schema.methods.iter().any(|m| m.name == reference.receiver)
+                    {
+                        continue;
+                    }
+                    let local_span = Span::at_line_column(
+                        declaration,
+                        reference.location.line.saturating_sub(1),
+                        reference.location.column,
+                    );
+                    event_candidates.push((
+                        reference.name,
+                        Span::new(
+                            source,
+                            range.start + local_span.start,
+                            range.start + local_span.end,
+                        ),
+                    ));
+                }
+            }
             if !game_is_file_local
                 && let Ok(refs) = direct_service_references(&format!("\n{declaration}"), &[], 1)
             {
@@ -733,6 +793,26 @@ pub fn index_sources(
                         ));
                     }
                 }
+            }
+        }
+        for (name, span) in event_candidates {
+            if let Some(required) = crate::sides::event_required_side(&name)
+                && schema.side != required
+            {
+                let code = if required == Side::Server {
+                    "MINT0901"
+                } else {
+                    "MINT0902"
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!("event '{name}' requires the {} side", required.as_str()),
+                    "move this class to the required side",
+                )
+                .into());
             }
         }
         for (name, span) in direct_candidates {
@@ -1355,5 +1435,28 @@ mod tests {
             index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
             "MINT0601"
         );
+    }
+    #[test]
+    fn runservice_event_values_obey_side_and_shadowing() {
+        for source in [
+            "@server\nfunc F()\n RunService.RenderStepped:Connect(function() end)\nend\n",
+            "@server\nfunc F()\n return game:GetService('RunService').RenderStepped\nend\n",
+            "@server\nvar event = RunService.PreRender\n",
+            "@server\nlocal function helper()\n return RunService.RenderStepped\nend\n",
+        ] {
+            let error = index_sources(&[input("A.mint", source)], Some(Side::Shared)).unwrap_err();
+            assert_eq!(error.0[0].code, "MINT0902", "{source}");
+        }
+        for source in [
+            "@client\nfunc F()\n return RunService.RenderStepped\nend\n",
+            "@server\nfunc F(RunService: any)\n return RunService.RenderStepped\nend\n",
+            "@server\nfunc F(game: any)\n return game:GetService('RunService').RenderStepped\nend\n",
+            "@server\nfunc F()\n return RunService.Heartbeat\nend\n",
+        ] {
+            assert!(
+                index_sources(&[input("A.mint", source)], Some(Side::Shared)).is_ok(),
+                "{source}"
+            );
+        }
     }
 }

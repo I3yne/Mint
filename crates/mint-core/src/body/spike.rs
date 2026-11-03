@@ -63,6 +63,28 @@ fn call_info(args: &ast::FunctionArgs) -> Option<CallInfo> {
         _ => None,
     }
 }
+fn service_literal(method: &ast::MethodCall) -> Option<String> {
+    if method.name().token().to_string() != "GetService" {
+        return None;
+    }
+    let token = match method.args() {
+        ast::FunctionArgs::Parentheses { arguments, .. } if arguments.len() == 1 => {
+            match arguments.iter().next() {
+                Some(ast::Expression::String(token)) => token,
+                _ => return None,
+            }
+        }
+        ast::FunctionArgs::String(token) => token,
+        _ => return None,
+    };
+    if let full_moon::tokenizer::TokenType::StringLiteral { literal, .. } =
+        token.token().token_type()
+    {
+        Some(literal.to_string())
+    } else {
+        None
+    }
+}
 #[derive(Default)]
 struct ResolverCollector {
     block_stack: Vec<(usize, usize)>,
@@ -71,6 +93,7 @@ struct ResolverCollector {
     references: Vec<NameReference>,
     direct_calls: BTreeMap<usize, Option<CallInfo>>,
     service_calls: Vec<(String, NameReference)>,
+    event_references: Vec<(String, NameReference)>,
     super_calls: BTreeMap<usize, SuperCall>,
     helpers: Vec<HelperRange>,
     type_depth: usize,
@@ -93,6 +116,29 @@ fn location_of(token: &TokenReference) -> SourceLocation {
 }
 
 impl ResolverCollector {
+    fn inspect_event(&mut self, token: &TokenReference, suffixes: &[&ast::Suffix]) {
+        let receiver = token.token().to_string();
+        let index = if receiver == "RunService" {
+            0
+        } else if receiver == "game"
+            && matches!(suffixes.first(), Some(ast::Suffix::Call(ast::Call::MethodCall(method))) if service_literal(method).as_deref() == Some("RunService"))
+        {
+            1
+        } else {
+            return;
+        };
+        let Some(ast::Suffix::Index(ast::Index::Dot { name, .. })) = suffixes.get(index) else {
+            return;
+        };
+        self.event_references.push((
+            name.token().to_string(),
+            NameReference {
+                name: receiver,
+                start: token.token().start_position().bytes(),
+                location: location_of(token),
+            },
+        ));
+    }
     fn add_binding(
         &mut self,
         token: &TokenReference,
@@ -273,33 +319,19 @@ impl Visitor for ResolverCollector {
             self.add_reference(token);
             let start = token.token().start_position().bytes();
             let suffixes: Vec<_> = call.suffixes().collect();
+            self.inspect_event(token, &suffixes);
             if token.token().to_string() == "game"
                 && let Some(ast::Suffix::Call(ast::Call::MethodCall(method))) = suffixes.first()
-                && method.name().token().to_string() == "GetService"
+                && let Some(service) = service_literal(method)
             {
-                let argument = match method.args() {
-                    ast::FunctionArgs::Parentheses { arguments, .. } if arguments.len() == 1 => {
-                        match arguments.iter().next() {
-                            Some(ast::Expression::String(token)) => Some(token),
-                            _ => None,
-                        }
-                    }
-                    ast::FunctionArgs::String(token) => Some(token),
-                    _ => None,
-                };
-                if let Some(argument) = argument
-                    && let full_moon::tokenizer::TokenType::StringLiteral { literal, .. } =
-                        argument.token().token_type()
-                {
-                    self.service_calls.push((
-                        literal.to_string(),
-                        NameReference {
-                            name: "game".into(),
-                            start,
-                            location: location_of(token),
-                        },
-                    ));
-                }
+                self.service_calls.push((
+                    service,
+                    NameReference {
+                        name: "game".into(),
+                        start,
+                        location: location_of(token),
+                    },
+                ));
             }
             if let Some(ast::Suffix::Call(ast::Call::AnonymousCall(args))) = suffixes.first() {
                 self.direct_calls.insert(start, call_info(args));
@@ -330,6 +362,8 @@ impl Visitor for ResolverCollector {
             ast::Var::Expression(expression) => {
                 if let ast::Prefix::Name(token) = expression.prefix() {
                     self.add_reference(token);
+                    let suffixes = expression.suffixes().collect::<Vec<_>>();
+                    self.inspect_event(token, &suffixes);
                 }
             }
             _ => {}
@@ -729,6 +763,29 @@ pub fn typeof_value_references(
     Ok(refs
         .into_iter()
         .map(|(offset, name)| (name, offset))
+        .collect())
+}
+#[derive(Clone, Debug)]
+pub struct EventReference {
+    pub name: String,
+    pub receiver: String,
+    pub location: SourceLocation,
+}
+pub fn event_references(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<EventReference>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    Ok(collector
+        .event_references
+        .into_iter()
+        .filter(|(_, reference)| is_free(&collector.bindings, reference))
+        .map(|(name, reference)| EventReference {
+            name,
+            receiver: reference.name,
+            location: reference.location,
+        })
         .collect())
 }
 pub fn direct_service_references(
