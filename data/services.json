@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "source": "spikes/roblox/API-Dump.json",
+    "snapshotCommit": "84e5cc5fd8405e75c9f8c70116e450aef327ff56",
+    "snapshotDate": "2026-10-27",
+    "schemaVersion": 1,
+    "engineVersion": null
+  },
+  "services": [
+    "CSGDictionaryService",
+    "FlyweightService",
+    "HeightmapImporterService",
+    "MemoryStoreService",
+    "NonReplicatedCSGDictionaryService",
+    "ProximityPromptService",
+    "TestService",
+    "VirtualInputManager"
+  ],
+  "note": "API Service tag intersected with public analyzer GetService overloads; internal services excluded."
+}

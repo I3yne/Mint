@@ -1,0 +1,67 @@
+{
+  "provenance": {
+    "source": "spikes/roblox/API-Dump.json",
+    "snapshotCommit": "84e5cc5fd8405e75c9f8c70116e450aef327ff56",
+    "snapshotDate": "2026-10-27",
+    "schemaVersion": 1,
+    "engineVersion": null
+  },
+  "status": "initial, revisit",
+  "services": {
+    "CSGDictionaryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "FlyweightService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "HeightmapImporterService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "MemoryStoreService": {
+      "sides": [
+        "server"
+      ],
+      "verified": false
+    },
+    "NonReplicatedCSGDictionaryService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "ProximityPromptService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "TestService": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    },
+    "VirtualInputManager": {
+      "sides": [
+        "server",
+        "client"
+      ],
+      "verified": false
+    }
+  }
+}

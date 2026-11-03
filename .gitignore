@@ -11,3 +11,7 @@
 *.vsix
 *.tsbuildinfo
 .DS_Store
+
+/.cargo/vendor/
+/.cargo/config.toml
+/tools/.*.json

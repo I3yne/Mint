@@ -10,11 +10,15 @@
 ## Milestones
 
 ### M0: Scaffolding and tools
-- [ ] Workspace, crates, CI-less scripts, `scripts/setup-tools.sh` (idempotent: installs rustup toolchain into /tmp, downloads luau-lsp/lune/rojo into `tools/`, prints versions), `scripts/check-all.sh`
-- [ ] `docs/PROGRESS.md`, `DECISIONS.md`, `STUDIO_TODO.md` (seeded with section 15), `ARCHITECTURE.md` (summarize section 6)
-- [ ] Reuse spike code: move working parts of `spikes/fullmoon` into `crates/mint-core/body` (keep the spike dir)
-- [ ] `data/` generator script and generated data files (6.7)
+- [x] Workspace, crates, CI-less scripts, `scripts/setup-tools.sh` (idempotent: installs rustup toolchain into /tmp, downloads luau-lsp/lune/rojo into `tools/`, prints versions), `scripts/check-all.sh`
+- [x] `docs/PROGRESS.md`, `DECISIONS.md`, `STUDIO_TODO.md` (seeded with section 15), `ARCHITECTURE.md` (summarize section 6)
+- [x] Reuse spike code: move working parts of `spikes/fullmoon` into `crates/mint-core/body` (keep the spike dir)
+- [x] `data/` generator script and generated data files (6.7)
 
+
+**M0 result (2026-11-03):** Workspace and scripts created; setup is idempotent. `check-all.sh` passes formatting, clippy, five Rust tests (18 resolver rewrites + syntax probes), and deterministic data regeneration. Original spikes retained; collector/wrapper ported into `mint-core::body`.
+
+**Tool qualification:** This runner blocks static.rust-lang.org, index.crates.io, and GitHub release-asset redirect hosts. Exact luau-lsp 1.70.1 was built from release source. Explicit, marked fallbacks are Rust 1.97.0, Lune 0.10.5 and Rojo 7.7.0; the requested Rust 1.99.1 / Lune 0.11.1 / Rojo 7.7.1 run remains unverified. `MINT_REQUIRE_PINNED_TOOLS=1 scripts/check-all.sh` correctly refuses to call the fallback a pinned pass. Full-moon is exactly 3.0.0. See D003–D005.
 ### M1: Front end
 - [ ] Config parser (`mint.config`) with diagnostics
 - [ ] Skeleton lexer/parser: header, `var`, `func`, `signal`, `on`, top-level Luau statements, annotations, enum/struct files
@@ -80,4 +84,4 @@
 
 ## Current checkpoint
 
-M0 in progress: bootstrap reproducible tooling and workspace; then port the spike body engine, generate API data, and verify the scaffold.
+M1 next: implement config, diagnostic infrastructure, skeleton parser and project index. Start with `crates/mint-core/src/config.rs` and `diagnostics.rs`; run `scripts/setup-tools.sh` then `scripts/check-all.sh`.

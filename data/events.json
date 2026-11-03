@@ -1,0 +1,177 @@
+{
+  "provenance": {
+    "source": "spikes/roblox/API-Dump.json",
+    "snapshotCommit": "84e5cc5fd8405e75c9f8c70116e450aef327ff56",
+    "snapshotDate": "2026-10-27",
+    "schemaVersion": 1,
+    "engineVersion": null
+  },
+  "events": [
+    {
+      "name": "Heartbeat",
+      "kind": "runservice",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "params": [
+        {
+          "name": "deltaTime",
+          "type": "number"
+        }
+      ],
+      "signature_note": "Parameters from API dump; side availability requires Studio verification.",
+      "verified": false,
+      "threadSafety": "Unsafe",
+      "security": "None"
+    },
+    {
+      "name": "PostSimulation",
+      "kind": "runservice",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "params": [
+        {
+          "name": "deltaTimeSim",
+          "type": "number"
+        }
+      ],
+      "signature_note": "Parameters from API dump; side availability requires Studio verification.",
+      "verified": false,
+      "threadSafety": "Unsafe",
+      "security": "None"
+    },
+    {
+      "name": "PreAnimation",
+      "kind": "runservice",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "params": [
+        {
+          "name": "deltaTimeSim",
+          "type": "number"
+        }
+      ],
+      "signature_note": "Parameters from API dump; side availability requires Studio verification.",
+      "verified": false,
+      "threadSafety": "Unsafe",
+      "security": "None"
+    },
+    {
+      "name": "PreRender",
+      "kind": "runservice",
+      "sides": [
+        "client"
+      ],
+      "params": [
+        {
+          "name": "deltaTimeRender",
+          "type": "number"
+        }
+      ],
+      "signature_note": "Parameters from API dump; side availability requires Studio verification.",
+      "verified": false,
+      "threadSafety": "Unsafe",
+      "security": "None"
+    },
+    {
+      "name": "PreSimulation",
+      "kind": "runservice",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "params": [
+        {
+          "name": "deltaTimeSim",
+          "type": "number"
+        }
+      ],
+      "signature_note": "Parameters from API dump; side availability requires Studio verification.",
+      "verified": false,
+      "threadSafety": "Unsafe",
+      "security": "None"
+    },
+    {
+      "name": "RenderStepped",
+      "kind": "runservice",
+      "sides": [
+        "client"
+      ],
+      "params": [
+        {
+          "name": "deltaTime",
+          "type": "number"
+        }
+      ],
+      "signature_note": "Parameters from API dump; side availability requires Studio verification.",
+      "verified": false,
+      "threadSafety": "Unsafe",
+      "security": "None"
+    },
+    {
+      "name": "Stepped",
+      "kind": "runservice",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "params": [
+        {
+          "name": "time",
+          "type": "number"
+        },
+        {
+          "name": "deltaTime",
+          "type": "number"
+        }
+      ],
+      "signature_note": "Parameters from API dump; side availability requires Studio verification.",
+      "verified": false,
+      "threadSafety": "Unsafe",
+      "security": "None"
+    },
+    {
+      "name": "PreStartup",
+      "kind": "phase",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "params": [],
+      "signature_note": "Mint bootstrap phase, not a Roblox event.",
+      "verified": true
+    },
+    {
+      "name": "Startup",
+      "kind": "phase",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "params": [],
+      "signature_note": "Mint bootstrap phase, not a Roblox event.",
+      "verified": true
+    },
+    {
+      "name": "PostStartup",
+      "kind": "phase",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "params": [],
+      "signature_note": "Mint bootstrap phase, not a Roblox event.",
+      "verified": true
+    }
+  ],
+  "gated": [
+    "Misprediction",
+    "Rollback",
+    "RobloxGuiFocusedChanged"
+  ]
+}
