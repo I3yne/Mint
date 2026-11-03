@@ -176,3 +176,6 @@ Implement private local functions and statics first, then flattened inheritance/
 ### M3 static initialization checkpoint
 - [x] Resolve static initializer expressions in static scope: bare static members become class-table accesses, while instance access is MINT0313. Support `private static var` and omit it from the returned class facade, matching the type-level privacy of private instance fields.
 - [x] The fixture executes static-to-static initializers and accesses a private static internally; both solvers reject external private-static access. Targeted core/CLI tests and workspace clippy pass.
+
+### M3 directive boundary checkpoint
+- [x] A file ending immediately after a `--!strict` directive now receives its generated prologue on the next line rather than inside the directive comment. Added a parser regression test.

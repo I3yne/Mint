@@ -894,6 +894,13 @@ pub fn compile_project(
             break;
         }
     }
+    // A lone unterminated directive must remain a complete first line; otherwise
+    // the generated prologue becomes part of its comment.
+    if insert == out.len() && insert > 0 && !out.ends_with('\n') {
+        out.push('\n');
+        mapping.push(source.len());
+        insert += 1;
+    }
     let forwards = private_methods
         .iter()
         .map(|method| format!("local {method} = nil :: any; "))
@@ -1276,5 +1283,12 @@ mod tests {
                 .code,
             "MINT0313"
         );
+    }
+    #[test]
+    fn unterminated_directive_does_not_swallow_prologue() {
+        let source = "--!strict";
+        let (out, _) = compile(Path::new("Empty.mint"), source, Some(Side::Shared)).unwrap();
+        assert!(out.starts_with("--!strict\nlocal Empty"));
+        assert!(full_moon::parse(&out).is_ok());
     }
 }
