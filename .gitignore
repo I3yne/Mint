@@ -1,0 +1,13 @@
+/target/
+**/target/
+/tools/
+/.mint-toolchain/
+**/node_modules/
+**/dist/
+**/out/
+**/.mint/
+*.rbxl
+*.rbxlx
+*.vsix
+*.tsbuildinfo
+.DS_Store

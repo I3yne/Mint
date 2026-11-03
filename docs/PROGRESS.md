@@ -1,0 +1,83 @@
+# Progress
+
+## Session 2026-11-03 — starting M0
+
+- Read `MINT_IMPLEMENTATION_PLAN.md` in full (sections 0–18).
+- Existing Git checkout and `origin` verified; no workspace exists yet, so the initial `cargo test` is not applicable.
+- Current host: Debian 12, Node 22.22.3, Python 3; memory ~3.8 GiB. Keep Cargo jobs at 2; do not assume feasibility host versions.
+- Owner-provided vendor sources are already present under `vendor/`; retain them unchanged.
+
+## Milestones
+
+### M0: Scaffolding and tools
+- [ ] Workspace, crates, CI-less scripts, `scripts/setup-tools.sh` (idempotent: installs rustup toolchain into /tmp, downloads luau-lsp/lune/rojo into `tools/`, prints versions), `scripts/check-all.sh`
+- [ ] `docs/PROGRESS.md`, `DECISIONS.md`, `STUDIO_TODO.md` (seeded with section 15), `ARCHITECTURE.md` (summarize section 6)
+- [ ] Reuse spike code: move working parts of `spikes/fullmoon` into `crates/mint-core/body` (keep the spike dir)
+- [ ] `data/` generator script and generated data files (6.7)
+
+### M1: Front end
+- [ ] Config parser (`mint.config`) with diagnostics
+- [ ] Skeleton lexer/parser: header, `var`, `func`, `signal`, `on`, top-level Luau statements, annotations, enum/struct files
+- [ ] Diagnostics infrastructure + codes 0001, 01xx
+- [ ] Project index (classes, sides, import graph)
+- [ ] Golden/error test harness
+
+### M2: Body engine
+- [ ] Prepass (`is`, `match` token handling, nesting counter) with edit list
+- [ ] Body wrapper with correct position mapping
+- [ ] Resolver: fields, methods (bare calls), statics, `super`, `self`, shadow errors, helper-function errors, interpolation, table keys vs values, member names (all 18 spike cases + new cases for methods/statics/super)
+- [ ] Parser gate `MINT0301`, `docs/parser-gaps.md`
+
+### M3: Class codegen
+- [ ] Prologue/epilogue, internal/exported types, constructor (7.1, 5.4), private funcs as locals, default params (7.4), `:=` level 1 (5.5)
+- [ ] Inheritance (7.2), statics (7.3), `is`/`cast` (7.5)
+- [ ] Source map generation + `mint map`
+- [ ] Line-preservation invariant test on all goldens
+- [ ] Narrowing rewrite (7.6) if time permits
+
+### M4: Project build
+- [ ] Auto-import (7.7) from Rojo mapping, side checking (7.17), output layout (7.18), passthrough `.luau`, cycle detection `MINT0601`, name collisions
+- [ ] Registry (eager/lazy), manifest/stale cleanup, incremental build, `--watch`, `--target lune`
+- [ ] `mint init`, `mint doctor`
+
+### M5: Runtime core
+- [ ] `Services`, `Mint`, `Object`, `Maid`, `Signal` adapters (vendor files or fakes per 1.4), `TableUtil`
+- [ ] Lifecycle (7.8): `_init`, `_ready`, `@ready var`, `_destroy`, `Destroy`
+- [ ] Runtime copying with dependency closure
+- [ ] Lune e2e tests for classes/inheritance/lifecycle
+
+### M6: Events
+- [ ] `signal`, `on` (all forms), `reactive var`, tags (class-level, dynamic, tracked)
+- [ ] Scheduler, schedule generation with ordering, startup phases, bootstrap scripts, debug/release modes, leak report
+- [ ] Benchmarks for pcall strategy and scheduler overhead
+
+### M7: Data and syntax sugar
+- [ ] `enum`, `struct` files, `match` (+ exhaustiveness), `service` + auto-service
+
+### M8: Diagnostics and analyzer integration
+- [ ] `mint check` (run luau-lsp, parse GNU output, map back), JSON message format, `mint explain`, `docs/ERRORS.md`
+
+### M9: Built-ins
+- [ ] `Pool` + `pooled`, `Timer`, `Spring`, `TweenHelper`
+
+### M10: Plugin system (levels 1 and 2) + first plugins
+- [ ] **Input** (client): runtime module `Input` with action maps (keyboard, mouse, gamepad), rebinding API, signals per action (`Input.Jump`) so `on Input.Jump()` works through the generic `on <expr>.<Event>` form; auto-import `Input`; side client. Built on `UserInputService`/`ContextActionService` via `Services`.
+- [ ] **Component** (`@component("TagName")` on a class): runtime `ComponentService` binding a CollectionService tag to class instances (constructor receives the Instance via `_init(instance: Instance)`; instance destroyed on tag removal / Instance destroying; maid cleanup); epilogue registers the class; startup phase starts watchers.
+- [ ] Reserve (do not implement) `replication` plugin name and `@remote`, `@replicated`.
+
+### M11: VS Code extension (`extension/`)
+- [ ] X1: language id `mint`, `.mint` association, TextMate grammar (keywords from `data/keywords.json`, Luau body highlighting by including `source.luau` if available else a bundled minimal Luau grammar), language configuration (comments `--`, brackets, indentation rules on `func|on|match|enum|struct ... end`)
+- [ ] X2: commands `Mint: Build`, `Mint: Watch`, `Mint: Check`; problem matcher/diagnostics from `mint check --message-format json`; run on save
+- [ ] X3: static snippets (class skeleton, func, signal, on, enum, struct, match)
+- [ ] X4: schema-driven features: completion for `<Signal>:Connect` that inserts `private func _onX(params)` with blank lines (per owner request), semantic tokens making fields distinct from locals, go-to-definition for class names, map Roblox stack-trace paths to `.mint` locations (command `Mint: Map Roblox error`)
+- [ ] `vsce package` produces a VSIX (report size). Tests: Node tests for core. List manual checks in STUDIO_TODO (VS Code isn't available).
+
+### M12: Examples, docs, final report
+- [ ] `examples/basic`, `examples/combat` (server/client/shared by feature folders, signals, scheduler, tags, enum, struct, match, pool, Input plugin)
+- [ ] `docs/LANGUAGE.md` (user-facing reference with every syntax form, in simple English), `docs/GETTING_STARTED.md`, `docs/ERRORS.md`, updated `ARCHITECTURE.md`
+- [ ] Final `docs/PROGRESS.md` summary, DECISIONS audit, STUDIO_TODO completed and ordered
+- [ ] `scripts/check-all.sh` green
+
+## Current checkpoint
+
+M0 in progress: bootstrap reproducible tooling and workspace; then port the spike body engine, generate API data, and verify the scaffold.
