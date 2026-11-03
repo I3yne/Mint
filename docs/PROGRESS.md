@@ -148,4 +148,4 @@ Implement private local functions and statics first, then flattened inheritance/
 
 ### M3 identity helpers checkpoint
 - [x] Generate per-class `is` and `cast` helpers with guarded metatable/parent checks, typed class facades, and reserved generated member names. `is` prepass calls these helpers.
-- [x] Both analyzer modes and Lune cover matching/nonmatching instances, non-tables, `nil` and cast results. Inherited-object identity must be covered when inheritance lands; Object marker behavior belongs to the runtime Object integration.
+- [x] Both analyzer modes and Lune cover matching/nonmatching instances, non-tables, `nil` and cast results. The CLI schema fixture assertion now searches fields by name after adding a static field; all four CLI integration tests pass. Inherited-object identity must be covered when inheritance lands; Object marker behavior belongs to the runtime Object integration.

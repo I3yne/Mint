@@ -49,7 +49,13 @@ fn golden_build_and_schema() {
         .unwrap();
     assert!(output.status.success());
     let schema: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(schema["fields"][0]["name"], "hp");
+    assert!(
+        schema["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "hp")
+    );
     fs::remove_dir_all(root).unwrap();
 }
 #[test]
