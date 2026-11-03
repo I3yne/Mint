@@ -1,9 +1,21 @@
+mod doctor;
+mod scaffold;
 use mint_core::{build, config::Side, skeleton};
 use std::{env, path::Path, process::ExitCode};
 
 fn run() -> std::result::Result<(), String> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("init") => {
+            let root = args.next().unwrap_or_else(|| ".".to_owned());
+            if args.next().is_some() { return Err("usage: mint init [path]".into()); }
+            scaffold::init(Path::new(&root))
+        }
+        Some("doctor") => {
+            let root = args.next().unwrap_or_else(|| ".".to_owned());
+            if args.next().is_some() { return Err("usage: mint doctor [project-directory]".into()); }
+            doctor::run(Path::new(&root))
+        }
         Some("build") => {
             let mut root = ".".to_owned();
             let mut root_set = false;
@@ -67,7 +79,7 @@ fn run() -> std::result::Result<(), String> {
             Ok(())
         }
         _ => Err(
-            "usage: mint build [project-directory] | mint schema <file.mint> | mint map <out-file>:<line>[:<col>] | mint --version"
+            "usage: mint init [path] | mint doctor [project-directory] | mint build [project-directory] | mint schema <file.mint> | mint map <out-file>:<line>[:<col>] | mint --version"
                 .into(),
         ),
     }

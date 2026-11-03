@@ -479,3 +479,85 @@ fn registry_collision_does_not_overwrite_class() {
     assert!(!root.join("out/shared/Classes.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn init_scaffolds_a_buildable_strict_project_without_overwriting() {
+    let root = temp();
+    fs::remove_file(root.join("default.project.json")).unwrap();
+    let init = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("init")
+            .arg(&root)
+            .output()
+            .unwrap()
+    };
+    let output = init();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        fs::read_to_string(root.join("src/Hello.mint"))
+            .unwrap()
+            .starts_with("--!strict\n")
+    );
+    assert!(root.join("definitions/globalTypes.d.luau").is_file());
+    assert!(root.join("out/.luaurc").is_file());
+    let build = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let config = fs::read(root.join("mint.config")).unwrap();
+    assert!(!init().status.success());
+    assert_eq!(config, fs::read(root.join("mint.config")).unwrap());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_validates_config_tools_and_versions() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temp();
+    fs::remove_file(root.join("default.project.json")).unwrap();
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("init")
+            .arg(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    for (name, version) in [("luau-lsp", "1.70.1"), ("rojo", "Rojo 7.7.1")] {
+        let file = bin.join(name);
+        fs::write(&file, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("doctor")
+            .arg(&root)
+            .env("PATH", &bin)
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::write(bin.join("rojo"), "#!/bin/sh\necho Rojo 7.7.0\n").unwrap();
+    let output = run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("expected 7.7.1"));
+    fs::remove_dir_all(root).unwrap();
+}

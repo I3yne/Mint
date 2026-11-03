@@ -238,3 +238,8 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 - [x] Cache generated class output/maps with exact source, dependency schemas, config, imports, target, parent use and compiler executable fingerprint; verify key and artifact checksums before reuse. Full indexing and diagnostics still run. CLI reports compiled/reused/written counts and cache hits retain warnings.
 - [x] Integration tests cover warm reuse, mtime preservation, body versus dependency-schema invalidation, tampered output restoration, stale cleanup, untouched files, unsafe manifest paths, symlinks, and registry collisions. Targeted tests, clippy, both class and Rojo analyzer/runtime scripts pass.
 - [ ] Next: implement `--watch`, then init/doctor/check and basic example acceptance. Additional scoped-reference and direct service-call refinements remain.
+
+### M4 project scaffolding and doctor checkpoint
+- [x] `mint init [path]` creates strict sample source, commented config, Rojo project, strict `.luaurc`, ignore rules, output side directories and an embedded Roblox definitions snapshot. It refuses existing files or linked directories. D014 documents the definitions snapshot.
+- [x] `mint doctor [path]` validates configuration, source, Rojo JSON, definitions, luau-lsp and Rojo availability and exact plan versions. Tests use fake executables and verify mismatches fail; the sandbox's accepted Rojo fallback is intentionally reported as a mismatch.
+- [ ] Next: implement `mint check`, example acceptance and `--watch`. An initial attempt to bootstrap `notify` exposed missing GitHub mirrors for GitLab-hosted BSD-only transitive crates; no dependency or half-working watcher was committed. Revisit using a reproducible cross-platform dependency source.

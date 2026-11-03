@@ -73,3 +73,6 @@ A plain `.luau` file's exact first-line `--@server`, `--@client`, or `--@shared`
 - Choice: Keep the specified Roblox lazy `__index`/require design and issue non-fatal MINT0603 for `--target lune` with `registry = lazy`. Test true load-once behavior with a synchronous test-only require stub, and test real module identity/caching in Lune after preloading. The lazy facade is `{[string]: any}`, so its field types intentionally degrade.
 - Reason: Changing lazy registries to eager loading for Lune would silently violate their semantics. The sandbox's fallback Lune is not the pinned 0.11.1; Studio and the pinned version need separate verification.
 - How to flip: If owner verification shows non-yielding first-load support, remove the warning and preloads; if Studio exhibits the same failure, redesign the registry API instead of silently loading eagerly.
+
+### D014 — Self-contained initialized projects
+`mint init` embeds the repository's current Roblox definitions snapshot into `definitions/globalTypes.d.luau` and configures `luau-lsp` from PATH, so generated projects can be analyzed without a Mint checkout. The definitions are a snapshot, not automatically updated; replace the file with current compatible definitions when needed. Initialization refuses to overwrite existing scaffold files.
