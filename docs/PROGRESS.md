@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Vertical slice works, but M1–M3 are not complete.** `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** implement M3 flattened inheritance and `super` using the project index, parent `__fields`/method metadata and override diagnostics; add inherited-identity coverage. Then complete M3 acceptance checks before M4 auto-import, Rojo mapping and build integration. Source maps anchor generated replacement text to its originating span; improving mapping within prepass-generated expressions can be handled when narrowing/source-map refinements are added.
+**Next exact step:** implement M3 flattened inheritance and `super` using the project index and parent `__fields`/method metadata (override/privacy diagnostics are in place); add inherited-identity coverage. Then complete M3 acceptance checks before M4 auto-import, Rojo mapping and build integration. Source maps anchor generated replacement text to its originating span; improving mapping within prepass-generated expressions can be handled when narrowing/source-map refinements are added.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -154,3 +154,7 @@ Implement private local functions and statics first, then flattened inheritance/
 - [x] Emit versioned `.mint/maps/<side>/<path>.mintmap` outside `out/` with line counts, Unicode column-shift edits and generated ranges. The configured cache must not overlap the source/output directories and symlink checks apply to map writes.
 - [x] Carry resolver edit offsets through prepass transformations and skeleton/prologue edits; generated replacement text maps to its originating source span, not a fabricated interior location. Added `mint map <out-file>:<line>[:<col>]` and CLI tests for rewritten body columns and constructor blame.
 - [x] Targeted core/CLI tests and workspace clippy pass. Golden integration asserts preserved body lines and output line count.
+
+### M3 inheritance validation checkpoint
+- [x] The project index validates required/invalid overrides (MINT0210/MINT0211), inherited field conflicts, and bare/explicit references to private parent members (MINT0212), respecting local shadows. Inheritance emission remains intentionally blocked until the parent factory and method-table work lands.
+- [x] Targeted project loader tests cover missing/extra override, private fields/methods, and local shadowing.

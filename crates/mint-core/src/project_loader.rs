@@ -4,6 +4,7 @@ use crate::{
     config::Side,
     diagnostics::{Diagnostic, Result, Span},
     project::{ProjectClass, ProjectIndex},
+    schema::MethodKind,
     skeleton::{self, ParsedClass},
 };
 use std::path::{Path, PathBuf};
@@ -195,6 +196,172 @@ pub fn index_sources(
             .into());
         }
     }
+    // Check inherited visibility and override declarations against the indexed
+    // parent before any output is emitted.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let parent_id = if schema.parent == "Object" {
+            None
+        } else {
+            let relative = inputs[id]
+                .0
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(&schema.parent)
+                .with_extension("mint");
+            index
+                .resolve(&schema.parent, &schema.side)
+                .or_else(|| inputs.iter().position(|(p, _)| *p == relative))
+        };
+        let parent = parent_id.map(|n| &parsed[n].header.schema);
+        let visible_methods: Vec<_> = parent
+            .into_iter()
+            .flat_map(|p| p.methods.iter())
+            .filter(|m| !matches!(m.kind, MethodKind::Private))
+            .collect();
+        for function in &class.functions {
+            let inherited = visible_methods.iter().find(|m| m.name == function.name);
+            let span = Span::new(&inputs[id].1, function.header.start, function.header.end);
+            if inherited.is_some() && !matches!(function.kind, MethodKind::Override) {
+                return Err(Diagnostic::error(
+                    "MINT0210",
+                    &inputs[id].0,
+                    &inputs[id].1,
+                    span,
+                    format!(
+                        "'{}' overrides a parent method without 'override'",
+                        function.name
+                    ),
+                    "add override before func",
+                )
+                .into());
+            }
+            if inherited.is_none() && matches!(function.kind, MethodKind::Override) {
+                let hint = crate::diagnostics::did_you_mean(
+                    &function.name,
+                    visible_methods.iter().map(|m| m.name.as_str()),
+                )
+                .map(|s| format!("; did you mean '{s}'?"))
+                .unwrap_or_default();
+                return Err(Diagnostic::error(
+                    "MINT0211",
+                    &inputs[id].0,
+                    &inputs[id].1,
+                    span,
+                    format!("'{}' has no matching parent method{hint}", function.name),
+                    "remove override or choose an existing parent method",
+                )
+                .into());
+            }
+            if inherited.is_some_and(|m| matches!(m.kind, MethodKind::Static))
+                && matches!(function.kind, MethodKind::Override)
+            {
+                return Err(Diagnostic::error(
+                    "MINT0211",
+                    &inputs[id].0,
+                    &inputs[id].1,
+                    span,
+                    "overriding a static function with an instance function is unsupported",
+                    "choose a different name",
+                )
+                .into());
+            }
+        }
+        if let Some(parent) = parent {
+            for field in &class.fields {
+                if parent.fields.iter().any(|f| f.name == field.name) {
+                    return Err(Diagnostic::error(
+                        "MINT0210",
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        Span::new(&inputs[id].1, field.range.start, field.range.end),
+                        format!("field '{}' conflicts with an inherited field", field.name),
+                        "rename the child field",
+                    )
+                    .into());
+                }
+            }
+            let inaccessible: Vec<_> = parent
+                .fields
+                .iter()
+                .filter(|f| f.private)
+                .map(|f| f.name.as_str())
+                .chain(
+                    parent
+                        .methods
+                        .iter()
+                        .filter(|m| matches!(m.kind, MethodKind::Private))
+                        .map(|m| m.name.as_str()),
+                )
+                .collect();
+            for function in &class.functions {
+                let original = &inputs[id].1[function.body.clone()];
+                let lowered = prepass::transform(
+                    &inputs[id].0,
+                    original,
+                    &inputs[id].1,
+                    function.body.start,
+                )?;
+                let params: Vec<_> = function
+                    .params
+                    .iter()
+                    .map(|p| ParamSpec {
+                        name: p.name.clone(),
+                        source_location: None,
+                    })
+                    .collect();
+                let body = format!("\n{}", lowered.text);
+                if let Ok(references) = free_references(&body, &params, function.line) {
+                    for reference in references {
+                        if inaccessible.contains(&reference.name.as_str())
+                            && !schema.fields.iter().any(|f| f.name == reference.name)
+                            && !schema.methods.iter().any(|m| m.name == reference.name)
+                        {
+                            return Err(Diagnostic::error(
+                                "MINT0212",
+                                &inputs[id].0,
+                                &inputs[id].1,
+                                lowered.original_span(
+                                    &inputs[id].1,
+                                    function.body.start,
+                                    reference.location.line.saturating_sub(function.line).max(1),
+                                    reference.location.column,
+                                ),
+                                format!("parent member '{}' is private", reference.name),
+                                "use a public parent method instead",
+                            )
+                            .into());
+                        }
+                    }
+                }
+                let tokens = crate::lexer::tokenize(&inputs[id].0, original)?;
+                let tokens: Vec<_> = tokens
+                    .iter()
+                    .filter(|t| !t.trivia && !t.text.is_empty())
+                    .collect();
+                for window in tokens.windows(3) {
+                    if matches!(window[0].text, "self" | "super")
+                        && matches!(window[1].text, "." | ":")
+                        && inaccessible.contains(&window[2].text)
+                    {
+                        return Err(Diagnostic::error(
+                            "MINT0212",
+                            &inputs[id].0,
+                            &inputs[id].1,
+                            Span::new(
+                                &inputs[id].1,
+                                function.body.start + window[2].span.start,
+                                function.body.start + window[2].span.end,
+                            ),
+                            format!("parent member '{}' is private", window[2].text),
+                            "use a public parent method instead",
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+    }
     Ok((index, parsed))
 }
 #[cfg(test)]
@@ -265,5 +432,35 @@ mod tests {
             ),
         ];
         assert!(index_sources(&inputs, Some(Side::Shared)).is_ok());
+    }
+    #[test]
+    fn override_and_private_parent_diagnostics() {
+        let parent = input(
+            "A.mint",
+            "className Base\nprivate var secret := 1\nfunc Move()\nend\nprivate func Calc()\nend\n",
+        );
+        let check = |child: &str| {
+            index_sources(
+                &[parent.clone(), input("B.mint", child)],
+                Some(Side::Shared),
+            )
+            .unwrap_err()
+            .0[0]
+                .code
+        };
+        assert_eq!(check("extends Base\nfunc Move()\nend\n"), "MINT0210");
+        assert_eq!(
+            check("extends Base\noverride func Mov()\nend\n"),
+            "MINT0211"
+        );
+        assert_eq!(
+            check("extends Base\nfunc Bad()\n print(secret)\nend\n"),
+            "MINT0212"
+        );
+        assert_eq!(
+            check("extends Base\nfunc Bad()\n self:Calc()\nend\n"),
+            "MINT0212"
+        );
+        assert!(index_sources(&[parent, input("B.mint", "extends Base\noverride func Move()\nend\nfunc Safe()\n local secret = 1\n print(secret)\nend\n")], Some(Side::Shared)).is_ok());
     }
 }
