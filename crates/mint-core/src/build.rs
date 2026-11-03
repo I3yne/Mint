@@ -49,6 +49,32 @@ fn discover(dir: &Path, root: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     }
     Ok(())
 }
+fn passthrough_side(path: &Path, bytes: &[u8]) -> crate::config::Side {
+    use crate::config::Side;
+    let first = bytes
+        .split(|byte| *byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    match std::str::from_utf8(first).ok().map(str::trim) {
+        Some("--@server") => Side::Server,
+        Some("--@client") => Side::Client,
+        Some("--@shared") => Side::Shared,
+        _ if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with(".server.luau")) =>
+        {
+            Side::Server
+        }
+        _ if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with(".client.luau")) =>
+        {
+            Side::Client
+        }
+        _ => Side::Shared,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BuildTarget {
     Roblox,
@@ -150,10 +176,12 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
     let mut maps = Vec::new();
     for rel in files {
         let path = src.join(&rel);
-        let source = fs::read_to_string(&path).map_err(|e| io_error(&path, e))?;
         if path.extension().is_some_and(|e| e == "luau") {
-            outputs.push((out.join("shared").join(&rel), source));
+            let bytes = fs::read(&path).map_err(|e| io_error(&path, e))?;
+            let side = passthrough_side(&path, &bytes);
+            outputs.push((out.join(side.as_str()).join(&rel), bytes));
         } else {
+            let source = fs::read_to_string(&path).map_err(|e| io_error(&path, e))?;
             inputs.push((path, source));
         }
     }
@@ -255,8 +283,8 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
             .replace('\\', "/");
         let map = SourceMap::from_offsets(source_rel, source, &output, &offsets, &compiled);
         let contents = serde_json::to_string_pretty(&map).expect("source map serializes");
-        maps.push((map_path, contents));
-        outputs.push((target, output));
+        maps.push((map_path, contents.into_bytes()));
+        outputs.push((target, output.into_bytes()));
     }
     let mut paths = std::collections::BTreeSet::new();
     for (path, _) in outputs.iter().chain(&maps) {

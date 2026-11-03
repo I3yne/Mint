@@ -245,3 +245,36 @@ fn uninitialized_field_is_warning_not_build_failure() {
     assert!(root.join("out/shared/Warn.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn passthrough_files_preserve_bytes_and_side_annotations() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let files: &[(&str, &[u8], &str)] = &[
+        ("A.luau", b"--@server\nthis is not parsed\xff", "server"),
+        ("B.client.luau", b"return 2\n", "client"),
+        ("C.server.luau", b"--@shared\nreturn 3\n", "shared"),
+        ("D.luau", b"return 4\n", "shared"),
+        ("E.luau", b"--@client\nreturn 5\n", "client"),
+    ];
+    for (name, contents, _) in files {
+        fs::write(root.join("src").join(name), contents).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for (name, contents, side) in files {
+        assert_eq!(
+            fs::read(root.join("out").join(side).join(name)).unwrap(),
+            *contents
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}

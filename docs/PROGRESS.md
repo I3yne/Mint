@@ -209,3 +209,7 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 ### M4 Rojo mapping and cross-root imports checkpoint
 - [x] Load the configured Rojo project tree, map output paths through nearest `$path` entries, reject ambiguous/unmapped modules, and generate same-service `script.Parent` or cross-service `game:GetService` requires. `clientWaitForChild` is honored for client-to-shared imports; Lune continues to use relative paths. Nested project inclusions are explicitly deferred in D011.
 - [x] The Rojo fixture covers shared-to-shared imports, client-to-shared imports and server inheritance from shared. It passes `rojo build`, sourcemap-based luau-lsp analysis under both solvers, and Lune runtime using `--target lune`. A second build verifies opt-in WaitForChild emission. Both Rojo scripts are part of `check-all.sh`.
+
+### M4 Luau passthrough checkpoint
+- [x] Preserve `.luau` bytes without parsing or UTF-8 conversion, route first-line side annotations and Roblox filename suffixes to the correct output root, and retain filenames/directories. D012 records marker precedence.
+- [x] CLI integration covers all three sides, suffixes, explicit marker precedence, and non-UTF-8 bytes; targeted tests and workspace clippy pass.

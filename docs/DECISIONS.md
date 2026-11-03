@@ -64,3 +64,6 @@ Inherited constructors obtain a fresh table from the generated parent `__fields(
 - Choice: Resolve each output path through the nearest `$path` mapping in the configured Rojo project tree, use `script.Parent` paths within a service and `game:GetService` across services, and reject missing/ambiguous mappings with MINT0602. Lune uses relative filesystem requires and ignores Rojo. Nested Rojo project inclusions are not yet expanded; an unmapped output fails rather than guessing.
 - Reason: Rojo may place sibling output roots under unrelated services or rename their mounted folders. File-relative paths alone are not safe across roots.
 - How to flip: Extend the mapping loader to traverse included projects, retaining ambiguity checks and the same integration fixture.
+
+### D012 — Passthrough side precedence
+A plain `.luau` file's exact first-line `--@server`, `--@client`, or `--@shared` marker takes precedence over its `.server.luau`/`.client.luau` suffix; otherwise the suffix determines the side, and an unmarked file is shared. Contents are copied byte-for-byte and never parsed. To flip the precedence, change `passthrough_side` and its integration test.
