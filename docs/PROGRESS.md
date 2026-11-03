@@ -92,7 +92,7 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 
 **Vertical slice works, but M1–M3 are not complete.** `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
 
-**Next exact step:** extend `crates/mint-core/src/skeleton.rs` to parse enum/struct files and multi-line top-level Luau/local functions without losing source spans; add golden/error fixtures for modifier/annotation order, nested blocks and parser failures. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
+**Next exact step:** add M1 golden/error fixtures for modifier and annotation order, nested blocks, parser failures and parser/index integration; implement pending annotations and correct precise diagnostic codes. Then connect import/inheritance edges and side diagnostics to `build.rs`, before expanding the M2 resolver (private/static/super, unknown names, `is`/`match` prepass) and M3 codegen (inheritance, private/static members and source maps). Continue to run targeted Cargo tests while iterating and `scripts/check-all.sh` at subtask boundaries.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -109,3 +109,9 @@ The owner accepted sandbox fallback tool versions and designated `vendor/` as th
 - Added preliminary parser/index/build integration, duplicate named-class diagnostics, public-method and field body rewriting, parameter-shadow and method-value errors, simple inference and complex-default helpers. Added the CLI `build` and `schema` commands. Source mapping and full import graph resolution remain open.
 - Added a golden fixture, CLI error/integration tests and `scripts/check-slice.sh`: the generated output passes `luau-lsp` with both solvers and runs in Lune with field mutation, default arguments and a method call. `scripts/check-all.sh` runs the full slice on the owner-approved fallback toolchain.
 - The sandbox fallback is accepted permanently by the owner; local verification of the original pins is listed in `STUDIO_TODO.md`. Existing `vendor/` is authoritative. No vendor sources were modified or copied.
+
+### M1 subtask checkpoint — data files and top-level Luau
+- [x] Parse enum/struct files into typed data-file structures with source spans and duplicate/unterminated diagnostics (code generation remains M7).
+- [x] Preserve multiline top-level locals, local functions and type declarations as source spans; reject helper captures with MINT0310.
+- [ ] Complete annotation handling, parser/error fixtures, and project-index integration before declaring M1 done.
+- Targeted `cargo test -p mint-core skeleton`, `data_file`, and `codegen` pass.

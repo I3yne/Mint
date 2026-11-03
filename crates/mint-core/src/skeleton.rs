@@ -565,17 +565,54 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
             ));
         }
         if matches!(kind, "local" | "type" | "export") {
-            if ts[i..line_stop].iter().any(|t| t.text == "function") {
-                return Err(diag(
+            // Find the shortest complete sequence of whole source lines accepted
+            // by full-moon. This preserves multiline tables, closures and types
+            // without guessing where their nested Luau expressions terminate.
+            let start_byte = ts[start].span.start;
+            let mut probe = line_stop;
+            let mut accepted = None;
+            loop {
+                let last = if probe > start {
+                    ts[probe - 1].span.start
+                } else {
+                    start_byte
+                };
+                let end_byte = line_end(source, last);
+                let slice = &source[start_byte..end_byte];
+                let balanced = {
+                    let mut depth = 0i32;
+                    for token in &ts[start..probe] {
+                        match token.text {
+                            "(" | "{" | "[" => depth += 1,
+                            ")" | "}" | "]" => depth -= 1,
+                            _ => {}
+                        }
+                    }
+                    depth == 0
+                };
+                if balanced && full_moon::parse(slice).is_ok() {
+                    accepted = Some((probe, end_byte));
+                    break;
+                }
+                if probe >= ts.len() {
+                    break;
+                }
+                let next_line = ts[probe].span.line;
+                while probe < ts.len() && ts[probe].span.line == next_line {
+                    probe += 1;
+                }
+            }
+            let (next, end_byte) = accepted.ok_or_else(|| {
+                diag(
                     path,
                     source,
-                    ts[i].span.clone(),
-                    "top-level local functions are not yet supported",
-                    "move this helper into a private func",
-                ));
-            }
-            passthrough.push(ts[start].span.start..line_end(source, ts[start].span.start));
-            i = line_stop;
+                    ts[start].span.clone(),
+                    "invalid or unterminated top-level Luau declaration",
+                    "complete the local or type declaration; move executable code into a func",
+                )
+            })?;
+            passthrough.push(start_byte..end_byte);
+            i = next;
             continue;
         }
         return Err(Diagnostic::error(
@@ -628,5 +665,34 @@ mod tests {
         .unwrap();
         assert_eq!(c.header.schema.ons[0].order.after, ["Foo", "Bar"]);
         assert_eq!(c.header.schema.ons[0].order.priority, Some(-2));
+    }
+    #[test]
+    fn preserves_multiline_toplevel_declarations() {
+        let source = "local values = {\n  first = 1,\n  second = 2,\n}\nlocal function helper(x: number)\n if x > 0 then\n  return x\n end\n return 0\nend\ntype Pair = {\n a: number,\n b: number,\n}\nvar hp := 1\n";
+        let parsed = parse_class(Path::new("Example.mint"), source, Some(Side::Shared)).unwrap();
+        assert_eq!(parsed.passthrough.len(), 3);
+        assert!(source[parsed.passthrough[1].clone()].contains("return 0\nend"));
+        assert_eq!(parsed.fields.len(), 1);
+    }
+    #[test]
+    fn rejects_unterminated_toplevel_luau() {
+        let source = "local function helper()\n return 1\nvar hp := 1\n";
+        assert!(parse_class(Path::new("Example.mint"), source, Some(Side::Shared)).is_err());
+    }
+}
+
+/// Parse any Mint file without conflating data declarations with classes.
+#[derive(Debug)]
+pub enum ParsedFile {
+    Class(ParsedClass),
+    Data(crate::data_file::DataFile),
+}
+pub fn parse_file(path: &Path, source: &str, default_side: Option<Side>) -> Result<ParsedFile> {
+    let header = parse_header(path, source, default_side.clone())?;
+    match header.kind {
+        FileKind::Class => parse_class(path, source, default_side).map(ParsedFile::Class),
+        FileKind::Enum | FileKind::Struct => {
+            crate::data_file::parse(path, source).map(ParsedFile::Data)
+        }
     }
 }

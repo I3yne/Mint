@@ -203,6 +203,54 @@ pub fn compile(
         .iter()
         .map(|f| f.name.clone())
         .collect::<Vec<_>>();
+    // Plain file-level helpers are not rewritten. Reject captures of class
+    // members rather than producing an unresolved or accidentally global name.
+    let method_names = schema
+        .methods
+        .iter()
+        .map(|m| m.name.clone())
+        .collect::<Vec<_>>();
+    for range in &class.passthrough {
+        let declaration = &source[range.clone()];
+        let tokens = tokenize(path, declaration)?;
+        let words: Vec<_> = tokens
+            .iter()
+            .filter(|t| !t.trivia && !t.text.is_empty())
+            .collect();
+        if words.first().is_some_and(|t| t.text == "local")
+            && words.get(1).is_some_and(|t| t.text == "function")
+        {
+            let first_line = Span::new(source, range.start, range.end).line;
+            let body = if first_line == 1 {
+                declaration.to_owned()
+            } else {
+                format!("\n{declaration}")
+            };
+            if let Err(errors) = resolve_body_with_methods(
+                &body,
+                &field_names,
+                &method_names,
+                &[],
+                first_line.saturating_sub(1),
+            ) {
+                return Err(Diagnostics(
+                    errors
+                        .into_iter()
+                        .map(|d| {
+                            Diagnostic::error(
+                                "MINT0310",
+                                path,
+                                source,
+                                Span::at_line_column(source, d.location.line, d.location.column),
+                                d.message,
+                                "move the helper into a private func or pass values explicitly",
+                            )
+                        })
+                        .collect(),
+                ));
+            }
+        }
+    }
     for f in &class.functions {
         if f.name == "new" {
             return Err(err(
@@ -431,5 +479,12 @@ mod tests {
     fn no_silent_unsupported_codegen() {
         let src = "signal Died()\n";
         assert!(compile(Path::new("A.mint"), src, Some(Side::Shared)).is_err());
+    }
+    #[test]
+    fn plain_helpers_cannot_capture_fields() {
+        let source = "local function helper()\n return hp\nend\nvar hp := 1\n";
+        let error = compile(Path::new("A.mint"), source, Some(Side::Shared)).unwrap_err();
+        assert_eq!(error.0[0].code, "MINT0310");
+        assert_eq!((error.0[0].span.line, error.0[0].span.column), (2, 9));
     }
 }
