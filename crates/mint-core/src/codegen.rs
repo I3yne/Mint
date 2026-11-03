@@ -226,13 +226,18 @@ pub fn compile(
             "use either private or static for this field",
         ));
     }
-    if let Some(field) = class.fields.iter().find(|field| field.name == "new") {
+    if let Some(field) = class.fields.iter().find(|field| {
+        matches!(
+            field.name.as_str(),
+            "new" | "is" | "cast" | "__fields" | "__methods" | "__parent" | "__index"
+        )
+    }) {
         return Err(err(
             path,
             source,
             Span::new(source, field.range.start, field.range.end),
             "MINT0101",
-            "new is reserved for the constructor",
+            format!("'{}' is reserved for generated class machinery", field.name),
             "rename this field",
         ));
     }
@@ -393,13 +398,16 @@ pub fn compile(
         .map(|f| f.name.clone())
         .collect::<Vec<_>>();
     for f in &class.functions {
-        if f.name == "new" {
+        if matches!(
+            f.name.as_str(),
+            "new" | "is" | "cast" | "__fields" | "__methods" | "__parent" | "__index"
+        ) {
             return Err(err(
                 path,
                 source,
                 Span::new(source, f.header.start, f.header.end),
                 "MINT0101",
-                "new is reserved for the constructor",
+                format!("'{}' is reserved for generated class machinery", f.name),
                 "rename this func",
             ));
         }
@@ -631,7 +639,13 @@ pub fn compile(
     if init.is_some() {
         out.push_str(&format!("    self:_init({args})\n"));
     }
-    let mut class_members = vec![format!("new: ({decl}) -> {name}")];
+    out.push_str("    return self\nend\n");
+    out.push_str(&format!("function {name}.is(obj: any): boolean\n    if type(obj) ~= \"table\" then return false end\n    local mt = getmetatable(obj) :: any\n    return mt == {name} or (type(mt) == \"table\" and mt.__parent == {name})\nend\nfunction {name}.cast(obj: any): {name}?\n    if {name}.is(obj) then return obj :: {name} end\n    return nil\nend\n"));
+    let mut class_members = vec![
+        format!("new: ({decl}) -> {name}"),
+        "is: (obj: any) -> boolean".into(),
+        format!("cast: (obj: any) -> {name}?"),
+    ];
     for (field, ty) in schema
         .fields
         .iter()
@@ -653,7 +667,7 @@ pub fn compile(
         ));
     }
     out.push_str(&format!(
-        "    return self\nend\ntype {name}Class = {{ {} }}\nreturn {name} :: {name}Class\n",
+        "type {name}Class = {{ {} }}\nreturn {name} :: {name}Class\n",
         class_members.join(", ")
     ));
     Ok((out, class))
@@ -735,5 +749,20 @@ mod tests {
                 .code,
             "MINT0311"
         );
+    }
+    #[test]
+    fn identity_helpers_and_reserved_names() {
+        let (out, _) =
+            compile(Path::new("Hero.mint"), "var hp := 1\n", Some(Side::Shared)).unwrap();
+        assert!(out.contains("function Hero.is(obj: any): boolean"));
+        assert!(out.contains("function Hero.cast(obj: any): Hero?"));
+        assert!(full_moon::parse(&out).is_ok());
+        let error = compile(
+            Path::new("Hero.mint"),
+            "func cast()\nend\n",
+            Some(Side::Shared),
+        )
+        .unwrap_err();
+        assert_eq!(error.0[0].code, "MINT0101");
     }
 }

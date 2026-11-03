@@ -32,5 +32,14 @@ function Warrior.new(start: number): Warrior
     self:_init(start)
     return self
 end
-type WarriorClass = { new: (start: number) -> Warrior, count: number, BumpCount: () -> () }
+function Warrior.is(obj: any): boolean
+    if type(obj) ~= "table" then return false end
+    local mt = getmetatable(obj) :: any
+    return mt == Warrior or (type(mt) == "table" and mt.__parent == Warrior)
+end
+function Warrior.cast(obj: any): Warrior?
+    if Warrior.is(obj) then return obj :: Warrior end
+    return nil
+end
+type WarriorClass = { new: (start: number) -> Warrior, is: (obj: any) -> boolean, cast: (obj: any) -> Warrior?, count: number, BumpCount: () -> () }
 return Warrior :: WarriorClass
