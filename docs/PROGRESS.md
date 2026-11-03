@@ -88,7 +88,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 
 ## Current checkpoint
 
-M1 in progress: config parsing, ariadne-based diagnostics, versioned schema, lossless contextual lexer, and a preliminary side-aware index with explicit import-cycle detection have unit tests. The skeleton parser, parser/index integration and golden/error harness remain unimplemented. Next implement `parser` according to sections 5 and 6; avoid presenting M1 as complete. Run `scripts/setup-tools.sh` then `scripts/check-all.sh`. M0's clean-checkout and fully pinned checks remain outstanding.
+M1 in progress: config parsing, ariadne-based diagnostics, versioned schema, lossless contextual lexer, and a preliminary side-aware index with explicit import-cycle detection have unit tests. Initial header parsing and enum/struct recognition have unit tests; field/function/signal/on parsing, parser/index integration and golden/error harness remain unimplemented. Next extend `parser` to parse declarations and blocks according to sections 5 and 6; avoid presenting M1 as complete. Run `scripts/setup-tools.sh` then `scripts/check-all.sh`. M0's clean-checkout and fully pinned checks remain outstanding.
 
 ## Session 2026-11-03 — M1 partial checkpoint
 
@@ -96,3 +96,5 @@ M1 in progress: config parsing, ariadne-based diagnostics, versioned schema, los
 - Corrected service generation to include the API dump's Service-tagged set (344 entries); tag membership is not a security or side guarantee.
 - `scripts/setup-tools.sh && scripts/check-all.sh` passed on this host using explicitly identified fallback versions. `MINT_REQUIRE_PINNED_TOOLS=1 scripts/check-all.sh` correctly fails; exact pinned verification and clean-checkout setup remain open.
 - The baseline check covers Rust formatting, clippy, 16 Rust tests and data regeneration only; it does not yet establish analyzer-clean output, runtime behavior, examples or VSIX packaging.
+
+- Added an incremental header parser with contextual recognition, side/header validation, names/tags/services/pool metadata and enum/struct kind detection. This is not yet a complete skeleton parser; member declarations and bodies are the next work item. Rust suite now has 20 passing tests on the marked fallback.

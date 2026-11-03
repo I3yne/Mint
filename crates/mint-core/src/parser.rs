@@ -1,0 +1,262 @@
+//! Incremental Mint skeleton parser. Header parsing is implemented here first;
+//! declaration and body parsing are deliberately not exposed as complete yet.
+use crate::{
+    config::{Side, valid_identifier},
+    diagnostics::{Diagnostic, Diagnostics, Result, Span},
+    lexer::{Token, tokenize},
+    schema::ClassSchema,
+};
+use std::{collections::BTreeSet, path::Path};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Class,
+    Enum,
+    Struct,
+}
+#[derive(Debug)]
+pub struct Header {
+    pub schema: ClassSchema,
+    pub kind: FileKind,
+    /// Start byte of the first declaration (or source length).
+    pub member_offset: usize,
+    pub services: Vec<String>,
+    pub pool_capacity: Option<usize>,
+    pub pooled: bool,
+}
+
+/// Parse only header lines. Header words are contextual: e.g. `name = 5`
+/// terminates the header instead of being interpreted as a naming directive.
+pub fn parse_header(path: &Path, source: &str, default_side: Option<Side>) -> Result<Header> {
+    let tokens = tokenize(path, source)?;
+    let mut by_line: Vec<Vec<&Token<'_>>> = vec![];
+    for token in &tokens {
+        if token.trivia || token.text.is_empty() {
+            continue;
+        }
+        let line = token.span.line;
+        if by_line.len() < line {
+            by_line.resize_with(line, Vec::new);
+        }
+        by_line[line - 1].push(token);
+    }
+    let file_name = path.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+    let mut schema = ClassSchema::new(
+        file_name,
+        path.display().to_string(),
+        default_side.clone().unwrap_or(Side::Shared),
+    );
+    let mut header = Header {
+        schema: schema.clone(),
+        kind: FileKind::Class,
+        member_offset: source.len(),
+        services: vec![],
+        pool_capacity: None,
+        pooled: false,
+    };
+    let mut seen = BTreeSet::new();
+    let mut explicit_side = false;
+    let mut errors = Diagnostics::default();
+    for line in by_line.iter().filter(|line| !line.is_empty()) {
+        let first = line[0].text;
+        if matches!(first, "enum" | "struct") && seen.is_empty() {
+            header.kind = if first == "enum" {
+                FileKind::Enum
+            } else {
+                FileKind::Struct
+            };
+            header.member_offset = line[0].span.start;
+            break;
+        }
+        let (key, args) =
+            if first == "@" && line.len() >= 2 && matches!(line[1].text, "server" | "client") {
+                ("side", &line[1..])
+            } else if matches!(
+                first,
+                "extends" | "className" | "name" | "tags" | "service" | "pooled"
+            ) && (line.len() == 1
+                || (first == "pooled" && line[1].text.parse::<usize>().is_ok())
+                || (first != "pooled" && valid_identifier(line[1].text)))
+            {
+                (
+                    if first == "name" { "className" } else { first },
+                    &line[1..],
+                )
+            } else if matches!(first, "dynamic" | "tracked")
+                && line.get(1).is_some_and(|t| t.text == "tags")
+            {
+                (
+                    if first == "dynamic" {
+                        "dynamic tags"
+                    } else {
+                        "tracked tags"
+                    },
+                    &line[2..],
+                )
+            } else {
+                header.member_offset = line[0].span.start;
+                break;
+            };
+        let span = Span::new(source, line[0].span.start, line.last().unwrap().span.end);
+        let mut error = |message: String, fix: &str| {
+            errors.push(Diagnostic::error(
+                "MINT0101",
+                path,
+                source,
+                span.clone(),
+                message,
+                fix,
+            ))
+        };
+        if !seen.insert(key) {
+            error(
+                format!("duplicate header '{key}'"),
+                "write each header only once",
+            );
+            continue;
+        }
+        match key {
+            "side" => {
+                if args.len() != 1 {
+                    error(
+                        "side annotation must be on its own line".into(),
+                        "write @server or @client on its own line",
+                    );
+                } else {
+                    schema.side = if args[0].text == "server" {
+                        Side::Server
+                    } else {
+                        Side::Client
+                    };
+                    explicit_side = true;
+                }
+            }
+            "extends" | "className" => {
+                if args.len() != 1 || !valid_identifier(args[0].text) {
+                    error(
+                        format!("'{key}' expects one identifier"),
+                        "write the header followed by one class name",
+                    );
+                } else if key == "extends" {
+                    schema.parent = args[0].text.into();
+                } else {
+                    schema.class_name = Some(args[0].text.into());
+                }
+            }
+            "dynamic tags" => {
+                if !args.is_empty() {
+                    error(
+                        "dynamic tags does not take a list".into(),
+                        "write dynamic tags on its own line",
+                    );
+                } else {
+                    schema.dynamic_tags = true;
+                }
+            }
+            "tags" | "tracked tags" | "service" => match parse_name_list(args) {
+                Some(names) if key == "tags" => schema.tags = names,
+                Some(names) if key == "tracked tags" => schema.tracked_tags = names,
+                Some(names) => header.services = names,
+                None => error(
+                    format!("'{key}' requires a comma-separated list of names"),
+                    "write names separated by commas",
+                ),
+            },
+            "pooled" => {
+                header.pooled = true;
+                if args.is_empty() {
+                    continue;
+                }
+                if args.len() == 1
+                    && let Ok(n) = args[0].text.parse::<usize>()
+                    && n > 0
+                {
+                    header.pool_capacity = Some(n);
+                    continue;
+                }
+                error(
+                    "pooled capacity must be a positive integer".into(),
+                    "write pooled or pooled 100",
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+    if default_side.is_none() && !explicit_side && header.kind == FileKind::Class {
+        errors.push(Diagnostic::error(
+            "MINT0101",
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "class has no side annotation",
+            "add @server or @client, or set defaultSide = shared",
+        ));
+    }
+    errors.finish()?;
+    header.schema = schema;
+    Ok(header)
+}
+fn parse_name_list(tokens: &[&Token<'_>]) -> Option<Vec<String>> {
+    if tokens.is_empty() {
+        return None;
+    }
+    let mut result = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if i % 2 == 0 {
+            if !valid_identifier(token.text) {
+                return None;
+            }
+            result.push(token.text.to_owned());
+        } else if token.text != "," {
+            return None;
+        }
+    }
+    if tokens.len().is_multiple_of(2) {
+        None
+    } else {
+        Some(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parses_headers_after_comments() {
+        let source = "--!strict\n--[[ header ]]\n@server\nextends Character\nclassName Warrior\ntags Enemy, Boss\ndynamic tags\ntracked tags Enemy\nservice Players, RunService\npooled 100\nvar hp: number = 10\n";
+        let header =
+            parse_header(Path::new("src/Fighter.mint"), source, Some(Side::Shared)).unwrap();
+        assert_eq!(header.schema.name, "Fighter");
+        assert_eq!(header.schema.class_name.as_deref(), Some("Warrior"));
+        assert_eq!(header.schema.parent, "Character");
+        assert_eq!(header.schema.side, Side::Server);
+        assert_eq!(header.schema.tags, ["Enemy", "Boss"]);
+        assert!(header.schema.dynamic_tags);
+        assert_eq!(header.schema.tracked_tags, ["Enemy"]);
+        assert_eq!(header.services, ["Players", "RunService"]);
+        assert_eq!(header.pool_capacity, Some(100));
+        assert!(source[header.member_offset..].starts_with("var hp"));
+    }
+    #[test]
+    fn name_assignment_is_not_header() {
+        let source = "name = 5\n";
+        let header = parse_header(Path::new("A.mint"), source, Some(Side::Shared)).unwrap();
+        assert_eq!(header.member_offset, 0);
+        assert_eq!(header.schema.class_name, None);
+    }
+    #[test]
+    fn diagnoses_duplicate_and_malformed_headers() {
+        let source = "className Foo\nname Bar\ntags Foo,\n";
+        let errors = parse_header(Path::new("A.mint"), source, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0.len(), 2);
+        assert_eq!(errors.0[0].span.line, 2);
+        assert_eq!(errors.0[1].span.line, 3);
+    }
+    #[test]
+    fn recognizes_enum_and_requires_explicit_side_when_configured() {
+        let parsed =
+            parse_header(Path::new("Color.mint"), "-- test\nenum Color\nend\n", None).unwrap();
+        assert_eq!(parsed.kind, FileKind::Enum);
+        assert!(parse_header(Path::new("A.mint"), "var x = 1\n", None).is_err());
+    }
+}
