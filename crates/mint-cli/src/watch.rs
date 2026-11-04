@@ -10,6 +10,7 @@ struct Paths {
     source: PathBuf,
     project: PathBuf,
     config: PathBuf,
+    plugins: PathBuf,
 }
 fn watch_paths(root: &Path) -> Paths {
     let config = Config::load(root)
@@ -21,6 +22,7 @@ fn watch_paths(root: &Path) -> Paths {
         source: std::fs::canonicalize(&source).unwrap_or(source),
         project: std::fs::canonicalize(&project).unwrap_or(project),
         config: root.join("mint.config"),
+        plugins: root.join("plugins"),
     }
 }
 fn root_for(config: &Path) -> &Path {
@@ -32,6 +34,7 @@ fn relevant(event: &Event, paths: &Paths) -> bool {
     }
     event.paths.iter().any(|path| {
         path.starts_with(&paths.source)
+            || path.starts_with(&paths.plugins)
             || (paths.source.starts_with(path) && path != root_for(&paths.config))
             || path == &paths.project
             || path == &paths.config
@@ -57,6 +60,11 @@ fn subscribe(
                 .watch(source_watch, RecursiveMode::Recursive)
                 .map_err(|e| format!("cannot watch {}: {e}", source_watch.display()))?;
         }
+    }
+    if paths.plugins.is_dir() && !paths.plugins.starts_with(&paths.source) {
+        watcher
+            .watch(&paths.plugins, RecursiveMode::Recursive)
+            .map_err(|e| format!("cannot watch {}: {e}", paths.plugins.display()))?;
     }
     if let Some(parent) = paths.project.parent()
         && parent != root

@@ -459,7 +459,8 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
         .zip(&class.header.schema.fields)
         .filter(|(decl, field)| {
             let ty = field.type_name.as_deref().unwrap_or("any").trim();
-            !field.is_static
+            !decl.synthetic
+                && !field.is_static
                 && !field.ready
                 && decl.initializer.is_none()
                 && !assigned.0.contains(&field.name)
@@ -614,6 +615,7 @@ pub struct Parent<'a> {
 
 pub struct Runtime<'a> {
     pub object_require: &'a str,
+    pub plugins: &'a crate::plugins::PluginSet,
     pub pool_require: Option<&'a str>,
     pub pooled_descendants: bool,
     pub maid_require: Option<&'a str>,
@@ -643,7 +645,10 @@ pub fn compile_project(
     inferred_services: &[&str],
     runtime: Option<Runtime<'_>>,
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
-    let class = parse_class(path, source, default_side)?;
+    let mut class = parse_class(path, source, default_side)?;
+    if let Some(runtime) = &runtime {
+        runtime.plugins.apply_fields(path, source, &mut class)?;
+    }
     let schema = &class.header.schema;
     let parent_dynamic_tags = parent
         .as_ref()
@@ -1096,6 +1101,10 @@ pub fn compile_project(
                 | "__pool"
                 | "__mintGeneration"
                 | "__mintReadyThread"
+                | "__mintPluginDestroying"
+                | "__plugin_init"
+                | "__plugin_ready"
+                | "__plugin_destroy"
         )
     }) {
         return Err(err(
@@ -1387,6 +1396,9 @@ pub fn compile_project(
         check_unknown: true,
     };
     for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+        if field.synthetic {
+            continue;
+        }
         let mut scoped_locals = file_locals_before(&class, source, field.range.start);
         scoped_locals.extend(imports.iter().map(|import| import.name.to_owned()));
         if let Some(runtime) = &runtime {
@@ -1479,6 +1491,10 @@ pub fn compile_project(
                 | "__pool"
                 | "__mintGeneration"
                 | "__mintReadyThread"
+                | "__mintPluginDestroying"
+                | "__plugin_init"
+                | "__plugin_ready"
+                | "__plugin_destroy"
         ) {
             return Err(err(
                 path,
@@ -2149,9 +2165,42 @@ pub fn compile_project(
     if !out.ends_with('\n') {
         out.push('\n');
     }
+    let hooks = |phase: &str| -> Result<Vec<String>> {
+        if let Some(runtime) = &runtime {
+            runtime.plugins.render_hooks(path, source, schema, phase)
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let init_hooks = hooks("init")?;
+    let ready_hooks = hooks("ready")?;
+    let destroy_hooks = hooks("destroy")?;
+    let epilogue_hooks = hooks("epilogue")?;
+    for (phase, snippets) in [
+        ("init", &init_hooks),
+        ("ready", &ready_hooks),
+        ("destroy", &destroy_hooks),
+    ] {
+        if !snippets.is_empty() {
+            out.push_str(&format!("\nfunction {name}.__plugin_{phase}(self: any)\n"));
+            for snippet in snippets {
+                out.push_str(&format!("    do\n{snippet}\n    end\n"));
+            }
+            out.push_str("end\n");
+        }
+    }
     if class.header.pooled {
         let capacity = class.header.pool_capacity.unwrap_or(0);
-        out.push_str(&format!("\n{name}.__pool = __mint_Pool.new({capacity})\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") then\n        if {name}.__debug then warn(\"double Destroy on pooled {name}\") end\n        return\n    end\n    local __thread = rawget(self, \"__mintReadyThread\")\n    if type(__thread) == \"thread\" and __thread ~= coroutine.running() and coroutine.status(__thread) == \"suspended\" then task.cancel(__thread) end\n    __mint_Object.Destroy(self)\n    if rawget(self, \"__destroyed\") then {name}.__pool:Put(self) end\nend\n"));
+        let plugin_destroy = if destroy_hooks.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "    if rawget(self, \"__mintPluginDestroying\") then return end\n    rawset(self, \"__mintPluginDestroying\", true)\n    {name}.__plugin_destroy(self)\n    rawset(self, \"__mintPluginDestroying\", nil)\n"
+            )
+        };
+        out.push_str(&format!("\n{name}.__pool = __mint_Pool.new({capacity})\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") then\n        if {name}.__debug then warn(\"double Destroy on pooled {name}\") end\n        return\n    end\n    local __thread = rawget(self, \"__mintReadyThread\")\n    if type(__thread) == \"thread\" and __thread ~= coroutine.running() and coroutine.status(__thread) == \"suspended\" then task.cancel(__thread) end\n{plugin_destroy}    __mint_Object.Destroy(self)\n    if rawget(self, \"__destroyed\") then {name}.__pool:Put(self) end\nend\n"));
+    } else if !destroy_hooks.is_empty() {
+        out.push_str(&format!("\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") or rawget(self, \"__destroying\") or rawget(self, \"__mintPluginDestroying\") then return end\n    rawset(self, \"__mintPluginDestroying\", true)\n    {name}.__plugin_destroy(self)\n    rawset(self, \"__mintPluginDestroying\", nil)\n    __mint_Object.Destroy(self)\nend\n"));
     }
     let mut public = properties(
         &schema.fields,
@@ -2451,7 +2500,11 @@ pub fn compile_project(
                 } else {
                     format!("__def_{}()", field.name)
                 };
-                result.push_str(&format!("    self.{} = {}\n", field.name, value));
+                if field.synthetic {
+                    result.push_str(&format!("    (self :: any).{} = {}\n", field.name, value));
+                } else {
+                    result.push_str(&format!("    self.{} = {}\n", field.name, value));
+                }
             }
             for signal in &schema.signals {
                 result.push_str(&format!("    self.{} = __mint_Signal.new()\n", signal.name));
@@ -2492,6 +2545,14 @@ pub fn compile_project(
             "    -- [mint:debug]\n    (self :: any).__creationTrace = debug.traceback(\"Mint instance created\", 2)\n",
         );
     }
+    if !init_hooks.is_empty() {
+        out.push_str(&format!("    {name}.__plugin_init(self)\n"));
+        if class.header.pooled {
+            out.push_str(&format!("    if rawget(self :: any, \"__mintGeneration\") ~= {generation_name} or rawget(self :: any, \"__destroyed\") then return self end\n"));
+        } else {
+            out.push_str("    if rawget(self :: any, \"__destroyed\") then return self end\n");
+        }
+    }
     if init.is_some() {
         out.push_str(&format!("    self:_init({args})\n"));
     }
@@ -2525,6 +2586,7 @@ pub fn compile_project(
         })
     });
     if has_ready_hook
+        || !ready_hooks.is_empty()
         || parent_ready
         || own_ready
         || parent_handlers
@@ -2573,6 +2635,9 @@ pub fn compile_project(
             out.push_str(&format!(
                 "        __mint_Scheduler.add(__mint_batch_{index}, self)\n"
             ));
+        }
+        if !ready_hooks.is_empty() {
+            out.push_str(&format!("        {name}.__plugin_ready(self)\n"));
         }
         if has_ready_hook {
             out.push_str("        self:_ready()\n");
@@ -2656,6 +2721,12 @@ pub fn compile_project(
             param_decl(&method.params),
             method.returns.as_deref().unwrap_or("()")
         ));
+    }
+    for snippet in &epilogue_hooks {
+        out.push_str(snippet);
+        if !snippet.ends_with('\n') {
+            out.push('\n');
+        }
     }
     out.push_str(&format!(
         "type {name}Class = {{ {} }}\nreturn {name} :: {name}Class\n",

@@ -1,0 +1,4 @@
+-- schema fields from plugin template
+{% for field in class.fields %}-- {{ field.name }}
+{% endfor %}
+{{ class.name }}.__pluginMarker = true

@@ -30,6 +30,7 @@ bash scripts/check-data.sh
 bash scripts/check-builtins-runtime.sh
 bash scripts/check-builtins-e2e.sh
 bash scripts/check-pool.sh
+bash scripts/check-plugins.sh
 if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi

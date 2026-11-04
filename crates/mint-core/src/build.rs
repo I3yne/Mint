@@ -134,6 +134,22 @@ pub fn build_report_with_mode(
     if let Some(mode) = mode {
         config.mode = mode;
     }
+    let plugins = crate::plugins::PluginSet::load(root, &config.plugins)?;
+    if plugins
+        .plugins
+        .iter()
+        .any(|plugin| !plugin.modules.is_empty() || !plugin.annotations.is_empty())
+    {
+        return Err(Diagnostic::error(
+            "MINT0001",
+            root.join("mint.config"),
+            "",
+            Span::default(),
+            "plugin-provided modules and annotations are not integrated yet",
+            "remove those plugin features until support is available",
+        )
+        .into());
+    }
     let mut warnings = config_diagnostics.0;
     if target_kind == BuildTarget::Lune && config.registry == crate::config::Registry::Lazy {
         warnings.push(
@@ -221,7 +237,8 @@ pub fn build_report_with_mode(
     }
     // Index the complete project first so forward references, duplicate names,
     // side violations and inheritance cycles are detected before emitting files.
-    let (index, parsed) = project_loader::index_sources(&inputs, config.default_side.clone())?;
+    let (index, parsed) =
+        project_loader::index_sources_with_plugins(&inputs, config.default_side.clone(), &plugins)?;
     if config.tags_strict {
         for (id, class) in parsed.iter().enumerate() {
             for tag in class
@@ -658,7 +675,7 @@ pub fn build_report_with_mode(
             .map(|import| (import.name, import.require))
             .collect();
         let key = serde_json::to_string(&serde_json::json!({
-            "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
+            "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config, "plugins": plugins,
             "source": source, "path": path, "dependencies": dependencies,
             "parentRequire": require, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
             "usedAsParent": parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
@@ -687,6 +704,7 @@ pub fn build_report_with_mode(
                         .as_deref()
                         .map(|object_require| codegen::Runtime {
                             object_require,
+                            plugins: &plugins,
                             pool_require: pool_require.as_deref(),
                             pooled_descendants: pooled_descendants[id],
                             maid_require: maid_require.as_deref(),

@@ -1,0 +1,3 @@
+self.Added = 7
+table.insert(self.Order, "beta:init")
+self.maid:Add(function() table.insert(self.Order, "maid:clean") end)

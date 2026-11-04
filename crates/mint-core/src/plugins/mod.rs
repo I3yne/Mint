@@ -5,29 +5,30 @@ use crate::{
     config::{Side, valid_identifier},
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
 };
+use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Annotation {
     pub name: String,
     pub target: String,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ProvidedModule {
     pub name: String,
     pub side: Side,
     pub path: PathBuf,
     pub source: String,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct AddedField {
     pub name: String,
     pub type_name: String,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Plugin {
     pub name: String,
     pub annotations: Vec<Annotation>,
@@ -37,7 +38,7 @@ pub struct Plugin {
     pub templates: BTreeMap<String, String>,
     pub requires: Vec<String>,
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct PluginSet {
     pub plugins: Vec<Plugin>,
 }
@@ -279,6 +280,142 @@ fn parse_plugin(root: &Path, expected: &str) -> Result<Plugin> {
     Ok(plugin)
 }
 impl PluginSet {
+    /// Add plugin fields before project indexing and lexical name resolution.
+    pub fn apply_fields(
+        &self,
+        path: &Path,
+        source: &str,
+        class: &mut crate::skeleton::ParsedClass,
+    ) -> Result<()> {
+        if class.header.kind != crate::parser::FileKind::Class {
+            return Ok(());
+        }
+        for plugin in &self.plugins {
+            for added in &plugin.fields {
+                if class.header.schema.parent != "Object" {
+                    continue;
+                }
+                let schema = &mut class.header.schema;
+                if schema.fields.iter().any(|f| f.name == added.name)
+                    || schema.methods.iter().any(|f| f.name == added.name)
+                    || schema.signals.iter().any(|f| f.name == added.name)
+                {
+                    return Err(Diagnostic::error(
+                        "MINT0101",
+                        path,
+                        source,
+                        Span::new(source, 0, 0),
+                        format!(
+                            "plugin '{}' field '{}' conflicts with a class member",
+                            plugin.name, added.name
+                        ),
+                        "rename the member or the plugin-added field",
+                    )
+                    .into());
+                }
+                if full_moon::parse(&format!("type __MintPluginField = {}", added.type_name))
+                    .is_err()
+                {
+                    return Err(Diagnostic::error(
+                        "MINT0101",
+                        path,
+                        source,
+                        Span::new(source, 0, 0),
+                        format!(
+                            "plugin '{}' field '{}' has an invalid type",
+                            plugin.name, added.name
+                        ),
+                        "correct the plugin field type",
+                    )
+                    .into());
+                }
+                schema.fields.push(crate::schema::Field {
+                    name: added.name.clone(),
+                    type_name: Some(added.type_name.clone()),
+                    private: false,
+                    is_static: false,
+                    reactive: false,
+                    ready: false,
+                    annotations: vec![],
+                    line: 1,
+                });
+                class.fields.push(crate::skeleton::FieldDecl {
+                    name: added.name.clone(),
+                    initializer: None,
+                    inferred: false,
+                    range: source.len()..source.len(),
+                    synthetic: true,
+                });
+            }
+        }
+        for phase in ["init", "ready", "destroy"] {
+            for hook in self.render_hooks(path, source, &class.header.schema, phase)? {
+                let tokens = crate::lexer::tokenize(path, &hook)?;
+                let tokens: Vec<_> = tokens
+                    .iter()
+                    .filter(|token| !token.trivia)
+                    .map(|token| token.text)
+                    .collect();
+                if tokens
+                    .windows(3)
+                    .any(|window| window == ["self", ".", "maid"])
+                {
+                    class.header.schema.uses_maid = true;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn render_hooks(
+        &self,
+        path: &Path,
+        source: &str,
+        class: &crate::schema::ClassSchema,
+        phase: &str,
+    ) -> Result<Vec<String>> {
+        let schema = serde_json::to_value(class).expect("schema serializes");
+        let order: Box<dyn Iterator<Item = &Plugin>> = if phase == "destroy" {
+            Box::new(self.plugins.iter().rev())
+        } else {
+            Box::new(self.plugins.iter())
+        };
+        let mut rendered = Vec::new();
+        for plugin in order {
+            if let Some(template) = plugin.hooks.get(phase) {
+                let value = template::render(template, &schema).map_err(|message| {
+                    Diagnostic::error(
+                        "MINT0101",
+                        path,
+                        source,
+                        Span::new(source, 0, 0),
+                        format!("plugin '{}' {phase} template: {message}", plugin.name),
+                        "correct the plugin template",
+                    )
+                })?;
+                let wrapped = if phase == "epilogue" {
+                    value.clone()
+                } else {
+                    format!("local function __mint_plugin_test(self: any)\n{value}\nend")
+                };
+                if let Err(error) = full_moon::parse(&wrapped) {
+                    return Err(Diagnostic::error(
+                        "MINT0101",
+                        path,
+                        source,
+                        Span::new(source, 0, 0),
+                        format!(
+                            "plugin '{}' {phase} emits invalid Luau: {error:?}",
+                            plugin.name
+                        ),
+                        "correct the plugin template",
+                    )
+                    .into());
+                }
+                rendered.push(value);
+            }
+        }
+        Ok(rendered)
+    }
     pub fn load(root: &Path, names: &[String]) -> Result<Self> {
         let config = root.join("mint.config");
         let mut seen = BTreeSet::new();

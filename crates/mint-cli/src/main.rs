@@ -157,8 +157,16 @@ fn run() -> std::result::Result<(), CliError> {
             let path = Path::new(&file);
             let text =
                 std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let class = skeleton::parse_class(path, &text, Some(Side::Shared))
+            let absolute = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let project = absolute.ancestors().find(|ancestor| ancestor.join("mint.config").is_file());
+            let (side, plugins) = if let Some(root) = project {
+                let (config, _) = mint_core::config::Config::load(root).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+                let plugins = mint_core::plugins::PluginSet::load(root, &config.plugins).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+                (config.default_side, plugins)
+            } else { (Some(Side::Shared), mint_core::plugins::PluginSet::default()) };
+            let mut class = skeleton::parse_class(path, &text, side)
                 .map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+            plugins.apply_fields(path, &text, &mut class).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&class.header.schema).map_err(|e| e.to_string())?

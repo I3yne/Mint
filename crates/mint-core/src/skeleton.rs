@@ -21,6 +21,8 @@ pub struct FieldDecl {
     pub name: String,
     pub initializer: Option<String>,
     pub inferred: bool,
+    /// Plugin-generated field has no span to replace in the original source.
+    pub synthetic: bool,
     pub range: Range<usize>,
 }
 #[derive(Debug)]
@@ -427,6 +429,7 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
                 name: name.into(),
                 initializer,
                 inferred,
+                synthetic: false,
                 range: ts[start].span.start..line_end(source, ts[start].span.start),
             });
             i = line_stop;

@@ -18,11 +18,19 @@ pub fn index_sources(
     inputs: &[(PathBuf, String)],
     default_side: Option<Side>,
 ) -> Result<(ProjectIndex, Vec<ParsedClass>)> {
+    index_sources_with_plugins(inputs, default_side, &crate::plugins::PluginSet::default())
+}
+
+pub fn index_sources_with_plugins(
+    inputs: &[(PathBuf, String)],
+    default_side: Option<Side>,
+    plugins: &crate::plugins::PluginSet,
+) -> Result<(ProjectIndex, Vec<ParsedClass>)> {
     let mut index = ProjectIndex::default();
     let mut parsed = Vec::new();
     for (path, source) in inputs {
         let header = crate::parser::parse_header(path, source, default_side.clone())?;
-        let class = if header.kind == crate::parser::FileKind::Class {
+        let mut class = if header.kind == crate::parser::FileKind::Class {
             skeleton::parse_class(path, source, default_side.clone())?
         } else {
             let data = crate::data_file::parse(path, source)?;
@@ -37,6 +45,7 @@ pub fn index_sources(
                 passthrough: vec![],
             }
         };
+        plugins.apply_fields(path, source, &mut class)?;
         let declaration = class
             .header
             .schema

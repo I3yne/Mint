@@ -1551,3 +1551,76 @@ fn pooled_descendant_changes_parent_callback_cache_and_is_cleaned_up() {
     assert!(!root.join("out/shared/Mint/Pool.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn plugin_fields_hooks_schema_cache_and_errors_are_project_aware() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = alpha");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let plugin = root.join("plugins/alpha");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("plugin.config"),
+        "name = alpha\nadds.field = Added:number\nhook.init = init.template\n",
+    )
+    .unwrap();
+    fs::write(plugin.join("init.template"), "self.Added = 7\n").unwrap();
+    let source = root.join("src/Test.mint");
+    fs::write(
+        &source,
+        "className Test\nfunc Read(): number\n return Added\nend\n",
+    )
+    .unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let schema = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("schema")
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(schema.status.success());
+    let schema: serde_json::Value = serde_json::from_slice(&schema.stdout).unwrap();
+    assert_eq!(schema["fields"][0]["name"], "Added");
+    let emitted = root.join("out/shared/Test.luau");
+    assert!(
+        fs::read_to_string(&emitted)
+            .unwrap()
+            .contains("self.Added = 7")
+    );
+    fs::write(plugin.join("init.template"), "self.Added = 42\n").unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        fs::read_to_string(&emitted)
+            .unwrap()
+            .contains("self.Added = 42")
+    );
+    fs::write(plugin.join("init.template"), "{{ missing }}\n").unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown template variable"));
+    fs::write(plugin.join("init.template"), "self.Added = 7\n").unwrap();
+    fs::write(&source, "className Test\nvar Added: number = 1\n").unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("conflicts with a class member"));
+    fs::remove_dir_all(root).unwrap();
+}
