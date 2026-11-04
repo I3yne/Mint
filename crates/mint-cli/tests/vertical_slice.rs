@@ -1438,3 +1438,57 @@ fn build_mode_override_is_temporary_and_invalidates_cache() {
     assert_eq!(build("invalid").status.code(), Some(2));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn builtin_imports_are_scoped_and_cache_and_runtime_closure_are_minimal() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\nfunc F(Timer: any)\n local Spring = {}\n return Timer, Spring\nend\n",
+    )
+    .unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!root.join("out/shared/Mint/Timer.luau").exists());
+    assert!(!root.join("out/shared/Mint/Spring.luau").exists());
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\nfunc F(value: any = Timer.after(1, function() end))\n return value\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/shared/Mint/Timer.luau").exists());
+    assert!(root.join("out/shared/Test.luau").exists());
+    assert!(!root.join("out/shared/Mint/Spring.luau").exists());
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\nfunc F()\n return 1\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!root.join("out/shared/Mint/Timer.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}

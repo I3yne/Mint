@@ -239,7 +239,7 @@ mod tests {
 /// Emit a standalone data module without moving or removing user lines.
 /// Generated constructor code is appended after the original declaration.
 pub fn emit(path: &Path, source: &str) -> Result<(String, Vec<usize>)> {
-    emit_with_imports(path, source, &[], &[])
+    emit_with_imports(path, source, &[], &[], &[])
 }
 
 pub fn emit_with_imports(
@@ -247,6 +247,7 @@ pub fn emit_with_imports(
     source: &str,
     imports: &[crate::codegen::Import<'_>],
     services: &[&str],
+    builtins: &[crate::codegen::Import<'_>],
 ) -> Result<(String, Vec<usize>)> {
     let data = parse(path, source)?;
     let tokens = tokenize(path, source)?;
@@ -272,6 +273,9 @@ pub fn emit_with_imports(
         prologue.push_str(&format!(
             "local {service} = game:GetService(\"{service}\"); "
         ));
+    }
+    for import in builtins {
+        prologue.push_str(&format!("local {} = {}; ", import.name, import.require));
     }
     for import in imports {
         prologue.push_str(&format!(

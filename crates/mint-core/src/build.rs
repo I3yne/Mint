@@ -324,6 +324,19 @@ pub fn build_report_with_mode(
             })
         })
         .collect();
+    let builtin_uses: Vec<Vec<String>> = parsed
+        .iter()
+        .enumerate()
+        .map(|(id, class)| {
+            crate::builtins::used(
+                &inputs[id].0,
+                &inputs[id].1,
+                class,
+                &index,
+                parents[id].map(|parent| &parsed[parent]),
+            )
+        })
+        .collect::<Result<_>>()?;
     let uses_mint: Vec<bool> = inputs
         .iter()
         .enumerate()
@@ -368,6 +381,7 @@ pub fn build_report_with_mode(
     if uses_runtime.iter().any(|used| *used)
         || config.bootstrap
         || uses_mint.iter().any(|used| *used)
+        || builtin_uses.iter().any(|names| !names.is_empty())
     {
         let mut modules = vec![];
         if uses_runtime.iter().any(|used| *used) {
@@ -388,6 +402,11 @@ pub fn build_report_with_mode(
         if uses_scheduler.iter().any(|used| *used) {
             modules.push("Scheduler");
         }
+        for names in &builtin_uses {
+            for name in names {
+                modules.push(name.as_str());
+            }
+        }
         for (name, contents) in
             crate::runtime_assets::collect(&modules, target_kind == BuildTarget::Lune)?
         {
@@ -396,7 +415,10 @@ pub fn build_report_with_mode(
     }
     for (id, ((path, source), class)) in inputs.iter().zip(parsed.iter()).enumerate() {
         let import_ids: Vec<_> = index.value_imports_from(id).collect();
-        let needs_require = parents[id].is_some() || !import_ids.is_empty() || uses_runtime[id];
+        let needs_require = parents[id].is_some()
+            || !import_ids.is_empty()
+            || uses_runtime[id]
+            || !builtin_uses[id].is_empty();
         let rojo = if target_kind == BuildTarget::Roblox && needs_require {
             Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
         } else {
@@ -436,6 +458,28 @@ pub fn build_report_with_mode(
                     .expect("named class reference"),
                 require,
             })
+            .collect();
+        let builtin_requires: Vec<String> = builtin_uses[id]
+            .iter()
+            .map(|name| {
+                let target = out.join("shared/Mint").join(format!("{name}.luau"));
+                if let Some(rojo) = &rojo {
+                    rojo.module_require(
+                        &output_path(id),
+                        &target,
+                        &class.header.schema.side,
+                        &crate::config::Side::Shared,
+                        config.client_wait_for_child,
+                    )
+                } else {
+                    Ok(lune_require(&output_path(id), &target))
+                }
+            })
+            .collect::<Result<_>>()?;
+        let builtin_imports: Vec<codegen::Import<'_>> = builtin_uses[id]
+            .iter()
+            .zip(&builtin_requires)
+            .map(|(name, require)| codegen::Import { name, require })
             .collect();
         let object_require = if uses_runtime[id] {
             let object_path = out.join("shared/Mint/Object.luau");
@@ -583,7 +627,7 @@ pub fn build_report_with_mode(
         let key = serde_json::to_string(&serde_json::json!({
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
             "source": source, "path": path, "dependencies": dependencies,
-            "parentRequire": require, "imports": import_key, "services": service_names, "tagClasses": tag_classes, "enums": enums,
+            "parentRequire": require, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
             "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
         }))
         .expect("cache key serializes");
@@ -618,13 +662,20 @@ pub fn build_report_with_mode(
                             strict_tags: config.tags_strict.then_some(config.tags.as_slice()),
                             tag_classes: &tag_classes,
                             enums: &enums,
+                            builtins: &builtin_imports,
                             read_modifier: config.use_read_modifier,
                             debug: config.mode == crate::config::Mode::Debug,
                         }),
                 )?;
                 (output, offsets)
             } else {
-                crate::data_file::emit_with_imports(path, source, &imports, &service_names)?
+                crate::data_file::emit_with_imports(
+                    path,
+                    source,
+                    &imports,
+                    &service_names,
+                    &builtin_imports,
+                )?
             };
             let source_rel = path
                 .strip_prefix(&root)

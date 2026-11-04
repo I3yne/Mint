@@ -161,3 +161,7 @@ Known visible enum cases compare singleton strings, reject unknown members (MINT
 ## D033 — Timer, Spring and TweenHelper runtime foundations
 
 Timer uses one lazy shared Heartbeat connection, disconnects when empty, and creates tasks only to run due callbacks rather than one waiting thread per timer. A repeating timer fires at most once per frame and carries its remainder; timers created during dispatch begin on a later tick. Handles support `Cancel` and `Destroy` for Trove cleanup. Spring uses bounded semi-implicit integration for number/Vector2/Vector3, with `Spring.critical` setting critical damping; very large time steps are capped at 4096 substeps and should not be treated as physically exact. TweenHelper plays a TweenService tween and adds a cancellation closure to the supplied maid. Both-solver and mock Lune tests exist; auto-import/copy integration is the next step.
+
+## D034 — Scoped auto-import of built-in helpers
+
+Unbound `Timer`, `Spring`, and `TweenHelper` references (including parameter defaults and type annotations) import only the referenced shared runtime modules; local/parameter/member shadows and visible project classes take precedence. Struct defaults/types participate. Runtime module paths are included in the incremental cache key and unused modules are removed by the existing output manifest. Lune/Roblox generated fixtures, Rojo, `mint check`, both solvers, lexical-shadow and no-copy tests pass; Studio verification is S19.

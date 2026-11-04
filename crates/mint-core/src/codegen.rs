@@ -622,6 +622,7 @@ pub struct Runtime<'a> {
     pub strict_tags: Option<&'a [String]>,
     pub tag_classes: &'a [(&'a str, bool)],
     pub enums: &'a [(String, Vec<String>)],
+    pub builtins: &'a [Import<'a>],
     pub read_modifier: bool,
     pub debug: bool,
 }
@@ -1286,6 +1287,9 @@ pub fn compile_project(
         file_locals.push("Mint".into());
     }
     file_locals.extend(imports.iter().map(|import| import.name.to_owned()));
+    if let Some(runtime) = &runtime {
+        file_locals.extend(runtime.builtins.iter().map(|import| import.name.to_owned()));
+    }
     file_locals.extend(services.iter().cloned());
     let mut public_methods = schema
         .methods
@@ -1376,6 +1380,9 @@ pub fn compile_project(
     for (field, metadata) in class.fields.iter().zip(&schema.fields) {
         let mut scoped_locals = file_locals_before(&class, source, field.range.start);
         scoped_locals.extend(imports.iter().map(|import| import.name.to_owned()));
+        if let Some(runtime) = &runtime {
+            scoped_locals.extend(runtime.builtins.iter().map(|import| import.name.to_owned()));
+        }
         scoped_locals.extend(services.iter().cloned());
         if uses_object_name {
             scoped_locals.push("Object".into());
@@ -1638,6 +1645,9 @@ pub fn compile_project(
         }
         let mut scoped_locals = file_locals_before(&class, source, f.header.start);
         scoped_locals.extend(imports.iter().map(|import| import.name.to_owned()));
+        if let Some(runtime) = &runtime {
+            scoped_locals.extend(runtime.builtins.iter().map(|import| import.name.to_owned()));
+        }
         scoped_locals.extend(services.iter().cloned());
         if uses_object_name {
             scoped_locals.push("Object".into());
@@ -1990,6 +2000,16 @@ pub fn compile_project(
     } else {
         String::new()
     };
+    let builtin_prologue = runtime
+        .as_ref()
+        .map(|runtime| {
+            runtime
+                .builtins
+                .iter()
+                .map(|import| format!("local {} = {}; ", import.name, import.require))
+                .collect::<String>()
+        })
+        .unwrap_or_default();
     let import_prologue = imports
         .iter()
         .map(|import| {
@@ -2100,7 +2120,7 @@ pub fn compile_project(
         .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {dynamic_tag_methods}{tags}{tracked}"))
         .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
+        "{service_prologue}{builtin_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()

@@ -202,3 +202,24 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   Expect `initial true true 2 1`, `changed true true 1 2`, `snapshot 2`, and `after destroy 0 0`, plus one added/removed event per actual tracked membership transition; callback print order can be asynchronous. Repeat in a separate client context. `tracked tags` selects which already-present tags are tracked; it does not assign them (D027).
 - Report: Studio version, role, counts/events, errors, and whether the expected values matched.
 - Status: Not run (owner required).
+### S19 — Built-in timer, spring and tween helpers
+
+- Build `tests/fixtures/builtins` with `mint build tests/fixtures/builtins`, sync its Rojo project, then paste into a server Script:
+  ```luau
+  local root = game:GetService("ReplicatedStorage"):WaitForChild("SharedContent")
+  local Helpers = require(root.Helpers)
+  local instance = Helpers.new()
+  local handle = instance:Schedule(function() print("timer fired") end)
+  local spring = instance:MakeSpring()
+  spring.Target = 1
+  for _ = 1, 120 do spring:Step(1 / 120) end
+  print("spring", spring.Position)
+  local part = Instance.new("Part")
+  part.Parent = workspace
+  local tween = instance:TweenPart(part, TweenInfo.new(0.2))
+  task.wait(1)
+  print("transparency", part.Transparency)
+  handle:Cancel(); tween:Cancel(); instance:Destroy(); part:Destroy()
+  ```
+- Expect `timer fired` once, spring near 1, and transparency 1. Inspect the generated module in Studio for type errors. Also test multiple handles and cancellation from inside a callback. Report version, output and diagnostics.
+- Status: Not run (owner required).
