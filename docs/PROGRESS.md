@@ -317,3 +317,5 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 ## Active milestone plan — M7
 
 Implement standalone enum/struct emission with line preservation, then integrate those files into the side-aware project index, registries, imports and build pipeline. Complete match exhaustiveness and enum reactive types; retain existing service/auto-service coverage. Add golden, Lune, Rojo, source-map and both-solver checks. M6 full suite passed at 725f1e9; owner-only verification remains in STUDIO_TODO.
+
+**M7 incremental — data emitter foundation:** Added a line-preserving standalone enum/struct emitter with typed frozen enum values, exported union/table types, and struct constructors/clones with optional defaults. This is not wired into project builds yet; parser and emission unit tests plus clippy pass. Next: index/build integration, imports and analyzer/Lune/rojo coverage before considering it complete.

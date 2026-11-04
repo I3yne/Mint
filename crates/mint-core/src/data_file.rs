@@ -54,7 +54,10 @@ pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
             "write enum Name or struct Name",
         )
     })?;
-    if first.len() != 2 || !valid_identifier(first[1].text) {
+    if first.len() != 2
+        || !valid_identifier(first[1].text)
+        || full_moon::parse(&format!("local {} = nil", first[1].text)).is_err()
+    {
         return Err(invalid(
             path,
             source,
@@ -112,7 +115,10 @@ pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
             ));
         }
         let name = line[0].text;
-        if !valid_identifier(name) || !names.insert(name.to_owned()) {
+        if !valid_identifier(name)
+            || full_moon::parse(&format!("local {name} = nil")).is_err()
+            || !names.insert(name.to_owned())
+        {
             return Err(invalid(
                 path,
                 source,
@@ -226,6 +232,154 @@ mod tests {
             "enum X\n X\nend\nlocal x = 0",
         ] {
             assert!(parse(Path::new("X.mint"), src).is_err());
+        }
+    }
+}
+
+/// Emit a standalone data module without moving or removing user lines.
+/// Generated constructor code is appended after the original declaration.
+pub fn emit(path: &Path, source: &str) -> Result<(String, Vec<usize>)> {
+    let data = parse(path, source)?;
+    let tokens = tokenize(path, source)?;
+    let significant: Vec<_> = tokens
+        .iter()
+        .filter(|token| !token.trivia && !token.text.is_empty())
+        .collect();
+    let header = significant
+        .iter()
+        .find(|token| token.span.start == data.span.start)
+        .expect("data header");
+    let name = significant
+        .iter()
+        .find(|token| token.span.start > header.span.start && token.text == data.name)
+        .expect("data name");
+    let end = significant
+        .iter()
+        .find(|token| token.span.end == data.span.end && token.text == "end")
+        .expect("data end");
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    match data.kind {
+        DataKind::Enum => {
+            edits.push((
+                header.span.start,
+                name.span.end,
+                format!("local {} = table.freeze({{", data.name),
+            ));
+            for member in &data.members {
+                edits.push((
+                    member.span.start,
+                    member.span.end,
+                    format!(
+                        "{} = \"{}\" :: \"{}\",",
+                        member.name, member.name, member.name
+                    ),
+                ));
+            }
+            edits.push((end.span.start, end.span.end, "})".into()));
+        }
+        DataKind::Struct => {
+            edits.push((
+                header.span.start,
+                name.span.end,
+                format!("export type {} = {{", data.name),
+            ));
+            for member in &data.members {
+                edits.push((
+                    member.span.start,
+                    member.span.end,
+                    format!(
+                        "{}: {},",
+                        member.name,
+                        member.type_name.as_deref().expect("struct type")
+                    ),
+                ));
+            }
+            edits.push((end.span.start, end.span.end, "}".into()));
+        }
+    }
+    let mut output = String::new();
+    let mut offsets = Vec::new();
+    let mut cursor = 0;
+    for (start, end, replacement) in edits {
+        output.push_str(&source[cursor..start]);
+        offsets.extend(cursor..start);
+        output.push_str(&replacement);
+        offsets.extend(std::iter::repeat_n(start, replacement.len()));
+        cursor = end;
+    }
+    output.push_str(&source[cursor..]);
+    offsets.extend(cursor..source.len());
+    if !output.ends_with('\n') {
+        output.push('\n');
+        offsets.push(source.len());
+    }
+    match data.kind {
+        DataKind::Enum => {
+            let variants = data
+                .members
+                .iter()
+                .map(|member| format!("\"{}\"", member.name))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            output.push_str(&format!(
+                "-- [mint] generated\nexport type {} = {}\nreturn {}\n",
+                data.name, variants, data.name
+            ));
+        }
+        DataKind::Struct => {
+            let params = data
+                .members
+                .iter()
+                .map(|member| {
+                    let ty = member.type_name.as_deref().expect("struct type");
+                    if member.default.is_some() {
+                        format!("{}: ({ty})?", member.name)
+                    } else {
+                        format!("{}: {ty}", member.name)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let fields = data
+                .members
+                .iter()
+                .map(|member| format!("{} = {}", member.name, member.name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            output.push_str(&format!(
+                "-- [mint] generated\nlocal {} = {{}}\nfunction {}.new({}): {}\n",
+                data.name, data.name, params, data.name
+            ));
+            for member in &data.members {
+                if let Some(default) = &member.default {
+                    output.push_str(&format!(
+                        "    if {} == nil then {} = {} end\n",
+                        member.name, member.name, default
+                    ));
+                }
+            }
+            output.push_str(&format!("    return {{ {fields} }}\nend\nfunction {}.clone(value: {}): {}\n    return table.clone(value)\nend\nreturn {}\n", data.name, data.name, data.name, data.name));
+        }
+    }
+    Ok((output, offsets))
+}
+
+#[cfg(test)]
+mod emission_tests {
+    use super::*;
+    #[test]
+    fn data_emission_preserves_lines_and_parses() {
+        for source in [
+            "--!strict\nenum State\n Idle\n Run -- running\nend\n",
+            "--!strict\nstruct Hit\n pos: Vector3\n dmg: number = 3\nend\n",
+        ] {
+            let (output, offsets) = emit(Path::new("Test.mint"), source).unwrap();
+            assert_eq!(
+                output.lines().nth(source.lines().count()),
+                Some("-- [mint] generated")
+            );
+            assert_eq!(offsets.len(), output.find("-- [mint] generated").unwrap());
+            assert!(full_moon::parse(&output).is_ok(), "{output}");
         }
     }
 }
