@@ -355,3 +355,9 @@ Implement declarative plugin loading, validation/dependency order, schema-aware 
 **M10 incremental — annotations:** Plugin-owned class/field/function annotations and same-line argument lists are validated, retained in schema/templates, and removed line-preservingly from generated Luau (D039); disabled reserved annotations and wrong targets have diagnostics. Standalone `@ready` lines are also correctly removed. Schema tests, goldens, Lune, Rojo, both solvers, clippy and full `scripts/check-all.sh` pass. Next: implement Input and Component plugins, then M11–M12.
 
 **M10 incremental — Input and Component:** Embedded client Input and shared Component plugins now provide action signals/rebinding/touch-button support and CollectionService lifecycle binding/startup registration (D040). Compiler checks component literal/constructor and input sides; generated goldens, Rojo, `mint check`, both solvers and Lune release/debug mocks cover keyboard/mouse/gamepad inputs, touch flag, rebind, pooled component cleanup and reentrant/yielding construction. Owner Studio steps S21–S22 are recorded. Next: full suite, remaining M10 acceptance/audit, then M11–M12.
+
+**M10 acceptance:** Declarative plugin schema/annotation/template/hooks/provided modules and embedded Input/Component are implemented with the documented semantics and limitations (D036–D041). Full `scripts/check-all.sh`, goldens, both solvers and Lune release/debug pass; Studio remains owner-only (S21–S22). Continue directly to M11 extension and M12 verification/polish.
+
+## Active milestone plan — M11
+
+Audit extension against the plan, implement and test shared schemas, diagnostics, language features, commands and packaging; use the accepted sandbox fallbacks for unavailable pinned tooling. Then finish M12 examples, docs, corpus, benchmarks and full verification.

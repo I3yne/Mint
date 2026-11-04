@@ -504,6 +504,20 @@ pub fn build_report_with_mode(
                 contents = contents.replace(&marker, &require);
             }
         }
+        let unresolved = crate::lexer::tokenize(&module.path, &contents)?
+            .into_iter()
+            .find(|token| !token.trivia && token.text.starts_with("__MINT_REQUIRE_"));
+        if let Some(token) = unresolved {
+            return Err(Diagnostic::error(
+                "MINT0001",
+                &module.path,
+                &contents,
+                token.span,
+                format!("unknown runtime dependency placeholder '{}'", token.text),
+                "use a supported __MINT_REQUIRE_<runtime module>__ placeholder",
+            )
+            .into());
+        }
         outputs.push((module_path, contents.into_bytes()));
     }
     for (id, ((path, source), class)) in inputs.iter().zip(parsed.iter()).enumerate() {

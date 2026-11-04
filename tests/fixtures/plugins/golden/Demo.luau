@@ -97,5 +97,6 @@ Demo.__pluginMarker = true
 -- class annotation: "Boss"
 -- annotated field: Value "health"
 -- annotated method: Read "reads"
+-- extra template for Demo
 type DemoClass = { new: () -> Demo, is: (obj: any) -> boolean, cast: (obj: any) -> Demo?, Destroy: (self: Demo) -> (), HasTag: (self: Demo, tag: string) -> boolean, _init: (self: Demo) -> (), _ready: (self: Demo) -> (), _destroy: (self: Demo) -> (), Read: (self: Demo) -> number }
 return Demo :: DemoClass

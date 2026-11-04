@@ -1899,3 +1899,60 @@ fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn plugin_templates_and_runtime_placeholders_fail_safely() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = sample");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let plugin = root.join("plugins/sample");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("plugin.config"),
+        "name = sample\nprovides = Helper:shared:helper.luau\ntemplates = extra.template\n",
+    )
+    .unwrap();
+    fs::write(
+        plugin.join("extra.template"),
+        "-- generated for {{ class.name }}\n",
+    )
+    .unwrap();
+    fs::write(
+        plugin.join("helper.luau"),
+        "local bad = __MINT_REQUIRE_Missing__\nreturn bad\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\nfunc Read()\n return Helper\nend\n",
+    )
+    .unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unknown runtime dependency placeholder")
+    );
+    fs::write(plugin.join("helper.luau"), "return {}\n").unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        fs::read_to_string(root.join("out/shared/Test.luau"))
+            .unwrap()
+            .contains("-- generated for Test")
+    );
+    fs::remove_dir_all(root).unwrap();
+}

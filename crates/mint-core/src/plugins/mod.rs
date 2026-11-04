@@ -35,7 +35,7 @@ pub struct Plugin {
     pub fields: Vec<AddedField>,
     pub modules: Vec<ProvidedModule>,
     pub hooks: BTreeMap<String, String>,
-    pub templates: BTreeMap<String, String>,
+    pub templates: Vec<(String, String)>,
     pub requires: Vec<String>,
 }
 #[derive(Clone, Debug, Default, Serialize)]
@@ -135,7 +135,7 @@ fn builtin(name: &str) -> Option<Plugin> {
             source: source.into(),
         }],
         hooks,
-        templates: BTreeMap::new(),
+        templates: Vec::new(),
         requires: vec![],
     })
 }
@@ -208,7 +208,7 @@ fn parse_plugin(root: &Path, expected: &str) -> Result<Plugin> {
         fields: vec![],
         modules: vec![],
         hooks: BTreeMap::new(),
-        templates: BTreeMap::new(),
+        templates: Vec::new(),
         requires: vec![],
     };
     if let Some((line, value)) = values.get("annotations") {
@@ -300,7 +300,15 @@ fn parse_plugin(root: &Path, expected: &str) -> Result<Plugin> {
     if let Some((line, files)) = values.get("templates") {
         for file in list(files) {
             let (_, content) = read_plugin_file(root, &path, &text, *line, file)?;
-            plugin.templates.insert(file.into(), content);
+            if plugin.templates.iter().any(|(name, _)| name == file) {
+                return Err(error(
+                    &path,
+                    &text,
+                    *line,
+                    format!("duplicate template '{file}'"),
+                ));
+            }
+            plugin.templates.push((file.into(), content));
         }
     }
     if let Some((line, requires)) = values.get("requires") {
@@ -522,7 +530,20 @@ impl PluginSet {
         };
         let mut rendered = Vec::new();
         for plugin in order {
-            if let Some(template) = plugin.hooks.get(phase) {
+            let mut templates: Vec<&str> = plugin
+                .hooks
+                .get(phase)
+                .map(|template| vec![template.as_str()])
+                .unwrap_or_default();
+            if phase == "epilogue" {
+                templates.extend(
+                    plugin
+                        .templates
+                        .iter()
+                        .map(|(_, template)| template.as_str()),
+                );
+            }
+            for template in templates {
                 let value = template::render(template, &schema).map_err(|message| {
                     Diagnostic::error(
                         "MINT0101",

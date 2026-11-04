@@ -87,5 +87,6 @@ end
 -- schema fields from plugin template
 
 PooledDemo.__pluginMarker = true
+-- extra template for PooledDemo
 type PooledDemoClass = { new: () -> PooledDemo, is: (obj: any) -> boolean, cast: (obj: any) -> PooledDemo?, Destroy: (self: PooledDemo) -> (), HasTag: (self: PooledDemo, tag: string) -> boolean, _init: (self: PooledDemo) -> (), _ready: (self: PooledDemo) -> (), _destroy: (self: PooledDemo) -> (), Read: (self: PooledDemo) -> number }
 return PooledDemo :: PooledDemoClass

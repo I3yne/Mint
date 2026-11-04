@@ -73,5 +73,6 @@ end
 -- schema fields from plugin template
 
 Child.__pluginMarker = true
+-- extra template for Child
 type ChildClass = { new: () -> Child, is: (obj: any) -> boolean, cast: (obj: any) -> Child?, Destroy: (self: Child) -> (), HasTag: (self: Child, tag: string) -> boolean, _init: (self: Child) -> (), _ready: (self: Child) -> (), _destroy: (self: Child) -> (), Read: (self: Child) -> number }
 return Child :: ChildClass
