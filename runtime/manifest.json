@@ -35,6 +35,19 @@
       "dependencies": [
         "Services"
       ]
+    },
+    "Timer": {
+      "dependencies": [
+        "Services"
+      ]
+    },
+    "Spring": {
+      "dependencies": []
+    },
+    "TweenHelper": {
+      "dependencies": [
+        "Services"
+      ]
     }
   }
 }

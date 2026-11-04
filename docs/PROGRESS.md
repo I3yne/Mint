@@ -333,3 +333,5 @@ Audit analyzer mapping/JSON, add `mint explain` backed by a complete documented 
 ## Active milestone plan — M9
 
 Implement and test Timer, Spring and TweenHelper with Services mocks and dependency closure; integrate builtin imports only when referenced. Implement pooled classes and verify cleanup/reuse/prewarm and tracked-tag ordering, both solvers, goldens and Lune. M8 full suite passed before its final diagnostic wording update; clippy passed after. Continue to M10–M12.
+
+**M9 incremental — runtime helpers:** Added Timer, Spring and TweenHelper runtime modules and manifest closure. Standalone Lune tests exercise timer connection sharing, cancellation/reentrancy, scalar/vector spring convergence and TweenService/maid cancellation; both Roblox analyzer solvers pass (D033). They are not yet auto-imported by generated projects; next wire minimal feature detection/imports and project e2e, then Pool and remaining milestones.

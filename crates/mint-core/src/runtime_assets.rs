@@ -9,6 +9,9 @@ fn source(name: &str) -> Option<&'static str> {
     Some(match name {
         "Services" => include_str!("../../../runtime/Services.luau"),
         "Scheduler" => include_str!("../../../runtime/Scheduler.luau"),
+        "Timer" => include_str!("../../../runtime/Timer.luau"),
+        "Spring" => include_str!("../../../runtime/Spring.luau"),
+        "TweenHelper" => include_str!("../../../runtime/TweenHelper.luau"),
         "TableUtil" => include_str!("../../../runtime/TableUtil.luau"),
         "Mint" => include_str!("../../../runtime/Mint.luau"),
         "Object" => include_str!("../../../runtime/Object.luau"),
@@ -58,7 +61,7 @@ pub fn collect(names: &[&str], lune: bool) -> Result<Vec<(String, Vec<u8>)>> {
         if lune && name == "Mint" {
             content = content.replace("require(script.Parent.Signal)", "require(\"./Signal\")");
         }
-        if lune && name == "Scheduler" {
+        if lune && matches!(name.as_str(), "Scheduler" | "Timer" | "TweenHelper") {
             content = content.replace("require(script.Parent.Services)", "require(\"./Services\")");
         }
         if lune && name == "Maid" {
