@@ -131,3 +131,9 @@ Static class tags use one class-level set, shared by a child with no new tags an
 ## D026 — Dynamic tag sets (incremental)
 
 `dynamic tags` exposes typed `AddTag`/`RemoveTag`, inherited by a child. The first mutation lazily clones the effective class tag set so removing a static tag affects only that instance and never the class or siblings. Without the header, unshadowed bare calls and `self:...` calls produce MINT0730; the lexical collector respects local shadowing. Calls on other typed class references and strict checks on string literals are not yet covered, and tracked tag registration remains pending. Dynamic modifications do not yet publish tracked events, because tracked tags remain explicitly rejected.
+
+## D027 — Tracked tag membership
+
+**Question:** Does `tracked tags Enemy` itself assign a tag, or select which existing/dynamic tags participate in the registry?
+
+**Choice:** Tracking selects membership to observe; declare `tags Enemy` or dynamically add `Enemy` to make an instance a member. Registration happens after `_init`, captures its mutations, and skips instances destroyed in `_init`. Inherited tracked sets are merged; only tracked, currently present tags enter the strong registry. Dynamic membership updates are idempotent; Destroy unregisters before signal/maid cleanup, and reentrant destruction during a TagAdded callback cannot re-register. `Mint.getTagged` returns an independent unordered snapshot; `Mint.TagAdded`/`TagRemoved` are SignalPlus signals allocated lazily on first use. Retaining snapshots holds their objects. If owner intent is that tracked names also imply static assignment, merge the tracked names into the generated class tag set instead.

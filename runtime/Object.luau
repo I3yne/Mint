@@ -37,11 +37,19 @@ local function instanceTags(self: any): {[string]: boolean}
 end
 
 function Object.AddTag(self: any, tag: string)
-    instanceTags(self)[tag] = true
+    local tags = instanceTags(self)
+    if tags[tag] then return end
+    tags[tag] = true
+    local update: any = rawget(self, "__tagUpdate")
+    if type(update) == "function" then (update :: (any, string, boolean) -> ())(self, tag, true) end
 end
 
 function Object.RemoveTag(self: any, tag: string)
-    instanceTags(self)[tag] = nil
+    local tags = instanceTags(self)
+    if not tags[tag] then return end
+    tags[tag] = nil
+    local update: any = rawget(self, "__tagUpdate")
+    if type(update) == "function" then (update :: (any, string, boolean) -> ())(self, tag, false) end
 end
 
 function Object.Destroy(self: any)
@@ -54,6 +62,8 @@ function Object.Destroy(self: any)
     local parentHook: any = if type(parent) == "table" then rawget(parent :: any, "_destroy") else nil
     if type(parentHook) == "function" and parentHook ~= hook and not rawget(self, "__parentDestroyCalled") then (parentHook :: (any) -> ())(self) end
     rawset(self, "__parentDestroyCalled", nil)
+    local untrack: any = rawget(self, "__tagUnregister")
+    if type(untrack) == "function" then (untrack :: (any) -> ())(self) end
     local unregister: any = rawget(self, "__unregister")
     if type(unregister) == "function" then (unregister :: (any) -> ())(self) end
     local signals: any = rawget(self, "__signals")

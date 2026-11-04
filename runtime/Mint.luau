@@ -4,7 +4,65 @@ local Signal = require(script.Parent.Signal)
 type PhaseHandler = { name: string, run: () -> (), rank: number }
 local handlers: {[string]: {PhaseHandler}} = {}
 local ranks: {[string]: {[string]: number}} = {}
-local Mint = { started = false, Started = Signal.new() :: Signal.Signal<> }
+local Mint = {
+    started = false,
+    Started = Signal.new() :: Signal.Signal<>,
+    TagAdded = (nil :: any) :: Signal.Signal<string, any>,
+    TagRemoved = (nil :: any) :: Signal.Signal<string, any>,
+}
+-- Only allocate tag signals if a project observes or actually emits them.
+setmetatable(Mint, { __index = function(self: any, key: string): any
+    if key == "TagAdded" or key == "TagRemoved" then
+        local signal = Signal.new() :: Signal.Signal<string, any>
+        rawset(self, key, signal)
+        return signal
+    end
+    return nil
+end })
+local tagged: {[string]: {[any]: boolean}} = {}
+
+function Mint.getTagged(tag: string): {any}
+    local result: {any} = {}
+    local entries: {[any]: boolean} = tagged[tag] or {}
+    for object in entries do table.insert(result, object) end
+    return result
+end
+
+local function updateTracked(object: any, tag: string, present: boolean)
+    if present and (rawget(object, "__destroyed") or rawget(object, "__destroying")) then return end
+    local class: any = getmetatable(object)
+    local tracked: any = if type(class) == "table" then rawget(class, "__trackedTags") else nil
+    if not tracked or not tracked[tag] then return end
+    local entries = tagged[tag]
+    if present then
+        if not entries then entries = {}; tagged[tag] = entries end
+        if not entries[object] then entries[object] = true; Mint.TagAdded:Fire(tag, object) end
+    elseif entries and entries[object] then
+        entries[object] = nil
+        Mint.TagRemoved:Fire(tag, object)
+    end
+end
+
+local function untrack(object: any)
+    local class: any = getmetatable(object)
+    local tracked: any = if type(class) == "table" then rawget(class, "__trackedTags") else nil
+    if tracked then for tag in tracked do updateTracked(object, tag, false) end end
+    rawset(object, "__tagUpdate", nil)
+    rawset(object, "__tagUnregister", nil)
+end
+
+function Mint.trackObject(object: any)
+    rawset(object, "__tagUpdate", updateTracked)
+    rawset(object, "__tagUnregister", untrack)
+    local class: any = getmetatable(object)
+    local tracked: any = if type(class) == "table" then rawget(class, "__trackedTags") else nil
+    if tracked then
+        for tag in tracked do
+            if rawget(object, "__destroyed") or rawget(object, "__destroying") then break end
+            updateTracked(object, tag, object:HasTag(tag))
+        end
+    end
+end
 local starting = false
 local leakReporter: (() -> {{ object: any, class: string, trace: string }})? = nil
 

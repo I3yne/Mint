@@ -643,6 +643,10 @@ pub fn compile_project(
         .as_ref()
         .is_some_and(|parent| parent.class.header.schema.dynamic_tags);
     let dynamic_tags = schema.dynamic_tags || parent_dynamic_tags;
+    let parent_tracked_tags = parent
+        .as_ref()
+        .is_some_and(|parent| !parent.class.header.schema.tracked_tags.is_empty());
+    let tracked_tags = !schema.tracked_tags.is_empty() || parent_tracked_tags;
     if matches!(schema.class_name.as_deref(), Some("Object" | "Mint")) {
         return Err(err(
             path,
@@ -669,7 +673,11 @@ pub fn compile_project(
         || class.header.pooled
         || (!schema.tags.is_empty() && runtime.is_none())
         || (schema.dynamic_tags && runtime.is_none())
-        || !schema.tracked_tags.is_empty()
+        || (tracked_tags
+            && runtime
+                .as_ref()
+                .and_then(|runtime| runtime.mint_require)
+                .is_none())
     {
         return Err(err(
             path,
@@ -1940,6 +1948,23 @@ pub fn compile_project(
     } else {
         String::new()
     };
+    let tracked = if !schema.tracked_tags.is_empty() {
+        let mut code = if parent.is_some() {
+            format!(
+                "{name}.__trackedTags = table.clone((__mint_parent :: any).__trackedTags or {{}}); "
+            )
+        } else {
+            format!("{name}.__trackedTags = {{}}; ")
+        };
+        for tag in &schema.tracked_tags {
+            code.push_str(&format!("{name}.__trackedTags[\"{tag}\"] = true; "));
+        }
+        code
+    } else if parent_tracked_tags {
+        format!("{name}.__trackedTags = (__mint_parent :: any).__trackedTags; ")
+    } else {
+        String::new()
+    };
     let dynamic_tag_methods = if dynamic_tags {
         format!(
             "{name}.AddTag = __mint_Object.AddTag; {name}.RemoveTag = __mint_Object.RemoveTag; "
@@ -1949,7 +1974,7 @@ pub fn compile_project(
     };
     let runtime_class = runtime
         .as_ref()
-        .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {dynamic_tag_methods}{tags}"))
+        .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {dynamic_tag_methods}{tags}{tracked}"))
         .unwrap_or_default();
     let prologue = format!(
         "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
@@ -2236,6 +2261,9 @@ pub fn compile_project(
     }
     if init.is_some() {
         out.push_str(&format!("    self:_init({args})\n"));
+    }
+    if tracked_tags {
+        out.push_str("    if not rawget(self :: any, \"__destroyed\") then __mint_Mint.trackObject(self) end\n");
     }
     let has_ready_hook = class.functions.iter().any(|f| f.name == "_ready")
         || parent
