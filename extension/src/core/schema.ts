@@ -1,0 +1,29 @@
+/** Public, versioned subset of `mint schema` consumed by editor features. */
+export interface Parameter { name: string; type: string | null; default?: string | null }
+export interface Signal { name: string; params: Parameter[]; line: number }
+export interface Field { name: string; type: string | null; private: boolean; static: boolean; reactive: boolean; line: number }
+export interface Method { name: string; params: Parameter[]; line: number }
+export interface MintSchema {
+  schemaVersion: number; name: string; file: string; side: 'shared' | 'server' | 'client';
+  className: string | null; parent: string; fields: Field[]; signals: Signal[]; methods: Method[];
+}
+export function parseSchema(text: string): MintSchema {
+  const value: unknown = JSON.parse(text);
+  if (!value || typeof value !== 'object') throw new Error('Mint schema is not an object');
+  const data = value as Record<string, unknown>;
+  if (data.schemaVersion !== 1 || typeof data.name !== 'string' || typeof data.file !== 'string' ||
+      !['shared', 'server', 'client'].includes(String(data.side)) || typeof data.parent !== 'string' ||
+      !(data.className === null || typeof data.className === 'string') ||
+      !Array.isArray(data.fields) || !Array.isArray(data.signals) || !Array.isArray(data.methods)) {
+    throw new Error('Unsupported or incomplete Mint schema');
+  }
+  for (const collection of [data.fields, data.signals, data.methods] as unknown[][]) {
+    if (collection.some(item => !item || typeof item !== 'object' || typeof (item as {name?: unknown}).name !== 'string')) {
+      throw new Error('Invalid Mint schema member');
+    }
+  }
+  return data as unknown as MintSchema;
+}
+export function visible(from: MintSchema['side'], target: MintSchema['side']): boolean {
+  return target === 'shared' || from === target;
+}

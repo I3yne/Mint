@@ -164,13 +164,21 @@ fn run() -> std::result::Result<(), CliError> {
                 let plugins = mint_core::plugins::PluginSet::load(root, &config.plugins).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
                 (config.default_side, plugins)
             } else { (Some(Side::Shared), mint_core::plugins::PluginSet::default()) };
-            let mut class = skeleton::parse_class_with_plugins(path, &text, side, &plugins)
+            let header = mint_core::parser::parse_header_with_plugins(path, &text, side.clone(), &plugins)
                 .map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
-            plugins.apply_fields(path, &text, &mut class).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&class.header.schema).map_err(|e| e.to_string())?
-            );
+            let schema = if header.kind == mint_core::parser::FileKind::Class {
+                let mut class = skeleton::parse_class_with_plugins(path, &text, side, &plugins)
+                    .map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+                plugins.apply_fields(path, &text, &mut class).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+                class.header.schema
+            } else {
+                let data = mint_core::data_file::parse(path, &text).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+                let mut schema = header.schema;
+                schema.name = data.name.clone();
+                schema.class_name = Some(data.name);
+                schema
+            };
+            println!("{}", serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?);
             Ok(())
         }
         Some("explain") => {

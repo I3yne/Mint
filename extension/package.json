@@ -1,0 +1,107 @@
+{
+  "name": "mint-language",
+  "displayName": "Mint Language",
+  "description": "Language support, compiler diagnostics and navigation for Mint projects.",
+  "version": "0.1.0",
+  "publisher": "mint-language",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/I3yne/Mint-Extension"
+  },
+  "engines": {
+    "vscode": "^1.95.0",
+    "node": ">=20"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:mint",
+    "onCommand:mint.build",
+    "onCommand:mint.watch",
+    "onCommand:mint.check",
+    "onCommand:mint.mapError"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "mint",
+        "aliases": [
+          "Mint",
+          "mint"
+        ],
+        "extensions": [
+          ".mint"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "mint",
+        "scopeName": "source.mint",
+        "path": "./syntaxes/mint.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "mint",
+        "path": "./snippets/mint.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "mint.build",
+        "title": "Mint: Build"
+      },
+      {
+        "command": "mint.watch",
+        "title": "Mint: Watch"
+      },
+      {
+        "command": "mint.check",
+        "title": "Mint: Check"
+      },
+      {
+        "command": "mint.mapError",
+        "title": "Mint: Map Roblox Error"
+      }
+    ],
+    "configuration": {
+      "title": "Mint",
+      "properties": {
+        "mint.executablePath": {
+          "type": "string",
+          "default": "mint",
+          "description": "Path to the Mint CLI executable."
+        },
+        "mint.rojoPath": {
+          "type": "string",
+          "default": "rojo",
+          "description": "Path to the Rojo executable used to resolve Roblox paths."
+        },
+        "mint.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run mint check after saving a Mint source file."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "test": "npm run compile && node --test dist/test/*.test.js",
+    "package": "npm run compile && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.11",
+    "@types/vscode": "1.95.0",
+    "@vscode/vsce": "4.1.0",
+    "typescript": "7.0.2"
+  },
+  "overrides": {
+    "minimatch": "11.0.1"
+  }
+}

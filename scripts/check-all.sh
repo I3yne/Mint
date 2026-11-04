@@ -15,6 +15,7 @@ cargo test -j2 --workspace --lib --bins --tests
 before=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 python3 scripts/gen-data.py
 python3 scripts/gen-errors.py --check
+python3 scripts/gen-extension-grammar.py --check
 after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 [[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }
 bash scripts/check-slice.sh
@@ -34,6 +35,6 @@ bash scripts/check-plugins.sh
 bash scripts/check-input.sh
 bash scripts/check-component.sh
 if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
-if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test); fi
+if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
 echo 'All enabled checks passed.'

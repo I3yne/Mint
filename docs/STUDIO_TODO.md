@@ -290,3 +290,13 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   ```
 - Expect `attached true true`, `removed true true`, `readded true`, and `destroying true`. Repeat with a tagged instance present before startup, one added afterwards, and removal while an `_init` is yielding (the fixture intentionally warns MINT0420 for this race test). Report Studio version, output, diagnostics, and observed replication behavior on server/client.
 - Status: Not run (owner required).
+
+### S23 — VS Code extension (owner machine)
+
+- Goal: Verify the actual VS Code UI and VSIX installation, which are not available in this sandbox.
+- From the repository root run `cd extension && npm ci && npm test && npm run package`; install `extension/mint-language-0.1.0.vsix` using **Extensions: Install from VSIX**. Ensure the pinned `mint` and `rojo` executables are on PATH or set `mint.executablePath` / `mint.rojoPath` in VS Code settings.
+- Open `tests/fixtures/signals` as a workspace. Verify `.mint` file association, Luau/Mint highlighting, comment/bracket indentation and the class/func/signal/on/enum/struct/match snippets. Trigger **Mint: Build**, **Mint: Watch**, and **Mint: Check**; introduce a syntax error, save, and confirm the Problems entry points to the right Mint line/column and clears after fixing. Include a line containing an emoji before the error to verify UTF-16 positioning.
+- In a class with `signal Damaged(amount: number)`, type `Damaged:Con` inside a function and accept **Connect → _onDamaged**. Confirm it inserts a callback and appends `private func _onDamaged(amount: number)` with a blank body line, then save/build it. Verify fields use semantic property colors while locals do not; ctrl/cmd-click a named class, enum and struct reference.
+- Build `tests/fixtures/input`, then invoke **Mint: Map Roblox Error** with `StarterPlayer.StarterPlayerScripts.ClientCode.Controller:7` and confirm the editor opens the corresponding `.mint` source; also try a generated file path with a column and an ambiguous Roblox path. Save schema changes and verify suggestions/navigation refresh. Test Windows paths if available.
+- Report VS Code and OS versions, installed VSIX size, each result, exact error messages and whether the external Luau grammar was installed.
+- Status: Not run (owner required).

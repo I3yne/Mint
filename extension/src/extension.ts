@@ -1,0 +1,239 @@
+import * as vscode from 'vscode';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { execFile } from 'node:child_process';
+import { connectCompletion } from './core/completion';
+import { diagnosticMessage, parseDiagnostics, utf16Column, type MintDiagnostic } from './core/diagnostics';
+import { outputPath, parseTrace, resolveRojoPath, type RojoNode } from './core/navigation';
+import { fieldTokens, isBareReference } from './core/semantic';
+import { parseSchema, visible, type MintSchema } from './core/schema';
+
+interface Result { stdout: string; stderr: string; code: number }
+function execute(command: string, args: string[], cwd: string, timeout = 120_000): Promise<Result> {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      if (error && typeof error.code !== 'number') { reject(error); return; }
+      resolve({ stdout, stderr, code: error && typeof error.code === 'number' ? error.code : 0 });
+    });
+  });
+}
+function setting(name: string, uri?: vscode.Uri): string {
+  return vscode.workspace.getConfiguration('mint', uri).get<string>(name) ?? (name === 'rojoPath' ? 'rojo' : 'mint');
+}
+async function projectRoot(uri?: vscode.Uri): Promise<string | undefined> {
+  if (uri?.scheme === 'file') {
+    let current = path.dirname(uri.fsPath);
+    const workspace = vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath;
+    while (true) {
+      try { if ((await fs.stat(path.join(current, 'mint.config'))).isFile()) return current; } catch { /* keep looking */ }
+      if (current === workspace || current === path.dirname(current)) break;
+      current = path.dirname(current);
+    }
+  }
+  for (const workspace of vscode.workspace.workspaceFolders ?? []) {
+    try { if ((await fs.stat(path.join(workspace.uri.fsPath, 'mint.config'))).isFile()) return workspace.uri.fsPath; } catch { /* try next workspace */ }
+  }
+  return undefined;
+}
+function activeUri(): vscode.Uri | undefined { return vscode.window.activeTextEditor?.document.uri; }
+
+class SchemaStore {
+  private cache = new Map<string, {mtime: number; size: number; schema: MintSchema}>();
+  private indexes = new Map<string, {expires: number; values: {uri: vscode.Uri; schema: MintSchema}[]}>();
+  clear(): void { this.cache.clear(); this.indexes.clear(); }
+  async schema(uri: vscode.Uri): Promise<MintSchema | undefined> {
+    if (uri.scheme !== 'file') return undefined;
+    try {
+      const stat = await fs.stat(uri.fsPath), previous = this.cache.get(uri.fsPath);
+      if (previous && previous.mtime === stat.mtimeMs && previous.size === stat.size) return previous.schema;
+      const root = await projectRoot(uri) ?? path.dirname(uri.fsPath);
+      const result = await execute(setting('executablePath', uri), ['schema', uri.fsPath], root, 15_000);
+      if (result.code !== 0) return undefined;
+      const schema = parseSchema(result.stdout);
+      this.cache.set(uri.fsPath, {mtime: stat.mtimeMs, size: stat.size, schema});
+      return schema;
+    } catch { return undefined; }
+  }
+  async index(root: string): Promise<{uri: vscode.Uri; schema: MintSchema}[]> {
+    const cached = this.indexes.get(root);
+    if (cached && cached.expires > Date.now()) return cached.values;
+    const files = await vscode.workspace.findFiles(new vscode.RelativePattern(root, '**/*.mint'), '**/{out,node_modules,.mint,.git}/**');
+    const values: {uri: vscode.Uri; schema: MintSchema}[] = [];
+    // Limit concurrent CLI processes on large projects.
+    for (let i = 0; i < files.length; i += 4) {
+      const batch = await Promise.all(files.slice(i, i + 4).map(async uri => ({uri, schema: await this.schema(uri)})));
+      for (const item of batch) if (item.schema) values.push({uri: item.uri, schema: item.schema});
+    }
+    this.indexes.set(root, {expires: Date.now() + 3000, values});
+    return values;
+  }
+  async withParent(uri: vscode.Uri): Promise<MintSchema | undefined> {
+    const schema = await this.schema(uri);
+    if (!schema || schema.parent === 'Object') return schema;
+    const root = await projectRoot(uri);
+    if (!root) return schema;
+    const candidates = await this.index(root);
+    const parent = candidates.find(candidate => candidate.schema.className === schema.parent && visible(schema.side, candidate.schema.side))?.schema;
+    if (!parent) return schema;
+    return { ...schema, fields: [...parent.fields.filter(f => !f.private), ...schema.fields], signals: [...parent.signals, ...schema.signals] };
+  }
+}
+
+export function activate(context: vscode.ExtensionContext): void {
+  const schemas = new SchemaStore();
+  const diagnostics = vscode.languages.createDiagnosticCollection('mint');
+  const output = vscode.window.createOutputChannel('Mint');
+  const projectDiagnostics = new Map<string, vscode.Uri[]>();
+  const checks = new Map<string, number>();
+  const timers = new Map<string, NodeJS.Timeout>();
+  context.subscriptions.push(diagnostics, output, {dispose: () => { for (const timer of timers.values()) clearTimeout(timer); }});
+
+  async function selectedRoot(uri?: vscode.Uri): Promise<string | undefined> {
+    const root = await projectRoot(uri ?? activeUri());
+    if (!root) void vscode.window.showErrorMessage('Mint: no mint.config found for the active file or workspace.');
+    return root;
+  }
+  async function runTask(action: 'build' | 'watch', uri?: vscode.Uri): Promise<void> {
+    const root = await selectedRoot(uri); if (!root) return;
+    const args = ['build', root, ...(action === 'watch' ? ['--watch'] : [])];
+    const task = new vscode.Task({type:'mint', action}, vscode.TaskScope.Workspace, action === 'build' ? 'Mint: Build' : 'Mint: Watch', 'Mint',
+      new vscode.ProcessExecution(setting('executablePath', uri), args, {cwd: root}), []);
+    if (action === 'watch') task.isBackground = true;
+    await vscode.tasks.executeTask(task);
+  }
+  async function applyDiagnostics(root: string, items: MintDiagnostic[], isCurrent: () => boolean): Promise<void> {
+    const grouped = new Map<string, {uri: vscode.Uri; entries: MintDiagnostic[]}>();
+    for (const item of items) {
+      const uri = vscode.Uri.file(outputPath(root, item.file));
+      const key = uri.toString(); const group = grouped.get(key) ?? {uri, entries: []};
+      group.entries.push(item); grouped.set(key, group);
+    }
+    const sets = await Promise.all([...grouped.values()].map(async group => {
+      let document: vscode.TextDocument | undefined;
+      try { document = await vscode.workspace.openTextDocument(group.uri); } catch { /* retain location even if file no longer exists */ }
+      const values = group.entries.map(item => {
+        const line = Math.max(0, item.line - 1);
+        const actualLine = document ? Math.min(line, Math.max(0, document.lineCount - 1)) : line;
+        const text = document?.lineAt(actualLine).text ?? '';
+        const character = document ? utf16Column(text, item.column) : Math.max(0, item.column - 1);
+        const end = document ? Math.min(text.length, character + (Array.from(text.slice(character))[0]?.length ?? 0)) : character + 1;
+        const value = new vscode.Diagnostic(new vscode.Range(actualLine, character, actualLine, end), diagnosticMessage(item),
+          item.severity === 'warning' ? vscode.DiagnosticSeverity.Warning : item.severity === 'info' ? vscode.DiagnosticSeverity.Information : vscode.DiagnosticSeverity.Error);
+        value.code = item.code; value.source = 'Mint'; return value;
+      });
+      return {uri: group.uri, values};
+    }));
+    if (!isCurrent()) return;
+    for (const uri of projectDiagnostics.get(root) ?? []) diagnostics.delete(uri);
+    for (const set of sets) diagnostics.set(set.uri, set.values);
+    projectDiagnostics.set(root, sets.map(set => set.uri));
+  }
+  async function check(uri?: vscode.Uri, quiet = false): Promise<void> {
+    const root = await projectRoot(uri ?? activeUri());
+    if (!root) { if (!quiet) void vscode.window.showErrorMessage('Mint: no mint.config found.'); return; }
+    const sequence = (checks.get(root) ?? 0) + 1; checks.set(root, sequence);
+    try {
+      const result = await execute(setting('executablePath', uri), ['check', root, '--message-format', 'json'], root);
+      if (checks.get(root) !== sequence) return;
+      if (result.code > 1) throw new Error(result.stderr.trim() || `mint check exited ${result.code}`);
+      const values = parseDiagnostics(result.stdout);
+      await applyDiagnostics(root, values, () => checks.get(root) === sequence);
+      if (checks.get(root) !== sequence) return;
+      if (!quiet) void vscode.window.showInformationMessage(`Mint check: ${values.length} diagnostic(s).`);
+    } catch (error) {
+      if (checks.get(root) !== sequence) return;
+      output.appendLine(`Mint check failed: ${String(error)}`);
+      if (!quiet) { output.show(true); void vscode.window.showErrorMessage(`Mint check failed: ${String(error)}`); }
+    }
+  }
+  context.subscriptions.push(
+    vscode.commands.registerCommand('mint.build', (uri?: vscode.Uri) => runTask('build', uri)),
+    vscode.commands.registerCommand('mint.watch', (uri?: vscode.Uri) => runTask('watch', uri)),
+    vscode.commands.registerCommand('mint.check', (uri?: vscode.Uri) => check(uri)),
+    vscode.workspace.onDidSaveTextDocument(document => {
+      if (document.uri.scheme !== 'file') return;
+      if (document.languageId === 'mint' || document.fileName.endsWith('mint.config') || document.fileName.endsWith('plugin.config')) schemas.clear();
+      if (document.languageId !== 'mint' || !vscode.workspace.getConfiguration('mint', document.uri).get<boolean>('checkOnSave', true)) return;
+      void projectRoot(document.uri).then(root => {
+        if (!root) return;
+        const old = timers.get(root); if (old) clearTimeout(old);
+        timers.set(root, setTimeout(() => { timers.delete(root); void check(document.uri, true); }, 350));
+      });
+    })
+  );
+
+  context.subscriptions.push(vscode.languages.registerCompletionItemProvider({language:'mint', scheme:'file'}, {
+    async provideCompletionItems(document, position) {
+      const schema = await schemas.withParent(document.uri); if (!schema) return [];
+      const line = document.lineAt(position.line).text;
+      const completion = connectCompletion(line, position.character, schema); if (!completion) return [];
+      const last = document.lineAt(document.lineCount - 1).range.end;
+      if (last.isEqual(position)) return [];
+      const item = new vscode.CompletionItem(`Connect → ${completion.handler}`, vscode.CompletionItemKind.Method);
+      item.detail = `Connect ${completion.signal} and add a private handler`;
+      item.filterText = 'Connect'; item.insertText = completion.insertion;
+      item.range = new vscode.Range(position.line, completion.start, position.line, completion.end);
+      item.additionalTextEdits = [vscode.TextEdit.insert(last, completion.declaration)];
+      return [item];
+    }
+  }, ':'));
+
+  const legend = new vscode.SemanticTokensLegend(['property'], []);
+  context.subscriptions.push(vscode.languages.registerDocumentSemanticTokensProvider({language:'mint', scheme:'file'}, {
+    async provideDocumentSemanticTokens(document) {
+      const builder = new vscode.SemanticTokensBuilder(legend);
+      const schema = await schemas.withParent(document.uri);
+      if (schema) for (const token of fieldTokens(document.getText(), schema)) builder.push(token.line, token.character, token.length, 0, 0);
+      return builder.build();
+    }
+  }, legend));
+
+  context.subscriptions.push(vscode.languages.registerDefinitionProvider({language:'mint', scheme:'file'}, {
+    async provideDefinition(document, position) {
+      const range = document.getWordRangeAtPosition(position); if (!range || !isBareReference(document.getText(), position.line, position.character)) return undefined;
+      const word = document.getText(range), own = await schemas.withParent(document.uri), root = await projectRoot(document.uri);
+      if (!own || !root || own.fields.some(f => f.name === word) || own.methods.some(m => m.name === word)) return undefined;
+      const candidates = (await schemas.index(root)).filter(item => item.schema.className === word && visible(own.side, item.schema.side));
+      candidates.sort((a, b) => Number(b.schema.side === own.side) - Number(a.schema.side === own.side));
+      const target = candidates[0]; if (!target) return undefined;
+      const targetDoc = await vscode.workspace.openTextDocument(target.uri);
+      for (let line = 0; line < targetDoc.lineCount; line++) {
+        const match = /^\s*(?:className|name|enum|struct)\s+([A-Za-z_]\w*)/.exec(targetDoc.lineAt(line).text);
+        if (match?.[1] === word) { const col = targetDoc.lineAt(line).text.indexOf(word, match.index); return new vscode.Location(target.uri, new vscode.Position(line, col)); }
+      }
+      return new vscode.Location(target.uri, new vscode.Position(0, 0));
+    }
+  }));
+
+  context.subscriptions.push(vscode.commands.registerCommand('mint.mapError', async () => {
+    const root = await selectedRoot(); if (!root) return;
+    const raw = await vscode.window.showInputBox({title:'Mint: Map Roblox Error', prompt:'Paste a Roblox stack location or generated .luau path:line[:column]'});
+    if (!raw) return;
+    const trace = parseTrace(raw);
+    if (!trace) { void vscode.window.showErrorMessage('Mint: could not parse the stack location.'); return; }
+    try {
+      let file = trace.path;
+      if (!/\.luau?$/i.test(file)) {
+        const config = await fs.readFile(path.join(root, 'mint.config'), 'utf8');
+        const project = /^\s*project\s*=\s*(.*?)\s*(?:--.*)?$/m.exec(config)?.[1] || 'default.project.json';
+        const map = await execute(setting('rojoPath'), ['sourcemap', project], root, 30_000);
+        if (map.code !== 0) throw new Error(map.stderr || 'Rojo sourcemap failed');
+        const resolved = resolveRojoPath(JSON.parse(map.stdout) as RojoNode, file);
+        if (!resolved) throw new Error('Roblox path was not found uniquely in the Rojo sourcemap. Paste a generated .luau path instead.');
+        file = resolved;
+      }
+      const generated = outputPath(root, file);
+      const mapped = await execute(setting('executablePath'), ['map', `${generated}:${trace.line}:${trace.column}`], root, 30_000);
+      if (mapped.code !== 0) throw new Error(mapped.stderr || 'mint map failed');
+      const location = parseTrace(mapped.stdout.trim());
+      if (!location) throw new Error('mint map returned an invalid location');
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(outputPath(root, location.path)));
+      const line = Math.min(Math.max(0, location.line - 1), Math.max(0, doc.lineCount - 1));
+      const column = utf16Column(doc.lineAt(line).text, location.column);
+      const editor = await vscode.window.showTextDocument(doc);
+      const position = new vscode.Position(line, column); editor.selection = new vscode.Selection(position, position);
+      editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
+    } catch (error) { void vscode.window.showErrorMessage(`Mint map: ${String(error)}`); }
+  }));
+}
+export function deactivate(): void { /* VS Code disposes subscriptions. */ }

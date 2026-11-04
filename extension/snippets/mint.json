@@ -1,0 +1,9 @@
+{
+  "Class": {"prefix":"class", "body":["--!strict", "className ${1:Name}", "", "func _init(${2})", "\t$0", "end"], "description":"Mint class skeleton"},
+  "Function": {"prefix":"func", "body":["func ${1:Name}(${2})${3}", "\t$0", "end"]},
+  "Signal": {"prefix":"signal", "body":["signal ${1:Changed}(${2:value: number})"]},
+  "Event handler": {"prefix":"on", "body":["on ${1:Heartbeat}(${2:deltaTime: number})", "\t$0", "end"]},
+  "Enum": {"prefix":"enum", "body":["enum ${1:State}", "\t${2:Idle}", "\t${3:Running}", "end"]},
+  "Struct": {"prefix":"struct", "body":["struct ${1:Stats}", "\t${2:health}: ${3:number} = ${4:100}", "end"]},
+  "Match": {"prefix":"match", "body":["match ${1:value}", "\tcase ${2:State.Idle} then", "\t\t$0", "end"]}
+}

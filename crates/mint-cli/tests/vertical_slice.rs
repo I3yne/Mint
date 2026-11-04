@@ -1956,3 +1956,52 @@ fn plugin_templates_and_runtime_placeholders_fail_safely() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn schema_supports_data_modules_for_editor_navigation() {
+    let root = temp();
+    fs::write(
+        root.join("src/State.mint"),
+        "enum State\n Idle\n Active\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Stats.mint"),
+        "struct Stats\n value: number = 1\nend\n",
+    )
+    .unwrap();
+    for name in ["State", "Stats"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("schema")
+            .arg(root.join("src").join(format!("{name}.mint")))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let schema: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(schema["className"], name);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn extension_connect_snippet_is_valid_mint() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Test.mint"), "className Test\nsignal Damaged(amount: number)\nfunc Listen()\n Damaged:Connect(function(amount)\n  _onDamaged(amount)\n end)\nend\n\nprivate func _onDamaged(amount: number)\n\nend\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}

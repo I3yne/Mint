@@ -74,11 +74,11 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [x] Reserve (do not implement) `replication` plugin name and `@remote`, `@replicated`.
 
 ### M11: VS Code extension (`extension/`)
-- [ ] X1: language id `mint`, `.mint` association, TextMate grammar (keywords from `data/keywords.json`, Luau body highlighting by including `source.luau` if available else a bundled minimal Luau grammar), language configuration (comments `--`, brackets, indentation rules on `func|on|match|enum|struct ... end`)
-- [ ] X2: commands `Mint: Build`, `Mint: Watch`, `Mint: Check`; problem matcher/diagnostics from `mint check --message-format json`; run on save
-- [ ] X3: static snippets (class skeleton, func, signal, on, enum, struct, match)
-- [ ] X4: schema-driven features: completion for `<Signal>:Connect` that inserts `private func _onX(params)` with blank lines (per owner request), semantic tokens making fields distinct from locals, go-to-definition for class names, map Roblox stack-trace paths to `.mint` locations (command `Mint: Map Roblox error`)
-- [ ] `vsce package` produces a VSIX (report size). Tests: Node tests for core. List manual checks in STUDIO_TODO (VS Code isn't available).
+- [x] X1: language id `mint`, `.mint` association, TextMate grammar (keywords from `data/keywords.json`, Luau body highlighting by including `source.luau` if available else a bundled minimal Luau grammar), language configuration (comments `--`, brackets, indentation rules on `func|on|match|enum|struct ... end`)
+- [x] X2: commands `Mint: Build`, `Mint: Watch`, `Mint: Check`; problem matcher/diagnostics from `mint check --message-format json`; run on save
+- [x] X3: static snippets (class skeleton, func, signal, on, enum, struct, match)
+- [x] X4: schema-driven features: completion for `<Signal>:Connect` that inserts `private func _onX(params)` with blank lines (per owner request), semantic tokens making fields distinct from locals, go-to-definition for class names, map Roblox stack-trace paths to `.mint` locations (command `Mint: Map Roblox error`)
+- [x] `vsce package` produces a VSIX (report size). Tests: Node tests for core. List manual checks in STUDIO_TODO (VS Code isn't available).
 
 ### M12: Examples, docs, final report
 - [ ] `examples/basic`, `examples/combat` (server/client/shared by feature folders, signals, scheduler, tags, enum, struct, match, pool, Input plugin)
@@ -361,3 +361,11 @@ Implement declarative plugin loading, validation/dependency order, schema-aware 
 ## Active milestone plan — M11
 
 Audit extension against the plan, implement and test shared schemas, diagnostics, language features, commands and packaging; use the accepted sandbox fallbacks for unavailable pinned tooling. Then finish M12 examples, docs, corpus, benchmarks and full verification.
+
+**M11 incremental — extension:** Added language grammar/config/snippets, shell-free build/watch tasks, JSON diagnostics with save checks, schema-driven Connect completion (blank private handler), field semantic tokens, class/data-module definitions and Roblox stack mapping (D042). Pure Node tests pass with TypeScript 7.0.2; vsce 4.1.0 packages a 15.73 KB VSIX, and `npm audit` reports zero vulnerabilities after a dev-only dependency override. `mint schema` now covers enum/struct names. VS Code GUI verification is owner-only S23. Next: full suite, M11 acceptance and M12 examples/docs/benchmarks/final verification.
+
+**M11 acceptance:** `scripts/check-all.sh` passed including `npm ci`, Node tests and `vsce package` (15.73 KB); the generated Connect form also compiles in a Rust CLI regression. Exact GUI checks are S23 and have not been run here. Continue directly to M12.
+
+## Active milestone plan — M12
+
+Build `examples/combat`, write language/getting-started/architecture docs, strengthen verification and coverage, run requested Lune/Studio benchmark companions and the 100-file analyzer timing, then run full checks and document exact pinned/Studio handoff.
