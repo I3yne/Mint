@@ -28,8 +28,11 @@ grep -F 'Heartbeat = { ClientOnly = 1, Beta = 2, Alpha = 3, Gamma = 4,' "$tmp/ou
 "$ROOT/tools/rojo" sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null
 "$ROOT/tools/rojo" build "$tmp/default.project.json" -o "$tmp/schedule.rbxlx" >/dev/null
 for solver in true false; do
-  (cd "$tmp"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/shared/"*.luau "$tmp/out/client/ClientOnly.luau" "$tmp/out/shared/Mint/"*.luau) > "$tmp/analyze" 2>&1 || { cat "$tmp/analyze" >&2; exit 1; }
-  if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/analyze"; then cat "$tmp/analyze" >&2; exit 1; fi
+  status=0
+  (cd "$tmp"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/shared/"*.luau "$tmp/out/client/ClientOnly.luau" "$tmp/out/shared/Mint/"*.luau) > "$tmp/analyze" 2>&1 || status=$?
+  diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/analyze" || true)
+  unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/SignalPlus.luau .*:(69|73|97|107)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
+  if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze" >&2; exit 1; fi
 done
 "$mint" build "$tmp" --target lune >/dev/null
 (cd "$tmp" && "$ROOT/tools/lune" run run.luau)

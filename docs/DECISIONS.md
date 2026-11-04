@@ -101,3 +101,15 @@ Reactive writes use line-preserving AST insertions; statically named `self["fiel
 ### D020 — Side-aware schedule selection
 
 A shared class module executes in both server and client VMs, but ordering can differ between those sides. The build emits the requested per-side `MintSchedule.luau` tables plus a generated shared selector under `Mint/` that uses `Services.get("RunService"):IsClient()`; each scheduled class configures the shared scheduler from that selector before registering. This keeps ordering correct even for instances created before bootstrap. Ready-time membership supports inherited handlers, with a distinct per-event/class swap index. Lower numeric priority wins ties; class name breaks remaining ties. Studio validation remains S04.
+
+## D021 — SignalPlus under a strict project configuration
+
+**Question:** How should `mint check` handle the unchanged bundled SignalPlus when a project's `.luaurc` enables strict mode globally?
+
+**Choice:** As in D018, downgrade only upstream `TypeError` diagnostics at exact known lines of the bundled `out/shared/Mint/vendor/SignalPlus.luau`. Strict mode exposes additional upstream errors at lines 174, 185, 237, 284, 288, 306, 309, 323, 326, and 335; the original four lines remain covered. Other errors and user/vendor paths still fail. The vendor source remains unmodified. A newer fixed upstream library can replace this line-specific workaround after validation.
+
+## D022 — Startup bootstrap and explicit phase loading
+
+**Question:** How can startup work with eager and lazy registries, anonymous classes, and a disabled bootstrap?
+
+**Choice:** Each generated side-specific bootstrap waits for game load, requires its registry and each visible class explicitly, then invokes `Mint.runPhases(startupWarnSeconds)`. Explicit requires ensure phase registration even for lazy registries or classes without `className`. Phase methods are static, sorted by the same per-side schedule as RunService handlers, spawned individually in order, and joined before the next phase; errors are warned and do not prevent other handlers. `Mint.started`, `Mint.Started`, and `Mint.onStarted` expose completion. Running phases again after completion is a no-op; a simultaneous run errors. With `bootstrap = false`, the user may require relevant classes and invoke `Mint.runPhases` manually. Roblox game-load timing and event behavior remain queued for Studio in S07.

@@ -13,8 +13,11 @@ done
 cd "$tmp"
 for solver in true false; do
   report="$tmp/analyze-$solver.log"
-  if ! "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp"/out/{shared,server,client}/*/*.luau "$tmp"/out/{shared,server,client}/Classes.luau >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
-  if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; exit 1; fi
+  status=0
+  "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp"/out/{shared,server,client}/*/*.luau "$tmp"/out/{shared,server,client}/Classes.luau >"$report" 2>&1 || status=$?
+  diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report" || true)
+  unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/SignalPlus.luau .*:(69|73|97|107)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
+  if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$report" >&2; exit 1; fi
 done
 "${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint" build "$tmp" --target lune
 "$ROOT/tools/lune" run "$tmp/run.luau"

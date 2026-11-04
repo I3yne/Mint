@@ -1,7 +1,6 @@
 local fs = require("@lune/fs")
 local task = require("@lune/task")
 local TableUtil = require("../../runtime/TableUtil")
-local Mint = require("../../runtime/Mint")
 local Object = require("../../runtime/Object")
 local Services = require("../../runtime/Services")
 
@@ -25,6 +24,18 @@ TableUtil.deepFreeze(frozen)
 assert(table.isfrozen(frozen) and table.isfrozen(frozen.nested))
 assert(TableUtil.merge({x = 1}, {x = 2, y = 3}).x == 2)
 
+local game = { GetService = function(_, name) assert(name == "RunService"); return {} end }
+local Trove = load("vendor/trove/init.luau", { game = game, task = task })
+local createSignal = load("vendor/signalplus/source/init.luau", { script = { GetAttribute = function() return false end }, task = task })
+local moduleScript = { Parent = { vendor = { Trove = "Trove", SignalPlus = "SignalPlus" } } }
+local function injectedRequire(module)
+    if module == "Trove" then return Trove end
+    if module == "SignalPlus" then return createSignal end
+    error("unknown mocked module: " .. tostring(module))
+end
+local Maid = load("runtime/Maid.luau", { script = moduleScript, require = injectedRequire })
+local Signal = load("runtime/Signal.luau", { script = moduleScript, require = injectedRequire })
+local Mint = load("runtime/Mint.luau", { script = { Parent = { Signal = "Signal" } }, require = function(path) assert(path == "Signal"); return Signal end, task = task })
 local calls = {}
 local parent = Mint.class("Parent")
 parent._destroy = function() table.insert(calls, "parent") end
@@ -38,17 +49,6 @@ assert(table.concat(calls, ",") == "child,parent,maid")
 object:Destroy()
 assert(#calls == 3)
 
-local game = { GetService = function(_, name) assert(name == "RunService"); return {} end }
-local Trove = load("vendor/trove/init.luau", { game = game, task = task })
-local createSignal = load("vendor/signalplus/source/init.luau", { script = { GetAttribute = function() return false end }, task = task })
-local moduleScript = { Parent = { vendor = { Trove = "Trove", SignalPlus = "SignalPlus" } } }
-local function injectedRequire(module)
-    if module == "Trove" then return Trove end
-    if module == "SignalPlus" then return createSignal end
-    error("unknown mocked module: " .. tostring(module))
-end
-local Maid = load("runtime/Maid.luau", { script = moduleScript, require = injectedRequire })
-local Signal = load("runtime/Signal.luau", { script = moduleScript, require = injectedRequire })
 assert(Maid == Trove)
 local signal = Signal.new()
 local maid = Maid.new()

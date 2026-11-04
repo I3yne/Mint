@@ -71,8 +71,8 @@ The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resol
 ### S07 — Bootstrap scripts: startup phases, `game:IsLoaded()` waiting, `ReplicatedFirst` implications
 
 - Goal: Bootstrap scripts: startup phases, `game:IsLoaded()` waiting, `ReplicatedFirst` implications
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
-- Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
+- Steps: Build `tests/fixtures/startup` as a Roblox target (`mint build tests/fixtures/startup`), sync its `default.project.json` with Rojo, and open it in Studio. In both server and client Play output expect startup handlers to run once, `PreStartup` before `Startup` and `PostStartup` after all yielding Startup handlers finish. Set `startupWarnSeconds = 0.001` to observe a single warning during the deliberately yielding handler. Inspect `Mint.started` and subscribe via `Mint.onStarted` before and after startup. Place a separate diagnostic LocalScript in ReplicatedFirst to print `game:IsLoaded()` before/after `game.Loaded:Wait()` and compare its timing against `MintBootstrap.client` in StarterPlayerScripts; bootstrap does not block ReplicatedFirst scripts. Confirm repeated manual `Mint.runPhases` after completion does not rerun handlers.
+- Report: Studio version, role, output/errors, ordering, game-load observations, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
 ### S08 — `task.spawn`-based ready phase behavior with yielding `_ready`

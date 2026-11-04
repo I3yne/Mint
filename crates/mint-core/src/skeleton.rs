@@ -451,10 +451,14 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
                     "(" => {
                         if depth == 0 {
                             parameter_open = Some(position);
+                            if kind != "on" {
+                                break;
+                            }
                         }
                         depth += 1;
                     }
                     ")" => depth = depth.saturating_sub(1),
+                    ":" if depth == 0 => break,
                     _ => {}
                 }
             }

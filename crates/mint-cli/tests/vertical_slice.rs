@@ -1016,3 +1016,43 @@ fn scheduled_handlers_report_order_cycles_and_yield_warning() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn startup_handlers_are_static_and_validate_parameters() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for (text, code) in [
+        (
+            "var count := 1\non Startup()\n print(count)\nend\n",
+            "MINT0313",
+        ),
+        ("on Startup(value: number)\nend\n", "MINT0101"),
+    ] {
+        fs::write(&source, text).unwrap();
+        let output = build();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(code));
+    }
+    fs::write(
+        &source,
+        "static var count := 1\non Startup()\n print(count)\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/server/MintBootstrap.server.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}

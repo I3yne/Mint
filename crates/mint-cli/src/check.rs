@@ -189,14 +189,29 @@ pub fn run(root: &Path, json_format: bool) -> Result<(), String> {
                 if d["file"]
                     .as_str()
                     .is_some_and(|f| Path::new(f) == signal_path)
-                    && d["line"]
-                        .as_u64()
-                        .is_some_and(|line| matches!(line, 69 | 73 | 97 | 107))
+                    && d["line"].as_u64().is_some_and(|line| {
+                        matches!(
+                            line,
+                            69 | 73
+                                | 97
+                                | 107
+                                | 174
+                                | 185
+                                | 237
+                                | 284
+                                | 288
+                                | 306
+                                | 309
+                                | 323
+                                | 326
+                                | 335
+                        )
+                    })
                     && d["code"] == "Luau.TypeError"
                 {
                     d["severity"] = json!("warning");
                     d["message"] = json!(
-                        "upstream SignalPlus generic type error (unchanged vendor source); see decision D018"
+                        "upstream SignalPlus type error (unchanged vendor source); see decisions D018 and D021"
                     );
                     known_vendor_errors += 1;
                 }

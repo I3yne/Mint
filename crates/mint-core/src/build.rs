@@ -269,9 +269,30 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
             })
         })
         .collect();
+    let uses_phase: Vec<bool> = parsed
+        .iter()
+        .map(|class| {
+            class.header.schema.ons.iter().any(|handler| {
+                crate::schedule::event_kind(&handler.target)
+                    == Some(crate::schedule::EventKind::Phase)
+            })
+        })
+        .collect();
+    let uses_mint: Vec<bool> = inputs
+        .iter()
+        .enumerate()
+        .map(|(id, (path, source))| {
+            uses_phase[id]
+                || crate::lexer::tokenize(path, source).is_ok_and(|tokens| {
+                    tokens
+                        .iter()
+                        .any(|token| !token.trivia && token.text == "Mint")
+                })
+        })
+        .collect();
     let server_schedule = crate::schedule::build(crate::config::Side::Server, &inputs, &parsed)?;
     let client_schedule = crate::schedule::build(crate::config::Side::Client, &inputs, &parsed)?;
-    if uses_scheduler.iter().any(|used| *used) {
+    if uses_scheduler.iter().any(|used| *used) || uses_phase.iter().any(|used| *used) {
         outputs.push((
             out.join("server/MintSchedule.luau"),
             crate::schedule::emit(&server_schedule).into_bytes(),
@@ -294,8 +315,20 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         .iter()
         .map(|class| !class.header.schema.signals.is_empty())
         .collect();
-    if uses_runtime.iter().any(|used| *used) {
-        let mut modules = vec!["Object"];
+    if uses_runtime.iter().any(|used| *used)
+        || config.bootstrap
+        || uses_mint.iter().any(|used| *used)
+    {
+        let mut modules = vec![];
+        if uses_runtime.iter().any(|used| *used) {
+            modules.push("Object");
+        }
+        if config.bootstrap || uses_mint.iter().any(|used| *used) {
+            modules.push("Mint");
+        }
+        if uses_scheduler.iter().any(|used| *used) || uses_phase.iter().any(|used| *used) {
+            modules.push("Services");
+        }
         if uses_maid.iter().any(|used| *used) {
             modules.push("Maid");
         }
@@ -418,7 +451,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         } else {
             None
         };
-        let schedule_require = if uses_scheduler[id] {
+        let schedule_require = if uses_scheduler[id] || uses_phase[id] {
             let schedule_path = out.join("shared/Mint/MintSchedule.luau");
             Some(if let Some(rojo) = &rojo {
                 rojo.module_require(
@@ -430,6 +463,22 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                 )?
             } else {
                 lune_require(&output_path(id), &schedule_path)
+            })
+        } else {
+            None
+        };
+        let mint_require = if uses_mint[id] {
+            let mint_path = out.join("shared/Mint/Mint.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &mint_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &mint_path)
             })
         } else {
             None
@@ -456,7 +505,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
             "source": source, "path": path, "dependencies": dependencies,
             "parentRequire": require, "imports": import_key, "services": service_names,
-            "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require,
+            "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
         }))
         .expect("cache key serializes");
         let cached = if compiler_hash.is_some() {
@@ -485,6 +534,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                         signal_require: signal_require.as_deref(),
                         scheduler_require: scheduler_require.as_deref(),
                         schedule_require: schedule_require.as_deref(),
+                        mint_require: mint_require.as_deref(),
                         read_modifier: config.use_read_modifier,
                         debug: config.mode == crate::config::Mode::Debug,
                     }),
@@ -554,6 +604,62 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         let contents = crate::registry::emit(config.registry, &entries);
         outputs.push((registry_path, contents.into_bytes()));
+    }
+    if config.bootstrap {
+        for side in [crate::config::Side::Server, crate::config::Side::Client] {
+            let suffix = if side == crate::config::Side::Server {
+                "server"
+            } else {
+                "client"
+            };
+            let bootstrap = out
+                .join(side.as_str())
+                .join(format!("MintBootstrap.{suffix}.luau"));
+            let rojo = if target_kind == BuildTarget::Roblox {
+                Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
+            } else {
+                None
+            };
+            let require_for =
+                |target: &Path, target_side: &crate::config::Side| -> Result<String> {
+                    if let Some(rojo) = &rojo {
+                        rojo.module_require(
+                            &bootstrap,
+                            target,
+                            &side,
+                            target_side,
+                            config.client_wait_for_child,
+                        )
+                    } else {
+                        Ok(lune_require(&bootstrap, target))
+                    }
+                };
+            let mint = require_for(
+                &out.join("shared/Mint/Mint.luau"),
+                &crate::config::Side::Shared,
+            )?;
+            let registry = require_for(
+                &out.join(side.as_str())
+                    .join(format!("{}.luau", config.registry_name)),
+                &side,
+            )?;
+            let mut contents = format!(
+                "--!strict\n-- [mint] generated bootstrap\nif not game:IsLoaded() then game.Loaded:Wait() end\nlocal Mint = {mint}\nlocal _ = {registry}\n"
+            );
+            for (id, class) in parsed
+                .iter()
+                .enumerate()
+                .filter(|(_, class)| side.sees(&class.header.schema.side))
+            {
+                let require = require_for(&output_path(id), &class.header.schema.side)?;
+                contents.push_str(&format!("local _ = {require}\n"));
+            }
+            contents.push_str(&format!(
+                "Mint.runPhases({})\n",
+                config.startup_warn_seconds
+            ));
+            outputs.push((bootstrap, contents.into_bytes()));
+        }
     }
     let output_paths = outputs.iter().map(|(path, _)| path.clone()).collect();
     let mut files = outputs;

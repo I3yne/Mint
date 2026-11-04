@@ -55,6 +55,9 @@ pub fn collect(names: &[&str], lune: bool) -> Result<Vec<(String, Vec<u8>)>> {
             pending.push(dep.as_str().ok_or_else(|| error(&name))?.to_owned());
         }
         let mut content = source(&name).ok_or_else(|| error(&name))?.to_owned();
+        if lune && name == "Mint" {
+            content = content.replace("require(script.Parent.Signal)", "require(\"./Signal\")");
+        }
         if lune && name == "Scheduler" {
             content = content.replace("require(script.Parent.Services)", "require(\"./Services\")");
         }

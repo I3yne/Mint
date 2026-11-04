@@ -618,6 +618,7 @@ pub struct Runtime<'a> {
     pub signal_require: Option<&'a str>,
     pub scheduler_require: Option<&'a str>,
     pub schedule_require: Option<&'a str>,
+    pub mint_require: Option<&'a str>,
     pub read_modifier: bool,
     pub debug: bool,
 }
@@ -638,13 +639,13 @@ pub fn compile_project(
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
     let class = parse_class(path, source, default_side)?;
     let schema = &class.header.schema;
-    if schema.class_name.as_deref() == Some("Object") {
+    if matches!(schema.class_name.as_deref(), Some("Object" | "Mint")) {
         return Err(err(
             path,
             source,
             Span::new(source, 0, 0),
             "MINT0101",
-            "'Object' is reserved for the runtime base class",
+            "'Object' and 'Mint' are reserved runtime names",
             "rename this class",
         ));
     }
@@ -821,16 +822,6 @@ pub fn compile_project(
                         .find(|signal| signal.name == handler.target)
                 })
             });
-        if kind == Some(crate::schedule::EventKind::Phase) {
-            return Err(err(
-                path,
-                source,
-                Span::line(source, handler.line),
-                "MINT0101",
-                "startup handlers are not yet implemented",
-                "remove this handler until bootstrap support is implemented",
-            ));
-        }
         if kind.is_none() && signal.is_none() && !handler.target.contains('.') {
             return Err(err(
                 path,
@@ -855,7 +846,7 @@ pub fn compile_project(
                 "remove ordering clauses",
             ));
         }
-        let count = if kind == Some(crate::schedule::EventKind::RunService) {
+        let count = if kind.is_some() {
             Some(crate::schedule::event_parameter_types(&handler.target).len())
         } else {
             signal.map(|signal| signal.params.len())
@@ -876,6 +867,11 @@ pub fn compile_project(
             runtime
                 .as_ref()
                 .and_then(|runtime| runtime.scheduler_require)
+                .is_some()
+        } else if kind == Some(crate::schedule::EventKind::Phase) {
+            runtime
+                .as_ref()
+                .and_then(|runtime| runtime.mint_require)
                 .is_some()
         } else {
             runtime
@@ -1251,6 +1247,13 @@ pub fn compile_project(
             }
         }
     }
+    let uses_mint_name = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.mint_require)
+        .is_some()
+        && tokenize(path, source)?
+            .iter()
+            .any(|token| !token.trivia && token.text == "Mint");
     let uses_object_name = runtime.is_some()
         && tokenize(path, source)?
             .iter()
@@ -1258,6 +1261,9 @@ pub fn compile_project(
     let mut file_locals = file_locals(&class, source);
     if uses_object_name {
         file_locals.push("Object".into());
+    }
+    if uses_mint_name {
+        file_locals.push("Mint".into());
     }
     file_locals.extend(imports.iter().map(|import| import.name.to_owned()));
     file_locals.extend(services.iter().cloned());
@@ -1348,6 +1354,9 @@ pub fn compile_project(
         if uses_object_name {
             scoped_locals.push("Object".into());
         }
+        if uses_mint_name {
+            scoped_locals.push("Mint".into());
+        }
         let field_context = ResolveContext {
             file_locals: &scoped_locals,
             ..static_context
@@ -1409,6 +1418,7 @@ pub fn compile_project(
         .collect();
     let mut handler_connections: Vec<String> = Vec::new();
     let mut scheduled_handlers: Vec<(String, String)> = Vec::new();
+    let mut phase_handlers: Vec<(String, String)> = Vec::new();
     for f in &class.functions {
         if matches!(
             f.name.as_str(),
@@ -1486,6 +1496,9 @@ pub fn compile_project(
         if uses_object_name {
             scoped_locals.push("Object".into());
         }
+        if uses_mint_name {
+            scoped_locals.push("Mint".into());
+        }
         let context = ResolveContext {
             fields: &field_names,
             methods: &public_methods,
@@ -1502,7 +1515,10 @@ pub fn compile_project(
             } else {
                 &schema.parent
             },
-            static_context: matches!(f.kind, MethodKind::Static),
+            static_context: matches!(f.kind, MethodKind::Static)
+                || (f.handler
+                    && crate::schedule::event_kind(&f.name)
+                        == Some(crate::schedule::EventKind::Phase)),
             check_unknown: true,
         };
         let mut effective_params = f.params.clone();
@@ -1528,8 +1544,9 @@ pub fn compile_project(
                     }
                 }
             }
-            let scheduled = crate::schedule::event_kind(&f.name)
-                == Some(crate::schedule::EventKind::RunService);
+            let event_kind = crate::schedule::event_kind(&f.name);
+            let scheduled = event_kind == Some(crate::schedule::EventKind::RunService);
+            let phase = event_kind == Some(crate::schedule::EventKind::Phase);
             if scheduled {
                 for (param, ty) in effective_params
                     .iter_mut()
@@ -1554,10 +1571,12 @@ pub fn compile_project(
             let method = format!(
                 "__on_{}_{}",
                 suffix,
-                handler_connections.len() + scheduled_handlers.len()
+                handler_connections.len() + scheduled_handlers.len() + phase_handlers.len()
             );
             if scheduled {
                 scheduled_handlers.push((f.name.clone(), method.clone()));
+            } else if phase {
+                phase_handlers.push((f.name.clone(), method.clone()));
             } else {
                 let target = if signal.is_some() {
                     format!("self.{}", f.name)
@@ -1688,7 +1707,13 @@ pub fn compile_project(
             }
         }
         let mut signature = if let Some(method) = handler_name {
-            format!("function {name}.{method}(self: {name}Internal{comma}{params}){ret}{defaults}")
+            if crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::Phase) {
+                format!("function {name}.{method}({params}){ret}{defaults}")
+            } else {
+                format!(
+                    "function {name}.{method}(self: {name}Internal{comma}{params}){ret}{defaults}"
+                )
+            }
         } else {
             match f.kind {
                 MethodKind::Private => format!(
@@ -1811,7 +1836,35 @@ pub fn compile_project(
         .filter(|service| !class.header.services.contains(service))
         .map(|service| format!("local {service} = game:GetService(\"{service}\"); "))
         .collect::<String>();
-    let scheduler_prologue = runtime.as_ref().and_then(|runtime| runtime.scheduler_require.zip(runtime.schedule_require)).map(|(scheduler, schedule)| format!("local __mint_Scheduler = {scheduler}; local __mint_Schedule = {schedule}; __mint_Scheduler.configure(__mint_Schedule :: any); ")).unwrap_or_default();
+    let schedule_prologue = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.schedule_require)
+        .map(|require| format!("local __mint_Schedule = {require}; "))
+        .unwrap_or_default();
+    let scheduler_prologue = runtime.as_ref().and_then(|runtime| runtime.scheduler_require).map(|require| format!("local __mint_Scheduler = {require}; __mint_Scheduler.configure(__mint_Schedule :: any); ")).unwrap_or_default();
+    let mint_prologue = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.mint_require)
+        .map(|require| {
+            format!(
+                "local __mint_Mint = {require}; {}{}",
+                if uses_mint_name {
+                    "local Mint = __mint_Mint; local _ = Mint; "
+                } else {
+                    ""
+                },
+                if runtime
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.schedule_require.is_some())
+                    && !phase_handlers.is_empty()
+                {
+                    "__mint_Mint.configure(__mint_Schedule :: any); "
+                } else {
+                    ""
+                }
+            )
+        })
+        .unwrap_or_default();
     let signal_prologue = runtime
         .as_ref()
         .and_then(|runtime| runtime.signal_require)
@@ -1831,7 +1884,7 @@ pub fn compile_project(
         .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; "))
         .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{scheduler_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
+        "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -1968,6 +2021,11 @@ pub fn compile_project(
         values.push_str(&format!("{} = __mint_Signal.new()", signal.name));
     }
     let schedule_identity = schema.class_name.as_deref().unwrap_or(name);
+    for (phase, method) in &phase_handlers {
+        out.push_str(&format!(
+            "__mint_Mint.registerPhase(\"{phase}\", \"{schedule_identity}\", {name}.{method})\n"
+        ));
+    }
     for (index, (event, method)) in scheduled_handlers.iter().enumerate() {
         out.push_str(&format!("local __mint_batch_{index} = __mint_Scheduler.register(\"{event}\", 0, {name}, \"{method}\", {}, \"{schedule_identity}\")\n", runtime.as_ref().is_some_and(|runtime| runtime.debug)));
     }
