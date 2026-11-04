@@ -463,6 +463,48 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
         .collect();
     if let Some(init) = class.functions.iter().find(|f| f.name == "_init") {
         let body = &source[init.body.clone()];
+        let params = init
+            .params
+            .iter()
+            .map(|p| ParamSpec {
+                name: p.name.clone(),
+                source_location: None,
+            })
+            .collect::<Vec<_>>();
+        let task_references: std::collections::BTreeSet<usize> =
+            if file_locals_before(class, source, init.header.start)
+                .iter()
+                .any(|name| name == "task")
+            {
+                Default::default()
+            } else {
+                prepass::transform(path, body, source, init.body.start)
+                    .ok()
+                    .and_then(|lowered| {
+                        crate::body::free_references(
+                            &format!("\n{}", lowered.text),
+                            &params,
+                            init.line,
+                        )
+                        .ok()
+                        .map(|refs| {
+                            refs.into_iter()
+                                .filter(|r| r.name == "task")
+                                .map(|r| {
+                                    lowered
+                                        .original_span(
+                                            source,
+                                            init.body.start,
+                                            r.location.line.saturating_sub(init.line).max(1),
+                                            r.location.column,
+                                        )
+                                        .start
+                                })
+                                .collect()
+                        })
+                    })
+                    .unwrap_or_default()
+            };
         if let Ok(tokens) = tokenize(path, body) {
             let tokens: Vec<_> = tokens
                 .iter()
@@ -470,6 +512,7 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
                 .collect();
             for (i, token) in tokens.iter().enumerate() {
                 let task_wait = token.text == "task"
+                    && task_references.contains(&(init.body.start + token.span.start))
                     && (i == 0 || !matches!(tokens[i - 1].text, "." | ":"))
                     && tokens.get(i + 1).is_some_and(|t| t.text == ".")
                     && tokens.get(i + 2).is_some_and(|t| t.text == "wait")
@@ -1219,7 +1262,7 @@ pub fn compile_project(
                 ));
             }
         }
-        let signature = match f.kind {
+        let mut signature = match f.kind {
             MethodKind::Private => format!(
                 "function {}(self: {name}Internal{comma}{params}){ret}{defaults}",
                 f.name
@@ -1230,6 +1273,9 @@ pub fn compile_project(
                 f.name
             ),
         };
+        if runtime.is_some() && f.name == "_destroy" {
+            signature.push_str(&format!(" if rawget(self :: any, \"__destroying\") and (getmetatable(self :: any) :: any)._destroy ~= {name}._destroy then rawset(self :: any, \"__parentDestroyCalled\", true) end;"));
+        }
         edits.push(Edit {
             start: f.header.start,
             end: f.header.end,

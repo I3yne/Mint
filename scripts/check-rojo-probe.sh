@@ -5,6 +5,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/out"/{shared,client,server}
 cp "$ROOT/tests/fixtures/class-inference/golden/ScoreCard.luau" "$tmp/out/shared/ScoreCard.luau"
+mkdir -p "$tmp/out/shared/Mint"
+cp "$ROOT/runtime/Object.luau" "$tmp/out/shared/Mint/Object.luau"
 cat > "$tmp/default.project.json" <<'JSON'
 {"name":"MintProbe","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}
 JSON

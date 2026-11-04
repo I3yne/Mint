@@ -49,10 +49,10 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [x] `mint init`, `mint doctor`
 
 ### M5: Runtime core
-- [ ] `Services`, `Mint`, `Object`, `Maid`, `Signal` adapters (vendor files or fakes per 1.4), `TableUtil`
-- [ ] Lifecycle (7.8): `_init`, `_ready`, `@ready var`, `_destroy`, `Destroy`
-- [ ] Runtime copying with dependency closure
-- [ ] Lune e2e tests for classes/inheritance/lifecycle
+- [x] `Services`, `Mint`, `Object`, `Maid`, `Signal` adapters (vendor files or fakes per 1.4), `TableUtil`
+- [x] Lifecycle (7.8): `_init`, `_ready`, `@ready var`, `_destroy`, `Destroy`
+- [x] Runtime copying with dependency closure
+- [x] Lune e2e tests for classes/inheritance/lifecycle
 
 ### M6: Events
 - [ ] `signal`, `on` (all forms), `reactive var`, tags (class-level, dynamic, tracked)
@@ -269,15 +269,11 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 - [x] `scripts/check-all.sh` passed: formatting, workspace clippy, 73 core unit tests, 17 CLI integration tests, 5 parser/front-end integration tests, deterministic generated data, goldens and both analyzer solvers, Rojo mapping/build, Lune runtime, registry tests, and `examples/basic` build / `mint check` / `rojo build`. Sandbox fallback versions and owner handoffs remain as documented above.
 - [x] M4 milestone acceptance is met with M5 runtime copying and M6 bootstrap explicitly deferred to their own milestones. Next milestone is M5 runtime core; exact pinned-tool and Studio checks remain owner tasks.
 
-### M5 runtime core — plan
-Implement strict runtime modules and real-vendor adapters first, then demand-driven copying, lifecycle codegen and Lune end-to-end coverage. Keep unsupported features diagnostic until implemented; verify Studio-only behavior separately.
-- Runtime Services, TableUtil, Mint/Object foundations and thin real-vendor adapters added. Lune exercises both supplied vendors with mocked Roblox globals; strict analysis passes for standalone runtime foundations. Dependency copying and compiler integration are next.
-- Added versioned, tested runtime dependency-closure resolution with embedded unchanged vendor sources and licenses (D016). Build wiring is next; no runtime assets are copied merely by declaring them in the manifest.
-- Lifecycle-hook classes now copy/import Object on demand, run `_ready` via `task.spawn`, and expose `Destroy` with child-before-parent hooks, reentrancy protection and debug use-after-destroy checks. MINT0420 warns on syntactic `_init` waits; invalid static/parameterized hooks fail.
-- Lifecycle fixture passes Rojo build, both analyzer solvers and Lune hook-order/idempotency tests. Ordinary classes do not yet receive Object/Destroy; universal Object integration, `@ready` and maid remain next.
-- `@ready` instance fields now initialize in declaration order before `_ready`, including parent-before-child initialization in the defining module scope. Direct `_init` access reports MINT0501; missing defaults/static ready fields are rejected.
-- Targeted CLI, both analyzers, Rojo and Lune tests cover ready ordering, inherited defaults and a yielding `_ready` that does not block construction. Universal Object and maid wiring remain.
-- Protected `maid` is allocated only for unshadowed use (including inherited methods and ready initializers); its real Trove closure and license are copied and stale outputs removed. Both solvers, Rojo, `mint check`, and Lune verify inherited cleanup and debug/release Destroy behavior.
-- D017 records a narrow unchanged upstream Trove new-solver warning and Studio follow-up S16; other analyzer errors remain fatal. Universal Object semantics remain unfinished.
-- Every project-built class now imports Object, exposes `Destroy` and participates in `Object.is`/`cast`; root `super` resolves to Object. Debug instrumentation stays in the generated epilogue, and queued ready work checks for prior destruction.
-- Expanded Lune/Rojo/dual-solver fixtures cover plain and inherited objects, root super, ready and cleanup. D018/S17 document unchanged SignalPlus solver errors; a generic adapter constructor typechecks a number-signal probe in both solvers.
+### M5 runtime modules and closure
+- Services, TableUtil, Mint/Object foundations and thin adapters over unchanged Trove/SignalPlus are bundled with their dependency closure and licenses (D015–D016). Unused Maid/Signal assets are omitted and stale outputs removed safely.
+- Both vendors run in Lune with Roblox mocks. Their known solver diagnostics and Studio verification are documented in D017–D018 and S16–S17; adapter call sites are checked in both solvers.
+
+### M5 lifecycle integration
+- Every project class derives from Object, with root `super`, typed `is`/`cast`, debug/release `Destroy`, reentrancy and child-before-parent hooks. Explicit `super._destroy()` does not run the parent hook twice.
+- `@ready` fields initialize in declaration order (parent before child) before asynchronously scheduled `_ready`; direct `_init` access is MINT0501 and direct yields warn MINT0420. Maid is allocated only for unshadowed use and cleaned on Destroy.
+- Lifecycle Lune, dual-solver, `mint check` and Rojo tests cover inheritance, cleanup, scheduling and debug behavior; collision and lexical-shadow regressions pass. `scripts/check-all.sh` passed at the M5 boundary (fallback tool versions).

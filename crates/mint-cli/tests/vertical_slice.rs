@@ -724,6 +724,14 @@ fn init_yield_warns_and_invalid_lifecycle_hooks_fail() {
         String::from_utf8_lossy(&result.stderr)
     );
     assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0420"));
+    fs::write(
+        &source,
+        "func _init()\n local task = { wait = function() end }\n task.wait()\nend\n",
+    )
+    .unwrap();
+    let shadowed = build();
+    assert!(shadowed.status.success());
+    assert!(!String::from_utf8_lossy(&shadowed.stderr).contains("MINT0420"));
     fs::write(&source, "static func _destroy()\nend\n").unwrap();
     let result = build();
     assert!(!result.status.success());
@@ -791,5 +799,26 @@ fn maid_is_scoped_and_copied_only_when_used() {
     assert!(root.join("out/shared/Mint/vendor/Trove.luau").exists());
     fs::write(&source, "var maid := 2\n").unwrap();
     assert!(!build().status.success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn runtime_asset_collision_does_not_overwrite_source() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Example.mint"), "var value := 1\n").unwrap();
+    fs::create_dir_all(root.join("src/Mint")).unwrap();
+    let input = root.join("src/Mint/Object.luau");
+    fs::write(&input, "return 'user file'\n").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("duplicate output path"));
+    assert_eq!(fs::read_to_string(input).unwrap(), "return 'user file'\n");
+    assert!(!root.join("out/shared/Mint/Object.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }

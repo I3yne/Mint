@@ -29,7 +29,7 @@ local child = Child.new()
 task.wait()
 assert(table.concat(child.order, ",") == "init,ready", table.concat(child.order, ","))
 assert(child.baseReady == 2 and child.nextReady == 3 and child.childReady == 6)
-assert(Object.is(child))
+assert(Object.is(child) and child:Verify())
 local order = child.order
 child:Destroy()
 assert(table.concat(order, ",") == "init,ready,child,parent,clean", table.concat(order, ","))

@@ -6,4 +6,9 @@ extends Base
 override func _destroy()
     self:Destroy()
     table.insert(order, "child")
+    super._destroy()
+end
+
+func Verify(): boolean
+    return IsObject(self)
 end

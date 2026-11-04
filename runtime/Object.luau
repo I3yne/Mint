@@ -1,6 +1,6 @@
 --!strict
 -- Base behavior copied into generated class method tables.
-export type Object = { Destroy: (self: Object) -> () }
+export type Object = { Destroy: (self: any) -> () }
 local Object = { __name = "Object", __mint = true }
 Object.__index = Object
 function Object._init(_self: any) end
@@ -13,8 +13,8 @@ function Object.is(value: any): boolean
     return type(class) == "table" and class.__mint == true
 end
 
-function Object.cast(value: any): any?
-    return if Object.is(value) then value else nil
+function Object.cast(value: any): Object?
+    return if Object.is(value) then value :: Object else nil
 end
 
 function Object.Destroy(self: any)
@@ -25,7 +25,8 @@ function Object.Destroy(self: any)
     if type(hook) == "function" then (hook :: (any) -> ())(self) end
     local parent: any = if type(class) == "table" then rawget(class :: any, "__parent") else nil
     local parentHook: any = if type(parent) == "table" then rawget(parent :: any, "_destroy") else nil
-    if type(parentHook) == "function" and parentHook ~= hook then (parentHook :: (any) -> ())(self) end
+    if type(parentHook) == "function" and parentHook ~= hook and not rawget(self, "__parentDestroyCalled") then (parentHook :: (any) -> ())(self) end
+    rawset(self, "__parentDestroyCalled", nil)
     local unregister: any = rawget(self, "__unregister")
     if type(unregister) == "function" then (unregister :: (any) -> ())(self) end
     local signals: any = rawget(self, "__signals")
