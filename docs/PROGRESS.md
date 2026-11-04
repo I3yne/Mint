@@ -268,3 +268,7 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 - [x] Side checking now includes ordinary direct `RunService.RenderStepped`/`PreRender` references (including literal `game:GetService("RunService")` chains), not only `on` handlers, with lexical shadowing tests. Dynamic/aliased receivers and service names are not resolved statically.
 - [x] `scripts/check-all.sh` passed: formatting, workspace clippy, 73 core unit tests, 17 CLI integration tests, 5 parser/front-end integration tests, deterministic generated data, goldens and both analyzer solvers, Rojo mapping/build, Lune runtime, registry tests, and `examples/basic` build / `mint check` / `rojo build`. Sandbox fallback versions and owner handoffs remain as documented above.
 - [x] M4 milestone acceptance is met with M5 runtime copying and M6 bootstrap explicitly deferred to their own milestones. Next milestone is M5 runtime core; exact pinned-tool and Studio checks remain owner tasks.
+
+### M5 runtime core — plan
+Implement strict runtime modules and real-vendor adapters first, then demand-driven copying, lifecycle codegen and Lune end-to-end coverage. Keep unsupported features diagnostic until implemented; verify Studio-only behavior separately.
+- Runtime Services, TableUtil, Mint/Object foundations and thin real-vendor adapters added. Lune exercises both supplied vendors with mocked Roblox globals; strict analysis passes for standalone runtime foundations. Dependency copying and compiler integration are next.
