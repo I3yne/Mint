@@ -702,3 +702,31 @@ fn later_file_local_does_not_hide_earlier_unresolved_name() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn init_yield_warns_and_invalid_lifecycle_hooks_fail() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Lifecycle.mint");
+    fs::write(&source, "func _init()\n task.wait()\nend\n").unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let result = build();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0420"));
+    fs::write(&source, "static func _destroy()\nend\n").unwrap();
+    let result = build();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("invalid lifecycle hook"));
+    fs::remove_dir_all(root).unwrap();
+}

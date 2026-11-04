@@ -240,9 +240,30 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         target.set_extension("luau");
         target
     };
+    let needs_lifecycle = |class: &crate::skeleton::ParsedClass| {
+        class
+            .functions
+            .iter()
+            .any(|f| matches!(f.name.as_str(), "_ready" | "_destroy"))
+    };
+    let uses_runtime: Vec<bool> = parsed
+        .iter()
+        .enumerate()
+        .map(|(id, class)| {
+            needs_lifecycle(class)
+                || parents[id].is_some_and(|parent| needs_lifecycle(&parsed[parent]))
+        })
+        .collect();
+    if uses_runtime.iter().any(|used| *used) {
+        for (name, contents) in
+            crate::runtime_assets::collect(&["Object"], target_kind == BuildTarget::Lune)?
+        {
+            outputs.push((out.join("shared/Mint").join(name), contents));
+        }
+    }
     for (id, ((path, source), class)) in inputs.iter().zip(parsed.iter()).enumerate() {
         let import_ids: Vec<_> = index.value_imports_from(id).collect();
-        let needs_require = parents[id].is_some() || !import_ids.is_empty();
+        let needs_require = parents[id].is_some() || !import_ids.is_empty() || uses_runtime[id];
         let rojo = if target_kind == BuildTarget::Roblox && needs_require {
             Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
         } else {
@@ -283,6 +304,22 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                 require,
             })
             .collect();
+        let object_require = if uses_runtime[id] {
+            let object_path = out.join("shared/Mint/Object.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &object_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &object_path)
+            })
+        } else {
+            None
+        };
         let target = output_path(id);
         let mut map_path = cache
             .join("maps")
@@ -305,7 +342,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
             "source": source, "path": path, "dependencies": dependencies,
             "parentRequire": require, "imports": import_key, "services": service_names,
-            "usedAsParent": parents.contains(&Some(id)),
+            "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require,
         }))
         .expect("cache key serializes");
         let cached = if compiler_hash.is_some() {
@@ -326,6 +363,12 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                 parents.contains(&Some(id)),
                 &imports,
                 &service_names,
+                object_require
+                    .as_deref()
+                    .map(|object_require| codegen::Runtime {
+                        object_require,
+                        debug: config.mode == crate::config::Mode::Debug,
+                    }),
             )?;
             let source_rel = path
                 .strip_prefix(&root)

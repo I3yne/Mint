@@ -14,20 +14,22 @@ function Object.cast(value: any): any?
 end
 
 function Object.Destroy(self: any)
-    if rawget(self, "__destroyed") then return end
+    if rawget(self, "__destroyed") or rawget(self, "__destroying") then return end
+    self.__destroying = true
     local class = getmetatable(self) :: any
-    local hook = if type(class) == "table" then rawget(class, "_destroy") else nil
-    if hook then hook(self) end
-    local parent = if type(class) == "table" then rawget(class, "__parent") else nil
-    local parentHook = if type(parent) == "table" then rawget(parent, "_destroy") else nil
-    if parentHook and parentHook ~= hook then parentHook(self) end
-    local unregister = rawget(self, "__unregister")
-    if unregister then unregister(self) end
-    local signals = rawget(self, "__signals")
+    local hook: any = if type(class) == "table" then rawget(class :: any, "_destroy") else nil
+    if type(hook) == "function" then (hook :: (any) -> ())(self) end
+    local parent: any = if type(class) == "table" then rawget(class :: any, "__parent") else nil
+    local parentHook: any = if type(parent) == "table" then rawget(parent :: any, "_destroy") else nil
+    if type(parentHook) == "function" and parentHook ~= hook then (parentHook :: (any) -> ())(self) end
+    local unregister: any = rawget(self, "__unregister")
+    if type(unregister) == "function" then (unregister :: (any) -> ())(self) end
+    local signals: any = rawget(self, "__signals")
     if signals then for _, signal in signals do signal:Destroy() end end
-    local maid = rawget(self, "maid")
+    local maid: any = rawget(self, "maid")
     if maid then maid:Clean() end
     self.__destroyed = true
+    self.__destroying = nil
     if type(class) == "table" and rawget(class, "__debug") then
         local trace = rawget(self, "__creationTrace") or "creation traceback unavailable"
         table.clear(self)

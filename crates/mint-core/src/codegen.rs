@@ -430,7 +430,7 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
             assigned.visit_ast(&ast);
         }
     }
-    class
+    let mut warnings: Vec<Diagnostic> = class
         .fields
         .iter()
         .zip(&class.header.schema.fields)
@@ -460,7 +460,44 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
             )
             .warning()
         })
-        .collect()
+        .collect();
+    if let Some(init) = class.functions.iter().find(|f| f.name == "_init") {
+        let body = &source[init.body.clone()];
+        if let Ok(tokens) = tokenize(path, body) {
+            let tokens: Vec<_> = tokens
+                .iter()
+                .filter(|t| !t.trivia && !t.text.is_empty())
+                .collect();
+            for (i, token) in tokens.iter().enumerate() {
+                let task_wait = token.text == "task"
+                    && (i == 0 || !matches!(tokens[i - 1].text, "." | ":"))
+                    && tokens.get(i + 1).is_some_and(|t| t.text == ".")
+                    && tokens.get(i + 2).is_some_and(|t| t.text == "wait")
+                    && tokens.get(i + 3).is_some_and(|t| t.text == "(");
+                let signal_wait = token.text == ":"
+                    && tokens.get(i + 1).is_some_and(|t| t.text == "Wait")
+                    && tokens.get(i + 2).is_some_and(|t| t.text == "(");
+                if task_wait || signal_wait {
+                    warnings.push(
+                        Diagnostic::error(
+                            "MINT0420",
+                            path,
+                            source,
+                            Span::new(
+                                source,
+                                init.body.start + token.span.start,
+                                init.body.start + token.span.end,
+                            ),
+                            "_init should not yield",
+                            "move yielding work to _ready",
+                        )
+                        .warning(),
+                    );
+                }
+            }
+        }
+    }
+    warnings
 }
 
 pub fn compile(
@@ -477,7 +514,7 @@ pub fn compile_mapped(
     source: &str,
     default_side: Option<Side>,
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
-    compile_project(path, source, default_side, None, false, &[], &[])
+    compile_project(path, source, default_side, None, false, &[], &[], None)
 }
 
 pub struct Import<'a> {
@@ -491,6 +528,15 @@ pub struct Parent<'a> {
     pub require: &'a str,
 }
 
+pub struct Runtime<'a> {
+    pub object_require: &'a str,
+    pub debug: bool,
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "project emission context is passed explicitly"
+)]
 pub fn compile_project(
     path: &Path,
     source: &str,
@@ -499,6 +545,7 @@ pub fn compile_project(
     used_as_parent: bool,
     imports: &[Import<'_>],
     inferred_services: &[&str],
+    runtime: Option<Runtime<'_>>,
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
     let class = parse_class(path, source, default_side)?;
     let schema = &class.header.schema;
@@ -530,6 +577,24 @@ pub fn compile_project(
             "remove the unsupported feature until its milestone is implemented",
         ));
     }
+    for hook in class
+        .functions
+        .iter()
+        .filter(|f| matches!(f.name.as_str(), "_init" | "_ready" | "_destroy"))
+    {
+        if !matches!(hook.kind, MethodKind::Public | MethodKind::Override)
+            || (hook.name != "_init" && !hook.params.is_empty())
+        {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, hook.header.start, hook.header.end),
+                "MINT0101",
+                format!("invalid lifecycle hook '{}'", hook.name),
+                "use an instance func; _ready and _destroy take no parameters",
+            ));
+        }
+    }
     if parent.is_none()
         && class
             .functions
@@ -545,6 +610,21 @@ pub fn compile_project(
             "remove override or extend a class with this method",
         ));
     }
+    if runtime.is_none()
+        && class
+            .functions
+            .iter()
+            .any(|f| matches!(f.name.as_str(), "_ready" | "_destroy"))
+    {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT9001",
+            "lifecycle hooks require a project runtime",
+            "build the containing project with mint build",
+        ));
+    }
     if schema.fields.iter().any(|f| f.reactive || f.ready) {
         return Err(err(
             path,
@@ -558,7 +638,7 @@ pub fn compile_project(
     if let Some(field) = class.fields.iter().find(|field| {
         matches!(
             field.name.as_str(),
-            "new" | "is" | "cast" | "__fields" | "__methods" | "__parent" | "__index"
+            "new" | "is" | "cast" | "Destroy" | "__fields" | "__methods" | "__parent" | "__index"
         )
     }) {
         return Err(err(
@@ -832,7 +912,7 @@ pub fn compile_project(
     for f in &class.functions {
         if matches!(
             f.name.as_str(),
-            "new" | "is" | "cast" | "__fields" | "__methods" | "__parent" | "__index"
+            "new" | "is" | "cast" | "Destroy" | "__fields" | "__methods" | "__parent" | "__index"
         ) {
             return Err(err(
                 path,
@@ -1105,8 +1185,13 @@ pub fn compile_project(
         .filter(|service| !class.header.services.contains(service))
         .map(|service| format!("local {service} = game:GetService(\"{service}\"); "))
         .collect::<String>();
+    let runtime_prologue = runtime
+        .as_ref()
+        .map(|runtime| format!("local __mint_Object = {}; ", runtime.object_require))
+        .unwrap_or_default();
+    let runtime_class = runtime.as_ref().map(|runtime| format!("{name}.__mint = true; {name}.__debug = {}; {name}.Destroy = __mint_Object.Destroy; ", runtime.debug)).unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{import_prologue}{parent_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{forwards}"
+        "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -1119,6 +1204,12 @@ pub fn compile_project(
         out.push('\n');
     }
     let mut public = properties(&schema.fields, &types, false);
+    if runtime.is_some() {
+        if !public.is_empty() {
+            public.push_str(", ");
+        }
+        public.push_str(&format!("Destroy: (self: {name}) -> ()"));
+    }
     for m in schema
         .methods
         .iter()
@@ -1178,7 +1269,7 @@ pub fn compile_project(
         out.push_str(&format!(
             "function {name}.__fields(): any\n    return {{ {values} }}\nend\n"
         ));
-        let entries = schema
+        let mut entries = schema
             .methods
             .iter()
             .filter(|m| {
@@ -1190,6 +1281,12 @@ pub fn compile_project(
             .map(|m| format!("{} = {name}.{}", m.name, m.name))
             .collect::<Vec<_>>()
             .join(", ");
+        if runtime.is_some() {
+            if !entries.is_empty() {
+                entries.push_str(", ");
+            }
+            entries.push_str(&format!("Destroy = {name}.Destroy"));
+        }
         out.push_str(&format!("{name}.__methods = {{ {entries} }}\n"));
     }
     let initialization = if parent.is_some() {
@@ -1223,8 +1320,20 @@ pub fn compile_project(
     out.push_str(&format!(
         "function {name}.new({decl}): {name}\n{initialization}"
     ));
+    if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
+        out.push_str(
+            "    (self :: any).__creationTrace = debug.traceback(\"Mint instance created\", 2)\n",
+        );
+    }
     if init.is_some() {
         out.push_str(&format!("    self:_init({args})\n"));
+    }
+    let ready = class.functions.iter().any(|f| f.name == "_ready")
+        || parent
+            .as_ref()
+            .is_some_and(|p| p.class.functions.iter().any(|f| f.name == "_ready"));
+    if ready {
+        out.push_str("    task.spawn(function() self:_ready() end)\n");
     }
     out.push_str("    return self\nend\n");
     out.push_str(&format!("function {name}.is(obj: any): boolean\n    if type(obj) ~= \"table\" then return false end\n    local mt = getmetatable(obj) :: any\n    return mt == {name} or (type(mt) == \"table\" and mt.__parent == {name})\nend\nfunction {name}.cast(obj: any): {name}?\n    if {name}.is(obj) then return obj :: {name} end\n    return nil\nend\n"));
@@ -1233,6 +1342,9 @@ pub fn compile_project(
         "is: (obj: any) -> boolean".into(),
         format!("cast: (obj: any) -> {name}?"),
     ];
+    if runtime.is_some() {
+        class_members.push(format!("Destroy: (self: {name}) -> ()"));
+    }
     for (field, ty) in schema
         .fields
         .iter()
