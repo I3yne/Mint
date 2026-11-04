@@ -41,8 +41,17 @@ assert(#calls == 3)
 local game = { GetService = function(_, name) assert(name == "RunService"); return {} end }
 local Trove = load("vendor/trove/init.luau", { game = game, task = task })
 local createSignal = load("vendor/signalplus/source/init.luau", { script = { GetAttribute = function() return false end }, task = task })
-local signal = createSignal()
-local maid = Trove.new()
+local moduleScript = { Parent = { vendor = { Trove = "Trove", SignalPlus = "SignalPlus" } } }
+local function injectedRequire(module)
+    if module == "Trove" then return Trove end
+    if module == "SignalPlus" then return createSignal end
+    error("unknown mocked module: " .. tostring(module))
+end
+local Maid = load("runtime/Maid.luau", { script = moduleScript, require = injectedRequire })
+local Signal = load("runtime/Signal.luau", { script = moduleScript, require = injectedRequire })
+assert(Maid == Trove)
+local signal = Signal.new()
+local maid = Maid.new()
 local count = 0
 maid:Connect(signal, function(value) count += value end)
 signal:Once(function(value) count += value * 10 end)
@@ -55,4 +64,11 @@ signal:Fire(10)
 task.wait()
 assert(count == 23)
 signal:Destroy()
+local debugClass = Mint.class("Debug")
+debugClass.Destroy = Object.Destroy
+debugClass.__debug = true
+local doomed = setmetatable({ __creationTrace = "created here", value = 5 }, debugClass)
+doomed:Destroy()
+local ok, message = pcall(function() return doomed.value end)
+assert(not ok and string.find(message, "use after Destroy") and string.find(message, "created here"))
 print("runtime core and real vendor checks passed")

@@ -272,3 +272,4 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 ### M5 runtime core — plan
 Implement strict runtime modules and real-vendor adapters first, then demand-driven copying, lifecycle codegen and Lune end-to-end coverage. Keep unsupported features diagnostic until implemented; verify Studio-only behavior separately.
 - Runtime Services, TableUtil, Mint/Object foundations and thin real-vendor adapters added. Lune exercises both supplied vendors with mocked Roblox globals; strict analysis passes for standalone runtime foundations. Dependency copying and compiler integration are next.
+- Added versioned, tested runtime dependency-closure resolution with embedded unchanged vendor sources and licenses (D016). Build wiring is next; no runtime assets are copied merely by declaring them in the manifest.
