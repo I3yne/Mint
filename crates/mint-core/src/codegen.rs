@@ -610,11 +610,102 @@ pub fn compile_project(
             "remove override or extend a class with this method",
         ));
     }
-    if runtime.is_none()
-        && class
-            .functions
+    for (field, metadata) in class
+        .fields
+        .iter()
+        .zip(&schema.fields)
+        .filter(|(_, f)| f.ready)
+    {
+        if metadata.is_static || field.initializer.is_none() {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, field.range.start, field.range.end),
+                "MINT0101",
+                "@ready requires an instance field with an initializer",
+                "remove static and provide an initial value",
+            ));
+        }
+    }
+    let ready_names = schema
+        .fields
+        .iter()
+        .filter(|f| f.ready)
+        .map(|f| f.name.clone())
+        .chain(parent.as_ref().into_iter().flat_map(|p| {
+            p.class
+                .header
+                .schema
+                .fields
+                .iter()
+                .filter(|f| f.ready && !f.private)
+                .map(|f| f.name.clone())
+        }))
+        .collect::<Vec<_>>();
+    if let Some(init) = class.functions.iter().find(|f| f.name == "_init") {
+        let body = &source[init.body.clone()];
+        let lowered = prepass::transform(path, body, source, init.body.start)?;
+        let params = init
+            .params
             .iter()
-            .any(|f| matches!(f.name.as_str(), "_ready" | "_destroy"))
+            .map(|p| ParamSpec {
+                name: p.name.clone(),
+                source_location: None,
+            })
+            .collect::<Vec<_>>();
+        if let Ok(refs) =
+            crate::body::free_references(&format!("\n{}", lowered.text), &params, init.line)
+        {
+            for reference in refs {
+                if ready_names.contains(&reference.name) {
+                    let span = lowered.original_span(
+                        source,
+                        init.body.start,
+                        reference.location.line.saturating_sub(init.line).max(1),
+                        reference.location.column,
+                    );
+                    return Err(err(
+                        path,
+                        source,
+                        span,
+                        "MINT0501",
+                        format!("@ready field '{}' cannot be used in _init", reference.name),
+                        "access it in _ready or later",
+                    ));
+                }
+            }
+        }
+        let tokens = tokenize(path, body)?;
+        let tokens = tokens
+            .iter()
+            .filter(|token| !token.trivia && !token.text.is_empty())
+            .collect::<Vec<_>>();
+        for triple in tokens.windows(3) {
+            if triple[0].text == "self"
+                && triple[1].text == "."
+                && ready_names.iter().any(|name| name == triple[2].text)
+            {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(
+                        source,
+                        init.body.start + triple[2].span.start,
+                        init.body.start + triple[2].span.end,
+                    ),
+                    "MINT0501",
+                    format!("@ready field '{}' cannot be used in _init", triple[2].text),
+                    "access it in _ready or later",
+                ));
+            }
+        }
+    }
+    if runtime.is_none()
+        && (schema.fields.iter().any(|f| f.ready)
+            || class
+                .functions
+                .iter()
+                .any(|f| matches!(f.name.as_str(), "_ready" | "_destroy")))
     {
         return Err(err(
             path,
@@ -625,13 +716,13 @@ pub fn compile_project(
             "build the containing project with mint build",
         ));
     }
-    if schema.fields.iter().any(|f| f.reactive || f.ready) {
+    if schema.fields.iter().any(|f| f.reactive) {
         return Err(err(
             path,
             source,
             Span::new(source, 0, 0),
             "MINT0101",
-            "reactive/ready fields are not yet implemented",
+            "reactive fields are not yet implemented",
             "remove the unsupported feature until its milestone is implemented",
         ));
     }
@@ -885,7 +976,23 @@ pub fn compile_project(
             file_locals: &scoped_locals,
             ..static_context
         };
-        let text = if metadata.is_static {
+        let text = if metadata.ready {
+            let value = field
+                .initializer
+                .as_deref()
+                .expect("ready initializer validated");
+            let range = &source[field.range.clone()];
+            let base = field.range.start + range.rfind(value).unwrap_or(0);
+            let context = ResolveContext {
+                static_context: false,
+                ..field_context
+            };
+            let resolved = resolve_expression(path, source, base, metadata.line, value, &context)?;
+            format!(
+                "local function __ready_{}(self: {name}Internal) return {resolved} end",
+                field.name
+            )
+        } else if metadata.is_static {
             let expression = if let Some(value) = field.initializer.as_deref() {
                 let range = &source[field.range.clone()];
                 let base = field.range.start + range.rfind(value).unwrap_or(0);
@@ -1255,7 +1362,16 @@ pub fn compile_project(
         .zip(&schema.fields)
         .filter(|(_, schema)| !schema.is_static)
         .map(|(f, _)| {
-            let expr = f.initializer.as_deref().unwrap_or("nil");
+            let expr = if schema
+                .fields
+                .iter()
+                .find(|field| field.name == f.name)
+                .is_some_and(|field| field.ready)
+            {
+                "nil"
+            } else {
+                f.initializer.as_deref().unwrap_or("nil")
+            };
             let value = if inline_default(expr) {
                 expr.to_owned()
             } else {
@@ -1269,6 +1385,18 @@ pub fn compile_project(
         out.push_str(&format!(
             "function {name}.__fields(): any\n    return {{ {values} }}\nend\n"
         ));
+        if schema.fields.iter().any(|field| field.ready) {
+            out.push_str(&format!(
+                "function {name}.__readyFields(self: {name}Internal)\n"
+            ));
+            for field in schema.fields.iter().filter(|field| field.ready) {
+                out.push_str(&format!(
+                    "    self.{} = __ready_{}(self)\n",
+                    field.name, field.name
+                ));
+            }
+            out.push_str("end\n");
+        }
         let mut entries = schema
             .methods
             .iter()
@@ -1295,8 +1423,12 @@ pub fn compile_project(
             .iter()
             .zip(&schema.fields)
             .filter(|(_, f)| !f.is_static)
-            .map(|(f, _)| {
-                let expr = f.initializer.as_deref().unwrap_or("nil");
+            .map(|(f, metadata)| {
+                let expr = if metadata.ready {
+                    "nil"
+                } else {
+                    f.initializer.as_deref().unwrap_or("nil")
+                };
                 let value = if inline_default(expr) {
                     expr.to_owned()
                 } else {
@@ -1328,12 +1460,29 @@ pub fn compile_project(
     if init.is_some() {
         out.push_str(&format!("    self:_init({args})\n"));
     }
-    let ready = class.functions.iter().any(|f| f.name == "_ready")
+    let has_ready_hook = class.functions.iter().any(|f| f.name == "_ready")
         || parent
             .as_ref()
             .is_some_and(|p| p.class.functions.iter().any(|f| f.name == "_ready"));
-    if ready {
-        out.push_str("    task.spawn(function() self:_ready() end)\n");
+    let parent_ready = parent
+        .as_ref()
+        .is_some_and(|p| p.class.header.schema.fields.iter().any(|field| field.ready));
+    let own_ready = schema.fields.iter().any(|field| field.ready);
+    if has_ready_hook || parent_ready || own_ready {
+        out.push_str("    task.spawn(function()\n");
+        if parent_ready {
+            out.push_str("        (__mint_parent :: any).__readyFields(self)\n");
+        }
+        for field in schema.fields.iter().filter(|field| field.ready) {
+            out.push_str(&format!(
+                "        self.{} = __ready_{}(self)\n",
+                field.name, field.name
+            ));
+        }
+        if has_ready_hook {
+            out.push_str("        self:_ready()\n");
+        }
+        out.push_str("    end)\n");
     }
     out.push_str("    return self\nend\n");
     out.push_str(&format!("function {name}.is(obj: any): boolean\n    if type(obj) ~= \"table\" then return false end\n    local mt = getmetatable(obj) :: any\n    return mt == {name} or (type(mt) == \"table\" and mt.__parent == {name})\nend\nfunction {name}.cast(obj: any): {name}?\n    if {name}.is(obj) then return obj :: {name} end\n    return nil\nend\n"));

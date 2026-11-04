@@ -241,10 +241,11 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         target
     };
     let needs_lifecycle = |class: &crate::skeleton::ParsedClass| {
-        class
-            .functions
-            .iter()
-            .any(|f| matches!(f.name.as_str(), "_ready" | "_destroy"))
+        class.header.schema.fields.iter().any(|f| f.ready)
+            || class
+                .functions
+                .iter()
+                .any(|f| matches!(f.name.as_str(), "_ready" | "_destroy"))
     };
     let uses_runtime: Vec<bool> = parsed
         .iter()

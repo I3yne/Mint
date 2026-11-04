@@ -730,3 +730,42 @@ fn init_yield_warns_and_invalid_lifecycle_hooks_fail() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("invalid lifecycle hook"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn ready_fields_are_unavailable_during_init_and_require_defaults() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Ready.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for expression in ["value", "self.value"] {
+        fs::write(
+            &source,
+            format!("@ready var value := 42\nfunc _init()\n print({expression})\nend\n"),
+        )
+        .unwrap();
+        let result = build();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0501"));
+    }
+    fs::write(&source, "@ready var value: number\n").unwrap();
+    assert!(!build().status.success());
+    fs::write(
+        &source,
+        "@ready var value := 42\nfunc _ready()\n print(value)\nend\n",
+    )
+    .unwrap();
+    let result = build();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
