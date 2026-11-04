@@ -300,3 +300,39 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
 - Build `tests/fixtures/input`, then invoke **Mint: Map Roblox Error** with `StarterPlayer.StarterPlayerScripts.ClientCode.Controller:7` and confirm the editor opens the corresponding `.mint` source; also try a generated file path with a column and an ambiguous Roblox path. Save schema changes and verify suggestions/navigation refresh. Test Windows paths if available.
 - Report VS Code and OS versions, installed VSIX size, each result, exact error messages and whether the external Luau grammar was installed.
 - Status: Not run (owner required).
+
+### S24 — Complete combat example
+
+- Goal: exercise the example's real server/client startup, pooled lifecycle, signals, scheduler, tracked tags and Input plugin in Studio.
+- From the repository root run `mint build examples/combat`, then sync `examples/combat/default.project.json` using Rojo. Enter Play and confirm `Combat is ready` once in the server output. Paste this into a server Script under ServerScriptService:
+  ```luau
+  local shared = game:GetService("ReplicatedStorage"):WaitForChild("SharedContent")
+  local Combatant = require(shared.shared.Combatant)
+  local DamageRecord = require(shared.shared.DamageRecord)
+  local Mint = require(shared.Mint.Mint)
+  local unit = Combatant.new()
+  unit.HealthChanged:Connect(function(new, old) print("health", new, old) end)
+  unit.Hit:Connect(function(amount) print("hit", amount) end)
+  unit:ApplyDamage(DamageRecord.new(25))
+  unit:Enrage()
+  task.wait(0.2)
+  print("unit", unit.Health, unit:Describe(), unit.Elapsed > 0, #Mint.getTagged("Enraged"))
+  unit:Destroy()
+  print("cleaned", #Mint.getTagged("Enraged"))
+  local reused = Combatant.new()
+  print("reset", reused.Health, reused:Describe())
+  reused:Destroy()
+  ```
+- Expect health `75 100`, hit `25`, unit `75 fighting true 1`, cleaned `0`, reset `100 waiting`. Do not use the old `unit` after it is destroyed. In a LocalScript under StarterPlayerScripts:
+  ```luau
+  local client = game:GetService("Players").LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("ClientCode")
+  local CombatInput = require(client.client.CombatInput)
+  local controller = CombatInput.new()
+  task.wait(); controller:Configure()
+  task.wait(15) -- press F, mouse button 1, gamepad X or the touch button
+  print("attacks", controller.Attacks)
+  controller:Destroy()
+  require(client.Mint.Input).clear()
+  ```
+- Expect one increment for each press, none for release. Repeat desktop, gamepad and mobile emulator and both debug and release builds. Report Studio version, output, analyzer diagnostics and cleanup results.
+- Status: Not run (owner required).

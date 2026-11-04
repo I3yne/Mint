@@ -5,7 +5,7 @@ local __mint_Pool = require(script.Parent.Mint.Pool); local __mint_Object = requ
 
 
 
-local function __def_Values() return {1} end
+local function __def_Values(): {number} return {1} end
 
 
 function Pooled._init(self: PooledInternal, __mint_generation: number)

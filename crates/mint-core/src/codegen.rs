@@ -1408,7 +1408,7 @@ pub fn compile_project(
         static_context: true,
         check_unknown: true,
     };
-    for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+    for ((field, metadata), ty) in class.fields.iter().zip(&schema.fields).zip(&types) {
         if field.synthetic {
             continue;
         }
@@ -1458,7 +1458,16 @@ pub fn compile_project(
                 .initializer
                 .as_deref()
                 .filter(|expr| !inline_default(expr))
-                .map(|expr| format!("local function __def_{}() return {} end", field.name, expr))
+                .map(|expr| {
+                    if class.header.pooled {
+                        format!(
+                            "local function __def_{}(): {} return {} end",
+                            field.name, ty, expr
+                        )
+                    } else {
+                        format!("local function __def_{}() return {} end", field.name, expr)
+                    }
+                })
                 .unwrap_or_default()
         };
         edits.push(Edit {
