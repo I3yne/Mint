@@ -63,7 +63,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [x] `enum`, `struct` files, `match` (+ exhaustiveness), `service` + auto-service (D030–D031; shadowed/unknown qualified cases remain conservative)
 
 ### M8: Diagnostics and analyzer integration
-- [ ] `mint check` (run luau-lsp, parse GNU output, map back), JSON message format, `mint explain`, `docs/ERRORS.md`
+- [x] `mint check` (run luau-lsp, parse GNU output, map back), JSON message format, `mint explain`, `docs/ERRORS.md` (D032)
 
 ### M9: Built-ins
 - [ ] `Pool` + `pooled`, `Timer`, `Spring`, `TweenHelper`
@@ -329,3 +329,7 @@ Implement standalone enum/struct emission with line preservation, then integrate
 Audit analyzer mapping/JSON, add `mint explain` backed by a complete documented diagnostic catalog, ensure exit codes and warning policy, and add end-to-end regression tests for shifted columns and generated locations. The full suite passed at aeddf08. Continue with M9–M12 after acceptance.
 
 **M8 incremental — diagnostics and CLI:** Added the complete shared MINT diagnostic catalog, generated `docs/ERRORS.md`, `mint explain`, source excerpts/carets/fix text, related locations in JSON, exit codes 1/2, `--deny-warnings` for build/check, and per-invocation `--mode` including watch (D032). Tests verify explain, invalid usage, warnings, mode cache separation, JSON, generated blame and analyzer columns after `self.` insertion. `scripts/check-all.sh` and catalog freshness passed. Next: audit remaining M8 acceptance, then M9 built-ins through M12.
+
+## Active milestone plan — M9
+
+Implement and test Timer, Spring and TweenHelper with Services mocks and dependency closure; integrate builtin imports only when referenced. Implement pooled classes and verify cleanup/reuse/prewarm and tracked-tag ordering, both solvers, goldens and Lune. M8 full suite passed before its final diagnostic wording update; clippy passed after. Continue to M10–M12.
