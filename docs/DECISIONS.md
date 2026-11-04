@@ -113,3 +113,9 @@ A shared class module executes in both server and client VMs, but ordering can d
 **Question:** How can startup work with eager and lazy registries, anonymous classes, and a disabled bootstrap?
 
 **Choice:** Each generated side-specific bootstrap waits for game load, requires its registry and each visible class explicitly, then invokes `Mint.runPhases(startupWarnSeconds)`. Explicit requires ensure phase registration even for lazy registries or classes without `className`. Phase methods are static, sorted by the same per-side schedule as RunService handlers, spawned individually in order, and joined before the next phase; errors are warned and do not prevent other handlers. `Mint.started`, `Mint.Started`, and `Mint.onStarted` expose completion. Running phases again after completion is a no-op; a simultaneous run errors. With `bootstrap = false`, the user may require relevant classes and invoke `Mint.runPhases` manually. Roblox game-load timing and event behavior remain queued for Studio in S07.
+
+## D023 — Scheduler pcall benchmark
+
+**Question:** What is the measured cost of the planned debug per-instance isolation versus release batch isolation?
+
+**Choice and result:** Keep debug per-instance `pcall` and release per-class batch `pcall`: debug continues after each failing instance, while release continues at the next class. On this sandbox with Lune 0.10.5, `tools/lune run bench/scheduler.luau` (real scheduler, mocked event, 5 samples of 100 frames, median, trivial callback) measured ns/instance/call: 1,000 release 47.6 / debug 183.6; 10,000 release 47.3 / debug 184.8; 50,000 release 43.9 / debug 189.8. Each event made one connection. These include the callback and dispatch, not just pcall, and are not Roblox performance claims. Re-run the companion Studio script and compare interpreter/native there (S04); pinned Lune remains owner verification.

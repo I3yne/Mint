@@ -28,7 +28,7 @@ These items require Roblox Studio or a human. They do not block implementation. 
 ### S04 — Scheduler: ordering, per-frame cost for 1k/10k/50k instances; debug vs release pcall strategy numbers (Script Profiler `<native>` check)
 
 - Goal: Scheduler: ordering, per-frame cost for 1k/10k/50k instances; debug vs release pcall strategy numbers (Script Profiler `<native>` check)
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: In a separate Studio test place, build/sync `tests/fixtures/schedule` so `ReplicatedStorage.SharedContent.Mint` contains Scheduler and Services. Paste `bench/studio/scheduler.server.luau` into a Script and run Play. It temporarily replaces Services' RunService override, so do not run this in a production place. Record all six CSV rows; each should show one connection and finite median ns/call. Repeat in interpreter and with `--!native` at the start of the benchmark and generated Scheduler modules; inspect Script Profiler for `<native>`. Compare ordering and cleanup separately using `tests/fixtures/schedule`; check the D023 Lune numbers only as a baseline, not a target.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
