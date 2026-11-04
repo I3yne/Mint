@@ -1,5 +1,5 @@
 --!strict
-local __mint_Object = require(script.Parent.Mint.Object); local __mint_Maid = require(script.Parent.Mint.Maid); local Demo = {} :: any; Demo.__index = Demo; Demo.__mint = true; Demo.Destroy = __mint_Object.Destroy; Demo.HasTag = __mint_Object.HasTag;
+local SharedHelper = require(script.Parent.Mint.SharedHelper); local __mint_Object = require(script.Parent.Mint.Object); local __mint_Maid = require(script.Parent.Mint.Maid); local Demo = {} :: any; Demo.__index = Demo; Demo.__mint = true; Demo.Destroy = __mint_Object.Destroy; Demo.HasTag = __mint_Object.HasTag;
 
 function Demo._init(self: DemoInternal)
     assert(self.Added == 7)
@@ -21,7 +21,7 @@ self.Order = { "alpha:init" }
 
     end
     do
-self.Added = 7
+self.Added = SharedHelper.value()
 table.insert(self.Order, "beta:init")
 self.maid:Add(function() table.insert(self.Order, "maid:clean") end)
 

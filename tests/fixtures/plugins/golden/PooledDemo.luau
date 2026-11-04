@@ -1,5 +1,5 @@
 --!strict
-local __mint_Pool = require(script.Parent.Mint.Pool); local __mint_parent = require(script.Parent.Demo); type __MintParent = __mint_parent.Demo; local __mint_Object = require(script.Parent.Mint.Object); local __mint_Maid = require(script.Parent.Mint.Maid); local PooledDemo = {} :: any; PooledDemo.__index = PooledDemo; PooledDemo.__parent = __mint_parent; for __k, __v in pairs((__mint_parent :: any).__methods) do PooledDemo[__k] = __v end; PooledDemo.__mint = true; PooledDemo.Destroy = __mint_Object.Destroy; PooledDemo.HasTag = __mint_Object.HasTag; PooledDemo.__tags = (__mint_parent :: any).__tags;
+local __mint_Pool = require(script.Parent.Mint.Pool); local SharedHelper = require(script.Parent.Mint.SharedHelper); local __mint_parent = require(script.Parent.Demo); type __MintParent = __mint_parent.Demo; local __mint_Object = require(script.Parent.Mint.Object); local __mint_Maid = require(script.Parent.Mint.Maid); local PooledDemo = {} :: any; PooledDemo.__index = PooledDemo; PooledDemo.__parent = __mint_parent; for __k, __v in pairs((__mint_parent :: any).__methods) do PooledDemo[__k] = __v end; PooledDemo.__mint = true; PooledDemo.Destroy = __mint_Object.Destroy; PooledDemo.HasTag = __mint_Object.HasTag; PooledDemo.__tags = (__mint_parent :: any).__tags;
 
 
 
@@ -9,7 +9,7 @@ self.Order = { "alpha:init" }
 
     end
     do
-self.Added = 7
+self.Added = SharedHelper.value()
 table.insert(self.Order, "beta:init")
 self.maid:Add(function() table.insert(self.Order, "maid:clean") end)
 

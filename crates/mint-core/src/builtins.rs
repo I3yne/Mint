@@ -1,7 +1,7 @@
 //! Scoped detection of runtime helper references for minimal automatic imports.
 use crate::{
     body::{self, ParamSpec, prepass},
-    diagnostics::Result,
+    diagnostics::{Diagnostic, Result, Span},
     parser::FileKind,
     project::ProjectIndex,
     skeleton::ParsedClass,
@@ -16,11 +16,12 @@ pub fn used(
     class: &ParsedClass,
     index: &ProjectIndex,
     parent: Option<&ParsedClass>,
+    plugins: &crate::plugins::PluginSet,
 ) -> Result<Vec<String>> {
     let mut used = BTreeSet::new();
     let schema = &class.header.schema;
     let mut record = |name: &str, locals: &[String]| {
-        if NAMES.contains(&name)
+        if (NAMES.contains(&name) || plugins.module(name).is_some())
             && !locals.iter().any(|local| local == name)
             && !schema.fields.iter().any(|field| field.name == name)
             && !schema.methods.iter().any(|method| method.name == name)
@@ -115,6 +116,15 @@ pub fn used(
                 source_location: None,
             });
         }
+        if function.handler
+            && function.name.contains('.')
+            && let Ok(refs) =
+                body::free_references(&format!("\nreturn {}", function.name), &[], function.line)
+        {
+            for reference in refs {
+                record(&reference.name, &locals);
+            }
+        }
         let lowered = prepass::transform(
             path,
             &source[function.body.clone()],
@@ -175,6 +185,42 @@ pub fn used(
                     record(&reference.name, &locals);
                 }
             }
+        }
+    }
+    for phase in ["init", "ready", "destroy", "epilogue"] {
+        for hook in plugins.render_hooks(path, source, schema, phase)? {
+            if let Ok(refs) = body::free_references(&format!("\n{hook}"), &[], 1) {
+                for reference in refs {
+                    record(&reference.name, &all_locals);
+                }
+            }
+        }
+    }
+    for name in &used {
+        if let Some(module) = plugins.module(name)
+            && !schema.side.sees(&module.side)
+        {
+            let span = crate::lexer::tokenize(path, source)?
+                .iter()
+                .find(|token| !token.trivia && token.text == name)
+                .map_or_else(|| Span::new(source, 0, 0), |token| token.span.clone());
+            let code = match schema.side {
+                crate::config::Side::Shared => "MINT0903",
+                crate::config::Side::Server => "MINT0902",
+                crate::config::Side::Client => "MINT0901",
+            };
+            return Err(Diagnostic::error(
+                code,
+                path,
+                source,
+                span,
+                format!(
+                    "plugin module '{name}' is not visible on the {} side",
+                    schema.side.as_str()
+                ),
+                "move this reference to a compatible side",
+            )
+            .into());
         }
     }
     Ok(used.into_iter().collect())

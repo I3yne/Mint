@@ -280,6 +280,12 @@ fn parse_plugin(root: &Path, expected: &str) -> Result<Plugin> {
     Ok(plugin)
 }
 impl PluginSet {
+    pub fn module(&self, name: &str) -> Option<&ProvidedModule> {
+        self.plugins
+            .iter()
+            .flat_map(|plugin| &plugin.modules)
+            .find(|module| module.name == name)
+    }
     /// Add plugin fields before project indexing and lexical name resolution.
     pub fn apply_fields(
         &self,
@@ -448,7 +454,31 @@ impl PluginSet {
                 }
             }
             for module in &plugin.modules {
-                if !modules.insert((module.name.clone(), module.side.as_str().to_owned())) {
+                if matches!(
+                    module.name.as_str(),
+                    "Object"
+                        | "Mint"
+                        | "Services"
+                        | "Scheduler"
+                        | "Maid"
+                        | "Signal"
+                        | "Pool"
+                        | "Timer"
+                        | "Spring"
+                        | "TweenHelper"
+                        | "TableUtil"
+                ) {
+                    return Err(error(
+                        &config,
+                        "",
+                        1,
+                        format!(
+                            "plugin module '{}' collides with a Mint runtime module",
+                            module.name
+                        ),
+                    ));
+                }
+                if !modules.insert(module.name.clone()) {
                     return Err(error(
                         &config,
                         "",

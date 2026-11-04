@@ -138,14 +138,14 @@ pub fn build_report_with_mode(
     if plugins
         .plugins
         .iter()
-        .any(|plugin| !plugin.modules.is_empty() || !plugin.annotations.is_empty())
+        .any(|plugin| !plugin.annotations.is_empty())
     {
         return Err(Diagnostic::error(
             "MINT0001",
             root.join("mint.config"),
             "",
             Span::default(),
-            "plugin-provided modules and annotations are not integrated yet",
+            "plugin annotations are not integrated yet",
             "remove those plugin features until support is available",
         )
         .into());
@@ -365,6 +365,7 @@ pub fn build_report_with_mode(
                 class,
                 &index,
                 parents[id].map(|parent| &parsed[parent]),
+                &plugins,
             )
         })
         .collect::<Result<_>>()?;
@@ -438,13 +439,30 @@ pub fn build_report_with_mode(
         }
         for names in &builtin_uses {
             for name in names {
-                modules.push(name.as_str());
+                if plugins.module(name).is_none() {
+                    modules.push(name.as_str());
+                }
             }
         }
         for (name, contents) in
             crate::runtime_assets::collect(&modules, target_kind == BuildTarget::Lune)?
         {
             outputs.push((out.join("shared/Mint").join(name), contents));
+        }
+    }
+    for plugin in &plugins.plugins {
+        for module in &plugin.modules {
+            if builtin_uses
+                .iter()
+                .any(|names| names.contains(&module.name))
+            {
+                outputs.push((
+                    out.join(module.side.as_str())
+                        .join("Mint")
+                        .join(format!("{}.luau", module.name)),
+                    module.source.as_bytes().to_vec(),
+                ));
+            }
         }
     }
     for (id, ((path, source), class)) in inputs.iter().zip(parsed.iter()).enumerate() {
@@ -496,13 +514,19 @@ pub fn build_report_with_mode(
         let builtin_requires: Vec<String> = builtin_uses[id]
             .iter()
             .map(|name| {
-                let target = out.join("shared/Mint").join(format!("{name}.luau"));
+                let side = plugins
+                    .module(name)
+                    .map_or(crate::config::Side::Shared, |module| module.side.clone());
+                let target = out
+                    .join(side.as_str())
+                    .join("Mint")
+                    .join(format!("{name}.luau"));
                 if let Some(rojo) = &rojo {
                     rojo.module_require(
                         &output_path(id),
                         &target,
                         &class.header.schema.side,
-                        &crate::config::Side::Shared,
+                        &side,
                         config.client_wait_for_child,
                     )
                 } else {

@@ -1,5 +1,5 @@
 --!strict
-local __mint_parent = require(script.Parent.Demo); type __MintParent = __mint_parent.Demo; local __mint_Object = require(script.Parent.Mint.Object); local __mint_Maid = require(script.Parent.Mint.Maid); local Child = {} :: any; Child.__index = Child; Child.__parent = __mint_parent; for __k, __v in pairs((__mint_parent :: any).__methods) do Child[__k] = __v end; Child.__mint = true; Child.Destroy = __mint_Object.Destroy; Child.HasTag = __mint_Object.HasTag; Child.__tags = (__mint_parent :: any).__tags;
+local SharedHelper = require(script.Parent.Mint.SharedHelper); local __mint_parent = require(script.Parent.Demo); type __MintParent = __mint_parent.Demo; local __mint_Object = require(script.Parent.Mint.Object); local __mint_Maid = require(script.Parent.Mint.Maid); local Child = {} :: any; Child.__index = Child; Child.__parent = __mint_parent; for __k, __v in pairs((__mint_parent :: any).__methods) do Child[__k] = __v end; Child.__mint = true; Child.Destroy = __mint_Object.Destroy; Child.HasTag = __mint_Object.HasTag; Child.__tags = (__mint_parent :: any).__tags;
 
 
 function Child.__plugin_init(self: any)
@@ -8,7 +8,7 @@ self.Order = { "alpha:init" }
 
     end
     do
-self.Added = 7
+self.Added = SharedHelper.value()
 table.insert(self.Order, "beta:init")
 self.maid:Add(function() table.insert(self.Order, "maid:clean") end)
 

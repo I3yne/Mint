@@ -1624,3 +1624,67 @@ fn plugin_fields_hooks_schema_cache_and_errors_are_project_aware() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("conflicts with a class member"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn provided_plugin_modules_respect_sides_scope_and_manifest_cleanup() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = sample");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let plugin = root.join("plugins/sample");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("plugin.config"),
+        "name = sample\nprovides = ClientTool:client:tool.luau\n",
+    )
+    .unwrap();
+    fs::write(plugin.join("tool.luau"), "return { value = 11 }\n").unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        &source,
+        "@server\nclassName Test\nfunc Read()\n return ClientTool.value\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0902"));
+    fs::write(
+        &source,
+        "@client\nclassName Test\nfunc Read()\n return ClientTool.value\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/client/Mint/ClientTool.luau").exists());
+    assert!(
+        fs::read_to_string(root.join("out/client/Test.luau"))
+            .unwrap()
+            .contains("local ClientTool = require(\"./Mint/ClientTool\")")
+    );
+    fs::write(
+        &source,
+        "@client\nclassName Test\nfunc Read(ClientTool: any)\n return ClientTool.value\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!root.join("out/client/Mint/ClientTool.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
