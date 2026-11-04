@@ -12,6 +12,9 @@ s = p.read_text().replace('analyzer = tools/luau-lsp', 'analyzer = ' + str(root 
 p.write_text(s)
 PY
 PATH="$ROOT/tools:$PATH" "$mint" check "$tmp" > "$tmp/check.log" 2>&1 || { cat "$tmp/check.log" >&2; exit 1; }
+for expected in "$ROOT"/tests/fixtures/builtins/golden/*.luau; do
+  cmp "$expected" "$tmp/out/shared/$(basename "$expected")"
+done
 "$ROOT/tools/rojo" sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null
 "$ROOT/tools/rojo" build "$tmp/default.project.json" -o "$tmp/builtins.rbxlx" >/dev/null
 for solver in true false; do

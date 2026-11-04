@@ -1,0 +1,55 @@
+local fs = require("@lune/fs")
+local task = require("@lune/task")
+local loaded = {}
+local game = { GetService = function(_, name) assert(name == "RunService"); return {} end }
+local function load(name)
+    if loaded[name] then return loaded[name] end
+    local runtime = string.find(name, "/") or name == "Object" or name == "Mint" or name == "Signal" or name == "Pool" or name == "Maid"
+    local path = if runtime then "out/shared/Mint/" .. name .. ".luau" else "out/shared/" .. name .. ".luau"
+    local chunk = assert(loadstring(fs.readFile(path), "@" .. name))
+    setfenv(chunk, setmetatable({ task = task, game = game, script = { GetAttribute = function() return false end }, require = function(path)
+        local dependency = string.match(path, "Mint/(.+)$") or string.match(path, "^%./(.+)$")
+        assert(dependency, path); return load(dependency)
+    end }, { __index = getfenv() }))
+    local result = chunk(); loaded[name] = result; return result
+end
+local Pooled, Mint, Child = load("Pooled"), load("Mint"), load("PooledChild")
+local first = Pooled.new(20)
+assert(first.Value == 20 and first.Values[1] == 1 and #Mint.getTagged("Enemy") == 1)
+task.wait()
+local oldSignal = first.Changed
+first.Changed:Fire(7)
+first.Values[1] = 99
+first:AddTag("Other")
+first:Destroy()
+assert(#Mint.getTagged("Enemy") == 0)
+first:Destroy()
+local second = Pooled.new(30)
+assert(rawequal(first, second) and second.Value == 30 and second.Values[1] == 1)
+assert(second.cleanup == 0 and not second:HasTag("Other") and second:HasTag("Enemy"))
+task.wait()
+assert(second.Value == 30, "a callback queued for a prior generation must not mutate the reused object")
+assert(oldSignal ~= second.Changed and #Mint.getTagged("Enemy") == 1)
+local third = Pooled.new(40)
+assert(not rawequal(second, third) and #Mint.getTagged("Enemy") == 2)
+second:Destroy(); third:Destroy()
+assert(#Mint.getTagged("Enemy") == 0)
+local child = Child.new()
+assert(child.ParentValue == 3 and child.ChildValue == 4)
+task.wait()
+child.Ping:Fire(1000)
+local events = child.Events
+child.ParentValue = 99; child.ChildValue = 88; child:Destroy()
+assert(table.concat(events, ",") == "child,parent,clean")
+local again = Child.new()
+assert(rawequal(child, again) and again.ParentValue == 3 and again.ChildValue == 4)
+task.wait()
+assert(again.ParentValue == 3, "inherited callbacks must not cross generations")
+again:Destroy()
+local Queued = load("Queued")
+local old = Queued.new(); task.wait(); old:Destroy()
+local current = Queued.new(); assert(rawequal(old, current))
+task.wait(0.08)
+assert(current.ReadyCalls == 1, "stale ready task must not initialize reused instance")
+current:Destroy()
+print("pool reuse, reset, signals, tracked tags, inheritance and cleanup passed")

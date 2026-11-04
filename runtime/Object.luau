@@ -72,7 +72,7 @@ function Object.Destroy(self: any)
     if maid then maid:Clean() end
     self.__destroyed = true
     self.__destroying = nil
-    if type(class) == "table" and rawget(class, "__debug") then
+    if type(class) == "table" and rawget(class, "__debug") and not rawget(class, "__pool") then
         local trace = rawget(self, "__creationTrace") or "creation traceback unavailable"
         table.clear(self)
         setmetatable(self, {

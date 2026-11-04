@@ -9,6 +9,7 @@ fn source(name: &str) -> Option<&'static str> {
     Some(match name {
         "Services" => include_str!("../../../runtime/Services.luau"),
         "Scheduler" => include_str!("../../../runtime/Scheduler.luau"),
+        "Pool" => include_str!("../../../runtime/Pool.luau"),
         "Timer" => include_str!("../../../runtime/Timer.luau"),
         "Spring" => include_str!("../../../runtime/Spring.luau"),
         "TweenHelper" => include_str!("../../../runtime/TweenHelper.luau"),

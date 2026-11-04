@@ -223,3 +223,22 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   ```
 - Expect `timer fired` once, spring near 1, and transparency 1. Inspect the generated module in Studio for type errors. Also test multiple handles and cancellation from inside a callback. Report version, output and diagnostics.
 - Status: Not run (owner required).
+
+### S20 — Pooled lifecycle and reuse
+
+- Build and sync `tests/fixtures/pool/default.project.json`, then paste in a server Script:
+  ```luau
+  local root = game:GetService("ReplicatedStorage"):WaitForChild("SharedContent")
+  local Pooled = require(root.Pooled)
+  local Mint = require(root.Mint.Mint)
+  local a = Pooled.new(20)
+  a.Values[1] = 99
+  print("before", a.Value, #Mint.getTagged("Enemy"))
+  a:Destroy()
+  print("untracked", #Mint.getTagged("Enemy"))
+  local b = Pooled.new(30)
+  print("reused", rawequal(a, b), b.Value, b.Values[1], #Mint.getTagged("Enemy"))
+  b:Destroy()
+  ```
+- Expect `before 20 1`, `untracked 0`, `reused true 30 1 1`. With `--mode debug`, call `a:Destroy()` twice **before** a subsequent `new` and expect one double-destroy warning. Repeat with a yielded `_ready` (see `Queued.mint`) and verify a prior generation does not resume after Destroy. Never use stale references after reuse (D035). Report Studio version, output and diagnostics.
+- Status: Not run (owner required).

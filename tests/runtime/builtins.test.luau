@@ -46,3 +46,4 @@ assert(TweenHelper.play("instance", "info", {alpha = 1}, maid) == tween and play
 cleanup(); assert(cancelled == 1)
 Services.reset()
 print("timer, spring and tween helper runtime passed")
+return true

@@ -614,6 +614,8 @@ pub struct Parent<'a> {
 
 pub struct Runtime<'a> {
     pub object_require: &'a str,
+    pub pool_require: Option<&'a str>,
+    pub pooled_descendants: bool,
     pub maid_require: Option<&'a str>,
     pub signal_require: Option<&'a str>,
     pub scheduler_require: Option<&'a str>,
@@ -674,7 +676,11 @@ pub fn compile_project(
         ));
     }
     if (schema.parent != "Object" && parent.is_none())
-        || class.header.pooled
+        || (class.header.pooled
+            && runtime
+                .as_ref()
+                .and_then(|runtime| runtime.pool_require)
+                .is_none())
         || (!schema.tags.is_empty() && runtime.is_none())
         || (schema.dynamic_tags && runtime.is_none())
         || (tracked_tags
@@ -688,7 +694,7 @@ pub fn compile_project(
             source,
             Span::new(source, 0, 0),
             "MINT0101",
-            "this build requires a resolved parent and runtime; pooling is not yet supported",
+            "this build requires a resolved parent and runtime dependencies",
             "remove the unsupported feature until its milestone is implemented",
         ));
     }
@@ -1087,6 +1093,9 @@ pub fn compile_project(
                 | "__methods"
                 | "__parent"
                 | "__index"
+                | "__pool"
+                | "__mintGeneration"
+                | "__mintReadyThread"
         )
     }) {
         return Err(err(
@@ -1467,6 +1476,9 @@ pub fn compile_project(
                 | "__methods"
                 | "__parent"
                 | "__index"
+                | "__pool"
+                | "__mintGeneration"
+                | "__mintReadyThread"
         ) {
             return Err(err(
                 path,
@@ -1750,7 +1762,7 @@ pub fn compile_project(
                 } else {
                     format!("{name}.{method}(self, ...)")
                 };
-                handler_connections.push(format!("self.maid:Connect(({target} :: any), function(...) if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\") then return end; {callback} end)"));
+                handler_connections.push(format!("self.maid:Connect(({target} :: any), function(...) if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\")__MINT_GENERATION_GUARD__ then return end; {callback} end)"));
             }
             Some(method)
         } else {
@@ -2000,6 +2012,11 @@ pub fn compile_project(
     } else {
         String::new()
     };
+    let pool_prologue = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.pool_require)
+        .map(|require| format!("local __mint_Pool = {require}; "))
+        .unwrap_or_default();
     let builtin_prologue = runtime
         .as_ref()
         .map(|runtime| {
@@ -2120,7 +2137,7 @@ pub fn compile_project(
         .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {dynamic_tag_methods}{tags}{tracked}"))
         .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{builtin_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
+        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -2131,6 +2148,10 @@ pub fn compile_project(
     mapping.splice(insert..insert, std::iter::repeat_n(insert, prologue.len()));
     if !out.ends_with('\n') {
         out.push('\n');
+    }
+    if class.header.pooled {
+        let capacity = class.header.pool_capacity.unwrap_or(0);
+        out.push_str(&format!("\n{name}.__pool = __mint_Pool.new({capacity})\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") then\n        if {name}.__debug then warn(\"double Destroy on pooled {name}\") end\n        return\n    end\n    local __thread = rawget(self, \"__mintReadyThread\")\n    if type(__thread) == \"thread\" and __thread ~= coroutine.running() and coroutine.status(__thread) == \"suspended\" then task.cancel(__thread) end\n    __mint_Object.Destroy(self)\n    if rawget(self, \"__destroyed\") then {name}.__pool:Put(self) end\nend\n"));
     }
     let mut public = properties(
         &schema.fields,
@@ -2233,6 +2254,20 @@ pub fn compile_project(
         .map(|p| p.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
+    let mut generation_name = "__mint_generation".to_owned();
+    while params
+        .iter()
+        .any(|parameter| parameter.name == generation_name)
+    {
+        generation_name.push('_');
+    }
+    let mut ready_thread_name = "__mint_ready_thread".to_owned();
+    while params
+        .iter()
+        .any(|parameter| parameter.name == ready_thread_name)
+    {
+        ready_thread_name.push('_');
+    }
     let mut values = class
         .fields
         .iter()
@@ -2293,8 +2328,22 @@ pub fn compile_project(
             out.push_str(&format!(
                 "function {name}.__readyHandlers(self: {name}Internal)\n"
             ));
+            let protect = runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.pooled_descendants);
+            if protect {
+                out.push_str("    local __mint_handler_generation = rawget(self :: any, \"__mintGeneration\")\n");
+            }
             for connection in &handler_connections {
-                out.push_str(&format!("    {connection}\n"));
+                let guard = if protect {
+                    " or rawget(self :: any, \"__mintGeneration\") ~= __mint_handler_generation"
+                } else {
+                    ""
+                };
+                out.push_str(&format!(
+                    "    {}\n",
+                    connection.replace("__MINT_GENERATION_GUARD__", guard)
+                ));
             }
             out.push_str("end\n");
         }
@@ -2375,6 +2424,47 @@ pub fn compile_project(
             "    local self = (setmetatable({{ {values} }} :: any, {name}) :: any) :: {name}Internal\n"
         )
     };
+    let initialization = if class.header.pooled {
+        let take = format!(
+            "    local self = (setmetatable({name}.__pool:Take(), {name}) :: any) :: {name}Internal\n"
+        );
+        let mut pooled = if parent.is_some() {
+            let marker = format!(
+                "    local self = (setmetatable(__mint_fields, {name}) :: any) :: {name}Internal\n"
+            );
+            initialization.replace(&marker, &format!("{take}    for __key, __value in pairs(__mint_fields :: any) do (self :: any)[__key] = __value end\n"))
+        } else {
+            let mut result = take;
+            for (field, metadata) in class
+                .fields
+                .iter()
+                .zip(&schema.fields)
+                .filter(|(_, field)| !field.is_static)
+            {
+                let expr = if metadata.ready {
+                    "nil"
+                } else {
+                    field.initializer.as_deref().unwrap_or("nil")
+                };
+                let value = if inline_default(expr) {
+                    expr.to_owned()
+                } else {
+                    format!("__def_{}()", field.name)
+                };
+                result.push_str(&format!("    self.{} = {}\n", field.name, value));
+            }
+            for signal in &schema.signals {
+                result.push_str(&format!("    self.{} = __mint_Signal.new()\n", signal.name));
+            }
+            result
+        };
+        pooled.push_str(&format!(
+            "    local {generation_name} = rawget(self :: any, \"__mintGeneration\");\n"
+        ));
+        pooled
+    } else {
+        initialization
+    };
     out.push_str(&format!(
         "function {name}.new({decl}): {name}\n{initialization}"
     ));
@@ -2404,6 +2494,9 @@ pub fn compile_project(
     }
     if init.is_some() {
         out.push_str(&format!("    self:_init({args})\n"));
+    }
+    if class.header.pooled {
+        out.push_str(&format!("    if rawget(self :: any, \"__mintGeneration\") ~= {generation_name} or rawget(self :: any, \"__destroyed\") then return self end\n"));
     }
     if tracked_tags {
         out.push_str("    if not rawget(self :: any, \"__destroyed\") then __mint_Mint.trackObject(self) end\n");
@@ -2439,7 +2532,17 @@ pub fn compile_project(
         || parent_scheduler
         || !scheduled_handlers.is_empty()
     {
-        out.push_str("    task.spawn(function()\n        if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") then return end\n");
+        if class.header.pooled {
+            out.push_str(&format!(
+                "    local {ready_thread_name} = task.spawn(function()\n"
+            ));
+        } else {
+            out.push_str("    task.spawn(function()\n");
+        }
+        out.push_str("        if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") then return end\n");
+        if class.header.pooled {
+            out.push_str(&format!("        if rawget(self :: any, \"__mintGeneration\") ~= {generation_name} then return end\n"));
+        }
         if parent_ready {
             out.push_str("        (__mint_parent :: any).__readyFields(self)\n");
         }
@@ -2453,7 +2556,15 @@ pub fn compile_project(
             out.push_str("        (__mint_parent :: any).__readyHandlers(self)\n");
         }
         for connection in &handler_connections {
-            out.push_str(&format!("        {connection}\n"));
+            let guard = if class.header.pooled {
+                format!(" or rawget(self :: any, \"__mintGeneration\") ~= {generation_name}")
+            } else {
+                String::new()
+            };
+            out.push_str(&format!(
+                "        {}\n",
+                connection.replace("__MINT_GENERATION_GUARD__", &guard)
+            ));
         }
         if parent_scheduler {
             out.push_str("        (__mint_parent :: any).__scheduleJoin(self)\n");
@@ -2467,6 +2578,9 @@ pub fn compile_project(
             out.push_str("        self:_ready()\n");
         }
         out.push_str("    end)\n");
+        if class.header.pooled {
+            out.push_str(&format!("    if rawget(self :: any, \"__mintGeneration\") == {generation_name} and not rawget(self :: any, \"__destroyed\") then rawset(self :: any, \"__mintReadyThread\", {ready_thread_name}) elseif coroutine.status({ready_thread_name}) == \"suspended\" then task.cancel({ready_thread_name}) end\n"));
+        }
     }
     out.push_str("    return self\nend\n");
     out.push_str(&format!("function {name}.is(obj: any): boolean\n    if type(obj) ~= \"table\" then return false end\n    local mt = getmetatable(obj) :: any\n    return mt == {name} or (type(mt) == \"table\" and mt.__parent == {name})\nend\nfunction {name}.cast(obj: any): {name}?\n    if {name}.is(obj) then return obj :: {name} end\n    return nil\nend\n"));

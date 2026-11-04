@@ -324,6 +324,20 @@ pub fn build_report_with_mode(
             })
         })
         .collect();
+    let pooled_descendants: Vec<bool> = (0..parsed.len())
+        .map(|ancestor| {
+            parsed.iter().enumerate().any(|(id, class)| {
+                let mut next = parents[id];
+                while let Some(parent) = next {
+                    if parent == ancestor && class.header.pooled {
+                        return true;
+                    }
+                    next = parents[parent];
+                }
+                false
+            })
+        })
+        .collect();
     let builtin_uses: Vec<Vec<String>> = parsed
         .iter()
         .enumerate()
@@ -401,6 +415,9 @@ pub fn build_report_with_mode(
         }
         if uses_scheduler.iter().any(|used| *used) {
             modules.push("Scheduler");
+        }
+        if parsed.iter().any(|class| class.header.pooled) {
+            modules.push("Pool");
         }
         for names in &builtin_uses {
             for name in names {
@@ -493,6 +510,22 @@ pub fn build_report_with_mode(
                 )?
             } else {
                 lune_require(&output_path(id), &object_path)
+            })
+        } else {
+            None
+        };
+        let pool_require = if class.header.pooled {
+            let pool_path = out.join("shared/Mint/Pool.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &pool_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &pool_path)
             })
         } else {
             None
@@ -628,7 +661,7 @@ pub fn build_report_with_mode(
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
             "source": source, "path": path, "dependencies": dependencies,
             "parentRequire": require, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
-            "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
+            "usedAsParent": parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
         }))
         .expect("cache key serializes");
         let cached = if compiler_hash.is_some() {
@@ -654,6 +687,8 @@ pub fn build_report_with_mode(
                         .as_deref()
                         .map(|object_require| codegen::Runtime {
                             object_require,
+                            pool_require: pool_require.as_deref(),
+                            pooled_descendants: pooled_descendants[id],
                             maid_require: maid_require.as_deref(),
                             signal_require: signal_require.as_deref(),
                             scheduler_require: scheduler_require.as_deref(),

@@ -1464,6 +1464,7 @@ fn builtin_imports_are_scoped_and_cache_and_runtime_closure_are_minimal() {
     );
     assert!(!root.join("out/shared/Mint/Timer.luau").exists());
     assert!(!root.join("out/shared/Mint/Spring.luau").exists());
+    assert!(!root.join("out/shared/Mint/Pool.luau").exists());
     fs::write(
         root.join("src/Test.mint"),
         "className Test\nfunc F(value: any = Timer.after(1, function() end))\n return value\nend\n",
@@ -1490,5 +1491,63 @@ fn builtin_imports_are_scoped_and_cache_and_runtime_closure_are_minimal() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(!root.join("out/shared/Mint/Timer.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pooled_descendant_changes_parent_callback_cache_and_is_cleaned_up() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Base.mint"), "className Base\nsignal Changed(value: number)\non Changed(value: number)\n print(value)\nend\n").unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let base = root.join("out/shared/Base.luau");
+    assert!(
+        !fs::read_to_string(&base)
+            .unwrap()
+            .contains("__mint_handler_generation")
+    );
+    fs::write(
+        root.join("src/Child.mint"),
+        "className Child\nextends Base\npooled\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        fs::read_to_string(&base)
+            .unwrap()
+            .contains("__mint_handler_generation")
+    );
+    assert!(root.join("out/shared/Mint/Pool.luau").exists());
+    fs::remove_file(root.join("src/Child.mint")).unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !fs::read_to_string(&base)
+            .unwrap()
+            .contains("__mint_handler_generation")
+    );
+    assert!(!root.join("out/shared/Mint/Pool.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
