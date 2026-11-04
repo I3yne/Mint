@@ -1,0 +1,338 @@
+[
+  {
+    "code": "MINT0001",
+    "title": "Unknown configuration key",
+    "explanation": "The config key is not recognized or its value is invalid.",
+    "fix": "Check spelling and allowed values in mint.config.",
+    "example": "defautSide = shared"
+  },
+  {
+    "code": "MINT0002",
+    "title": "I/O or project path error",
+    "explanation": "A required file or directory cannot be read, created, or safely used.",
+    "fix": "Check paths, permissions, symlinks, and project layout.",
+    "example": "src = missing-folder"
+  },
+  {
+    "code": "MINT0101",
+    "title": "Invalid Mint declaration",
+    "explanation": "A declaration, header, modifier, parameter, or feature is malformed or unsupported.",
+    "fix": "Use the syntax shown in the language reference and the diagnostic.",
+    "example": "var 123 = 1"
+  },
+  {
+    "code": "MINT0102",
+    "title": "Invalid token or top-level code",
+    "explanation": "The lexer found invalid text, or executable code appeared outside a class method.",
+    "fix": "Correct the token or move the statement inside a func.",
+    "example": "print(\"outside\")"
+  },
+  {
+    "code": "MINT0110",
+    "title": "Duplicate class name",
+    "explanation": "Two visible files declare the same className or data-module name on overlapping sides.",
+    "fix": "Choose distinct names or non-overlapping sides.",
+    "example": "className Enemy  -- repeated in two shared files"
+  },
+  {
+    "code": "MINT0111",
+    "title": "Name conflicts with a global",
+    "explanation": "A declared project name collides with a reserved Luau or Roblox global.",
+    "fix": "Rename the class, enum, or struct.",
+    "example": "className workspace"
+  },
+  {
+    "code": "MINT0120",
+    "title": "Unknown annotation",
+    "explanation": "An annotation is not recognized by Mint or an enabled plugin.",
+    "fix": "Remove it or enable the plugin that owns it.",
+    "example": "@unknown"
+  },
+  {
+    "code": "MINT0121",
+    "title": "Plugin annotation unavailable",
+    "explanation": "The annotation is reserved for a plugin that is not enabled or implemented.",
+    "fix": "Enable the appropriate supported plugin or remove the annotation.",
+    "example": "@replicated"
+  },
+  {
+    "code": "MINT0201",
+    "title": "Unsupported inheritance depth or cycle",
+    "explanation": "The inheritance chain is cyclic or exceeds the current supported depth.",
+    "fix": "Use an acyclic hierarchy with at most one user-class parent.",
+    "example": "A extends B, B extends A"
+  },
+  {
+    "code": "MINT0202",
+    "title": "Invalid parent",
+    "explanation": "The parent is missing, invisible, or is a data module rather than a class.",
+    "fix": "Extend an existing visible class.",
+    "example": "extends MissingClass"
+  },
+  {
+    "code": "MINT0210",
+    "title": "Inherited member conflict",
+    "explanation": "A field, method, or signal conflicts with an inherited member.",
+    "fix": "Rename the declaration or use override for a valid parent method.",
+    "example": "var name: number  -- when parent already has name"
+  },
+  {
+    "code": "MINT0211",
+    "title": "Invalid override",
+    "explanation": "An override has no matching overridable parent method.",
+    "fix": "Remove override or select a valid parent method.",
+    "example": "override func Missing() end"
+  },
+  {
+    "code": "MINT0212",
+    "title": "Private parent member",
+    "explanation": "A child references a private member belonging to its parent.",
+    "fix": "Expose a public parent method instead.",
+    "example": "super.privateMethod()"
+  },
+  {
+    "code": "MINT0301",
+    "title": "Luau parser gap",
+    "explanation": "The body cannot be parsed by Mint’s pinned full-moon parser.",
+    "fix": "Fix syntax or move supported newer Luau syntax to a passthrough .luau file.",
+    "example": "func F()\n  local x =\nend"
+  },
+  {
+    "code": "MINT0310",
+    "title": "Class member captured by a plain helper",
+    "explanation": "A plain local function cannot implicitly capture a Mint instance member.",
+    "fix": "Use a private func or pass the needed value explicitly.",
+    "example": "local function helper() return hp end"
+  },
+  {
+    "code": "MINT0311",
+    "title": "Binding shadows a class member",
+    "explanation": "A local, parameter, import, or generated alias conflicts with a Mint member or binding.",
+    "fix": "Rename the conflicting local or member.",
+    "example": "var hp := 1\nfunc F(hp: number) end"
+  },
+  {
+    "code": "MINT0312",
+    "title": "Instance method used as a value",
+    "explanation": "An instance method needs an explicit receiver when used as a callback.",
+    "fix": "Wrap the call in a closure.",
+    "example": "signal:Connect(Damage)"
+  },
+  {
+    "code": "MINT0313",
+    "title": "Instance member in static context",
+    "explanation": "Static functions and startup phase handlers have no instance.",
+    "fix": "Use a static member or move the access into an instance func.",
+    "example": "static func F() return hp end"
+  },
+  {
+    "code": "MINT0314",
+    "title": "Invalid super call",
+    "explanation": "The super expression has an unsupported form or no usable parent.",
+    "fix": "Call super.Method(...) with dot syntax.",
+    "example": "super:Move()"
+  },
+  {
+    "code": "MINT0320",
+    "title": "Unknown name",
+    "explanation": "A referenced name cannot be resolved to a local, member, import, service, or global.",
+    "fix": "Declare or import it, or correct the spelling.",
+    "example": "func F() print(unknownName) end"
+  },
+  {
+    "code": "MINT0330",
+    "title": "Unsupported is operand",
+    "explanation": "An is operand is ambiguous, spans lines, or needs explicit parentheses.",
+    "fix": "Place the complete operand on one line and parenthesize calls.",
+    "example": "f(x) is Character"
+  },
+  {
+    "code": "MINT0401",
+    "title": "Field type cannot be inferred",
+    "explanation": "Mint cannot infer a field’s exported type from its initializer.",
+    "fix": "Add an explicit type annotation.",
+    "example": "var value := someComplexCall()"
+  },
+  {
+    "code": "MINT0410",
+    "title": "Field may be uninitialized",
+    "explanation": "A typed field has no initializer visible to the compiler.",
+    "fix": "Initialize it or use an optional type.",
+    "example": "var score: number"
+  },
+  {
+    "code": "MINT0420",
+    "title": "Yield in _init",
+    "explanation": "A direct yielding call occurs in _init, which should finish promptly.",
+    "fix": "Move yielding work to _ready or another task.",
+    "example": "func _init() task.wait() end"
+  },
+  {
+    "code": "MINT0501",
+    "title": "Ready field used too early",
+    "explanation": "An @ready field is read directly from _init before ready initialization.",
+    "fix": "Access it from _ready or later.",
+    "example": "@ready var target := workspace.Part\nfunc _init() print(target) end"
+  },
+  {
+    "code": "MINT0502",
+    "title": "Invalid @ready target",
+    "explanation": "The @ready annotation is applied to something other than a suitable instance field.",
+    "fix": "Apply @ready to an initialized instance var.",
+    "example": "@ready func Start() end"
+  },
+  {
+    "code": "MINT0601",
+    "title": "Project dependency cycle",
+    "explanation": "Imports or inheritance create a dependency cycle.",
+    "fix": "Break the cycle or move shared definitions to another module.",
+    "example": "A imports B, B imports A"
+  },
+  {
+    "code": "MINT0602",
+    "title": "Invalid Rojo mapping",
+    "explanation": "Generated paths cannot be mapped unambiguously into the DataModel.",
+    "fix": "Map shared, server, and client output paths in the configured Rojo project.",
+    "example": "project = missing.project.json"
+  },
+  {
+    "code": "MINT0603",
+    "title": "Lazy registry Lune warning",
+    "explanation": "Uncached requires in a lazy registry metamethod may yield in Lune.",
+    "fix": "Use an eager registry or preload modules in Lune tests.",
+    "example": "registry = lazy"
+  },
+  {
+    "code": "MINT0701",
+    "title": "Duplicate scheduled handler",
+    "explanation": "A class has more than one handler for the same scheduled event.",
+    "fix": "Combine handlers or use distinct events.",
+    "example": "on Heartbeat() end\non Heartbeat() end"
+  },
+  {
+    "code": "MINT0702",
+    "title": "Missing ordering target",
+    "explanation": "A before/after target has no visible handler for that event and side.",
+    "fix": "Use the name of a class with a matching event handler.",
+    "example": "on Heartbeat() after Missing"
+  },
+  {
+    "code": "MINT0703",
+    "title": "Ordering cycle",
+    "explanation": "Handler before/after constraints cannot be topologically sorted.",
+    "fix": "Remove a constraint to break the cycle.",
+    "example": "A after B, B after A"
+  },
+  {
+    "code": "MINT0710",
+    "title": "Event used on the wrong side",
+    "explanation": "The event is unavailable on the declared side.",
+    "fix": "Move the handler to the correct side.",
+    "example": "@server\non RenderStepped(dt) end"
+  },
+  {
+    "code": "MINT0711",
+    "title": "Yield in a per-frame handler",
+    "explanation": "A direct yield in a RunService handler may delay dispatch.",
+    "fix": "Move yielding work to a separate task.",
+    "example": "on Heartbeat(dt) task.wait() end"
+  },
+  {
+    "code": "MINT0712",
+    "title": "Signal conflicts with an event",
+    "explanation": "A signal name is reserved for an exposed event.",
+    "fix": "Rename the signal.",
+    "example": "signal Heartbeat()"
+  },
+  {
+    "code": "MINT0720",
+    "title": "Reactive multi-assignment",
+    "explanation": "A reactive field is assigned as part of a multiple assignment.",
+    "fix": "Split the assignment into individual statements.",
+    "example": "health, x = 1, 2"
+  },
+  {
+    "code": "MINT0721",
+    "title": "Unsupported reactive field type",
+    "explanation": "A reactive field is static or its type is not a supported scalar, vector, or enum.",
+    "fix": "Use a supported instance field type.",
+    "example": "reactive var items: {number} = {}"
+  },
+  {
+    "code": "MINT0722",
+    "title": "Dynamic reactive assignment",
+    "explanation": "A dynamic self[key] write may bypass reactive notifications.",
+    "fix": "Use a named field assignment.",
+    "example": "self[key] = value"
+  },
+  {
+    "code": "MINT0730",
+    "title": "Dynamic tag API not enabled",
+    "explanation": "AddTag or RemoveTag is used on a class without dynamic tags.",
+    "fix": "Add dynamic tags to the receiver class header.",
+    "example": "func F() self:AddTag(\"Enemy\") end"
+  },
+  {
+    "code": "MINT0731",
+    "title": "Undeclared strict tag",
+    "explanation": "A statically checked tag is absent from the tags list while tagsStrict is enabled.",
+    "fix": "Add it to mint.config or disable tagsStrict.",
+    "example": "tagsStrict = true; tags = Enemy  -- then use Flying"
+  },
+  {
+    "code": "MINT0810",
+    "title": "Non-exhaustive enum match",
+    "explanation": "A match with no else omits members of its known enum.",
+    "fix": "Add the missing cases or an else arm.",
+    "example": "match state\ncase State.Idle\nend"
+  },
+  {
+    "code": "MINT0811",
+    "title": "Invalid match case",
+    "explanation": "A case is malformed, misplaced, or names an unknown known-enum member.",
+    "fix": "Use valid qualified enum members and valid case/else ordering.",
+    "example": "case Idle"
+  },
+  {
+    "code": "MINT0901",
+    "title": "Side-incompatible reference",
+    "explanation": "A referenced class or service is not visible on this side.",
+    "fix": "Move the reference or change the dependency side.",
+    "example": "-- reference a server class from a client class"
+  },
+  {
+    "code": "MINT0902",
+    "title": "Side-incompatible reference",
+    "explanation": "A referenced class or service is not visible on this side.",
+    "fix": "Move the reference or change the dependency side.",
+    "example": "-- reference a client class from a server class"
+  },
+  {
+    "code": "MINT0903",
+    "title": "Shared or cross-side dependency",
+    "explanation": "A shared module or class references a side-specific dependency.",
+    "fix": "Make the dependency shared or use the correct side.",
+    "example": "-- shared class references a server-only class"
+  },
+  {
+    "code": "MINT0904",
+    "title": "Conflicting side annotations",
+    "explanation": "A file declares multiple or conflicting sides.",
+    "fix": "Choose one side annotation.",
+    "example": "@server\n@client"
+  },
+  {
+    "code": "MINT0905",
+    "title": "Missing side annotation",
+    "explanation": "defaultSide is none and the class has no side annotation.",
+    "fix": "Add @server or @client, or change defaultSide.",
+    "example": "defaultSide = none  -- class has no side"
+  },
+  {
+    "code": "MINT9001",
+    "title": "Runtime or vendor unavailable",
+    "explanation": "A required runtime module or owner-supplied vendor library is missing.",
+    "fix": "Restore the required vendor source and license, or fix the runtime manifest.",
+    "example": "-- missing Trove when a class needs maid"
+  }
+]

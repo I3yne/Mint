@@ -69,13 +69,18 @@ fn subscribe(
     }
     Ok(watcher)
 }
-pub fn run(root: &Path, target: BuildTarget) -> Result<(), String> {
+pub fn run(
+    root: &Path,
+    target: BuildTarget,
+    deny_warnings: bool,
+    mode: Option<mint_core::config::Mode>,
+) -> Result<(), String> {
     let root = std::fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let (tx, rx) = mpsc::channel();
     let mut paths = watch_paths(&root);
     let mut watcher = subscribe(&root, &paths, tx.clone())?;
     println!("Watching {} (Ctrl-C to stop).", root.display());
-    if let Err(e) = crate::build_once(&root, target) {
+    if let Err(e) = crate::build_once(&root, target, deny_warnings, mode) {
         eprintln!("{e}");
     }
     loop {
@@ -105,7 +110,7 @@ pub fn run(root: &Path, target: BuildTarget) -> Result<(), String> {
                 }
                 Err(e) => eprintln!("watch configuration: {e}"),
             }
-            if let Err(e) = crate::build_once(&root, target) {
+            if let Err(e) = crate::build_once(&root, target, deny_warnings, mode) {
                 eprintln!("{e}");
             }
         }

@@ -687,7 +687,7 @@ pub fn compile_project(
             source,
             Span::new(source, 0, 0),
             "MINT0101",
-            "this build requires a resolved parent and does not yet support pooling or tags",
+            "this build requires a resolved parent and runtime; pooling is not yet supported",
             "remove the unsupported feature until its milestone is implemented",
         ));
     }

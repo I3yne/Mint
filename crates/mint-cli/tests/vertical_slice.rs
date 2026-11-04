@@ -586,7 +586,7 @@ fn check_maps_analyzer_diagnostics_and_emits_json() {
         ("rojo", "#!/bin/sh\necho '{}'\n"),
         (
             "luau-lsp",
-            "#!/bin/sh\nfor arg do case \"$arg\" in */Hello.luau) printf '%s [game/ReplicatedStorage/MintShared/Hello]:7.12-7.15: TypeError: bad value\\n' \"$arg\";; esac; done\nexit 1\n",
+            "#!/bin/sh\nfor arg do case \"$arg\" in */Hello.luau) printf '%s [game/ReplicatedStorage/MintShared/Hello]:7.17-7.23: TypeError: bad value\\n' \"$arg\";; esac; done\nexit 1\n",
         ),
     ] {
         let path = bin.join(name);
@@ -610,9 +610,23 @@ fn check_maps_analyzer_diagnostics_and_emits_json() {
         root.join("src/Hello.mint").to_string_lossy().as_ref()
     );
     assert_eq!(diagnostics[0]["line"], 7);
+    assert_eq!(diagnostics[0]["column"], 12);
+    assert_eq!(diagnostics[0]["generated"], false);
     assert_eq!(diagnostics[0]["code"], "Luau.TypeError");
     assert_eq!(diagnostics[0]["severity"], "error");
     let analyzer = bin.join("luau-lsp");
+    let generated = fs::read_to_string(root.join("out/shared/Hello.luau")).unwrap();
+    let constructor = generated
+        .lines()
+        .position(|line| line.starts_with("function Hello.new"))
+        .unwrap()
+        + 1;
+    fs::write(&analyzer, format!("#!/bin/sh\nprintf '%s\n' \"$PWD/out/shared/Hello.luau:{constructor}.1-{constructor}.4: TypeError: generated issue\"\nexit 1\n")).unwrap();
+    let generated_output = run();
+    let generated_diagnostics: serde_json::Value =
+        serde_json::from_slice(&generated_output.stdout).unwrap();
+    assert_eq!(generated_diagnostics[0]["generated"], true);
+    assert_eq!(generated_diagnostics[0]["line"], 4);
     fs::write(&analyzer, "#!/bin/sh\nprintf '%s\n' \"$PWD/out/shared/Mint/vendor/SignalPlus.luau:97.10-97.15: TypeError: known upstream error\" \"$PWD/out/shared/Hello.luau:7.1-7.2: LocalUnused: unrelated warning\"\nexit 1\n").unwrap();
     let output = run();
     assert!(
@@ -629,6 +643,16 @@ fn check_maps_analyzer_diagnostics_and_emits_json() {
             .iter()
             .all(|diagnostic| diagnostic["severity"] == "warning")
     );
+    let denied = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("check")
+        .arg(&root)
+        .args(["--message-format", "json", "--deny-warnings"])
+        .env("PATH", &bin)
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(1));
+    let diagnostics: serde_json::Value = serde_json::from_slice(&denied.stdout).unwrap();
+    assert_eq!(diagnostics.as_array().unwrap().len(), 2);
     fs::write(root.join("src/Hello.mint"), "className 123\n").unwrap();
     let output = run();
     assert!(!output.status.success());
@@ -1338,5 +1362,79 @@ fn match_enum_validation_respects_local_shadowing() {
     );
     let generated = fs::read_to_string(root.join("out/shared/Runner.luau")).unwrap();
     assert!(generated.contains("== State.Other") && !generated.contains("unreachable match"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn explain_catalog_and_exit_statuses() {
+    let mint = env!("CARGO_BIN_EXE_mint");
+    let explain = Command::new(mint)
+        .args(["explain", "MINT0311"])
+        .output()
+        .unwrap();
+    assert!(explain.status.success());
+    let text = String::from_utf8_lossy(&explain.stdout);
+    assert!(text.contains("MINT0311") && text.contains("shadow") && text.contains("Fix:"));
+    let unknown = Command::new(mint)
+        .args(["explain", "MINT9999"])
+        .output()
+        .unwrap();
+    assert_eq!(unknown.status.code(), Some(2));
+    let usage = Command::new(mint).arg("--invalid").output().unwrap();
+    assert_eq!(usage.status.code(), Some(2));
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\nvar value: number\n",
+    )
+    .unwrap();
+    let build = |deny: bool| {
+        let mut command = Command::new(mint);
+        command.arg("build").arg(&root).args(["--target", "lune"]);
+        if deny {
+            command.arg("--deny-warnings");
+        }
+        command.output().unwrap()
+    };
+    assert_eq!(build(false).status.code(), Some(0));
+    assert_eq!(build(true).status.code(), Some(1));
+    fs::write(root.join("src/Test.mint"), "className 123\n").unwrap();
+    assert_eq!(build(false).status.code(), Some(1));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn build_mode_override_is_temporary_and_invalidates_cache() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Test.mint"), "className Test\n").unwrap();
+    let build = |mode: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune", "--mode", mode])
+            .output()
+            .unwrap()
+    };
+    assert!(build("debug").status.success());
+    let generated = root.join("out/shared/Test.luau");
+    assert!(
+        fs::read_to_string(&generated)
+            .unwrap()
+            .contains("__creationTrace")
+    );
+    assert!(build("release").status.success());
+    assert!(
+        !fs::read_to_string(&generated)
+            .unwrap()
+            .contains("__creationTrace")
+    );
+    assert!(
+        fs::read_to_string(root.join("mint.config"))
+            .unwrap()
+            .contains("mode = debug")
+    );
+    assert_eq!(build("invalid").status.code(), Some(2));
     fs::remove_dir_all(root).unwrap();
 }

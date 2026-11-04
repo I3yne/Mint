@@ -122,7 +122,18 @@ pub fn build_target(root: &Path, target_kind: BuildTarget) -> Result<Vec<PathBuf
 }
 
 pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport> {
-    let (config, config_diagnostics) = Config::load(root)?;
+    build_report_with_mode(root, target_kind, None)
+}
+
+pub fn build_report_with_mode(
+    root: &Path,
+    target_kind: BuildTarget,
+    mode: Option<crate::config::Mode>,
+) -> Result<BuildReport> {
+    let (mut config, config_diagnostics) = Config::load(root)?;
+    if let Some(mode) = mode {
+        config.mode = mode;
+    }
     let mut warnings = config_diagnostics.0;
     if target_kind == BuildTarget::Lune && config.registry == crate::config::Registry::Lazy {
         warnings.push(

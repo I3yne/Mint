@@ -327,3 +327,5 @@ Implement standalone enum/struct emission with line preservation, then integrate
 ## Active milestone plan — M8
 
 Audit analyzer mapping/JSON, add `mint explain` backed by a complete documented diagnostic catalog, ensure exit codes and warning policy, and add end-to-end regression tests for shifted columns and generated locations. The full suite passed at aeddf08. Continue with M9–M12 after acceptance.
+
+**M8 incremental — diagnostics and CLI:** Added the complete shared MINT diagnostic catalog, generated `docs/ERRORS.md`, `mint explain`, source excerpts/carets/fix text, related locations in JSON, exit codes 1/2, `--deny-warnings` for build/check, and per-invocation `--mode` including watch (D032). Tests verify explain, invalid usage, warnings, mode cache separation, JSON, generated blame and analyzer columns after `self.` insertion. `scripts/check-all.sh` and catalog freshness passed. Next: audit remaining M8 acceptance, then M9 built-ins through M12.

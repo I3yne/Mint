@@ -14,7 +14,7 @@ use std::{
 
 fn mint_diagnostic(d: &Diagnostic) -> Value {
     json!({"code": d.code, "severity": d.severity, "message": d.message, "file": d.file,
-        "line": d.span.line, "column": d.span.column, "fix": d.fix, "generated": false})
+        "line": d.span.line, "column": d.span.column, "fix": d.fix, "related": d.related, "generated": false})
 }
 
 fn parse_analyzer(
@@ -90,8 +90,27 @@ fn render(diagnostics: &[Value], json_format: bool) {
                     ""
                 }
             );
+            if let (Some(file), Some(line), Some(column)) =
+                (d["file"].as_str(), d["line"].as_u64(), d["column"].as_u64())
+                && let Ok(source) = fs::read_to_string(file)
+                && let Some(text) = source.lines().nth(line.saturating_sub(1) as usize)
+            {
+                let indent: String = text
+                    .chars()
+                    .take(column.saturating_sub(1) as usize)
+                    .map(|ch| if ch == '\t' { '\t' } else { ' ' })
+                    .collect();
+                eprintln!("  {text}\n  {indent}^");
+            }
             if let Some(fix) = d.get("fix").and_then(Value::as_str) {
                 eprintln!("fix: {fix}");
+            } else {
+                eprintln!("fix: correct the reported Luau issue");
+            }
+            if let Some(related) = d.get("related").and_then(Value::as_array) {
+                for location in related.iter().filter_map(Value::as_str) {
+                    eprintln!("related: {location}");
+                }
             }
         }
         if diagnostics.is_empty() {
@@ -107,7 +126,7 @@ impl Drop for Temporary {
     }
 }
 
-pub fn run(root: &Path, json_format: bool) -> Result<(), String> {
+pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), String> {
     let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let report = match build::build_report(&root, BuildTarget::Roblox) {
         Ok(report) => report,
@@ -224,6 +243,13 @@ pub fn run(root: &Path, json_format: bool) -> Result<(), String> {
         }
     }
     render(&diagnostics, json_format);
+    if deny_warnings
+        && diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic["severity"] == "warning")
+    {
+        return Err(String::new());
+    }
     if !result.status.success() {
         if parsed == 0 {
             return Err(format!(
