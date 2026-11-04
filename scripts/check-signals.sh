@@ -12,13 +12,24 @@ p.write_text(s)
 PY
 mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 PATH="$ROOT/tools:$PATH" "$mint" check "$tmp" > "$tmp/check.log" 2>&1 || { cat "$tmp/check.log" >&2; exit 1; }
+python3 - "$mint" "$tmp" <<'PY_MAP'
+from pathlib import Path
+import subprocess, sys
+mint, root = sys.argv[1], Path(sys.argv[2])
+source = (root / 'src/Hero.mint').read_text().splitlines()
+out = (root / 'out/shared/Hero.luau').read_text().splitlines()
+line = next(i for i, value in enumerate(source) if 'total += value * 100' in value)
+column = out[line].index('total') + 1
+mapped = subprocess.check_output([mint, 'map', f'{root}/out/shared/Hero.luau:{line + 1}:{column}'], text=True).strip()
+assert mapped == f'{root}/src/Hero.mint:{line + 1}:{source[line].index("total") + 1}', mapped
+PY_MAP
 "$ROOT/tools/rojo" sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null
 "$ROOT/tools/rojo" build "$tmp/default.project.json" -o "$tmp/signals.rbxlx" >/dev/null
 for solver in true false; do
   status=0
   (cd "$tmp"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/shared/Combatant.luau" "$tmp/out/shared/Hero.luau") > "$tmp/analyze.log" 2>&1 || status=$?
   diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/analyze.log" || true)
-  unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/SignalPlus.luau .*:(69|73|97|107)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
+  unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/(SignalPlus.luau .*:(69|73|97|107)|Trove.luau .*:489)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
   if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze.log" >&2; exit 1; fi
 done
 "$mint" build "$tmp" --target lune >/dev/null

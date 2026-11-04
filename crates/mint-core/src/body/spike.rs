@@ -364,6 +364,12 @@ impl Visitor for ResolverCollector {
                     self.add_reference(token);
                     let suffixes = expression.suffixes().collect::<Vec<_>>();
                     self.inspect_event(token, &suffixes);
+                    if let Some(ast::Suffix::Call(ast::Call::AnonymousCall(args))) =
+                        suffixes.first()
+                    {
+                        self.direct_calls
+                            .insert(token.token().start_position().bytes(), call_info(args));
+                    }
                 }
             }
             _ => {}

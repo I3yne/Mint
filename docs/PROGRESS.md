@@ -281,3 +281,7 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 ### M6 signals
 - `signal` declarations now emit typed, per-instance SignalPlus objects, including inherited signals; Destroy cleans them up. Parameter type dependencies enter the project graph, and event-name/inherited collisions are diagnosed.
 - A generated inheritance fixture passes Lune with the real vendor, Rojo build, `mint check`, and both solvers apart from the documented D018 vendor warnings. Handler forms, reactive fields, scheduler, tags and bootstrap remain next.
+
+### M6 connected handlers
+- Own-signal and dotted-expression `on` handlers now connect in the ready phase through Trove, including inherited handlers and signal-type inference. Function-call targets and handler-body source maps are covered.
+- Targeted Lune/Rojo/dual-solver tests exercise parent/child callbacks and post-Destroy disconnection. Unsupported scheduler/startup forms fail explicitly; event-side violations use MINT0710.

@@ -870,3 +870,37 @@ fn signal_parameter_types_are_project_dependencies() {
     assert!(generated.contains("__mint_Signal.Signal<Token>"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn handlers_reject_invalid_targets_order_and_side() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for (text, code) in [
+        ("@server\non PreRender(dt)\nend\n", "MINT0710"),
+        ("on Missing()\nend\n", "MINT0101"),
+        (
+            "signal Hit(value: number)\non Hit(v) priority 1\nend\n",
+            "MINT0101",
+        ),
+        ("signal Hit(value: number)\non Hit(a, b)\nend\n", "MINT0101"),
+    ] {
+        fs::write(&source, text).unwrap();
+        let result = build();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(code),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}

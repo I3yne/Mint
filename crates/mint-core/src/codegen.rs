@@ -621,14 +621,13 @@ pub fn compile_project(
         || !schema.tags.is_empty()
         || schema.dynamic_tags
         || !schema.tracked_tags.is_empty()
-        || !schema.ons.is_empty()
     {
         return Err(err(
             path,
             source,
             Span::new(source, 0, 0),
             "MINT0101",
-            "this build requires a resolved parent and does not yet support pooling, tags or handlers",
+            "this build requires a resolved parent and does not yet support pooling or tags",
             "remove the unsupported feature until its milestone is implemented",
         ));
     }
@@ -736,7 +735,7 @@ pub fn compile_project(
                 ));
             }
         }
-        for function in &class.functions {
+        for function in class.functions.iter().filter(|function| !function.handler) {
             if parent
                 .class
                 .header
@@ -757,6 +756,71 @@ pub fn compile_project(
                     "rename the function",
                 ));
             }
+        }
+    }
+    for handler in &schema.ons {
+        let signal = schema
+            .signals
+            .iter()
+            .find(|signal| signal.name == handler.target)
+            .or_else(|| {
+                parent.as_ref().and_then(|p| {
+                    p.class
+                        .header
+                        .schema
+                        .signals
+                        .iter()
+                        .find(|signal| signal.name == handler.target)
+                })
+            });
+        if signal.is_none() && !handler.target.contains('.') {
+            return Err(err(
+                path,
+                source,
+                Span::line(source, handler.line),
+                "MINT0101",
+                format!("on '{}' needs scheduler or startup support", handler.target),
+                "use an own signal or dotted event target until scheduler support is implemented",
+            ));
+        }
+        if handler.order.priority.is_some()
+            || !handler.order.before.is_empty()
+            || !handler.order.after.is_empty()
+        {
+            return Err(err(
+                path,
+                source,
+                Span::line(source, handler.line),
+                "MINT0101",
+                "ordering clauses are only valid for scheduled events or startup phases",
+                "remove ordering clauses",
+            ));
+        }
+        if handler.params.iter().any(|param| param.default.is_some())
+            || signal.is_some_and(|signal| handler.params.len() > signal.params.len())
+        {
+            return Err(err(
+                path,
+                source,
+                Span::line(source, handler.line),
+                "MINT0101",
+                "invalid event handler parameters",
+                "remove defaults and do not exceed the signal parameter count",
+            ));
+        }
+        if runtime
+            .as_ref()
+            .and_then(|runtime| runtime.maid_require)
+            .is_none()
+        {
+            return Err(err(
+                path,
+                source,
+                Span::line(source, handler.line),
+                "MINT0101",
+                "event handler requires the Maid runtime",
+                "compile as part of a project",
+            ));
         }
     }
     for hook in class
@@ -1243,6 +1307,7 @@ pub fn compile_project(
             mapping: None,
         });
     }
+    let mut handler_connections: Vec<String> = Vec::new();
     for f in &class.functions {
         if matches!(
             f.name.as_str(),
@@ -1339,6 +1404,54 @@ pub fn compile_project(
             static_context: matches!(f.kind, MethodKind::Static),
             check_unknown: true,
         };
+        let mut effective_params = f.params.clone();
+        let handler_name = if f.handler {
+            let signal = schema
+                .signals
+                .iter()
+                .find(|signal| signal.name == f.name)
+                .or_else(|| {
+                    parent.as_ref().and_then(|p| {
+                        p.class
+                            .header
+                            .schema
+                            .signals
+                            .iter()
+                            .find(|signal| signal.name == f.name)
+                    })
+                });
+            if let Some(signal) = signal {
+                for (param, original) in effective_params.iter_mut().zip(&signal.params) {
+                    if param.type_name.is_none() {
+                        param.type_name = original.type_name.clone();
+                    }
+                }
+            }
+            let target = if signal.is_some() {
+                format!("self.{}", f.name)
+            } else {
+                let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
+                resolve_expression(path, source, base, f.line, &f.name, &context)?
+            };
+            let suffix = f
+                .name
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect::<String>();
+            let method = format!("__on_{}_{}", suffix, handler_connections.len());
+            handler_connections.push(format!(
+                "self.maid:Connect(({target} :: any), function(...) {name}.{method}(self, ...) end)"
+            ));
+            Some(method)
+        } else {
+            None
+        };
         let (rewritten,resolver_edits) = resolve_body_with_context_edits(&wrapped_body,&context,&specs,f.line).map_err(|errors|Diagnostics(errors.into_iter().map(|d|{
             let fix=match d.code {"MINT0301"=>"Mint's parser (full-moon 3.0.0) does not support this syntax. Move this code into a plain .luau module and call it.","MINT0320"=>"declare the name, import it, or correct its spelling","MINT0312"=>"wrap the method in an explicit closure", "MINT0313"=>"use instance members in an instance function", "MINT0314"=>"use super.Method(...) with a dot",_=>"rename the binding or use a Mint method"};
             Diagnostic::error(d.code,path,source,if d.location.line <= f.line { Span::at_line_column(source,d.location.line,d.location.column) } else { lowered.original_span(source,f.body.start,d.location.line - f.line,d.location.column) },d.message,fix)
@@ -1382,7 +1495,7 @@ pub fn compile_project(
             text: rewritten_body.to_owned(),
             mapping: Some(body_map),
         });
-        let params = signature_decl(&f.params);
+        let params = signature_decl(&effective_params);
         let comma = if params.is_empty() { "" } else { ", " };
         let ret = f
             .returns
@@ -1409,18 +1522,24 @@ pub fn compile_project(
                 ));
             }
         }
-        let mut signature = match f.kind {
-            MethodKind::Private => format!(
-                "function {}(self: {name}Internal{comma}{params}){ret}{defaults}",
-                f.name
-            ),
-            MethodKind::Static => format!("function {name}.{}({params}){ret}{defaults}", f.name),
-            MethodKind::Public | MethodKind::Override => format!(
-                "function {name}.{}(self: {name}Internal{comma}{params}){ret}{defaults}",
-                f.name
-            ),
+        let mut signature = if let Some(method) = handler_name {
+            format!("function {name}.{method}(self: {name}Internal{comma}{params}){ret}{defaults}")
+        } else {
+            match f.kind {
+                MethodKind::Private => format!(
+                    "function {}(self: {name}Internal{comma}{params}){ret}{defaults}",
+                    f.name
+                ),
+                MethodKind::Static => {
+                    format!("function {name}.{}({params}){ret}{defaults}", f.name)
+                }
+                MethodKind::Public | MethodKind::Override => format!(
+                    "function {name}.{}(self: {name}Internal{comma}{params}){ret}{defaults}",
+                    f.name
+                ),
+            }
         };
-        if runtime.is_some() && f.name == "_destroy" {
+        if runtime.is_some() && !f.handler && f.name == "_destroy" {
             signature.push_str(&format!(" if rawget(self :: any, \"__destroying\") and (getmetatable(self :: any) :: any)._destroy ~= {name}._destroy then rawset(self :: any, \"__parentDestroyCalled\", true) end;"));
         }
         edits.push(Edit {
@@ -1675,6 +1794,15 @@ pub fn compile_project(
             }
             out.push_str("end\n");
         }
+        if !handler_connections.is_empty() {
+            out.push_str(&format!(
+                "function {name}.__readyHandlers(self: {name}Internal)\n"
+            ));
+            for connection in &handler_connections {
+                out.push_str(&format!("    {connection}\n"));
+            }
+            out.push_str("end\n");
+        }
         let mut entries = schema
             .methods
             .iter()
@@ -1771,7 +1899,15 @@ pub fn compile_project(
         .as_ref()
         .is_some_and(|p| p.class.header.schema.fields.iter().any(|field| field.ready));
     let own_ready = schema.fields.iter().any(|field| field.ready);
-    if has_ready_hook || parent_ready || own_ready {
+    let parent_handlers = parent
+        .as_ref()
+        .is_some_and(|parent| !parent.class.header.schema.ons.is_empty());
+    if has_ready_hook
+        || parent_ready
+        || own_ready
+        || parent_handlers
+        || !handler_connections.is_empty()
+    {
         out.push_str("    task.spawn(function()\n        if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") then return end\n");
         if parent_ready {
             out.push_str("        (__mint_parent :: any).__readyFields(self)\n");
@@ -1781,6 +1917,12 @@ pub fn compile_project(
                 "        self.{} = __ready_{}(self)\n",
                 field.name, field.name
             ));
+        }
+        if parent_handlers {
+            out.push_str("        (__mint_parent :: any).__readyHandlers(self)\n");
+        }
+        for connection in &handler_connections {
+            out.push_str(&format!("        {connection}\n"));
         }
         if has_ready_hook {
             out.push_str("        self:_ready()\n");

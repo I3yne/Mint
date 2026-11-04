@@ -442,17 +442,31 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
                     "remove the annotation or apply it to a field",
                 ));
             }
-            let open = (i + 1..line_stop)
-                .find(|j| ts[*j].text == "(")
-                .ok_or_else(|| {
-                    diag(
-                        path,
-                        source,
-                        ts[i].span.clone(),
-                        "missing parameter list",
-                        "add parentheses to the declaration",
-                    )
-                })?;
+            // An on-target may itself call a function, e.g. getSource().Changed.
+            // Its handler parameter list is the last top-level parenthesis pair.
+            let mut depth = 0usize;
+            let mut parameter_open = None;
+            for (position, token) in ts.iter().enumerate().take(line_stop).skip(i + 1) {
+                match token.text {
+                    "(" => {
+                        if depth == 0 {
+                            parameter_open = Some(position);
+                        }
+                        depth += 1;
+                    }
+                    ")" => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            let open = parameter_open.ok_or_else(|| {
+                diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "missing parameter list",
+                    "add parentheses to the declaration",
+                )
+            })?;
             let name = text(source, &ts[i + 1..open]);
             if (kind != "on" && !valid_identifier(&name)) || name.is_empty() {
                 return Err(diag(
@@ -670,6 +684,16 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
             "annotation has no declaration",
             "place a var declaration after @ready",
         ));
+    }
+    let event_data: serde_json::Value =
+        serde_json::from_str(include_str!("../../../data/events.json")).expect("event data");
+    if header.schema.ons.iter().any(|handler| {
+        handler.target.contains('.')
+            || !event_data["events"]
+                .as_array()
+                .is_some_and(|events| events.iter().any(|event| event["name"] == handler.target))
+    }) {
+        header.schema.uses_maid = true;
     }
     // A maid is allocated only if an unbound method reference or explicit
     // self.maid access needs the protected Object field.

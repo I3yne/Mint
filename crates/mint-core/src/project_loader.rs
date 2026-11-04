@@ -232,6 +232,17 @@ pub fn index_sources(
                 }
             }
         }
+        for handler in class
+            .functions
+            .iter()
+            .filter(|function| function.handler && function.name.contains('.'))
+        {
+            let at = handler.header.start
+                + inputs[id].1[handler.header.clone()]
+                    .find(&handler.name)
+                    .unwrap_or(0);
+            expressions.push((&handler.name, at, handler.line));
+        }
         for (expression, base, line) in expressions {
             let file_locals = crate::codegen::file_locals_before(class, &inputs[id].1, base);
             let lowered = prepass::transform(&inputs[id].0, expression, &inputs[id].1, base)?;
@@ -371,6 +382,36 @@ pub fn index_sources(
                 type_expression(ty, at);
             }
         }
+        if schema.parent != "Object" {
+            let relative = inputs[id]
+                .0
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(&schema.parent)
+                .with_extension("mint");
+            if let Some(parent) = index
+                .resolve(&schema.parent, &schema.side)
+                .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
+            {
+                for handler in class.functions.iter().filter(|function| function.handler) {
+                    if let Some(signal) = parsed[parent]
+                        .header
+                        .schema
+                        .signals
+                        .iter()
+                        .find(|signal| signal.name == handler.name)
+                    {
+                        for (param, original) in handler.params.iter().zip(&signal.params) {
+                            if param.type_name.is_none()
+                                && let Some(ty) = original.type_name.as_deref()
+                            {
+                                type_expression(ty, handler.header.start);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
             let header = &source[range.clone()];
             let mut position = 0;
@@ -495,6 +536,36 @@ pub fn index_sources(
                     .map(|offset| decl.range.start + offset)
                     .unwrap_or(decl.range.start);
                 type_expression(ty, at);
+            }
+        }
+        if schema.parent != "Object" {
+            let relative = inputs[id]
+                .0
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(&schema.parent)
+                .with_extension("mint");
+            if let Some(parent) = index
+                .resolve(&schema.parent, &schema.side)
+                .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
+            {
+                for handler in class.functions.iter().filter(|function| function.handler) {
+                    if let Some(signal) = parsed[parent]
+                        .header
+                        .schema
+                        .signals
+                        .iter()
+                        .find(|signal| signal.name == handler.name)
+                    {
+                        for (param, original) in handler.params.iter().zip(&signal.params) {
+                            if param.type_name.is_none()
+                                && let Some(ty) = original.type_name.as_deref()
+                            {
+                                type_expression(ty, handler.header.start);
+                            }
+                        }
+                    }
+                }
             }
         }
         for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
@@ -724,6 +795,17 @@ pub fn index_sources(
                 ));
             }
         }
+        for handler in class
+            .functions
+            .iter()
+            .filter(|function| function.handler && function.name.contains('.'))
+        {
+            let at = handler.header.start
+                + source[handler.header.clone()]
+                    .find(&handler.name)
+                    .unwrap_or(0);
+            expressions.push((&handler.name, at, handler.line));
+        }
         for (value, base, line) in expressions {
             let locals = crate::codegen::file_locals_before(class, source, base);
             let game_is_file_local = locals.iter().any(|name| name == "game")
@@ -924,13 +1006,8 @@ pub fn index_sources(
             if let Some(required) = crate::sides::event_required_side(event)
                 && schema.side != required
             {
-                let code = if required == Side::Server {
-                    "MINT0901"
-                } else {
-                    "MINT0902"
-                };
                 return Err(Diagnostic::error(
-                    code,
+                    "MINT0710",
                     &inputs[id].0,
                     source,
                     Span::line(source, handler.line),
@@ -993,7 +1070,7 @@ pub fn index_sources(
             .flat_map(|p| p.methods.iter())
             .filter(|m| !matches!(m.kind, MethodKind::Private))
             .collect();
-        for function in &class.functions {
+        for function in class.functions.iter().filter(|function| !function.handler) {
             let inherited = visible_methods.iter().find(|m| m.name == function.name);
             let span = Span::new(&inputs[id].1, function.header.start, function.header.end);
             if inherited.is_some() && !matches!(function.kind, MethodKind::Override) {
@@ -1328,7 +1405,7 @@ mod tests {
             .unwrap_err()
             .0[0]
                 .code,
-            "MINT0902"
+            "MINT0710"
         );
         let (idx, _) = index_sources(
             &[input(

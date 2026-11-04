@@ -247,7 +247,17 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         .enumerate()
         .map(|(id, class)| {
             class.header.schema.uses_maid
-                || parents[id].is_some_and(|parent| parsed[parent].header.schema.uses_maid)
+                || parents[id].is_some_and(|parent| {
+                    parsed[parent].header.schema.uses_maid
+                        || class.header.schema.ons.iter().any(|handler| {
+                            parsed[parent]
+                                .header
+                                .schema
+                                .signals
+                                .iter()
+                                .any(|signal| signal.name == handler.target)
+                        })
+                })
         })
         .collect();
     let uses_signal: Vec<bool> = parsed
