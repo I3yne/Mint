@@ -530,6 +530,7 @@ pub struct Parent<'a> {
 
 pub struct Runtime<'a> {
     pub object_require: &'a str,
+    pub maid_require: Option<&'a str>,
     pub debug: bool,
 }
 
@@ -701,7 +702,8 @@ pub fn compile_project(
         }
     }
     if runtime.is_none()
-        && (schema.fields.iter().any(|f| f.ready)
+        && (schema.uses_maid
+            || schema.fields.iter().any(|f| f.ready)
             || class
                 .functions
                 .iter()
@@ -729,7 +731,15 @@ pub fn compile_project(
     if let Some(field) = class.fields.iter().find(|field| {
         matches!(
             field.name.as_str(),
-            "new" | "is" | "cast" | "Destroy" | "__fields" | "__methods" | "__parent" | "__index"
+            "new"
+                | "is"
+                | "cast"
+                | "Destroy"
+                | "maid"
+                | "__fields"
+                | "__methods"
+                | "__parent"
+                | "__index"
         )
     }) {
         return Err(err(
@@ -827,6 +837,12 @@ pub fn compile_project(
     }
     // Plain file-level helpers are not rewritten. Reject captures of class
     // members rather than producing an unresolved or accidentally global name.
+    if runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.maid_require.is_some())
+    {
+        field_names.push("maid".into());
+    }
     let mut method_names = schema
         .methods
         .iter()
@@ -1019,7 +1035,15 @@ pub fn compile_project(
     for f in &class.functions {
         if matches!(
             f.name.as_str(),
-            "new" | "is" | "cast" | "Destroy" | "__fields" | "__methods" | "__parent" | "__index"
+            "new"
+                | "is"
+                | "cast"
+                | "Destroy"
+                | "maid"
+                | "__fields"
+                | "__methods"
+                | "__parent"
+                | "__index"
         ) {
             return Err(err(
                 path,
@@ -1292,13 +1316,18 @@ pub fn compile_project(
         .filter(|service| !class.header.services.contains(service))
         .map(|service| format!("local {service} = game:GetService(\"{service}\"); "))
         .collect::<String>();
+    let maid_prologue = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.maid_require)
+        .map(|require| format!("local __mint_Maid = {require}; "))
+        .unwrap_or_default();
     let runtime_prologue = runtime
         .as_ref()
         .map(|runtime| format!("local __mint_Object = {}; ", runtime.object_require))
         .unwrap_or_default();
     let runtime_class = runtime.as_ref().map(|runtime| format!("{name}.__mint = true; {name}.__debug = {}; {name}.Destroy = __mint_Object.Destroy; ", runtime.debug)).unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
+        "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -1311,7 +1340,15 @@ pub fn compile_project(
         out.push('\n');
     }
     let mut public = properties(&schema.fields, &types, false);
-    if runtime.is_some() {
+    let parent_has_destroy = parent.as_ref().is_some_and(|p| {
+        p.class.header.schema.uses_maid
+            || p.class.header.schema.fields.iter().any(|f| f.ready)
+            || p.class
+                .functions
+                .iter()
+                .any(|f| matches!(f.name.as_str(), "_ready" | "_destroy"))
+    });
+    if runtime.is_some() && !parent_has_destroy {
         if !public.is_empty() {
             public.push_str(", ");
         }
@@ -1333,7 +1370,16 @@ pub fn compile_project(
             m.returns.as_deref().unwrap_or("()")
         ));
     }
-    let private = properties(&schema.fields, &types, true);
+    let mut private = properties(&schema.fields, &types, true);
+    if runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.maid_require.is_some())
+    {
+        if !private.is_empty() {
+            private.push_str(", ");
+        }
+        private.push_str("maid: __mint_Maid.Maid");
+    }
     let parent_intersection = if parent.is_some() {
         "__MintParent & "
     } else {
@@ -1452,6 +1498,12 @@ pub fn compile_project(
     out.push_str(&format!(
         "function {name}.new({decl}): {name}\n{initialization}"
     ));
+    if runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.maid_require.is_some())
+    {
+        out.push_str("    self.maid = __mint_Maid.new() :: any\n");
+    }
     if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
         out.push_str(
             "    (self :: any).__creationTrace = debug.traceback(\"Mint instance created\", 2)\n",

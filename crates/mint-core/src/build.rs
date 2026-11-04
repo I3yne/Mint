@@ -241,7 +241,8 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         target
     };
     let needs_lifecycle = |class: &crate::skeleton::ParsedClass| {
-        class.header.schema.fields.iter().any(|f| f.ready)
+        class.header.schema.uses_maid
+            || class.header.schema.fields.iter().any(|f| f.ready)
             || class
                 .functions
                 .iter()
@@ -255,9 +256,21 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                 || parents[id].is_some_and(|parent| needs_lifecycle(&parsed[parent]))
         })
         .collect();
+    let uses_maid: Vec<bool> = parsed
+        .iter()
+        .enumerate()
+        .map(|(id, class)| {
+            class.header.schema.uses_maid
+                || parents[id].is_some_and(|parent| parsed[parent].header.schema.uses_maid)
+        })
+        .collect();
     if uses_runtime.iter().any(|used| *used) {
+        let mut modules = vec!["Object"];
+        if uses_maid.iter().any(|used| *used) {
+            modules.push("Maid");
+        }
         for (name, contents) in
-            crate::runtime_assets::collect(&["Object"], target_kind == BuildTarget::Lune)?
+            crate::runtime_assets::collect(&modules, target_kind == BuildTarget::Lune)?
         {
             outputs.push((out.join("shared/Mint").join(name), contents));
         }
@@ -321,6 +334,22 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         } else {
             None
         };
+        let maid_require = if uses_maid[id] {
+            let maid_path = out.join("shared/Mint/Maid.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &maid_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &maid_path)
+            })
+        } else {
+            None
+        };
         let target = output_path(id);
         let mut map_path = cache
             .join("maps")
@@ -343,7 +372,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
             "source": source, "path": path, "dependencies": dependencies,
             "parentRequire": require, "imports": import_key, "services": service_names,
-            "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require,
+            "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require,
         }))
         .expect("cache key serializes");
         let cached = if compiler_hash.is_some() {
@@ -368,6 +397,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                     .as_deref()
                     .map(|object_require| codegen::Runtime {
                         object_require,
+                        maid_require: maid_require.as_deref(),
                         debug: config.mode == crate::config::Mode::Debug,
                     }),
             )?;

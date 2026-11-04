@@ -85,3 +85,7 @@ A plain `.luau` file's exact first-line `--@server`, `--@client`, or `--@shared`
 
 ### D016 — Runtime asset distribution
 The compiler embeds its checked-in runtime sources and the unchanged owner-supplied vendor modules/licenses, so initialized projects do not need a second Mint checkout. A versioned manifest determines the transitive modules copied to `out/shared/Mint/`; Lune changes only adapter require paths, never vendor bytes. Missing manifest entries fail MINT9001. To use project-provided vendors instead, add an explicit override policy and retain the same validation and license copying.
+
+### D017 — Unchanged upstream Trove analyzer diagnostic
+
+The supplied Trove 1.8.0 source triggers luau-lsp 1.70.1's new solver on its `Once` closure at `Trove.luau:489` (a recursive optional connection inference error); the old solver accepts it. The source and MIT license stay byte-for-byte unchanged. `mint check` reports this exact bundled-vendor diagnostic as a warning instead of failing solely for that known upstream error; all other analyzer errors remain fatal. Generated Maid construction uses an `any` assignment cast to avoid a separate old-solver alias-invariance error while the protected field retains Trove's exported type. Verify both in Studio (S16).

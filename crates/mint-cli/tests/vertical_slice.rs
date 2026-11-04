@@ -769,3 +769,27 @@ fn ready_fields_are_unavailable_during_init_and_require_defaults() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn maid_is_scoped_and_copied_only_when_used() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Example.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(&source, "func run()\n local maid = {}\n print(maid)\nend\n").unwrap();
+    assert!(build().status.success());
+    assert!(!root.join("out/shared/Mint/Maid.luau").exists());
+    fs::write(&source, "func run()\n self.maid:Clean()\nend\n").unwrap();
+    assert!(build().status.success());
+    assert!(root.join("out/shared/Mint/vendor/Trove.luau").exists());
+    fs::write(&source, "var maid := 2\n").unwrap();
+    assert!(!build().status.success());
+    fs::remove_dir_all(root).unwrap();
+}

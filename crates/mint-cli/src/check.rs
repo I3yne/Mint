@@ -157,15 +157,33 @@ pub fn run(root: &Path, json_format: bool) -> Result<(), String> {
         .arg("--sourcemap")
         .arg(&temp.0)
         .arg("--formatter=gnu")
-        .args(&report.files)
+        .args(report.files.iter().filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "luau")
+        }))
         .output()
         .map_err(|e| format!("cannot run {}: {e}", analyzer.display()))?;
     let out = root.join(&config.out);
     let cache = root.join(&config.cache);
     let mut parsed = 0;
+    let mut known_vendor_errors = 0;
     for stream in [&result.stdout, &result.stderr] {
         for line in String::from_utf8_lossy(stream).lines() {
-            if let Some(d) = parse_analyzer(line, &root, &out, &cache, !result.status.success()) {
+            if let Some(mut d) = parse_analyzer(line, &root, &out, &cache, !result.status.success())
+            {
+                let vendor_path = out.join("shared/Mint/vendor/Trove.luau");
+                if d["file"]
+                    .as_str()
+                    .is_some_and(|f| Path::new(f) == vendor_path)
+                    && d["line"] == 489
+                    && d["code"] == "Luau.TypeError"
+                {
+                    d["severity"] = json!("warning");
+                    d["message"] = json!(
+                        "upstream Trove Once type error (unchanged vendor source); see decision D017"
+                    );
+                    known_vendor_errors += 1;
+                }
                 diagnostics.push(d);
                 parsed += 1;
             }
@@ -180,7 +198,9 @@ pub fn run(root: &Path, json_format: bool) -> Result<(), String> {
                 String::from_utf8_lossy(&result.stderr)
             ));
         }
-        return Err(String::new());
+        if parsed != known_vendor_errors || known_vendor_errors == 0 {
+            return Err(String::new());
+        }
     }
     if report
         .warnings

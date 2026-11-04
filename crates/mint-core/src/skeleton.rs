@@ -668,6 +668,63 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
             "place a var declaration after @ready",
         ));
     }
+    // A maid is allocated only if an unbound method reference or explicit
+    // self.maid access needs the protected Object field.
+    for function in &functions {
+        let body = &source[function.body.clone()];
+        let params = function
+            .params
+            .iter()
+            .map(|p| crate::body::ParamSpec {
+                name: p.name.clone(),
+                source_location: None,
+            })
+            .collect::<Vec<_>>();
+        if let Ok(lowered) =
+            crate::body::prepass::transform(path, body, source, function.body.start)
+            && let Ok(refs) =
+                crate::body::free_references(&format!("\n{}", lowered.text), &params, function.line)
+            && refs.iter().any(|r| r.name == "maid")
+        {
+            header.schema.uses_maid = true;
+        }
+        let tokens = tokenize(path, body)?;
+        let tokens = tokens
+            .iter()
+            .filter(|t| !t.trivia && !t.text.is_empty())
+            .collect::<Vec<_>>();
+        if tokens
+            .windows(3)
+            .any(|t| t[0].text == "self" && t[1].text == "." && t[2].text == "maid")
+        {
+            header.schema.uses_maid = true;
+        }
+    }
+    for (field, metadata) in fields
+        .iter()
+        .zip(&header.schema.fields)
+        .filter(|(_, f)| f.ready)
+    {
+        if let Some(value) = &field.initializer {
+            if let Ok(refs) =
+                crate::body::free_references(&format!("\nreturn {value}"), &[], metadata.line)
+                && refs.iter().any(|r| r.name == "maid")
+            {
+                header.schema.uses_maid = true;
+            }
+            let tokens = tokenize(path, value)?;
+            let tokens = tokens
+                .iter()
+                .filter(|t| !t.trivia && !t.text.is_empty())
+                .collect::<Vec<_>>();
+            if tokens
+                .windows(3)
+                .any(|t| t[0].text == "self" && t[1].text == "." && t[2].text == "maid")
+            {
+                header.schema.uses_maid = true;
+            }
+        }
+    }
     Ok(ParsedClass {
         header,
         fields,

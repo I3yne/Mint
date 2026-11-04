@@ -6,6 +6,7 @@ var order: {string} = {}
 
 func _init()
     table.insert(order, "init")
+    maid:Add(function() table.insert(order, "clean") end)
 end
 
 func _ready()

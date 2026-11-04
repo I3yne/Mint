@@ -34,7 +34,10 @@ function Object.Destroy(self: any)
         local trace = rawget(self, "__creationTrace") or "creation traceback unavailable"
         table.clear(self)
         setmetatable(self, {
-            __index = function() error("use after Destroy\n" .. trace, 2) end,
+            __index = function(_, key)
+                if key == "Destroy" then return function() end end
+                error("use after Destroy\n" .. trace, 2)
+            end,
             __newindex = function() error("use after Destroy\n" .. trace, 2) end,
         })
     end
