@@ -6,6 +6,15 @@ local handlers: {[string]: {PhaseHandler}} = {}
 local ranks: {[string]: {[string]: number}} = {}
 local Mint = { started = false, Started = Signal.new() :: Signal.Signal<> }
 local starting = false
+local leakReporter: (() -> {{ object: any, class: string, trace: string }})? = nil
+
+function Mint.setLeakReporter(reporter: () -> {{ object: any, class: string, trace: string }})
+    leakReporter = reporter
+end
+
+function Mint.leakReport(): {{ object: any, class: string, trace: string }}
+    return if leakReporter then leakReporter() else {}
+end
 
 function Mint.class(name: string, parent: any?): any
     local class = { __name = name, __mint = true }

@@ -45,6 +45,25 @@ local function dispatch(state: State, ...: any)
     end
 end
 
+-- Build a snapshot only on request; the scheduler already holds these objects.
+function Scheduler.leakReport(): {{ object: any, class: string, trace: string }}
+    local result: {{ object: any, class: string, trace: string }} = {}
+    local seen: {[any]: boolean} = {}
+    for _, state in events do
+        for _, batch in state.batches do
+            if batch.debug then
+                for _, object in batch.instances do
+                    if not seen[object] then
+                        seen[object] = true
+                        table.insert(result, { object = object, class = batch.name, trace = (rawget(object, "__creationTrace") :: any) or "creation traceback unavailable" })
+                    end
+                end
+            end
+        end
+    end
+    return result
+end
+
 function Scheduler.configure(schedule: {[string]: {[string]: number}})
     ranks = schedule
     for event, state in events do

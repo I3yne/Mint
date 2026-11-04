@@ -119,3 +119,7 @@ A shared class module executes in both server and client VMs, but ordering can d
 **Question:** What is the measured cost of the planned debug per-instance isolation versus release batch isolation?
 
 **Choice and result:** Keep debug per-instance `pcall` and release per-class batch `pcall`: debug continues after each failing instance, while release continues at the next class. On this sandbox with Lune 0.10.5, `tools/lune run bench/scheduler.luau` (real scheduler, mocked event, 5 samples of 100 frames, median, trivial callback) measured ns/instance/call: 1,000 release 47.6 / debug 183.6; 10,000 release 47.3 / debug 184.8; 50,000 release 43.9 / debug 189.8. Each event made one connection. These include the callback and dispatch, not just pcall, and are not Roblox performance claims. Re-run the companion Studio script and compare interpreter/native there (S04); pinned Lune remains owner verification.
+
+## D024 — Debug scheduler leak reports
+
+`Mint.leakReport()` returns a newly allocated snapshot of `{ object, class, trace }` for each unique live instance in debug scheduler batches; `class` identifies one registered batch (an inherited object can belong to more than one), and `trace` is the constructor traceback. It walks scheduler arrays only when called and adds no per-frame tracking or duplicate strong registry. Debug generated scheduler classes install the reporter; release-only builds return an empty array. Keeping a snapshot retains its object references until the caller releases it. Destroy/removal eliminates instances from future snapshots.

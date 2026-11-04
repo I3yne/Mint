@@ -1862,7 +1862,14 @@ pub fn compile_project(
                 } else {
                     ""
                 }
-            )
+            ) + if runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.debug && runtime.scheduler_require.is_some())
+            {
+                "__mint_Mint.setLeakReporter(__mint_Scheduler.leakReport); "
+            } else {
+                ""
+            }
         })
         .unwrap_or_default();
     let signal_prologue = runtime

@@ -283,6 +283,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         .enumerate()
         .map(|(id, (path, source))| {
             uses_phase[id]
+                || (config.mode == crate::config::Mode::Debug && uses_scheduler[id])
                 || crate::lexer::tokenize(path, source).is_ok_and(|tokens| {
                     tokens
                         .iter()

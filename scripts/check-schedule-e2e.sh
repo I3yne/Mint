@@ -37,3 +37,7 @@ done
 "$mint" build "$tmp" --target lune >/dev/null
 (cd "$tmp" && "$ROOT/tools/lune" run run.luau)
 (cd "$tmp" && MINT_SIDE=client "$ROOT/tools/lune" run run.luau)
+sed -i 's/mode = release/mode = debug/' "$tmp/mint.config"
+"$mint" build "$tmp" --target lune >/dev/null
+(cd "$tmp" && MINT_TEST_DEBUG=1 "$ROOT/tools/lune" run run.luau)
+(cd "$tmp" && MINT_TEST_DEBUG=1 MINT_SIDE=client "$ROOT/tools/lune" run run.luau)
