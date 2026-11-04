@@ -1264,3 +1264,79 @@ fn data_modules_import_cycle_and_minimal_runtime() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0601"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn enum_match_checks_exhaustiveness_and_members() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let state = root.join("src/State.mint");
+    let class = root.join("src/Runner.mint");
+    fs::write(&state, "enum State\n Idle\n Run\nend\n").unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        &class,
+        "func Go(value: State)\n match value\n case State.Idle\n  print(1)\n end\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("MINT0810")
+            && String::from_utf8_lossy(&output.stderr).contains("Run")
+    );
+    fs::write(
+        &class,
+        "func Go(value: State)\n match value\n case State.Idle, State.Run\n  print(1)\n end\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Runner.luau")).unwrap();
+    assert!(generated.contains("unreachable match") && generated.contains("== \"Idle\""));
+    fs::write(&state, "enum State\n Idle\n Run\n Jump\nend\n").unwrap();
+    let output = build();
+    assert!(!output.status.success() && String::from_utf8_lossy(&output.stderr).contains("Jump"));
+    fs::write(&class, "func Go(value: State)\n match value\n case State.Nope\n  print(1)\n else\n  print(2)\n end\nend\n").unwrap();
+    let output = build();
+    assert!(
+        !output.status.success() && String::from_utf8_lossy(&output.stderr).contains("MINT0811")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn match_enum_validation_respects_local_shadowing() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/State.mint"),
+        "enum State\n Idle\n Run\nend\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/Runner.mint"), "local State = { Other = 'Other' }\nfunc Go(value: string)\n match value\n case State.Other\n  print(1)\n end\nend\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Runner.luau")).unwrap();
+    assert!(generated.contains("== State.Other") && !generated.contains("unreachable match"));
+    fs::remove_dir_all(root).unwrap();
+}

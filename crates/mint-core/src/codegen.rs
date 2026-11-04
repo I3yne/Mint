@@ -621,6 +621,7 @@ pub struct Runtime<'a> {
     pub mint_require: Option<&'a str>,
     pub strict_tags: Option<&'a [String]>,
     pub tag_classes: &'a [(&'a str, bool)],
+    pub enums: &'a [(String, Vec<String>)],
     pub read_modifier: bool,
     pub debug: bool,
 }
@@ -1056,7 +1057,9 @@ pub fn compile_project(
             matches!(
                 ty.trim(),
                 "number" | "string" | "boolean" | "Vector2" | "Vector3"
-            )
+            ) || runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.enums.iter().any(|(name, _)| name == ty.trim()))
         }) {
             return Err(err(
                 path,
@@ -1514,7 +1517,24 @@ pub fn compile_project(
                 }),
             });
         }
-        let lowered = prepass::transform(path, body, source, f.body.start)?;
+        let preliminary = prepass::transform(path, body, source, f.body.start)?;
+        let lowered = if let Some(runtime) = &runtime {
+            let mut shadowed = file_locals_before(&class, source, f.header.start);
+            if let Ok(bound) =
+                crate::body::bound_names(&format!("\n{}", preliminary.text), &specs, f.line)
+            {
+                shadowed.extend(bound);
+            }
+            let enums = runtime
+                .enums
+                .iter()
+                .filter(|(name, _)| !shadowed.contains(name))
+                .cloned()
+                .collect::<Vec<_>>();
+            prepass::transform_with_enums(path, body, source, f.body.start, &enums, runtime.debug)?
+        } else {
+            preliminary
+        };
         let wrapped_body = format!("\n{}", lowered.text);
         if !dynamic_tags
             && let Ok(calls) = crate::body::self_method_calls(&wrapped_body, &specs, f.line)
@@ -1763,9 +1783,33 @@ pub fn compile_project(
             );
         }
         assert_eq!(body_map.len(), rewritten_body.len());
+        let enum_reactive_fields = reactive_fields
+            .iter()
+            .filter_map(|field| {
+                let ty = schema
+                    .signals
+                    .iter()
+                    .chain(
+                        parent
+                            .as_ref()
+                            .into_iter()
+                            .flat_map(|parent| parent.class.header.schema.signals.iter()),
+                    )
+                    .find(|signal| signal.name == reactive_signal_name(field))?
+                    .params
+                    .first()?
+                    .type_name
+                    .as_ref()?;
+                runtime
+                    .as_ref()
+                    .filter(|runtime| runtime.enums.iter().any(|(name, _)| name == ty.trim()))?;
+                Some((field.clone(), ty.clone()))
+            })
+            .collect::<Vec<_>>();
         let inserts = crate::body::reactive::instrument(
             rewritten_body,
             &reactive_fields,
+            &enum_reactive_fields,
             runtime.as_ref().is_some_and(|runtime| runtime.debug),
         )
         .map_err(|(offset, dynamic)| {

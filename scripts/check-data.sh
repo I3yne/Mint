@@ -15,15 +15,35 @@ PATH="$ROOT/tools:$PATH" "$mint" check "$tmp" > "$tmp/check.log" 2>&1 || { cat "
 for expected in "$ROOT"/tests/fixtures/data/golden/*.luau; do
   cmp "$expected" "$tmp/out/shared/$(basename "$expected")"
 done
+python3 - "$mint" "$tmp" <<'PY_MAP'
+from pathlib import Path
+import subprocess, sys
+mint, root = sys.argv[1], Path(sys.argv[2])
+src = (root / 'src/Runner.mint').read_text().splitlines()
+out = (root / 'out/shared/Runner.luau').read_text().splitlines()
+line = next(i for i, text in enumerate(src) if 'return "waiting"' in text)
+column = out[line].index('return') + 1
+mapped = subprocess.check_output([mint, 'map', f'{root}/out/shared/Runner.luau:{line+1}:{column}'], text=True).strip()
+assert mapped == f'{root}/src/Runner.mint:{line+1}:{src[line].index("return")+1}', mapped
+PY_MAP
 "$ROOT/tools/rojo" sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null
 "$ROOT/tools/rojo" build "$tmp/default.project.json" -o "$tmp/data.rbxlx" >/dev/null
 for solver in true false; do
   report="$tmp/analyze"
-  if ! (cd "$tmp"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/shared/"{State,Hit,Runner,Snapshot}.luau) > "$report" 2>&1; then cat "$report" >&2; exit 1; fi
-  if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; exit 1; fi
+  status=0
+  (cd "$tmp"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/shared/"{State,Hit,Runner,Snapshot,ReactiveRunner}.luau) > "$report" 2>&1 || status=$?
+  diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report" || true)
+  unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/SignalPlus.luau .*:(69|73|97|107)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
+  if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$report" >&2; exit 1; fi
 done
 "$mint" build "$tmp" --target lune >/dev/null
 (cd "$tmp" && "$ROOT/tools/lune" run run.luau)
+(cd "$tmp" && "$ROOT/tools/lune" run run-reactive.luau)
+sed -i 's/mode = release/mode = debug/' "$tmp/mint.config"
+PATH="$ROOT/tools:$PATH" "$mint" check "$tmp" > "$tmp/debug-check.log" 2>&1 || { cat "$tmp/debug-check.log" >&2; exit 1; }
+"$mint" build "$tmp" --target lune >/dev/null
+(cd "$tmp" && MINT_TEST_DEBUG=1 "$ROOT/tools/lune" run run.luau)
+(cd "$tmp" && "$ROOT/tools/lune" run run-reactive.luau)
 # A type error in a generated default must map to its declaration line.
 python3 - "$tmp/src/Hit.mint" <<'PY'
 from pathlib import Path

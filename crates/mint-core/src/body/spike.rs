@@ -956,6 +956,20 @@ pub fn parameter_method_calls(
         .collect())
 }
 
+/// Names bound anywhere inside a wrapped body; useful for conservative transformations.
+pub fn bound_names(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<String>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    Ok(collector
+        .bindings
+        .into_iter()
+        .map(|binding| binding.name)
+        .collect())
+}
+
 /// Calls to `self:method(...)` and unshadowed bare methods, retaining lexical scope.
 pub fn self_method_calls(
     body: &str,

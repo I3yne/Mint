@@ -115,6 +115,7 @@ impl Visitor for Collector<'_> {
 pub fn instrument(
     body: &str,
     fields: &[String],
+    enum_fields: &[(String, String)],
     debug: bool,
 ) -> Result<Vec<Insertion>, (usize, bool)> {
     if fields.is_empty() {
@@ -169,7 +170,11 @@ pub fn instrument(
             offset: write.start,
             text: format!("do local {name} = self.{}; ", write.field),
         });
-        result.push(Insertion { offset: write.end, text: format!("; if self.{field} ~= {name} then if rawget(self :: any, \"{guard}\") then {warning} else self.{signal}:Fire(self.{field}, {name}) end end end", field = write.field) });
+        let old_value = enum_fields
+            .iter()
+            .find(|(field, _)| field == &write.field)
+            .map_or_else(|| name.clone(), |(_, ty)| format!("{name} :: {ty}"));
+        result.push(Insertion { offset: write.end, text: format!("; if self.{field} ~= {name} then if rawget(self :: any, \"{guard}\") then {warning} else self.{signal}:Fire(self.{field}, {old_value}) end end end", field = write.field) });
     }
     result.sort_by_key(|insert| insert.offset);
     Ok(result)
@@ -182,12 +187,16 @@ mod tests {
     fn instruments_only_unshadowed_self_and_named_indexes() {
         let fields = vec!["health".to_owned()];
         let body = "self.health += 1\ndo local self = {} self.health = 3 end\nself['health'] = 4\n";
-        assert_eq!(instrument(body, &fields, false).unwrap().len(), 4);
+        assert_eq!(instrument(body, &fields, &[], false).unwrap().len(), 4);
         assert!(
-            !instrument("self.health, x = 1, 2", &fields, false)
+            !instrument("self.health, x = 1, 2", &fields, &[], false)
                 .unwrap_err()
                 .1
         );
-        assert!(instrument("self[key] = 1", &fields, false).unwrap_err().1);
+        assert!(
+            instrument("self[key] = 1", &fields, &[], false)
+                .unwrap_err()
+                .1
+        );
     }
 }

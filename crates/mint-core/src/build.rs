@@ -522,6 +522,22 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         } else {
             None
         };
+        let enums: Vec<(String, Vec<String>)> = parsed
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| {
+                class.header.schema.side.sees(&candidate.header.schema.side)
+                    && candidate.header.kind == crate::parser::FileKind::Enum
+            })
+            .map(|(other, _)| {
+                crate::data_file::parse(&inputs[other].0, &inputs[other].1).map(|data| {
+                    (
+                        data.name,
+                        data.members.into_iter().map(|member| member.name).collect(),
+                    )
+                })
+            })
+            .collect::<Result<_>>()?;
         let tag_classes: Vec<(&str, bool)> = parsed
             .iter()
             .enumerate()
@@ -556,7 +572,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         let key = serde_json::to_string(&serde_json::json!({
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
             "source": source, "path": path, "dependencies": dependencies,
-            "parentRequire": require, "imports": import_key, "services": service_names, "tagClasses": tag_classes,
+            "parentRequire": require, "imports": import_key, "services": service_names, "tagClasses": tag_classes, "enums": enums,
             "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
         }))
         .expect("cache key serializes");
@@ -590,6 +606,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                             mint_require: mint_require.as_deref(),
                             strict_tags: config.tags_strict.then_some(config.tags.as_slice()),
                             tag_classes: &tag_classes,
+                            enums: &enums,
                             read_modifier: config.use_read_modifier,
                             debug: config.mode == crate::config::Mode::Debug,
                         }),

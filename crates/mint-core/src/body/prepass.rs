@@ -104,6 +104,18 @@ fn is_first_line(ts: &[&Token<'_>], i: usize) -> bool {
 /// Lower `A is Name` first, then lower match headers and arms. The caller must
 /// still parse the result with full-moon; malformed non-Mint Luau is not passed through.
 pub fn transform(path: &Path, body: &str, source: &str, base: usize) -> Result<Prepass> {
+    transform_with_enums(path, body, source, base, &[], false)
+}
+
+/// Lower matches with the visible enum definitions used for exhaustiveness.
+pub fn transform_with_enums(
+    path: &Path,
+    body: &str,
+    source: &str,
+    base: usize,
+    enums: &[(String, Vec<String>)],
+    debug: bool,
+) -> Result<Prepass> {
     let tokens = tokenize(path, body).map_err(|mut errors| {
         for d in &mut errors.0 {
             d.span = Span::new(source, base + d.span.start, base + d.span.end);
@@ -244,6 +256,10 @@ pub fn transform(path: &Path, body: &str, source: &str, base: usize) -> Result<P
             temp: String,
             cases: usize,
             has_else: bool,
+            enum_name: Option<String>,
+            mixed: bool,
+            seen: BTreeSet<String>,
+            start: usize,
         },
     }
     let mut stack: Vec<Block> = Vec::new();
@@ -282,6 +298,10 @@ pub fn transform(path: &Path, body: &str, source: &str, base: usize) -> Result<P
                 temp,
                 cases: 0,
                 has_else: false,
+                enum_name: None,
+                mixed: false,
+                seen: BTreeSet::new(),
+                start: t.span.start,
             });
             i = end;
             continue;
@@ -291,6 +311,10 @@ pub fn transform(path: &Path, body: &str, source: &str, base: usize) -> Result<P
                 temp,
                 cases,
                 has_else,
+                enum_name,
+                mixed,
+                seen,
+                ..
             }) = stack.last_mut()
             else {
                 return Err(mapped_error(
@@ -331,7 +355,28 @@ pub fn transform(path: &Path, body: &str, source: &str, base: usize) -> Result<P
                         "write case Enum.Member, Enum.Other",
                     ));
                 }
-                values.push(format!("{temp} == {}.{}", arms[j].text, arms[j + 2].text));
+                let enum_part = arms[j].text;
+                let variant = arms[j + 2].text;
+                if let Some((_, members)) = enums.iter().find(|(name, _)| name == enum_part) {
+                    if !members.iter().any(|member| member == variant) {
+                        return Err(mapped_error(
+                            arms[j + 2].span.start,
+                            arms[j + 2].span.end,
+                            "MINT0811",
+                            "unknown enum member in case",
+                            "use a declared member of this enum",
+                        ));
+                    }
+                    values.push(format!("{temp} == \"{variant}\""));
+                } else {
+                    values.push(format!("{temp} == {enum_part}.{variant}"));
+                }
+                match enum_name {
+                    Some(previous) if previous != enum_part => *mixed = true,
+                    None => *enum_name = Some(enum_part.to_owned()),
+                    _ => {}
+                }
+                seen.insert(variant.to_owned());
                 j += 3;
                 if j < arms.len() {
                     if arms[j].text != "," || j + 1 == arms.len() {
@@ -399,14 +444,56 @@ pub fn transform(path: &Path, body: &str, source: &str, base: usize) -> Result<P
                 }
             }
             "end" => {
-                if let Some(Block::Match { cases: 0, .. }) = stack.pop() {
-                    return Err(mapped_error(
-                        t.span.start,
-                        t.span.end,
-                        "MINT0811",
-                        "match has no cases",
-                        "add at least one case",
-                    ));
+                if let Some(Block::Match {
+                    cases,
+                    has_else,
+                    enum_name,
+                    mixed,
+                    seen,
+                    start,
+                    ..
+                }) = stack.pop()
+                {
+                    if cases == 0 {
+                        return Err(mapped_error(
+                            t.span.start,
+                            t.span.end,
+                            "MINT0811",
+                            "match has no cases",
+                            "add at least one case",
+                        ));
+                    }
+                    if !has_else
+                        && !mixed
+                        && let Some(name) = enum_name
+                        && let Some((_, members)) =
+                            enums.iter().find(|(enum_name, _)| enum_name == &name)
+                    {
+                        let missing: Vec<_> = members
+                            .iter()
+                            .filter(|member| !seen.contains(*member))
+                            .cloned()
+                            .collect();
+                        if !missing.is_empty() {
+                            return Err(mapped_error(
+                                start,
+                                start + "match".len(),
+                                "MINT0810",
+                                &format!(
+                                    "non-exhaustive match on {name}; missing {}",
+                                    missing.join(", ")
+                                ),
+                                "add the missing cases or an else arm",
+                            ));
+                        }
+                        if debug {
+                            match_edits.push(Edit {
+                                start: t.span.start,
+                                end: t.span.end,
+                                replacement: "else error(\"unreachable match\") end".into(),
+                            });
+                        }
+                    }
                 }
             }
             _ => {}
