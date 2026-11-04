@@ -69,9 +69,9 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [x] `Pool` + `pooled`, `Timer`, `Spring`, `TweenHelper` (D033–D035; Studio S19–S20 pending)
 
 ### M10: Plugin system (levels 1 and 2) + first plugins
-- [ ] **Input** (client): runtime module `Input` with action maps (keyboard, mouse, gamepad), rebinding API, signals per action (`Input.Jump`) so `on Input.Jump()` works through the generic `on <expr>.<Event>` form; auto-import `Input`; side client. Built on `UserInputService`/`ContextActionService` via `Services`.
-- [ ] **Component** (`@component("TagName")` on a class): runtime `ComponentService` binding a CollectionService tag to class instances (constructor receives the Instance via `_init(instance: Instance)`; instance destroyed on tag removal / Instance destroying; maid cleanup); epilogue registers the class; startup phase starts watchers.
-- [ ] Reserve (do not implement) `replication` plugin name and `@remote`, `@replicated`.
+- [x] **Input** (client): runtime module `Input` with action maps (keyboard, mouse, gamepad), rebinding API, signals per action (`Input.Jump`) so `on Input.Jump()` works through the generic `on <expr>.<Event>` form; auto-import `Input`; side client. Built on `UserInputService`/`ContextActionService` via `Services`.
+- [x] **Component** (`@component("TagName")` on a class): runtime `ComponentService` binding a CollectionService tag to class instances (constructor receives the Instance via `_init(instance: Instance)`; instance destroyed on tag removal / Instance destroying; maid cleanup); epilogue registers the class; startup phase starts watchers.
+- [x] Reserve (do not implement) `replication` plugin name and `@remote`, `@replicated`.
 
 ### M11: VS Code extension (`extension/`)
 - [ ] X1: language id `mint`, `.mint` association, TextMate grammar (keywords from `data/keywords.json`, Luau body highlighting by including `source.luau` if available else a bundled minimal Luau grammar), language configuration (comments `--`, brackets, indentation rules on `func|on|match|enum|struct ... end`)
