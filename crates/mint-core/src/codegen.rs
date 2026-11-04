@@ -639,6 +639,10 @@ pub fn compile_project(
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
     let class = parse_class(path, source, default_side)?;
     let schema = &class.header.schema;
+    let parent_dynamic_tags = parent
+        .as_ref()
+        .is_some_and(|parent| parent.class.header.schema.dynamic_tags);
+    let dynamic_tags = schema.dynamic_tags || parent_dynamic_tags;
     if matches!(schema.class_name.as_deref(), Some("Object" | "Mint")) {
         return Err(err(
             path,
@@ -664,7 +668,7 @@ pub fn compile_project(
     if (schema.parent != "Object" && parent.is_none())
         || class.header.pooled
         || (!schema.tags.is_empty() && runtime.is_none())
-        || schema.dynamic_tags
+        || (schema.dynamic_tags && runtime.is_none())
         || !schema.tracked_tags.is_empty()
     {
         return Err(err(
@@ -714,7 +718,7 @@ pub fn compile_project(
         if signal.name.starts_with("__")
             || matches!(
                 signal.name.as_str(),
-                "new" | "is" | "cast" | "Destroy" | "HasTag" | "maid"
+                "new" | "is" | "cast" | "Destroy" | "HasTag" | "AddTag" | "RemoveTag" | "maid"
             )
             || signal.params.iter().any(|p| p.default.is_some())
         {
@@ -1062,6 +1066,8 @@ pub fn compile_project(
                 | "cast"
                 | "Destroy"
                 | "HasTag"
+                | "AddTag"
+                | "RemoveTag"
                 | "maid"
                 | "__fields"
                 | "__methods"
@@ -1276,6 +1282,9 @@ pub fn compile_project(
         .collect::<Vec<_>>();
     if runtime.is_some() {
         public_methods.push("HasTag".into());
+        if dynamic_tags {
+            public_methods.extend(["AddTag".into(), "RemoveTag".into()]);
+        }
     }
     let private_methods = schema
         .methods
@@ -1431,6 +1440,8 @@ pub fn compile_project(
                 | "cast"
                 | "Destroy"
                 | "HasTag"
+                | "AddTag"
+                | "RemoveTag"
                 | "maid"
                 | "__fields"
                 | "__methods"
@@ -1495,6 +1506,29 @@ pub fn compile_project(
         }
         let lowered = prepass::transform(path, body, source, f.body.start)?;
         let wrapped_body = format!("\n{}", lowered.text);
+        if !dynamic_tags
+            && let Ok(calls) = crate::body::self_method_calls(&wrapped_body, &specs, f.line)
+        {
+            for call in calls {
+                if matches!(call.name.as_str(), "AddTag" | "RemoveTag")
+                    && (call.receiver == "self" || !file_locals.contains(&call.name))
+                {
+                    return Err(err(
+                        path,
+                        source,
+                        lowered.original_span(
+                            source,
+                            f.body.start,
+                            call.location.line.saturating_sub(f.line).max(1),
+                            call.location.column,
+                        ),
+                        "MINT0730",
+                        format!("{} requires dynamic tags", call.name),
+                        "declare dynamic tags in the class header",
+                    ));
+                }
+            }
+        }
         let mut scoped_locals = file_locals_before(&class, source, f.header.start);
         scoped_locals.extend(imports.iter().map(|import| import.name.to_owned()));
         scoped_locals.extend(services.iter().cloned());
@@ -1906,9 +1940,16 @@ pub fn compile_project(
     } else {
         String::new()
     };
+    let dynamic_tag_methods = if dynamic_tags {
+        format!(
+            "{name}.AddTag = __mint_Object.AddTag; {name}.RemoveTag = __mint_Object.RemoveTag; "
+        )
+    } else {
+        String::new()
+    };
     let runtime_class = runtime
         .as_ref()
-        .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {tags}"))
+        .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {dynamic_tag_methods}{tags}"))
         .unwrap_or_default();
     let prologue = format!(
         "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
@@ -1938,6 +1979,12 @@ pub fn compile_project(
         public.push_str(&format!(
             "Destroy: (self: {name}) -> (), HasTag: (self: {name}, tag: string) -> boolean"
         ));
+    }
+    if dynamic_tags && !parent_dynamic_tags {
+        if !public.is_empty() {
+            public.push_str(", ");
+        }
+        public.push_str(&format!("AddTag: (self: {name}, tag: string) -> (), RemoveTag: (self: {name}, tag: string) -> ()"));
     }
     for signal in &schema.signals {
         if !public.is_empty() {
@@ -2112,6 +2159,14 @@ pub fn compile_project(
             }
             entries.push_str(&format!("Destroy = {name}.Destroy, HasTag = {name}.HasTag"));
         }
+        if dynamic_tags {
+            if !entries.is_empty() {
+                entries.push_str(", ");
+            }
+            entries.push_str(&format!(
+                "AddTag = {name}.AddTag, RemoveTag = {name}.RemoveTag"
+            ));
+        }
         out.push_str(&format!("{name}.__methods = {{ {entries} }}\n"));
     }
     let initialization = if parent.is_some() {
@@ -2252,6 +2307,10 @@ pub fn compile_project(
     if runtime.is_some() {
         class_members.push(format!("Destroy: (self: {name}) -> ()"));
         class_members.push(format!("HasTag: (self: {name}, tag: string) -> boolean"));
+    }
+    if dynamic_tags {
+        class_members.push(format!("AddTag: (self: {name}, tag: string) -> ()"));
+        class_members.push(format!("RemoveTag: (self: {name}, tag: string) -> ()"));
     }
     for (field, ty) in schema
         .fields

@@ -1081,3 +1081,36 @@ fn strict_class_tags_must_be_declared() {
     assert!(build().status.success());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn dynamic_tag_calls_require_header_and_respect_shadowing() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let file = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for call in ["self:AddTag(\"X\")", "RemoveTag(\"X\")"] {
+        fs::write(&file, format!("func Go()\n    {call}\nend\n")).unwrap();
+        let result = build();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0730"));
+    }
+    fs::write(
+        &file,
+        "func Go()\n    local self = { AddTag = function() end }\n    self:AddTag(\"X\")\nend\n",
+    )
+    .unwrap();
+    let result = build();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}

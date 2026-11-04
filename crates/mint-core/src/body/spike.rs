@@ -94,6 +94,7 @@ struct ResolverCollector {
     direct_calls: BTreeMap<usize, Option<CallInfo>>,
     service_calls: Vec<(String, NameReference)>,
     event_references: Vec<(String, NameReference)>,
+    self_method_calls: Vec<(String, NameReference)>,
     super_calls: BTreeMap<usize, SuperCall>,
     helpers: Vec<HelperRange>,
     type_depth: usize,
@@ -320,6 +321,18 @@ impl Visitor for ResolverCollector {
             let start = token.token().start_position().bytes();
             let suffixes: Vec<_> = call.suffixes().collect();
             self.inspect_event(token, &suffixes);
+            if token.token().to_string() == "self"
+                && let Some(ast::Suffix::Call(ast::Call::MethodCall(method))) = suffixes.first()
+            {
+                self.self_method_calls.push((
+                    method.name().token().to_string(),
+                    NameReference {
+                        name: "self".into(),
+                        start,
+                        location: location_of(token),
+                    },
+                ));
+            }
             if token.token().to_string() == "game"
                 && let Some(ast::Suffix::Call(ast::Call::MethodCall(method))) = suffixes.first()
                 && let Some(service) = service_literal(method)
@@ -793,6 +806,39 @@ pub fn event_references(
             location: reference.location,
         })
         .collect())
+}
+/// Calls to `self:method(...)` and unshadowed bare methods, retaining lexical scope.
+pub fn self_method_calls(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<EventReference>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    let mut calls: Vec<_> = collector
+        .self_method_calls
+        .iter()
+        .filter(|(_, reference)| is_free(&collector.bindings, reference))
+        .map(|(name, reference)| EventReference {
+            name: name.clone(),
+            receiver: "self".into(),
+            location: reference.location.clone(),
+        })
+        .collect();
+    calls.extend(
+        collector
+            .references
+            .iter()
+            .filter(|reference| {
+                collector.direct_calls.contains_key(&reference.start)
+                    && is_free(&collector.bindings, reference)
+            })
+            .map(|reference| EventReference {
+                name: reference.name.clone(),
+                receiver: String::new(),
+                location: reference.location.clone(),
+            }),
+    );
+    Ok(calls)
 }
 pub fn direct_service_references(
     body: &str,

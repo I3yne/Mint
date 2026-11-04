@@ -9,7 +9,7 @@ mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 "$ROOT/tools/rojo" build "$tmp/default.project.json" -o "$tmp/tags.rbxlx" >/dev/null
 for solver in true false; do
   report="$tmp/analyze.log"
-  if ! (cd "$tmp"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/shared/"{Base,Child,Grandchild,Plain}.luau) > "$report" 2>&1; then cat "$report" >&2; exit 1; fi
+  if ! (cd "$tmp"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/shared/"{Base,Child,Grandchild,Plain,Dynamic,DynamicChild}.luau) > "$report" 2>&1; then cat "$report" >&2; exit 1; fi
   if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; exit 1; fi
 done
 "$mint" build "$tmp" --target lune >/dev/null

@@ -127,3 +127,7 @@ A shared class module executes in both server and client VMs, but ordering can d
 ## D025 — Class tag inheritance (incremental)
 
 Static class tags use one class-level set, shared by a child with no new tags and cloned when a child adds tags; instances allocate no tag set. `Object.HasTag` is copied to all generated classes and appears in their exported type. `tagsStrict` currently validates static/tracked header names against the config with MINT0731; string-literal calls, dynamic and tracked runtime tags are still pending and must not be considered complete. The current compiler permits one user-class inheritance level (existing MINT0201 restriction).
+
+## D026 — Dynamic tag sets (incremental)
+
+`dynamic tags` exposes typed `AddTag`/`RemoveTag`, inherited by a child. The first mutation lazily clones the effective class tag set so removing a static tag affects only that instance and never the class or siblings. Without the header, unshadowed bare calls and `self:...` calls produce MINT0730; the lexical collector respects local shadowing. Calls on other typed class references and strict checks on string literals are not yet covered, and tracked tag registration remains pending. Dynamic modifications do not yet publish tracked events, because tracked tags remain explicitly rejected.

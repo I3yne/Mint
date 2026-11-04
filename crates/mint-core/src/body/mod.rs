@@ -7,7 +7,7 @@ pub use spike::{
     EventReference, FreeReference, ParamSpec, ResolveContext, ResolveDiagnostic, SourceLocation,
     direct_service_references, event_references, free_references, resolve_body,
     resolve_body_with_context, resolve_body_with_context_edits, resolve_body_with_methods,
-    typeof_value_references,
+    self_method_calls, typeof_value_references,
 };
 pub use type_refs::{TypeReference, type_references};
 

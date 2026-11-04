@@ -18,9 +18,30 @@ function Object.cast(value: any): Object?
 end
 
 function Object.HasTag(self: any, tag: string): boolean
-    local class = getmetatable(self) :: any
-    local tags: any = if type(class) == "table" then rawget(class, "__tags") else nil
+    local tags: any = rawget(self, "__tags")
+    if not tags then
+        local class = getmetatable(self) :: any
+        tags = if type(class) == "table" then rawget(class, "__tags") else nil
+    end
     return if tags then tags[tag] == true else false
+end
+
+local function instanceTags(self: any): {[string]: boolean}
+    local tags: any = rawget(self, "__tags")
+    if not tags then
+        local class = getmetatable(self) :: any
+        tags = table.clone(if type(class) == "table" then rawget(class, "__tags") or {} else {})
+        rawset(self, "__tags", tags)
+    end
+    return tags
+end
+
+function Object.AddTag(self: any, tag: string)
+    instanceTags(self)[tag] = true
+end
+
+function Object.RemoveTag(self: any, tag: string)
+    instanceTags(self)[tag] = nil
 end
 
 function Object.Destroy(self: any)
