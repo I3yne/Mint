@@ -37,4 +37,5 @@ bash scripts/check-component.sh
 if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
+bash scripts/measure-analyzer.sh
 echo 'All enabled checks passed.'

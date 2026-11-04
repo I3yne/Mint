@@ -7,35 +7,73 @@ These items require Roblox Studio or a human. They do not block implementation. 
 ### S01 — `read` modifier: accepted and enforced by Studio's analyzer? (decides `useReadModifier`)
 
 - Goal: `read` modifier: accepted and enforced by Studio's analyzer? (decides `useReadModifier`)
-- Steps: Enable `useReadModifier = true`, build a class with `reactive var health := 100`, then attempt `obj.health = 2` from a separate script and write `health` within a class method. The external write should be rejected and the internal write accepted.
+- Steps: Make a disposable copy of `examples/combat`, change its `mint.config` to `useReadModifier = true`, run `mint build <copy>` and sync its `default.project.json`. In a server Script paste:
+  ```luau
+  --!strict
+  local Combatant = require(game:GetService("ReplicatedStorage").SharedContent.shared.Combatant)
+  local unit = Combatant.new()
+  unit.Health = 2 -- expected Studio type error for a read-only exported field
+  unit:Destroy()
+  ```
+  Inspect Script Analysis both for this external assignment and the generated `Combatant.ApplyDamage`, which writes Health internally. Expect the external write to be rejected and the internal one accepted. The old standalone solver rejects `read` entirely; report Studio's behavior separately.
 - Report: Studio version, solver behavior, output/errors, and whether enforcement matched. luau-lsp 1.70.1 new solver passes/enforces it; old solver rejects `read`.
 - Status: Not run (owner required).
 
 ### S02 — Strict analysis of generated modules in Studio (private fields hidden in exported types)
 
 - Goal: Strict analysis of generated modules in Studio (private fields hidden in exported types)
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: Copy `examples/combat` to a disposable directory. Add `private var Secret: number = 1` to its shared `Combatant.mint`, run `mint build <copy>`, and sync its Rojo project. Inspect `ReplicatedStorage.SharedContent.shared.Combatant` in Script Analysis: it should be strict without generated user-module type errors. Paste in a server Script:
+  ```luau
+  --!strict
+  local Combatant = require(game:GetService("ReplicatedStorage").SharedContent.shared.Combatant)
+  local unit = Combatant.new()
+  print(unit.Health)
+  print(unit.Secret) -- expected type error: private field absent from exported type
+  unit:Destroy()
+  ```
+  Compare Studio's diagnostics for the public and private accesses; remove the deliberate error after the test.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
 ### S03 — RunService event sides and parameter signatures (all 7 exposed events on server and client; also try `Misprediction`/`Rollback` to decide whether to expose)
 
 - Goal: RunService event sides and parameter signatures (all 7 exposed events on server and client; also try `Misprediction`/`Rollback` to decide whether to expose)
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: Paste this in a server Script and separately in a LocalScript under StarterPlayerScripts. Run Play for 10 seconds and compare observed parameter counts/types and event availability with `docs/roblox-runservice-events.md`:
+  ```luau
+  local rs = game:GetService("RunService")
+  local events = {"Heartbeat", "PreRender", "PreAnimation", "PreSimulation", "PostSimulation", "RenderStepped", "Stepped", "Misprediction", "Rollback"}
+  local connections = {}
+  for _, name in events do
+      local ok, result = pcall(function()
+          return rs[name]:Connect(function(...)
+              if connections[name] == false then return end
+              connections[name] = false
+              local args = table.pack(...)
+              local kinds = {}
+              for i = 1, args.n do kinds[i] = typeof(args[i]) end
+              print(name, args.n, table.concat(kinds, ","))
+          end)
+      end)
+      print("connect", name, ok, result)
+      if ok then connections[name] = result end
+  end
+  task.wait(10)
+  ```
+  Some prediction events may not fire without specific server-authority conditions; silence does not prove unavailability. Stop Play to disconnect.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
 ### S04 — Scheduler: ordering, per-frame cost for 1k/10k/50k instances; debug vs release pcall strategy numbers (Script Profiler `<native>` check)
 
 - Goal: Scheduler: ordering, per-frame cost for 1k/10k/50k instances; debug vs release pcall strategy numbers (Script Profiler `<native>` check)
-- Steps: In a separate Studio test place, build/sync `tests/fixtures/schedule` so `ReplicatedStorage.SharedContent.Mint` contains Scheduler and Services. Paste `bench/studio/scheduler.server.luau` into a Script and run Play. It temporarily replaces Services' RunService override, so do not run this in a production place. Record all six CSV rows; each should show one connection and finite median ns/call. Repeat in interpreter and with `--!native` at the start of the benchmark and generated Scheduler modules; inspect Script Profiler for `<native>`. Compare ordering and cleanup separately using `tests/fixtures/schedule`; check the D023 Lune numbers only as a baseline, not a target.
+- Steps: In a separate Studio test place, build/sync `examples/combat/default.project.json`; Services is in `ReplicatedStorage.SharedContent.Mint` and Scheduler is in `ServerScriptService.ServerCode.Mint`. Paste `bench/studio/scheduler.server.luau` into a Script and run Play. It temporarily replaces Services' RunService override, so do not run this in a production place. Record all six CSV rows; each should show one connection and finite median ns/call. Repeat in interpreter and with `--!native` at the start of the benchmark and generated Scheduler modules; inspect Script Profiler for `<native>`. Compare ordering and cleanup separately using `tests/fixtures/schedule`; check the D023 Lune numbers only as a baseline, not a target.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
 ### S05 — Benchmarks: constructor styles, inheritance flatten vs chain, private local functions (re-run the Lune benchmark scripts in Studio, interpreter and `--!native`)
 
 - Goal: Benchmarks: constructor styles, inheritance flatten vs chain, private local functions (re-run the Lune benchmark scripts in Studio, interpreter and `--!native`)
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: In a separate Studio test place, paste `bench/studio/features.server.luau` into a server Script and run Play. Record the eight median ns/op values for constructor literal/assign, chained/flattened lookup, private local, plain/guarded writes and tag lookup. Repeat after adding `--!native` as the first line and check Script Profiler for `<native>`; compare with `tools/lune run bench/features.luau` on the same machine. The guarded write and tag cases are microbenchmarks, not full signal-dispatch or gameplay measurements.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
@@ -78,49 +116,74 @@ The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resol
 ### S08 — `task.spawn`-based ready phase behavior with yielding `_ready`
 
 - Goal: `task.spawn`-based ready phase behavior with yielding `_ready`
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: Build/sync `tests/fixtures/lifecycle/default.project.json`. Paste in a server Script:
+  ```luau
+  local Slow = require(game:GetService("ReplicatedStorage").SharedContent.Slow)
+  local slow = Slow.new()
+  print("immediate", slow.done)
+  task.wait(0.2)
+  print("later", slow.done)
+  slow:Destroy()
+  local cancelled = Slow.new()
+  cancelled:Destroy()
+  task.wait(0.2)
+  print("destroyed while ready was yielding")
+  ```
+  Expect immediate `false`, later `true`, and no post-destroy ready completion/error. Also run pooled cancellation in S20; report actual scheduling if it differs.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
 ### S09 — `.luaurc` in `out/` and Rojo: no stray Instances
 
 - Goal: `.luaurc` in `out/` and Rojo: no stray Instances
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: Run `mint build examples/combat`, then `rojo build examples/combat/default.project.json -o combat.rbxlx`. Open the place in Studio and inspect Explorer under `ReplicatedStorage.SharedContent`, `ServerScriptService.ServerCode`, and `StarterPlayer.StarterPlayerScripts.ClientCode`. No `.luaurc` or other configuration file should become a Roblox Instance. Inspect Script Analysis for the intended Luau strict diagnostics. Report any unexpected Instance paths or missing modules.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
 ### S10 — `Input` plugin on desktop/mobile/gamepad; `Component` plugin with tagged Instances (add/remove at runtime, destroy)
 
 - Goal: `Input` plugin on desktop/mobile/gamepad; `Component` plugin with tagged Instances (add/remove at runtime, destroy)
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: Run the exact desktop/mobile/gamepad Input procedure in S21 and the CollectionService add/remove/destroy procedure in S22. Report each device and behavior separately.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
 ### S11 — Trove/SignalPlus behavior in Studio once vendor files are in
 
 - Goal: Trove/SignalPlus behavior in Studio once vendor files are in
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: Build/sync `tests/fixtures/signals/default.project.json`, then paste in a server Script:
+  ```luau
+  local root = game:GetService("ReplicatedStorage").SharedContent.Mint
+  local Signal = require(root.Signal)
+  local Maid = require(root.Maid)
+  local signal, maid = Signal.new(), Maid.new()
+  local count = 0
+  maid:Add(signal:Connect(function(n) count += n end))
+  signal:Fire(2); task.wait(); print("before clean", count)
+  maid:Clean(); signal:Fire(3); task.wait(); print("after clean", count)
+  signal:Destroy()
+  ```
+  Expect `2` both times; check actual module API if Studio reports a typing mismatch and report errors. Originals and licenses must remain unchanged.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
 ### S12 — Stack traces: confirm Studio error lines match `.mint` lines for a deliberately failing method in each side; test `mint map` on a real traceback
 
 - Goal: Stack traces: confirm Studio error lines match `.mint` lines for a deliberately failing method in each side; test `mint map` on a real traceback
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: In a disposable copy of `examples/combat`, add `func TraceProbe() error("Mint trace probe") end` on three separate lines to both `Combatant.mint` and `CombatInput.mint`, and add the same method to `CombatService.mint`. Build and sync the copy. In a server Script call `require(game.ReplicatedStorage.SharedContent.shared.Combatant).new():TraceProbe()` and, in a separate server Script, call `require(game.ServerScriptService.ServerCode.server.CombatService).new():TraceProbe()`. In a LocalScript call `require(game.Players.LocalPlayer.PlayerScripts.ClientCode.client.CombatInput).new():TraceProbe()`. For each uncaught traceback, compare the Studio source line to its original `.mint` line, then run `mint map <copy>/out/<side>/<path>.luau:<line>` on the reported generated file/line. Report the exact traces and mapping results. Use separate scripts so one error does not stop the others.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
 ### S13 — Unverified side-table entries in `data/sides.json`
 
 - Goal: Unverified side-table entries in `data/sides.json`
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: Compare entries marked `"verified": false` in `data/sides.json` with Studio. In a server Script and a StarterPlayerScripts LocalScript run `for _, name in {"RunService", "Players", "UserInputService", "ContextActionService", "ServerStorage", "ReplicatedStorage"} do local ok, service = pcall(game.GetService, game, name); print(name, ok, service) end`. Record each result separately and compare service *use*, not just successful `GetService`, with Roblox documentation and `docs/roblox-runservice-events.md`. For other entries, select a safe representative API and test it in the intended role; avoid privileged operations. Report Studio version, event/member, security failures and observations; a successful lookup alone does not verify an API's side.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 
 ### S14 — VS Code extension manual checklist (install VSIX, highlighting, diagnostics, snippets, semantic tokens)
 
 - Goal: VS Code extension manual checklist (install VSIX, highlighting, diagnostics, snippets, semantic tokens)
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
+- Steps: Follow the complete VS Code owner-machine procedure in S23, including install, syntax, tasks, diagnostics, completion, semantic tokens, definitions and mapping.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
 - Status: Not run (owner required).
 

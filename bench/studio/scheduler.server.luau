@@ -1,9 +1,10 @@
 -- Paste into a Script in a separate Studio test place containing Mint runtime modules.
--- Set MintRoot to the folder containing the generated Scheduler and Services modules.
+-- Sync examples/combat first; run in an isolated place, since Services is mocked temporarily.
 --!strict
 local MintRoot = game:GetService("ReplicatedStorage"):WaitForChild("SharedContent"):WaitForChild("Mint")
 local Services = require(MintRoot:WaitForChild("Services"))
-local Scheduler = require(MintRoot:WaitForChild("Scheduler"))
+local serverMint = game:GetService("ServerScriptService"):WaitForChild("ServerCode"):WaitForChild("Mint")
+local Scheduler = require(serverMint:WaitForChild("Scheduler"))
 local callbacks = {} :: {[string]: (...any) -> ()}
 local connections = {} :: {[string]: number}
 Services.set("RunService", setmetatable({}, { __index = function(_, event: string)

@@ -2005,3 +2005,24 @@ fn extension_connect_snippet_is_valid_mint() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn lazy_lune_registry_reports_known_yield_warning() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("registry = eager", "registry = lazy");
+    fs::write(root.join("mint.config"), config).unwrap();
+    fs::write(
+        root.join("src/Simple.mint"),
+        "className Simple\nvar Value: number = 1\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["build", root.to_str().unwrap(), "--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0603"));
+    fs::remove_dir_all(root).unwrap();
+}

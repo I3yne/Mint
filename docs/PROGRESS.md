@@ -81,12 +81,12 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [x] `vsce package` produces a VSIX (report size). Tests: Node tests for core. List manual checks in STUDIO_TODO (VS Code isn't available).
 
 ### M12: Examples, docs, final report
-- [ ] `examples/basic`, `examples/combat` (server/client/shared by feature folders, signals, scheduler, tags, enum, struct, match, pool, Input plugin)
-- [ ] `docs/LANGUAGE.md` (user-facing reference with every syntax form, in simple English), `docs/GETTING_STARTED.md`, `docs/ERRORS.md`, updated `ARCHITECTURE.md`
-- [ ] Final `docs/PROGRESS.md` summary, DECISIONS audit, STUDIO_TODO completed and ordered
-- [ ] `scripts/check-all.sh` green
+- [x] `examples/basic`, `examples/combat` (server/client/shared by feature folders, signals, scheduler, tags, enum, struct, match, pool, Input plugin)
+- [x] `docs/LANGUAGE.md` (user-facing reference with every syntax form, in simple English), `docs/GETTING_STARTED.md`, `docs/ERRORS.md`, updated `ARCHITECTURE.md`
+- [x] Final `docs/PROGRESS.md` summary, DECISIONS audit, STUDIO_TODO completed and ordered
+- [x] `scripts/check-all.sh` green
 
-## Current checkpoint
+## Historical checkpoint (superseded by M12 summary below)
 
 The owner accepted sandbox fallback tool versions and designated `vendor/` as the vendor directory (D008). Local pinned-version verification is handed off in `STUDIO_TODO.md`; do not spend further sandbox effort on it.
 
@@ -369,3 +369,12 @@ Audit extension against the plan, implement and test shared schemas, diagnostics
 ## Active milestone plan — M12
 
 Build `examples/combat`, write language/getting-started/architecture docs, strengthen verification and coverage, run requested Lune/Studio benchmark companions and the 100-file analyzer timing, then run full checks and document exact pinned/Studio handoff.
+
+
+## Final implementation summary — M12 (2026-11-04)
+
+- M0–M12 implementation is complete in this checkout, with the previously documented optional M3 narrowing stretch deferred. Basic and combat examples build, run through mocked Lune in debug/release, build with Rojo, and pass both standalone Luau solver modes apart from the exact unchanged vendor diagnostics in D018/D021/D043. The pooled enum default bug discovered by combat is fixed with contextual helper return types, without suppressing type checks.
+- `scripts/check-all.sh` passed after the final code/tests: format, clippy `-D warnings`, 136 Rust tests, regenerated-data checks, fixture/golden tests, both-solver analyses, Rojo builds, runtime and example Lune tests, six Node tests and VSIX packaging (15.73 KB). `tests/corpus/files.txt` covers genuine vendor and runtime sources, and parser-gap tests remain separately asserted. All 48 catalog codes occur in Rust test source; this is a literal-reference audit, **not** proof that every code has an independent code/line/column fixture as envisioned by §13. More comprehensive diagnostics and golden/solver coverage remains useful follow-up.
+- `scripts/measure-analyzer.sh` builds a temporary synthetic strict 100-file project and runs cold `mint check`: 3.071 seconds in the final suite on this sandbox. Measurements and methods for creation, inheritance, local calls, guarded writes, tag lookup and actual Scheduler debug/release batches are in D044 and `bench/`; matching Studio scripts and instructions are S04/S05. Timings are not performance guarantees.
+- `docs/LANGUAGE.md`, `GETTING_STARTED.md`, generated `ERRORS.md` and `ARCHITECTURE.md` describe the shipped interface and constraints. `docs/STUDIO_TODO.md` is ordered with concrete steps through S24. None of the owner-only Studio/VS Code tests was run in this environment.
+- **Qualification of M12 acceptance:** the end-to-end checks ran on the owner's accepted sandbox fallbacks, not a fresh unrestricted clone with every exact pin. Rust 1.99.1, Lune 0.11.1 and Rojo 7.7.1 and real Studio behavior still require the local owner verification in `STUDIO_TODO.md`; do not interpret the green sandbox run as proving those conditions. Documented parser gaps, direct shared-require replication uncertainty, vendor analyzer exceptions, pooling stale-reference caveat and optional narrowing remain open limitations.
