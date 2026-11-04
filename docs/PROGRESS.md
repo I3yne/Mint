@@ -60,7 +60,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [x] Benchmarks for pcall strategy and scheduler overhead (D023; Studio verification S04)
 
 ### M7: Data and syntax sugar
-- [ ] `enum`, `struct` files, `match` (+ exhaustiveness), `service` + auto-service
+- [x] `enum`, `struct` files, `match` (+ exhaustiveness), `service` + auto-service (D030–D031; shadowed/unknown qualified cases remain conservative)
 
 ### M8: Diagnostics and analyzer integration
 - [ ] `mint check` (run luau-lsp, parse GNU output, map back), JSON message format, `mint explain`, `docs/ERRORS.md`
@@ -323,3 +323,7 @@ Implement standalone enum/struct emission with line preservation, then integrate
 **M7 incremental — data project integration:** Enum/struct modules now join the project index, registries, class imports, side/cycle checks and build/cache pipeline; a data-only no-bootstrap build does not copy Object. Struct cross-module type/default dependencies are imported, and generated default diagnostics map to the field line (D030). Golden, Lune, Rojo, `mint check`, both solvers, cycle and full `scripts/check-all.sh` pass. Next: match exhaustiveness/debug unreachable handling, reactive enum types and further data-edge regressions, then M8–M12.
 
 **M7 incremental — enum matches/reactive fields:** Known enum cases lower to strings with MINT0810 exhaustiveness/MINT0811 invalid-member checks, debug unreachable branches, conservative shadow protection, and cache invalidation; reactive enum fields have typed change signals (D031). Goldens, release/debug Lune mocks, both solvers, mapped lines, `mint check`, Rojo and full `scripts/check-all.sh` pass. Next: close remaining M7 data/match edge cases and acceptance; then M8–M12.
+
+## Active milestone plan — M8
+
+Audit analyzer mapping/JSON, add `mint explain` backed by a complete documented diagnostic catalog, ensure exit codes and warning policy, and add end-to-end regression tests for shifted columns and generated locations. The full suite passed at aeddf08. Continue with M9–M12 after acceptance.
