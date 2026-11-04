@@ -66,7 +66,7 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [x] `mint check` (run luau-lsp, parse GNU output, map back), JSON message format, `mint explain`, `docs/ERRORS.md` (D032)
 
 ### M9: Built-ins
-- [ ] `Pool` + `pooled`, `Timer`, `Spring`, `TweenHelper`
+- [x] `Pool` + `pooled`, `Timer`, `Spring`, `TweenHelper` (D033–D035; Studio S19–S20 pending)
 
 ### M10: Plugin system (levels 1 and 2) + first plugins
 - [ ] **Input** (client): runtime module `Input` with action maps (keyboard, mouse, gamepad), rebinding API, signals per action (`Input.Jump`) so `on Input.Jump()` works through the generic `on <expr>.<Event>` form; auto-import `Input`; side client. Built on `UserInputService`/`ContextActionService` via `Services`.
@@ -339,3 +339,9 @@ Implement and test Timer, Spring and TweenHelper with Services mocks and depende
 **M9 incremental — builtin imports:** Timer, Spring and TweenHelper now auto-import using scoped references, including defaults and types; manifest cleanup removes unused modules and cache keys include module paths (D034). Generated Roblox/Lune fixture, both solvers, Rojo, `mint check`, scoped-shadow/no-copy tests, clippy and full `scripts/check-all.sh` passed. Owner Studio steps are S19. Next: pooled classes, then M10–M12.
 
 **M9 incremental — pooling:** Added `pooled [N]` with free-list prewarming, full reset and lifecycle/maid/signal/tag cleanup, inherited pooled classes, double-destroy warnings, queued handler generation guards and cancellation of suspended ready tasks (D035). Runtime test runner, deterministic helper/pool goldens, both solvers, Rojo, `mint check`, Lune release/debug, source/cache invalidation and clippy pass; `scripts/check-all.sh` passed before the final runner/golden additions, whose targeted scripts pass. Caveat: stale external references and already-running/yielding user callbacks cannot be distinguished after reuse; S20 is owner-only Studio validation. Next: final full suite and M9 acceptance, then M10–M12.
+
+**M9 acceptance:** Full `scripts/check-all.sh` passed with release/debug pool tests and both solvers; standalone runtime test runner includes the previous core/vendor suite and new built-in tests. Goldens and owner-only Studio steps are recorded. Continue with M10 plugin infrastructure, Input and Component, then M11–M12.
+
+## Active milestone plan — M10
+
+Implement declarative plugin loading, validation/dependency order, schema-aware templates, annotation ownership and hook ordering, then Input and Component with generated Roblox/Lune fixtures and service mocks. Reserve replication annotations; verify both solvers and preserve the zero-cost baseline. Continue to M11–M12 without waiting for Studio.
