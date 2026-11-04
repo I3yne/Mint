@@ -8,6 +8,7 @@ const MANIFEST: &str = include_str!("../../../runtime/manifest.json");
 fn source(name: &str) -> Option<&'static str> {
     Some(match name {
         "Services" => include_str!("../../../runtime/Services.luau"),
+        "Scheduler" => include_str!("../../../runtime/Scheduler.luau"),
         "TableUtil" => include_str!("../../../runtime/TableUtil.luau"),
         "Mint" => include_str!("../../../runtime/Mint.luau"),
         "Object" => include_str!("../../../runtime/Object.luau"),
@@ -54,6 +55,9 @@ pub fn collect(names: &[&str], lune: bool) -> Result<Vec<(String, Vec<u8>)>> {
             pending.push(dep.as_str().ok_or_else(|| error(&name))?.to_owned());
         }
         let mut content = source(&name).ok_or_else(|| error(&name))?.to_owned();
+        if lune && name == "Scheduler" {
+            content = content.replace("require(script.Parent.Services)", "require(\"./Services\")");
+        }
         if lune && name == "Maid" {
             content = content.replace(
                 "require(script.Parent.vendor.Trove)",
@@ -102,6 +106,13 @@ mod tests {
         );
         assert!(
             String::from_utf8_lossy(&files["Maid.luau"]).contains("require(\"./vendor/Trove\")")
+        );
+        let scheduler: BTreeMap<_, _> =
+            collect(&["Scheduler"], true).unwrap().into_iter().collect();
+        assert_eq!(scheduler.len(), 2);
+        assert!(
+            String::from_utf8_lossy(&scheduler["Scheduler.luau"])
+                .contains("require(\"./Services\")")
         );
         assert!(collect(&["missing"], false).is_err());
     }

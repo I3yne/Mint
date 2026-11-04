@@ -289,3 +289,7 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 ### M6 reactive fields
 - Reactive scalar fields synthesize typed change signals and line-preserving assignment instrumentation, with equality suppression, inherited writes, handler reentrancy guards, and debug warnings. Named bracket writes work; unsafe multi/dynamic assignments report MINT0720/MINT0722.
 - Lune, Rojo, `mint check`, both solvers and source-map tests pass; opt-in `read` is enforced by the new solver (D019/S01). Enum reactive types await M7; external writes are not instrumented.
+
+### M6 scheduler foundation
+- Added deterministic per-event/side topological sorting, priority/name tie-breaking and cycle/missing/duplicate diagnostics. A real Scheduler lazily connects once per event, uses swap-removal, and isolates debug calls or release batches.
+- Standalone Lune tests exercise ordering, removals during dispatch and error isolation; both analyzers pass. Generated handler registration, side schedules and bootstrap are not wired yet.
