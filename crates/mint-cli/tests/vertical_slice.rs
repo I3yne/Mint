@@ -822,3 +822,51 @@ fn runtime_asset_collision_does_not_overwrite_source() {
     assert!(!root.join("out/shared/Mint/Object.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn signals_reject_event_names_and_inherited_conflicts() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(&source, "signal Heartbeat(dt: number)\n").unwrap();
+    let result = build();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0712"));
+    fs::write(&source, "className Test\nsignal Hit(amount: number)\n").unwrap();
+    fs::write(root.join("src/Child.mint"), "extends Test\nvar Hit := 1\n").unwrap();
+    let result = build();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0210"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn signal_parameter_types_are_project_dependencies() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Token.mint"), "className Token\n").unwrap();
+    fs::write(root.join("src/Source.mint"), "signal Hit(target: Token)\n").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Source.luau")).unwrap();
+    assert!(generated.contains("require(\"./Token\")"));
+    assert!(generated.contains("__mint_Signal.Signal<Token>"));
+    fs::remove_dir_all(root).unwrap();
+}

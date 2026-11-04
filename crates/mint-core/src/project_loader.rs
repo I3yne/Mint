@@ -107,6 +107,20 @@ pub fn index_sources(
     // Bodies that need the Mint prepass are deferred to the M2 parser gate.
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
+        let inherited = if schema.parent == "Object" {
+            None
+        } else {
+            let relative = inputs[id]
+                .0
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(&schema.parent)
+                .with_extension("mint");
+            index
+                .resolve(&schema.parent, &schema.side)
+                .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
+                .map(|parent| &parsed[parent].header.schema)
+        };
         for function in &class.functions {
             let file_locals =
                 crate::codegen::file_locals_before(class, &inputs[id].1, function.header.start);
@@ -129,7 +143,25 @@ pub fn index_sources(
             if let Ok(references) = free_references(&body, &params, function.line) {
                 for reference in references {
                     if schema.fields.iter().any(|f| f.name == reference.name)
+                        || schema
+                            .signals
+                            .iter()
+                            .any(|signal| signal.name == reference.name)
                         || schema.methods.iter().any(|m| m.name == reference.name)
+                        || inherited.is_some_and(|parent| {
+                            parent
+                                .signals
+                                .iter()
+                                .any(|signal| signal.name == reference.name)
+                                || parent
+                                    .fields
+                                    .iter()
+                                    .any(|field| !field.private && field.name == reference.name)
+                                || parent.methods.iter().any(|method| {
+                                    !matches!(method.kind, MethodKind::Private)
+                                        && method.name == reference.name
+                                })
+                        })
                         || file_locals.contains(&reference.name)
                         || crate::sides::is_service(&reference.name)
                     {
@@ -339,6 +371,18 @@ pub fn index_sources(
                 type_expression(ty, at);
             }
         }
+        for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
+            let header = &source[range.clone()];
+            let mut position = 0;
+            for ty in signal.params.iter().filter_map(|p| p.type_name.as_deref()) {
+                let at = header[position..]
+                    .find(ty)
+                    .map(|offset| position + offset)
+                    .unwrap_or(0);
+                position = at + ty.len();
+                type_expression(ty, range.start + at);
+            }
+        }
         for function in &class.functions {
             let header = &source[function.header.clone()];
             let mut position = 0;
@@ -451,6 +495,18 @@ pub fn index_sources(
                     .map(|offset| decl.range.start + offset)
                     .unwrap_or(decl.range.start);
                 type_expression(ty, at);
+            }
+        }
+        for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
+            let header = &source[range.clone()];
+            let mut position = 0;
+            for ty in signal.params.iter().filter_map(|p| p.type_name.as_deref()) {
+                let at = header[position..]
+                    .find(ty)
+                    .map(|offset| position + offset)
+                    .unwrap_or(0);
+                position = at + ty.len();
+                type_expression(ty, range.start + at);
             }
         }
         for function in &class.functions {
@@ -631,6 +687,10 @@ pub fn index_sources(
                     if crate::sides::is_service(&reference.name)
                         && !locals.contains(&reference.name)
                         && !schema.fields.iter().any(|f| f.name == reference.name)
+                        && !schema
+                            .signals
+                            .iter()
+                            .any(|signal| signal.name == reference.name)
                         && !schema.methods.iter().any(|m| m.name == reference.name)
                     {
                         let span = lowered.original_span(

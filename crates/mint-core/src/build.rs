@@ -250,10 +250,17 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                 || parents[id].is_some_and(|parent| parsed[parent].header.schema.uses_maid)
         })
         .collect();
+    let uses_signal: Vec<bool> = parsed
+        .iter()
+        .map(|class| !class.header.schema.signals.is_empty())
+        .collect();
     if uses_runtime.iter().any(|used| *used) {
         let mut modules = vec!["Object"];
         if uses_maid.iter().any(|used| *used) {
             modules.push("Maid");
+        }
+        if uses_signal.iter().any(|used| *used) {
+            modules.push("Signal");
         }
         for (name, contents) in
             crate::runtime_assets::collect(&modules, target_kind == BuildTarget::Lune)?
@@ -336,6 +343,22 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         } else {
             None
         };
+        let signal_require = if uses_signal[id] {
+            let signal_path = out.join("shared/Mint/Signal.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &signal_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &signal_path)
+            })
+        } else {
+            None
+        };
         let target = output_path(id);
         let mut map_path = cache
             .join("maps")
@@ -358,7 +381,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
             "source": source, "path": path, "dependencies": dependencies,
             "parentRequire": require, "imports": import_key, "services": service_names,
-            "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require,
+            "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require,
         }))
         .expect("cache key serializes");
         let cached = if compiler_hash.is_some() {
@@ -384,6 +407,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                     .map(|object_require| codegen::Runtime {
                         object_require,
                         maid_require: maid_require.as_deref(),
+                        signal_require: signal_require.as_deref(),
                         debug: config.mode == crate::config::Mode::Debug,
                     }),
             )?;

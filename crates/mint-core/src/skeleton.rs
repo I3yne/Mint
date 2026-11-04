@@ -13,6 +13,7 @@ pub struct ParsedClass {
     pub header: Header,
     pub fields: Vec<FieldDecl>,
     pub functions: Vec<FunctionDecl>,
+    pub signal_ranges: Vec<Range<usize>>,
     pub passthrough: Vec<Range<usize>>,
 }
 #[derive(Debug)]
@@ -267,7 +268,8 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
         .iter()
         .filter(|t| !t.trivia && !t.text.is_empty() && t.span.start >= header.member_offset)
         .collect();
-    let (mut fields, mut functions, mut passthrough) = (vec![], vec![], vec![]);
+    let (mut fields, mut functions, mut signal_ranges, mut passthrough) =
+        (vec![], vec![], vec![], vec![]);
     let (mut i, mut names) = (0, BTreeSet::new());
     let mut pending_annotations: Vec<String> = Vec::new();
     while i < ts.len() {
@@ -501,6 +503,7 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
                         "remove trailing tokens",
                     ));
                 }
+                signal_ranges.push(ts[start].span.start..line_end(source, ts[start].span.start));
                 header.schema.signals.push(Signal {
                     name,
                     params,
@@ -729,6 +732,7 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
         header,
         fields,
         functions,
+        signal_ranges,
         passthrough,
     })
 }

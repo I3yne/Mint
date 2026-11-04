@@ -574,6 +574,7 @@ pub struct Parent<'a> {
 pub struct Runtime<'a> {
     pub object_require: &'a str,
     pub maid_require: Option<&'a str>,
+    pub signal_require: Option<&'a str>,
     pub debug: bool,
 }
 
@@ -620,7 +621,6 @@ pub fn compile_project(
         || !schema.tags.is_empty()
         || schema.dynamic_tags
         || !schema.tracked_tags.is_empty()
-        || !schema.signals.is_empty()
         || !schema.ons.is_empty()
     {
         return Err(err(
@@ -628,9 +628,136 @@ pub fn compile_project(
             source,
             Span::new(source, 0, 0),
             "MINT0101",
-            "this build requires a resolved parent and does not yet support pooling, tags, signals or handlers",
+            "this build requires a resolved parent and does not yet support pooling, tags or handlers",
             "remove the unsupported feature until its milestone is implemented",
         ));
+    }
+    if !schema.signals.is_empty()
+        && runtime
+            .as_ref()
+            .and_then(|runtime| runtime.signal_require)
+            .is_none()
+    {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "signals require the Signal runtime",
+            "compile as part of a project",
+        ));
+    }
+    let event_data: serde_json::Value =
+        serde_json::from_str(include_str!("../../../data/events.json")).expect("event data");
+    for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
+        let span = Span::new(source, range.start, range.end);
+        if event_data["events"]
+            .as_array()
+            .is_some_and(|events| events.iter().any(|event| event["name"] == signal.name))
+        {
+            return Err(err(
+                path,
+                source,
+                span,
+                "MINT0712",
+                format!("signal '{}' conflicts with an event name", signal.name),
+                "rename the signal",
+            ));
+        }
+        if signal.name.starts_with("__")
+            || matches!(
+                signal.name.as_str(),
+                "new" | "is" | "cast" | "Destroy" | "maid"
+            )
+            || signal.params.iter().any(|p| p.default.is_some())
+        {
+            return Err(err(
+                path,
+                source,
+                span,
+                "MINT0101",
+                "invalid signal name or default parameter",
+                "rename the signal or remove parameter defaults",
+            ));
+        }
+        if let Some(parent) = &parent
+            && (parent
+                .class
+                .header
+                .schema
+                .fields
+                .iter()
+                .any(|f| f.name == signal.name)
+                || parent
+                    .class
+                    .header
+                    .schema
+                    .methods
+                    .iter()
+                    .any(|m| m.name == signal.name)
+                || parent
+                    .class
+                    .header
+                    .schema
+                    .signals
+                    .iter()
+                    .any(|s| s.name == signal.name))
+        {
+            return Err(err(
+                path,
+                source,
+                span,
+                "MINT0210",
+                format!(
+                    "signal '{}' conflicts with an inherited member",
+                    signal.name
+                ),
+                "rename the signal",
+            ));
+        }
+    }
+    if let Some(parent) = &parent {
+        for field in &class.fields {
+            if parent
+                .class
+                .header
+                .schema
+                .signals
+                .iter()
+                .any(|signal| signal.name == field.name)
+            {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, field.range.start, field.range.end),
+                    "MINT0210",
+                    format!("field '{}' conflicts with an inherited signal", field.name),
+                    "rename the field",
+                ));
+            }
+        }
+        for function in &class.functions {
+            if parent
+                .class
+                .header
+                .schema
+                .signals
+                .iter()
+                .any(|signal| signal.name == function.name)
+            {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, function.header.start, function.header.end),
+                    "MINT0210",
+                    format!(
+                        "function '{}' conflicts with an inherited signal",
+                        function.name
+                    ),
+                    "rename the function",
+                ));
+            }
+        }
     }
     for hook in class
         .functions
@@ -871,6 +998,14 @@ pub fn compile_project(
         }
         offset += line.len();
     }
+    for range in &class.signal_ranges {
+        edits.push(Edit {
+            start: range.start,
+            end: range.end,
+            text: String::new(),
+            mapping: None,
+        });
+    }
     let mut field_names = schema
         .fields
         .iter()
@@ -887,6 +1022,18 @@ pub fn compile_project(
                 .iter()
                 .filter(|f| !f.private && !f.is_static)
                 .map(|f| f.name.clone()),
+        );
+    }
+    field_names.extend(schema.signals.iter().map(|signal| signal.name.clone()));
+    if let Some(parent) = &parent {
+        field_names.extend(
+            parent
+                .class
+                .header
+                .schema
+                .signals
+                .iter()
+                .map(|signal| signal.name.clone()),
         );
     }
     // Plain file-level helpers are not rewritten. Reject captures of class
@@ -1380,6 +1527,11 @@ pub fn compile_project(
         .filter(|service| !class.header.services.contains(service))
         .map(|service| format!("local {service} = game:GetService(\"{service}\"); "))
         .collect::<String>();
+    let signal_prologue = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.signal_require)
+        .map(|require| format!("local __mint_Signal = {require}; "))
+        .unwrap_or_default();
     let maid_prologue = runtime
         .as_ref()
         .and_then(|runtime| runtime.maid_require)
@@ -1394,7 +1546,7 @@ pub fn compile_project(
         .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; "))
         .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
+        "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -1412,6 +1564,18 @@ pub fn compile_project(
             public.push_str(", ");
         }
         public.push_str(&format!("Destroy: (self: {name}) -> ()"));
+    }
+    for signal in &schema.signals {
+        if !public.is_empty() {
+            public.push_str(", ");
+        }
+        let types = signal
+            .params
+            .iter()
+            .map(|param| param.type_name.as_deref().unwrap_or("any"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        public.push_str(&format!("{}: __mint_Signal.Signal<{types}>", signal.name));
     }
     for m in schema
         .methods
@@ -1464,7 +1628,7 @@ pub fn compile_project(
         .map(|p| p.name.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let values = class
+    let mut values = class
         .fields
         .iter()
         .zip(&schema.fields)
@@ -1489,6 +1653,12 @@ pub fn compile_project(
         })
         .collect::<Vec<_>>()
         .join(", ");
+    for signal in &schema.signals {
+        if !values.is_empty() {
+            values.push_str(", ");
+        }
+        values.push_str(&format!("{} = __mint_Signal.new()", signal.name));
+    }
     if used_as_parent {
         out.push_str(&format!(
             "function {name}.__fields(): any\n    return {{ {values} }}\nend\n"
@@ -1526,7 +1696,7 @@ pub fn compile_project(
         out.push_str(&format!("{name}.__methods = {{ {entries} }}\n"));
     }
     let initialization = if parent.is_some() {
-        let assignments = class
+        let mut assignments = class
             .fields
             .iter()
             .zip(&schema.fields)
@@ -1545,6 +1715,12 @@ pub fn compile_project(
                 format!("    __mint_fields.{} = {}\n", f.name, value)
             })
             .collect::<String>();
+        for signal in &schema.signals {
+            assignments.push_str(&format!(
+                "    __mint_fields.{} = __mint_Signal.new()\n",
+                signal.name
+            ));
+        }
         format!(
             "    local __mint_fields = (__mint_parent :: any).__fields()\n{assignments}    local self = (setmetatable(__mint_fields, {name}) :: any) :: {name}Internal\n"
         )
@@ -1560,6 +1736,19 @@ pub fn compile_project(
     out.push_str(&format!(
         "function {name}.new({decl}): {name}\n{initialization}"
     ));
+    let signal_names = parent
+        .as_ref()
+        .into_iter()
+        .flat_map(|p| p.class.header.schema.signals.iter())
+        .chain(schema.signals.iter())
+        .map(|signal| format!("self.{} :: any", signal.name))
+        .collect::<Vec<_>>();
+    if !signal_names.is_empty() {
+        out.push_str(&format!(
+            "    (self :: any).__signals = {{ {} }}\n",
+            signal_names.join(", ")
+        ));
+    }
     if runtime
         .as_ref()
         .is_some_and(|runtime| runtime.maid_require.is_some())

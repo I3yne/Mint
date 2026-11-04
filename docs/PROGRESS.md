@@ -277,3 +277,7 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 - Every project class derives from Object, with root `super`, typed `is`/`cast`, debug/release `Destroy`, reentrancy and child-before-parent hooks. Explicit `super._destroy()` does not run the parent hook twice.
 - `@ready` fields initialize in declaration order (parent before child) before asynchronously scheduled `_ready`; direct `_init` access is MINT0501 and direct yields warn MINT0420. Maid is allocated only for unshadowed use and cleaned on Destroy.
 - Lifecycle Lune, dual-solver, `mint check` and Rojo tests cover inheritance, cleanup, scheduling and debug behavior; collision and lexical-shadow regressions pass. `scripts/check-all.sh` passed at the M5 boundary (fallback tool versions).
+
+### M6 signals
+- `signal` declarations now emit typed, per-instance SignalPlus objects, including inherited signals; Destroy cleans them up. Parameter type dependencies enter the project graph, and event-name/inherited collisions are diagnosed.
+- A generated inheritance fixture passes Lune with the real vendor, Rojo build, `mint check`, and both solvers apart from the documented D018 vendor warnings. Handler forms, reactive fields, scheduler, tags and bootstrap remain next.
