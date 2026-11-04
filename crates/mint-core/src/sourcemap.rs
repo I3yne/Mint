@@ -121,6 +121,39 @@ impl SourceMap {
             generated,
         }
     }
+    /// Assign one generated line to its source declaration without overlapping ranges.
+    pub fn map_generated_line(&mut self, line: usize, source_line: usize, reference: String) {
+        let mut result = Vec::new();
+        for range in self.generated.drain(..) {
+            if line < range.start || line > range.end {
+                result.push(range);
+                continue;
+            }
+            if range.start < line {
+                result.push(GeneratedRange {
+                    start: range.start,
+                    end: line - 1,
+                    reference: range.reference.clone(),
+                    map_to: range.map_to,
+                });
+            }
+            result.push(GeneratedRange {
+                start: line,
+                end: line,
+                reference: reference.clone(),
+                map_to: source_line,
+            });
+            if line < range.end {
+                result.push(GeneratedRange {
+                    start: line + 1,
+                    end: range.end,
+                    reference: range.reference,
+                    map_to: range.map_to,
+                });
+            }
+        }
+        self.generated = result;
+    }
     pub fn lookup(&self, line: usize, column: usize) -> Option<(usize, usize)> {
         if line == 0 || column == 0 {
             return None;

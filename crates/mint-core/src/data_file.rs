@@ -239,6 +239,15 @@ mod tests {
 /// Emit a standalone data module without moving or removing user lines.
 /// Generated constructor code is appended after the original declaration.
 pub fn emit(path: &Path, source: &str) -> Result<(String, Vec<usize>)> {
+    emit_with_imports(path, source, &[], &[])
+}
+
+pub fn emit_with_imports(
+    path: &Path,
+    source: &str,
+    imports: &[crate::codegen::Import<'_>],
+    services: &[&str],
+) -> Result<(String, Vec<usize>)> {
     let data = parse(path, source)?;
     let tokens = tokenize(path, source)?;
     let significant: Vec<_> = tokens
@@ -258,12 +267,24 @@ pub fn emit(path: &Path, source: &str) -> Result<(String, Vec<usize>)> {
         .find(|token| token.span.end == data.span.end && token.text == "end")
         .expect("data end");
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut prologue = String::new();
+    for service in services {
+        prologue.push_str(&format!(
+            "local {service} = game:GetService(\"{service}\"); "
+        ));
+    }
+    for import in imports {
+        prologue.push_str(&format!(
+            "local {0} = {1}; type {0} = {0}.{0}; ",
+            import.name, import.require
+        ));
+    }
     match data.kind {
         DataKind::Enum => {
             edits.push((
                 header.span.start,
                 name.span.end,
-                format!("local {} = table.freeze({{", data.name),
+                format!("{prologue}local {} = table.freeze({{", data.name),
             ));
             for member in &data.members {
                 edits.push((
@@ -281,7 +302,7 @@ pub fn emit(path: &Path, source: &str) -> Result<(String, Vec<usize>)> {
             edits.push((
                 header.span.start,
                 name.span.end,
-                format!("export type {} = {{", data.name),
+                format!("{prologue}export type {} = {{", data.name),
             ));
             for member in &data.members {
                 edits.push((
@@ -343,7 +364,18 @@ pub fn emit(path: &Path, source: &str) -> Result<(String, Vec<usize>)> {
             let fields = data
                 .members
                 .iter()
-                .map(|member| format!("{} = {}", member.name, member.name))
+                .map(|member| {
+                    if member.default.is_some() {
+                        format!(
+                            "{} = {} :: {}",
+                            member.name,
+                            member.name,
+                            member.type_name.as_deref().expect("struct type")
+                        )
+                    } else {
+                        format!("{} = {}", member.name, member.name)
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             output.push_str(&format!(

@@ -1217,3 +1217,50 @@ fn typed_tag_parameter_calls_enforce_receiver_capability_and_strict_literals() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn data_modules_import_cycle_and_minimal_runtime() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("bootstrap = true", "bootstrap = false");
+    fs::write(root.join("mint.config"), config).unwrap();
+    fs::write(
+        root.join("src/OtherName.mint"),
+        "enum State\n Idle\n Run\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Record.mint"),
+        "struct Record\n state: State = State.Idle\nend\n",
+    )
+    .unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let registry = fs::read_to_string(root.join("out/shared/Classes.luau")).unwrap();
+    assert!(registry.contains("State = ") && registry.contains("Record = "));
+    assert!(!root.join("out/shared/Mint/Object.luau").exists());
+    let record = fs::read_to_string(root.join("out/shared/Record.luau")).unwrap();
+    assert!(record.contains("require(\"./OtherName\")"));
+    fs::write(
+        root.join("src/OtherName.mint"),
+        "struct State\n record: Record\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0601"));
+    fs::remove_dir_all(root).unwrap();
+}

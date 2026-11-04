@@ -145,3 +145,7 @@ Under `tagsStrict`, direct unshadowed bare or `self:` calls to `HasTag`/`AddTag`
 ## D029 — Typed tag parameter diagnostics
 
 Direct `other:AddTag`/`RemoveTag` and simple literal checks now also apply when `other` is a method parameter with an explicit, visible Mint class type. Inherited dynamic capability is considered, lexical shadowing is respected, and cache keys include visible class capabilities. Arbitrary local/type aliases, field receivers, escaped strings and untyped values cannot be reliably determined without type checking and remain analyzer/runtime responsibilities; D028's narrower description is superseded for explicitly typed parameters.
+
+## D030 — Standalone data modules in the project index
+
+Enum and struct files are indexed under their declared name, use shared side (their syntax has no side header), participate in duplicate-name checks, imports, registries and dependency cycles, and cannot be extended as classes. Data-only projects with bootstrap disabled copy no Object runtime. Struct field types/default expressions contribute project imports; defaults may use other fields/parameters, shared services and project modules. Constructors evaluate defaults on each call. Default expressions are emitted in the epilogue, with generated default lines mapped back to their member declarations; line/column mapping within a relocated expression is currently anchored to the declaration. Test goldens, `mint check`, Rojo, both solvers and Lune are in `scripts/check-data.sh`.

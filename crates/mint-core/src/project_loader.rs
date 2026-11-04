@@ -21,7 +21,22 @@ pub fn index_sources(
     let mut index = ProjectIndex::default();
     let mut parsed = Vec::new();
     for (path, source) in inputs {
-        let class = skeleton::parse_class(path, source, default_side.clone())?;
+        let header = crate::parser::parse_header(path, source, default_side.clone())?;
+        let class = if header.kind == crate::parser::FileKind::Class {
+            skeleton::parse_class(path, source, default_side.clone())?
+        } else {
+            let data = crate::data_file::parse(path, source)?;
+            let mut header = header;
+            header.schema.name = data.name.clone();
+            header.schema.class_name = Some(data.name);
+            skeleton::ParsedClass {
+                header,
+                fields: vec![],
+                functions: vec![],
+                signal_ranges: vec![],
+                passthrough: vec![],
+            }
+        };
         let declaration = class
             .header
             .schema
@@ -85,6 +100,17 @@ pub fn index_sources(
             )
             .into());
         };
+        if parsed[target].header.kind != crate::parser::FileKind::Class {
+            return Err(Diagnostic::error(
+                "MINT0202",
+                &inputs[id].0,
+                &inputs[id].1,
+                Span::new(&inputs[id].1, 0, 0),
+                format!("'{}' is a data module, not a class", parent),
+                "extend a class instead of an enum or struct",
+            )
+            .into());
+        }
         if !side.sees(&index.classes()[target].schema.side) {
             return Err(Diagnostic::error(
                 "MINT0903",
@@ -1017,6 +1043,68 @@ pub fn index_sources(
                     "move this class to the required side",
                 )
                 .into());
+            }
+        }
+    }
+    // Data field types and defaults can reference other project modules too.
+    for (id, class) in parsed
+        .iter()
+        .enumerate()
+        .filter(|(_, class)| class.header.kind == crate::parser::FileKind::Struct)
+    {
+        let (path, source) = &inputs[id];
+        let data = crate::data_file::parse(path, source)?;
+        for member in &data.members {
+            let mut names = Vec::new();
+            if let Some(ty) = member.type_name.as_deref() {
+                let chunk = format!("type __MintField = {ty}");
+                if let Some(found) = type_references(&chunk) {
+                    names.extend(found.into_iter().map(|reference| reference.name));
+                }
+            }
+            if let Some(default) = member.default.as_deref()
+                && let Ok(found) = free_references(&format!("\nreturn {default}"), &[], 1)
+            {
+                names.extend(found.into_iter().map(|reference| reference.name));
+            }
+            for name in names {
+                if data.members.iter().any(|field| field.name == name) || name == data.name {
+                    continue;
+                }
+                if let Some(target) = index.resolve(&name, &class.header.schema.side) {
+                    if target != id {
+                        index
+                            .add_value_import(id, target)
+                            .expect("visible data dependency");
+                    }
+                } else if index
+                    .classes()
+                    .iter()
+                    .any(|entry| entry.schema.class_name.as_deref() == Some(&name))
+                {
+                    return Err(Diagnostic::error(
+                        "MINT0903",
+                        path,
+                        source,
+                        member.span.clone(),
+                        format!("data dependency '{name}' is not visible on the shared side"),
+                        "use a shared dependency",
+                    )
+                    .into());
+                } else if crate::sides::is_service(&name) {
+                    if let Some(side) = crate::sides::required_side(&name) {
+                        return Err(Diagnostic::error(
+                            "MINT0903",
+                            path,
+                            source,
+                            member.span.clone(),
+                            format!("service '{name}' requires the {} side", side.as_str()),
+                            "use a shared service in data modules",
+                        )
+                        .into());
+                    }
+                    index.add_service(id, &name);
+                }
             }
         }
     }

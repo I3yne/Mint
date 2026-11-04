@@ -273,7 +273,10 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         target
     };
     // Every Mint class derives from Object, even when it has no hooks.
-    let uses_runtime = vec![true; parsed.len()];
+    let uses_runtime: Vec<bool> = parsed
+        .iter()
+        .map(|class| class.header.kind == crate::parser::FileKind::Class)
+        .collect();
     let uses_maid: Vec<bool> = parsed
         .iter()
         .enumerate()
@@ -567,35 +570,61 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
             entry
         } else {
             compiled_count += 1;
-            let (output, compiled, offsets) = codegen::compile_project(
-                path,
-                source,
-                config.default_side.clone(),
-                parent,
-                parents.contains(&Some(id)),
-                &imports,
-                &service_names,
-                object_require
-                    .as_deref()
-                    .map(|object_require| codegen::Runtime {
-                        object_require,
-                        maid_require: maid_require.as_deref(),
-                        signal_require: signal_require.as_deref(),
-                        scheduler_require: scheduler_require.as_deref(),
-                        schedule_require: schedule_require.as_deref(),
-                        mint_require: mint_require.as_deref(),
-                        strict_tags: config.tags_strict.then_some(config.tags.as_slice()),
-                        tag_classes: &tag_classes,
-                        read_modifier: config.use_read_modifier,
-                        debug: config.mode == crate::config::Mode::Debug,
-                    }),
-            )?;
+            let (output, offsets) = if class.header.kind == crate::parser::FileKind::Class {
+                let (output, _compiled, offsets) = codegen::compile_project(
+                    path,
+                    source,
+                    config.default_side.clone(),
+                    parent,
+                    parents.contains(&Some(id)),
+                    &imports,
+                    &service_names,
+                    object_require
+                        .as_deref()
+                        .map(|object_require| codegen::Runtime {
+                            object_require,
+                            maid_require: maid_require.as_deref(),
+                            signal_require: signal_require.as_deref(),
+                            scheduler_require: scheduler_require.as_deref(),
+                            schedule_require: schedule_require.as_deref(),
+                            mint_require: mint_require.as_deref(),
+                            strict_tags: config.tags_strict.then_some(config.tags.as_slice()),
+                            tag_classes: &tag_classes,
+                            read_modifier: config.use_read_modifier,
+                            debug: config.mode == crate::config::Mode::Debug,
+                        }),
+                )?;
+                (output, offsets)
+            } else {
+                crate::data_file::emit_with_imports(path, source, &imports, &service_names)?
+            };
             let source_rel = path
                 .strip_prefix(&root)
                 .expect("source under root")
                 .to_string_lossy()
                 .replace('\\', "/");
-            let map = SourceMap::from_offsets(source_rel, source, &output, &offsets, &compiled);
+            let mut map = SourceMap::from_offsets(source_rel, source, &output, &offsets, class);
+            if class.header.kind == crate::parser::FileKind::Struct {
+                let data = crate::data_file::parse(path, source)?;
+                for member in data
+                    .members
+                    .iter()
+                    .filter(|member| member.default.is_some())
+                {
+                    let prefix = format!("    if {} == nil then ", member.name);
+                    if let Some((line, _)) = output
+                        .lines()
+                        .enumerate()
+                        .find(|(_, line)| line.starts_with(&prefix))
+                    {
+                        map.map_generated_line(
+                            line + 1,
+                            member.span.line,
+                            format!("{}.new.{}", data.name, member.name),
+                        );
+                    }
+                }
+            }
             let map = serde_json::to_string_pretty(&map).expect("source map serializes");
             crate::storage::Artifact {
                 version: 1,
