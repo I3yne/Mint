@@ -55,9 +55,9 @@ Implement strict config parsing with stable diagnostics; a contextual skeleton l
 - [x] Lune e2e tests for classes/inheritance/lifecycle
 
 ### M6: Events
-- [ ] `signal`, `on` (all forms), `reactive var`, tags (class-level, dynamic, tracked)
-- [ ] Scheduler, schedule generation with ordering, startup phases, bootstrap scripts, debug/release modes, leak report
-- [ ] Benchmarks for pcall strategy and scheduler overhead
+- [x] `signal`, `on` (all forms), `reactive var`, tags (class-level, dynamic, tracked). Enum reactive types belong to M7; tag static-analysis limits are documented in D028–D029.
+- [x] Scheduler, schedule generation with ordering, startup phases, bootstrap scripts, debug/release modes, leak report
+- [x] Benchmarks for pcall strategy and scheduler overhead (D023; Studio verification S04)
 
 ### M7: Data and syntax sugar
 - [ ] `enum`, `struct` files, `match` (+ exhaustiveness), `service` + auto-service
@@ -313,3 +313,7 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 **M6 incremental — strict tag literals:** `tagsStrict` now checks simple literal tags in scoped bare/self tag API calls and `Mint.getTagged`, with MINT0731 and shadowing regression coverage (D028). Escaped/dynamic strings and typed other-instance calls remain pending. Workspace tests/clippy and full `scripts/check-all.sh` pass. Next: typed-reference diagnostics, Studio instructions and remaining M6 verification, then M7–M12.
 
 **M6 incremental — typed tag parameters:** Direct calls on explicitly Mint-class-typed method parameters now receive MINT0730/MINT0731, respecting inheritance, shadowing and cache invalidation (D029). Escaped/dynamic strings, arbitrary typed locals/fields and aliases remain outside this targeted check. Added paste-ready tag Studio verification S18. Full `scripts/check-all.sh` and clippy passed. Next: reconcile M6 acceptance/benchmarks, then M7–M12.
+
+## Active milestone plan — M7
+
+Implement standalone enum/struct emission with line preservation, then integrate those files into the side-aware project index, registries, imports and build pipeline. Complete match exhaustiveness and enum reactive types; retain existing service/auto-service coverage. Add golden, Lune, Rojo, source-map and both-solver checks. M6 full suite passed at 725f1e9; owner-only verification remains in STUDIO_TODO.
