@@ -345,3 +345,5 @@ Implement and test Timer, Spring and TweenHelper with Services mocks and depende
 ## Active milestone plan — M10
 
 Implement declarative plugin loading, validation/dependency order, schema-aware templates, annotation ownership and hook ordering, then Input and Component with generated Roblox/Lune fixtures and service mocks. Reserve replication annotations; verify both solvers and preserve the zero-cost baseline. Continue to M11–M12 without waiting for Studio.
+
+**M10 incremental — plugin foundation:** Added a declarative plugin config loader with dependency/cycle/ownership/path validation and a deterministic schema template subset supporting nested loops and conditionals (D036). Unit tests and clippy pass. It is not yet connected to builds; next integrate schemas/annotations/hooks/provided modules and implement Input and Component, then M11–M12.

@@ -1,0 +1,431 @@
+//! Declarative plugins: configuration, dependency validation, and safe templates.
+pub mod template;
+
+use crate::{
+    config::{Side, valid_identifier},
+    diagnostics::{Diagnostic, Diagnostics, Result, Span},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug)]
+pub struct Annotation {
+    pub name: String,
+    pub target: String,
+}
+#[derive(Clone, Debug)]
+pub struct ProvidedModule {
+    pub name: String,
+    pub side: Side,
+    pub path: PathBuf,
+    pub source: String,
+}
+#[derive(Clone, Debug)]
+pub struct AddedField {
+    pub name: String,
+    pub type_name: String,
+}
+#[derive(Clone, Debug)]
+pub struct Plugin {
+    pub name: String,
+    pub annotations: Vec<Annotation>,
+    pub fields: Vec<AddedField>,
+    pub modules: Vec<ProvidedModule>,
+    pub hooks: BTreeMap<String, String>,
+    pub templates: BTreeMap<String, String>,
+    pub requires: Vec<String>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct PluginSet {
+    pub plugins: Vec<Plugin>,
+}
+fn error(path: &Path, text: &str, line: usize, message: impl Into<String>) -> Diagnostics {
+    Diagnostic::error(
+        "MINT0001",
+        path,
+        text,
+        Span::line(text, line),
+        message,
+        "correct the plugin configuration or its files",
+    )
+    .into()
+}
+fn list(value: &str) -> impl Iterator<Item = &str> {
+    value.split(',').map(str::trim).filter(|s| !s.is_empty())
+}
+fn read_plugin_file(
+    root: &Path,
+    config: &Path,
+    source: &str,
+    line: usize,
+    name: &str,
+) -> Result<(PathBuf, String)> {
+    let relative = Path::new(name);
+    if relative.is_absolute()
+        || relative
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(error(
+            config,
+            source,
+            line,
+            format!("invalid plugin path '{name}'"),
+        ));
+    }
+    let base =
+        std::fs::canonicalize(root).map_err(|e| error(config, source, line, e.to_string()))?;
+    let path = std::fs::canonicalize(root.join(relative))
+        .map_err(|e| error(config, source, line, format!("plugin file '{name}': {e}")))?;
+    if !path.starts_with(&base) {
+        return Err(error(
+            config,
+            source,
+            line,
+            "plugin file escapes its directory",
+        ));
+    }
+    let text =
+        std::fs::read_to_string(&path).map_err(|e| error(config, source, line, e.to_string()))?;
+    if text.len() > 1_000_000 {
+        return Err(error(
+            config,
+            source,
+            line,
+            "plugin file exceeds one megabyte",
+        ));
+    }
+    Ok((path, text))
+}
+fn parse_plugin(root: &Path, expected: &str) -> Result<Plugin> {
+    let path = root.join("plugin.config");
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        error(
+            &path,
+            "",
+            1,
+            format!("cannot read plugin '{expected}': {e}"),
+        )
+    })?;
+    let mut values = BTreeMap::new();
+    for (index, raw) in text.lines().enumerate() {
+        let line = raw.split("--").next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| error(&path, &text, index + 1, "expected key = value"))?;
+        let key = key.trim();
+        if !matches!(
+            key,
+            "name"
+                | "annotations"
+                | "provides"
+                | "adds.field"
+                | "hook.init"
+                | "hook.ready"
+                | "hook.destroy"
+                | "hook.epilogue"
+                | "templates"
+                | "requires"
+        ) {
+            return Err(error(
+                &path,
+                &text,
+                index + 1,
+                format!("unknown plugin key '{key}'"),
+            ));
+        }
+        if values
+            .insert(key.to_owned(), (index + 1, value.trim().to_owned()))
+            .is_some()
+        {
+            return Err(error(
+                &path,
+                &text,
+                index + 1,
+                format!("duplicate plugin key '{key}'"),
+            ));
+        }
+    }
+    let (name_line, name) = values
+        .get("name")
+        .ok_or_else(|| error(&path, &text, 1, "plugin name is required"))?;
+    if name != expected || !valid_identifier(name) {
+        return Err(error(
+            &path,
+            &text,
+            *name_line,
+            format!("plugin name must match directory '{expected}'"),
+        ));
+    }
+    let mut plugin = Plugin {
+        name: name.clone(),
+        annotations: vec![],
+        fields: vec![],
+        modules: vec![],
+        hooks: BTreeMap::new(),
+        templates: BTreeMap::new(),
+        requires: vec![],
+    };
+    if let Some((line, value)) = values.get("annotations") {
+        for item in list(value) {
+            let (name, target) = item.split_once(':').ok_or_else(|| {
+                error(
+                    &path,
+                    &text,
+                    *line,
+                    "annotations use name:field, name:func, or name:class",
+                )
+            })?;
+            if !valid_identifier(name)
+                || !matches!(target, "field" | "func" | "class")
+                || matches!(
+                    name,
+                    "ready" | "server" | "client" | "remote" | "replicated"
+                )
+            {
+                return Err(error(
+                    &path,
+                    &text,
+                    *line,
+                    format!("invalid or reserved annotation '{item}'"),
+                ));
+            }
+            plugin.annotations.push(Annotation {
+                name: name.into(),
+                target: target.into(),
+            });
+        }
+    }
+    if let Some((line, value)) = values.get("adds.field") {
+        for item in list(value) {
+            let (name, type_name) = item
+                .split_once(':')
+                .ok_or_else(|| error(&path, &text, *line, "fields use name:Type"))?;
+            let (name, type_name) = (name.trim(), type_name.trim());
+            if !valid_identifier(name) || type_name.is_empty() {
+                return Err(error(
+                    &path,
+                    &text,
+                    *line,
+                    format!("invalid added field '{item}'"),
+                ));
+            }
+            plugin.fields.push(AddedField {
+                name: name.into(),
+                type_name: type_name.into(),
+            });
+        }
+    }
+    if let Some((line, value)) = values.get("provides") {
+        for item in list(value) {
+            let mut parts = item.splitn(3, ':');
+            let (Some(name), Some(side), Some(file)) = (parts.next(), parts.next(), parts.next())
+            else {
+                return Err(error(
+                    &path,
+                    &text,
+                    *line,
+                    "provides uses Name:shared|server|client:path",
+                ));
+            };
+            if !valid_identifier(name) {
+                return Err(error(&path, &text, *line, "invalid provided module name"));
+            }
+            let side = match side {
+                "shared" => Side::Shared,
+                "server" => Side::Server,
+                "client" => Side::Client,
+                _ => return Err(error(&path, &text, *line, "invalid provided module side")),
+            };
+            let (file, source) = read_plugin_file(root, &path, &text, *line, file)?;
+            plugin.modules.push(ProvidedModule {
+                name: name.into(),
+                side,
+                path: file,
+                source,
+            });
+        }
+    }
+    for key in ["hook.init", "hook.ready", "hook.destroy", "hook.epilogue"] {
+        if let Some((line, file)) = values.get(key) {
+            let (_, content) = read_plugin_file(root, &path, &text, *line, file)?;
+            plugin.hooks.insert(key[5..].into(), content);
+        }
+    }
+    if let Some((line, files)) = values.get("templates") {
+        for file in list(files) {
+            let (_, content) = read_plugin_file(root, &path, &text, *line, file)?;
+            plugin.templates.insert(file.into(), content);
+        }
+    }
+    if let Some((line, requires)) = values.get("requires") {
+        for dependency in list(requires) {
+            if !valid_identifier(dependency) {
+                return Err(error(
+                    &path,
+                    &text,
+                    *line,
+                    format!("invalid dependency '{dependency}'"),
+                ));
+            }
+            plugin.requires.push(dependency.into());
+        }
+    }
+    Ok(plugin)
+}
+impl PluginSet {
+    pub fn load(root: &Path, names: &[String]) -> Result<Self> {
+        let config = root.join("mint.config");
+        let mut seen = BTreeSet::new();
+        let mut plugins = Vec::new();
+        for name in names {
+            if !valid_identifier(name) || name == "replication" {
+                return Err(error(
+                    &config,
+                    "",
+                    1,
+                    format!("invalid or reserved plugin '{name}'"),
+                ));
+            }
+            if !seen.insert(name.clone()) {
+                return Err(error(&config, "", 1, format!("duplicate plugin '{name}'")));
+            }
+            plugins.push(parse_plugin(&root.join("plugins").join(name), name)?);
+        }
+        let mut annotations = BTreeSet::new();
+        let mut modules = BTreeSet::new();
+        for plugin in &plugins {
+            for annotation in &plugin.annotations {
+                if !annotations.insert(annotation.name.clone()) {
+                    return Err(error(
+                        &config,
+                        "",
+                        1,
+                        format!("annotation '{}' has multiple owners", annotation.name),
+                    ));
+                }
+            }
+            for module in &plugin.modules {
+                if !modules.insert((module.name.clone(), module.side.as_str().to_owned())) {
+                    return Err(error(
+                        &config,
+                        "",
+                        1,
+                        format!(
+                            "duplicate provided module '{}' on {}",
+                            module.name,
+                            module.side.as_str()
+                        ),
+                    ));
+                }
+            }
+            for dependency in &plugin.requires {
+                if !seen.contains(dependency) {
+                    return Err(error(
+                        &config,
+                        "",
+                        1,
+                        format!(
+                            "plugin '{}' requires enabled plugin '{dependency}'",
+                            plugin.name
+                        ),
+                    ));
+                }
+            }
+        }
+        fn visit(
+            index: usize,
+            plugins: &[Plugin],
+            marks: &mut [u8],
+        ) -> std::result::Result<(), String> {
+            if marks[index] == 1 {
+                return Err(format!(
+                    "plugin dependency cycle involving '{}'",
+                    plugins[index].name
+                ));
+            }
+            if marks[index] == 2 {
+                return Ok(());
+            }
+            marks[index] = 1;
+            for dependency in &plugins[index].requires {
+                let next = plugins
+                    .iter()
+                    .position(|p| &p.name == dependency)
+                    .expect("dependencies checked");
+                visit(next, plugins, marks)?;
+            }
+            marks[index] = 2;
+            Ok(())
+        }
+        let mut marks = vec![0; plugins.len()];
+        for index in 0..plugins.len() {
+            visit(index, &plugins, &mut marks).map_err(|e| error(&config, "", 1, e))?;
+        }
+        Ok(Self { plugins })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn temp() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "mint-plugin-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(path.join("plugins")).unwrap();
+        path
+    }
+    fn plugin(root: &Path, name: &str, text: &str) {
+        let directory = root.join("plugins").join(name);
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("plugin.config"), text).unwrap();
+    }
+    #[test]
+    fn loads_templates_modules_fields_and_validates_graph() {
+        let root = temp();
+        plugin(
+            &root,
+            "alpha",
+            "name = alpha\nannotations = stamp:field\nadds.field = Counter:number\nprovides = Helper:shared:helper.luau\nhook.init = init.txt\nrequires = beta\n",
+        );
+        plugin(&root, "beta", "name = beta\n");
+        std::fs::write(root.join("plugins/alpha/helper.luau"), "return {}\n").unwrap();
+        std::fs::write(root.join("plugins/alpha/init.txt"), "self.Counter = 0\n").unwrap();
+        let set = PluginSet::load(&root, &["alpha".into(), "beta".into()]).unwrap();
+        assert_eq!(set.plugins[0].fields[0].name, "Counter");
+        assert_eq!(set.plugins[0].annotations[0].target, "field");
+        assert_eq!(set.plugins[0].modules[0].side, Side::Shared);
+        assert_eq!(set.plugins[0].hooks["init"], "self.Counter = 0\n");
+        assert!(PluginSet::load(&root, &["alpha".into()]).is_err());
+        assert!(PluginSet::load(&root, &["replication".into()]).is_err());
+        plugin(&root, "beta", "name = beta\nrequires = alpha\n");
+        assert!(PluginSet::load(&root, &["alpha".into(), "beta".into()]).is_err());
+        plugin(&root, "beta", "name = beta\nannotations = stamp:func\n");
+        assert!(PluginSet::load(&root, &["alpha".into(), "beta".into()]).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn rejects_invalid_configuration_and_path_traversal() {
+        let root = temp();
+        plugin(&root, "alpha", "name = alpha\nhook.init = ../outside\n");
+        assert!(PluginSet::load(&root, &["alpha".into()]).is_err());
+        plugin(&root, "alpha", "name = alpha\nannotations = remote:func\n");
+        assert!(PluginSet::load(&root, &["alpha".into()]).is_err());
+        plugin(&root, "alpha", "name = alpha\nunknown = value\n");
+        assert!(PluginSet::load(&root, &["alpha".into()]).is_err());
+        plugin(&root, "alpha", "name = wrong\n");
+        assert!(PluginSet::load(&root, &["alpha".into()]).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
