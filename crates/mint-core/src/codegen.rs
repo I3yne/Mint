@@ -484,9 +484,27 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
             .warning()
         })
         .collect();
-    if let Some(init) = class.functions.iter().find(|f| f.name == "_init") {
-        let body = &source[init.body.clone()];
-        let params = init
+    for function in class.functions.iter().filter(|f| {
+        (!f.handler && f.name == "_init")
+            || (f.handler
+                && crate::schedule::event_kind(&f.name)
+                    == Some(crate::schedule::EventKind::RunService))
+    }) {
+        let (code, message, fix) = if function.handler {
+            (
+                "MINT0711",
+                "a per-frame handler should not yield",
+                "move yielding work to a separate task",
+            )
+        } else {
+            (
+                "MINT0420",
+                "_init should not yield",
+                "move yielding work to _ready",
+            )
+        };
+        let body = &source[function.body.clone()];
+        let params = function
             .params
             .iter()
             .map(|p| ParamSpec {
@@ -495,19 +513,19 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
             })
             .collect::<Vec<_>>();
         let task_references: std::collections::BTreeSet<usize> =
-            if file_locals_before(class, source, init.header.start)
+            if file_locals_before(class, source, function.header.start)
                 .iter()
                 .any(|name| name == "task")
             {
                 Default::default()
             } else {
-                prepass::transform(path, body, source, init.body.start)
+                prepass::transform(path, body, source, function.body.start)
                     .ok()
                     .and_then(|lowered| {
                         crate::body::free_references(
                             &format!("\n{}", lowered.text),
                             &params,
-                            init.line,
+                            function.line,
                         )
                         .ok()
                         .map(|refs| {
@@ -517,8 +535,8 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
                                     lowered
                                         .original_span(
                                             source,
-                                            init.body.start,
-                                            r.location.line.saturating_sub(init.line).max(1),
+                                            function.body.start,
+                                            r.location.line.saturating_sub(function.line).max(1),
                                             r.location.column,
                                         )
                                         .start
@@ -535,7 +553,7 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
                 .collect();
             for (i, token) in tokens.iter().enumerate() {
                 let task_wait = token.text == "task"
-                    && task_references.contains(&(init.body.start + token.span.start))
+                    && task_references.contains(&(function.body.start + token.span.start))
                     && (i == 0 || !matches!(tokens[i - 1].text, "." | ":"))
                     && tokens.get(i + 1).is_some_and(|t| t.text == ".")
                     && tokens.get(i + 2).is_some_and(|t| t.text == "wait")
@@ -546,16 +564,16 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
                 if task_wait || signal_wait {
                     warnings.push(
                         Diagnostic::error(
-                            "MINT0420",
+                            code,
                             path,
                             source,
                             Span::new(
                                 source,
-                                init.body.start + token.span.start,
-                                init.body.start + token.span.end,
+                                function.body.start + token.span.start,
+                                function.body.start + token.span.end,
                             ),
-                            "_init should not yield",
-                            "move yielding work to _ready",
+                            message,
+                            fix,
                         )
                         .warning(),
                     );
@@ -598,6 +616,8 @@ pub struct Runtime<'a> {
     pub object_require: &'a str,
     pub maid_require: Option<&'a str>,
     pub signal_require: Option<&'a str>,
+    pub scheduler_require: Option<&'a str>,
+    pub schedule_require: Option<&'a str>,
     pub read_modifier: bool,
     pub debug: bool,
 }
@@ -786,6 +806,7 @@ pub fn compile_project(
         }
     }
     for handler in &schema.ons {
+        let kind = crate::schedule::event_kind(&handler.target);
         let signal = schema
             .signals
             .iter()
@@ -800,19 +821,30 @@ pub fn compile_project(
                         .find(|signal| signal.name == handler.target)
                 })
             });
-        if signal.is_none() && !handler.target.contains('.') {
+        if kind == Some(crate::schedule::EventKind::Phase) {
             return Err(err(
                 path,
                 source,
                 Span::line(source, handler.line),
                 "MINT0101",
-                format!("on '{}' needs scheduler or startup support", handler.target),
-                "use an own signal or dotted event target until scheduler support is implemented",
+                "startup handlers are not yet implemented",
+                "remove this handler until bootstrap support is implemented",
             ));
         }
-        if handler.order.priority.is_some()
-            || !handler.order.before.is_empty()
-            || !handler.order.after.is_empty()
+        if kind.is_none() && signal.is_none() && !handler.target.contains('.') {
+            return Err(err(
+                path,
+                source,
+                Span::line(source, handler.line),
+                "MINT0101",
+                format!("unknown on target '{}'", handler.target),
+                "use an own signal, scheduled event or dotted event target",
+            ));
+        }
+        if kind.is_none()
+            && (handler.order.priority.is_some()
+                || !handler.order.before.is_empty()
+                || !handler.order.after.is_empty())
         {
             return Err(err(
                 path,
@@ -823,8 +855,13 @@ pub fn compile_project(
                 "remove ordering clauses",
             ));
         }
+        let count = if kind == Some(crate::schedule::EventKind::RunService) {
+            Some(crate::schedule::event_parameter_types(&handler.target).len())
+        } else {
+            signal.map(|signal| signal.params.len())
+        };
         if handler.params.iter().any(|param| param.default.is_some())
-            || signal.is_some_and(|signal| handler.params.len() > signal.params.len())
+            || count.is_some_and(|count| handler.params.len() > count)
         {
             return Err(err(
                 path,
@@ -832,20 +869,27 @@ pub fn compile_project(
                 Span::line(source, handler.line),
                 "MINT0101",
                 "invalid event handler parameters",
-                "remove defaults and do not exceed the signal parameter count",
+                "remove defaults and do not exceed the event parameter count",
             ));
         }
-        if runtime
-            .as_ref()
-            .and_then(|runtime| runtime.maid_require)
-            .is_none()
-        {
+        let runtime_ready = if kind == Some(crate::schedule::EventKind::RunService) {
+            runtime
+                .as_ref()
+                .and_then(|runtime| runtime.scheduler_require)
+                .is_some()
+        } else {
+            runtime
+                .as_ref()
+                .and_then(|runtime| runtime.maid_require)
+                .is_some()
+        };
+        if !runtime_ready {
             return Err(err(
                 path,
                 source,
                 Span::line(source, handler.line),
                 "MINT0101",
-                "event handler requires the Maid runtime",
+                "event handler requires a project runtime",
                 "compile as part of a project",
             ));
         }
@@ -1364,6 +1408,7 @@ pub fn compile_project(
         }))
         .collect();
     let mut handler_connections: Vec<String> = Vec::new();
+    let mut scheduled_handlers: Vec<(String, String)> = Vec::new();
     for f in &class.functions {
         if matches!(
             f.name.as_str(),
@@ -1483,12 +1528,18 @@ pub fn compile_project(
                     }
                 }
             }
-            let target = if signal.is_some() {
-                format!("self.{}", f.name)
-            } else {
-                let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
-                resolve_expression(path, source, base, f.line, &f.name, &context)?
-            };
+            let scheduled = crate::schedule::event_kind(&f.name)
+                == Some(crate::schedule::EventKind::RunService);
+            if scheduled {
+                for (param, ty) in effective_params
+                    .iter_mut()
+                    .zip(crate::schedule::event_parameter_types(&f.name))
+                {
+                    if param.type_name.is_none() {
+                        param.type_name = Some(ty);
+                    }
+                }
+            }
             let suffix = f
                 .name
                 .chars()
@@ -1500,20 +1551,32 @@ pub fn compile_project(
                     }
                 })
                 .collect::<String>();
-            let method = format!("__on_{}_{}", suffix, handler_connections.len());
-            let reactive = reactive_fields
-                .iter()
-                .find(|field| reactive_signal_name(field) == f.name);
-            let callback = if let Some(field) = reactive {
-                format!(
-                    "(self :: any).__reactive_{field} = true; local __ok, __error = pcall({name}.{method}, self, ...); (self :: any).__reactive_{field} = nil; if not __ok then error(__error, 0) end"
-                )
+            let method = format!(
+                "__on_{}_{}",
+                suffix,
+                handler_connections.len() + scheduled_handlers.len()
+            );
+            if scheduled {
+                scheduled_handlers.push((f.name.clone(), method.clone()));
             } else {
-                format!("{name}.{method}(self, ...)")
-            };
-            handler_connections.push(format!(
-                "self.maid:Connect(({target} :: any), function(...) if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\") then return end; {callback} end)"
-            ));
+                let target = if signal.is_some() {
+                    format!("self.{}", f.name)
+                } else {
+                    let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
+                    resolve_expression(path, source, base, f.line, &f.name, &context)?
+                };
+                let reactive = reactive_fields
+                    .iter()
+                    .find(|field| reactive_signal_name(field) == f.name);
+                let callback = if let Some(field) = reactive {
+                    format!(
+                        "(self :: any).__reactive_{field} = true; local __ok, __error = pcall({name}.{method}, self, ...); (self :: any).__reactive_{field} = nil; if not __ok then error(__error, 0) end"
+                    )
+                } else {
+                    format!("{name}.{method}(self, ...)")
+                };
+                handler_connections.push(format!("self.maid:Connect(({target} :: any), function(...) if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\") then return end; {callback} end)"));
+            }
             Some(method)
         } else {
             None
@@ -1748,6 +1811,7 @@ pub fn compile_project(
         .filter(|service| !class.header.services.contains(service))
         .map(|service| format!("local {service} = game:GetService(\"{service}\"); "))
         .collect::<String>();
+    let scheduler_prologue = runtime.as_ref().and_then(|runtime| runtime.scheduler_require.zip(runtime.schedule_require)).map(|(scheduler, schedule)| format!("local __mint_Scheduler = {scheduler}; local __mint_Schedule = {schedule}; __mint_Scheduler.configure(__mint_Schedule :: any); ")).unwrap_or_default();
     let signal_prologue = runtime
         .as_ref()
         .and_then(|runtime| runtime.signal_require)
@@ -1767,7 +1831,7 @@ pub fn compile_project(
         .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; "))
         .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
+        "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{scheduler_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -1903,6 +1967,10 @@ pub fn compile_project(
         }
         values.push_str(&format!("{} = __mint_Signal.new()", signal.name));
     }
+    let schedule_identity = schema.class_name.as_deref().unwrap_or(name);
+    for (index, (event, method)) in scheduled_handlers.iter().enumerate() {
+        out.push_str(&format!("local __mint_batch_{index} = __mint_Scheduler.register(\"{event}\", 0, {name}, \"{method}\", {}, \"{schedule_identity}\")\n", runtime.as_ref().is_some_and(|runtime| runtime.debug)));
+    }
     if used_as_parent {
         out.push_str(&format!(
             "function {name}.__fields(): any\n    return {{ {values} }}\nend\n"
@@ -1925,6 +1993,17 @@ pub fn compile_project(
             ));
             for connection in &handler_connections {
                 out.push_str(&format!("    {connection}\n"));
+            }
+            out.push_str("end\n");
+        }
+        if !scheduled_handlers.is_empty() {
+            out.push_str(&format!(
+                "function {name}.__scheduleJoin(self: {name}Internal)\n"
+            ));
+            for index in 0..scheduled_handlers.len() {
+                out.push_str(&format!(
+                    "    __mint_Scheduler.add(__mint_batch_{index}, self)\n"
+                ));
             }
             out.push_str("end\n");
         }
@@ -2024,14 +2103,28 @@ pub fn compile_project(
         .as_ref()
         .is_some_and(|p| p.class.header.schema.fields.iter().any(|field| field.ready));
     let own_ready = schema.fields.iter().any(|field| field.ready);
-    let parent_handlers = parent
-        .as_ref()
-        .is_some_and(|parent| !parent.class.header.schema.ons.is_empty());
+    let parent_handlers = parent.as_ref().is_some_and(|parent| {
+        parent
+            .class
+            .header
+            .schema
+            .ons
+            .iter()
+            .any(|handler| crate::schedule::event_kind(&handler.target).is_none())
+    });
+    let parent_scheduler = parent.as_ref().is_some_and(|parent| {
+        parent.class.header.schema.ons.iter().any(|handler| {
+            crate::schedule::event_kind(&handler.target)
+                == Some(crate::schedule::EventKind::RunService)
+        })
+    });
     if has_ready_hook
         || parent_ready
         || own_ready
         || parent_handlers
         || !handler_connections.is_empty()
+        || parent_scheduler
+        || !scheduled_handlers.is_empty()
     {
         out.push_str("    task.spawn(function()\n        if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") then return end\n");
         if parent_ready {
@@ -2048,6 +2141,14 @@ pub fn compile_project(
         }
         for connection in &handler_connections {
             out.push_str(&format!("        {connection}\n"));
+        }
+        if parent_scheduler {
+            out.push_str("        (__mint_parent :: any).__scheduleJoin(self)\n");
+        }
+        for index in 0..scheduled_handlers.len() {
+            out.push_str(&format!(
+                "        __mint_Scheduler.add(__mint_batch_{index}, self)\n"
+            ));
         }
         if has_ready_hook {
             out.push_str("        self:_ready()\n");

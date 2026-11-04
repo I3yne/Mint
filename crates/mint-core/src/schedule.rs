@@ -50,6 +50,21 @@ fn class_name(class: &ParsedClass) -> &str {
         .unwrap_or(&class.header.schema.name)
 }
 
+pub fn event_parameter_types(name: &str) -> Vec<String> {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("../../../data/events.json")).expect("event metadata");
+    data["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|event| event["name"] == name)
+        .and_then(|event| event["params"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|param| param["type"].as_str().map(str::to_owned))
+        .collect()
+}
+
 #[derive(Debug, Default)]
 pub struct Schedule {
     pub events: BTreeMap<String, Vec<String>>,
@@ -181,9 +196,8 @@ pub fn build(
     Ok(schedule)
 }
 
-pub fn emit(schedule: &Schedule) -> String {
-    let mut output =
-        "--!strict\n-- [mint] generated schedule; lower rank runs first\nreturn {\n".to_owned();
+fn table(schedule: &Schedule) -> String {
+    let mut output = "{\n".to_owned();
     for (event, names) in &schedule.events {
         output.push_str(&format!("    {event} = {{ "));
         for (rank, name) in names.iter().enumerate() {
@@ -191,8 +205,26 @@ pub fn emit(schedule: &Schedule) -> String {
         }
         output.push_str("},\n");
     }
-    output.push_str("}\n");
+    output.push('}');
     output
+}
+pub fn emit(schedule: &Schedule) -> String {
+    format!(
+        "--!strict\n-- [mint] generated schedule; lower rank runs first\nreturn {}\n",
+        table(schedule)
+    )
+}
+pub fn emit_combined(server: &Schedule, client: &Schedule, lune: bool) -> String {
+    let require = if lune {
+        "require(\"./Services\")"
+    } else {
+        "require(script.Parent.Services)"
+    };
+    format!(
+        "--!strict\n-- [mint] generated side-aware scheduler ranks\nlocal Services = {require}\nlocal server = {}\nlocal client = {}\nreturn if Services.get(\"RunService\"):IsClient() then client else server\n",
+        table(server),
+        table(client)
+    )
 }
 
 #[cfg(test)]

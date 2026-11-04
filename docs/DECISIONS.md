@@ -97,3 +97,7 @@ The unchanged SignalPlus 3.7.2 source reports generic/return errors at lines 69,
 ### D019 — Reactive instrumentation limits and `read`
 
 Reactive writes use line-preserving AST insertions; statically named `self["field"]` is supported, while dynamic `self[key]` writes in reactive classes report MINT0722 because they could silently bypass notifications. Writes from outside a class are not instrumented. `useReadModifier = true` emits read-only public reactive properties plus mutable internal fields: luau-lsp 1.70.1's new solver accepts and enforces this, while the old solver rejects `read`, so the default stays false pending Studio S01. Enum reactive types remain for M7.
+
+### D020 — Side-aware schedule selection
+
+A shared class module executes in both server and client VMs, but ordering can differ between those sides. The build emits the requested per-side `MintSchedule.luau` tables plus a generated shared selector under `Mint/` that uses `Services.get("RunService"):IsClient()`; each scheduled class configures the shared scheduler from that selector before registering. This keeps ordering correct even for instances created before bootstrap. Ready-time membership supports inherited handlers, with a distinct per-event/class swap index. Lower numeric priority wins ties; class name breaks remaining ties. Studio validation remains S04.

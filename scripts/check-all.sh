@@ -22,6 +22,7 @@ bash scripts/check-rojo-project.sh
 bash scripts/check-lifecycle.sh
 bash scripts/check-signals.sh
 bash scripts/check-scheduler.sh
+bash scripts/check-schedule-e2e.sh
 if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi

@@ -260,6 +260,36 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                 })
         })
         .collect();
+    let uses_scheduler: Vec<bool> = parsed
+        .iter()
+        .map(|class| {
+            class.header.schema.ons.iter().any(|handler| {
+                crate::schedule::event_kind(&handler.target)
+                    == Some(crate::schedule::EventKind::RunService)
+            })
+        })
+        .collect();
+    let server_schedule = crate::schedule::build(crate::config::Side::Server, &inputs, &parsed)?;
+    let client_schedule = crate::schedule::build(crate::config::Side::Client, &inputs, &parsed)?;
+    if uses_scheduler.iter().any(|used| *used) {
+        outputs.push((
+            out.join("server/MintSchedule.luau"),
+            crate::schedule::emit(&server_schedule).into_bytes(),
+        ));
+        outputs.push((
+            out.join("client/MintSchedule.luau"),
+            crate::schedule::emit(&client_schedule).into_bytes(),
+        ));
+        outputs.push((
+            out.join("shared/Mint/MintSchedule.luau"),
+            crate::schedule::emit_combined(
+                &server_schedule,
+                &client_schedule,
+                target_kind == BuildTarget::Lune,
+            )
+            .into_bytes(),
+        ));
+    }
     let uses_signal: Vec<bool> = parsed
         .iter()
         .map(|class| !class.header.schema.signals.is_empty())
@@ -271,6 +301,9 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         }
         if uses_signal.iter().any(|used| *used) {
             modules.push("Signal");
+        }
+        if uses_scheduler.iter().any(|used| *used) {
+            modules.push("Scheduler");
         }
         for (name, contents) in
             crate::runtime_assets::collect(&modules, target_kind == BuildTarget::Lune)?
@@ -369,6 +402,38 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         } else {
             None
         };
+        let scheduler_require = if uses_scheduler[id] {
+            let scheduler_path = out.join("shared/Mint/Scheduler.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &scheduler_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &scheduler_path)
+            })
+        } else {
+            None
+        };
+        let schedule_require = if uses_scheduler[id] {
+            let schedule_path = out.join("shared/Mint/MintSchedule.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &schedule_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &schedule_path)
+            })
+        } else {
+            None
+        };
         let target = output_path(id);
         let mut map_path = cache
             .join("maps")
@@ -391,7 +456,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
             "source": source, "path": path, "dependencies": dependencies,
             "parentRequire": require, "imports": import_key, "services": service_names,
-            "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require,
+            "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require,
         }))
         .expect("cache key serializes");
         let cached = if compiler_hash.is_some() {
@@ -418,6 +483,8 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                         object_require,
                         maid_require: maid_require.as_deref(),
                         signal_require: signal_require.as_deref(),
+                        scheduler_require: scheduler_require.as_deref(),
+                        schedule_require: schedule_require.as_deref(),
                         read_modifier: config.use_read_modifier,
                         debug: config.mode == crate::config::Mode::Debug,
                     }),

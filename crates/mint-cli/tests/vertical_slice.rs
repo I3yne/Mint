@@ -980,3 +980,39 @@ fn reactive_fields_reject_unsafe_writes_and_types() {
     assert!(generated.contains("self.HpChanged:Fire"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn scheduled_handlers_report_order_cycles_and_yield_warning() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let a = root.join("src/A.mint");
+    let b = root.join("src/B.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(&a, "className A\non Heartbeat(dt) after B\nend\n").unwrap();
+    fs::write(&b, "className B\non Heartbeat(dt) after A\nend\n").unwrap();
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0703"));
+    fs::write(&a, "className A\non Heartbeat(dt)\n task.wait()\nend\n").unwrap();
+    fs::write(&b, "className B\non Heartbeat(dt)\n local task = { wait = function() end }\n task.wait()\nend\n").unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr)
+            .matches("MINT0711")
+            .count(),
+        1
+    );
+    fs::remove_dir_all(root).unwrap();
+}

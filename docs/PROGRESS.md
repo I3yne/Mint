@@ -293,3 +293,7 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 ### M6 scheduler foundation
 - Added deterministic per-event/side topological sorting, priority/name tie-breaking and cycle/missing/duplicate diagnostics. A real Scheduler lazily connects once per event, uses swap-removal, and isolates debug calls or release batches.
 - Standalone Lune tests exercise ordering, removals during dispatch and error isolation; both analyzers pass. Generated handler registration, side schedules and bootstrap are not wired yet.
+
+### M6 scheduled handlers
+- Per-side topological schedules and a shared side selector now drive generated RunService handler registration; inherited instances join parent and child batches, and Destroy unregisters both. Event metadata supplies omitted parameter types and MINT0711 warns on direct yields.
+- Lune server/client e2e verifies different ranks, one connection, inherited order and cleanup; Rojo, `mint check`, both solvers and handler source maps pass. Startup phases/bootstrap and tags remain.
