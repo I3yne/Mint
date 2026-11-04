@@ -663,7 +663,7 @@ pub fn compile_project(
     }
     if (schema.parent != "Object" && parent.is_none())
         || class.header.pooled
-        || !schema.tags.is_empty()
+        || (!schema.tags.is_empty() && runtime.is_none())
         || schema.dynamic_tags
         || !schema.tracked_tags.is_empty()
     {
@@ -714,7 +714,7 @@ pub fn compile_project(
         if signal.name.starts_with("__")
             || matches!(
                 signal.name.as_str(),
-                "new" | "is" | "cast" | "Destroy" | "maid"
+                "new" | "is" | "cast" | "Destroy" | "HasTag" | "maid"
             )
             || signal.params.iter().any(|p| p.default.is_some())
         {
@@ -1061,6 +1061,7 @@ pub fn compile_project(
                 | "is"
                 | "cast"
                 | "Destroy"
+                | "HasTag"
                 | "maid"
                 | "__fields"
                 | "__methods"
@@ -1273,6 +1274,9 @@ pub fn compile_project(
         .filter(|m| matches!(m.kind, MethodKind::Public | MethodKind::Override))
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
+    if runtime.is_some() {
+        public_methods.push("HasTag".into());
+    }
     let private_methods = schema
         .methods
         .iter()
@@ -1426,6 +1430,7 @@ pub fn compile_project(
                 | "is"
                 | "cast"
                 | "Destroy"
+                | "HasTag"
                 | "maid"
                 | "__fields"
                 | "__methods"
@@ -1886,9 +1891,24 @@ pub fn compile_project(
         .as_ref()
         .map(|runtime| format!("local __mint_Object = {}; {}", runtime.object_require, if uses_object_name { "local Object = __mint_Object; local _ = Object; type Object = __mint_Object.Object; " } else { "" }))
         .unwrap_or_default();
+    let tags = if !schema.tags.is_empty() {
+        let mut code = if parent.is_some() {
+            format!("{name}.__tags = table.clone((__mint_parent :: any).__tags or {{}}); ")
+        } else {
+            format!("{name}.__tags = {{}}; ")
+        };
+        for tag in &schema.tags {
+            code.push_str(&format!("{name}.__tags[\"{tag}\"] = true; "));
+        }
+        code
+    } else if parent.is_some() {
+        format!("{name}.__tags = (__mint_parent :: any).__tags; ")
+    } else {
+        String::new()
+    };
     let runtime_class = runtime
         .as_ref()
-        .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; "))
+        .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {tags}"))
         .unwrap_or_default();
     let prologue = format!(
         "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
@@ -1915,7 +1935,9 @@ pub fn compile_project(
         if !public.is_empty() {
             public.push_str(", ");
         }
-        public.push_str(&format!("Destroy: (self: {name}) -> ()"));
+        public.push_str(&format!(
+            "Destroy: (self: {name}) -> (), HasTag: (self: {name}, tag: string) -> boolean"
+        ));
     }
     for signal in &schema.signals {
         if !public.is_empty() {
@@ -2088,7 +2110,7 @@ pub fn compile_project(
             if !entries.is_empty() {
                 entries.push_str(", ");
             }
-            entries.push_str(&format!("Destroy = {name}.Destroy"));
+            entries.push_str(&format!("Destroy = {name}.Destroy, HasTag = {name}.HasTag"));
         }
         out.push_str(&format!("{name}.__methods = {{ {entries} }}\n"));
     }
@@ -2229,6 +2251,7 @@ pub fn compile_project(
     ];
     if runtime.is_some() {
         class_members.push(format!("Destroy: (self: {name}) -> ()"));
+        class_members.push(format!("HasTag: (self: {name}, tag: string) -> boolean"));
     }
     for (field, ty) in schema
         .fields

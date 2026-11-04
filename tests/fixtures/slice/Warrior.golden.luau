@@ -1,5 +1,5 @@
 --!strict
-local __mint_Object = require(script.Parent.Mint.Object); local Warrior = {} :: any; Warrior.__index = Warrior; Warrior.__mint = true; Warrior.Destroy = __mint_Object.Destroy; local BonusHeal = nil :: any;
+local __mint_Object = require(script.Parent.Mint.Object); local Warrior = {} :: any; Warrior.__index = Warrior; Warrior.__mint = true; Warrior.Destroy = __mint_Object.Destroy; Warrior.HasTag = __mint_Object.HasTag; local BonusHeal = nil :: any;
 Warrior.count = 0
 Warrior.hidden = 1
 Warrior.initial = Warrior.count + Warrior.hidden
@@ -27,7 +27,7 @@ function Warrior.Damage(self: WarriorInternal, amount: number)
     BonusHeal(self)
 end
 -- [mint] generated
-export type Warrior = { hp: number, enabled: boolean, bonus: number, Destroy: (self: Warrior) -> (), _init: (self: Warrior, start: number) -> (), Heal: (self: Warrior, amount: number?) -> (), SetEnabled: (self: Warrior, value: boolean?) -> (), Damage: (self: Warrior, amount: number) -> () }
+export type Warrior = { hp: number, enabled: boolean, bonus: number, Destroy: (self: Warrior) -> (), HasTag: (self: Warrior, tag: string) -> boolean, _init: (self: Warrior, start: number) -> (), Heal: (self: Warrior, amount: number?) -> (), SetEnabled: (self: Warrior, value: boolean?) -> (), Damage: (self: Warrior, amount: number) -> () }
 type WarriorInternal = Warrior & { secret: number }
 -- [mint:debug]
 Warrior.__debug = true
@@ -47,5 +47,5 @@ function Warrior.cast(obj: any): Warrior?
     if Warrior.is(obj) then return obj :: Warrior end
     return nil
 end
-type WarriorClass = { new: (start: number) -> Warrior, is: (obj: any) -> boolean, cast: (obj: any) -> Warrior?, Destroy: (self: Warrior) -> (), count: number, initial: number, _init: (self: Warrior, start: number) -> (), Heal: (self: Warrior, amount: number?) -> (), SetEnabled: (self: Warrior, value: boolean?) -> (), Damage: (self: Warrior, amount: number) -> (), BumpCount: () -> () }
+type WarriorClass = { new: (start: number) -> Warrior, is: (obj: any) -> boolean, cast: (obj: any) -> Warrior?, Destroy: (self: Warrior) -> (), HasTag: (self: Warrior, tag: string) -> boolean, count: number, initial: number, _init: (self: Warrior, start: number) -> (), Heal: (self: Warrior, amount: number?) -> (), SetEnabled: (self: Warrior, value: boolean?) -> (), Damage: (self: Warrior, amount: number) -> (), BumpCount: () -> () }
 return Warrior :: WarriorClass

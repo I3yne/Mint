@@ -1,5 +1,5 @@
 --!strict
-local __mint_Object = require("./Mint/Object"); local Initialised = {} :: any; Initialised.__index = Initialised; Initialised.__mint = true; Initialised.Destroy = __mint_Object.Destroy;
+local __mint_Object = require("./Mint/Object"); local Initialised = {} :: any; Initialised.__index = Initialised; Initialised.__mint = true; Initialised.Destroy = __mint_Object.Destroy; Initialised.HasTag = __mint_Object.HasTag;
 
 function Initialised._init(self: InitialisedInternal, valueIn: number)
     self.value = valueIn
@@ -8,7 +8,7 @@ function Initialised.Get(self: InitialisedInternal): number
     return self.value
 end
 -- [mint] generated
-export type Initialised = { value: number, Destroy: (self: Initialised) -> (), _init: (self: Initialised, valueIn: number) -> (), Get: (self: Initialised) -> number }
+export type Initialised = { value: number, Destroy: (self: Initialised) -> (), HasTag: (self: Initialised, tag: string) -> boolean, _init: (self: Initialised, valueIn: number) -> (), Get: (self: Initialised) -> number }
 type InitialisedInternal = Initialised & {  }
 -- [mint:debug]
 Initialised.__debug = true
@@ -28,5 +28,5 @@ function Initialised.cast(obj: any): Initialised?
     if Initialised.is(obj) then return obj :: Initialised end
     return nil
 end
-type InitialisedClass = { new: (valueIn: number) -> Initialised, is: (obj: any) -> boolean, cast: (obj: any) -> Initialised?, Destroy: (self: Initialised) -> (), _init: (self: Initialised, valueIn: number) -> (), Get: (self: Initialised) -> number }
+type InitialisedClass = { new: (valueIn: number) -> Initialised, is: (obj: any) -> boolean, cast: (obj: any) -> Initialised?, Destroy: (self: Initialised) -> (), HasTag: (self: Initialised, tag: string) -> boolean, _init: (self: Initialised, valueIn: number) -> (), Get: (self: Initialised) -> number }
 return Initialised :: InitialisedClass

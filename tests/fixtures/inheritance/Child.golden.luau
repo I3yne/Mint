@@ -1,5 +1,5 @@
 --!strict
-local __mint_parent = require("./Base"); type __MintParent = __mint_parent.Base; local __mint_Object = require("./Mint/Object"); local Child = {} :: any; Child.__index = Child; Child.__parent = __mint_parent; for __k, __v in pairs((__mint_parent :: any).__methods) do Child[__k] = __v end; Child.__mint = true; Child.Destroy = __mint_Object.Destroy;
+local __mint_parent = require("./Base"); type __MintParent = __mint_parent.Base; local __mint_Object = require("./Mint/Object"); local Child = {} :: any; Child.__index = Child; Child.__parent = __mint_parent; for __k, __v in pairs((__mint_parent :: any).__methods) do Child[__k] = __v end; Child.__mint = true; Child.Destroy = __mint_Object.Destroy; Child.HasTag = __mint_Object.HasTag; Child.__tags = (__mint_parent :: any).__tags;
 
 
 function Child.Move(self: ChildInternal, amount: number): number
@@ -34,5 +34,5 @@ function Child.cast(obj: any): Child?
     if Child.is(obj) then return obj :: Child end
     return nil
 end
-type ChildClass = { new: (start: number) -> Child, is: (obj: any) -> boolean, cast: (obj: any) -> Child?, Destroy: (self: Child) -> (), _init: (self: Child, start: number) -> (), Twice: (x: number) -> number, Move: (self: Child, amount: number) -> number, Health: (self: Child) -> number, AddDefault: (self: Child, value: number?) -> () }
+type ChildClass = { new: (start: number) -> Child, is: (obj: any) -> boolean, cast: (obj: any) -> Child?, Destroy: (self: Child) -> (), HasTag: (self: Child, tag: string) -> boolean, _init: (self: Child, start: number) -> (), Twice: (x: number) -> number, Move: (self: Child, amount: number) -> number, Health: (self: Child) -> number, AddDefault: (self: Child, value: number?) -> () }
 return Child :: ChildClass

@@ -123,3 +123,7 @@ A shared class module executes in both server and client VMs, but ordering can d
 ## D024 — Debug scheduler leak reports
 
 `Mint.leakReport()` returns a newly allocated snapshot of `{ object, class, trace }` for each unique live instance in debug scheduler batches; `class` identifies one registered batch (an inherited object can belong to more than one), and `trace` is the constructor traceback. It walks scheduler arrays only when called and adds no per-frame tracking or duplicate strong registry. Debug generated scheduler classes install the reporter; release-only builds return an empty array. Keeping a snapshot retains its object references until the caller releases it. Destroy/removal eliminates instances from future snapshots.
+
+## D025 — Class tag inheritance (incremental)
+
+Static class tags use one class-level set, shared by a child with no new tags and cloned when a child adds tags; instances allocate no tag set. `Object.HasTag` is copied to all generated classes and appears in their exported type. `tagsStrict` currently validates static/tracked header names against the config with MINT0731; string-literal calls, dynamic and tracked runtime tags are still pending and must not be considered complete. The current compiler permits one user-class inheritance level (existing MINT0201 restriction).

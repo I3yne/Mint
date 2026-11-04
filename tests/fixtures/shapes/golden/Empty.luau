@@ -1,7 +1,7 @@
 --!strict
-local __mint_Object = require("./Mint/Object"); local Empty = {} :: any; Empty.__index = Empty; Empty.__mint = true; Empty.Destroy = __mint_Object.Destroy;
+local __mint_Object = require("./Mint/Object"); local Empty = {} :: any; Empty.__index = Empty; Empty.__mint = true; Empty.Destroy = __mint_Object.Destroy; Empty.HasTag = __mint_Object.HasTag;
 -- [mint] generated
-export type Empty = { Destroy: (self: Empty) -> () }
+export type Empty = { Destroy: (self: Empty) -> (), HasTag: (self: Empty, tag: string) -> boolean }
 type EmptyInternal = Empty & {  }
 -- [mint:debug]
 Empty.__debug = true
@@ -20,5 +20,5 @@ function Empty.cast(obj: any): Empty?
     if Empty.is(obj) then return obj :: Empty end
     return nil
 end
-type EmptyClass = { new: () -> Empty, is: (obj: any) -> boolean, cast: (obj: any) -> Empty?, Destroy: (self: Empty) -> () }
+type EmptyClass = { new: () -> Empty, is: (obj: any) -> boolean, cast: (obj: any) -> Empty?, Destroy: (self: Empty) -> (), HasTag: (self: Empty, tag: string) -> boolean }
 return Empty :: EmptyClass

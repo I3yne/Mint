@@ -1,5 +1,5 @@
 --!strict
-local ScoreCard = require(game:GetService("ReplicatedStorage").SharedContent.common.ScoreCard); local __mint_Object = require(game:GetService("ReplicatedStorage").SharedContent.Mint.Object); local AliasUser = {} :: any; AliasUser.__index = AliasUser; AliasUser.__mint = true; AliasUser.Destroy = __mint_Object.Destroy;
+local ScoreCard = require(game:GetService("ReplicatedStorage").SharedContent.common.ScoreCard); local __mint_Object = require(game:GetService("ReplicatedStorage").SharedContent.Mint.Object); local AliasUser = {} :: any; AliasUser.__index = AliasUser; AliasUser.__mint = true; AliasUser.Destroy = __mint_Object.Destroy; AliasUser.HasTag = __mint_Object.HasTag;
 
 type ScoreCard = number
 local function __def_card() return ScoreCard.new() end
@@ -7,7 +7,7 @@ function AliasUser.Identity(self: AliasUserInternal, value: ScoreCard): number
     return value
 end
 -- [mint] generated
-export type AliasUser = { card: ScoreCard.ScoreCard, Destroy: (self: AliasUser) -> (), Identity: (self: AliasUser, value: ScoreCard) -> number }
+export type AliasUser = { card: ScoreCard.ScoreCard, Destroy: (self: AliasUser) -> (), HasTag: (self: AliasUser, tag: string) -> boolean, Identity: (self: AliasUser, value: ScoreCard) -> number }
 type AliasUserInternal = AliasUser & {  }
 -- [mint:debug]
 AliasUser.__debug = true
@@ -26,5 +26,5 @@ function AliasUser.cast(obj: any): AliasUser?
     if AliasUser.is(obj) then return obj :: AliasUser end
     return nil
 end
-type AliasUserClass = { new: () -> AliasUser, is: (obj: any) -> boolean, cast: (obj: any) -> AliasUser?, Destroy: (self: AliasUser) -> (), Identity: (self: AliasUser, value: ScoreCard) -> number }
+type AliasUserClass = { new: () -> AliasUser, is: (obj: any) -> boolean, cast: (obj: any) -> AliasUser?, Destroy: (self: AliasUser) -> (), HasTag: (self: AliasUser, tag: string) -> boolean, Identity: (self: AliasUser, value: ScoreCard) -> number }
 return AliasUser :: AliasUserClass

@@ -1,5 +1,5 @@
 --!strict
-local __mint_Object = require("./Mint/Object"); local Matcher = {} :: any; Matcher.__index = Matcher; Matcher.__mint = true; Matcher.Destroy = __mint_Object.Destroy;
+local __mint_Object = require("./Mint/Object"); local Matcher = {} :: any; Matcher.__index = Matcher; Matcher.__mint = true; Matcher.Destroy = __mint_Object.Destroy; Matcher.HasTag = __mint_Object.HasTag;
 local State = { Idle = "Idle", Run = "Run" }
 
 function Matcher.Value(self: MatcherInternal): number
@@ -13,7 +13,7 @@ function Matcher.Value(self: MatcherInternal): number
     end
 end
 -- [mint] generated
-export type Matcher = { state: string, Destroy: (self: Matcher) -> (), Value: (self: Matcher) -> number }
+export type Matcher = { state: string, Destroy: (self: Matcher) -> (), HasTag: (self: Matcher, tag: string) -> boolean, Value: (self: Matcher) -> number }
 type MatcherInternal = Matcher & {  }
 -- [mint:debug]
 Matcher.__debug = true
@@ -32,5 +32,5 @@ function Matcher.cast(obj: any): Matcher?
     if Matcher.is(obj) then return obj :: Matcher end
     return nil
 end
-type MatcherClass = { new: () -> Matcher, is: (obj: any) -> boolean, cast: (obj: any) -> Matcher?, Destroy: (self: Matcher) -> (), Value: (self: Matcher) -> number }
+type MatcherClass = { new: () -> Matcher, is: (obj: any) -> boolean, cast: (obj: any) -> Matcher?, Destroy: (self: Matcher) -> (), HasTag: (self: Matcher, tag: string) -> boolean, Value: (self: Matcher) -> number }
 return Matcher :: MatcherClass

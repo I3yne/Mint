@@ -1,5 +1,5 @@
 --!strict
-local __mint_Object = require("./Mint/Object"); local Counter = {} :: any; Counter.__index = Counter; Counter.__mint = true; Counter.Destroy = __mint_Object.Destroy; local Bump = nil :: any;
+local __mint_Object = require("./Mint/Object"); local Counter = {} :: any; Counter.__index = Counter; Counter.__mint = true; Counter.Destroy = __mint_Object.Destroy; Counter.HasTag = __mint_Object.HasTag; local Bump = nil :: any;
 
 function Counter.Increment(self: CounterInternal)
     Bump(self)
@@ -11,7 +11,7 @@ function Counter.Get(self: CounterInternal): number
     return self.count
 end
 -- [mint] generated
-export type Counter = { Destroy: (self: Counter) -> (), Increment: (self: Counter) -> (), Get: (self: Counter) -> number }
+export type Counter = { Destroy: (self: Counter) -> (), HasTag: (self: Counter, tag: string) -> boolean, Increment: (self: Counter) -> (), Get: (self: Counter) -> number }
 type CounterInternal = Counter & { count: number }
 -- [mint:debug]
 Counter.__debug = true
@@ -30,5 +30,5 @@ function Counter.cast(obj: any): Counter?
     if Counter.is(obj) then return obj :: Counter end
     return nil
 end
-type CounterClass = { new: () -> Counter, is: (obj: any) -> boolean, cast: (obj: any) -> Counter?, Destroy: (self: Counter) -> (), Increment: (self: Counter) -> (), Get: (self: Counter) -> number }
+type CounterClass = { new: () -> Counter, is: (obj: any) -> boolean, cast: (obj: any) -> Counter?, Destroy: (self: Counter) -> (), HasTag: (self: Counter, tag: string) -> boolean, Increment: (self: Counter) -> (), Get: (self: Counter) -> number }
 return Counter :: CounterClass

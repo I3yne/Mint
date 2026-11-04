@@ -1056,3 +1056,28 @@ fn startup_handlers_are_static_and_validate_parameters() {
     assert!(root.join("out/server/MintBootstrap.server.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn strict_class_tags_must_be_declared() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("tagsStrict = false", "tagsStrict = true")
+        .replace("tags =\n", "tags = Enemy\n");
+    fs::write(root.join("mint.config"), config).unwrap();
+    fs::write(root.join("src/Test.mint"), "tags Enemy, Flying\n").unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0731"));
+    fs::write(root.join("src/Test.mint"), "tags Enemy\n").unwrap();
+    assert!(build().status.success());
+    fs::remove_dir_all(root).unwrap();
+}

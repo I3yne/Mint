@@ -1,5 +1,5 @@
 --!strict
-local __mint_Object = require("./Mint/Object"); local Helper = {} :: any; Helper.__index = Helper; Helper.__mint = true; Helper.Destroy = __mint_Object.Destroy;
+local __mint_Object = require("./Mint/Object"); local Helper = {} :: any; Helper.__index = Helper; Helper.__mint = true; Helper.Destroy = __mint_Object.Destroy; Helper.HasTag = __mint_Object.HasTag;
 local SCALE = 3
 local function double(value: number): number
     return value * 2
@@ -9,7 +9,7 @@ function Helper.Get(self: HelperInternal): number
     return self.x
 end
 -- [mint] generated
-export type Helper = { x: number, Destroy: (self: Helper) -> (), Get: (self: Helper) -> number }
+export type Helper = { x: number, Destroy: (self: Helper) -> (), HasTag: (self: Helper, tag: string) -> boolean, Get: (self: Helper) -> number }
 type HelperInternal = Helper & {  }
 -- [mint:debug]
 Helper.__debug = true
@@ -28,5 +28,5 @@ function Helper.cast(obj: any): Helper?
     if Helper.is(obj) then return obj :: Helper end
     return nil
 end
-type HelperClass = { new: () -> Helper, is: (obj: any) -> boolean, cast: (obj: any) -> Helper?, Destroy: (self: Helper) -> (), Get: (self: Helper) -> number }
+type HelperClass = { new: () -> Helper, is: (obj: any) -> boolean, cast: (obj: any) -> Helper?, Destroy: (self: Helper) -> (), HasTag: (self: Helper, tag: string) -> boolean, Get: (self: Helper) -> number }
 return Helper :: HelperClass

@@ -1,8 +1,8 @@
 --!strict
-local ScoreCard = require(script.Parent.ScoreCard); type ScoreCard = ScoreCard.ScoreCard; local __mint_Object = require(script.Parent.Parent.Mint.Object); local SharedOwner = {} :: any; SharedOwner.__index = SharedOwner; SharedOwner.__mint = true; SharedOwner.Destroy = __mint_Object.Destroy;
+local ScoreCard = require(script.Parent.ScoreCard); type ScoreCard = ScoreCard.ScoreCard; local __mint_Object = require(script.Parent.Parent.Mint.Object); local SharedOwner = {} :: any; SharedOwner.__index = SharedOwner; SharedOwner.__mint = true; SharedOwner.Destroy = __mint_Object.Destroy; SharedOwner.HasTag = __mint_Object.HasTag;
 local function __def_card() return ScoreCard.new() end
 -- [mint] generated
-export type SharedOwner = { card: ScoreCard, Destroy: (self: SharedOwner) -> () }
+export type SharedOwner = { card: ScoreCard, Destroy: (self: SharedOwner) -> (), HasTag: (self: SharedOwner, tag: string) -> boolean }
 type SharedOwnerInternal = SharedOwner & {  }
 -- [mint:debug]
 SharedOwner.__debug = true
@@ -21,5 +21,5 @@ function SharedOwner.cast(obj: any): SharedOwner?
     if SharedOwner.is(obj) then return obj :: SharedOwner end
     return nil
 end
-type SharedOwnerClass = { new: () -> SharedOwner, is: (obj: any) -> boolean, cast: (obj: any) -> SharedOwner?, Destroy: (self: SharedOwner) -> () }
+type SharedOwnerClass = { new: () -> SharedOwner, is: (obj: any) -> boolean, cast: (obj: any) -> SharedOwner?, Destroy: (self: SharedOwner) -> (), HasTag: (self: SharedOwner, tag: string) -> boolean }
 return SharedOwner :: SharedOwnerClass

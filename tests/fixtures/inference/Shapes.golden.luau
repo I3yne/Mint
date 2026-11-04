@@ -1,5 +1,5 @@
 --!strict
-local __mint_Object = require(script.Parent.Mint.Object); local Shapes = {} :: any; Shapes.__index = Shapes; Shapes.__mint = true; Shapes.Destroy = __mint_Object.Destroy;
+local __mint_Object = require(script.Parent.Mint.Object); local Shapes = {} :: any; Shapes.__index = Shapes; Shapes.__mint = true; Shapes.Destroy = __mint_Object.Destroy; Shapes.HasTag = __mint_Object.HasTag;
 
 
 
@@ -9,7 +9,7 @@ local function __def_rgb() return Color3.fromRGB(255, 0, 0) end
 local function __def_size() return UDim2.new(0, 10, 0, 20) end
 local function __def_part() return Instance.new("Part") end
 -- [mint] generated
-export type Shapes = { origin: Vector3, position: Vector3, axes: Vector2, transform: CFrame, tint: Color3, rgb: Color3, size: UDim2, part: Part, Destroy: (self: Shapes) -> () }
+export type Shapes = { origin: Vector3, position: Vector3, axes: Vector2, transform: CFrame, tint: Color3, rgb: Color3, size: UDim2, part: Part, Destroy: (self: Shapes) -> (), HasTag: (self: Shapes, tag: string) -> boolean }
 type ShapesInternal = Shapes & {  }
 -- [mint:debug]
 Shapes.__debug = true
@@ -28,5 +28,5 @@ function Shapes.cast(obj: any): Shapes?
     if Shapes.is(obj) then return obj :: Shapes end
     return nil
 end
-type ShapesClass = { new: () -> Shapes, is: (obj: any) -> boolean, cast: (obj: any) -> Shapes?, Destroy: (self: Shapes) -> () }
+type ShapesClass = { new: () -> Shapes, is: (obj: any) -> boolean, cast: (obj: any) -> Shapes?, Destroy: (self: Shapes) -> (), HasTag: (self: Shapes, tag: string) -> boolean }
 return Shapes :: ShapesClass

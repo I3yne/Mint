@@ -1,5 +1,5 @@
 --!strict
-local DataStoreService = game:GetService("DataStoreService"); local __mint_Object = require(game:GetService("ReplicatedStorage").SharedContent.Mint.Object); local ServerServices = {} :: any; ServerServices.__index = ServerServices; ServerServices.__mint = true; ServerServices.Destroy = __mint_Object.Destroy;
+local DataStoreService = game:GetService("DataStoreService"); local __mint_Object = require(game:GetService("ReplicatedStorage").SharedContent.Mint.Object); local ServerServices = {} :: any; ServerServices.__index = ServerServices; ServerServices.__mint = true; ServerServices.Destroy = __mint_Object.Destroy; ServerServices.HasTag = __mint_Object.HasTag;
 
 local RunService = game:GetService("RunService");
 function ServerServices.IsRunning(self: ServerServicesInternal): boolean
@@ -10,7 +10,7 @@ function ServerServices.OpenStore(self: ServerServicesInternal)
     print(store)
 end
 -- [mint] generated
-export type ServerServices = { Destroy: (self: ServerServices) -> (), IsRunning: (self: ServerServices) -> boolean, OpenStore: (self: ServerServices) -> () }
+export type ServerServices = { Destroy: (self: ServerServices) -> (), HasTag: (self: ServerServices, tag: string) -> boolean, IsRunning: (self: ServerServices) -> boolean, OpenStore: (self: ServerServices) -> () }
 type ServerServicesInternal = ServerServices & {  }
 -- [mint:debug]
 ServerServices.__debug = true
@@ -29,5 +29,5 @@ function ServerServices.cast(obj: any): ServerServices?
     if ServerServices.is(obj) then return obj :: ServerServices end
     return nil
 end
-type ServerServicesClass = { new: () -> ServerServices, is: (obj: any) -> boolean, cast: (obj: any) -> ServerServices?, Destroy: (self: ServerServices) -> (), IsRunning: (self: ServerServices) -> boolean, OpenStore: (self: ServerServices) -> () }
+type ServerServicesClass = { new: () -> ServerServices, is: (obj: any) -> boolean, cast: (obj: any) -> ServerServices?, Destroy: (self: ServerServices) -> (), HasTag: (self: ServerServices, tag: string) -> boolean, IsRunning: (self: ServerServices) -> boolean, OpenStore: (self: ServerServices) -> () }
 return ServerServices :: ServerServicesClass

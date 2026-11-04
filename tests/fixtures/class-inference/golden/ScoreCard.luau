@@ -1,8 +1,8 @@
 --!strict
-local __mint_Object = require("./Mint/Object"); local ScoreCard = {} :: any; ScoreCard.__index = ScoreCard; ScoreCard.__mint = true; ScoreCard.Destroy = __mint_Object.Destroy;
+local __mint_Object = require("./Mint/Object"); local ScoreCard = {} :: any; ScoreCard.__index = ScoreCard; ScoreCard.__mint = true; ScoreCard.Destroy = __mint_Object.Destroy; ScoreCard.HasTag = __mint_Object.HasTag;
 
 -- [mint] generated
-export type ScoreCard = { score: number, Destroy: (self: ScoreCard) -> () }
+export type ScoreCard = { score: number, Destroy: (self: ScoreCard) -> (), HasTag: (self: ScoreCard, tag: string) -> boolean }
 type ScoreCardInternal = ScoreCard & {  }
 -- [mint:debug]
 ScoreCard.__debug = true
@@ -21,5 +21,5 @@ function ScoreCard.cast(obj: any): ScoreCard?
     if ScoreCard.is(obj) then return obj :: ScoreCard end
     return nil
 end
-type ScoreCardClass = { new: () -> ScoreCard, is: (obj: any) -> boolean, cast: (obj: any) -> ScoreCard?, Destroy: (self: ScoreCard) -> () }
+type ScoreCardClass = { new: () -> ScoreCard, is: (obj: any) -> boolean, cast: (obj: any) -> ScoreCard?, Destroy: (self: ScoreCard) -> (), HasTag: (self: ScoreCard, tag: string) -> boolean }
 return ScoreCard :: ScoreCardClass

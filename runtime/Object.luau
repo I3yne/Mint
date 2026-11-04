@@ -1,6 +1,6 @@
 --!strict
 -- Base behavior copied into generated class method tables.
-export type Object = { Destroy: (self: any) -> () }
+export type Object = { Destroy: (self: any) -> (), HasTag: (self: any, tag: string) -> boolean }
 local Object = { __name = "Object", __mint = true }
 Object.__index = Object
 function Object._init(_self: any) end
@@ -15,6 +15,12 @@ end
 
 function Object.cast(value: any): Object?
     return if Object.is(value) then value :: Object else nil
+end
+
+function Object.HasTag(self: any, tag: string): boolean
+    local class = getmetatable(self) :: any
+    local tags: any = if type(class) == "table" then rawget(class, "__tags") else nil
+    return if tags then tags[tag] == true else false
 end
 
 function Object.Destroy(self: any)
@@ -48,5 +54,5 @@ function Object.Destroy(self: any)
     end
 end
 
-Object.__methods = { Destroy = Object.Destroy }
+Object.__methods = { Destroy = Object.Destroy, HasTag = Object.HasTag }
 return Object

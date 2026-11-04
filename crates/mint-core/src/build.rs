@@ -211,6 +211,38 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
     // Index the complete project first so forward references, duplicate names,
     // side violations and inheritance cycles are detected before emitting files.
     let (index, parsed) = project_loader::index_sources(&inputs, config.default_side.clone())?;
+    if config.tags_strict {
+        for (id, class) in parsed.iter().enumerate() {
+            for tag in class
+                .header
+                .schema
+                .tags
+                .iter()
+                .chain(&class.header.schema.tracked_tags)
+            {
+                if !config.tags.contains(tag) {
+                    let (path, source) = &inputs[id];
+                    let start = crate::lexer::tokenize(path, source)?
+                        .iter()
+                        .find(|token| {
+                            !token.trivia
+                                && token.text == tag
+                                && token.span.start < class.header.member_offset
+                        })
+                        .map_or(0, |token| token.span.start);
+                    return Err(Diagnostic::error(
+                        "MINT0731",
+                        path,
+                        source,
+                        Span::new(source, start, start + tag.len()),
+                        format!("tag '{tag}' is not declared in mint.config"),
+                        "add it to the tags list or disable tagsStrict",
+                    )
+                    .into());
+                }
+            }
+        }
+    }
     let parents: Vec<Option<usize>> = parsed
         .iter()
         .enumerate()

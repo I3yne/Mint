@@ -1,5 +1,5 @@
 --!strict
-local __mint_Object = require("./Mint/Object"); local Base = {} :: any; Base.__index = Base; Base.__mint = true; Base.Destroy = __mint_Object.Destroy;
+local __mint_Object = require("./Mint/Object"); local Base = {} :: any; Base.__index = Base; Base.__mint = true; Base.Destroy = __mint_Object.Destroy; Base.HasTag = __mint_Object.HasTag;
 local DEFAULT = 20
 Base.count = 7
 local function __def_hp() return DEFAULT end
@@ -16,14 +16,14 @@ function Base.Twice(x: number): number
     return x * 2
 end
 -- [mint] generated
-export type Base = { hp: number, stats: { score: number }, Destroy: (self: Base) -> (), _init: (self: Base, start: number) -> (), Move: (self: Base, amount: number) -> number }
+export type Base = { hp: number, stats: { score: number }, Destroy: (self: Base) -> (), HasTag: (self: Base, tag: string) -> boolean, _init: (self: Base, start: number) -> (), Move: (self: Base, amount: number) -> number }
 type BaseInternal = Base & { secret: number }
 -- [mint:debug]
 Base.__debug = true
 function Base.__fields(): any
     return { hp = __def_hp(), stats = __def_stats(), secret = 2 }
 end
-Base.__methods = { _init = Base._init, Move = Base.Move, Twice = Base.Twice, Destroy = Base.Destroy }
+Base.__methods = { _init = Base._init, Move = Base.Move, Twice = Base.Twice, Destroy = Base.Destroy, HasTag = Base.HasTag }
 function Base.new(start: number): Base
     local self = (setmetatable(Base.__fields(), Base) :: any) :: BaseInternal
     -- [mint:debug]
@@ -40,5 +40,5 @@ function Base.cast(obj: any): Base?
     if Base.is(obj) then return obj :: Base end
     return nil
 end
-type BaseClass = { new: (start: number) -> Base, is: (obj: any) -> boolean, cast: (obj: any) -> Base?, Destroy: (self: Base) -> (), count: number, _init: (self: Base, start: number) -> (), Move: (self: Base, amount: number) -> number, Twice: (x: number) -> number }
+type BaseClass = { new: (start: number) -> Base, is: (obj: any) -> boolean, cast: (obj: any) -> Base?, Destroy: (self: Base) -> (), HasTag: (self: Base, tag: string) -> boolean, count: number, _init: (self: Base, start: number) -> (), Move: (self: Base, amount: number) -> number, Twice: (x: number) -> number }
 return Base :: BaseClass

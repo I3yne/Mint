@@ -1,10 +1,10 @@
 --!strict
-local __mint_Object = require("./Mint/Object"); local Tester = {} :: any; Tester.__index = Tester; Tester.__mint = true; Tester.Destroy = __mint_Object.Destroy;
+local __mint_Object = require("./Mint/Object"); local Tester = {} :: any; Tester.__index = Tester; Tester.__mint = true; Tester.Destroy = __mint_Object.Destroy; Tester.HasTag = __mint_Object.HasTag;
 function Tester.Check(self: TesterInternal, value: any): boolean
     return Tester.is(value)
 end
 -- [mint] generated
-export type Tester = { Destroy: (self: Tester) -> (), Check: (self: Tester, value: any) -> boolean }
+export type Tester = { Destroy: (self: Tester) -> (), HasTag: (self: Tester, tag: string) -> boolean, Check: (self: Tester, value: any) -> boolean }
 type TesterInternal = Tester & {  }
 -- [mint:debug]
 Tester.__debug = true
@@ -23,5 +23,5 @@ function Tester.cast(obj: any): Tester?
     if Tester.is(obj) then return obj :: Tester end
     return nil
 end
-type TesterClass = { new: () -> Tester, is: (obj: any) -> boolean, cast: (obj: any) -> Tester?, Destroy: (self: Tester) -> (), Check: (self: Tester, value: any) -> boolean }
+type TesterClass = { new: () -> Tester, is: (obj: any) -> boolean, cast: (obj: any) -> Tester?, Destroy: (self: Tester) -> (), HasTag: (self: Tester, tag: string) -> boolean, Check: (self: Tester, value: any) -> boolean }
 return Tester :: TesterClass
