@@ -81,7 +81,7 @@ fn instance_class_exists(class: &str) -> bool {
         })
         .contains(class)
 }
-fn infer_type(
+pub(crate) fn infer_type(
     expr: &str,
     project_classes: &[&str],
     local_type_aliases: &[String],
@@ -231,12 +231,35 @@ fn signature_decl(params: &[Parameter]) -> String {
         .join(", ")
 }
 
-fn properties(fields: &[Field], types: &[String], private: bool) -> String {
+fn reactive_signal_name(field: &str) -> String {
+    let mut chars = field.chars();
+    format!(
+        "{}{}Changed",
+        chars
+            .next()
+            .map(|c| c.to_ascii_uppercase())
+            .unwrap_or_default(),
+        chars.as_str()
+    )
+}
+
+fn properties(fields: &[Field], types: &[String], private: bool, read_modifier: bool) -> String {
     fields
         .iter()
         .zip(types)
         .filter(|(f, _)| f.private == private && !f.is_static)
-        .map(|(f, t)| format!("{}: {}", f.name, t))
+        .map(|(f, t)| {
+            format!(
+                "{}{}: {}",
+                if !private && f.reactive && read_modifier {
+                    "read "
+                } else {
+                    ""
+                },
+                f.name,
+                t
+            )
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -575,6 +598,7 @@ pub struct Runtime<'a> {
     pub object_require: &'a str,
     pub maid_require: Option<&'a str>,
     pub signal_require: Option<&'a str>,
+    pub read_modifier: bool,
     pub debug: bool,
 }
 
@@ -649,7 +673,10 @@ pub fn compile_project(
     let event_data: serde_json::Value =
         serde_json::from_str(include_str!("../../../data/events.json")).expect("event data");
     for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
-        let span = Span::new(source, range.start, range.end);
+        let span = range
+            .as_ref()
+            .map(|range| Span::new(source, range.start, range.end))
+            .unwrap_or_else(|| Span::line(source, signal.line));
         if event_data["events"]
             .as_array()
             .is_some_and(|events| events.iter().any(|event| event["name"] == signal.name))
@@ -963,15 +990,29 @@ pub fn compile_project(
             "build the containing project with mint build",
         ));
     }
-    if schema.fields.iter().any(|f| f.reactive) {
-        return Err(err(
-            path,
-            source,
-            Span::new(source, 0, 0),
-            "MINT0101",
-            "reactive fields are not yet implemented",
-            "remove the unsupported feature until its milestone is implemented",
-        ));
+    for field in schema.fields.iter().filter(|field| field.reactive) {
+        let signal_name = reactive_signal_name(&field.name);
+        let ty = schema
+            .signals
+            .iter()
+            .find(|signal| signal.name == signal_name)
+            .and_then(|signal| signal.params.first())
+            .and_then(|param| param.type_name.as_deref());
+        if !ty.is_some_and(|ty| {
+            matches!(
+                ty.trim(),
+                "number" | "string" | "boolean" | "Vector2" | "Vector3"
+            )
+        }) {
+            return Err(err(
+                path,
+                source,
+                Span::line(source, field.line),
+                "MINT0721",
+                format!("reactive field '{}' has an unsupported type", field.name),
+                "use number, string, boolean, Vector2, Vector3, or a supported enum",
+            ));
+        }
     }
     if let Some(field) = class.fields.iter().find(|field| {
         matches!(
@@ -1062,7 +1103,7 @@ pub fn compile_project(
         }
         offset += line.len();
     }
-    for range in &class.signal_ranges {
+    for range in class.signal_ranges.iter().flatten() {
         edits.push(Edit {
             start: range.start,
             end: range.end,
@@ -1307,6 +1348,21 @@ pub fn compile_project(
             mapping: None,
         });
     }
+    let reactive_fields: Vec<String> = schema
+        .fields
+        .iter()
+        .filter(|field| field.reactive)
+        .map(|field| field.name.clone())
+        .chain(parent.as_ref().into_iter().flat_map(|p| {
+            p.class
+                .header
+                .schema
+                .fields
+                .iter()
+                .filter(|field| field.reactive && !field.private)
+                .map(|field| field.name.clone())
+        }))
+        .collect();
     let mut handler_connections: Vec<String> = Vec::new();
     for f in &class.functions {
         if matches!(
@@ -1445,8 +1501,18 @@ pub fn compile_project(
                 })
                 .collect::<String>();
             let method = format!("__on_{}_{}", suffix, handler_connections.len());
+            let reactive = reactive_fields
+                .iter()
+                .find(|field| reactive_signal_name(field) == f.name);
+            let callback = if let Some(field) = reactive {
+                format!(
+                    "(self :: any).__reactive_{field} = true; local __ok, __error = pcall({name}.{method}, self, ...); (self :: any).__reactive_{field} = nil; if not __ok then error(__error, 0) end"
+                )
+            } else {
+                format!("{name}.{method}(self, ...)")
+            };
             handler_connections.push(format!(
-                "self.maid:Connect(({target} :: any), function(...) {name}.{method}(self, ...) end)"
+                "self.maid:Connect(({target} :: any), function(...) if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\") then return end; {callback} end)"
             ));
             Some(method)
         } else {
@@ -1489,10 +1555,46 @@ pub fn compile_project(
             );
         }
         assert_eq!(body_map.len(), rewritten_body.len());
+        let inserts = crate::body::reactive::instrument(
+            rewritten_body,
+            &reactive_fields,
+            runtime.as_ref().is_some_and(|runtime| runtime.debug),
+        )
+        .map_err(|(offset, dynamic)| {
+            let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
+            if dynamic {
+                err(
+                    path,
+                    source,
+                    Span::new(source, mapped, mapped + 1),
+                    "MINT0722",
+                    "dynamic assignment to self may bypass reactive notifications",
+                    "use a named field assignment",
+                )
+            } else {
+                err(
+                    path,
+                    source,
+                    Span::new(source, mapped, mapped + 1),
+                    "MINT0720",
+                    "multiple assignment to a reactive field is unsupported",
+                    "split it into separate assignments",
+                )
+            }
+        })?;
+        let mut body_text = rewritten_body.to_owned();
+        for insert in inserts.iter().rev() {
+            let mapped = body_map.get(insert.offset).copied().unwrap_or(f.body.end);
+            body_text.insert_str(insert.offset, &insert.text);
+            body_map.splice(
+                insert.offset..insert.offset,
+                std::iter::repeat_n(mapped, insert.text.len()),
+            );
+        }
         edits.push(Edit {
             start: f.body.start,
             end: f.body.end,
-            text: rewritten_body.to_owned(),
+            text: body_text,
             mapping: Some(body_map),
         });
         let params = signature_decl(&effective_params);
@@ -1677,7 +1779,14 @@ pub fn compile_project(
     if !out.ends_with('\n') {
         out.push('\n');
     }
-    let mut public = properties(&schema.fields, &types, false);
+    let mut public = properties(
+        &schema.fields,
+        &types,
+        false,
+        runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.read_modifier),
+    );
     if runtime.is_some() && parent.is_none() {
         if !public.is_empty() {
             public.push_str(", ");
@@ -1712,7 +1821,23 @@ pub fn compile_project(
             m.returns.as_deref().unwrap_or("()")
         ));
     }
-    let mut private = properties(&schema.fields, &types, true);
+    let mut private = properties(&schema.fields, &types, true, false);
+    if runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.read_modifier)
+    {
+        for (field, ty) in schema
+            .fields
+            .iter()
+            .zip(&types)
+            .filter(|(field, _)| field.reactive && !field.private)
+        {
+            if !private.is_empty() {
+                private.push_str(", ");
+            }
+            private.push_str(&format!("{}: {}", field.name, ty));
+        }
+    }
     if runtime
         .as_ref()
         .is_some_and(|runtime| runtime.maid_require.is_some())

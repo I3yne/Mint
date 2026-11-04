@@ -13,7 +13,7 @@ pub struct ParsedClass {
     pub header: Header,
     pub fields: Vec<FieldDecl>,
     pub functions: Vec<FunctionDecl>,
-    pub signal_ranges: Vec<Range<usize>>,
+    pub signal_ranges: Vec<Option<Range<usize>>>,
     pub passthrough: Vec<Range<usize>>,
 }
 #[derive(Debug)]
@@ -517,7 +517,9 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
                         "remove trailing tokens",
                     ));
                 }
-                signal_ranges.push(ts[start].span.start..line_end(source, ts[start].span.start));
+                signal_ranges.push(Some(
+                    ts[start].span.start..line_end(source, ts[start].span.start),
+                ));
                 header.schema.signals.push(Signal {
                     name,
                     params,
@@ -684,6 +686,68 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
             "annotation has no declaration",
             "place a var declaration after @ready",
         ));
+    }
+    for (field, decl) in header
+        .schema
+        .fields
+        .iter()
+        .zip(&fields)
+        .filter(|(field, _)| field.reactive)
+    {
+        let mut chars = field.name.chars();
+        let signal_name = format!(
+            "{}{}Changed",
+            chars
+                .next()
+                .map(|c| c.to_ascii_uppercase())
+                .unwrap_or_default(),
+            chars.as_str()
+        );
+        let span = Span::new(source, decl.range.start, decl.range.end);
+        if field.is_static {
+            return Err(Diagnostic::error(
+                "MINT0721",
+                path,
+                source,
+                span,
+                "reactive fields must be instance fields",
+                "remove static or reactive",
+            )
+            .into());
+        }
+        if !names.insert(signal_name.clone()) {
+            return Err(Diagnostic::error(
+                "MINT0101",
+                path,
+                source,
+                span,
+                format!("reactive signal '{signal_name}' conflicts with another member"),
+                "rename the field or conflicting member",
+            )
+            .into());
+        }
+        let inferred = decl
+            .initializer
+            .as_deref()
+            .and_then(|value| crate::codegen::infer_type(value, &[], &[]));
+        let ty = field.type_name.clone().or(inferred);
+        header.schema.signals.push(Signal {
+            name: signal_name,
+            params: vec![
+                Parameter {
+                    name: "new".into(),
+                    type_name: ty.clone(),
+                    default: None,
+                },
+                Parameter {
+                    name: "old".into(),
+                    type_name: ty,
+                    default: None,
+                },
+            ],
+            line: field.line,
+        });
+        signal_ranges.push(None);
     }
     let event_data: serde_json::Value =
         serde_json::from_str(include_str!("../../../data/events.json")).expect("event data");

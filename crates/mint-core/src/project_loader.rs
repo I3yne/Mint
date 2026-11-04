@@ -413,6 +413,7 @@ pub fn index_sources(
             }
         }
         for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
+            let Some(range) = range else { continue };
             let header = &source[range.clone()];
             let mut position = 0;
             for ty in signal.params.iter().filter_map(|p| p.type_name.as_deref()) {
@@ -569,6 +570,7 @@ pub fn index_sources(
             }
         }
         for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
+            let Some(range) = range else { continue };
             let header = &source[range.clone()];
             let mut position = 0;
             for ty in signal.params.iter().filter_map(|p| p.type_name.as_deref()) {

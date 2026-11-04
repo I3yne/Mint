@@ -93,3 +93,7 @@ The supplied Trove 1.8.0 source triggers luau-lsp 1.70.1's new solver on its `On
 ### D018 — SignalPlus generic typing
 
 The unchanged SignalPlus 3.7.2 source reports generic/return errors at lines 69, 73, 97 and 107 in luau-lsp 1.70.1 (varying by solver). The adapter wraps the real constructor in a generic `new` with an internal cast, so a typed `Signal<number>` connect/fire probe is clean in both solvers; vendor diagnostics are narrowly downgraded to warnings by `mint check` while all others stay fatal. Studio must verify its analyzer and runtime (S17).
+
+### D019 — Reactive instrumentation limits and `read`
+
+Reactive writes use line-preserving AST insertions; statically named `self["field"]` is supported, while dynamic `self[key]` writes in reactive classes report MINT0722 because they could silently bypass notifications. Writes from outside a class are not instrumented. `useReadModifier = true` emits read-only public reactive properties plus mutable internal fields: luau-lsp 1.70.1's new solver accepts and enforces this, while the old solver rejects `read`, so the default stays false pending Studio S01. Enum reactive types remain for M7.

@@ -7,8 +7,8 @@ These items require Roblox Studio or a human. They do not block implementation. 
 ### S01 — `read` modifier: accepted and enforced by Studio's analyzer? (decides `useReadModifier`)
 
 - Goal: `read` modifier: accepted and enforced by Studio's analyzer? (decides `useReadModifier`)
-- Steps: Pending exact scripts and expected observations as the corresponding milestone is implemented.
-- Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
+- Steps: Enable `useReadModifier = true`, build a class with `reactive var health := 100`, then attempt `obj.health = 2` from a separate script and write `health` within a class method. The external write should be rejected and the internal write accepted.
+- Report: Studio version, solver behavior, output/errors, and whether enforcement matched. luau-lsp 1.70.1 new solver passes/enforces it; old solver rejects `read`.
 - Status: Not run (owner required).
 
 ### S02 — Strict analysis of generated modules in Studio (private fields hidden in exported types)

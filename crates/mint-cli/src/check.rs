@@ -167,6 +167,7 @@ pub fn run(root: &Path, json_format: bool) -> Result<(), String> {
     let cache = root.join(&config.cache);
     let mut parsed = 0;
     let mut known_vendor_errors = 0;
+    let mut other_errors = 0;
     for stream in [&result.stdout, &result.stderr] {
         for line in String::from_utf8_lossy(stream).lines() {
             if let Some(mut d) = parse_analyzer(line, &root, &out, &cache, !result.status.success())
@@ -199,6 +200,9 @@ pub fn run(root: &Path, json_format: bool) -> Result<(), String> {
                     );
                     known_vendor_errors += 1;
                 }
+                if d["severity"] == "error" {
+                    other_errors += 1;
+                }
                 diagnostics.push(d);
                 parsed += 1;
             }
@@ -213,7 +217,7 @@ pub fn run(root: &Path, json_format: bool) -> Result<(), String> {
                 String::from_utf8_lossy(&result.stderr)
             ));
         }
-        if parsed != known_vendor_errors || known_vendor_errors == 0 {
+        if other_errors != 0 || known_vendor_errors == 0 {
             return Err(String::new());
         }
     }

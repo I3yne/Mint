@@ -285,3 +285,7 @@ Build a Rojo model from the configured project, derive stable same-root/cross-ro
 ### M6 connected handlers
 - Own-signal and dotted-expression `on` handlers now connect in the ready phase through Trove, including inherited handlers and signal-type inference. Function-call targets and handler-body source maps are covered.
 - Targeted Lune/Rojo/dual-solver tests exercise parent/child callbacks and post-Destroy disconnection. Unsupported scheduler/startup forms fail explicitly; event-side violations use MINT0710.
+
+### M6 reactive fields
+- Reactive scalar fields synthesize typed change signals and line-preserving assignment instrumentation, with equality suppression, inherited writes, handler reentrancy guards, and debug warnings. Named bracket writes work; unsafe multi/dynamic assignments report MINT0720/MINT0722.
+- Lune, Rojo, `mint check`, both solvers and source-map tests pass; opt-in `read` is enforced by the new solver (D019/S01). Enum reactive types await M7; external writes are not instrumented.

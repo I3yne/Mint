@@ -23,10 +23,21 @@ local function load(name)
         if path == "./Mint/Maid" then return Maid end
         if path == "./Combatant" then return load("Combatant") end
         if path == "./Payload" then return load("Payload") end
+        if path == "./ReactiveUnit" then return load("ReactiveUnit") end
         error("unexpected dependency " .. path)
     end }
     setfenv(chunk, setmetatable(env, { __index = getfenv() }))
     local result = chunk(); loaded[name] = result; return result
+end
+local debugMode = require("@lune/process").env.MINT_TEST_DEBUG == "1"
+if debugMode then
+    local unit = load("ReactiveUnit").new()
+    task.wait()
+    unit:Hurt(200)
+    task.wait()
+    assert(unit.health == 0 and unit.changes == 1)
+    unit:Destroy()
+    return
 end
 local Hero = load("Hero")
 local emitter = { Ping = Signal.new() }
@@ -55,4 +66,29 @@ assert(second.total == 355, tostring(second.total))
 assert(first.total == 225, tostring(first.total))
 second:Destroy()
 emitter.Ping:Destroy()
-print("generated signals and inherited cleanup passed")
+local ReactiveUnit = load("ReactiveUnit")
+local unit = ReactiveUnit.new()
+task.wait()
+local events = {}
+unit.HealthChanged:Connect(function(new, old) table.insert(events, {new, old}) end)
+unit:Hurt(10)
+task.wait()
+assert(unit.health == 90 and unit.changes == 1 and #events == 1)
+unit:SetHealth(90)
+task.wait()
+assert(unit.changes == 1 and #events == 1)
+unit:Hurt(200)
+task.wait()
+assert(unit.health == 0 and unit.changes == 2 and #events == 2)
+assert(events[2][1] == -110 and events[2][2] == 90)
+unit:SetIndexed(4)
+task.wait()
+assert(unit.health == 4 and unit.changes == 3 and #events == 3)
+unit:Destroy()
+local child = load("ReactiveChild").new()
+task.wait()
+child:Cure(5)
+task.wait()
+assert(child.health == 105 and child.changes == 1)
+child:Destroy()
+print("generated signals, handlers and reactive cleanup passed")

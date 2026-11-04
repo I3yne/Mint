@@ -418,6 +418,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                         object_require,
                         maid_require: maid_require.as_deref(),
                         signal_require: signal_require.as_deref(),
+                        read_modifier: config.use_read_modifier,
                         debug: config.mode == crate::config::Mode::Debug,
                     }),
             )?;

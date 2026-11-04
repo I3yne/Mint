@@ -612,6 +612,23 @@ fn check_maps_analyzer_diagnostics_and_emits_json() {
     assert_eq!(diagnostics[0]["line"], 7);
     assert_eq!(diagnostics[0]["code"], "Luau.TypeError");
     assert_eq!(diagnostics[0]["severity"], "error");
+    let analyzer = bin.join("luau-lsp");
+    fs::write(&analyzer, "#!/bin/sh\nprintf '%s\n' \"$PWD/out/shared/Mint/vendor/SignalPlus.luau:97.10-97.15: TypeError: known upstream error\" \"$PWD/out/shared/Hello.luau:7.1-7.2: LocalUnused: unrelated warning\"\nexit 1\n").unwrap();
+    let output = run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let diagnostics: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(diagnostics.as_array().unwrap().len(), 2);
+    assert!(
+        diagnostics
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|diagnostic| diagnostic["severity"] == "warning")
+    );
     fs::write(root.join("src/Hello.mint"), "className 123\n").unwrap();
     let output = run();
     assert!(!output.status.success());
@@ -902,5 +919,64 @@ fn handlers_reject_invalid_targets_order_and_side() {
             String::from_utf8_lossy(&result.stderr)
         );
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reactive_fields_reject_unsafe_writes_and_types() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for (text, code) in [
+        (
+            "reactive var hp := 1\nvar other := 0\nfunc F()\n hp, other = 2, 3\nend\n",
+            "MINT0720",
+        ),
+        (
+            "reactive var hp := 1\nfunc F(key: string)\n self[key] = 2\nend\n",
+            "MINT0722",
+        ),
+        ("reactive var bad: {number} = {}\n", "MINT0721"),
+        (
+            "reactive var hp := 1\nsignal HpChanged(value: number)\n",
+            "MINT0101",
+        ),
+    ] {
+        fs::write(&source, text).unwrap();
+        let result = build();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(code),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::write(
+        &source,
+        "reactive var hp := 1\nfunc F()\n self['hp'] += 1\nend\n",
+    )
+    .unwrap();
+    let config = root.join("mint.config");
+    let settings = fs::read_to_string(&config)
+        .unwrap()
+        .replace("useReadModifier = false", "useReadModifier = true");
+    fs::write(config, settings).unwrap();
+    let result = build();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Test.luau")).unwrap();
+    assert!(generated.contains("read hp: number"));
+    assert!(generated.contains("self.HpChanged:Fire"));
     fs::remove_dir_all(root).unwrap();
 }

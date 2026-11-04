@@ -1,4 +1,5 @@
 //! Body parsing and name resolution. The original spike remains in spikes/.
+pub(crate) mod reactive;
 mod spike;
 mod syntax;
 mod type_refs;
