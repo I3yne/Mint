@@ -1,5 +1,5 @@
 --!strict
-local __mint_parent = require(game:GetService("ReplicatedStorage").SharedContent.common.ScoreCard); type __MintParent = __mint_parent.ScoreCard; local ServerChild = {} :: any; ServerChild.__index = ServerChild; ServerChild.__parent = __mint_parent; for __k, __v in pairs((__mint_parent :: any).__methods) do ServerChild[__k] = __v end;
+local __mint_parent = require(game:GetService("ReplicatedStorage").SharedContent.common.ScoreCard); type __MintParent = __mint_parent.ScoreCard; local __mint_Object = require(game:GetService("ReplicatedStorage").SharedContent.Mint.Object); local ServerChild = {} :: any; ServerChild.__index = ServerChild; ServerChild.__parent = __mint_parent; for __k, __v in pairs((__mint_parent :: any).__methods) do ServerChild[__k] = __v end; ServerChild.__mint = true; ServerChild.Destroy = __mint_Object.Destroy;
 
 
 
@@ -9,10 +9,14 @@ end
 -- [mint] generated
 export type ServerChild = __MintParent & { bonus: number, Get: (self: ServerChild) -> number }
 type ServerChildInternal = ServerChild & {  }
+-- [mint:debug]
+ServerChild.__debug = true
 function ServerChild.new(): ServerChild
     local __mint_fields = (__mint_parent :: any).__fields()
     __mint_fields.bonus = 2
     local self = (setmetatable(__mint_fields, ServerChild) :: any) :: ServerChildInternal
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
     return self
 end
 function ServerChild.is(obj: any): boolean
@@ -24,5 +28,5 @@ function ServerChild.cast(obj: any): ServerChild?
     if ServerChild.is(obj) then return obj :: ServerChild end
     return nil
 end
-type ServerChildClass = { new: () -> ServerChild, is: (obj: any) -> boolean, cast: (obj: any) -> ServerChild?, Get: (self: ServerChild) -> number }
+type ServerChildClass = { new: () -> ServerChild, is: (obj: any) -> boolean, cast: (obj: any) -> ServerChild?, Destroy: (self: ServerChild) -> (), Get: (self: ServerChild) -> number }
 return ServerChild :: ServerChildClass

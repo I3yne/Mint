@@ -1,15 +1,19 @@
 --!strict
-local ScoreCard = require(game:GetService("ReplicatedStorage").SharedContent.common.ScoreCard); type ScoreCard = ScoreCard.ScoreCard; local ClientTypeOnly = {} :: any; ClientTypeOnly.__index = ClientTypeOnly;
+local ScoreCard = require(game:GetService("ReplicatedStorage").SharedContent.common.ScoreCard); type ScoreCard = ScoreCard.ScoreCard; local __mint_Object = require(game:GetService("ReplicatedStorage").SharedContent.Mint.Object); local ClientTypeOnly = {} :: any; ClientTypeOnly.__index = ClientTypeOnly; ClientTypeOnly.__mint = true; ClientTypeOnly.Destroy = __mint_Object.Destroy;
 
 function ClientTypeOnly.Get(self: ClientTypeOnlyInternal, card: ScoreCard): number
     local value: ScoreCard = card
     return value.score
 end
 -- [mint] generated
-export type ClientTypeOnly = { Get: (self: ClientTypeOnly, card: ScoreCard) -> number }
+export type ClientTypeOnly = { Destroy: (self: ClientTypeOnly) -> (), Get: (self: ClientTypeOnly, card: ScoreCard) -> number }
 type ClientTypeOnlyInternal = ClientTypeOnly & {  }
+-- [mint:debug]
+ClientTypeOnly.__debug = true
 function ClientTypeOnly.new(): ClientTypeOnly
     local self = (setmetatable({  } :: any, ClientTypeOnly) :: any) :: ClientTypeOnlyInternal
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
     return self
 end
 function ClientTypeOnly.is(obj: any): boolean
@@ -21,5 +25,5 @@ function ClientTypeOnly.cast(obj: any): ClientTypeOnly?
     if ClientTypeOnly.is(obj) then return obj :: ClientTypeOnly end
     return nil
 end
-type ClientTypeOnlyClass = { new: () -> ClientTypeOnly, is: (obj: any) -> boolean, cast: (obj: any) -> ClientTypeOnly?, Get: (self: ClientTypeOnly, card: ScoreCard) -> number }
+type ClientTypeOnlyClass = { new: () -> ClientTypeOnly, is: (obj: any) -> boolean, cast: (obj: any) -> ClientTypeOnly?, Destroy: (self: ClientTypeOnly) -> (), Get: (self: ClientTypeOnly, card: ScoreCard) -> number }
 return ClientTypeOnly :: ClientTypeOnlyClass

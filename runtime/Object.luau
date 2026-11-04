@@ -1,7 +1,11 @@
 --!strict
 -- Base behavior copied into generated class method tables.
+export type Object = { Destroy: (self: Object) -> () }
 local Object = { __name = "Object", __mint = true }
 Object.__index = Object
+function Object._init(_self: any) end
+function Object._ready(_self: any) end
+function Object._destroy(_self: any) end
 
 function Object.is(value: any): boolean
     if type(value) ~= "table" then return false end

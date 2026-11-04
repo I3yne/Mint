@@ -89,3 +89,7 @@ The compiler embeds its checked-in runtime sources and the unchanged owner-suppl
 ### D017 — Unchanged upstream Trove analyzer diagnostic
 
 The supplied Trove 1.8.0 source triggers luau-lsp 1.70.1's new solver on its `Once` closure at `Trove.luau:489` (a recursive optional connection inference error); the old solver accepts it. The source and MIT license stay byte-for-byte unchanged. `mint check` reports this exact bundled-vendor diagnostic as a warning instead of failing solely for that known upstream error; all other analyzer errors remain fatal. Generated Maid construction uses an `any` assignment cast to avoid a separate old-solver alias-invariance error while the protected field retains Trove's exported type. Verify both in Studio (S16).
+
+### D018 — SignalPlus generic typing
+
+The unchanged SignalPlus 3.7.2 source reports generic/return errors at lines 69, 73, 97 and 107 in luau-lsp 1.70.1 (varying by solver). The adapter wraps the real constructor in a generic `new` with an internal cast, so a typed `Signal<number>` connect/fire probe is clean in both solvers; vendor diagnostics are narrowly downgraded to warnings by `mint check` while all others stay fatal. Studio must verify its analyzer and runtime (S17).

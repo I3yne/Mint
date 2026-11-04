@@ -172,3 +172,9 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
 - Build the lifecycle/combat example with Maid usage and open the generated modules in Studio's current analyzer. Check whether unchanged Trove `Once` reports an error and whether the protected Maid API typechecks at use sites.
 - Destroy a derived object whose parent registered cleanup; confirm child then parent hooks run before Trove cleanup and a second Destroy does nothing. Report Studio version, solver behavior and exact diagnostics/output.
 - Status: Not run (owner required).
+
+### S17 — SignalPlus typing and scheduling
+
+- In Studio, analyze the unchanged bundled SignalPlus and a typed `Signal<number>` Connect/Fire use; compare diagnostics at vendor lines 69, 73, 97 and 107 with D018.
+- Confirm Connect, Once, Fire and Destroy behavior and whether Deferred ModuleScript attribute changes callback timing as expected. Report Studio version, output and diagnostics.
+- Status: Not run (owner required).

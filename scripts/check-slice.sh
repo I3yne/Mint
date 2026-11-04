@@ -7,6 +7,7 @@ cp -R tests/fixtures/slice/. "$tmp/"
 cargo build -q -j2 -p mint-cli
 "${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp"
 cmp tests/fixtures/slice/Warrior.golden.luau "$tmp/out/shared/Warrior.luau"
+tools/rojo sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null
 cat >"$tmp/private-check.luau" <<'EOF'
 --!strict
 local Warrior = require('./out/shared/Warrior')
@@ -17,10 +18,10 @@ warrior:BonusHeal()
 EOF
 for solver in true false; do
   report="$tmp/analyze-$solver.log"
-  if ! tools/luau-lsp analyze --platform=roblox --defs=spikes/analyze/globalTypes.d.luau --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/shared/Warrior.luau" >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
+  if ! (cd "$tmp"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --formatter=gnu --flag:LuauSolverV2="$solver" --sourcemap "$tmp/map.json" "$tmp/out/shared/Warrior.luau") >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
   cat "$report"
   if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then echo 'Analyzer reported diagnostics.' >&2; exit 1; fi
-  if tools/luau-lsp analyze --platform=roblox --defs=spikes/analyze/globalTypes.d.luau --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/private-check.luau" >"$tmp/private.log" 2>&1; then echo 'Private access unexpectedly typechecked.' >&2; exit 1; fi
+  if (cd "$tmp"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --formatter=gnu --flag:LuauSolverV2="$solver" --sourcemap "$tmp/map.json" "$tmp/private-check.luau") >"$tmp/private.log" 2>&1; then echo 'Private access unexpectedly typechecked.' >&2; exit 1; fi
   grep -q "Key 'secret' not found" "$tmp/private.log"
   grep -q "Key 'BonusHeal' not found" "$tmp/private.log"
   grep -q "Key 'hidden' not found" "$tmp/private.log"
@@ -33,6 +34,7 @@ for gap in crates/mint-core/tests/fixtures/parser-gaps/*.luau; do
   if (( status > 1 )); then cat "$tmp/gap.log" >&2; exit "$status"; fi
   if grep -q 'SyntaxError:' "$tmp/gap.log"; then cat "$tmp/gap.log" >&2; echo "Analyzer rejected known-gap fixture: $gap" >&2; exit 1; fi
 done
+"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp" --target lune >/dev/null
 tools/lune run "$tmp/run.luau"
 cp -R tests/fixtures/inheritance "$tmp/inheritance"
 "${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp/inheritance" --target lune
@@ -48,9 +50,10 @@ tools/lune run "$tmp/inheritance/run.luau"
 cp -R tests/fixtures/inference "$tmp/inference"
 "${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp/inference"
 cmp tests/fixtures/inference/Shapes.golden.luau "$tmp/inference/out/shared/Shapes.luau"
+tools/rojo sourcemap "$tmp/inference/default.project.json" -o "$tmp/inference/map.json" >/dev/null
 for solver in true false; do
   report="$tmp/inference-$solver.log"
-  if ! tools/luau-lsp analyze --platform=roblox --defs=spikes/analyze/globalTypes.d.luau --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/inference/out/shared/Shapes.luau" >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
+  if ! (cd "$tmp/inference"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --formatter=gnu --flag:LuauSolverV2="$solver" --sourcemap "$tmp/inference/map.json" "$tmp/inference/out/shared/Shapes.luau") >"$report" 2>&1; then cat "$report" >&2; exit 1; fi
   if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; echo 'Inference analyzer diagnostics.' >&2; exit 1; fi
 done
 cp -R tests/fixtures/shapes "$tmp/shapes"

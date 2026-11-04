@@ -1,13 +1,17 @@
 --!strict
-local Tester = {} :: any; Tester.__index = Tester;
+local __mint_Object = require("./Mint/Object"); local Tester = {} :: any; Tester.__index = Tester; Tester.__mint = true; Tester.Destroy = __mint_Object.Destroy;
 function Tester.Check(self: TesterInternal, value: any): boolean
     return Tester.is(value)
 end
 -- [mint] generated
-export type Tester = { Check: (self: Tester, value: any) -> boolean }
+export type Tester = { Destroy: (self: Tester) -> (), Check: (self: Tester, value: any) -> boolean }
 type TesterInternal = Tester & {  }
+-- [mint:debug]
+Tester.__debug = true
 function Tester.new(): Tester
     local self = (setmetatable({  } :: any, Tester) :: any) :: TesterInternal
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
     return self
 end
 function Tester.is(obj: any): boolean
@@ -19,5 +23,5 @@ function Tester.cast(obj: any): Tester?
     if Tester.is(obj) then return obj :: Tester end
     return nil
 end
-type TesterClass = { new: () -> Tester, is: (obj: any) -> boolean, cast: (obj: any) -> Tester?, Check: (self: Tester, value: any) -> boolean }
+type TesterClass = { new: () -> Tester, is: (obj: any) -> boolean, cast: (obj: any) -> Tester?, Destroy: (self: Tester) -> (), Check: (self: Tester, value: any) -> boolean }
 return Tester :: TesterClass

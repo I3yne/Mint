@@ -1,5 +1,5 @@
 --!strict
-local DataStoreService = game:GetService("DataStoreService"); local ServerServices = {} :: any; ServerServices.__index = ServerServices;
+local DataStoreService = game:GetService("DataStoreService"); local __mint_Object = require(game:GetService("ReplicatedStorage").SharedContent.Mint.Object); local ServerServices = {} :: any; ServerServices.__index = ServerServices; ServerServices.__mint = true; ServerServices.Destroy = __mint_Object.Destroy;
 
 local RunService = game:GetService("RunService");
 function ServerServices.IsRunning(self: ServerServicesInternal): boolean
@@ -10,10 +10,14 @@ function ServerServices.OpenStore(self: ServerServicesInternal)
     print(store)
 end
 -- [mint] generated
-export type ServerServices = { IsRunning: (self: ServerServices) -> boolean, OpenStore: (self: ServerServices) -> () }
+export type ServerServices = { Destroy: (self: ServerServices) -> (), IsRunning: (self: ServerServices) -> boolean, OpenStore: (self: ServerServices) -> () }
 type ServerServicesInternal = ServerServices & {  }
+-- [mint:debug]
+ServerServices.__debug = true
 function ServerServices.new(): ServerServices
     local self = (setmetatable({  } :: any, ServerServices) :: any) :: ServerServicesInternal
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
     return self
 end
 function ServerServices.is(obj: any): boolean
@@ -25,5 +29,5 @@ function ServerServices.cast(obj: any): ServerServices?
     if ServerServices.is(obj) then return obj :: ServerServices end
     return nil
 end
-type ServerServicesClass = { new: () -> ServerServices, is: (obj: any) -> boolean, cast: (obj: any) -> ServerServices?, IsRunning: (self: ServerServices) -> boolean, OpenStore: (self: ServerServices) -> () }
+type ServerServicesClass = { new: () -> ServerServices, is: (obj: any) -> boolean, cast: (obj: any) -> ServerServices?, Destroy: (self: ServerServices) -> (), IsRunning: (self: ServerServices) -> boolean, OpenStore: (self: ServerServices) -> () }
 return ServerServices :: ServerServicesClass

@@ -184,6 +184,21 @@ pub fn run(root: &Path, json_format: bool) -> Result<(), String> {
                     );
                     known_vendor_errors += 1;
                 }
+                let signal_path = out.join("shared/Mint/vendor/SignalPlus.luau");
+                if d["file"]
+                    .as_str()
+                    .is_some_and(|f| Path::new(f) == signal_path)
+                    && d["line"]
+                        .as_u64()
+                        .is_some_and(|line| matches!(line, 69 | 73 | 97 | 107))
+                    && d["code"] == "Luau.TypeError"
+                {
+                    d["severity"] = json!("warning");
+                    d["message"] = json!(
+                        "upstream SignalPlus generic type error (unchanged vendor source); see decision D018"
+                    );
+                    known_vendor_errors += 1;
+                }
                 diagnostics.push(d);
                 parsed += 1;
             }

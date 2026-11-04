@@ -1,14 +1,18 @@
 --!strict
-local TableValues = {} :: any; TableValues.__index = TableValues;
+local __mint_Object = require("./Mint/Object"); local TableValues = {} :: any; TableValues.__index = TableValues; TableValues.__mint = true; TableValues.Destroy = __mint_Object.Destroy;
 local function __def_data() return { x = 1 } end
 function TableValues.Set(self: TableValuesInternal, value: number)
     self.data.x = value
 end
 -- [mint] generated
-export type TableValues = { data: { x: number }, Set: (self: TableValues, value: number) -> () }
+export type TableValues = { data: { x: number }, Destroy: (self: TableValues) -> (), Set: (self: TableValues, value: number) -> () }
 type TableValuesInternal = TableValues & {  }
+-- [mint:debug]
+TableValues.__debug = true
 function TableValues.new(): TableValues
     local self = (setmetatable({ data = __def_data() } :: any, TableValues) :: any) :: TableValuesInternal
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
     return self
 end
 function TableValues.is(obj: any): boolean
@@ -20,5 +24,5 @@ function TableValues.cast(obj: any): TableValues?
     if TableValues.is(obj) then return obj :: TableValues end
     return nil
 end
-type TableValuesClass = { new: () -> TableValues, is: (obj: any) -> boolean, cast: (obj: any) -> TableValues?, Set: (self: TableValues, value: number) -> () }
+type TableValuesClass = { new: () -> TableValues, is: (obj: any) -> boolean, cast: (obj: any) -> TableValues?, Destroy: (self: TableValues) -> (), Set: (self: TableValues, value: number) -> () }
 return TableValues :: TableValuesClass

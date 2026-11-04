@@ -1,13 +1,17 @@
 --!strict
-local ScoreCard = require("./ScoreCard"); type ScoreCard = ScoreCard.ScoreCard; local Checker = {} :: any; Checker.__index = Checker;
+local ScoreCard = require("./ScoreCard"); type ScoreCard = ScoreCard.ScoreCard; local __mint_Object = require("./Mint/Object"); local Checker = {} :: any; Checker.__index = Checker; Checker.__mint = true; Checker.Destroy = __mint_Object.Destroy;
 function Checker.Check(self: CheckerInternal, value: any): boolean
     return ScoreCard.is(value)
 end
 -- [mint] generated
-export type Checker = { Check: (self: Checker, value: any) -> boolean }
+export type Checker = { Destroy: (self: Checker) -> (), Check: (self: Checker, value: any) -> boolean }
 type CheckerInternal = Checker & {  }
+-- [mint:debug]
+Checker.__debug = true
 function Checker.new(): Checker
     local self = (setmetatable({  } :: any, Checker) :: any) :: CheckerInternal
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
     return self
 end
 function Checker.is(obj: any): boolean
@@ -19,5 +23,5 @@ function Checker.cast(obj: any): Checker?
     if Checker.is(obj) then return obj :: Checker end
     return nil
 end
-type CheckerClass = { new: () -> Checker, is: (obj: any) -> boolean, cast: (obj: any) -> Checker?, Check: (self: Checker, value: any) -> boolean }
+type CheckerClass = { new: () -> Checker, is: (obj: any) -> boolean, cast: (obj: any) -> Checker?, Destroy: (self: Checker) -> (), Check: (self: Checker, value: any) -> boolean }
 return Checker :: CheckerClass

@@ -550,6 +550,17 @@ pub fn compile_project(
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
     let class = parse_class(path, source, default_side)?;
     let schema = &class.header.schema;
+    if schema.class_name.as_deref() == Some("Object") {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "'Object' is reserved for the runtime base class",
+            "rename this class",
+        ));
+    }
+
     let name = &schema.name;
     if !crate::config::valid_identifier(name) {
         return Err(err(
@@ -901,7 +912,14 @@ pub fn compile_project(
             }
         }
     }
+    let uses_object_name = runtime.is_some()
+        && tokenize(path, source)?
+            .iter()
+            .any(|token| !token.trivia && token.text == "Object");
     let mut file_locals = file_locals(&class, source);
+    if uses_object_name {
+        file_locals.push("Object".into());
+    }
     file_locals.extend(imports.iter().map(|import| import.name.to_owned()));
     file_locals.extend(services.iter().cloned());
     let mut public_methods = schema
@@ -988,6 +1006,9 @@ pub fn compile_project(
         let mut scoped_locals = file_locals_before(&class, source, field.range.start);
         scoped_locals.extend(imports.iter().map(|import| import.name.to_owned()));
         scoped_locals.extend(services.iter().cloned());
+        if uses_object_name {
+            scoped_locals.push("Object".into());
+        }
         let field_context = ResolveContext {
             file_locals: &scoped_locals,
             ..static_context
@@ -1065,28 +1086,20 @@ pub fn compile_project(
             }
             errors
         })?;
-        let significant: Vec<_> = body_tokens
-            .iter()
-            .filter(|t| !t.trivia && !t.text.is_empty())
-            .collect();
-        for (i, token) in significant.iter().enumerate() {
-            if parent.is_none()
-                && token.text == "super"
-                && (i == 0 || !matches!(significant[i - 1].text, "." | ":"))
-            {
-                return Err(err(
-                    path,
-                    source,
-                    Span::new(
-                        source,
-                        f.body.start + token.span.start,
-                        f.body.start + token.span.end,
-                    ),
-                    "MINT0314",
-                    "super is not supported by this build slice",
-                    "use a class without inheritance until super is implemented",
-                ));
-            }
+        if parent.is_none()
+            && runtime.is_none()
+            && body_tokens
+                .iter()
+                .any(|token| !token.trivia && token.text == "super")
+        {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, f.body.start, f.body.end),
+                "MINT0314",
+                "super requires the Object runtime",
+                "compile as part of a project",
+            ));
         }
         let signature_tokens = tokenize(path, &source[f.header.clone()])?;
         let mut specs = Vec::new();
@@ -1114,6 +1127,9 @@ pub fn compile_project(
         let mut scoped_locals = file_locals_before(&class, source, f.header.start);
         scoped_locals.extend(imports.iter().map(|import| import.name.to_owned()));
         scoped_locals.extend(services.iter().cloned());
+        if uses_object_name {
+            scoped_locals.push("Object".into());
+        }
         let context = ResolveContext {
             fields: &field_names,
             methods: &public_methods,
@@ -1125,6 +1141,8 @@ pub fn compile_project(
             class_name: name,
             parent_name: if parent.is_some() {
                 "__mint_parent"
+            } else if runtime.is_some() {
+                "__mint_Object"
             } else {
                 &schema.parent
             },
@@ -1323,9 +1341,12 @@ pub fn compile_project(
         .unwrap_or_default();
     let runtime_prologue = runtime
         .as_ref()
-        .map(|runtime| format!("local __mint_Object = {}; ", runtime.object_require))
+        .map(|runtime| format!("local __mint_Object = {}; {}", runtime.object_require, if uses_object_name { "local Object = __mint_Object; local _ = Object; type Object = __mint_Object.Object; " } else { "" }))
         .unwrap_or_default();
-    let runtime_class = runtime.as_ref().map(|runtime| format!("{name}.__mint = true; {name}.__debug = {}; {name}.Destroy = __mint_Object.Destroy; ", runtime.debug)).unwrap_or_default();
+    let runtime_class = runtime
+        .as_ref()
+        .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; "))
+        .unwrap_or_default();
     let prologue = format!(
         "{service_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
     );
@@ -1340,15 +1361,7 @@ pub fn compile_project(
         out.push('\n');
     }
     let mut public = properties(&schema.fields, &types, false);
-    let parent_has_destroy = parent.as_ref().is_some_and(|p| {
-        p.class.header.schema.uses_maid
-            || p.class.header.schema.fields.iter().any(|f| f.ready)
-            || p.class
-                .functions
-                .iter()
-                .any(|f| matches!(f.name.as_str(), "_ready" | "_destroy"))
-    });
-    if runtime.is_some() && !parent_has_destroy {
+    if runtime.is_some() && parent.is_none() {
         if !public.is_empty() {
             public.push_str(", ");
         }
@@ -1386,6 +1399,9 @@ pub fn compile_project(
         ""
     };
     out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
+    if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
+        out.push_str(&format!("-- [mint:debug]\n{name}.__debug = true\n"));
+    }
     let init = class
         .functions
         .iter()
@@ -1506,7 +1522,7 @@ pub fn compile_project(
     }
     if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
         out.push_str(
-            "    (self :: any).__creationTrace = debug.traceback(\"Mint instance created\", 2)\n",
+            "    -- [mint:debug]\n    (self :: any).__creationTrace = debug.traceback(\"Mint instance created\", 2)\n",
         );
     }
     if init.is_some() {
@@ -1521,7 +1537,7 @@ pub fn compile_project(
         .is_some_and(|p| p.class.header.schema.fields.iter().any(|field| field.ready));
     let own_ready = schema.fields.iter().any(|field| field.ready);
     if has_ready_hook || parent_ready || own_ready {
-        out.push_str("    task.spawn(function()\n");
+        out.push_str("    task.spawn(function()\n        if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") then return end\n");
         if parent_ready {
             out.push_str("        (__mint_parent :: any).__readyFields(self)\n");
         }

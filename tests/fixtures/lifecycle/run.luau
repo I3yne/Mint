@@ -39,6 +39,11 @@ if debugMode then
     local ok, message = pcall(function() return child.order end)
     assert(not ok and string.find(message, "use after Destroy") and string.find(message, "Mint instance created"))
 end
+local Plain = load("Plain")
+local plain = Plain.new()
+assert(Object.is(plain) and Object.cast(plain) == plain and plain.value == 7)
+plain:Destroy()
+plain:Destroy()
 local Slow = load("Slow")
 local slow = Slow.new()
 assert(not slow.done, "yielding _ready must not block construction")

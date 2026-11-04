@@ -1,5 +1,5 @@
 --!strict
-local Matcher = {} :: any; Matcher.__index = Matcher;
+local __mint_Object = require("./Mint/Object"); local Matcher = {} :: any; Matcher.__index = Matcher; Matcher.__mint = true; Matcher.Destroy = __mint_Object.Destroy;
 local State = { Idle = "Idle", Run = "Run" }
 
 function Matcher.Value(self: MatcherInternal): number
@@ -13,10 +13,14 @@ function Matcher.Value(self: MatcherInternal): number
     end
 end
 -- [mint] generated
-export type Matcher = { state: string, Value: (self: Matcher) -> number }
+export type Matcher = { state: string, Destroy: (self: Matcher) -> (), Value: (self: Matcher) -> number }
 type MatcherInternal = Matcher & {  }
+-- [mint:debug]
+Matcher.__debug = true
 function Matcher.new(): Matcher
     local self = (setmetatable({ state = "Idle" } :: any, Matcher) :: any) :: MatcherInternal
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
     return self
 end
 function Matcher.is(obj: any): boolean
@@ -28,5 +32,5 @@ function Matcher.cast(obj: any): Matcher?
     if Matcher.is(obj) then return obj :: Matcher end
     return nil
 end
-type MatcherClass = { new: () -> Matcher, is: (obj: any) -> boolean, cast: (obj: any) -> Matcher?, Value: (self: Matcher) -> number }
+type MatcherClass = { new: () -> Matcher, is: (obj: any) -> boolean, cast: (obj: any) -> Matcher?, Destroy: (self: Matcher) -> (), Value: (self: Matcher) -> number }
 return Matcher :: MatcherClass

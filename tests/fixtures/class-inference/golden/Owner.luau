@@ -1,14 +1,18 @@
 --!strict
-local ScoreCard = require("./ScoreCard"); type ScoreCard = ScoreCard.ScoreCard; local Owner = {} :: any; Owner.__index = Owner;
+local ScoreCard = require("./ScoreCard"); type ScoreCard = ScoreCard.ScoreCard; local __mint_Object = require("./Mint/Object"); local Owner = {} :: any; Owner.__index = Owner; Owner.__mint = true; Owner.Destroy = __mint_Object.Destroy;
 local function __def_stats() return ScoreCard.new() end
 function Owner.Fresh(self: OwnerInternal): ScoreCard
     return ScoreCard.new()
 end
 -- [mint] generated
-export type Owner = { stats: ScoreCard, Fresh: (self: Owner) -> ScoreCard }
+export type Owner = { stats: ScoreCard, Destroy: (self: Owner) -> (), Fresh: (self: Owner) -> ScoreCard }
 type OwnerInternal = Owner & {  }
+-- [mint:debug]
+Owner.__debug = true
 function Owner.new(): Owner
     local self = (setmetatable({ stats = __def_stats() } :: any, Owner) :: any) :: OwnerInternal
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
     return self
 end
 function Owner.is(obj: any): boolean
@@ -20,5 +24,5 @@ function Owner.cast(obj: any): Owner?
     if Owner.is(obj) then return obj :: Owner end
     return nil
 end
-type OwnerClass = { new: () -> Owner, is: (obj: any) -> boolean, cast: (obj: any) -> Owner?, Fresh: (self: Owner) -> ScoreCard }
+type OwnerClass = { new: () -> Owner, is: (obj: any) -> boolean, cast: (obj: any) -> Owner?, Destroy: (self: Owner) -> (), Fresh: (self: Owner) -> ScoreCard }
 return Owner :: OwnerClass

@@ -1,14 +1,18 @@
 --!strict
-local ScoreCard = require(game:GetService("ReplicatedStorage").SharedContent.common.ScoreCard); type ScoreCard = ScoreCard.ScoreCard; local ClientChecker = {} :: any; ClientChecker.__index = ClientChecker;
+local ScoreCard = require(game:GetService("ReplicatedStorage").SharedContent.common.ScoreCard); type ScoreCard = ScoreCard.ScoreCard; local __mint_Object = require(game:GetService("ReplicatedStorage").SharedContent.Mint.Object); local ClientChecker = {} :: any; ClientChecker.__index = ClientChecker; ClientChecker.__mint = true; ClientChecker.Destroy = __mint_Object.Destroy;
 
 function ClientChecker.Check(self: ClientCheckerInternal, value: any): boolean
     return ScoreCard.is(value)
 end
 -- [mint] generated
-export type ClientChecker = { Check: (self: ClientChecker, value: any) -> boolean }
+export type ClientChecker = { Destroy: (self: ClientChecker) -> (), Check: (self: ClientChecker, value: any) -> boolean }
 type ClientCheckerInternal = ClientChecker & {  }
+-- [mint:debug]
+ClientChecker.__debug = true
 function ClientChecker.new(): ClientChecker
     local self = (setmetatable({  } :: any, ClientChecker) :: any) :: ClientCheckerInternal
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
     return self
 end
 function ClientChecker.is(obj: any): boolean
@@ -20,5 +24,5 @@ function ClientChecker.cast(obj: any): ClientChecker?
     if ClientChecker.is(obj) then return obj :: ClientChecker end
     return nil
 end
-type ClientCheckerClass = { new: () -> ClientChecker, is: (obj: any) -> boolean, cast: (obj: any) -> ClientChecker?, Check: (self: ClientChecker, value: any) -> boolean }
+type ClientCheckerClass = { new: () -> ClientChecker, is: (obj: any) -> boolean, cast: (obj: any) -> ClientChecker?, Destroy: (self: ClientChecker) -> (), Check: (self: ClientChecker, value: any) -> boolean }
 return ClientChecker :: ClientCheckerClass

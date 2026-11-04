@@ -1,14 +1,18 @@
 --!strict
-local Defaults = {} :: any; Defaults.__index = Defaults;
+local __mint_Object = require("./Mint/Object"); local Defaults = {} :: any; Defaults.__index = Defaults; Defaults.__mint = true; Defaults.Destroy = __mint_Object.Destroy;
 
 function Defaults.Set(self: DefaultsInternal, __mint_arg_0: boolean?) if __mint_arg_0 == nil then __mint_arg_0 = false end; local value: boolean = __mint_arg_0 :: boolean
     self.enabled = value
 end
 -- [mint] generated
-export type Defaults = { enabled: boolean, Set: (self: Defaults, value: boolean?) -> () }
+export type Defaults = { enabled: boolean, Destroy: (self: Defaults) -> (), Set: (self: Defaults, value: boolean?) -> () }
 type DefaultsInternal = Defaults & {  }
+-- [mint:debug]
+Defaults.__debug = true
 function Defaults.new(): Defaults
     local self = (setmetatable({ enabled = true } :: any, Defaults) :: any) :: DefaultsInternal
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
     return self
 end
 function Defaults.is(obj: any): boolean
@@ -20,5 +24,5 @@ function Defaults.cast(obj: any): Defaults?
     if Defaults.is(obj) then return obj :: Defaults end
     return nil
 end
-type DefaultsClass = { new: () -> Defaults, is: (obj: any) -> boolean, cast: (obj: any) -> Defaults?, Set: (self: Defaults, value: boolean?) -> () }
+type DefaultsClass = { new: () -> Defaults, is: (obj: any) -> boolean, cast: (obj: any) -> Defaults?, Destroy: (self: Defaults) -> (), Set: (self: Defaults, value: boolean?) -> () }
 return Defaults :: DefaultsClass

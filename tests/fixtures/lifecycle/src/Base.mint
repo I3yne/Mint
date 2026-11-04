@@ -5,6 +5,8 @@ var order: {string} = {}
 @ready var nextReady: number = baseReady + 1
 
 func _init()
+    super._init()
+    assert(Object.is(self))
     table.insert(order, "init")
     maid:Add(function() table.insert(order, "clean") end)
 end
@@ -15,5 +17,10 @@ func _ready()
 end
 
 func _destroy()
+    super._destroy()
     table.insert(order, "parent")
+end
+
+func IsObject(value: Object): boolean
+    return Object.is(value)
 end
