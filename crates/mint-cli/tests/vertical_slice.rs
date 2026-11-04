@@ -1795,3 +1795,107 @@ fn standalone_ready_annotation_keeps_original_line_count() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn embedded_input_plugin_resolves_handler_targets_and_enforces_client_side() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = input");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        &source,
+        "@server\nclassName Test\non Input.Jump(pressed: boolean)\n print(pressed)\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0902"));
+    fs::write(
+        &source,
+        "@client\nclassName Test\non Input.Jump(pressed: boolean)\n print(pressed)\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/client/Mint/Input.luau").exists());
+    assert!(root.join("out/shared/Mint/Signal.luau").exists());
+    assert!(root.join("out/shared/Mint/Services.luau").exists());
+    assert!(
+        !fs::read_to_string(root.join("out/client/Mint/Input.luau"))
+            .unwrap()
+            .contains("__MINT_REQUIRE_")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = component");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let source = root.join("src/Component.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(&source, "@component(\"Enemy\")\nclassName Component\n").unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires _init(instance: Instance)"));
+    fs::write(
+        &source,
+        "@component(tag)\nclassName Component\nfunc _init(instance: Instance)\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("non-empty literal tag"));
+    fs::write(
+        root.join("src/Base.mint"),
+        "className Base\nfunc _init(instance: Instance)\n print(instance)\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        &source,
+        "@component(\"Enemy\")\nclassName Component\nextends Base\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/shared/Mint/ComponentService.luau").exists());
+    assert!(
+        !fs::read_to_string(root.join("out/shared/Base.luau"))
+            .unwrap()
+            .contains("ComponentService")
+    );
+    assert!(
+        fs::read_to_string(root.join("out/shared/Component.luau"))
+            .unwrap()
+            .contains("ComponentService.register(Component, \"Enemy\", \"Component\")")
+    );
+    fs::remove_dir_all(root).unwrap();
+}

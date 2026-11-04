@@ -242,3 +242,51 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   ```
 - Expect `before 20 1`, `untracked 0`, `reused true 30 1 1`. With `--mode debug`, call `a:Destroy()` twice **before** a subsequent `new` and expect one double-destroy warning. Repeat with a yielded `_ready` (see `Queued.mint`) and verify a prior generation does not resume after Destroy. Never use stale references after reuse (D035). Report Studio version, output and diagnostics.
 - Status: Not run (owner required).
+
+### S21 — Input actions across desktop, touch and gamepad
+
+- Build `tests/fixtures/input` with `mint build tests/fixtures/input`, sync its Rojo project, then paste in a **LocalScript** under StarterPlayerScripts:
+  ```luau
+  local root = game:GetService("Players").LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("ClientCode")
+  local Input = require(root.Mint.Input)
+  local Controller = require(root.Controller)
+  local controller = Controller.new()
+  task.wait() -- allow the generated on-handler to connect
+  controller:Configure()
+  Input.Jump:Connect(function(pressed, input) print("Jump", pressed, input and input.UserInputType) end)
+  print("bindings", #Input.getBindings("Jump"), "touch button", Input.touchButton("Jump"))
+  task.wait(15) -- press Space, mouse button 1, gamepad A, and the touch button
+  print("counts", controller.Presses, controller.Releases)
+  controller:Reconfigure() -- W, preserving touch-button setting
+  print("rebound", #Input.getBindings("Jump"))
+  task.wait(10) -- press W and the touch button
+  controller:Destroy(); Input.unbind("Jump"); Input.clear()
+  ```
+- Expect three initial bindings, one after rebind, matching press/release events and cleanup. Run desktop, mobile emulator and gamepad; record Studio version, button behavior, counts and diagnostics. Roblox enum arrays spanning different enum categories need an explicit `{EnumItem}` annotation (as in the fixture).
+- Status: Not run (owner required).
+
+### S22 — CollectionService components
+
+- Build/sync `tests/fixtures/component/default.project.json` (fixture uses `bootstrap = false`), then paste in a **server Script**:
+  ```luau
+  local root = game:GetService("ReplicatedStorage"):WaitForChild("SharedContent")
+  local CollectionService = game:GetService("CollectionService")
+  local Mint = require(root.Mint.Mint)
+  local Components = require(root.Mint.ComponentService)
+  local Enemy = require(root.EnemyComponent) -- registers before startup
+  local part = Instance.new("Part"); part.Name = "ComponentProbe"; part.Parent = workspace
+  CollectionService:AddTag(part, "Enemy")
+  Mint.runPhases(5)
+  local object = Components.get(Enemy, part)
+  print("attached", object ~= nil, object and object.Instance == part)
+  CollectionService:RemoveTag(part, "Enemy")
+  print("removed", Components.get(Enemy, part) == nil, part:GetAttribute("Cleaned"))
+  part:SetAttribute("Cleaned", nil); CollectionService:AddTag(part, "Enemy")
+  print("readded", Components.get(Enemy, part) ~= nil)
+  part:Destroy()
+  task.wait()
+  print("destroying", Components.get(Enemy, part) == nil)
+  Components.stop()
+  ```
+- Expect `attached true true`, `removed true true`, `readded true`, and `destroying true`. Repeat with a tagged instance present before startup, one added afterwards, and removal while an `_init` is yielding (the fixture intentionally warns MINT0420 for this race test). Report Studio version, output, diagnostics, and observed replication behavior on server/client.
+- Status: Not run (owner required).

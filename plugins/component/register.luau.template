@@ -1,0 +1,2 @@
+{% if class.annotationArgs.component %}ComponentService.register({{ class.name }}, {{ class.annotationArgs.component }}, "{{ class.name }}")
+{% endif %}

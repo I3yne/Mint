@@ -100,6 +100,45 @@ fn read_plugin_file(
     }
     Ok((path, text))
 }
+fn builtin(name: &str) -> Option<Plugin> {
+    let (module_name, side, source, annotations, hooks) = match name {
+        "input" => (
+            "Input",
+            Side::Client,
+            include_str!("../../../../plugins/input/Input.luau"),
+            vec![],
+            BTreeMap::new(),
+        ),
+        "component" => (
+            "ComponentService",
+            Side::Shared,
+            include_str!("../../../../plugins/component/ComponentService.luau"),
+            vec![Annotation {
+                name: "component".into(),
+                target: "class".into(),
+            }],
+            BTreeMap::from([(
+                "epilogue".into(),
+                include_str!("../../../../plugins/component/register.luau.template").into(),
+            )]),
+        ),
+        _ => return None,
+    };
+    Some(Plugin {
+        name: name.into(),
+        annotations,
+        fields: vec![],
+        modules: vec![ProvidedModule {
+            name: module_name.into(),
+            side,
+            path: PathBuf::from(format!("plugins/{name}/{module_name}.luau")),
+            source: source.into(),
+        }],
+        hooks,
+        templates: BTreeMap::new(),
+        requires: vec![],
+    })
+}
 fn parse_plugin(root: &Path, expected: &str) -> Result<Plugin> {
     let path = root.join("plugin.config");
     let text = std::fs::read_to_string(&path).map_err(|e| {
@@ -302,6 +341,40 @@ impl PluginSet {
         if class.header.kind != crate::parser::FileKind::Class {
             return Ok(());
         }
+        if class
+            .header
+            .schema
+            .annotations
+            .iter()
+            .any(|annotation| annotation == "component")
+            && self.plugins.iter().any(|plugin| plugin.name == "component")
+        {
+            let args = &class.header.schema.annotation_args["component"];
+            let tokens = crate::lexer::tokenize(path, args)?;
+            let nontrivia: Vec<_> = tokens
+                .iter()
+                .filter(|token| !token.trivia && !token.text.is_empty())
+                .collect();
+            let valid_tag = nontrivia.len() == 1
+                && nontrivia[0].kind == full_moon::tokenizer::TokenKind::StringLiteral
+                && args.len() > 2
+                && (args.starts_with('\'') || args.starts_with('"'));
+            if !valid_tag {
+                let span = class.header.annotation_ranges.first().map_or_else(
+                    || Span::new(source, 0, 0),
+                    |range| Span::new(source, range.start, range.end),
+                );
+                return Err(Diagnostic::error(
+                    "MINT0120",
+                    path,
+                    source,
+                    span,
+                    "@component requires a non-empty literal tag",
+                    "write @component(\"TagName\") and define the constructor parameter",
+                )
+                .into());
+            }
+        }
         for plugin in &self.plugins {
             for added in &plugin.fields {
                 if class.header.schema.parent != "Object" {
@@ -379,6 +452,61 @@ impl PluginSet {
         }
         Ok(())
     }
+    pub fn validate_component_init(
+        &self,
+        path: &Path,
+        source: &str,
+        class: &crate::skeleton::ParsedClass,
+        parent: Option<&crate::skeleton::ParsedClass>,
+    ) -> Result<()> {
+        if !class
+            .header
+            .schema
+            .annotations
+            .iter()
+            .any(|annotation| annotation == "component")
+            || !self.plugins.iter().any(|plugin| plugin.name == "component")
+        {
+            return Ok(());
+        }
+        let init = class
+            .functions
+            .iter()
+            .find(|function| function.name == "_init")
+            .or_else(|| {
+                parent.and_then(|parent| {
+                    parent
+                        .functions
+                        .iter()
+                        .find(|function| function.name == "_init")
+                })
+            });
+        let valid = init.is_some_and(|function| {
+            function.params.len() == 1
+                && function.params[0].type_name.as_deref() == Some("Instance")
+                && function.params[0].default.is_none()
+                && !matches!(
+                    function.kind,
+                    crate::schema::MethodKind::Static | crate::schema::MethodKind::Private
+                )
+        });
+        if !valid {
+            let span = class.header.annotation_ranges.first().map_or_else(
+                || Span::new(source, 0, 0),
+                |range| Span::new(source, range.start, range.end),
+            );
+            return Err(Diagnostic::error(
+                "MINT0120",
+                path,
+                source,
+                span,
+                "@component requires _init(instance: Instance)",
+                "define or inherit a public _init with exactly one Instance parameter",
+            )
+            .into());
+        }
+        Ok(())
+    }
     pub fn render_hooks(
         &self,
         path: &Path,
@@ -445,7 +573,14 @@ impl PluginSet {
             if !seen.insert(name.clone()) {
                 return Err(error(&config, "", 1, format!("duplicate plugin '{name}'")));
             }
-            plugins.push(parse_plugin(&root.join("plugins").join(name), name)?);
+            let directory = root.join("plugins").join(name);
+            if directory.is_dir() {
+                plugins.push(parse_plugin(&directory, name)?);
+            } else if let Some(plugin) = builtin(name) {
+                plugins.push(plugin);
+            } else {
+                plugins.push(parse_plugin(&directory, name)?);
+            }
         }
         let mut annotations = BTreeSet::new();
         let mut modules = BTreeSet::new();

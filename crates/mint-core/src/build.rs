@@ -276,6 +276,14 @@ pub fn build_report_with_mode(
             }
         })
         .collect();
+    for (id, class) in parsed.iter().enumerate() {
+        plugins.validate_component_init(
+            &inputs[id].0,
+            &inputs[id].1,
+            class,
+            parents[id].map(|parent| &parsed[parent]),
+        )?;
+    }
     let output_path = |id: usize| {
         let rel = inputs[id]
             .0
@@ -370,6 +378,37 @@ pub fn build_report_with_mode(
                 })
         })
         .collect();
+    const PLUGIN_RUNTIME: [&str; 11] = [
+        "Services",
+        "Signal",
+        "Mint",
+        "Object",
+        "Maid",
+        "Scheduler",
+        "Pool",
+        "Timer",
+        "Spring",
+        "TweenHelper",
+        "TableUtil",
+    ];
+    let provided_used: Vec<_> = plugins
+        .plugins
+        .iter()
+        .flat_map(|plugin| &plugin.modules)
+        .filter(|module| {
+            builtin_uses
+                .iter()
+                .any(|names| names.contains(&module.name))
+        })
+        .collect();
+    let plugin_dependencies: Vec<&str> = PLUGIN_RUNTIME
+        .into_iter()
+        .filter(|name| {
+            provided_used
+                .iter()
+                .any(|module| module.source.contains(&format!("__MINT_REQUIRE_{name}__")))
+        })
+        .collect();
     let server_schedule = crate::schedule::build(crate::config::Side::Server, &inputs, &parsed)?;
     let client_schedule = crate::schedule::build(crate::config::Side::Client, &inputs, &parsed)?;
     if uses_scheduler.iter().any(|used| *used) || uses_phase.iter().any(|used| *used) {
@@ -422,6 +461,7 @@ pub fn build_report_with_mode(
         if parsed.iter().any(|class| class.header.pooled) {
             modules.push("Pool");
         }
+        modules.extend(plugin_dependencies.iter().copied());
         for names in &builtin_uses {
             for name in names {
                 if plugins.module(name).is_none() {
@@ -435,20 +475,36 @@ pub fn build_report_with_mode(
             outputs.push((out.join("shared/Mint").join(name), contents));
         }
     }
-    for plugin in &plugins.plugins {
-        for module in &plugin.modules {
-            if builtin_uses
-                .iter()
-                .any(|names| names.contains(&module.name))
-            {
-                outputs.push((
-                    out.join(module.side.as_str())
-                        .join("Mint")
-                        .join(format!("{}.luau", module.name)),
-                    module.source.as_bytes().to_vec(),
-                ));
+    for module in provided_used {
+        let module_path = out
+            .join(module.side.as_str())
+            .join("Mint")
+            .join(format!("{}.luau", module.name));
+        let rojo = if target_kind == BuildTarget::Roblox && !plugin_dependencies.is_empty() {
+            Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
+        } else {
+            None
+        };
+        let mut contents = module.source.clone();
+        for dependency in &plugin_dependencies {
+            let marker = format!("__MINT_REQUIRE_{dependency}__");
+            if contents.contains(&marker) {
+                let target = out.join("shared/Mint").join(format!("{dependency}.luau"));
+                let require = if let Some(rojo) = &rojo {
+                    rojo.module_require(
+                        &module_path,
+                        &target,
+                        &module.side,
+                        &crate::config::Side::Shared,
+                        config.client_wait_for_child,
+                    )?
+                } else {
+                    lune_require(&module_path, &target)
+                };
+                contents = contents.replace(&marker, &require);
             }
         }
+        outputs.push((module_path, contents.into_bytes()));
     }
     for (id, ((path, source), class)) in inputs.iter().zip(parsed.iter()).enumerate() {
         let import_ids: Vec<_> = index.value_imports_from(id).collect();

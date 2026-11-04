@@ -145,7 +145,7 @@ fn render_nodes(
                 }
             }
             Node::If(path, yes, no) => {
-                let body = if truthy(lookup(path, scopes)?) {
+                let body = if lookup(path, scopes).is_ok_and(truthy) {
                     yes
                 } else {
                     no
