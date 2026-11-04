@@ -14,6 +14,8 @@ pub struct ClassSchema {
     pub tags: Vec<String>,
     pub dynamic_tags: bool,
     pub tracked_tags: Vec<String>,
+    pub annotations: Vec<String>,
+    pub annotation_args: std::collections::BTreeMap<String, String>,
     pub fields: Vec<Field>,
     pub methods: Vec<Method>,
     pub signals: Vec<Signal>,
@@ -32,6 +34,8 @@ impl ClassSchema {
             tags: vec![],
             dynamic_tags: false,
             tracked_tags: vec![],
+            annotations: vec![],
+            annotation_args: Default::default(),
             fields: vec![],
             methods: vec![],
             signals: vec![],
@@ -58,6 +62,8 @@ pub struct Field {
     pub reactive: bool,
     pub ready: bool,
     pub annotations: Vec<String>,
+    #[serde(rename = "annotationArgs")]
+    pub annotation_args: std::collections::BTreeMap<String, String>,
     pub line: usize,
 }
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -74,6 +80,9 @@ pub struct Method {
     pub kind: MethodKind,
     pub params: Vec<Parameter>,
     pub returns: Option<String>,
+    pub annotations: Vec<String>,
+    #[serde(rename = "annotationArgs")]
+    pub annotation_args: std::collections::BTreeMap<String, String>,
     pub line: usize,
 }
 #[derive(Clone, Debug, Serialize)]

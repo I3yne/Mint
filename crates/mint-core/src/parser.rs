@@ -23,11 +23,26 @@ pub struct Header {
     pub services: Vec<String>,
     pub pool_capacity: Option<usize>,
     pub pooled: bool,
+    pub annotation_ranges: Vec<std::ops::Range<usize>>,
 }
 
 /// Parse only header lines. Header words are contextual: e.g. `name = 5`
 /// terminates the header instead of being interpreted as a naming directive.
 pub fn parse_header(path: &Path, source: &str, default_side: Option<Side>) -> Result<Header> {
+    parse_header_with_plugins(
+        path,
+        source,
+        default_side,
+        &crate::plugins::PluginSet::default(),
+    )
+}
+
+pub fn parse_header_with_plugins(
+    path: &Path,
+    source: &str,
+    default_side: Option<Side>,
+    plugins: &crate::plugins::PluginSet,
+) -> Result<Header> {
     let tokens = tokenize(path, source)?;
     let mut by_line: Vec<Vec<&Token<'_>>> = vec![];
     for token in &tokens {
@@ -53,12 +68,54 @@ pub fn parse_header(path: &Path, source: &str, default_side: Option<Side>) -> Re
         services: vec![],
         pool_capacity: None,
         pooled: false,
+        annotation_ranges: vec![],
     };
     let mut seen = BTreeSet::new();
     let mut explicit_side = false;
     let mut errors = Diagnostics::default();
     for line in by_line.iter().filter(|line| !line.is_empty()) {
         let first = line[0].text;
+        if first == "@"
+            && line.len() >= 2
+            && plugins
+                .annotation(line[1].text)
+                .is_some_and(|annotation| annotation.target == "class")
+        {
+            let name = line[1].text;
+            if schema
+                .annotations
+                .iter()
+                .any(|annotation| annotation == name)
+            {
+                return Err(Diagnostic::error(
+                    "MINT0120",
+                    path,
+                    source,
+                    line[1].span.clone(),
+                    "duplicate class annotation",
+                    "use each annotation once",
+                )
+                .into());
+            }
+            let (args, next) = crate::plugins::annotation_args(path, source, line, 2, line.len())?;
+            if next != line.len() {
+                return Err(Diagnostic::error(
+                    "MINT0120",
+                    path,
+                    source,
+                    line[next].span.clone(),
+                    "unexpected tokens after class annotation",
+                    "place class annotations on their own line",
+                )
+                .into());
+            }
+            schema.annotations.push(name.to_owned());
+            schema.annotation_args.insert(name.to_owned(), args);
+            header
+                .annotation_ranges
+                .push(line[0].span.start..line.last().unwrap().span.end);
+            continue;
+        }
         if matches!(first, "enum" | "struct") && seen.is_empty() {
             header.kind = if first == "enum" {
                 FileKind::Enum

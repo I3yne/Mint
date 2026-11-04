@@ -1,5 +1,7 @@
 --!strict
+@decorate("Boss")
 className Demo
+@mark("health")
 var Value: number = 1
 func _init()
     assert(Added == 7)
@@ -11,6 +13,6 @@ end
 func _destroy()
     table.insert(Order, "user:destroy")
 end
-func Read(): number
+@trace("reads") func Read(): number
     return Added + Value
 end

@@ -1,6 +1,8 @@
 --!strict
 local SharedHelper = require(script.Parent.Mint.SharedHelper); local __mint_Object = require(script.Parent.Mint.Object); local __mint_Maid = require(script.Parent.Mint.Maid); local Demo = {} :: any; Demo.__index = Demo; Demo.__mint = true; Demo.Destroy = __mint_Object.Destroy; Demo.HasTag = __mint_Object.HasTag;
 
+
+
 function Demo._init(self: DemoInternal)
     assert(self.Added == 7)
     table.insert(self.Order, "user:init")
@@ -92,5 +94,8 @@ end
 -- Added
 
 Demo.__pluginMarker = true
+-- class annotation: "Boss"
+-- annotated field: Value "health"
+-- annotated method: Read "reads"
 type DemoClass = { new: () -> Demo, is: (obj: any) -> boolean, cast: (obj: any) -> Demo?, Destroy: (self: Demo) -> (), HasTag: (self: Demo, tag: string) -> boolean, _init: (self: Demo) -> (), _ready: (self: Demo) -> (), _destroy: (self: Demo) -> (), Read: (self: Demo) -> number }
 return Demo :: DemoClass

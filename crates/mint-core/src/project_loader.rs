@@ -29,9 +29,10 @@ pub fn index_sources_with_plugins(
     let mut index = ProjectIndex::default();
     let mut parsed = Vec::new();
     for (path, source) in inputs {
-        let header = crate::parser::parse_header(path, source, default_side.clone())?;
+        let header =
+            crate::parser::parse_header_with_plugins(path, source, default_side.clone(), plugins)?;
         let mut class = if header.kind == crate::parser::FileKind::Class {
-            skeleton::parse_class(path, source, default_side.clone())?
+            skeleton::parse_class_with_plugins(path, source, default_side.clone(), plugins)?
         } else {
             let data = crate::data_file::parse(path, source)?;
             let mut header = header;
@@ -43,6 +44,7 @@ pub fn index_sources_with_plugins(
                 functions: vec![],
                 signal_ranges: vec![],
                 passthrough: vec![],
+                annotation_ranges: vec![],
             }
         };
         plugins.apply_fields(path, source, &mut class)?;

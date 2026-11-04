@@ -135,21 +135,6 @@ pub fn build_report_with_mode(
         config.mode = mode;
     }
     let plugins = crate::plugins::PluginSet::load(root, &config.plugins)?;
-    if plugins
-        .plugins
-        .iter()
-        .any(|plugin| !plugin.annotations.is_empty())
-    {
-        return Err(Diagnostic::error(
-            "MINT0001",
-            root.join("mint.config"),
-            "",
-            Span::default(),
-            "plugin annotations are not integrated yet",
-            "remove those plugin features until support is available",
-        )
-        .into());
-    }
     let mut warnings = config_diagnostics.0;
     if target_kind == BuildTarget::Lune && config.registry == crate::config::Registry::Lazy {
         warnings.push(

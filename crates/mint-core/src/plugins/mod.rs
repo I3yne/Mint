@@ -280,6 +280,12 @@ fn parse_plugin(root: &Path, expected: &str) -> Result<Plugin> {
     Ok(plugin)
 }
 impl PluginSet {
+    pub fn annotation(&self, name: &str) -> Option<&Annotation> {
+        self.plugins
+            .iter()
+            .flat_map(|plugin| &plugin.annotations)
+            .find(|annotation| annotation.name == name)
+    }
     pub fn module(&self, name: &str) -> Option<&ProvidedModule> {
         self.plugins
             .iter()
@@ -343,6 +349,7 @@ impl PluginSet {
                     reactive: false,
                     ready: false,
                     annotations: vec![],
+                    annotation_args: Default::default(),
                     line: 1,
                 });
                 class.fields.push(crate::skeleton::FieldDecl {
@@ -536,6 +543,60 @@ impl PluginSet {
         }
         Ok(Self { plugins })
     }
+}
+
+/// Parse optional same-line annotation arguments, preserving their Luau spelling.
+pub(crate) fn annotation_args(
+    path: &Path,
+    source: &str,
+    tokens: &[&crate::lexer::Token<'_>],
+    mut pos: usize,
+    end: usize,
+) -> Result<(String, usize)> {
+    if pos >= end || tokens[pos].text != "(" {
+        return Ok((String::new(), pos));
+    }
+    let open = pos;
+    let mut depth = 0usize;
+    while pos < end {
+        match tokens[pos].text {
+            "(" => depth += 1,
+            ")" => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        pos += 1;
+    }
+    if pos == end {
+        return Err(Diagnostic::error(
+            "MINT0120",
+            path,
+            source,
+            tokens[open].span.clone(),
+            "unclosed annotation arguments",
+            "close the annotation parentheses on the same line",
+        )
+        .into());
+    }
+    let args = source[tokens[open].span.end..tokens[pos].span.start]
+        .trim()
+        .to_owned();
+    if full_moon::parse(&format!("local __mint_annotation = {{ {args} }}")).is_err() {
+        return Err(Diagnostic::error(
+            "MINT0120",
+            path,
+            source,
+            tokens[open].span.clone(),
+            "invalid annotation arguments",
+            "use valid Luau expressions inside the annotation",
+        )
+        .into());
+    }
+    Ok((args, pos + 1))
 }
 
 #[cfg(test)]

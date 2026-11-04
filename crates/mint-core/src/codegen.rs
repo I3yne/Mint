@@ -645,7 +645,11 @@ pub fn compile_project(
     inferred_services: &[&str],
     runtime: Option<Runtime<'_>>,
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
-    let mut class = parse_class(path, source, default_side)?;
+    let mut class = if let Some(runtime) = &runtime {
+        crate::skeleton::parse_class_with_plugins(path, source, default_side, runtime.plugins)?
+    } else {
+        parse_class(path, source, default_side)?
+    };
     if let Some(runtime) = &runtime {
         runtime.plugins.apply_fields(path, source, &mut class)?;
     }
@@ -1138,7 +1142,16 @@ pub fn compile_project(
         };
         types.push(ty);
     }
-    let mut edits: Vec<Edit> = Vec::new();
+    let mut edits: Vec<Edit> = class
+        .annotation_ranges
+        .iter()
+        .map(|range| Edit {
+            start: range.start,
+            end: range.end,
+            text: String::new(),
+            mapping: None,
+        })
+        .collect();
     let header_tokens = tokenize(path, source)?;
     let mut services = class.header.services.clone();
     for service in inferred_services {

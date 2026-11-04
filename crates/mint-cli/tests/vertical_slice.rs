@@ -1688,3 +1688,110 @@ fn provided_plugin_modules_respect_sides_scope_and_manifest_cleanup() {
     assert!(!root.join("out/client/Mint/ClientTool.luau").exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn plugin_annotations_are_scoped_typed_and_exposed_in_schema() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = sample");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let plugin = root.join("plugins/sample");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("plugin.config"),
+        "name = sample\nannotations = component:class, mark:field, trace:func\n",
+    )
+    .unwrap();
+    let source = root.join("src/Test.mint");
+    fs::write(&source, "--!strict\n@component(\"Enemy\")\nclassName Test\n@mark(2)\nvar Value: number = 3\n@trace(\"read\") func Read(): number\n return Value\nend\n").unwrap();
+    let run = |command: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg(command)
+            .arg(if command == "schema" { &source } else { &root })
+            .args(if command == "build" {
+                vec!["--target", "lune"]
+            } else {
+                vec![]
+            })
+            .output()
+            .unwrap()
+    };
+    let output = run("build");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Test.luau")).unwrap();
+    assert!(
+        !generated.contains("@mark")
+            && !generated.contains("@component")
+            && !generated.contains("@trace")
+    );
+    assert!(
+        generated
+            .lines()
+            .nth(6)
+            .unwrap()
+            .contains("return self.Value")
+    );
+    let output = run("schema");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let schema: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(schema["annotations"][0], "component");
+    assert_eq!(schema["annotationArgs"]["component"], "\"Enemy\"");
+    assert_eq!(schema["fields"][0]["annotations"][0], "mark");
+    assert_eq!(schema["fields"][0]["annotationArgs"]["mark"], "2");
+    assert_eq!(schema["methods"][0]["annotationArgs"]["trace"], "\"read\"");
+    fs::write(&source, "className Test\n@trace var Value: number = 3\n").unwrap();
+    let output = run("build");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0120"));
+    fs::write(&source, "@component(\"unterminated\"\nclassName Test\n").unwrap();
+    let output = run("build");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0120"));
+    fs::write(root.join("mint.config"), "plugins =\n").unwrap();
+    fs::write(&source, "@component(\"Enemy\")\nclassName Test\n").unwrap();
+    let output = run("build");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0121"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn standalone_ready_annotation_keeps_original_line_count() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\n@ready\nvar Value: number = 3\nfunc Read(): number\n return Value\nend\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Test.luau")).unwrap();
+    assert_eq!(generated.lines().nth(1).unwrap(), "");
+    assert!(
+        generated
+            .lines()
+            .nth(4)
+            .unwrap()
+            .contains("return self.Value")
+    );
+    fs::remove_dir_all(root).unwrap();
+}

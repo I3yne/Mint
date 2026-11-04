@@ -15,6 +15,7 @@ pub struct ParsedClass {
     pub functions: Vec<FunctionDecl>,
     pub signal_ranges: Vec<Option<Range<usize>>>,
     pub passthrough: Vec<Range<usize>>,
+    pub annotation_ranges: Vec<Range<usize>>,
 }
 #[derive(Debug)]
 pub struct FieldDecl {
@@ -255,7 +256,21 @@ fn block_end(ts: &[&Token<'_>], start: usize) -> Option<usize> {
 }
 
 pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Result<ParsedClass> {
-    let mut header = parse_header(path, source, default_side)?;
+    parse_class_with_plugins(
+        path,
+        source,
+        default_side,
+        &crate::plugins::PluginSet::default(),
+    )
+}
+
+pub fn parse_class_with_plugins(
+    path: &Path,
+    source: &str,
+    default_side: Option<Side>,
+    plugins: &crate::plugins::PluginSet,
+) -> Result<ParsedClass> {
+    let mut header = crate::parser::parse_header_with_plugins(path, source, default_side, plugins)?;
     if header.kind != FileKind::Class {
         return Err(diag(
             path,
@@ -274,6 +289,8 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
         (vec![], vec![], vec![], vec![]);
     let (mut i, mut names) = (0, BTreeSet::new());
     let mut pending_annotations: Vec<String> = Vec::new();
+    let mut pending_args = std::collections::BTreeMap::new();
+    let mut annotation_ranges = Vec::new();
     while i < ts.len() {
         let start = i;
         let current_line = ts[i].span.line;
@@ -282,9 +299,10 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
             line_stop += 1;
         }
         let mut annotations = std::mem::take(&mut pending_annotations);
+        let mut annotation_args = std::mem::take(&mut pending_args);
         while i + 1 < line_stop && ts[i].text == "@" {
             let name = ts[i + 1].text;
-            if name != "ready" {
+            if name != "ready" && plugins.annotation(name).is_none() {
                 let (code, fix) = if matches!(name, "remote" | "replicated" | "component") {
                     ("MINT0121", "enable the required plugin in mint.config")
                 } else {
@@ -311,9 +329,25 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
             }
             annotations.push(name.to_owned());
             i += 2;
+            let (args, next) = crate::plugins::annotation_args(path, source, &ts, i, line_stop)?;
+            if name == "ready" && next != i {
+                return Err(Diagnostic::error(
+                    "MINT0120",
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "@ready does not take arguments",
+                    "remove the arguments",
+                )
+                .into());
+            }
+            annotation_args.insert(name.to_owned(), args);
+            i = next;
         }
         if i == line_stop && !annotations.is_empty() {
             pending_annotations = annotations;
+            pending_args = annotation_args;
+            annotation_ranges.push(ts[start].span.start..ts[line_stop - 1].span.end);
             continue;
         }
         let mut modifiers = vec![];
@@ -332,6 +366,26 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
             ));
         }
         let kind = ts[i].text;
+        for annotation in &annotations {
+            if let Some(owner) = plugins.annotation(annotation) {
+                let valid = (owner.target == "field" && kind == "var")
+                    || (owner.target == "func" && kind == "func");
+                if !valid {
+                    return Err(Diagnostic::error(
+                        "MINT0120",
+                        path,
+                        source,
+                        ts[start].span.clone(),
+                        format!(
+                            "annotation '@{annotation}' targets {} declarations",
+                            owner.target
+                        ),
+                        "move the annotation to the correct declaration",
+                    )
+                    .into());
+                }
+            }
+        }
         let valid_mods = match kind {
             "var" => {
                 let mut last = 0;
@@ -423,6 +477,7 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
                 reactive: modifiers.contains(&"reactive"),
                 ready: annotations.iter().any(|a| a == "ready"),
                 annotations,
+                annotation_args,
                 line: current_line,
             });
             fields.push(FieldDecl {
@@ -436,7 +491,9 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
             continue;
         }
         if matches!(kind, "func" | "signal" | "on") {
-            if !annotations.is_empty() {
+            if annotations.iter().any(|annotation| annotation == "ready")
+                || (kind != "func" && !annotations.is_empty())
+            {
                 return Err(diag(
                     path,
                     source,
@@ -573,6 +630,8 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
                     kind: method_kind,
                     params: params.clone(),
                     returns: returns.clone(),
+                    annotations: annotations.clone(),
+                    annotation_args: annotation_args.clone(),
                     line: current_line,
                 });
             } else {
@@ -829,6 +888,7 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
         functions,
         signal_ranges,
         passthrough,
+        annotation_ranges,
     })
 }
 

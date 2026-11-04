@@ -164,7 +164,7 @@ fn run() -> std::result::Result<(), CliError> {
                 let plugins = mint_core::plugins::PluginSet::load(root, &config.plugins).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
                 (config.default_side, plugins)
             } else { (Some(Side::Shared), mint_core::plugins::PluginSet::default()) };
-            let mut class = skeleton::parse_class(path, &text, side)
+            let mut class = skeleton::parse_class_with_plugins(path, &text, side, &plugins)
                 .map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
             plugins.apply_fields(path, &text, &mut class).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
             println!(
