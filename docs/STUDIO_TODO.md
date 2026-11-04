@@ -178,3 +178,27 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
 - In Studio, analyze the unchanged bundled SignalPlus and a typed `Signal<number>` Connect/Fire use; compare diagnostics at vendor lines 69, 73, 97 and 107 with D018.
 - Confirm Connect, Once, Fire and Destroy behavior and whether Deferred ModuleScript attribute changes callback timing as expected. Report Studio version, output and diagnostics.
 - Status: Not run (owner required).
+
+### S18 — Static, dynamic and tracked Mint tags
+
+- Goal: Verify class-tag inheritance, per-instance isolation, snapshots, signals and Destroy cleanup in Roblox Studio.
+- Steps: Build/sync `tests/fixtures/tags/default.project.json` with Rojo. In a separate server Script paste:
+  ```luau
+  local root = game:GetService("ReplicatedStorage"):WaitForChild("SharedContent")
+  local Mint = require(root.Mint.Mint)
+  local T = require(root.Tracked)
+  local C = require(root.TrackedChild)
+  Mint.TagAdded:Connect(function(tag, obj) print("added", tag, obj) end)
+  Mint.TagRemoved:Connect(function(tag, obj) print("removed", tag, obj) end)
+  local a, b = T.new(), C.new()
+  print("initial", a:HasTag("Enemy"), b:HasTag("Flying"), #Mint.getTagged("Enemy"), #Mint.getTagged("Flying"))
+  a:AddTag("Flying"); a:RemoveTag("Enemy")
+  print("changed", a:HasTag("Flying"), b:HasTag("Enemy"), #Mint.getTagged("Enemy"), #Mint.getTagged("Flying"))
+  local snapshot = Mint.getTagged("Flying"); table.clear(snapshot)
+  print("snapshot", #Mint.getTagged("Flying"))
+  a:Destroy(); b:Destroy()
+  print("after destroy", #Mint.getTagged("Enemy"), #Mint.getTagged("Flying"))
+  ```
+  Expect `initial true true 2 1`, `changed true true 1 2`, `snapshot 2`, and `after destroy 0 0`, plus one added/removed event per actual tracked membership transition; callback print order can be asynchronous. Repeat in a separate client context. `tracked tags` selects which already-present tags are tracked; it does not assign them (D027).
+- Report: Studio version, role, counts/events, errors, and whether the expected values matched.
+- Status: Not run (owner required).

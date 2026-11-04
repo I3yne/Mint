@@ -519,6 +519,19 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         } else {
             None
         };
+        let tag_classes: Vec<(&str, bool)> = parsed
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| class.header.schema.side.sees(&candidate.header.schema.side))
+            .filter_map(|(other, candidate)| {
+                candidate.header.schema.class_name.as_deref().map(|name| {
+                    let dynamic = candidate.header.schema.dynamic_tags
+                        || parents[other]
+                            .is_some_and(|parent| parsed[parent].header.schema.dynamic_tags);
+                    (name, dynamic)
+                })
+            })
+            .collect();
         let target = output_path(id);
         let mut map_path = cache
             .join("maps")
@@ -540,7 +553,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
         let key = serde_json::to_string(&serde_json::json!({
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config,
             "source": source, "path": path, "dependencies": dependencies,
-            "parentRequire": require, "imports": import_key, "services": service_names,
+            "parentRequire": require, "imports": import_key, "services": service_names, "tagClasses": tag_classes,
             "usedAsParent": parents.contains(&Some(id)), "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
         }))
         .expect("cache key serializes");
@@ -572,6 +585,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                         schedule_require: schedule_require.as_deref(),
                         mint_require: mint_require.as_deref(),
                         strict_tags: config.tags_strict.then_some(config.tags.as_slice()),
+                        tag_classes: &tag_classes,
                         read_modifier: config.use_read_modifier,
                         debug: config.mode == crate::config::Mode::Debug,
                     }),

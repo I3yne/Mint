@@ -620,6 +620,7 @@ pub struct Runtime<'a> {
     pub schedule_require: Option<&'a str>,
     pub mint_require: Option<&'a str>,
     pub strict_tags: Option<&'a [String]>,
+    pub tag_classes: &'a [(&'a str, bool)],
     pub read_modifier: bool,
     pub debug: bool,
 }
@@ -1565,6 +1566,53 @@ pub fn compile_project(
                         format!("tag '{}' is not declared in mint.config", call.tag),
                         "add it to the tags list or disable tagsStrict",
                     ));
+                }
+            }
+        }
+        if let Some(runtime) = &runtime
+            && let Ok(calls) = crate::body::parameter_method_calls(&wrapped_body, &specs, f.line)
+        {
+            for call in calls {
+                let class = f
+                    .params
+                    .iter()
+                    .find(|param| param.name == call.receiver)
+                    .and_then(|param| param.type_name.as_deref())
+                    .and_then(|ty| {
+                        runtime
+                            .tag_classes
+                            .iter()
+                            .find(|(name, _)| *name == ty.trim())
+                    });
+                if let Some((_, has_dynamic_tags)) = class {
+                    let span = lowered.original_span(
+                        source,
+                        f.body.start,
+                        call.location.line.saturating_sub(f.line).max(1),
+                        call.location.column,
+                    );
+                    if !has_dynamic_tags && matches!(call.name.as_str(), "AddTag" | "RemoveTag") {
+                        return Err(err(
+                            path,
+                            source,
+                            span,
+                            "MINT0730",
+                            format!("{} requires dynamic tags on the receiver class", call.name),
+                            "declare dynamic tags in the receiver class",
+                        ));
+                    }
+                    if let (Some(allowed), Some(tag)) = (runtime.strict_tags, call.tag)
+                        && !allowed.contains(&tag)
+                    {
+                        return Err(err(
+                            path,
+                            source,
+                            span,
+                            "MINT0731",
+                            format!("tag '{tag}' is not declared in mint.config"),
+                            "add it to the tags list or disable tagsStrict",
+                        ));
+                    }
                 }
             }
         }

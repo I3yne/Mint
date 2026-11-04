@@ -118,6 +118,7 @@ struct ResolverCollector {
     event_references: Vec<(String, NameReference)>,
     self_method_calls: Vec<(String, NameReference)>,
     tag_calls: Vec<(String, String, String, NameReference)>,
+    receiver_calls: Vec<(String, Option<String>, NameReference)>,
     super_calls: BTreeMap<usize, SuperCall>,
     helpers: Vec<HelperRange>,
     type_depth: usize,
@@ -357,6 +358,23 @@ impl Visitor for ResolverCollector {
                 ));
             }
             let receiver = token.token().to_string();
+            if receiver != "self"
+                && let Some(ast::Suffix::Call(ast::Call::MethodCall(method))) = suffixes.first()
+                && matches!(
+                    method.name().token().to_string().as_str(),
+                    "HasTag" | "AddTag" | "RemoveTag"
+                )
+            {
+                self.receiver_calls.push((
+                    method.name().token().to_string(),
+                    plain_string_argument(method.args()),
+                    NameReference {
+                        name: receiver.clone(),
+                        start,
+                        location: location_of(token),
+                    },
+                ));
+            }
             let tag_call = match suffixes.as_slice() {
                 [ast::Suffix::Call(ast::Call::MethodCall(method)), ..] if receiver == "self" => {
                     plain_string_argument(method.args())
@@ -889,6 +907,51 @@ pub fn tag_calls(
             receiver,
             tag,
             location: reference.location,
+        })
+        .collect())
+}
+
+#[derive(Clone, Debug)]
+pub struct ParameterMethodCall {
+    pub name: String,
+    pub receiver: String,
+    pub tag: Option<String>,
+    pub location: SourceLocation,
+}
+
+/// Calls on a method parameter, excluding nested scopes that shadow it.
+pub fn parameter_method_calls(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<ParameterMethodCall>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    Ok(collector
+        .receiver_calls
+        .into_iter()
+        .filter_map(|(name, tag, reference)| {
+            if !params.iter().any(|param| param.name == reference.name) {
+                return None;
+            }
+            let active: Vec<_> = collector
+                .bindings
+                .iter()
+                .filter(|binding| {
+                    binding.name == reference.name
+                        && binding.scope_start <= reference.start
+                        && reference.start <= binding.scope_end
+                        && binding.activation <= reference.start
+                })
+                .collect();
+            if active.len() != 1 || active[0].kind != "parameter" {
+                return None;
+            }
+            Some(ParameterMethodCall {
+                name,
+                receiver: reference.name,
+                tag,
+                location: reference.location,
+            })
         })
         .collect())
 }

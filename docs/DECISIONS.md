@@ -141,3 +141,7 @@ Static class tags use one class-level set, shared by a child with no new tags an
 ## D028 — Strict literal tag checks (incremental)
 
 Under `tagsStrict`, direct unshadowed bare or `self:` calls to `HasTag`/`AddTag`/`RemoveTag`, and `Mint.getTagged`, validate simple string-literal arguments against the config (MINT0731). Lexically shadowed locals are not mistaken for runtime APIs. Escaped/interpolated/dynamic strings are deliberately not guessed; receiver references to other typed instances remain future work. Header validation from D025 still applies.
+
+## D029 — Typed tag parameter diagnostics
+
+Direct `other:AddTag`/`RemoveTag` and simple literal checks now also apply when `other` is a method parameter with an explicit, visible Mint class type. Inherited dynamic capability is considered, lexical shadowing is respected, and cache keys include visible class capabilities. Arbitrary local/type aliases, field receivers, escaped strings and untyped values cannot be reliably determined without type checking and remain analyzer/runtime responsibilities; D028's narrower description is superseded for explicitly typed parameters.

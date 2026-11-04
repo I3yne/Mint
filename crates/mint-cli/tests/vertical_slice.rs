@@ -1159,3 +1159,61 @@ fn strict_literal_tag_calls_respect_scope() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn typed_tag_parameter_calls_enforce_receiver_capability_and_strict_literals() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("tagsStrict = false", "tagsStrict = true")
+        .replace("tags =\n", "tags = Enemy\n");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let class = root.join("src/Target.mint");
+    let caller = root.join("src/Caller.mint");
+    fs::write(&class, "className Target\n").unwrap();
+    fs::write(
+        &caller,
+        "func Go(other: Target)\n other:AddTag(\"Enemy\")\nend\n",
+    )
+    .unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0730"));
+    fs::write(&class, "className Target\ndynamic tags\n").unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // Changing the receiver's header must invalidate a previously successful caller.
+    fs::write(&class, "className Target\n").unwrap();
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0730"));
+    fs::write(&class, "className Target\ndynamic tags\n").unwrap();
+    fs::write(
+        &caller,
+        "func Go(other: Target)\n other:AddTag(\"Unknown\")\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0731"));
+    fs::write(&caller, "func Go(other: Target)\n do\n  local other = {AddTag = function() end}\n  other:AddTag(\"Unknown\")\n end\nend\n").unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
