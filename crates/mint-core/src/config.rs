@@ -1,0 +1,388 @@
+//! `mint.config`: line-oriented key/value format (not TOML).
+use crate::diagnostics::*;
+use serde::Serialize;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Server,
+    Client,
+    Shared,
+}
+impl Side {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Client => "client",
+            Self::Shared => "shared",
+        }
+    }
+    pub fn sees(&self, other: &Self) -> bool {
+        *self == *other || *other == Self::Shared
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Debug,
+    Release,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Registry {
+    Eager,
+    Lazy,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    pub src: PathBuf,
+    pub out: PathBuf,
+    pub project: PathBuf,
+    pub cache: PathBuf,
+    pub mode: Mode,
+    pub default_side: Option<Side>,
+    pub registry: Registry,
+    pub registry_name: String,
+    pub bootstrap: bool,
+    pub client_wait_for_child: bool,
+    pub use_read_modifier: bool,
+    pub tags_strict: bool,
+    pub tags: Vec<String>,
+    pub startup_warn_seconds: f64,
+    pub analyzer: PathBuf,
+    pub definitions: PathBuf,
+    pub plugins: Vec<String>,
+    pub allow_fake_vendor: bool,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            src: "src".into(),
+            out: "out".into(),
+            project: "default.project.json".into(),
+            cache: ".mint".into(),
+            mode: Mode::Debug,
+            default_side: Some(Side::Shared),
+            registry: Registry::Eager,
+            registry_name: "Classes".into(),
+            bootstrap: true,
+            client_wait_for_child: false,
+            use_read_modifier: false,
+            tags_strict: false,
+            tags: vec![],
+            startup_warn_seconds: 10.0,
+            analyzer: "tools/luau-lsp".into(),
+            definitions: "spikes/analyze/globalTypes.d.luau".into(),
+            plugins: vec![],
+            allow_fake_vendor: false,
+        }
+    }
+}
+pub const DEFAULT_CONFIG: &str = include_str!("../../../data/default.config");
+impl Config {
+    pub fn load(root: &Path) -> Result<(Self, Diagnostics)> {
+        let path = root.join("mint.config");
+        let text = std::fs::read_to_string(&path).map_err(|e| {
+            Diagnostics::from(Diagnostic::error(
+                "MINT0002",
+                &path,
+                "",
+                Span::default(),
+                format!("cannot read config: {e}"),
+                "run mint init or select a project containing mint.config",
+            ))
+        })?;
+        Self::parse(&path, &text)
+    }
+    pub fn parse(path: &Path, text: &str) -> Result<(Self, Diagnostics)> {
+        let mut c = Self::default();
+        let mut ds = Diagnostics::default();
+        let mut seen = BTreeMap::new();
+        for (i, line) in text.lines().enumerate() {
+            let line = strip_comment(line).trim();
+            if line.is_empty() {
+                continue;
+            }
+            let at = Span::line(text, i + 1);
+            if !balanced_quotes(line) {
+                ds.push(Diagnostic::error(
+                    "MINT0001",
+                    path,
+                    text,
+                    at,
+                    "unterminated quoted value",
+                    "close the quote on the same line",
+                ));
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                ds.push(Diagnostic::error(
+                    "MINT0001",
+                    path,
+                    text,
+                    at,
+                    "expected key = value",
+                    "write one setting per line, for example mode = debug",
+                ));
+                continue;
+            };
+            let key = key.trim();
+            let raw_value = value.trim();
+            let value_owned = if key == "tags" || key == "plugins" {
+                raw_value.to_owned()
+            } else {
+                unquote(raw_value)
+            };
+            let value = value_owned.as_str();
+            if seen.insert(key, i + 1).is_some() {
+                ds.push(Diagnostic::error(
+                    "MINT0001",
+                    path,
+                    text,
+                    at,
+                    format!("duplicate key '{key}'"),
+                    "keep one declaration of each key",
+                ));
+                continue;
+            }
+            let mut bad = |message: String, fix: &str| {
+                ds.push(Diagnostic::error(
+                    "MINT0001",
+                    path,
+                    text,
+                    at.clone(),
+                    message,
+                    fix,
+                ))
+            };
+            macro_rules! boolean {
+                ($field:ident) => {
+                    match value {
+                        "true" => c.$field = true,
+                        "false" => c.$field = false,
+                        _ => bad(
+                            format!("'{key}' must be true or false"),
+                            "use true or false",
+                        ),
+                    }
+                };
+            }
+            match key {
+                "src" => c.src = value.into(),
+                "out" => c.out = value.into(),
+                "project" => c.project = value.into(),
+                "cache" => c.cache = value.into(),
+                "mode" => match value {
+                    "debug" => c.mode = Mode::Debug,
+                    "release" => c.mode = Mode::Release,
+                    _ => bad("unknown mode".into(), "use debug or release"),
+                },
+                "defaultSide" => match value {
+                    "shared" => c.default_side = Some(Side::Shared),
+                    "none" => c.default_side = None,
+                    _ => bad("unknown defaultSide".into(), "use shared or none"),
+                },
+                "registry" => match value {
+                    "eager" => c.registry = Registry::Eager,
+                    "lazy" => c.registry = Registry::Lazy,
+                    _ => bad("unknown registry".into(), "use eager or lazy"),
+                },
+                "registryName" => c.registry_name = value.into(),
+                "bootstrap" => boolean!(bootstrap),
+                "clientWaitForChild" => boolean!(client_wait_for_child),
+                "useReadModifier" => boolean!(use_read_modifier),
+                "tagsStrict" => boolean!(tags_strict),
+                "tags" => c.tags = split_list(value.trim()),
+                "plugins" => c.plugins = split_list(value.trim()),
+                "startupWarnSeconds" => match value.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n > 0.0 => c.startup_warn_seconds = n,
+                    _ => bad(
+                        "startupWarnSeconds must be positive".into(),
+                        "use a positive number of seconds",
+                    ),
+                },
+                "analyzer" => c.analyzer = value.into(),
+                "definitions" => c.definitions = value.into(),
+                "allowFakeVendor" => boolean!(allow_fake_vendor),
+                _ => {
+                    let suggestion = did_you_mean(
+                        key,
+                        DEFAULT_CONFIG
+                            .lines()
+                            .filter_map(|l| strip_comment(l).split_once('='))
+                            .map(|(k, _)| k.trim())
+                            .collect::<Vec<_>>(),
+                    );
+                    bad(
+                        format!("unknown config key '{key}'"),
+                        &suggestion
+                            .map(|s| format!("did you mean '{s}'?"))
+                            .unwrap_or_else(|| {
+                                "remove this key or see docs/GETTING_STARTED.md".into()
+                            }),
+                    );
+                }
+            }
+        }
+        for (name, p) in [("src", &c.src), ("out", &c.out), ("cache", &c.cache)] {
+            if p.as_os_str().is_empty()
+                || p.is_absolute()
+                || p.components().any(|x| x == std::path::Component::ParentDir)
+            {
+                ds.push(Diagnostic::error(
+                    "MINT0001",
+                    path,
+                    text,
+                    Span::line(text, 1),
+                    format!("'{name}' must be a nonempty relative path inside the project"),
+                    "use a relative path without '..'",
+                ));
+            }
+        }
+        if !valid_identifier(&c.registry_name) {
+            ds.push(Diagnostic::error(
+                "MINT0001",
+                path,
+                text,
+                Span::line(text, 1),
+                "registryName must be a valid identifier",
+                "use a name such as Classes",
+            ));
+        }
+        ds.clone().finish()?;
+        Ok((c, ds))
+    }
+}
+pub fn strip_comment(line: &str) -> &str {
+    let mut quote = None;
+    let bytes = line.as_bytes();
+    for i in 0..bytes.len() {
+        let b = bytes[i];
+        if quote.is_some() {
+            if Some(b) == quote && (i == 0 || bytes[i - 1] != b'\\') {
+                quote = None;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = Some(b);
+        } else if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            return &line[..i];
+        }
+    }
+    line
+}
+fn balanced_quotes(line: &str) -> bool {
+    let mut quote = None;
+    let mut escaped = false;
+    for ch in line.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if quote.is_some() && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if Some(ch) == quote {
+            quote = None;
+        } else if quote.is_none() && (ch == '\'' || ch == '"') {
+            quote = Some(ch);
+        }
+    }
+    quote.is_none()
+}
+fn unquote(s: &str) -> String {
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
+    {
+        s[1..s.len() - 1].to_owned()
+    } else {
+        s.to_owned()
+    }
+}
+fn split_list(s: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut quote = None;
+    let mut start = 0;
+    let mut escaped = false;
+    for (i, ch) in s.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if quote.is_some() && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if Some(ch) == quote {
+            quote = None;
+        } else if quote.is_none() && (ch == '\'' || ch == '"') {
+            quote = Some(ch);
+        } else if quote.is_none() && ch == ',' {
+            let item = s[start..i].trim();
+            if !item.is_empty() {
+                values.push(unquote(item));
+            }
+            start = i + ch.len_utf8();
+        }
+    }
+    let item = s[start..].trim();
+    if !item.is_empty() {
+        values.push(unquote(item));
+    }
+    values
+}
+
+pub fn valid_identifier(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn defaults_and_comments() {
+        let (c, d) = Config::parse(Path::new("mint.config"), DEFAULT_CONFIG).unwrap();
+        assert!(!d.has_errors());
+        assert_eq!(c.mode, Mode::Debug);
+        assert!(!c.use_read_modifier);
+    }
+    #[test]
+    fn typo_unknown_duplicate_and_enum() {
+        let ds = Config::parse(
+            Path::new("mint.config"),
+            "mode=fast\nmoed=debug\nbootstrap=yes\n",
+        )
+        .unwrap_err();
+        assert_eq!(ds.0.len(), 3);
+        assert!(ds.to_string().contains("did you mean 'mode'"));
+    }
+    #[test]
+    fn rejects_unterminated_quotes() {
+        let errors = Config::parse(Path::new("mint.config"), "src = \"missing\n").unwrap_err();
+        assert!(errors.0[0].message.contains("unterminated"));
+    }
+    #[test]
+    fn quoted_lists_and_inline_comments() {
+        let (c, _) = Config::parse(
+            Path::new("mint.config"),
+            "tags = Enemy, \"Boss Enemy\" -- comment\nplugins = input\n",
+        )
+        .unwrap();
+        assert_eq!(c.tags, ["Enemy", "Boss Enemy"]);
+        assert_eq!(c.plugins, ["input"]);
+        let (c, _) = Config::parse(
+            Path::new("mint.config"),
+            "tags = \"First tag\", \"second, tag\"\n",
+        )
+        .unwrap();
+        assert_eq!(c.tags, ["First tag", "second, tag"]);
+    }
+}

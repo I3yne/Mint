@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+if [[ -f tools/env.sh ]]; then source tools/env.sh; fi
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/mint-target}
+export CARGO_BUILD_JOBS=2
+command -v cargo >/dev/null || { echo 'Run scripts/setup-tools.sh first.' >&2; exit 2; }
+printf '\n== Toolchain ==\n'; rustc --version; cargo --version
+echo 'Sandbox fallback tool versions are owner-approved; pinned versions are a local owner verification.'
+cargo fmt --all -- --check
+cargo clippy -j2 --workspace --all-targets -- -D warnings
+# The offline Rust distribution intentionally omits rustdoc. There are no doctests.
+cargo test -j2 --workspace --lib --bins --tests
+before=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
+python3 scripts/gen-data.py
+python3 scripts/gen-errors.py --check
+python3 scripts/gen-extension-grammar.py --check
+after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
+[[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }
+bash scripts/check-slice.sh
+bash scripts/check-rojo-probe.sh
+bash scripts/check-rojo-project.sh
+bash scripts/check-lifecycle.sh
+bash scripts/check-signals.sh
+bash scripts/check-scheduler.sh
+bash scripts/check-schedule-e2e.sh
+bash scripts/check-startup.sh
+bash scripts/check-tags.sh
+bash scripts/check-data.sh
+bash scripts/check-builtins-runtime.sh
+bash scripts/check-builtins-e2e.sh
+bash scripts/check-pool.sh
+bash scripts/check-plugins.sh
+bash scripts/check-input.sh
+bash scripts/check-component.sh
+if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
+if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
+if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
+bash scripts/measure-analyzer.sh
+echo 'All enabled checks passed.'

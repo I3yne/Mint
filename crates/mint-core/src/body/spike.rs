@@ -1,0 +1,1038 @@
+//! Lossless body wrapper and lexical collector adapted from spikes/fullmoon.
+//! Keep the spike intact as feasibility evidence. Production extensions live in
+//! sibling modules; this file retains the original 18-case resolver behavior.
+#![allow(
+    dead_code,
+    clippy::collapsible_if,
+    reason = "incremental port retains the feasibility collector structure"
+)]
+use full_moon::{ast, node::Node, parse, tokenizer::TokenReference, visitors::Visitor};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug)]
+pub struct SourceLocation {
+    pub line: usize,
+    pub column: usize,
+}
+
+#[derive(Clone, Debug)]
+struct Binding {
+    name: String,
+    scope_start: usize,
+    scope_end: usize,
+    activation: usize,
+    token_start: usize,
+    location: SourceLocation,
+    kind: &'static str,
+}
+
+#[derive(Clone, Debug)]
+struct NameReference {
+    name: String,
+    start: usize,
+    location: SourceLocation,
+}
+
+#[derive(Clone, Debug)]
+struct HelperRange {
+    start: usize,
+    end: usize,
+    name: String,
+}
+
+#[derive(Clone, Debug)]
+struct CallInfo {
+    insertion: usize,
+    has_arguments: bool,
+}
+#[derive(Clone, Debug)]
+enum SuperCall {
+    Dot(CallInfo),
+    Colon,
+    Invalid,
+}
+fn call_info(args: &ast::FunctionArgs) -> Option<CallInfo> {
+    match args {
+        ast::FunctionArgs::Parentheses {
+            parentheses,
+            arguments,
+        } => Some(CallInfo {
+            insertion: parentheses.tokens().0.token().end_position().bytes(),
+            has_arguments: arguments.iter().next().is_some(),
+        }),
+        _ => None,
+    }
+}
+fn plain_string_argument(args: &ast::FunctionArgs) -> Option<String> {
+    let token = match args {
+        ast::FunctionArgs::Parentheses { arguments, .. } if !arguments.is_empty() => {
+            match arguments.iter().next() {
+                Some(ast::Expression::String(token)) => token,
+                _ => return None,
+            }
+        }
+        ast::FunctionArgs::String(token) => token,
+        _ => return None,
+    };
+    if let full_moon::tokenizer::TokenType::StringLiteral { literal, .. } =
+        token.token().token_type()
+    {
+        let value = literal.to_string();
+        // Escape interpretation is intentionally deferred rather than guessed.
+        if !value.contains('\\') {
+            return Some(value);
+        }
+    }
+    None
+}
+fn service_literal(method: &ast::MethodCall) -> Option<String> {
+    if method.name().token().to_string() != "GetService" {
+        return None;
+    }
+    let token = match method.args() {
+        ast::FunctionArgs::Parentheses { arguments, .. } if arguments.len() == 1 => {
+            match arguments.iter().next() {
+                Some(ast::Expression::String(token)) => token,
+                _ => return None,
+            }
+        }
+        ast::FunctionArgs::String(token) => token,
+        _ => return None,
+    };
+    if let full_moon::tokenizer::TokenType::StringLiteral { literal, .. } =
+        token.token().token_type()
+    {
+        Some(literal.to_string())
+    } else {
+        None
+    }
+}
+#[derive(Default)]
+struct ResolverCollector {
+    block_stack: Vec<(usize, usize)>,
+    repeat_extensions: Vec<Option<usize>>,
+    bindings: Vec<Binding>,
+    references: Vec<NameReference>,
+    direct_calls: BTreeMap<usize, Option<CallInfo>>,
+    service_calls: Vec<(String, NameReference)>,
+    event_references: Vec<(String, NameReference)>,
+    self_method_calls: Vec<(String, NameReference)>,
+    tag_calls: Vec<(String, String, String, NameReference)>,
+    receiver_calls: Vec<(String, Option<String>, NameReference)>,
+    super_calls: BTreeMap<usize, SuperCall>,
+    helpers: Vec<HelperRange>,
+    type_depth: usize,
+    capture_typeof: bool,
+    typeof_depths: Vec<usize>,
+    typeof_ranges: Vec<(usize, usize)>,
+}
+
+fn range_of<N: Node>(node: &N) -> Option<(usize, usize)> {
+    let (start, end) = node.range()?;
+    Some((start.bytes(), end.bytes()))
+}
+
+fn location_of(token: &TokenReference) -> SourceLocation {
+    let pos = token.token().start_position();
+    SourceLocation {
+        line: pos.line(),
+        column: pos.character(),
+    }
+}
+
+impl ResolverCollector {
+    fn inspect_event(&mut self, token: &TokenReference, suffixes: &[&ast::Suffix]) {
+        let receiver = token.token().to_string();
+        let index = if receiver == "RunService" {
+            0
+        } else if receiver == "game"
+            && matches!(suffixes.first(), Some(ast::Suffix::Call(ast::Call::MethodCall(method))) if service_literal(method).as_deref() == Some("RunService"))
+        {
+            1
+        } else {
+            return;
+        };
+        let Some(ast::Suffix::Index(ast::Index::Dot { name, .. })) = suffixes.get(index) else {
+            return;
+        };
+        self.event_references.push((
+            name.token().to_string(),
+            NameReference {
+                name: receiver,
+                start: token.token().start_position().bytes(),
+                location: location_of(token),
+            },
+        ));
+    }
+    fn add_binding(
+        &mut self,
+        token: &TokenReference,
+        scope: Option<(usize, usize)>,
+        activation: usize,
+        kind: &'static str,
+    ) {
+        if let Some((scope_start, scope_end)) = scope {
+            let pos = token.token().start_position();
+            self.bindings.push(Binding {
+                name: token.token().to_string(),
+                scope_start,
+                scope_end,
+                activation,
+                token_start: pos.bytes(),
+                location: location_of(token),
+                kind,
+            });
+        }
+    }
+
+    fn add_reference(&mut self, token: &TokenReference) {
+        if self.type_depth != 0 {
+            return;
+        }
+        let pos = token.token().start_position();
+        self.references.push(NameReference {
+            name: token.token().to_string(),
+            start: pos.bytes(),
+            location: location_of(token),
+        });
+    }
+
+    fn add_helper(&mut self, body: &ast::FunctionBody, name: String) {
+        if let Some((start, end)) = range_of(body.block()) {
+            self.helpers.push(HelperRange { start, end, name });
+        }
+    }
+}
+
+impl Visitor for ResolverCollector {
+    fn visit_block(&mut self, block: &ast::Block) {
+        let (start, mut end) = range_of(block).unwrap_or((0, usize::MAX));
+        if let Some(Some(repeat_end)) = self.repeat_extensions.last_mut() {
+            end = *repeat_end;
+            *self.repeat_extensions.last_mut().unwrap() = None;
+        }
+        self.block_stack.push((start, end));
+    }
+
+    fn visit_block_end(&mut self, _block: &ast::Block) {
+        self.block_stack.pop();
+    }
+
+    fn visit_repeat(&mut self, repeat: &ast::Repeat) {
+        self.repeat_extensions
+            .push(repeat.end_position().map(|p| p.bytes()));
+    }
+
+    fn visit_repeat_end(&mut self, _repeat: &ast::Repeat) {
+        self.repeat_extensions.pop();
+    }
+
+    fn visit_function_body(&mut self, body: &ast::FunctionBody) {
+        let Some((block_start, _block_end)) = range_of(body.block()) else {
+            return;
+        };
+        let activation = body
+            .parameters_parentheses()
+            .tokens()
+            .1
+            .token()
+            .end_position()
+            .bytes();
+        let end = body.end_token().token().end_position().bytes();
+        let scope = Some((activation.min(block_start), end));
+        for parameter in body.parameters().iter() {
+            if let ast::Parameter::Name(token) = parameter {
+                self.add_binding(token, scope, activation, "parameter");
+            }
+        }
+    }
+
+    fn visit_local_assignment(&mut self, assignment: &ast::LocalAssignment) {
+        let scope = self.block_stack.last().copied();
+        let activation = assignment
+            .end_position()
+            .map(|p| p.bytes())
+            .unwrap_or_else(|| assignment.start_position().map(|p| p.bytes()).unwrap_or(0));
+        for name in assignment.names().iter() {
+            self.add_binding(name, scope, activation, "local");
+        }
+    }
+
+    fn visit_const_assignment(&mut self, assignment: &ast::luau::ConstAssignment) {
+        let scope = self.block_stack.last().copied();
+        let activation = assignment
+            .end_position()
+            .map(|p| p.bytes())
+            .unwrap_or_else(|| assignment.start_position().map(|p| p.bytes()).unwrap_or(0));
+        for name in assignment.names().iter() {
+            self.add_binding(name, scope, activation, "const local");
+        }
+    }
+
+    fn visit_local_function(&mut self, function: &ast::LocalFunction) {
+        let scope = self.block_stack.last().copied();
+        let activation = function.name().token().end_position().bytes();
+        self.add_binding(function.name(), scope, activation, "local function");
+        if function.name().token().to_string() != "__mint_body" {
+            self.add_helper(function.body(), function.name().token().to_string());
+        }
+    }
+
+    fn visit_const_function(&mut self, function: &ast::luau::ConstFunction) {
+        let scope = self.block_stack.last().copied();
+        let activation = function.name().token().end_position().bytes();
+        self.add_binding(function.name(), scope, activation, "const function");
+        self.add_helper(function.body(), function.name().token().to_string());
+    }
+
+    fn visit_function_declaration(&mut self, function: &ast::FunctionDeclaration) {
+        self.add_helper(function.body(), function.name().to_string());
+    }
+
+    fn visit_numeric_for(&mut self, loop_node: &ast::NumericFor) {
+        if let Some((start, end)) = range_of(loop_node.block()) {
+            let activation = loop_node.do_token().token().end_position().bytes();
+            self.add_binding(
+                loop_node.index_variable(),
+                Some((start.min(activation), end)),
+                activation,
+                "numeric for variable",
+            );
+        }
+    }
+
+    fn visit_generic_for(&mut self, loop_node: &ast::GenericFor) {
+        if let Some((start, end)) = range_of(loop_node.block()) {
+            let activation = loop_node.do_token().token().end_position().bytes();
+            for name in loop_node.names().iter() {
+                self.add_binding(
+                    name,
+                    Some((start.min(activation), end)),
+                    activation,
+                    "generic for variable",
+                );
+            }
+        }
+    }
+
+    fn visit_type_info(&mut self, info: &ast::luau::TypeInfo) {
+        if self.capture_typeof
+            && let ast::luau::TypeInfo::Typeof { inner, .. } = info
+        {
+            self.typeof_depths.push(self.type_depth);
+            self.type_depth = 0;
+            if let Some(range) = range_of(inner.as_ref()) {
+                self.typeof_ranges.push(range);
+            }
+        } else {
+            self.type_depth += 1;
+        }
+    }
+
+    fn visit_type_info_end(&mut self, info: &ast::luau::TypeInfo) {
+        if self.capture_typeof && matches!(info, ast::luau::TypeInfo::Typeof { .. }) {
+            self.type_depth = self.typeof_depths.pop().unwrap_or(0);
+        } else {
+            self.type_depth = self.type_depth.saturating_sub(1);
+        }
+    }
+
+    fn visit_function_call(&mut self, call: &ast::FunctionCall) {
+        if self.type_depth == 0
+            && let ast::Prefix::Name(token) = call.prefix()
+        {
+            self.add_reference(token);
+            let start = token.token().start_position().bytes();
+            let suffixes: Vec<_> = call.suffixes().collect();
+            self.inspect_event(token, &suffixes);
+            if token.token().to_string() == "self"
+                && let Some(ast::Suffix::Call(ast::Call::MethodCall(method))) = suffixes.first()
+            {
+                self.self_method_calls.push((
+                    method.name().token().to_string(),
+                    NameReference {
+                        name: "self".into(),
+                        start,
+                        location: location_of(token),
+                    },
+                ));
+            }
+            let receiver = token.token().to_string();
+            if receiver != "self"
+                && let Some(ast::Suffix::Call(ast::Call::MethodCall(method))) = suffixes.first()
+                && matches!(
+                    method.name().token().to_string().as_str(),
+                    "HasTag" | "AddTag" | "RemoveTag"
+                )
+            {
+                self.receiver_calls.push((
+                    method.name().token().to_string(),
+                    plain_string_argument(method.args()),
+                    NameReference {
+                        name: receiver.clone(),
+                        start,
+                        location: location_of(token),
+                    },
+                ));
+            }
+            let tag_call = match suffixes.as_slice() {
+                [ast::Suffix::Call(ast::Call::MethodCall(method)), ..] if receiver == "self" => {
+                    plain_string_argument(method.args())
+                        .map(|tag| (method.name().token().to_string(), tag))
+                }
+                [ast::Suffix::Call(ast::Call::AnonymousCall(args)), ..] => {
+                    plain_string_argument(args).map(|tag| (receiver.clone(), tag))
+                }
+                [
+                    ast::Suffix::Index(ast::Index::Dot { name, .. }),
+                    ast::Suffix::Call(ast::Call::AnonymousCall(args)),
+                    ..,
+                ] if receiver == "Mint" => {
+                    plain_string_argument(args).map(|tag| (name.token().to_string(), tag))
+                }
+                _ => None,
+            };
+            if let Some((name, tag)) = tag_call
+                && matches!(
+                    name.as_str(),
+                    "HasTag" | "AddTag" | "RemoveTag" | "getTagged"
+                )
+            {
+                self.tag_calls.push((
+                    name,
+                    receiver.clone(),
+                    tag,
+                    NameReference {
+                        name: receiver,
+                        start,
+                        location: location_of(token),
+                    },
+                ));
+            }
+            if token.token().to_string() == "game"
+                && let Some(ast::Suffix::Call(ast::Call::MethodCall(method))) = suffixes.first()
+                && let Some(service) = service_literal(method)
+            {
+                self.service_calls.push((
+                    service,
+                    NameReference {
+                        name: "game".into(),
+                        start,
+                        location: location_of(token),
+                    },
+                ));
+            }
+            if let Some(ast::Suffix::Call(ast::Call::AnonymousCall(args))) = suffixes.first() {
+                self.direct_calls.insert(start, call_info(args));
+            }
+            if token.token().to_string() == "super" {
+                let info = match suffixes.as_slice() {
+                    [ast::Suffix::Call(ast::Call::MethodCall(_)), ..] => SuperCall::Colon,
+                    [
+                        ast::Suffix::Index(ast::Index::Dot { .. }),
+                        ast::Suffix::Call(ast::Call::AnonymousCall(args)),
+                        ..,
+                    ] => call_info(args)
+                        .map(SuperCall::Dot)
+                        .unwrap_or(SuperCall::Invalid),
+                    _ => SuperCall::Invalid,
+                };
+                self.super_calls.insert(start, info);
+            }
+        }
+    }
+
+    fn visit_var(&mut self, variable: &ast::Var) {
+        if self.type_depth != 0 {
+            return;
+        }
+        match variable {
+            ast::Var::Name(token) => self.add_reference(token),
+            ast::Var::Expression(expression) => {
+                if let ast::Prefix::Name(token) = expression.prefix() {
+                    self.add_reference(token);
+                    let suffixes = expression.suffixes().collect::<Vec<_>>();
+                    self.inspect_event(token, &suffixes);
+                    if let Some(ast::Suffix::Call(ast::Call::AnonymousCall(args))) =
+                        suffixes.first()
+                    {
+                        self.direct_calls
+                            .insert(token.token().start_position().bytes(), call_info(args));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ParamSpec {
+    pub name: String,
+    pub source_location: Option<SourceLocation>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ResolveDiagnostic {
+    pub code: &'static str,
+    pub location: SourceLocation,
+    pub message: String,
+}
+
+pub fn resolve_body(
+    body: &str,
+    fields: &[String],
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<(String, usize), Vec<ResolveDiagnostic>> {
+    resolve_body_with_methods(body, fields, &[], params, method_line)
+}
+
+/// Resolve fields and public instance methods while retaining original trivia.
+pub fn resolve_body_with_methods(
+    body: &str,
+    fields: &[String],
+    methods: &[String],
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<(String, usize), Vec<ResolveDiagnostic>> {
+    let context = ResolveContext {
+        fields,
+        methods,
+        ..Default::default()
+    };
+    resolve_body_with_context(body, &context, params, method_line)
+}
+
+/// Name categories visible in a method body. All names are compared after
+/// lexical-local resolution; aliases and runtime imports are supplied by callers.
+#[derive(Default)]
+pub struct ResolveContext<'a> {
+    pub fields: &'a [String],
+    pub methods: &'a [String],
+    pub private_methods: &'a [String],
+    pub static_fields: &'a [String],
+    pub static_methods: &'a [String],
+    pub file_locals: &'a [String],
+    pub known_globals: &'a [String],
+    pub class_name: &'a str,
+    pub parent_name: &'a str,
+    pub static_context: bool,
+    pub check_unknown: bool,
+}
+
+pub fn resolve_body_with_context(
+    body: &str,
+    context: &ResolveContext<'_>,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<(String, usize), Vec<ResolveDiagnostic>> {
+    resolve_body_with_context_edits(body, context, params, method_line)
+        .map(|(output, edits)| (output, edits.len()))
+}
+
+/// Return edits relative to the supplied body, retaining the wrapped output.
+pub fn resolve_body_with_context_edits(
+    body: &str,
+    context: &ResolveContext<'_>,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<(String, Vec<crate::body::prepass::Edit>), Vec<ResolveDiagnostic>> {
+    let line = method_line.max(1);
+    let param_names = params
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let header = format!(
+        "{}local function __mint_body({param_names})",
+        "\n".repeat(line - 1)
+    );
+    let body_offset = header.len() + 1;
+    let wrapped = format!("{header} {body}\nend\n");
+    let parsed = match parse(&wrapped) {
+        Ok(ast) => ast,
+        Err(errors) => {
+            return Err(errors
+                .iter()
+                .map(|error| {
+                    let (start, _) = error.range();
+                    ResolveDiagnostic {
+                        code: "MINT0301",
+                        location: SourceLocation {
+                            line: start.line(),
+                            column: start.character(),
+                        },
+                        message: error.error_message().to_string(),
+                    }
+                })
+                .collect());
+        }
+    };
+
+    let mut collector = ResolverCollector::default();
+    collector.visit_ast(&parsed);
+    // Map wrapper parameters back to the source signature locations supplied by the caller.
+    let mut param_index = 0usize;
+    for binding in collector.bindings.iter_mut() {
+        if binding.kind == "parameter" && binding.token_start < body_offset {
+            if let Some(spec) = params.get(param_index) {
+                if binding.name == spec.name {
+                    if let Some(location) = &spec.source_location {
+                        binding.location = location.clone();
+                    }
+                    param_index += 1;
+                }
+            }
+        }
+    }
+
+    let field_set: BTreeSet<_> = context.fields.iter().map(String::as_str).collect();
+    let method_set: BTreeSet<_> = context.methods.iter().map(String::as_str).collect();
+    let private_set: BTreeSet<_> = context.private_methods.iter().map(String::as_str).collect();
+    let static_field_set: BTreeSet<_> = context.static_fields.iter().map(String::as_str).collect();
+    let static_method_set: BTreeSet<_> =
+        context.static_methods.iter().map(String::as_str).collect();
+    let mut diagnostics = Vec::new();
+    for binding in &collector.bindings {
+        let name = binding.name.as_str();
+        if field_set.contains(name)
+            || method_set.contains(name)
+            || private_set.contains(name)
+            || static_field_set.contains(name)
+            || static_method_set.contains(name)
+        {
+            diagnostics.push(ResolveDiagnostic { code: "MINT0311", location: binding.location.clone(),
+                message: format!("Mint forbids {} '{}' from shadowing class member '{}'; rename the binding or use the member directly",binding.kind,name,name) });
+        }
+    }
+    let mut unique_refs = BTreeMap::new();
+    for reference in collector.references {
+        unique_refs.entry(reference.start).or_insert(reference);
+    }
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for reference in unique_refs.values() {
+        let name = reference.name.as_str();
+        let local_binding = collector.bindings.iter().any(|binding| {
+            binding.name == name
+                && binding.scope_start <= reference.start
+                && reference.start <= binding.scope_end
+                && binding.activation <= reference.start
+        });
+        if local_binding {
+            continue;
+        }
+        let is_field = field_set.contains(name);
+        let is_method = method_set.contains(name);
+        let is_private = private_set.contains(name);
+        let is_static_field = static_field_set.contains(name);
+        let is_static_method = static_method_set.contains(name);
+        let member = is_field || is_method || is_private || is_static_field || is_static_method;
+        if member
+            && let Some(helper) = collector
+                .helpers
+                .iter()
+                .find(|helper| helper.start <= reference.start && reference.start <= helper.end)
+        {
+            diagnostics.push(ResolveDiagnostic {code:"MINT0310",location:reference.location.clone(),message:format!("plain local function '{}' references Mint member '{}'; move this code into a private func or pass values explicitly",helper.name,name)});
+            continue;
+        }
+        if context.static_context
+            && (is_field || is_method || is_private || name == "self" || name == "super")
+        {
+            diagnostics.push(ResolveDiagnostic {
+                code: "MINT0313",
+                location: reference.location.clone(),
+                message: format!("instance member '{name}' cannot be used in a static function"),
+            });
+            continue;
+        }
+        if name == "super" {
+            match collector.super_calls.get(&reference.start) {
+                Some(SuperCall::Dot(info)) => {
+                    edits.push((
+                        reference.start,
+                        reference.start + name.len(),
+                        if context.parent_name.is_empty() {
+                            "Object".into()
+                        } else {
+                            context.parent_name.into()
+                        },
+                    ));
+                    edits.push((
+                        info.insertion,
+                        info.insertion,
+                        if info.has_arguments {
+                            "self, ".into()
+                        } else {
+                            "self".into()
+                        },
+                    ));
+                }
+                Some(SuperCall::Colon) => diagnostics.push(ResolveDiagnostic {
+                    code: "MINT0314",
+                    location: reference.location.clone(),
+                    message: "super:Method() is not supported; use super.Method()".into(),
+                }),
+                _ => diagnostics.push(ResolveDiagnostic {
+                    code: "MINT0314",
+                    location: reference.location.clone(),
+                    message: "super must be used as super.Method(...)".into(),
+                }),
+            }
+        } else if is_field {
+            edits.push((reference.start, reference.start, "self.".into()));
+        } else if is_method || is_private || is_static_method {
+            match collector.direct_calls.get(&reference.start) {
+                None => diagnostics.push(ResolveDiagnostic {
+                    code: "MINT0312",
+                    location: reference.location.clone(),
+                    message: format!(
+                        "method '{name}' used as a value; wrap it in an explicit closure"
+                    ),
+                }),
+                Some(call) if is_private => {
+                    if let Some(info) = call {
+                        edits.push((
+                            info.insertion,
+                            info.insertion,
+                            if info.has_arguments {
+                                "self, ".into()
+                            } else {
+                                "self".into()
+                            },
+                        ));
+                    } else {
+                        diagnostics.push(ResolveDiagnostic {
+                            code: "MINT0312",
+                            location: reference.location.clone(),
+                            message: format!(
+                                "private method '{name}' requires parenthesized arguments"
+                            ),
+                        });
+                    }
+                }
+                Some(_) if is_method => {
+                    edits.push((reference.start, reference.start, "self:".into()))
+                }
+                Some(_) => edits.push((
+                    reference.start,
+                    reference.start,
+                    format!("{}.", context.class_name),
+                )),
+            }
+        } else if is_static_field {
+            edits.push((
+                reference.start,
+                reference.start,
+                format!("{}.", context.class_name),
+            ));
+        } else if context.check_unknown
+            && name != "self"
+            && name != context.class_name
+            && name != context.parent_name
+            && !context.file_locals.iter().any(|s| s == name)
+            && !context.known_globals.iter().any(|s| s == name)
+        {
+            let suggestion = crate::diagnostics::did_you_mean(
+                name,
+                context
+                    .fields
+                    .iter()
+                    .chain(context.methods)
+                    .chain(context.private_methods)
+                    .chain(context.static_fields)
+                    .chain(context.static_methods)
+                    .chain(context.file_locals)
+                    .map(String::as_str),
+            );
+            let hint = suggestion
+                .map(|s| format!("; did you mean '{s}'?"))
+                .unwrap_or_default();
+            diagnostics.push(ResolveDiagnostic {
+                code: "MINT0320",
+                location: reference.location.clone(),
+                message: format!("unknown name '{name}'{hint}"),
+            });
+        }
+    }
+    if !diagnostics.is_empty() {
+        diagnostics.sort_by_key(|d| (d.location.line, d.location.column));
+        return Err(diagnostics);
+    }
+    let mut output = wrapped;
+    edits.sort_by_key(|e| e.0);
+    for (start, end, text) in edits.iter().rev() {
+        output.replace_range(*start..*end, text);
+    }
+    let edits = edits
+        .into_iter()
+        .map(|(start, end, replacement)| crate::body::prepass::Edit {
+            start: start - body_offset,
+            end: end - body_offset,
+            replacement,
+        })
+        .collect();
+    Ok((output, edits))
+}
+
+/// References not bound by any lexical local or parameter in a Luau body.
+/// Used by the project index before it classifies names as members, globals,
+/// services or imported classes. Type annotations are intentionally excluded.
+#[derive(Clone, Debug)]
+pub struct FreeReference {
+    pub name: String,
+    pub location: SourceLocation,
+}
+fn collect_references(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+    capture_typeof: bool,
+) -> Result<ResolverCollector, Vec<ResolveDiagnostic>> {
+    let param_names = params
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let wrapped = format!(
+        "{}local function __mint_body({param_names}) {body}\nend\n",
+        "\n".repeat(method_line.max(1) - 1)
+    );
+    let parsed = parse(&wrapped).map_err(|errors| {
+        errors
+            .iter()
+            .map(|error| {
+                let (start, _) = error.range();
+                ResolveDiagnostic {
+                    code: "MINT0301",
+                    location: SourceLocation {
+                        line: start.line(),
+                        column: start.character(),
+                    },
+                    message: error.error_message().to_string(),
+                }
+            })
+            .collect::<Vec<_>>()
+    })?;
+    let mut collector = ResolverCollector {
+        capture_typeof,
+        ..ResolverCollector::default()
+    };
+    collector.visit_ast(&parsed);
+    Ok(collector)
+}
+fn is_free(bindings: &[Binding], reference: &NameReference) -> bool {
+    !bindings.iter().any(|binding| {
+        binding.name == reference.name
+            && binding.scope_start <= reference.start
+            && reference.start <= binding.scope_end
+            && binding.activation <= reference.start
+    })
+}
+/// Unbound value references inside typeof expressions, with byte offsets in the chunk.
+pub fn typeof_value_references(
+    body: &str,
+    params: &[ParamSpec],
+) -> Result<Vec<(String, usize)>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, 1, true)?;
+    let param_names = params
+        .iter()
+        .map(|p| p.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let prefix = format!("local function __mint_body({param_names}) ").len();
+    let mut refs = BTreeMap::new();
+    for reference in collector.references {
+        if collector
+            .typeof_ranges
+            .iter()
+            .any(|(start, end)| *start <= reference.start && reference.start < *end)
+            && is_free(&collector.bindings, &reference)
+            && let Some(offset) = reference.start.checked_sub(prefix)
+            && offset < body.len()
+        {
+            refs.entry(offset).or_insert(reference.name);
+        }
+    }
+    Ok(refs
+        .into_iter()
+        .map(|(offset, name)| (name, offset))
+        .collect())
+}
+#[derive(Clone, Debug)]
+pub struct EventReference {
+    pub name: String,
+    pub receiver: String,
+    pub location: SourceLocation,
+}
+pub fn event_references(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<EventReference>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    Ok(collector
+        .event_references
+        .into_iter()
+        .filter(|(_, reference)| is_free(&collector.bindings, reference))
+        .map(|(name, reference)| EventReference {
+            name,
+            receiver: reference.name,
+            location: reference.location,
+        })
+        .collect())
+}
+#[derive(Clone, Debug)]
+pub struct TagCall {
+    pub name: String,
+    pub receiver: String,
+    pub tag: String,
+    pub location: SourceLocation,
+}
+
+/// Literal tag calls with unshadowed receivers; escaped literals are not guessed.
+pub fn tag_calls(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<TagCall>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    Ok(collector
+        .tag_calls
+        .into_iter()
+        .filter(|(_, _, _, reference)| is_free(&collector.bindings, reference))
+        .map(|(name, receiver, tag, reference)| TagCall {
+            name,
+            receiver,
+            tag,
+            location: reference.location,
+        })
+        .collect())
+}
+
+#[derive(Clone, Debug)]
+pub struct ParameterMethodCall {
+    pub name: String,
+    pub receiver: String,
+    pub tag: Option<String>,
+    pub location: SourceLocation,
+}
+
+/// Calls on a method parameter, excluding nested scopes that shadow it.
+pub fn parameter_method_calls(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<ParameterMethodCall>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    Ok(collector
+        .receiver_calls
+        .into_iter()
+        .filter_map(|(name, tag, reference)| {
+            if !params.iter().any(|param| param.name == reference.name) {
+                return None;
+            }
+            let active: Vec<_> = collector
+                .bindings
+                .iter()
+                .filter(|binding| {
+                    binding.name == reference.name
+                        && binding.scope_start <= reference.start
+                        && reference.start <= binding.scope_end
+                        && binding.activation <= reference.start
+                })
+                .collect();
+            if active.len() != 1 || active[0].kind != "parameter" {
+                return None;
+            }
+            Some(ParameterMethodCall {
+                name,
+                receiver: reference.name,
+                tag,
+                location: reference.location,
+            })
+        })
+        .collect())
+}
+
+/// Names bound anywhere inside a wrapped body; useful for conservative transformations.
+pub fn bound_names(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<String>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    Ok(collector
+        .bindings
+        .into_iter()
+        .map(|binding| binding.name)
+        .collect())
+}
+
+/// Calls to `self:method(...)` and unshadowed bare methods, retaining lexical scope.
+pub fn self_method_calls(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<EventReference>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    let mut calls: Vec<_> = collector
+        .self_method_calls
+        .iter()
+        .filter(|(_, reference)| is_free(&collector.bindings, reference))
+        .map(|(name, reference)| EventReference {
+            name: name.clone(),
+            receiver: "self".into(),
+            location: reference.location.clone(),
+        })
+        .collect();
+    calls.extend(
+        collector
+            .references
+            .iter()
+            .filter(|reference| {
+                collector.direct_calls.contains_key(&reference.start)
+                    && is_free(&collector.bindings, reference)
+            })
+            .map(|reference| EventReference {
+                name: reference.name.clone(),
+                receiver: String::new(),
+                location: reference.location.clone(),
+            }),
+    );
+    Ok(calls)
+}
+pub fn direct_service_references(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<FreeReference>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    Ok(collector
+        .service_calls
+        .into_iter()
+        .filter(|(_, reference)| is_free(&collector.bindings, reference))
+        .map(|(name, reference)| FreeReference {
+            name,
+            location: reference.location,
+        })
+        .collect())
+}
+pub fn free_references(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<FreeReference>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    let mut unique = BTreeMap::new();
+    for reference in collector.references {
+        if is_free(&collector.bindings, &reference) {
+            unique.entry(reference.start).or_insert(FreeReference {
+                name: reference.name,
+                location: reference.location,
+            });
+        }
+    }
+    Ok(unique.into_values().collect())
+}

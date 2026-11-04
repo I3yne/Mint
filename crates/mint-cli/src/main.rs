@@ -1,0 +1,209 @@
+mod check;
+mod doctor;
+mod explain;
+mod scaffold;
+mod watch;
+use mint_core::{build, config::Side, skeleton};
+use std::{env, path::Path, process::ExitCode};
+
+struct CliError {
+    code: u8,
+    message: String,
+}
+impl std::fmt::Display for CliError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+impl From<String> for CliError {
+    fn from(message: String) -> Self {
+        Self { code: 2, message }
+    }
+}
+impl From<&str> for CliError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+impl CliError {
+    fn diagnostic(message: String) -> Self {
+        Self { code: 1, message }
+    }
+}
+
+fn format_diagnostic(diagnostic: &mint_core::diagnostics::Diagnostic) -> String {
+    let mut output = match std::fs::read_to_string(&diagnostic.file) {
+        Ok(source) => diagnostic.render(&source),
+        Err(_) => diagnostic.to_string(),
+    };
+    for related in &diagnostic.related {
+        output.push_str(&format!("\nrelated: {related}"));
+    }
+    output
+}
+
+fn format_diagnostics(diagnostics: &mint_core::diagnostics::Diagnostics) -> String {
+    diagnostics
+        .0
+        .iter()
+        .map(format_diagnostic)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn build_once(
+    root: &Path,
+    target: build::BuildTarget,
+    deny_warnings: bool,
+    mode: Option<mint_core::config::Mode>,
+) -> std::result::Result<(), CliError> {
+    let report = build::build_report_with_mode(root, target, mode)
+        .map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+    println!(
+        "Compiled {} class(es); reused {} cached class(es); wrote {} file(s).",
+        report.compiled, report.reused, report.written
+    );
+    let has_warnings = report
+        .warnings
+        .iter()
+        .any(|warning| warning.severity == mint_core::diagnostics::Severity::Warning);
+    for warning in report.warnings {
+        eprintln!("{}", format_diagnostic(&warning));
+    }
+    for file in &report.files {
+        println!("{}", file.display());
+    }
+    println!("Built {} file(s).", report.files.len());
+    if deny_warnings && has_warnings {
+        return Err(CliError::diagnostic(String::new()));
+    }
+    Ok(())
+}
+
+fn run() -> std::result::Result<(), CliError> {
+    let mut args = env::args().skip(1);
+    match args.next().as_deref() {
+        Some("init") => {
+            let root = args.next().unwrap_or_else(|| ".".to_owned());
+            if args.next().is_some() { return Err("usage: mint init [path]".into()); }
+            scaffold::init(Path::new(&root)).map_err(Into::into)
+        }
+        Some("check") => {
+            let mut root = ".".to_owned();
+            let mut root_set = false;
+            let mut json = false;
+            let mut deny_warnings = false;
+            while let Some(arg) = args.next() {
+                if arg == "--message-format" {
+                    json = match args.next().as_deref() { Some("human") => false, Some("json") => true, _ => return Err("--message-format must be human or json".into()) };
+                } else if arg == "--deny-warnings" { deny_warnings = true; }
+                else if arg.starts_with('-') || root_set { return Err("usage: mint check [project-directory] [--message-format human|json] [--deny-warnings]".into()); }
+                else { root = arg; root_set = true; }
+            }
+            check::run(Path::new(&root), json, deny_warnings).map_err(|message| if message.is_empty() { CliError::diagnostic(message) } else { message.into() })
+        }
+        Some("doctor") => {
+            let root = args.next().unwrap_or_else(|| ".".to_owned());
+            if args.next().is_some() { return Err("usage: mint doctor [project-directory]".into()); }
+            doctor::run(Path::new(&root)).map_err(Into::into)
+        }
+        Some("build") => {
+            let mut root = ".".to_owned();
+            let mut root_set = false;
+            let mut target = build::BuildTarget::Roblox;
+            let mut watch_mode = false;
+            let mut deny_warnings = false;
+            let mut mode = None;
+            while let Some(arg) = args.next() {
+                if arg == "--watch" { watch_mode = true; }
+                else if arg == "--deny-warnings" { deny_warnings = true; }
+                else if arg == "--mode" {
+                    mode = Some(match args.next().as_deref() { Some("debug") => mint_core::config::Mode::Debug, Some("release") => mint_core::config::Mode::Release, _ => return Err("--mode must be debug or release".into()) });
+                } else if arg == "--target" {
+                    target = match args.next().as_deref() { Some("roblox") => build::BuildTarget::Roblox, Some("lune") => build::BuildTarget::Lune, _ => return Err("--target must be roblox or lune".into()) };
+                } else if arg.starts_with('-') || root_set { return Err("usage: mint build [project-directory] [--target roblox|lune] [--mode debug|release] [--deny-warnings]".into()); }
+                else { root = arg; root_set = true; }
+            }
+            if watch_mode { watch::run(Path::new(&root), target, deny_warnings, mode).map_err(Into::into) }
+            else { build_once(Path::new(&root), target, deny_warnings, mode) }
+        }
+        Some("map") => {
+            let location = args.next().ok_or("usage: mint map <out-file>:<line>[:<col>]")?;
+            if args.next().is_some() { return Err("usage: mint map <out-file>:<line>[:<col>]".into()); }
+            let (prefix, last) = location.rsplit_once(':').ok_or("expected <out-file>:<line>[:<col>]")?;
+            let last: usize = last.parse().map_err(|_| "line or column is not a positive integer")?;
+            let (file, line, column) = match prefix.rsplit_once(':') {
+                Some((file, maybe_line)) if maybe_line.parse::<usize>().is_ok() => (file, maybe_line.parse::<usize>().unwrap(), last),
+                _ => (prefix, last, 1),
+            };
+            let output = std::fs::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
+            let root = output.ancestors().find(|p| p.join("mint.config").is_file()).ok_or("cannot find mint.config above output file")?;
+            let (config, _) = mint_core::config::Config::load(root).map_err(|e| e.to_string())?;
+            let out = std::fs::canonicalize(root.join(&config.out)).map_err(|e| e.to_string())?;
+            let relative = output.strip_prefix(&out).map_err(|_| "output file is outside configured out directory")?;
+            let mut map_path = root.join(&config.cache).join("maps").join(relative);
+            map_path.set_extension("mintmap");
+            let map: mint_core::sourcemap::SourceMap = serde_json::from_slice(&std::fs::read(&map_path).map_err(|e| format!("{}: {e}", map_path.display()))?).map_err(|e| format!("{}: {e}", map_path.display()))?;
+            if map.version != 1 { return Err(format!("unsupported source map version {}", map.version).into()); }
+            let (mapped_line, mapped_column) = map.lookup(line, column).ok_or("location is outside the generated file")?;
+            println!("{}:{mapped_line}:{mapped_column}", root.join(map.source).display());
+            Ok(())
+        }
+        Some("schema") => {
+            let file = args.next().ok_or("usage: mint schema <file.mint>")?;
+            if args.next().is_some() {
+                return Err("usage: mint schema <file.mint>".into());
+            }
+            let path = Path::new(&file);
+            let text =
+                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let absolute = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let project = absolute.ancestors().find(|ancestor| ancestor.join("mint.config").is_file());
+            let (side, plugins) = if let Some(root) = project {
+                let (config, _) = mint_core::config::Config::load(root).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+                let plugins = mint_core::plugins::PluginSet::load(root, &config.plugins).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+                (config.default_side, plugins)
+            } else { (Some(Side::Shared), mint_core::plugins::PluginSet::default()) };
+            let header = mint_core::parser::parse_header_with_plugins(path, &text, side.clone(), &plugins)
+                .map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+            let schema = if header.kind == mint_core::parser::FileKind::Class {
+                let mut class = skeleton::parse_class_with_plugins(path, &text, side, &plugins)
+                    .map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+                plugins.apply_fields(path, &text, &mut class).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+                class.header.schema
+            } else {
+                let data = mint_core::data_file::parse(path, &text).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
+                let mut schema = header.schema;
+                schema.name = data.name.clone();
+                schema.class_name = Some(data.name);
+                schema
+            };
+            println!("{}", serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?);
+            Ok(())
+        }
+        Some("explain") => {
+            let code = args.next().ok_or("usage: mint explain <code>")?;
+            if args.next().is_some() { return Err("usage: mint explain <code>".into()); }
+            explain::run(&code).map_err(Into::into)
+        }
+        Some("--version" | "-V") => {
+            println!("Mint {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        _ => Err(
+            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> | mint map <out-file>:<line>[:<col>] | mint explain <code> | mint --version"
+                .into(),
+        ),
+    }
+}
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            if !error.message.is_empty() {
+                eprintln!("{}", error.message);
+            }
+            ExitCode::from(error.code)
+        }
+    }
+}

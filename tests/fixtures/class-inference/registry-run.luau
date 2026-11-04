@@ -1,0 +1,7 @@
+local shared = require('./out/shared/Classes')
+local server = require('./out/server/Classes')
+local client = require('./out/client/Classes')
+assert(shared.Owner == server.Owner and shared.Owner == client.Owner)
+assert(shared.Checker.new():Check(shared.ScoreCard.new()))
+assert(shared.Missing == nil and server.Missing == nil)
+print('eager registry runtime check passed')

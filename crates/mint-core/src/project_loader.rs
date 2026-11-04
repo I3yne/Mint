@@ -1,0 +1,1700 @@
+//! Assemble a side-aware project index from parsed sources before code generation.
+use crate::{
+    body::{
+        ParamSpec, direct_service_references, event_references, free_references, prepass,
+        type_references, typeof_value_references,
+    },
+    config::Side,
+    diagnostics::{Diagnostic, Result, Span},
+    project::{ProjectClass, ProjectIndex},
+    schema::MethodKind,
+    skeleton::{self, ParsedClass},
+};
+use std::path::{Path, PathBuf};
+
+/// Parse every class, then resolve inheritance edges only after the complete
+/// name table exists. Callers can use this without touching the filesystem.
+pub fn index_sources(
+    inputs: &[(PathBuf, String)],
+    default_side: Option<Side>,
+) -> Result<(ProjectIndex, Vec<ParsedClass>)> {
+    index_sources_with_plugins(inputs, default_side, &crate::plugins::PluginSet::default())
+}
+
+pub fn index_sources_with_plugins(
+    inputs: &[(PathBuf, String)],
+    default_side: Option<Side>,
+    plugins: &crate::plugins::PluginSet,
+) -> Result<(ProjectIndex, Vec<ParsedClass>)> {
+    let mut index = ProjectIndex::default();
+    let mut parsed = Vec::new();
+    for (path, source) in inputs {
+        let header =
+            crate::parser::parse_header_with_plugins(path, source, default_side.clone(), plugins)?;
+        let mut class = if header.kind == crate::parser::FileKind::Class {
+            skeleton::parse_class_with_plugins(path, source, default_side.clone(), plugins)?
+        } else {
+            let data = crate::data_file::parse(path, source)?;
+            let mut header = header;
+            header.schema.name = data.name.clone();
+            header.schema.class_name = Some(data.name);
+            skeleton::ParsedClass {
+                header,
+                fields: vec![],
+                functions: vec![],
+                signal_ranges: vec![],
+                passthrough: vec![],
+                annotation_ranges: vec![],
+            }
+        };
+        plugins.apply_fields(path, source, &mut class)?;
+        let declaration = class
+            .header
+            .schema
+            .class_name
+            .as_ref()
+            .and_then(|name| source.find(name))
+            .map(|offset| {
+                Span::new(
+                    source,
+                    offset,
+                    offset + class.header.schema.class_name.as_ref().unwrap().len(),
+                )
+            })
+            .unwrap_or_else(|| Span::new(source, 0, 0));
+        index.insert(ProjectClass {
+            schema: class.header.schema.clone(),
+            source: source.clone(),
+            declaration,
+        })?;
+        parsed.push(class);
+    }
+    for (id, class) in parsed.iter().enumerate() {
+        let parent = &class.header.schema.parent;
+        if parent == "Object" {
+            continue;
+        }
+        let side = &class.header.schema.side;
+        let relative = inputs[id]
+            .0
+            .parent()
+            .unwrap_or(Path::new(""))
+            .join(parent)
+            .with_extension("mint");
+        let target = index
+            .resolve(parent, side)
+            .or_else(|| inputs.iter().position(|(p, _)| *p == relative));
+        let Some(target) = target else {
+            let present = index
+                .classes()
+                .iter()
+                .any(|entry| entry.schema.class_name.as_ref() == Some(parent));
+            let code = if present {
+                match side {
+                    Side::Shared => "MINT0903",
+                    Side::Server => "MINT0902",
+                    Side::Client => "MINT0901",
+                }
+            } else {
+                "MINT0202"
+            };
+            return Err(Diagnostic::error(
+                code,
+                &inputs[id].0,
+                &inputs[id].1,
+                Span::new(&inputs[id].1, 0, 0),
+                format!(
+                    "parent '{parent}' is not visible on the {} side",
+                    side.as_str()
+                ),
+                "choose a visible parent or correct the side annotation",
+            )
+            .into());
+        };
+        if parsed[target].header.kind != crate::parser::FileKind::Class {
+            return Err(Diagnostic::error(
+                "MINT0202",
+                &inputs[id].0,
+                &inputs[id].1,
+                Span::new(&inputs[id].1, 0, 0),
+                format!("'{}' is a data module, not a class", parent),
+                "extend a class instead of an enum or struct",
+            )
+            .into());
+        }
+        if !side.sees(&index.classes()[target].schema.side) {
+            return Err(Diagnostic::error(
+                "MINT0903",
+                &inputs[id].0,
+                &inputs[id].1,
+                Span::new(&inputs[id].1, 0, 0),
+                format!(
+                    "parent '{parent}' is not visible on the {} side",
+                    side.as_str()
+                ),
+                "use a parent visible to this side",
+            )
+            .into());
+        }
+        index
+            .add_import(id, target)
+            .expect("validated class indices and sides");
+    }
+    // Discover value-level class references using lexical scope information.
+    // Bodies that need the Mint prepass are deferred to the M2 parser gate.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let inherited = if schema.parent == "Object" {
+            None
+        } else {
+            let relative = inputs[id]
+                .0
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(&schema.parent)
+                .with_extension("mint");
+            index
+                .resolve(&schema.parent, &schema.side)
+                .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
+                .map(|parent| &parsed[parent].header.schema)
+        };
+        for function in &class.functions {
+            let file_locals =
+                crate::codegen::file_locals_before(class, &inputs[id].1, function.header.start);
+            let params = function
+                .params
+                .iter()
+                .map(|p| ParamSpec {
+                    name: p.name.clone(),
+                    source_location: None,
+                })
+                .collect::<Vec<_>>();
+            let original_body = &inputs[id].1[function.body.clone()];
+            let lowered = prepass::transform(
+                &inputs[id].0,
+                original_body,
+                &inputs[id].1,
+                function.body.start,
+            )?;
+            let body = format!("\n{}", lowered.text);
+            if let Ok(references) = free_references(&body, &params, function.line) {
+                for reference in references {
+                    if schema.fields.iter().any(|f| f.name == reference.name)
+                        || schema
+                            .signals
+                            .iter()
+                            .any(|signal| signal.name == reference.name)
+                        || schema.methods.iter().any(|m| m.name == reference.name)
+                        || inherited.is_some_and(|parent| {
+                            parent
+                                .signals
+                                .iter()
+                                .any(|signal| signal.name == reference.name)
+                                || parent
+                                    .fields
+                                    .iter()
+                                    .any(|field| !field.private && field.name == reference.name)
+                                || parent.methods.iter().any(|method| {
+                                    !matches!(method.kind, MethodKind::Private)
+                                        && method.name == reference.name
+                                })
+                        })
+                        || file_locals.contains(&reference.name)
+                        || crate::sides::is_service(&reference.name)
+                    {
+                        continue;
+                    }
+                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                        if id != target {
+                            index
+                                .add_value_import(id, target)
+                                .expect("resolved visible class");
+                        }
+                    } else if index
+                        .classes()
+                        .iter()
+                        .any(|c| c.schema.class_name.as_ref() == Some(&reference.name))
+                    {
+                        let code = match schema.side {
+                            Side::Shared => "MINT0903",
+                            Side::Server => "MINT0902",
+                            Side::Client => "MINT0901",
+                        };
+                        return Err(Diagnostic::error(
+                            code,
+                            &inputs[id].0,
+                            &inputs[id].1,
+                            lowered.original_span(
+                                &inputs[id].1,
+                                function.body.start,
+                                reference.location.line.saturating_sub(function.line).max(1),
+                                reference.location.column,
+                            ),
+                            format!(
+                                "class '{}' is not visible on the {} side",
+                                reference.name,
+                                schema.side.as_str()
+                            ),
+                            "move the reference to a compatible side or make the dependency shared",
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+    }
+    // Initializers and parameter defaults also execute in class modules and
+    // must contribute real dependency edges (including cycle detection).
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let mut expressions: Vec<(&str, usize, usize)> = Vec::new();
+        for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+            if let Some(value) = field.initializer.as_deref() {
+                let at =
+                    field.range.start + inputs[id].1[field.range.clone()].rfind(value).unwrap_or(0);
+                expressions.push((value, at, metadata.line));
+            }
+        }
+        for function in &class.functions {
+            let header = &inputs[id].1[function.header.clone()];
+            let mut offset = 0;
+            for parameter in &function.params {
+                if let Some(value) = parameter.default.as_deref() {
+                    let at = header[offset..]
+                        .find(value)
+                        .map(|n| n + offset)
+                        .unwrap_or(0);
+                    offset = at + value.len();
+                    expressions.push((value, function.header.start + at, function.line));
+                }
+            }
+        }
+        for handler in class
+            .functions
+            .iter()
+            .filter(|function| function.handler && function.name.contains('.'))
+        {
+            let at = handler.header.start
+                + inputs[id].1[handler.header.clone()]
+                    .find(&handler.name)
+                    .unwrap_or(0);
+            expressions.push((&handler.name, at, handler.line));
+        }
+        for (expression, base, line) in expressions {
+            let file_locals = crate::codegen::file_locals_before(class, &inputs[id].1, base);
+            let lowered = prepass::transform(&inputs[id].0, expression, &inputs[id].1, base)?;
+            let body = format!("\nreturn {}", lowered.text);
+            if let Ok(references) = free_references(&body, &[], line) {
+                for reference in references {
+                    if crate::sides::is_service(&reference.name)
+                        || file_locals.contains(&reference.name)
+                        || schema.fields.iter().any(|f| f.name == reference.name)
+                        || schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        continue;
+                    }
+                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                        if id != target {
+                            index
+                                .add_value_import(id, target)
+                                .expect("resolved visible class");
+                        }
+                    } else if index
+                        .classes()
+                        .iter()
+                        .any(|c| c.schema.class_name.as_ref() == Some(&reference.name))
+                    {
+                        let code = match schema.side {
+                            Side::Shared => "MINT0903",
+                            Side::Server => "MINT0902",
+                            Side::Client => "MINT0901",
+                        };
+                        let column = reference
+                            .location
+                            .column
+                            .saturating_sub("return ".len())
+                            .max(1);
+                        return Err(Diagnostic::error(
+                            code,
+                            &inputs[id].0,
+                            &inputs[id].1,
+                            lowered.original_span(&inputs[id].1, base, 1, column),
+                            format!(
+                                "class '{}' is not visible on the {} side",
+                                reference.name,
+                                schema.side.as_str()
+                            ),
+                            "move the reference to a compatible side or make the dependency shared",
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+    }
+    // Top-level Luau locals and plain local functions may use project classes
+    // too; resolve their free names without scanning comments or table keys.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let source = &inputs[id].1;
+        for range in &class.passthrough {
+            let locals = crate::codegen::file_locals_before(class, source, range.start);
+            let declaration = &source[range.clone()];
+            if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
+                for reference in references {
+                    if locals.contains(&reference.name)
+                        || crate::sides::is_service(&reference.name)
+                        || schema.fields.iter().any(|f| f.name == reference.name)
+                        || schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        continue;
+                    }
+                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                        if id != target {
+                            index
+                                .add_value_import(id, target)
+                                .expect("resolved visible class");
+                        }
+                    } else if index
+                        .classes()
+                        .iter()
+                        .any(|entry| entry.schema.class_name.as_ref() == Some(&reference.name))
+                    {
+                        let code = match schema.side {
+                            Side::Shared => "MINT0903",
+                            Side::Server => "MINT0902",
+                            Side::Client => "MINT0901",
+                        };
+                        let local_span = Span::at_line_column(
+                            declaration,
+                            reference.location.line.saturating_sub(1),
+                            reference.location.column,
+                        );
+                        let span = Span::new(
+                            source,
+                            range.start + local_span.start,
+                            range.start + local_span.end,
+                        );
+                        return Err(Diagnostic::error(
+                            code,
+                            &inputs[id].0,
+                            source,
+                            span,
+                            format!(
+                                "class '{}' is not visible on the {} side",
+                                reference.name,
+                                schema.side.as_str()
+                            ),
+                            "move the reference to a compatible side or make the dependency shared",
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+    }
+    // typeof contains value expressions. Resolve their free names using the
+    // same lexical collector as ordinary code, without rewriting the type.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let source = &inputs[id].1;
+        let mut references: Vec<(String, usize)> = Vec::new();
+        let mut type_expression = |ty: &str, base: usize| {
+            const PREFIX: &str = "type __MintType = ";
+            let chunk = format!("{PREFIX}{ty}");
+            if let Ok(found) = typeof_value_references(&chunk, &[]) {
+                references.extend(found.into_iter().filter_map(|(name, offset)| {
+                    offset
+                        .checked_sub(PREFIX.len())
+                        .map(|offset| (name, base + offset))
+                }));
+            }
+        };
+        for (decl, field) in class.fields.iter().zip(&schema.fields) {
+            if let Some(ty) = field.type_name.as_deref() {
+                let at = source[decl.range.clone()]
+                    .find(ty)
+                    .map(|offset| decl.range.start + offset)
+                    .unwrap_or(decl.range.start);
+                type_expression(ty, at);
+            }
+        }
+        if schema.parent != "Object" {
+            let relative = inputs[id]
+                .0
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(&schema.parent)
+                .with_extension("mint");
+            if let Some(parent) = index
+                .resolve(&schema.parent, &schema.side)
+                .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
+            {
+                for handler in class.functions.iter().filter(|function| function.handler) {
+                    if let Some(signal) = parsed[parent]
+                        .header
+                        .schema
+                        .signals
+                        .iter()
+                        .find(|signal| signal.name == handler.name)
+                    {
+                        for (param, original) in handler.params.iter().zip(&signal.params) {
+                            if param.type_name.is_none()
+                                && let Some(ty) = original.type_name.as_deref()
+                            {
+                                type_expression(ty, handler.header.start);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
+            let Some(range) = range else { continue };
+            let header = &source[range.clone()];
+            let mut position = 0;
+            for ty in signal.params.iter().filter_map(|p| p.type_name.as_deref()) {
+                let at = header[position..]
+                    .find(ty)
+                    .map(|offset| position + offset)
+                    .unwrap_or(0);
+                position = at + ty.len();
+                type_expression(ty, range.start + at);
+            }
+        }
+        for function in &class.functions {
+            let header = &source[function.header.clone()];
+            let mut position = 0;
+            for ty in function
+                .params
+                .iter()
+                .filter_map(|p| p.type_name.as_deref())
+                .chain(function.returns.as_deref())
+            {
+                let at = header[position..]
+                    .find(ty)
+                    .map(|offset| position + offset)
+                    .unwrap_or(0);
+                position = at + ty.len();
+                type_expression(ty, function.header.start + at);
+            }
+        }
+        for range in &class.passthrough {
+            if let Ok(found) = typeof_value_references(&source[range.clone()], &[]) {
+                references.extend(
+                    found
+                        .into_iter()
+                        .map(|(name, offset)| (name, range.start + offset)),
+                );
+            }
+        }
+        for function in &class.functions {
+            let lowered = prepass::transform(
+                &inputs[id].0,
+                &source[function.body.clone()],
+                source,
+                function.body.start,
+            )?;
+            let params = function
+                .params
+                .iter()
+                .map(|p| ParamSpec {
+                    name: p.name.clone(),
+                    source_location: None,
+                })
+                .collect::<Vec<_>>();
+            if let Ok(found) = typeof_value_references(&lowered.text, &params) {
+                references.extend(found.into_iter().map(|(name, offset)| {
+                    (name, function.body.start + lowered.original_offset(offset))
+                }));
+            }
+        }
+        for (name, offset) in references {
+            let locals = crate::codegen::file_locals_before(class, source, offset);
+            if locals.contains(&name)
+                || schema.fields.iter().any(|f| f.name == name)
+                || schema.methods.iter().any(|m| m.name == name)
+            {
+                continue;
+            }
+            if let Some(target) = index.resolve(&name, &schema.side) {
+                if id != target {
+                    index
+                        .add_value_import(id, target)
+                        .expect("resolved visible class");
+                }
+            } else if index
+                .classes()
+                .iter()
+                .any(|entry| entry.schema.class_name.as_ref() == Some(&name))
+            {
+                let code = match schema.side {
+                    Side::Shared => "MINT0903",
+                    Side::Server => "MINT0902",
+                    Side::Client => "MINT0901",
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    Span::new(source, offset, offset + name.len()),
+                    format!(
+                        "class '{name}' is not visible on the {} side",
+                        schema.side.as_str()
+                    ),
+                    "move the reference to a compatible side or make the dependency shared",
+                )
+                .into());
+            }
+        }
+    }
+    // Type positions are a separate namespace from values. Traverse parsed
+    // Luau type nodes rather than scanning text (which mistakes table keys,
+    // generic binders and member names for classes).
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let source = &inputs[id].1;
+        let locals = crate::codegen::file_locals(class, source);
+        let aliases = crate::codegen::file_type_aliases(class, source);
+        let mut refs: Vec<(crate::body::TypeReference, usize)> = Vec::new();
+        let mut type_expression = |ty: &str, base: usize| {
+            const PREFIX: &str = "type __MintType = ";
+            let chunk = format!("{PREFIX}{ty}");
+            if let Some(found) = type_references(&chunk) {
+                refs.extend(found.into_iter().filter_map(|mut reference| {
+                    reference.offset = reference.offset.checked_sub(PREFIX.len())?;
+                    Some((reference, base))
+                }));
+            }
+        };
+        for (decl, field) in class.fields.iter().zip(&schema.fields) {
+            if let Some(ty) = field.type_name.as_deref() {
+                let at = source[decl.range.clone()]
+                    .find(ty)
+                    .map(|offset| decl.range.start + offset)
+                    .unwrap_or(decl.range.start);
+                type_expression(ty, at);
+            }
+        }
+        if schema.parent != "Object" {
+            let relative = inputs[id]
+                .0
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(&schema.parent)
+                .with_extension("mint");
+            if let Some(parent) = index
+                .resolve(&schema.parent, &schema.side)
+                .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
+            {
+                for handler in class.functions.iter().filter(|function| function.handler) {
+                    if let Some(signal) = parsed[parent]
+                        .header
+                        .schema
+                        .signals
+                        .iter()
+                        .find(|signal| signal.name == handler.name)
+                    {
+                        for (param, original) in handler.params.iter().zip(&signal.params) {
+                            if param.type_name.is_none()
+                                && let Some(ty) = original.type_name.as_deref()
+                            {
+                                type_expression(ty, handler.header.start);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
+            let Some(range) = range else { continue };
+            let header = &source[range.clone()];
+            let mut position = 0;
+            for ty in signal.params.iter().filter_map(|p| p.type_name.as_deref()) {
+                let at = header[position..]
+                    .find(ty)
+                    .map(|offset| position + offset)
+                    .unwrap_or(0);
+                position = at + ty.len();
+                type_expression(ty, range.start + at);
+            }
+        }
+        for function in &class.functions {
+            let header = &source[function.header.clone()];
+            let mut position = 0;
+            for ty in function
+                .params
+                .iter()
+                .filter_map(|p| p.type_name.as_deref())
+                .chain(function.returns.as_deref())
+            {
+                let at = header[position..]
+                    .find(ty)
+                    .map(|offset| position + offset)
+                    .unwrap_or(0);
+                position = at + ty.len();
+                type_expression(ty, function.header.start + at);
+            }
+        }
+        for passthrough in &class.passthrough {
+            if let Some(found) = type_references(&source[passthrough.clone()]) {
+                refs.extend(
+                    found
+                        .into_iter()
+                        .map(|reference| (reference, passthrough.start)),
+                );
+            }
+        }
+        for function in &class.functions {
+            let lowered = prepass::transform(
+                &inputs[id].0,
+                &source[function.body.clone()],
+                source,
+                function.body.start,
+            )?;
+            const PREFIX: &str = "local function __mint_type_body()\n";
+            let chunk = format!("{PREFIX}{}\nend", lowered.text);
+            if let Some(found) = type_references(&chunk) {
+                refs.extend(found.into_iter().filter_map(|mut reference| {
+                    let offset = reference.offset.checked_sub(PREFIX.len())?;
+                    reference.offset = lowered.original_offset(offset);
+                    Some((reference, function.body.start))
+                }));
+            }
+        }
+        for (reference, base) in refs {
+            if aliases.contains(&reference.name) {
+                continue;
+            }
+            if locals.contains(&reference.name) && reference.module_qualified {
+                continue;
+            }
+            let span = Span::new(
+                source,
+                (base + reference.offset).min(source.len()),
+                (base + reference.offset + reference.name.len()).min(source.len()),
+            );
+            if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                if id == target {
+                    continue;
+                }
+                if locals.contains(&reference.name) {
+                    return Err(Diagnostic::error("MINT0311", &inputs[id].0, source, span, format!("type '{}' conflicts with a file-local value needed for its class import", reference.name), "rename the file-local value or declare your own type alias").into());
+                }
+                index
+                    .add_value_import(id, target)
+                    .expect("resolved visible class");
+            } else if index
+                .classes()
+                .iter()
+                .any(|entry| entry.schema.class_name.as_ref() == Some(&reference.name))
+            {
+                let code = match schema.side {
+                    Side::Shared => "MINT0903",
+                    Side::Server => "MINT0902",
+                    Side::Client => "MINT0901",
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!(
+                        "class '{}' is not visible on the {} side",
+                        reference.name,
+                        schema.side.as_str()
+                    ),
+                    "move the reference to a compatible side or make the dependency shared",
+                )
+                .into());
+            }
+        }
+    }
+    // Infer service dependencies from unbound value references, plus explicit
+    // service declarations. Data is provisional and must be Studio-verified.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let source = &inputs[id].1;
+        let locals = crate::codegen::file_locals(class, source);
+        let mut candidates: Vec<(String, Span)> = Vec::new();
+        let mut event_candidates: Vec<(String, Span)> = Vec::new();
+        let mut direct_candidates: Vec<(String, Span)> = Vec::new();
+        for name in &class.header.services {
+            let at = source.find(name).unwrap_or(0);
+            let span = Span::new(source, at, at + name.len());
+            if !crate::sides::is_service(name) {
+                return Err(Diagnostic::error(
+                    "MINT0320",
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!("unknown Roblox service '{name}'"),
+                    "use a service listed in data/services.json",
+                )
+                .into());
+            }
+            if locals.contains(name) {
+                return Err(Diagnostic::error(
+                    "MINT0311",
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!("service '{name}' conflicts with a file-local binding"),
+                    "rename the local or remove the explicit service declaration",
+                )
+                .into());
+            }
+            candidates.push((name.clone(), span));
+        }
+        for function in &class.functions {
+            let locals = crate::codegen::file_locals_before(class, source, function.header.start);
+            let game_is_file_local = locals.iter().any(|name| name == "game")
+                || schema.fields.iter().any(|field| field.name == "game")
+                || schema.methods.iter().any(|method| method.name == "game");
+            let original = &source[function.body.clone()];
+            let lowered = prepass::transform(&inputs[id].0, original, source, function.body.start)?;
+            let params = function
+                .params
+                .iter()
+                .map(|p| ParamSpec {
+                    name: p.name.clone(),
+                    source_location: None,
+                })
+                .collect::<Vec<_>>();
+            let body = format!("\n{}", lowered.text);
+            if let Ok(refs) = event_references(&body, &params, function.line) {
+                for reference in refs {
+                    if locals.contains(&reference.receiver)
+                        || schema.fields.iter().any(|f| f.name == reference.receiver)
+                        || schema.methods.iter().any(|m| m.name == reference.receiver)
+                    {
+                        continue;
+                    }
+                    let span = lowered.original_span(
+                        source,
+                        function.body.start,
+                        reference.location.line.saturating_sub(function.line).max(1),
+                        reference.location.column,
+                    );
+                    event_candidates.push((reference.name, span));
+                }
+            }
+            if !game_is_file_local
+                && let Ok(refs) = direct_service_references(&body, &params, function.line)
+            {
+                for reference in refs {
+                    let span = lowered.original_span(
+                        source,
+                        function.body.start,
+                        reference.location.line.saturating_sub(function.line).max(1),
+                        reference.location.column,
+                    );
+                    direct_candidates.push((reference.name, span));
+                }
+            }
+            if let Ok(refs) = free_references(&body, &params, function.line) {
+                for reference in refs {
+                    if crate::sides::is_service(&reference.name)
+                        && !locals.contains(&reference.name)
+                        && !schema.fields.iter().any(|f| f.name == reference.name)
+                        && !schema
+                            .signals
+                            .iter()
+                            .any(|signal| signal.name == reference.name)
+                        && !schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        let span = lowered.original_span(
+                            source,
+                            function.body.start,
+                            reference.location.line.saturating_sub(function.line).max(1),
+                            reference.location.column,
+                        );
+                        candidates.push((reference.name, span));
+                    }
+                }
+            }
+        }
+        let mut expressions = Vec::new();
+        for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+            if let Some(value) = field.initializer.as_deref() {
+                expressions.push((
+                    value,
+                    field.range.start + source[field.range.clone()].rfind(value).unwrap_or(0),
+                    metadata.line,
+                ));
+            }
+        }
+        for function in &class.functions {
+            for value in function.params.iter().filter_map(|p| p.default.as_deref()) {
+                expressions.push((
+                    value,
+                    function.header.start
+                        + source[function.header.clone()].find(value).unwrap_or(0),
+                    function.line,
+                ));
+            }
+        }
+        for handler in class
+            .functions
+            .iter()
+            .filter(|function| function.handler && function.name.contains('.'))
+        {
+            let at = handler.header.start
+                + source[handler.header.clone()]
+                    .find(&handler.name)
+                    .unwrap_or(0);
+            expressions.push((&handler.name, at, handler.line));
+        }
+        for (value, base, line) in expressions {
+            let locals = crate::codegen::file_locals_before(class, source, base);
+            let game_is_file_local = locals.iter().any(|name| name == "game")
+                || schema.fields.iter().any(|field| field.name == "game")
+                || schema.methods.iter().any(|method| method.name == "game");
+            let lowered = prepass::transform(&inputs[id].0, value, source, base)?;
+            let body = format!("\nreturn {}", lowered.text);
+            if let Ok(refs) = event_references(&body, &[], line) {
+                for reference in refs {
+                    if locals.contains(&reference.receiver)
+                        || schema.fields.iter().any(|f| f.name == reference.receiver)
+                        || schema.methods.iter().any(|m| m.name == reference.receiver)
+                    {
+                        continue;
+                    }
+                    let column = reference
+                        .location
+                        .column
+                        .saturating_sub("return ".len())
+                        .max(1);
+                    event_candidates.push((
+                        reference.name,
+                        lowered.original_span(source, base, 1, column),
+                    ));
+                }
+            }
+            if !game_is_file_local && let Ok(refs) = direct_service_references(&body, &[], line) {
+                for reference in refs {
+                    let column = reference
+                        .location
+                        .column
+                        .saturating_sub("return ".len())
+                        .max(1);
+                    direct_candidates.push((
+                        reference.name,
+                        lowered.original_span(source, base, 1, column),
+                    ));
+                }
+            }
+            if let Ok(refs) = free_references(&body, &[], line) {
+                for reference in refs {
+                    if crate::sides::is_service(&reference.name)
+                        && !locals.contains(&reference.name)
+                        && !schema.fields.iter().any(|f| f.name == reference.name)
+                        && !schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        let column = reference
+                            .location
+                            .column
+                            .saturating_sub("return ".len())
+                            .max(1);
+                        candidates.push((
+                            reference.name,
+                            lowered.original_span(source, base, 1, column),
+                        ));
+                    }
+                }
+            }
+        }
+        for range in &class.passthrough {
+            let locals = crate::codegen::file_locals_before(class, source, range.start);
+            let game_is_file_local = locals.iter().any(|name| name == "game")
+                || schema.fields.iter().any(|field| field.name == "game")
+                || schema.methods.iter().any(|method| method.name == "game");
+            let declaration = &source[range.clone()];
+            if let Ok(refs) = event_references(&format!("\n{declaration}"), &[], 1) {
+                for reference in refs {
+                    if locals.contains(&reference.receiver)
+                        || schema.fields.iter().any(|f| f.name == reference.receiver)
+                        || schema.methods.iter().any(|m| m.name == reference.receiver)
+                    {
+                        continue;
+                    }
+                    let local_span = Span::at_line_column(
+                        declaration,
+                        reference.location.line.saturating_sub(1),
+                        reference.location.column,
+                    );
+                    event_candidates.push((
+                        reference.name,
+                        Span::new(
+                            source,
+                            range.start + local_span.start,
+                            range.start + local_span.end,
+                        ),
+                    ));
+                }
+            }
+            if !game_is_file_local
+                && let Ok(refs) = direct_service_references(&format!("\n{declaration}"), &[], 1)
+            {
+                for reference in refs {
+                    let local_span = Span::at_line_column(
+                        declaration,
+                        reference.location.line.saturating_sub(1),
+                        reference.location.column,
+                    );
+                    direct_candidates.push((
+                        reference.name,
+                        Span::new(
+                            source,
+                            range.start + local_span.start,
+                            range.start + local_span.end,
+                        ),
+                    ));
+                }
+            }
+            if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
+                for reference in references {
+                    if crate::sides::is_service(&reference.name)
+                        && !locals.contains(&reference.name)
+                        && !schema.fields.iter().any(|f| f.name == reference.name)
+                        && !schema.methods.iter().any(|m| m.name == reference.name)
+                    {
+                        let local_span = Span::at_line_column(
+                            declaration,
+                            reference.location.line.saturating_sub(1),
+                            reference.location.column,
+                        );
+                        candidates.push((
+                            reference.name,
+                            Span::new(
+                                source,
+                                range.start + local_span.start,
+                                range.start + local_span.end,
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        for (name, span) in event_candidates {
+            if let Some(required) = crate::sides::event_required_side(&name)
+                && schema.side != required
+            {
+                let code = if required == Side::Server {
+                    "MINT0901"
+                } else {
+                    "MINT0902"
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!("event '{name}' requires the {} side", required.as_str()),
+                    "move this class to the required side",
+                )
+                .into());
+            }
+        }
+        for (name, span) in direct_candidates {
+            if let Some(required) = crate::sides::required_side(&name)
+                && schema.side != required
+            {
+                let code = if required == Side::Server {
+                    "MINT0901"
+                } else {
+                    "MINT0902"
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!("service '{name}' requires the {} side", required.as_str()),
+                    "move this class to the required side",
+                )
+                .into());
+            }
+        }
+        for (name, span) in candidates {
+            if let Some(required) = crate::sides::required_side(&name)
+                && schema.side != required
+            {
+                let code = if required == Side::Server {
+                    "MINT0901"
+                } else {
+                    "MINT0902"
+                };
+                return Err(Diagnostic::error(
+                    code,
+                    &inputs[id].0,
+                    source,
+                    span,
+                    format!("service '{name}' requires the {} side", required.as_str()),
+                    "move this class to the required side",
+                )
+                .into());
+            }
+            index.add_service(id, &name);
+        }
+        for handler in &schema.ons {
+            let event = handler
+                .target
+                .strip_prefix("RunService.")
+                .unwrap_or(&handler.target);
+            if let Some(required) = crate::sides::event_required_side(event)
+                && schema.side != required
+            {
+                return Err(Diagnostic::error(
+                    "MINT0710",
+                    &inputs[id].0,
+                    source,
+                    Span::line(source, handler.line),
+                    format!("event '{event}' requires the {} side", required.as_str()),
+                    "move this class to the required side",
+                )
+                .into());
+            }
+        }
+    }
+    // Data field types and defaults can reference other project modules too.
+    for (id, class) in parsed
+        .iter()
+        .enumerate()
+        .filter(|(_, class)| class.header.kind == crate::parser::FileKind::Struct)
+    {
+        let (path, source) = &inputs[id];
+        let data = crate::data_file::parse(path, source)?;
+        for member in &data.members {
+            let mut names = Vec::new();
+            if let Some(ty) = member.type_name.as_deref() {
+                let chunk = format!("type __MintField = {ty}");
+                if let Some(found) = type_references(&chunk) {
+                    names.extend(found.into_iter().map(|reference| reference.name));
+                }
+            }
+            if let Some(default) = member.default.as_deref()
+                && let Ok(found) = free_references(&format!("\nreturn {default}"), &[], 1)
+            {
+                names.extend(found.into_iter().map(|reference| reference.name));
+            }
+            for name in names {
+                if data.members.iter().any(|field| field.name == name) || name == data.name {
+                    continue;
+                }
+                if let Some(target) = index.resolve(&name, &class.header.schema.side) {
+                    if target != id {
+                        index
+                            .add_value_import(id, target)
+                            .expect("visible data dependency");
+                    }
+                } else if index
+                    .classes()
+                    .iter()
+                    .any(|entry| entry.schema.class_name.as_deref() == Some(&name))
+                {
+                    return Err(Diagnostic::error(
+                        "MINT0903",
+                        path,
+                        source,
+                        member.span.clone(),
+                        format!("data dependency '{name}' is not visible on the shared side"),
+                        "use a shared dependency",
+                    )
+                    .into());
+                } else if crate::sides::is_service(&name) {
+                    if let Some(side) = crate::sides::required_side(&name) {
+                        return Err(Diagnostic::error(
+                            "MINT0903",
+                            path,
+                            source,
+                            member.span.clone(),
+                            format!("service '{name}' requires the {} side", side.as_str()),
+                            "use a shared service in data modules",
+                        )
+                        .into());
+                    }
+                    index.add_service(id, &name);
+                }
+            }
+        }
+    }
+    index.check_cycles().finish()?;
+    for (id, class) in parsed.iter().enumerate() {
+        let parent = &class.header.schema.parent;
+        if parent == "Object" {
+            continue;
+        }
+        let side = &class.header.schema.side;
+        let relative = inputs[id]
+            .0
+            .parent()
+            .unwrap_or(Path::new(""))
+            .join(parent)
+            .with_extension("mint");
+        if let Some(target) = index
+            .resolve(parent, side)
+            .or_else(|| inputs.iter().position(|(p, _)| *p == relative))
+            && parsed[target].header.schema.parent != "Object"
+        {
+            return Err(Diagnostic::error(
+                "MINT0201",
+                &inputs[id].0,
+                &inputs[id].1,
+                Span::new(&inputs[id].1, 0, 0),
+                "inheritance exceeds one user-class level",
+                "extend Object or a direct child of Object",
+            )
+            .into());
+        }
+    }
+    // Check inherited visibility and override declarations against the indexed
+    // parent before any output is emitted.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        let parent_id = if schema.parent == "Object" {
+            None
+        } else {
+            let relative = inputs[id]
+                .0
+                .parent()
+                .unwrap_or(Path::new(""))
+                .join(&schema.parent)
+                .with_extension("mint");
+            index
+                .resolve(&schema.parent, &schema.side)
+                .or_else(|| inputs.iter().position(|(p, _)| *p == relative))
+        };
+        let parent = parent_id.map(|n| &parsed[n].header.schema);
+        let visible_methods: Vec<_> = parent
+            .into_iter()
+            .flat_map(|p| p.methods.iter())
+            .filter(|m| !matches!(m.kind, MethodKind::Private))
+            .collect();
+        for function in class.functions.iter().filter(|function| !function.handler) {
+            let inherited = visible_methods.iter().find(|m| m.name == function.name);
+            let span = Span::new(&inputs[id].1, function.header.start, function.header.end);
+            if inherited.is_some() && !matches!(function.kind, MethodKind::Override) {
+                return Err(Diagnostic::error(
+                    "MINT0210",
+                    &inputs[id].0,
+                    &inputs[id].1,
+                    span,
+                    format!(
+                        "'{}' overrides a parent method without 'override'",
+                        function.name
+                    ),
+                    "add override before func",
+                )
+                .into());
+            }
+            if inherited.is_none() && matches!(function.kind, MethodKind::Override) {
+                let hint = crate::diagnostics::did_you_mean(
+                    &function.name,
+                    visible_methods.iter().map(|m| m.name.as_str()),
+                )
+                .map(|s| format!("; did you mean '{s}'?"))
+                .unwrap_or_default();
+                return Err(Diagnostic::error(
+                    "MINT0211",
+                    &inputs[id].0,
+                    &inputs[id].1,
+                    span,
+                    format!("'{}' has no matching parent method{hint}", function.name),
+                    "remove override or choose an existing parent method",
+                )
+                .into());
+            }
+            if inherited.is_some_and(|m| matches!(m.kind, MethodKind::Static))
+                && matches!(function.kind, MethodKind::Override)
+            {
+                return Err(Diagnostic::error(
+                    "MINT0211",
+                    &inputs[id].0,
+                    &inputs[id].1,
+                    span,
+                    "overriding a static function with an instance function is unsupported",
+                    "choose a different name",
+                )
+                .into());
+            }
+        }
+        if let Some(parent) = parent {
+            for field in &class.fields {
+                if parent.fields.iter().any(|f| f.name == field.name) {
+                    return Err(Diagnostic::error(
+                        "MINT0210",
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        Span::new(&inputs[id].1, field.range.start, field.range.end),
+                        format!("field '{}' conflicts with an inherited field", field.name),
+                        "rename the child field",
+                    )
+                    .into());
+                }
+            }
+            let inaccessible: Vec<_> = parent
+                .fields
+                .iter()
+                .filter(|f| f.private)
+                .map(|f| f.name.as_str())
+                .chain(
+                    parent
+                        .methods
+                        .iter()
+                        .filter(|m| matches!(m.kind, MethodKind::Private))
+                        .map(|m| m.name.as_str()),
+                )
+                .collect();
+            for function in &class.functions {
+                let original = &inputs[id].1[function.body.clone()];
+                let lowered = prepass::transform(
+                    &inputs[id].0,
+                    original,
+                    &inputs[id].1,
+                    function.body.start,
+                )?;
+                let params: Vec<_> = function
+                    .params
+                    .iter()
+                    .map(|p| ParamSpec {
+                        name: p.name.clone(),
+                        source_location: None,
+                    })
+                    .collect();
+                let body = format!("\n{}", lowered.text);
+                if let Ok(references) = free_references(&body, &params, function.line) {
+                    for reference in references {
+                        if inaccessible.contains(&reference.name.as_str())
+                            && !schema.fields.iter().any(|f| f.name == reference.name)
+                            && !schema.methods.iter().any(|m| m.name == reference.name)
+                        {
+                            return Err(Diagnostic::error(
+                                "MINT0212",
+                                &inputs[id].0,
+                                &inputs[id].1,
+                                lowered.original_span(
+                                    &inputs[id].1,
+                                    function.body.start,
+                                    reference.location.line.saturating_sub(function.line).max(1),
+                                    reference.location.column,
+                                ),
+                                format!("parent member '{}' is private", reference.name),
+                                "use a public parent method instead",
+                            )
+                            .into());
+                        }
+                    }
+                }
+                let tokens = crate::lexer::tokenize(&inputs[id].0, original)?;
+                let tokens: Vec<_> = tokens
+                    .iter()
+                    .filter(|t| !t.trivia && !t.text.is_empty())
+                    .collect();
+                for window in tokens.windows(3) {
+                    if matches!(window[0].text, "self" | "super")
+                        && matches!(window[1].text, "." | ":")
+                        && inaccessible.contains(&window[2].text)
+                    {
+                        return Err(Diagnostic::error(
+                            "MINT0212",
+                            &inputs[id].0,
+                            &inputs[id].1,
+                            Span::new(
+                                &inputs[id].1,
+                                function.body.start + window[2].span.start,
+                                function.body.start + window[2].span.end,
+                            ),
+                            format!("parent member '{}' is private", window[2].text),
+                            "use a public parent method instead",
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+    }
+    Ok((index, parsed))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn input(name: &str, s: &str) -> (PathBuf, String) {
+        (PathBuf::from(name), s.into())
+    }
+    #[test]
+    fn resolves_forward_parent_and_detects_cycles() {
+        let sources = vec![
+            input("C.mint", "extends Base\nclassName Child\n"),
+            input("B.mint", "className Base\n"),
+        ];
+        let (idx, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+        assert_eq!(idx.classes().len(), 2);
+        let sources = vec![
+            input("A.mint", "className Alpha\nextends Beta\n"),
+            input("B.mint", "className Beta\nextends Alpha\n"),
+        ];
+        let e = index_sources(&sources, Some(Side::Shared)).unwrap_err();
+        assert_eq!(e.0[0].code, "MINT0601");
+    }
+    #[test]
+    fn rejects_side_and_depth() {
+        let sources = vec![
+            input("A.mint", "@server\nclassName Alpha\n"),
+            input("B.mint", "className Beta\nextends Alpha\n"),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0903"
+        );
+        let sources = vec![
+            input("A.mint", "className Alpha\n"),
+            input("B.mint", "className Beta\nextends Alpha\n"),
+            input("C.mint", "className Gamma\nextends Beta\n"),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0201"
+        );
+    }
+    #[test]
+    fn references_create_real_import_edges_without_local_false_positives() {
+        let inputs = vec![
+            input(
+                "A.mint",
+                "className Alpha\nfunc Make()\n return Beta.new()\nend\n",
+            ),
+            input(
+                "B.mint",
+                "className Beta\nfunc Make()\n return Alpha.new()\nend\n",
+            ),
+        ];
+        assert_eq!(
+            index_sources(&inputs, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0601"
+        );
+        let inputs = vec![
+            input(
+                "A.mint",
+                "className Alpha\nfunc Make()\n local Beta = {}\n return Beta\nend\n",
+            ),
+            input(
+                "B.mint",
+                "className Beta\nfunc Make()\n return Alpha.new()\nend\n",
+            ),
+        ];
+        assert!(index_sources(&inputs, Some(Side::Shared)).is_ok());
+    }
+    #[test]
+    fn override_and_private_parent_diagnostics() {
+        let parent = input(
+            "A.mint",
+            "className Base\nprivate var secret := 1\nfunc Move()\nend\nprivate func Calc()\nend\n",
+        );
+        let check = |child: &str| {
+            index_sources(
+                &[parent.clone(), input("B.mint", child)],
+                Some(Side::Shared),
+            )
+            .unwrap_err()
+            .0[0]
+                .code
+        };
+        assert_eq!(check("extends Base\nfunc Move()\nend\n"), "MINT0210");
+        assert_eq!(
+            check("extends Base\noverride func Mov()\nend\n"),
+            "MINT0211"
+        );
+        assert_eq!(
+            check("extends Base\nfunc Bad()\n print(secret)\nend\n"),
+            "MINT0212"
+        );
+        assert_eq!(
+            check("extends Base\nfunc Bad()\n self:Calc()\nend\n"),
+            "MINT0212"
+        );
+        assert!(index_sources(&[parent, input("B.mint", "extends Base\noverride func Move()\nend\nfunc Safe()\n local secret = 1\n print(secret)\nend\n")], Some(Side::Shared)).is_ok());
+    }
+    #[test]
+    fn initializer_references_contribute_cycles_and_respect_file_locals() {
+        let sources = vec![
+            input("A.mint", "className Alpha\nvar other: any = Beta.new()\n"),
+            input(
+                "B.mint",
+                "className Beta\nfunc Build()\n Alpha.new()\nend\n",
+            ),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0601"
+        );
+        let sources = vec![
+            input(
+                "A.mint",
+                "className Alpha\nlocal Beta = { new = function() return 1 end }\nvar other: any = Beta.new()\n",
+            ),
+            input(
+                "B.mint",
+                "className Beta\nfunc Build()\n Alpha.new()\nend\n",
+            ),
+        ];
+        let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+        assert_eq!(index.imports_from(0).count(), 0);
+        assert_eq!(index.imports_from(1).collect::<Vec<_>>(), vec![0]);
+    }
+    #[test]
+    fn type_only_references_detect_cycles_and_side_errors() {
+        let sources = vec![
+            input("A.mint", "className Alpha\nvar other: Beta?\n"),
+            input("B.mint", "className Beta\nfunc Take(value: Alpha)\nend\n"),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0601"
+        );
+        let sources = vec![
+            input("A.mint", "@server\nclassName Alpha\n"),
+            input("B.mint", "className Beta\nfunc Take(value: Alpha)\nend\n"),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0903"
+        );
+        let sources = vec![
+            input("A.mint", "className Alpha\n"),
+            input(
+                "B.mint",
+                "className Beta\nfunc Take()\n type Alpha = number\n local value: Alpha = 1\n print(value)\nend\n",
+            ),
+        ];
+        let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+        assert_eq!(index.value_imports_from(1).count(), 0);
+    }
+    #[test]
+    fn service_and_event_sides_are_checked_with_local_shadowing() {
+        assert_eq!(
+            index_sources(
+                &[input(
+                    "A.mint",
+                    "func Save()\n DataStoreService:GetDataStore('x')\nend\n"
+                )],
+                Some(Side::Shared)
+            )
+            .unwrap_err()
+            .0[0]
+                .code,
+            "MINT0901"
+        );
+        assert_eq!(
+            index_sources(
+                &[input("A.mint", "@server\nservice UserInputService\n")],
+                Some(Side::Shared)
+            )
+            .unwrap_err()
+            .0[0]
+                .code,
+            "MINT0902"
+        );
+        assert_eq!(
+            index_sources(
+                &[input(
+                    "A.mint",
+                    "@server\non RenderStepped(dt: number)\nend\n"
+                )],
+                Some(Side::Shared)
+            )
+            .unwrap_err()
+            .0[0]
+                .code,
+            "MINT0710"
+        );
+        let (idx, _) = index_sources(
+            &[input(
+                "A.mint",
+                "func F()\n local DataStoreService = {}\n print(DataStoreService)\nend\n",
+            )],
+            Some(Side::Shared),
+        )
+        .unwrap();
+        assert_eq!(idx.services_from(0).count(), 0);
+        let (idx, _) = index_sources(
+            &[input(
+                "A.mint",
+                "@server\nfunc F()\n print(DataStoreService)\nend\n",
+            )],
+            Some(Side::Shared),
+        )
+        .unwrap();
+        assert_eq!(
+            idx.services_from(0).collect::<Vec<_>>(),
+            vec!["DataStoreService"]
+        );
+    }
+    #[test]
+    fn top_level_helpers_discover_class_and_service_dependencies() {
+        let sources = vec![
+            input("A.mint", "className Alpha\n"),
+            input(
+                "B.mint",
+                "className Beta\nlocal function helper()\n return Alpha.new(), Players:GetPlayers()\nend\n",
+            ),
+        ];
+        let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+        assert_eq!(index.value_imports_from(1).collect::<Vec<_>>(), vec![0]);
+        assert_eq!(index.services_from(1).collect::<Vec<_>>(), vec!["Players"]);
+    }
+    #[test]
+    fn direct_getservice_obeys_sides_and_lexical_shadowing() {
+        let invalid = [
+            "func Save()\n local store = game:GetService(\"DataStoreService\")\nend\n",
+            "var store = game:GetService('DataStoreService')\n",
+            "local function helper()\n return game:GetService('DataStoreService')\nend\n",
+        ];
+        for source in invalid {
+            let diagnostics =
+                index_sources(&[input("A.mint", source)], Some(Side::Shared)).unwrap_err();
+            assert_eq!(diagnostics.0[0].code, "MINT0901", "{source}");
+        }
+        let (index, _) = index_sources(
+            &[input(
+                "A.mint",
+                "@server\nfunc F()\n return game:GetService('DataStoreService')\nend\n",
+            )],
+            Some(Side::Shared),
+        )
+        .unwrap();
+        assert_eq!(
+            index.services_from(0).count(),
+            0,
+            "direct calls must not create redundant service injection"
+        );
+        for source in [
+            "func F(game: any)\n return game:GetService('DataStoreService')\nend\n",
+            "func F()\n local game = {}\n return game:GetService('DataStoreService')\nend\n",
+            "func F()\n print(\"game:GetService('DataStoreService')\")\nend\n",
+            "func F()\n return game:GetService('Players')\nend\n",
+        ] {
+            assert!(
+                index_sources(&[input("A.mint", source)], Some(Side::Shared)).is_ok(),
+                "{source}"
+            );
+        }
+    }
+    #[test]
+    fn file_local_activation_order_controls_imports_and_service_checks() {
+        let alpha = input("Alpha.mint", "className Alpha\n");
+        let before = input(
+            "Use.mint",
+            "func F()\n return Alpha.new()\nend\nlocal Alpha = {}\n",
+        );
+        let (index, _) = index_sources(&[alpha, before], Some(Side::Shared)).unwrap();
+        assert_eq!(index.value_imports_from(1).collect::<Vec<_>>(), vec![0]);
+        let alpha = input("Alpha.mint", "className Alpha\n");
+        let after = input(
+            "Use.mint",
+            "local Alpha = {}\nfunc F()\n return Alpha.new()\nend\n",
+        );
+        let (index, _) = index_sources(&[alpha, after], Some(Side::Shared)).unwrap();
+        assert_eq!(index.value_imports_from(1).count(), 0);
+        let alpha = input("Alpha.mint", "className Alpha\n");
+        let initializer = input("Use.mint", "local Alpha = Alpha.new()\n");
+        let (index, _) = index_sources(&[alpha, initializer], Some(Side::Shared)).unwrap();
+        assert_eq!(index.value_imports_from(1).count(), 1);
+        let before = input(
+            "Use.mint",
+            "func F()\n return game:GetService('DataStoreService')\nend\nlocal game = {}\n",
+        );
+        assert_eq!(
+            index_sources(&[before], Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0901"
+        );
+        let after = input(
+            "Use.mint",
+            "local game = {}\nfunc F()\n return game:GetService('DataStoreService')\nend\n",
+        );
+        assert!(index_sources(&[after], Some(Side::Shared)).is_ok());
+    }
+    #[test]
+    fn typeof_value_references_create_imports_with_sides_and_scopes() {
+        for use_source in [
+            "className Beta\ntype T = typeof(Alpha.new())\n",
+            "className Beta\nvar item: typeof(Alpha.new())\n",
+            "className Beta\nfunc F(v: typeof(Alpha.new()))\nend\n",
+            "className Beta\nfunc F()\n local item: typeof(Alpha.new()) = nil :: any\nend\n",
+        ] {
+            let sources = [
+                input("Alpha.mint", "className Alpha\n"),
+                input("Beta.mint", use_source),
+            ];
+            let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+            assert_eq!(
+                index.value_imports_from(1).collect::<Vec<_>>(),
+                vec![0],
+                "{use_source}"
+            );
+        }
+        let sources = [
+            input("Alpha.mint", "@server\nclassName Alpha\n"),
+            input(
+                "Beta.mint",
+                "className Beta\ntype T = typeof(Alpha.new())\n",
+            ),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0903"
+        );
+        let sources = [
+            input("Alpha.mint", "className Alpha\n"),
+            input(
+                "Beta.mint",
+                "className Beta\nfunc F(Alpha: any)\n local x: typeof(Alpha.new()) = nil :: any\nend\n",
+            ),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared))
+                .unwrap()
+                .0
+                .value_imports_from(1)
+                .count(),
+            0
+        );
+        let sources = [
+            input(
+                "Alpha.mint",
+                "className Alpha\ntype T = typeof(Beta.new())\n",
+            ),
+            input(
+                "Beta.mint",
+                "className Beta\ntype T = typeof(Alpha.new())\n",
+            ),
+        ];
+        assert_eq!(
+            index_sources(&sources, Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT0601"
+        );
+    }
+    #[test]
+    fn runservice_event_values_obey_side_and_shadowing() {
+        for source in [
+            "@server\nfunc F()\n RunService.RenderStepped:Connect(function() end)\nend\n",
+            "@server\nfunc F()\n return game:GetService('RunService').RenderStepped\nend\n",
+            "@server\nvar event = RunService.PreRender\n",
+            "@server\nlocal function helper()\n return RunService.RenderStepped\nend\n",
+        ] {
+            let error = index_sources(&[input("A.mint", source)], Some(Side::Shared)).unwrap_err();
+            assert_eq!(error.0[0].code, "MINT0902", "{source}");
+        }
+        for source in [
+            "@client\nfunc F()\n return RunService.RenderStepped\nend\n",
+            "@server\nfunc F(RunService: any)\n return RunService.RenderStepped\nend\n",
+            "@server\nfunc F(game: any)\n return game:GetService('RunService').RenderStepped\nend\n",
+            "@server\nfunc F()\n return RunService.Heartbeat\nend\n",
+        ] {
+            assert!(
+                index_sources(&[input("A.mint", source)], Some(Side::Shared)).is_ok(),
+                "{source}"
+            );
+        }
+    }
+}

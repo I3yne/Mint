@@ -1,0 +1,380 @@
+# Progress
+
+## Session 2026-11-03 — starting M0
+
+- Read `MINT_IMPLEMENTATION_PLAN.md` in full (sections 0–18).
+- Existing Git checkout and `origin` verified; no workspace exists yet, so the initial `cargo test` is not applicable.
+- Current host: Debian 12, Node 22.22.3, Python 3; memory ~3.8 GiB. Keep Cargo jobs at 2; do not assume feasibility host versions.
+- Owner-provided vendor sources are already present under `vendor/`; retain them unchanged.
+
+## Milestones
+
+### M0: Scaffolding and tools
+- [x] Workspace, crates, CI-less scripts, `scripts/setup-tools.sh` (idempotent: installs rustup toolchain into /tmp, downloads luau-lsp/lune/rojo into `tools/`, prints versions), `scripts/check-all.sh`
+- [x] `docs/PROGRESS.md`, `DECISIONS.md`, `STUDIO_TODO.md` (seeded with section 15), `ARCHITECTURE.md` (summarize section 6)
+- [x] Reuse spike code: move working parts of `spikes/fullmoon` into `crates/mint-core/body` (keep the spike dir)
+- [x] `data/` generator script and generated data files (6.7)
+
+
+**M0 partial result (2026-11-03):** Workspace and scripts created; setup was rerun on this host, but clean-checkout and exact pinned-tool setup still need verification. `check-all.sh` passes formatting, clippy, five Rust tests (18 resolver rewrites + syntax probes), and deterministic data regeneration. Original spikes retained; collector/wrapper ported into `mint-core::body`.
+
+**Tool qualification:** This runner blocks static.rust-lang.org, index.crates.io, and GitHub release-asset redirect hosts. Exact luau-lsp 1.70.1 was built from release source. Explicit, marked fallbacks are Rust 1.97.0, Lune 0.10.5 and Rojo 7.7.0; the requested Rust 1.99.1 / Lune 0.11.1 / Rojo 7.7.1 run remains unverified. The owner permanently accepted the documented sandbox fallbacks; pinned verification is queued for the owner in STUDIO_TODO. Full-moon is exactly 3.0.0. See D003–D005.
+## Active milestone plan — M1
+
+Implement strict config parsing with stable diagnostics; a contextual skeleton lexer/parser; the project index and side/import validation; and reusable golden/error harnesses. Keep all later feature semantics represented in the schema without prematurely implementing codegen. Verify malformed headers and modifier order before starting M2.
+
+### M1: Front end
+- [x] Config parser (`mint.config`) with diagnostics
+- [x] Skeleton lexer/parser: header, `var`, `func`, `signal`, `on`, top-level Luau statements, annotations, enum/struct files
+- [x] Diagnostics infrastructure + codes 0001, 01xx
+- [x] Project index (classes, sides, import graph)
+- [x] Golden/error test harness
+
+### M2: Body engine
+- [x] Prepass (`is`, `match` token handling, nesting counter) with edit list
+- [x] Body wrapper with correct position mapping
+- [x] Resolver: fields, methods (bare calls), statics, `super`, `self`, shadow errors, helper-function errors, interpolation, table keys vs values, member names (all 18 spike cases + new cases for methods/statics/super)
+- [x] Parser gate `MINT0301`, `docs/parser-gaps.md`
+
+### M3: Class codegen
+- [x] Prologue/epilogue, internal/exported types, constructor (7.1, 5.4), private funcs as locals, default params (7.4), `:=` level 1 (5.5)
+- [x] User-class inheritance (7.2), statics (7.3), per-class `is`/`cast` (7.5); Object-specific marker and Object `super` deferred to runtime M5
+- [x] Source map generation + `mint map`
+- [x] Line-preservation invariant test on all goldens
+- [ ] Narrowing rewrite (7.6), optional stretch deferred
+
+### M4: Project build
+- [x] Auto-import (7.7) from Rojo mapping, side checking (7.17), output layout (7.18), passthrough `.luau`, cycle detection `MINT0601`, name collisions. Runtime copying is M5; nested Rojo inclusion remains D011.
+- [x] Registry (eager/lazy), manifest/stale cleanup, incremental build, `--watch`, `--target lune`. Lazy first-load on Roblox and pinned Lune remains owner verification (D013/S15); bootstrap belongs to M6.
+- [x] `mint init`, `mint doctor`
+
+### M5: Runtime core
+- [x] `Services`, `Mint`, `Object`, `Maid`, `Signal` adapters (vendor files or fakes per 1.4), `TableUtil`
+- [x] Lifecycle (7.8): `_init`, `_ready`, `@ready var`, `_destroy`, `Destroy`
+- [x] Runtime copying with dependency closure
+- [x] Lune e2e tests for classes/inheritance/lifecycle
+
+### M6: Events
+- [x] `signal`, `on` (all forms), `reactive var`, tags (class-level, dynamic, tracked). Enum reactive types belong to M7; tag static-analysis limits are documented in D028–D029.
+- [x] Scheduler, schedule generation with ordering, startup phases, bootstrap scripts, debug/release modes, leak report
+- [x] Benchmarks for pcall strategy and scheduler overhead (D023; Studio verification S04)
+
+### M7: Data and syntax sugar
+- [x] `enum`, `struct` files, `match` (+ exhaustiveness), `service` + auto-service (D030–D031; shadowed/unknown qualified cases remain conservative)
+
+### M8: Diagnostics and analyzer integration
+- [x] `mint check` (run luau-lsp, parse GNU output, map back), JSON message format, `mint explain`, `docs/ERRORS.md` (D032)
+
+### M9: Built-ins
+- [x] `Pool` + `pooled`, `Timer`, `Spring`, `TweenHelper` (D033–D035; Studio S19–S20 pending)
+
+### M10: Plugin system (levels 1 and 2) + first plugins
+- [x] **Input** (client): runtime module `Input` with action maps (keyboard, mouse, gamepad), rebinding API, signals per action (`Input.Jump`) so `on Input.Jump()` works through the generic `on <expr>.<Event>` form; auto-import `Input`; side client. Built on `UserInputService`/`ContextActionService` via `Services`.
+- [x] **Component** (`@component("TagName")` on a class): runtime `ComponentService` binding a CollectionService tag to class instances (constructor receives the Instance via `_init(instance: Instance)`; instance destroyed on tag removal / Instance destroying; maid cleanup); epilogue registers the class; startup phase starts watchers.
+- [x] Reserve (do not implement) `replication` plugin name and `@remote`, `@replicated`.
+
+### M11: VS Code extension (`extension/`)
+- [x] X1: language id `mint`, `.mint` association, TextMate grammar (keywords from `data/keywords.json`, Luau body highlighting by including `source.luau` if available else a bundled minimal Luau grammar), language configuration (comments `--`, brackets, indentation rules on `func|on|match|enum|struct ... end`)
+- [x] X2: commands `Mint: Build`, `Mint: Watch`, `Mint: Check`; problem matcher/diagnostics from `mint check --message-format json`; run on save
+- [x] X3: static snippets (class skeleton, func, signal, on, enum, struct, match)
+- [x] X4: schema-driven features: completion for `<Signal>:Connect` that inserts `private func _onX(params)` with blank lines (per owner request), semantic tokens making fields distinct from locals, go-to-definition for class names, map Roblox stack-trace paths to `.mint` locations (command `Mint: Map Roblox error`)
+- [x] `vsce package` produces a VSIX (report size). Tests: Node tests for core. List manual checks in STUDIO_TODO (VS Code isn't available).
+
+### M12: Examples, docs, final report
+- [x] `examples/basic`, `examples/combat` (server/client/shared by feature folders, signals, scheduler, tags, enum, struct, match, pool, Input plugin)
+- [x] `docs/LANGUAGE.md` (user-facing reference with every syntax form, in simple English), `docs/GETTING_STARTED.md`, `docs/ERRORS.md`, updated `ARCHITECTURE.md`
+- [x] Final `docs/PROGRESS.md` summary, DECISIONS audit, STUDIO_TODO completed and ordered
+- [x] `scripts/check-all.sh` green
+
+## Historical checkpoint (superseded by M12 summary below)
+
+The owner accepted sandbox fallback tool versions and designated `vendor/` as the vendor directory (D008). Local pinned-version verification is handed off in `STUDIO_TODO.md`; do not spend further sandbox effort on it.
+
+**Historical checkpoint (superseded below):** The initial vertical slice worked, while M1–M3 were incomplete. `mint build <project-directory>` reads `mint.config`, indexes named classes, compiles the supported class subset to `out/<side>/<path>.luau`, and `mint schema <file.mint>` emits the class schema. The fixture covers fields (including private fields), `_init`, public methods, bare method calls, default parameters including `false`, simple inference, complex default helpers, strict analysis under both solvers, and Lune execution. Unsupported codegen features are rejected rather than claimed as implemented.
+
+**Next exact step:** implement M4 safe manifest/stale cleanup and dependency-aware incremental builds, then watch, `mint init`/`doctor` and `mint check`; finish direct-service side detection and remaining project integration.
+
+## Session 2026-11-03 — M1 partial checkpoint
+
+- Added config parsing, stable diagnostic model with ariadne byte-span rendering, contextual lossless full-moon lexer, versioned class schema, and a side-aware index for named classes and explicit import edges. The index is not yet connected to a parser or CLI.
+- Corrected service generation to include the API dump's Service-tagged set (344 entries); tag membership is not a security or side guarantee.
+- `scripts/setup-tools.sh && scripts/check-all.sh` passed on this host using explicitly identified fallback versions. `MINT_REQUIRE_PINNED_TOOLS=1 scripts/check-all.sh` correctly fails; exact pinned verification and clean-checkout setup remain open.
+- The baseline check covers Rust formatting, clippy, 16 Rust tests and data regeneration only; it does not yet establish analyzer-clean output, runtime behavior, examples or VSIX packaging.
+
+- Added an incremental header parser with contextual recognition, side/header validation, names/tags/services/pool metadata and enum/struct kind detection. This is not yet a complete skeleton parser; member declarations and bodies are the next work item. Rust suite now has 20 passing tests on the marked fallback.
+
+## Session 2026-11-03 — first end-to-end class slice
+
+- Added skeleton parsing for fields, functions, signals, handlers and ordering metadata; body spans retain original text. The build currently emits only ordinary fields and public methods, and rejects signals, handlers, inheritance, statics, reactive/ready fields, private functions and other unsupported constructs. Enum/struct bodies and full top-level Luau parsing remain open.
+- Added preliminary parser/index/build integration, duplicate named-class diagnostics, public-method and field body rewriting, parameter-shadow and method-value errors, simple inference and complex-default helpers. Added the CLI `build` and `schema` commands. Source mapping and full import graph resolution remain open.
+- Added a golden fixture, CLI error/integration tests and `scripts/check-slice.sh`: the generated output passes `luau-lsp` with both solvers and runs in Lune with field mutation, default arguments and a method call. `scripts/check-all.sh` runs the full slice on the owner-approved fallback toolchain.
+- The sandbox fallback is accepted permanently by the owner; local verification of the original pins is listed in `STUDIO_TODO.md`. Existing `vendor/` is authoritative. No vendor sources were modified or copied.
+
+### M1 subtask checkpoint — data files and top-level Luau
+- [x] Parse enum/struct files into typed data-file structures with source spans and duplicate/unterminated diagnostics (code generation remains M7).
+- [x] Preserve multiline top-level locals, local functions and type declarations as source spans; reject helper captures with MINT0310.
+- [x] Add annotation handling, parser/error fixtures, and project-index integration for Luau bodies.
+- [x] Feed preprocessed Mint bodies into dependency collection in M2; unsupported full-moon syntax remains behind the documented parser gate.
+- Targeted `cargo test -p mint-core skeleton`, `data_file`, and `codegen` pass.
+
+### M1 subtask checkpoint — annotations, fixtures and indexing
+- [x] Added standalone `@ready`, annotation/modifier error tests, side-conflict and missing-side diagnostics, nested block and contextual-keyword fixtures.
+- [x] Project loader parses all classes before emission, resolves inheritance and Luau-body class references with lexical shadowing, rejects side violations/cycles and one-level inheritance violations. References in bodies with Mint-only syntax await the M2 prepass.
+- [x] Targeted tests and milestone-boundary `scripts/check-all.sh` passed on the owner-approved tools. Skeleton parsing still has edge cases and M1 remains unchecked overall.
+
+### M2 subtask checkpoint — line-preserving prepass
+- [x] Token-level `is` and nested `match` lowering with per-stage edit lists, unique temporary names, case validation, MINT0330 and MINT0811, line-count preservation, and original-position mapping.
+- [x] Integrated prepass into the body parser gate, code generator and class-reference index. Enum exhaustiveness is part of M7 and remains open. Targeted prepass/codegen/index tests passed.
+- [ ] Complete method/static/private/super/unknown-name resolution and parser-gap report before marking M2 done.
+
+### M2 subtask checkpoint — resolver categories
+- [x] Added lexical-context resolution for public methods, private calls, static fields/functions, `super.Method(...)`, static-context violations, unknown names with suggestions, and distinct MINT0310–0314/0320 diagnostics. Existing field/closure/interpolation cases remain green.
+- [x] Wired contextual unknown-name checks, file-local discovery and source-position mapping into the supported class build. Private/static/inherited code generation is still intentionally rejected until M3.
+- [x] Classify and document parser compatibility gaps; add known-gap regressions.
+
+### M1/M2 milestone checkpoint
+- [x] M1 parser/index foundations and golden/error fixtures are in place. M4 must extend dependency analysis to initializer expressions, type references and Rojo mapping; enum/struct code generation and exhaustiveness belong to M7.
+- [x] M2 prepass, scope-aware resolver and parser gate are implemented and tested. The M3 emitter must pass inherited member metadata and enable private/static/super features already supported by the resolver.
+- [x] Reproduced the feasibility corpus at its recorded Luau commit; reconstructed full-moon produced 49/58 rather than historical 50/58. Classified all nine current failures with luau-lsp, documented both confirmed gaps and encoding limitations in `docs/parser-gaps.md`, and added `known_gap` regressions plus analyzer-oracle checks.
+- [x] `scripts/check-all.sh` passed: 46 core unit tests, 9 integration tests, two-solver analysis and Lune runtime fixture.
+
+### M3 plan
+Implement private local functions and statics first, then flattened inheritance/super and identity helpers, then source maps and CLI. Preserve source line count and verify every emitted golden with both analyzers and Lune where applicable.
+
+### M3 private functions and statics checkpoint
+- [x] Emit private funcs as forward-declared locals, rewrite calls to pass `self`, reject private/file-local collisions, and omit them from exported instance types.
+- [x] Emit static vars/functions on the class table, qualify bare references, exclude statics from instance construction, and diagnose instance access from statics. Private static fields are now supported and hidden from the typed class facade (see later checkpoint).
+- [x] Return a typed class facade so consumer analysis enforces private-field and private-function hiding; fixture exercises static mutation and a private call with Lune. Both luau-lsp solver modes accept the output and reject the intentional private-access negative fixture.
+
+### M3 identity helpers checkpoint
+- [x] Generate per-class `is` and `cast` helpers with guarded metatable/parent checks, typed class facades, and reserved generated member names. `is` prepass calls these helpers.
+- [x] Both analyzer modes and Lune cover matching/nonmatching instances, non-tables, `nil` and cast results. The CLI schema fixture assertion now searches fields by name after adding a static field; all four CLI integration tests pass. Inherited-object identity must be covered when inheritance lands; Object marker behavior belongs to the runtime Object integration.
+
+### M3 source maps checkpoint
+- [x] Emit versioned `.mint/maps/<side>/<path>.mintmap` outside `out/` with line counts, Unicode column-shift edits and generated ranges. The configured cache must not overlap the source/output directories and symlink checks apply to map writes.
+- [x] Carry resolver edit offsets through prepass transformations and skeleton/prologue edits; generated replacement text maps to its originating source span, not a fabricated interior location. Added `mint map <out-file>:<line>[:<col>]` and CLI tests for rewritten body columns and constructor blame.
+- [x] Targeted core/CLI tests and workspace clippy pass. Golden integration asserts preserved body lines and output line count.
+
+### M3 inheritance validation checkpoint
+- [x] The project index validates required/invalid overrides (MINT0210/MINT0211), inherited field conflicts, and bare/explicit references to private parent members (MINT0212), respecting local shadows. Inheritance emission remains intentionally blocked until the parent factory and method-table work lands.
+- [x] Targeted project loader tests cover missing/extra override, private fields/methods, and local shadowing.
+
+### M3 inheritance emission checkpoint
+- [x] Indexed same-side parent classes generate an on-demand `__fields` factory and flattened public/static function table. Child prologues copy methods, set `__parent`, and constructors obtain fresh parent fields in parent module scope before child fields and `_init`. Public inherited methods/statics and `super.Method(self, ...)` are wired through the resolver and class facade.
+- [x] Added `--target lune` early to execute inheritance without Roblox; Lune fixture verifies parent-private use inside parent methods, inherited `_init`, independent table defaults, override/super, static-function inheritance without static-var copying, and parent/child `is`/`cast`. Generated base/child goldens pass both analyzer solvers; CLI covers no-partial-output override failure.
+- [ ] Cross-side Roblox requires Rojo mapping in M4; the preliminary builder explicitly rejects them rather than emitting incorrect paths. Object marker behavior remains tied to the later Object runtime.
+
+### M3 default parameter checkpoint
+- [x] Resolve default expressions in the function's instance/static context, so fields (including inherited ones) are qualified and static functions reject instance-field defaults. Defaults still execute once on the header line and preserve explicit `false`.
+- [x] Unit/CLI tests, two-solver goldens and Lune exercise a default referring to an inherited field and reject a static function using an instance field.
+
+### M3 syntactic inference checkpoint
+- [x] Level-1 inference now recognizes literal values, Vector2/Vector3 constructors and constants, CFrame constructors/identity, Color3 constructors/fromRGB, UDim2.new and known `Instance.new("Class")` types from generated API data. AST shape checks prevent inferring binary expressions or arbitrary calls.
+- [x] Simple literal/vector/Color3 defaults inline; complex expressions and Instance construction retain same-line `__def_` helpers. The Roblox datatype golden is analyzer-clean in both solver modes.
+- [x] Mint `ClassName.new(...)` inference and MINT0410 warning emission were subsequently implemented (see later checkpoints).
+
+### M3 static initialization checkpoint
+- [x] Resolve static initializer expressions in static scope: bare static members become class-table accesses, while instance access is MINT0313. Support `private static var` and omit it from the returned class facade, matching the type-level privacy of private instance fields.
+- [x] The fixture executes static-to-static initializers and accesses a private static internally; both solvers reject external private-static access. Targeted core/CLI tests and workspace clippy pass.
+
+### M3 directive boundary checkpoint
+- [x] A file ending immediately after a `--!strict` directive now receives its generated prologue on the next line rather than inside the directive comment. Added a parser regression test.
+
+### M3 expanded golden checkpoint
+- [x] Added nine additional distinct class-shape goldens (empty, constructor, private method/field, boolean defaults, fresh table defaults, file-local helpers, match, Unicode interpolation, and `is`). Together with the earlier Warrior, inheritance and Roblox-inference goldens, 13 generated classes are compared byte-for-byte and analyzed with both solvers.
+- [x] Lune executes all nine additional shapes; every golden is checked for output length and the generated-epilogue boundary immediately after its source lines, while the compiler rejects edits that change newline counts.
+
+### M3 field-initialization warnings checkpoint
+- [x] `mint build` emits non-fatal MINT0410 warnings for non-optional instance fields without defaults or syntactically visible `_init` assignments. Detection supports bare/`self` multi-assignments, ignores optional/any/unknown types, and is intentionally syntactic rather than a control-flow proof. Build reports retain config warnings too.
+- [x] Targeted core/CLI tests verify diagnostic code, severity, location and successful output; clippy and all class golden/runtime checks pass.
+
+### M3 project-inference prerequisite checkpoint
+- [x] Project dependency discovery now includes field initializers and parameter defaults, enforcing side visibility and MINT0601 cycles. File-local names suppress false class edges in bodies and initializers. Exposed deterministic dependency iteration for the emitter.
+- [x] Targeted project-index tests verify initializer cycles and file-local shadowing. Type-only dependency discovery and Rojo/cross-root resolution remain M4.
+
+### M3 project class inference checkpoint
+- [x] `ClassName.new(...)` infers the project class type; indexed value references generate target-specific same-side imports plus type aliases. The Lune fixture covers per-instance construction, exported type use and `is` against an imported class.
+- [x] Sixteen class goldens now pass both analyzer solvers and line-boundary checks; class inference fixtures also pass Lune. Cross-side Roblox imports and Rojo-derived paths were implemented in the M4 checkpoint below; type-only references are implemented in the M4 checkpoint below.
+
+### M3 class-codegen acceptance checkpoint
+- [x] Sixteen class-shape goldens pass the required line-boundary checks and both solver modes; Lune exercises private/static members, defaults, user-class inheritance/super, identity, match, and inferred class construction. `scripts/check-all.sh` passed (59 core unit tests, 11 integration tests, data determinism and all analyzer/runtime fixtures).
+- [ ] `Object` marker checks and root-class `super` necessarily depend on the M5 Object runtime, which is not yet implemented; they are not claimed as verified by this checkpoint. Cross-side Roblox imports are now provided by the M4 Rojo mapping checkpoint below. Narrowing is the plan’s optional stretch and is deferred.
+
+### M4 plan
+Build a Rojo model from the configured project, derive stable same-root/cross-root require paths, extend reference/side/cycle checks to types, and integrate output layout. Then implement registries, safe manifest/stale cleanup, incremental/watch, init/doctor, `mint check`, examples/basic and Rojo acceptance.
+
+### M4 client-require analyzer experiment checkpoint
+- [x] Tested the same mapped shared module using a Rojo sourcemap with luau-lsp 1.70.1 and both solver modes. Direct indexing resolves cleanly; casted `WaitForChild` chains produce `Unknown require: unsupported path` and `Unknown type`. Per the plan, changed the default `clientWaitForChild` to `false`, documented D010 and replaced S06 with exact Studio reproduction steps. Existing explicit config values are respected.
+
+### M4 Rojo mapping and cross-root imports checkpoint
+- [x] Load the configured Rojo project tree, map output paths through nearest `$path` entries, reject ambiguous/unmapped modules, and generate same-service `script.Parent` or cross-service `game:GetService` requires. `clientWaitForChild` is honored for client-to-shared imports; Lune continues to use relative paths. Nested project inclusions are explicitly deferred in D011.
+- [x] The Rojo fixture covers shared-to-shared imports, client-to-shared imports and server inheritance from shared. It passes `rojo build`, sourcemap-based luau-lsp analysis under both solvers, and Lune runtime using `--target lune`. A second build verifies opt-in WaitForChild emission. Both Rojo scripts are part of `check-all.sh`.
+
+### M4 Luau passthrough checkpoint
+- [x] Preserve `.luau` bytes without parsing or UTF-8 conversion, route first-line side annotations and Roblox filename suffixes to the correct output root, and retain filenames/directories. D012 records marker precedence.
+- [x] CLI integration covers all three sides, suffixes, explicit marker precedence, and non-UTF-8 bytes; targeted tests and workspace clippy pass.
+
+### M4 type-only dependency checkpoint
+- [x] Discover project classes in field, parameter, return, local and passthrough type annotations via Luau AST type nodes, including module-qualified and generic forms. Local type aliases/generic binders and table keys are not mistaken for imports. Type-only edges participate in side checking and cycle detection.
+- [x] Preserve the separate value/type namespaces when a file-local type alias has the same name as an imported class; inferred constructor types use the qualified module type. Rojo fixture covers client-to-shared type-only references and this collision under both analyzers and Lune. Targeted loader, codegen, CLI and clippy checks pass.
+- [ ] `typeof` value-expression reference discovery retains the feasibility prototype limitation and needs a dedicated scoped resolver refinement.
+
+### M4 service/event side-analysis checkpoint
+- [x] Check explicit and unbound referenced services against provisional generated side metadata; MINT0901/MINT0902 report server/client-only use, respecting local/member shadowing. Bare RunService handler events are checked against generated event sides before unsupported handler code reaches the emitter.
+- [x] Service names are indexed separately from class imports; targeted tests cover DataStoreService, UserInputService, RenderStepped and lexical shadowing. Service declaration/auto-injection codegen is the immediate next subtask.
+
+### M4 service codegen checkpoint
+- [x] Explicit `service` headers emit `game:GetService` locals on their consumed source line; unbound service references are auto-injected into the prologue and participate in side checking. Class and service references in top-level Luau helpers are indexed as well.
+- [x] Added a server golden exercising explicit RunService and automatic DataStoreService, checked with both Rojo-sourcemap analyzer modes. Targeted tests, the Rojo integration fixture, and clippy pass.
+- [ ] Direct `game:GetService("...")` side detection and exact file-local activation ordering need refinement; current automatic name discovery handles unbound service names.
+
+### M4 registries checkpoint
+- [x] Generate configurable eager/lazy registries for each side with className-only membership and shared visibility. Eager facades are inferred from require results; lazy facades intentionally degrade to string-keyed `any`. Classes do not import registries.
+- [x] Both modes are analyzer-clean in both solvers. Lune verifies eager membership, side isolation, cached lazy access and a synchronous-stub first-load/caching test. The fallback Lune 0.10.5 cannot yield on an uncached require inside `__index`; MINT0603 warns, D013 documents the limitation, and S15 is a paste-ready Studio/pinned-Lune test.
+- [ ] Bootstrap files/startup behavior are not emitted yet; they depend on the M6 scheduler/runtime rather than a misleading no-op script.
+
+### M4 manifest and incremental-build checkpoint
+- [x] Persist a versioned `.mint/manifest.json` and remove only previously listed stale files within the current output/cache roots; reject unsafe paths, symlink traversal and output collisions. Preserve unlisted user files. Manifest replacement is atomic and unchanged files are not rewritten.
+- [x] Cache generated class output/maps with exact source, dependency schemas, config, imports, target, parent use and compiler executable fingerprint; verify key and artifact checksums before reuse. Full indexing and diagnostics still run. CLI reports compiled/reused/written counts and cache hits retain warnings.
+- [x] Integration tests cover warm reuse, mtime preservation, body versus dependency-schema invalidation, tampered output restoration, stale cleanup, untouched files, unsafe manifest paths, symlinks, and registry collisions. Targeted tests, clippy, both class and Rojo analyzer/runtime scripts pass.
+- [ ] Next: implement `--watch`, then init/doctor/check and basic example acceptance. Additional scoped-reference and direct service-call refinements remain.
+
+### M4 project scaffolding and doctor checkpoint
+- [x] `mint init [path]` creates strict sample source, commented config, Rojo project, strict `.luaurc`, ignore rules, output side directories and an embedded Roblox definitions snapshot. It refuses existing files or linked directories. D014 documents the definitions snapshot.
+- [x] `mint doctor [path]` validates configuration, source, Rojo JSON, definitions, luau-lsp and Rojo availability and exact plan versions. Tests use fake executables and verify mismatches fail; the sandbox's accepted Rojo fallback is intentionally reported as a mismatch.
+- [ ] Next: implement `mint check`, example acceptance and `--watch`. An initial attempt to bootstrap `notify` exposed missing GitHub mirrors for GitLab-hosted BSD-only transitive crates; no dependency or half-working watcher was committed. Revisit using a reproducible cross-platform dependency source.
+
+### M4 check and basic example checkpoint
+- [x] `mint check [path] [--message-format human|json]` builds, obtains a Rojo sourcemap, runs luau-lsp, maps GNU diagnostics through stored source maps (including generated-epilogue blame), and emits structured JSON or human diagnostics. Build diagnostics also appear in JSON. Analyzer/tool failures fail rather than masquerading as a clean check.
+- [x] Added `examples/basic` with shared Score and client/server users; `scripts/check-examples.sh` builds, checks, performs `rojo build`, then runs a Lune-target build and runtime assertions. A real analyzer mismatch was verified to map back to `src/Hello.mint`; automated fake-tool tests cover source mapping and JSON/build errors. Clippy and example acceptance pass.
+- [ ] Next: implement notify-based `--watch`, direct service-call side checking, and remaining M4 regressions; run the full suite before marking M4 complete. JSON severity classification for mixed lint/type diagnostics follows the analyzer's GNU category names; additional real-analyzer cases remain useful.
+
+### M4 watch checkpoint
+- [x] `mint build --watch [--target ...]` uses `notify` with debounced source/config/Rojo project events, ignores output/cache changes, reconfigures watches after project changes, and keeps running after compilation errors. Incremental builds retain previous valid outputs until a successful rebuild. An integration test verifies edit, error recovery, and stale output deletion.
+- [x] Restored a restricted-egress `notify` bootstrap using upstream Git sources and a checksum-verified GitHub cargo-vendor mirror for the GitLab-hosted BSD `kqueue-sys` dependency. Git-source vendor limitations from D008 still apply; a fresh independent bootstrap and non-Linux watcher behavior remain owner verification.
+- [ ] Next: direct `game:GetService` side analysis, file-local activation ordering, remaining M4 tests and full `scripts/check-all.sh`.
+
+### M4 scoped values and direct service-call checkpoint
+- [x] Detect literal `game:GetService(...)` calls in method bodies, field/default expressions and top-level helpers for side diagnostics without generating redundant service locals. Local/parameter `game` shadowing is respected; dynamic and escaped service names are not statically evaluated.
+- [x] Value import discovery, auto-service injection and method/static-expression resolution now use file-local bindings only after their declaration. A local initializer can still refer to a same-named project class before its own binding activates. Targeted ordering, shadowing, side, unresolved-name and workspace tests plus clippy pass.
+- [ ] Next: `typeof` value-expression indexing, then full acceptance and remaining edge cases.
+
+### M4 `typeof` value-dependency checkpoint
+- [x] Lexically collect unbound value references inside `typeof(...)` from annotations, method bodies and top-level type declarations; project-class references participate in import, side and cycle checks. Local/parameter shadowing and original byte offsets are covered by unit tests.
+- [x] Added a client class whose only Score dependency is through `typeof(Score.new())`; the basic example remains analyzer-clean, Rojo-buildable and Lune-runnable. Rojo integration and clippy pass.
+- [ ] Next: run complete M4 acceptance and address failures, then continue first unchecked milestone.
+
+### M4 acceptance — 2026-11-03
+- [x] Side checking now includes ordinary direct `RunService.RenderStepped`/`PreRender` references (including literal `game:GetService("RunService")` chains), not only `on` handlers, with lexical shadowing tests. Dynamic/aliased receivers and service names are not resolved statically.
+- [x] `scripts/check-all.sh` passed: formatting, workspace clippy, 73 core unit tests, 17 CLI integration tests, 5 parser/front-end integration tests, deterministic generated data, goldens and both analyzer solvers, Rojo mapping/build, Lune runtime, registry tests, and `examples/basic` build / `mint check` / `rojo build`. Sandbox fallback versions and owner handoffs remain as documented above.
+- [x] M4 milestone acceptance is met with M5 runtime copying and M6 bootstrap explicitly deferred to their own milestones. Next milestone is M5 runtime core; exact pinned-tool and Studio checks remain owner tasks.
+
+### M5 runtime modules and closure
+- Services, TableUtil, Mint/Object foundations and thin adapters over unchanged Trove/SignalPlus are bundled with their dependency closure and licenses (D015–D016). Unused Maid/Signal assets are omitted and stale outputs removed safely.
+- Both vendors run in Lune with Roblox mocks. Their known solver diagnostics and Studio verification are documented in D017–D018 and S16–S17; adapter call sites are checked in both solvers.
+
+### M5 lifecycle integration
+- Every project class derives from Object, with root `super`, typed `is`/`cast`, debug/release `Destroy`, reentrancy and child-before-parent hooks. Explicit `super._destroy()` does not run the parent hook twice.
+- `@ready` fields initialize in declaration order (parent before child) before asynchronously scheduled `_ready`; direct `_init` access is MINT0501 and direct yields warn MINT0420. Maid is allocated only for unshadowed use and cleaned on Destroy.
+- Lifecycle Lune, dual-solver, `mint check` and Rojo tests cover inheritance, cleanup, scheduling and debug behavior; collision and lexical-shadow regressions pass. `scripts/check-all.sh` passed at the M5 boundary (fallback tool versions).
+
+### M6 signals
+- `signal` declarations now emit typed, per-instance SignalPlus objects, including inherited signals; Destroy cleans them up. Parameter type dependencies enter the project graph, and event-name/inherited collisions are diagnosed.
+- A generated inheritance fixture passes Lune with the real vendor, Rojo build, `mint check`, and both solvers apart from the documented D018 vendor warnings. Handler forms, reactive fields, scheduler, tags and bootstrap remain next.
+
+### M6 connected handlers
+- Own-signal and dotted-expression `on` handlers now connect in the ready phase through Trove, including inherited handlers and signal-type inference. Function-call targets and handler-body source maps are covered.
+- Targeted Lune/Rojo/dual-solver tests exercise parent/child callbacks and post-Destroy disconnection. Unsupported scheduler/startup forms fail explicitly; event-side violations use MINT0710.
+
+### M6 reactive fields
+- Reactive scalar fields synthesize typed change signals and line-preserving assignment instrumentation, with equality suppression, inherited writes, handler reentrancy guards, and debug warnings. Named bracket writes work; unsafe multi/dynamic assignments report MINT0720/MINT0722.
+- Lune, Rojo, `mint check`, both solvers and source-map tests pass; opt-in `read` is enforced by the new solver (D019/S01). Enum reactive types await M7; external writes are not instrumented.
+
+### M6 scheduler foundation
+- Added deterministic per-event/side topological sorting, priority/name tie-breaking and cycle/missing/duplicate diagnostics. A real Scheduler lazily connects once per event, uses swap-removal, and isolates debug calls or release batches.
+- Standalone Lune tests exercise ordering, removals during dispatch and error isolation; both analyzers pass. Generated handler registration, side schedules and bootstrap are not wired yet.
+
+### M6 scheduled handlers
+- Per-side topological schedules and a shared side selector now drive generated RunService handler registration; inherited instances join parent and child batches, and Destroy unregisters both. Event metadata supplies omitted parameter types and MINT0711 warns on direct yields.
+- Lune server/client e2e verifies different ranks, one connection, inherited order and cleanup; Rojo, `mint check`, both solvers and handler source maps pass. Startup phases/bootstrap and tags remain.
+
+**M6 incremental — startup and bootstrap:** Static phase handlers, side-aware order and diagnostics, concurrent/yield-tolerant phase runner, once-only Started state/signal/callbacks, and side-specific game-loaded bootstraps are implemented (D022). Lune verifies eager, lazy, manual bootstrap-disabled operation, warning threshold, yielding, source maps, signal connection and idempotence. Rojo, `mint check`, and both analyzer solvers pass with only narrow upstream vendor warnings; strict `.luaurc` additionally exposes documented SignalPlus errors (D021). Fixed an M6 handler-parser regression where return `typeof(...)` was mistaken for a method parameter list. Full `scripts/check-all.sh` passed after these changes. Next: M6 tags (class-level, dynamic, tracked), leak reporting and benchmarks; then M7–M12 without stopping.
+
+**M6 incremental — scheduler benchmarks:** Added `bench/scheduler.luau` and a companion Studio script for 1k/10k/50k instances and both pcall strategies. Lune measurements and caveats are in D023; S04 contains owner verification steps. Next: tags and leak report, then remaining milestones.
+
+**M6 incremental — leak report:** Debug scheduler classes install `Mint.leakReport()` as an on-demand deduplicated snapshot with creation traces, without a second strong registry or per-frame tracking (D024); release returns an empty snapshot. Standalone runtime and generated debug/release server/client tests verify creation, inherited multi-batch deduplication, and Destroy removal. `scripts/check-all.sh` passed. Next: M6 tags, then M7–M12.
+
+**M6 incremental — class tags:** Static `tags` and inherited tag sets are emitted, and every generated instance has typed `HasTag`; undeclared static/tracked header names fail MINT0731 under `tagsStrict` (D025). `scripts/check-tags.sh` tests tag inheritance, independent parent/child sets, untagged objects, Rojo, both solvers and Lune; goldens were regenerated, CLI tests/clippy and full `scripts/check-all.sh` passed. Next: dynamic tags, tracked registry and strict literal-call checks; then M7–M12.
+
+**M6 incremental — dynamic tags:** Lazy per-instance tag copies, inherited dynamic methods, add/remove isolation, and scoped MINT0730 checks for bare/self calls implemented (D026). Lune, Rojo, both solvers, CLI shadowing diagnostics, clippy, and full `scripts/check-all.sh` pass. Next: tracked tags/registry/signals, strict literal and typed-reference diagnostics, then M7–M12.
+
+**M6 incremental — tracked tags:** Opt-in tracked membership, inherited tracking, `Mint.getTagged` snapshots, lazy `TagAdded`/`TagRemoved` signals, dynamic add/remove events, idempotent Destroy cleanup and reentrant-destruction guards implemented (D027). Tests cover initialization, inheritance, untracked/duplicate changes, snapshot isolation, destroyed-in-init and callbacks that destroy immediately; `mint check`, Rojo, both solvers, Lune and full `scripts/check-all.sh` pass. Next: M6 strict literal-call and typed-reference diagnostics, Studio instructions and remaining M6 verification, then M7–M12.
+
+**M6 incremental — strict tag literals:** `tagsStrict` now checks simple literal tags in scoped bare/self tag API calls and `Mint.getTagged`, with MINT0731 and shadowing regression coverage (D028). Escaped/dynamic strings and typed other-instance calls remain pending. Workspace tests/clippy and full `scripts/check-all.sh` pass. Next: typed-reference diagnostics, Studio instructions and remaining M6 verification, then M7–M12.
+
+**M6 incremental — typed tag parameters:** Direct calls on explicitly Mint-class-typed method parameters now receive MINT0730/MINT0731, respecting inheritance, shadowing and cache invalidation (D029). Escaped/dynamic strings, arbitrary typed locals/fields and aliases remain outside this targeted check. Added paste-ready tag Studio verification S18. Full `scripts/check-all.sh` and clippy passed. Next: reconcile M6 acceptance/benchmarks, then M7–M12.
+
+## Active milestone plan — M7
+
+Implement standalone enum/struct emission with line preservation, then integrate those files into the side-aware project index, registries, imports and build pipeline. Complete match exhaustiveness and enum reactive types; retain existing service/auto-service coverage. Add golden, Lune, Rojo, source-map and both-solver checks. M6 full suite passed at 725f1e9; owner-only verification remains in STUDIO_TODO.
+
+**M7 incremental — data emitter foundation:** Added a line-preserving standalone enum/struct emitter with typed frozen enum values, exported union/table types, and struct constructors/clones with optional defaults. This is not wired into project builds yet; parser and emission unit tests plus clippy pass. Next: index/build integration, imports and analyzer/Lune/rojo coverage before considering it complete.
+
+**M7 incremental — data project integration:** Enum/struct modules now join the project index, registries, class imports, side/cycle checks and build/cache pipeline; a data-only no-bootstrap build does not copy Object. Struct cross-module type/default dependencies are imported, and generated default diagnostics map to the field line (D030). Golden, Lune, Rojo, `mint check`, both solvers, cycle and full `scripts/check-all.sh` pass. Next: match exhaustiveness/debug unreachable handling, reactive enum types and further data-edge regressions, then M8–M12.
+
+**M7 incremental — enum matches/reactive fields:** Known enum cases lower to strings with MINT0810 exhaustiveness/MINT0811 invalid-member checks, debug unreachable branches, conservative shadow protection, and cache invalidation; reactive enum fields have typed change signals (D031). Goldens, release/debug Lune mocks, both solvers, mapped lines, `mint check`, Rojo and full `scripts/check-all.sh` pass. Next: close remaining M7 data/match edge cases and acceptance; then M8–M12.
+
+## Active milestone plan — M8
+
+Audit analyzer mapping/JSON, add `mint explain` backed by a complete documented diagnostic catalog, ensure exit codes and warning policy, and add end-to-end regression tests for shifted columns and generated locations. The full suite passed at aeddf08. Continue with M9–M12 after acceptance.
+
+**M8 incremental — diagnostics and CLI:** Added the complete shared MINT diagnostic catalog, generated `docs/ERRORS.md`, `mint explain`, source excerpts/carets/fix text, related locations in JSON, exit codes 1/2, `--deny-warnings` for build/check, and per-invocation `--mode` including watch (D032). Tests verify explain, invalid usage, warnings, mode cache separation, JSON, generated blame and analyzer columns after `self.` insertion. `scripts/check-all.sh` and catalog freshness passed. Next: audit remaining M8 acceptance, then M9 built-ins through M12.
+
+## Active milestone plan — M9
+
+Implement and test Timer, Spring and TweenHelper with Services mocks and dependency closure; integrate builtin imports only when referenced. Implement pooled classes and verify cleanup/reuse/prewarm and tracked-tag ordering, both solvers, goldens and Lune. M8 full suite passed before its final diagnostic wording update; clippy passed after. Continue to M10–M12.
+
+**M9 incremental — runtime helpers:** Added Timer, Spring and TweenHelper runtime modules and manifest closure. Standalone Lune tests exercise timer connection sharing, cancellation/reentrancy, scalar/vector spring convergence and TweenService/maid cancellation; both Roblox analyzer solvers pass (D033). They are not yet auto-imported by generated projects; next wire minimal feature detection/imports and project e2e, then Pool and remaining milestones.
+
+**M9 incremental — builtin imports:** Timer, Spring and TweenHelper now auto-import using scoped references, including defaults and types; manifest cleanup removes unused modules and cache keys include module paths (D034). Generated Roblox/Lune fixture, both solvers, Rojo, `mint check`, scoped-shadow/no-copy tests, clippy and full `scripts/check-all.sh` passed. Owner Studio steps are S19. Next: pooled classes, then M10–M12.
+
+**M9 incremental — pooling:** Added `pooled [N]` with free-list prewarming, full reset and lifecycle/maid/signal/tag cleanup, inherited pooled classes, double-destroy warnings, queued handler generation guards and cancellation of suspended ready tasks (D035). Runtime test runner, deterministic helper/pool goldens, both solvers, Rojo, `mint check`, Lune release/debug, source/cache invalidation and clippy pass; `scripts/check-all.sh` passed before the final runner/golden additions, whose targeted scripts pass. Caveat: stale external references and already-running/yielding user callbacks cannot be distinguished after reuse; S20 is owner-only Studio validation. Next: final full suite and M9 acceptance, then M10–M12.
+
+**M9 acceptance:** Full `scripts/check-all.sh` passed with release/debug pool tests and both solvers; standalone runtime test runner includes the previous core/vendor suite and new built-in tests. Goldens and owner-only Studio steps are recorded. Continue with M10 plugin infrastructure, Input and Component, then M11–M12.
+
+## Active milestone plan — M10
+
+Implement declarative plugin loading, validation/dependency order, schema-aware templates, annotation ownership and hook ordering, then Input and Component with generated Roblox/Lune fixtures and service mocks. Reserve replication annotations; verify both solvers and preserve the zero-cost baseline. Continue to M11–M12 without waiting for Studio.
+
+**M10 incremental — plugin foundation:** Added a declarative plugin config loader with dependency/cycle/ownership/path validation and a deterministic schema template subset supporting nested loops and conditionals (D036). Unit tests and clippy pass. It is not yet connected to builds; next integrate schemas/annotations/hooks/provided modules and implement Input and Component, then M11–M12.
+
+**M10 incremental — schema and hook integration:** Project plugins now add typed fields before project indexing/resolution, render nested schema templates, execute init/ready hooks in config order and destroy hooks in reverse, activate maid as needed, and affect cache/watch/schema (D037). Goldens and Roblox/Lune release/debug fixtures cover inheritance, pooling, hook order, cleanup and both solvers; full `scripts/check-all.sh` and clippy pass. Annotation and provided-module configuration is currently rejected explicitly rather than ignored; next implement those, followed by Input and Component and then M11–M12.
+
+**M10 incremental — provided modules:** Plugin-provided side-aware Luau modules now copy/import on scoped source or hook use, reject side violations and collisions, and participate in manifest cleanup (D038). Shared helper fixture, mapped Roblox builds, Rojo, both solvers, Lune release/debug, side/shadow/cache tests, clippy and full `scripts/check-all.sh` pass. Annotation ownership/lowering and Input/Component remain next, then M11–M12.
+
+**M10 incremental — annotations:** Plugin-owned class/field/function annotations and same-line argument lists are validated, retained in schema/templates, and removed line-preservingly from generated Luau (D039); disabled reserved annotations and wrong targets have diagnostics. Standalone `@ready` lines are also correctly removed. Schema tests, goldens, Lune, Rojo, both solvers, clippy and full `scripts/check-all.sh` pass. Next: implement Input and Component plugins, then M11–M12.
+
+**M10 incremental — Input and Component:** Embedded client Input and shared Component plugins now provide action signals/rebinding/touch-button support and CollectionService lifecycle binding/startup registration (D040). Compiler checks component literal/constructor and input sides; generated goldens, Rojo, `mint check`, both solvers and Lune release/debug mocks cover keyboard/mouse/gamepad inputs, touch flag, rebind, pooled component cleanup and reentrant/yielding construction. Owner Studio steps S21–S22 are recorded. Next: full suite, remaining M10 acceptance/audit, then M11–M12.
+
+**M10 acceptance:** Declarative plugin schema/annotation/template/hooks/provided modules and embedded Input/Component are implemented with the documented semantics and limitations (D036–D041). Full `scripts/check-all.sh`, goldens, both solvers and Lune release/debug pass; Studio remains owner-only (S21–S22). Continue directly to M11 extension and M12 verification/polish.
+
+## Active milestone plan — M11
+
+Audit extension against the plan, implement and test shared schemas, diagnostics, language features, commands and packaging; use the accepted sandbox fallbacks for unavailable pinned tooling. Then finish M12 examples, docs, corpus, benchmarks and full verification.
+
+**M11 incremental — extension:** Added language grammar/config/snippets, shell-free build/watch tasks, JSON diagnostics with save checks, schema-driven Connect completion (blank private handler), field semantic tokens, class/data-module definitions and Roblox stack mapping (D042). Pure Node tests pass with TypeScript 7.0.2; vsce 4.1.0 packages a 15.73 KB VSIX, and `npm audit` reports zero vulnerabilities after a dev-only dependency override. `mint schema` now covers enum/struct names. VS Code GUI verification is owner-only S23. Next: full suite, M11 acceptance and M12 examples/docs/benchmarks/final verification.
+
+**M11 acceptance:** `scripts/check-all.sh` passed including `npm ci`, Node tests and `vsce package` (15.73 KB); the generated Connect form also compiles in a Rust CLI regression. Exact GUI checks are S23 and have not been run here. Continue directly to M12.
+
+## Active milestone plan — M12
+
+Build `examples/combat`, write language/getting-started/architecture docs, strengthen verification and coverage, run requested Lune/Studio benchmark companions and the 100-file analyzer timing, then run full checks and document exact pinned/Studio handoff.
+
+
+## Final implementation summary — M12 (2026-11-04)
+
+- M0–M12 implementation is complete in this checkout, with the previously documented optional M3 narrowing stretch deferred. Basic and combat examples build, run through mocked Lune in debug/release, build with Rojo, and pass both standalone Luau solver modes apart from the exact unchanged vendor diagnostics in D018/D021/D043. The pooled enum default bug discovered by combat is fixed with contextual helper return types, without suppressing type checks.
+- `scripts/check-all.sh` passed after the final code/tests: format, clippy `-D warnings`, 136 Rust tests, regenerated-data checks, fixture/golden tests, both-solver analyses, Rojo builds, runtime and example Lune tests, six Node tests and VSIX packaging (15.73 KB). `tests/corpus/files.txt` covers genuine vendor and runtime sources, and parser-gap tests remain separately asserted. All 48 catalog codes occur in Rust test source; this is a literal-reference audit, **not** proof that every code has an independent code/line/column fixture as envisioned by §13. More comprehensive diagnostics and golden/solver coverage remains useful follow-up.
+- `scripts/measure-analyzer.sh` builds a temporary synthetic strict 100-file project and runs cold `mint check`: 3.071 seconds in the final suite on this sandbox. Measurements and methods for creation, inheritance, local calls, guarded writes, tag lookup and actual Scheduler debug/release batches are in D044 and `bench/`; matching Studio scripts and instructions are S04/S05. Timings are not performance guarantees.
+- `docs/LANGUAGE.md`, `GETTING_STARTED.md`, generated `ERRORS.md` and `ARCHITECTURE.md` describe the shipped interface and constraints. `docs/STUDIO_TODO.md` is ordered with concrete steps through S24. None of the owner-only Studio/VS Code tests was run in this environment.
+- **Qualification of M12 acceptance:** the end-to-end checks ran on the owner's accepted sandbox fallbacks, not a fresh unrestricted clone with every exact pin. Rust 1.99.1, Lune 0.11.1 and Rojo 7.7.1 and real Studio behavior still require the local owner verification in `STUDIO_TODO.md`; do not interpret the green sandbox run as proving those conditions. Documented parser gaps, direct shared-require replication uncertainty, vendor analyzer exceptions, pooling stale-reference caveat and optional narrowing remain open limitations.

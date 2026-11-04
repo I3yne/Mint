@@ -1,0 +1,11 @@
+# Curated source paths, relative to the repository root; sources stay in their original locations.
+vendor/trove/init.luau
+vendor/signalplus/source/init.luau
+runtime/Services.luau
+runtime/Scheduler.luau
+runtime/Object.luau
+runtime/Pool.luau
+runtime/Timer.luau
+runtime/Spring.luau
+runtime/TweenHelper.luau
+runtime/TableUtil.luau

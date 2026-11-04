@@ -1,0 +1,202 @@
+//! Line-preserving instrumentation of resolved reactive assignment statements.
+use crate::{body::free_references, diagnostics::Span};
+use full_moon::{
+    ast::{Assignment, CompoundAssignment, Expression, Index, Prefix, Suffix, Var},
+    node::Node,
+    visitors::Visitor,
+};
+use std::collections::BTreeSet;
+
+#[derive(Debug)]
+pub struct Insertion {
+    pub offset: usize,
+    pub text: String,
+}
+
+struct Write {
+    start: usize,
+    end: usize,
+    field: String,
+    multiple: bool,
+    dynamic: bool,
+}
+struct Collector<'a> {
+    fields: &'a [String],
+    free_self: BTreeSet<usize>,
+    prefix_len: usize,
+    writes: Vec<Write>,
+}
+impl Collector<'_> {
+    fn reactive_name(&self, var: &Var) -> Option<(String, bool)> {
+        let Var::Expression(expr) = var else {
+            return None;
+        };
+        let Prefix::Name(root) = expr.prefix() else {
+            return None;
+        };
+        if root.token().to_string() != "self"
+            || !self.free_self.contains(
+                &root
+                    .token()
+                    .start_position()
+                    .bytes()
+                    .checked_sub(self.prefix_len)?,
+            )
+        {
+            return None;
+        }
+        let suffixes = expr.suffixes().collect::<Vec<_>>();
+        let [Suffix::Index(index)] = suffixes.as_slice() else {
+            return None;
+        };
+        let field = match index {
+            Index::Dot { name, .. } => name.token().to_string(),
+            Index::Brackets { expression, .. } => {
+                if let Expression::String(token) = expression.as_ref() {
+                    if let full_moon::tokenizer::TokenType::StringLiteral { literal, .. } =
+                        token.token().token_type()
+                    {
+                        let value = literal.to_string();
+                        if value.contains('\\') {
+                            return Some((String::new(), true));
+                        }
+                        value
+                    } else {
+                        return Some((String::new(), true));
+                    }
+                } else {
+                    return Some((String::new(), true));
+                }
+            }
+            _ => return Some((String::new(), true)),
+        };
+        self.fields.contains(&field).then_some((field, false))
+    }
+    fn add(&mut self, node: &impl Node, field: String, multiple: bool, dynamic: bool) {
+        if let Some((start, end)) = node.range()
+            && let (Some(start), Some(end)) = (
+                start.bytes().checked_sub(self.prefix_len),
+                end.bytes().checked_sub(self.prefix_len),
+            )
+        {
+            self.writes.push(Write {
+                start,
+                end,
+                field,
+                multiple,
+                dynamic,
+            });
+        }
+    }
+}
+impl Visitor for Collector<'_> {
+    fn visit_assignment(&mut self, assignment: &Assignment) {
+        if let Some((field, dynamic)) = assignment
+            .variables()
+            .iter()
+            .find_map(|var| self.reactive_name(var))
+        {
+            self.add(
+                assignment,
+                field,
+                assignment.variables().len() != 1 || assignment.expressions().len() != 1,
+                dynamic,
+            );
+        }
+    }
+    fn visit_compound_assignment(&mut self, assignment: &CompoundAssignment) {
+        if let Some((field, dynamic)) = self.reactive_name(assignment.lhs()) {
+            self.add(assignment, field, false, dynamic);
+        }
+    }
+}
+
+/// Errors contain the body byte offset of a multi-assignment. No text is reprinted.
+pub fn instrument(
+    body: &str,
+    fields: &[String],
+    enum_fields: &[(String, String)],
+    debug: bool,
+) -> Result<Vec<Insertion>, (usize, bool)> {
+    if fields.is_empty() {
+        return Ok(vec![]);
+    }
+    let free_self = free_references(&format!("\n{body}"), &[], 1)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|reference| reference.name == "self" && reference.location.line > 1)
+        .map(|reference| {
+            Span::at_line_column(body, reference.location.line - 1, reference.location.column).start
+        })
+        .collect();
+    const PREFIX: &str = "local function __mint_reactive()\n";
+    let ast =
+        full_moon::parse(&format!("{PREFIX}{body}\nend")).expect("resolved body already parsed");
+    let mut collector = Collector {
+        fields,
+        free_self,
+        prefix_len: PREFIX.len(),
+        writes: Vec::new(),
+    };
+    collector.visit_ast(&ast);
+    if let Some(write) = collector.writes.iter().find(|write| write.multiple) {
+        return Err((write.start, false));
+    }
+    if let Some(write) = collector.writes.iter().find(|write| write.dynamic) {
+        return Err((write.start, true));
+    }
+    let mut name = "__mint_old".to_owned();
+    while body.contains(&name) {
+        name.push('_');
+    }
+    let mut result = Vec::new();
+    for write in collector.writes {
+        let mut chars = write.field.chars();
+        let signal = format!(
+            "{}{}Changed",
+            chars
+                .next()
+                .map(|c| c.to_ascii_uppercase())
+                .unwrap_or_default(),
+            chars.as_str()
+        );
+        let guard = format!("__reactive_{}", write.field);
+        let warning = if debug {
+            format!("warn(\"Mint: suppressed reentrant {signal}\")")
+        } else {
+            "".to_owned()
+        };
+        result.push(Insertion {
+            offset: write.start,
+            text: format!("do local {name} = self.{}; ", write.field),
+        });
+        let old_value = enum_fields
+            .iter()
+            .find(|(field, _)| field == &write.field)
+            .map_or_else(|| name.clone(), |(_, ty)| format!("{name} :: {ty}"));
+        result.push(Insertion { offset: write.end, text: format!("; if self.{field} ~= {name} then if rawget(self :: any, \"{guard}\") then {warning} else self.{signal}:Fire(self.{field}, {old_value}) end end end", field = write.field) });
+    }
+    result.sort_by_key(|insert| insert.offset);
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::instrument;
+    #[test]
+    fn instruments_only_unshadowed_self_and_named_indexes() {
+        let fields = vec!["health".to_owned()];
+        let body = "self.health += 1\ndo local self = {} self.health = 3 end\nself['health'] = 4\n";
+        assert_eq!(instrument(body, &fields, &[], false).unwrap().len(), 4);
+        assert!(
+            !instrument("self.health, x = 1, 2", &fields, &[], false)
+                .unwrap_err()
+                .1
+        );
+        assert!(
+            instrument("self[key] = 1", &fields, &[], false)
+                .unwrap_err()
+                .1
+        );
+    }
+}

@@ -1,0 +1,126 @@
+//! Runtime dependency closure. Sources are bundled into the compiler so `mint`
+//! can build projects outside the compiler checkout; vendor bytes are unchanged.
+use crate::diagnostics::{Diagnostic, Diagnostics, Result, Span};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+const MANIFEST: &str = include_str!("../../../runtime/manifest.json");
+fn source(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Services" => include_str!("../../../runtime/Services.luau"),
+        "Scheduler" => include_str!("../../../runtime/Scheduler.luau"),
+        "Pool" => include_str!("../../../runtime/Pool.luau"),
+        "Timer" => include_str!("../../../runtime/Timer.luau"),
+        "Spring" => include_str!("../../../runtime/Spring.luau"),
+        "TweenHelper" => include_str!("../../../runtime/TweenHelper.luau"),
+        "TableUtil" => include_str!("../../../runtime/TableUtil.luau"),
+        "Mint" => include_str!("../../../runtime/Mint.luau"),
+        "Object" => include_str!("../../../runtime/Object.luau"),
+        "Maid" => include_str!("../../../runtime/Maid.luau"),
+        "Signal" => include_str!("../../../runtime/Signal.luau"),
+        "vendor/Trove" => include_str!("../../../vendor/trove/init.luau"),
+        "vendor/SignalPlus" => include_str!("../../../vendor/signalplus/source/init.luau"),
+        _ => return None,
+    })
+}
+fn error(name: &str) -> Diagnostics {
+    Diagnostic::error(
+        "MINT9001",
+        Path::new("runtime/manifest.json"),
+        "",
+        Span::default(),
+        format!("missing or invalid runtime module '{name}'"),
+        "restore the runtime and vendor sources or reinstall Mint",
+    )
+    .into()
+}
+/// Resolve transitive dependencies; paths are relative to out/shared/Mint.
+pub fn collect(names: &[&str], lune: bool) -> Result<Vec<(String, Vec<u8>)>> {
+    let manifest: serde_json::Value =
+        serde_json::from_str(MANIFEST).map_err(|_| error("manifest"))?;
+    if manifest["version"] != 1 {
+        return Err(error("manifest version"));
+    }
+    let modules = manifest["modules"]
+        .as_object()
+        .ok_or_else(|| error("manifest modules"))?;
+    let mut pending: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();
+    let mut seen = BTreeSet::new();
+    let mut files = BTreeMap::new();
+    while let Some(name) = pending.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let entry = modules.get(&name).ok_or_else(|| error(&name))?;
+        let dependencies = entry["dependencies"]
+            .as_array()
+            .ok_or_else(|| error(&name))?;
+        for dep in dependencies {
+            pending.push(dep.as_str().ok_or_else(|| error(&name))?.to_owned());
+        }
+        let mut content = source(&name).ok_or_else(|| error(&name))?.to_owned();
+        if lune && name == "Mint" {
+            content = content.replace("require(script.Parent.Signal)", "require(\"./Signal\")");
+        }
+        if lune && matches!(name.as_str(), "Scheduler" | "Timer" | "TweenHelper") {
+            content = content.replace("require(script.Parent.Services)", "require(\"./Services\")");
+        }
+        if lune && name == "Maid" {
+            content = content.replace(
+                "require(script.Parent.vendor.Trove)",
+                "require(\"./vendor/Trove\")",
+            );
+        }
+        if lune && name == "Signal" {
+            content = content.replace(
+                "require(script.Parent.vendor.SignalPlus)",
+                "require(\"./vendor/SignalPlus\")",
+            );
+        }
+        files.insert(format!("{name}.luau"), content.into_bytes());
+        if name == "vendor/Trove" {
+            files.insert(
+                "vendor/LICENSE-Trove.txt".into(),
+                include_bytes!("../../../vendor/trove/LICENSE.md").to_vec(),
+            );
+        }
+        if name == "vendor/SignalPlus" {
+            files.insert(
+                "vendor/LICENSE-SignalPlus.txt".into(),
+                include_bytes!("../../../vendor/signalplus/LICENSE").to_vec(),
+            );
+        }
+    }
+    Ok(files.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dependency_closure_is_minimal_and_preserves_vendors() {
+        assert!(collect(&[], false).unwrap().is_empty());
+        let files = collect(&["Maid", "Maid", "Signal"], true).unwrap();
+        let files: BTreeMap<_, _> = files.into_iter().collect();
+        assert_eq!(files.len(), 6);
+        assert_eq!(
+            files["vendor/Trove.luau"],
+            include_bytes!("../../../vendor/trove/init.luau")
+        );
+        assert_eq!(
+            files["vendor/SignalPlus.luau"],
+            include_bytes!("../../../vendor/signalplus/source/init.luau")
+        );
+        assert!(
+            String::from_utf8_lossy(&files["Maid.luau"]).contains("require(\"./vendor/Trove\")")
+        );
+        let scheduler: BTreeMap<_, _> =
+            collect(&["Scheduler"], true).unwrap().into_iter().collect();
+        assert_eq!(scheduler.len(), 2);
+        assert!(
+            String::from_utf8_lossy(&scheduler["Scheduler.luau"])
+                .contains("require(\"./Services\")")
+        );
+        assert!(collect(&["missing"], false).is_err());
+    }
+}

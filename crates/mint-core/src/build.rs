@@ -1,0 +1,967 @@
+//! Minimal project build pipeline for the supported class vertical slice.
+use crate::{
+    codegen,
+    config::Config,
+    diagnostics::{Diagnostic, Diagnostics, Result, Span},
+    project_loader,
+    sourcemap::SourceMap,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+fn io_error(path: &Path, error: impl std::fmt::Display) -> Diagnostics {
+    Diagnostic::error(
+        "MINT0002",
+        path,
+        "",
+        Span::default(),
+        format!("I/O error: {error}"),
+        "check the project paths and permissions",
+    )
+    .into()
+}
+fn discover(dir: &Path, root: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    let mut entries = fs::read_dir(dir)
+        .map_err(|e| io_error(dir, e))?
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(|e| io_error(dir, e))?;
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let p = entry.path();
+        let ty = entry.file_type().map_err(|e| io_error(&p, e))?;
+        if ty.is_symlink() {
+            return Err(io_error(
+                &p,
+                "symbolic links in source tree are not supported",
+            ));
+        }
+        if ty.is_dir() {
+            discover(&p, root, files)?;
+        } else if ty.is_file() && p.extension().is_some_and(|e| e == "mint" || e == "luau") {
+            files.push(
+                p.strip_prefix(root)
+                    .expect("discovered under source")
+                    .to_owned(),
+            );
+        }
+    }
+    Ok(())
+}
+fn passthrough_side(path: &Path, bytes: &[u8]) -> crate::config::Side {
+    use crate::config::Side;
+    let first = bytes
+        .split(|byte| *byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    match std::str::from_utf8(first).ok().map(str::trim) {
+        Some("--@server") => Side::Server,
+        Some("--@client") => Side::Client,
+        Some("--@shared") => Side::Shared,
+        _ if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with(".server.luau")) =>
+        {
+            Side::Server
+        }
+        _ if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with(".client.luau")) =>
+        {
+            Side::Client
+        }
+        _ => Side::Shared,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildTarget {
+    Roblox,
+    Lune,
+}
+
+/// Parse and validate every input before writing any generated class.
+pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
+    build_target(root, BuildTarget::Roblox)
+}
+
+fn lune_require(from: &Path, to: &Path) -> String {
+    let from_dir = from.parent().expect("output parent");
+    let a: Vec<_> = from_dir.components().collect();
+    let b: Vec<_> = to.components().collect();
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let mut pieces = vec!["..".to_owned(); a.len() - common];
+    pieces.extend(
+        b[common..]
+            .iter()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned()),
+    );
+    if let Some(last) = pieces.last_mut()
+        && last.ends_with(".luau")
+    {
+        last.truncate(last.len() - 5);
+    }
+    let mut path = pieces.join("/");
+    if !path.starts_with('.') {
+        path = format!("./{path}");
+    }
+    format!("require({})", serde_json::to_string(&path).unwrap())
+}
+
+pub struct BuildReport {
+    pub files: Vec<PathBuf>,
+    pub warnings: Vec<Diagnostic>,
+    pub compiled: usize,
+    pub reused: usize,
+    pub written: usize,
+}
+
+pub fn build_target(root: &Path, target_kind: BuildTarget) -> Result<Vec<PathBuf>> {
+    build_report(root, target_kind).map(|report| report.files)
+}
+
+pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport> {
+    build_report_with_mode(root, target_kind, None)
+}
+
+pub fn build_report_with_mode(
+    root: &Path,
+    target_kind: BuildTarget,
+    mode: Option<crate::config::Mode>,
+) -> Result<BuildReport> {
+    let (mut config, config_diagnostics) = Config::load(root)?;
+    if let Some(mode) = mode {
+        config.mode = mode;
+    }
+    let plugins = crate::plugins::PluginSet::load(root, &config.plugins)?;
+    let mut warnings = config_diagnostics.0;
+    if target_kind == BuildTarget::Lune && config.registry == crate::config::Registry::Lazy {
+        warnings.push(
+            Diagnostic::error(
+                "MINT0603",
+                root.join("mint.config"),
+                "",
+                Span::new("", 0, 0),
+                "Lune may not allow uncached require inside a lazy registry metamethod",
+                "use registry = eager or preload modules before accessing a lazy registry",
+            )
+            .warning(),
+        );
+    }
+    let root = fs::canonicalize(root).map_err(|e| io_error(root, e))?;
+    let src = root.join(&config.src);
+    let out = root.join(&config.out);
+    let cache = root.join(&config.cache);
+    if cache.starts_with(&out)
+        || out.starts_with(&cache)
+        || cache.starts_with(&src)
+        || src.starts_with(&cache)
+    {
+        return Err(io_error(
+            &cache,
+            "cache, source and output directories must not overlap",
+        ));
+    }
+    let canonical_src = fs::canonicalize(&src).map_err(|e| io_error(&src, e))?;
+    if !canonical_src.starts_with(&root) {
+        return Err(io_error(
+            &src,
+            "source directory resolves outside the project",
+        ));
+    }
+    let mut checked = root.clone();
+    for part in config.out.components() {
+        checked.push(part);
+        match fs::symlink_metadata(&checked) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(io_error(
+                    &checked,
+                    "output directory may not contain symbolic links",
+                ));
+            }
+            Ok(meta) if !meta.is_dir() => {
+                return Err(io_error(&checked, "output component is not a directory"));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&checked).map_err(|e| io_error(&checked, e))?
+            }
+            Err(e) => return Err(io_error(&checked, e)),
+        }
+    }
+    let canonical_out = fs::canonicalize(&out).map_err(|e| io_error(&out, e))?;
+    if canonical_out.starts_with(&canonical_src) || canonical_src.starts_with(&canonical_out) {
+        return Err(io_error(
+            &out,
+            "source and output directories must not overlap",
+        ));
+    }
+    let mut files = vec![];
+    discover(&src, &src, &mut files)?;
+    let mut inputs = Vec::new();
+    let mut outputs = Vec::new();
+    let mut maps = Vec::new();
+    let mut artifacts = Vec::new();
+    let mut compiled_count = 0;
+    let mut reused_count = 0;
+    let compiler_hash = std::env::current_exe()
+        .ok()
+        .and_then(|path| fs::read(path).ok())
+        .map(|bytes| crate::storage::hash(&bytes));
+    for rel in files {
+        let path = src.join(&rel);
+        if path.extension().is_some_and(|e| e == "luau") {
+            let bytes = fs::read(&path).map_err(|e| io_error(&path, e))?;
+            let side = passthrough_side(&path, &bytes);
+            outputs.push((out.join(side.as_str()).join(&rel), bytes));
+        } else {
+            let source = fs::read_to_string(&path).map_err(|e| io_error(&path, e))?;
+            inputs.push((path, source));
+        }
+    }
+    // Index the complete project first so forward references, duplicate names,
+    // side violations and inheritance cycles are detected before emitting files.
+    let (index, parsed) =
+        project_loader::index_sources_with_plugins(&inputs, config.default_side.clone(), &plugins)?;
+    if config.tags_strict {
+        for (id, class) in parsed.iter().enumerate() {
+            for tag in class
+                .header
+                .schema
+                .tags
+                .iter()
+                .chain(&class.header.schema.tracked_tags)
+            {
+                if !config.tags.contains(tag) {
+                    let (path, source) = &inputs[id];
+                    let start = crate::lexer::tokenize(path, source)?
+                        .iter()
+                        .find(|token| {
+                            !token.trivia
+                                && token.text == tag
+                                && token.span.start < class.header.member_offset
+                        })
+                        .map_or(0, |token| token.span.start);
+                    return Err(Diagnostic::error(
+                        "MINT0731",
+                        path,
+                        source,
+                        Span::new(source, start, start + tag.len()),
+                        format!("tag '{tag}' is not declared in mint.config"),
+                        "add it to the tags list or disable tagsStrict",
+                    )
+                    .into());
+                }
+            }
+        }
+    }
+    let parents: Vec<Option<usize>> = parsed
+        .iter()
+        .enumerate()
+        .map(|(id, class)| {
+            let schema = &class.header.schema;
+            if schema.parent == "Object" {
+                None
+            } else {
+                let relative = inputs[id]
+                    .0
+                    .parent()
+                    .unwrap_or(Path::new(""))
+                    .join(&schema.parent)
+                    .with_extension("mint");
+                index
+                    .resolve(&schema.parent, &schema.side)
+                    .or_else(|| inputs.iter().position(|(p, _)| *p == relative))
+            }
+        })
+        .collect();
+    for (id, class) in parsed.iter().enumerate() {
+        plugins.validate_component_init(
+            &inputs[id].0,
+            &inputs[id].1,
+            class,
+            parents[id].map(|parent| &parsed[parent]),
+        )?;
+    }
+    let output_path = |id: usize| {
+        let rel = inputs[id]
+            .0
+            .strip_prefix(&src)
+            .expect("source under project src");
+        let mut target = out.join(parsed[id].header.schema.side.as_str()).join(rel);
+        target.set_extension("luau");
+        target
+    };
+    // Every Mint class derives from Object, even when it has no hooks.
+    let uses_runtime: Vec<bool> = parsed
+        .iter()
+        .map(|class| class.header.kind == crate::parser::FileKind::Class)
+        .collect();
+    let uses_maid: Vec<bool> = parsed
+        .iter()
+        .enumerate()
+        .map(|(id, class)| {
+            class.header.schema.uses_maid
+                || parents[id].is_some_and(|parent| {
+                    parsed[parent].header.schema.uses_maid
+                        || class.header.schema.ons.iter().any(|handler| {
+                            parsed[parent]
+                                .header
+                                .schema
+                                .signals
+                                .iter()
+                                .any(|signal| signal.name == handler.target)
+                        })
+                })
+        })
+        .collect();
+    let uses_scheduler: Vec<bool> = parsed
+        .iter()
+        .map(|class| {
+            class.header.schema.ons.iter().any(|handler| {
+                crate::schedule::event_kind(&handler.target)
+                    == Some(crate::schedule::EventKind::RunService)
+            })
+        })
+        .collect();
+    let uses_phase: Vec<bool> = parsed
+        .iter()
+        .map(|class| {
+            class.header.schema.ons.iter().any(|handler| {
+                crate::schedule::event_kind(&handler.target)
+                    == Some(crate::schedule::EventKind::Phase)
+            })
+        })
+        .collect();
+    let pooled_descendants: Vec<bool> = (0..parsed.len())
+        .map(|ancestor| {
+            parsed.iter().enumerate().any(|(id, class)| {
+                let mut next = parents[id];
+                while let Some(parent) = next {
+                    if parent == ancestor && class.header.pooled {
+                        return true;
+                    }
+                    next = parents[parent];
+                }
+                false
+            })
+        })
+        .collect();
+    let builtin_uses: Vec<Vec<String>> = parsed
+        .iter()
+        .enumerate()
+        .map(|(id, class)| {
+            crate::builtins::used(
+                &inputs[id].0,
+                &inputs[id].1,
+                class,
+                &index,
+                parents[id].map(|parent| &parsed[parent]),
+                &plugins,
+            )
+        })
+        .collect::<Result<_>>()?;
+    let uses_mint: Vec<bool> = inputs
+        .iter()
+        .enumerate()
+        .map(|(id, (path, source))| {
+            uses_phase[id]
+                || !parsed[id].header.schema.tracked_tags.is_empty()
+                || parents[id]
+                    .is_some_and(|parent| !parsed[parent].header.schema.tracked_tags.is_empty())
+                || (config.mode == crate::config::Mode::Debug && uses_scheduler[id])
+                || crate::lexer::tokenize(path, source).is_ok_and(|tokens| {
+                    tokens
+                        .iter()
+                        .any(|token| !token.trivia && token.text == "Mint")
+                })
+        })
+        .collect();
+    const PLUGIN_RUNTIME: [&str; 11] = [
+        "Services",
+        "Signal",
+        "Mint",
+        "Object",
+        "Maid",
+        "Scheduler",
+        "Pool",
+        "Timer",
+        "Spring",
+        "TweenHelper",
+        "TableUtil",
+    ];
+    let provided_used: Vec<_> = plugins
+        .plugins
+        .iter()
+        .flat_map(|plugin| &plugin.modules)
+        .filter(|module| {
+            builtin_uses
+                .iter()
+                .any(|names| names.contains(&module.name))
+        })
+        .collect();
+    let plugin_dependencies: Vec<&str> = PLUGIN_RUNTIME
+        .into_iter()
+        .filter(|name| {
+            provided_used
+                .iter()
+                .any(|module| module.source.contains(&format!("__MINT_REQUIRE_{name}__")))
+        })
+        .collect();
+    let server_schedule = crate::schedule::build(crate::config::Side::Server, &inputs, &parsed)?;
+    let client_schedule = crate::schedule::build(crate::config::Side::Client, &inputs, &parsed)?;
+    if uses_scheduler.iter().any(|used| *used) || uses_phase.iter().any(|used| *used) {
+        outputs.push((
+            out.join("server/MintSchedule.luau"),
+            crate::schedule::emit(&server_schedule).into_bytes(),
+        ));
+        outputs.push((
+            out.join("client/MintSchedule.luau"),
+            crate::schedule::emit(&client_schedule).into_bytes(),
+        ));
+        outputs.push((
+            out.join("shared/Mint/MintSchedule.luau"),
+            crate::schedule::emit_combined(
+                &server_schedule,
+                &client_schedule,
+                target_kind == BuildTarget::Lune,
+            )
+            .into_bytes(),
+        ));
+    }
+    let uses_signal: Vec<bool> = parsed
+        .iter()
+        .map(|class| !class.header.schema.signals.is_empty())
+        .collect();
+    if uses_runtime.iter().any(|used| *used)
+        || config.bootstrap
+        || uses_mint.iter().any(|used| *used)
+        || builtin_uses.iter().any(|names| !names.is_empty())
+    {
+        let mut modules = vec![];
+        if uses_runtime.iter().any(|used| *used) {
+            modules.push("Object");
+        }
+        if config.bootstrap || uses_mint.iter().any(|used| *used) {
+            modules.push("Mint");
+        }
+        if uses_scheduler.iter().any(|used| *used) || uses_phase.iter().any(|used| *used) {
+            modules.push("Services");
+        }
+        if uses_maid.iter().any(|used| *used) {
+            modules.push("Maid");
+        }
+        if uses_signal.iter().any(|used| *used) {
+            modules.push("Signal");
+        }
+        if uses_scheduler.iter().any(|used| *used) {
+            modules.push("Scheduler");
+        }
+        if parsed.iter().any(|class| class.header.pooled) {
+            modules.push("Pool");
+        }
+        modules.extend(plugin_dependencies.iter().copied());
+        for names in &builtin_uses {
+            for name in names {
+                if plugins.module(name).is_none() {
+                    modules.push(name.as_str());
+                }
+            }
+        }
+        for (name, contents) in
+            crate::runtime_assets::collect(&modules, target_kind == BuildTarget::Lune)?
+        {
+            outputs.push((out.join("shared/Mint").join(name), contents));
+        }
+    }
+    for module in provided_used {
+        let module_path = out
+            .join(module.side.as_str())
+            .join("Mint")
+            .join(format!("{}.luau", module.name));
+        let rojo = if target_kind == BuildTarget::Roblox && !plugin_dependencies.is_empty() {
+            Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
+        } else {
+            None
+        };
+        let mut contents = module.source.clone();
+        for dependency in &plugin_dependencies {
+            let marker = format!("__MINT_REQUIRE_{dependency}__");
+            if contents.contains(&marker) {
+                let target = out.join("shared/Mint").join(format!("{dependency}.luau"));
+                let require = if let Some(rojo) = &rojo {
+                    rojo.module_require(
+                        &module_path,
+                        &target,
+                        &module.side,
+                        &crate::config::Side::Shared,
+                        config.client_wait_for_child,
+                    )?
+                } else {
+                    lune_require(&module_path, &target)
+                };
+                contents = contents.replace(&marker, &require);
+            }
+        }
+        let unresolved = crate::lexer::tokenize(&module.path, &contents)?
+            .into_iter()
+            .find(|token| !token.trivia && token.text.starts_with("__MINT_REQUIRE_"));
+        if let Some(token) = unresolved {
+            return Err(Diagnostic::error(
+                "MINT0001",
+                &module.path,
+                &contents,
+                token.span,
+                format!("unknown runtime dependency placeholder '{}'", token.text),
+                "use a supported __MINT_REQUIRE_<runtime module>__ placeholder",
+            )
+            .into());
+        }
+        outputs.push((module_path, contents.into_bytes()));
+    }
+    for (id, ((path, source), class)) in inputs.iter().zip(parsed.iter()).enumerate() {
+        let import_ids: Vec<_> = index.value_imports_from(id).collect();
+        let needs_require = parents[id].is_some()
+            || !import_ids.is_empty()
+            || uses_runtime[id]
+            || !builtin_uses[id].is_empty();
+        let rojo = if target_kind == BuildTarget::Roblox && needs_require {
+            Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
+        } else {
+            None
+        };
+        let require_for = |other: usize| -> Result<String> {
+            if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &output_path(other),
+                    &class.header.schema.side,
+                    &parsed[other].header.schema.side,
+                    config.client_wait_for_child,
+                )
+            } else {
+                Ok(lune_require(&output_path(id), &output_path(other)))
+            }
+        };
+        let require = parents[id].map(require_for).transpose()?;
+        let parent = parents[id].map(|parent| codegen::Parent {
+            class: &parsed[parent],
+            require: require.as_deref().unwrap(),
+        });
+        let import_requires: Vec<_> = import_ids
+            .iter()
+            .map(|other| require_for(*other))
+            .collect::<Result<_>>()?;
+        let imports: Vec<_> = import_ids
+            .iter()
+            .zip(&import_requires)
+            .map(|(other, require)| codegen::Import {
+                name: parsed[*other]
+                    .header
+                    .schema
+                    .class_name
+                    .as_deref()
+                    .expect("named class reference"),
+                require,
+            })
+            .collect();
+        let builtin_requires: Vec<String> = builtin_uses[id]
+            .iter()
+            .map(|name| {
+                let side = plugins
+                    .module(name)
+                    .map_or(crate::config::Side::Shared, |module| module.side.clone());
+                let target = out
+                    .join(side.as_str())
+                    .join("Mint")
+                    .join(format!("{name}.luau"));
+                if let Some(rojo) = &rojo {
+                    rojo.module_require(
+                        &output_path(id),
+                        &target,
+                        &class.header.schema.side,
+                        &side,
+                        config.client_wait_for_child,
+                    )
+                } else {
+                    Ok(lune_require(&output_path(id), &target))
+                }
+            })
+            .collect::<Result<_>>()?;
+        let builtin_imports: Vec<codegen::Import<'_>> = builtin_uses[id]
+            .iter()
+            .zip(&builtin_requires)
+            .map(|(name, require)| codegen::Import { name, require })
+            .collect();
+        let object_require = if uses_runtime[id] {
+            let object_path = out.join("shared/Mint/Object.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &object_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &object_path)
+            })
+        } else {
+            None
+        };
+        let pool_require = if class.header.pooled {
+            let pool_path = out.join("shared/Mint/Pool.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &pool_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &pool_path)
+            })
+        } else {
+            None
+        };
+        let maid_require = if uses_maid[id] {
+            let maid_path = out.join("shared/Mint/Maid.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &maid_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &maid_path)
+            })
+        } else {
+            None
+        };
+        let signal_require = if uses_signal[id] {
+            let signal_path = out.join("shared/Mint/Signal.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &signal_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &signal_path)
+            })
+        } else {
+            None
+        };
+        let scheduler_require = if uses_scheduler[id] {
+            let scheduler_path = out.join("shared/Mint/Scheduler.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &scheduler_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &scheduler_path)
+            })
+        } else {
+            None
+        };
+        let schedule_require = if uses_scheduler[id] || uses_phase[id] {
+            let schedule_path = out.join("shared/Mint/MintSchedule.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &schedule_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &schedule_path)
+            })
+        } else {
+            None
+        };
+        let mint_require = if uses_mint[id] {
+            let mint_path = out.join("shared/Mint/Mint.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &mint_path,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &mint_path)
+            })
+        } else {
+            None
+        };
+        let enums: Vec<(String, Vec<String>)> = parsed
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| {
+                class.header.schema.side.sees(&candidate.header.schema.side)
+                    && candidate.header.kind == crate::parser::FileKind::Enum
+            })
+            .map(|(other, _)| {
+                crate::data_file::parse(&inputs[other].0, &inputs[other].1).map(|data| {
+                    (
+                        data.name,
+                        data.members.into_iter().map(|member| member.name).collect(),
+                    )
+                })
+            })
+            .collect::<Result<_>>()?;
+        let tag_classes: Vec<(&str, bool)> = parsed
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| class.header.schema.side.sees(&candidate.header.schema.side))
+            .filter_map(|(other, candidate)| {
+                candidate.header.schema.class_name.as_deref().map(|name| {
+                    let dynamic = candidate.header.schema.dynamic_tags
+                        || parents[other]
+                            .is_some_and(|parent| parsed[parent].header.schema.dynamic_tags);
+                    (name, dynamic)
+                })
+            })
+            .collect();
+        let target = output_path(id);
+        let mut map_path = cache
+            .join("maps")
+            .join(target.strip_prefix(&out).expect("output under root"));
+        map_path.set_extension("mintmap");
+        let mut artifact_path = cache
+            .join("artifacts")
+            .join(target.strip_prefix(&out).expect("output under root"));
+        artifact_path.set_extension("mintcache");
+        let dependencies: Vec<_> = index
+            .imports_from(id)
+            .map(|dep| &parsed[dep].header.schema)
+            .collect();
+        let service_names: Vec<_> = index.services_from(id).collect();
+        let import_key: Vec<_> = imports
+            .iter()
+            .map(|import| (import.name, import.require))
+            .collect();
+        let key = serde_json::to_string(&serde_json::json!({
+            "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config, "plugins": plugins,
+            "source": source, "path": path, "dependencies": dependencies,
+            "parentRequire": require, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
+            "usedAsParent": parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
+        }))
+        .expect("cache key serializes");
+        let cached = if compiler_hash.is_some() {
+            crate::storage::load_artifact(&root, &artifact_path, &key)?
+        } else {
+            None
+        };
+        let entry = if let Some(entry) = cached {
+            reused_count += 1;
+            entry
+        } else {
+            compiled_count += 1;
+            let (output, offsets) = if class.header.kind == crate::parser::FileKind::Class {
+                let (output, _compiled, offsets) = codegen::compile_project(
+                    path,
+                    source,
+                    config.default_side.clone(),
+                    parent,
+                    parents.contains(&Some(id)),
+                    &imports,
+                    &service_names,
+                    object_require
+                        .as_deref()
+                        .map(|object_require| codegen::Runtime {
+                            object_require,
+                            plugins: &plugins,
+                            pool_require: pool_require.as_deref(),
+                            pooled_descendants: pooled_descendants[id],
+                            maid_require: maid_require.as_deref(),
+                            signal_require: signal_require.as_deref(),
+                            scheduler_require: scheduler_require.as_deref(),
+                            schedule_require: schedule_require.as_deref(),
+                            mint_require: mint_require.as_deref(),
+                            strict_tags: config.tags_strict.then_some(config.tags.as_slice()),
+                            tag_classes: &tag_classes,
+                            enums: &enums,
+                            builtins: &builtin_imports,
+                            read_modifier: config.use_read_modifier,
+                            debug: config.mode == crate::config::Mode::Debug,
+                        }),
+                )?;
+                (output, offsets)
+            } else {
+                crate::data_file::emit_with_imports(
+                    path,
+                    source,
+                    &imports,
+                    &service_names,
+                    &builtin_imports,
+                )?
+            };
+            let source_rel = path
+                .strip_prefix(&root)
+                .expect("source under root")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let mut map = SourceMap::from_offsets(source_rel, source, &output, &offsets, class);
+            if class.header.kind == crate::parser::FileKind::Struct {
+                let data = crate::data_file::parse(path, source)?;
+                for member in data
+                    .members
+                    .iter()
+                    .filter(|member| member.default.is_some())
+                {
+                    let prefix = format!("    if {} == nil then ", member.name);
+                    if let Some((line, _)) = output
+                        .lines()
+                        .enumerate()
+                        .find(|(_, line)| line.starts_with(&prefix))
+                    {
+                        map.map_generated_line(
+                            line + 1,
+                            member.span.line,
+                            format!("{}.new.{}", data.name, member.name),
+                        );
+                    }
+                }
+            }
+            let map = serde_json::to_string_pretty(&map).expect("source map serializes");
+            crate::storage::Artifact {
+                version: 1,
+                hash: crate::storage::hash(key.as_bytes()),
+                key,
+                output_hash: crate::storage::hash(output.as_bytes()),
+                map_hash: crate::storage::hash(map.as_bytes()),
+                output,
+                map,
+            }
+        };
+        warnings.extend(codegen::initialization_warnings(path, source, class));
+        let artifact = serde_json::to_vec(&entry).expect("artifact serializes");
+        outputs.push((target, entry.output.into_bytes()));
+        maps.push((map_path, entry.map.into_bytes()));
+        artifacts.push((artifact_path, artifact));
+    }
+    // Registry membership follows className visibility, not file names.
+    for side in [
+        crate::config::Side::Shared,
+        crate::config::Side::Server,
+        crate::config::Side::Client,
+    ] {
+        let registry_path = out
+            .join(side.as_str())
+            .join(format!("{}.luau", config.registry_name));
+        let visible: Vec<_> = parsed
+            .iter()
+            .enumerate()
+            .filter(|(_, class)| {
+                class.header.schema.class_name.is_some() && side.sees(&class.header.schema.side)
+            })
+            .collect();
+        let rojo = if target_kind == BuildTarget::Roblox && !visible.is_empty() {
+            Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
+        } else {
+            None
+        };
+        let mut entries = Vec::new();
+        for (id, class) in visible {
+            let require = if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &registry_path,
+                    &output_path(id),
+                    &side,
+                    &class.header.schema.side,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&registry_path, &output_path(id))
+            };
+            entries.push(crate::registry::Entry {
+                name: class.header.schema.class_name.clone().unwrap(),
+                require,
+            });
+        }
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let contents = crate::registry::emit(config.registry, &entries);
+        outputs.push((registry_path, contents.into_bytes()));
+    }
+    if config.bootstrap {
+        for side in [crate::config::Side::Server, crate::config::Side::Client] {
+            let suffix = if side == crate::config::Side::Server {
+                "server"
+            } else {
+                "client"
+            };
+            let bootstrap = out
+                .join(side.as_str())
+                .join(format!("MintBootstrap.{suffix}.luau"));
+            let rojo = if target_kind == BuildTarget::Roblox {
+                Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
+            } else {
+                None
+            };
+            let require_for =
+                |target: &Path, target_side: &crate::config::Side| -> Result<String> {
+                    if let Some(rojo) = &rojo {
+                        rojo.module_require(
+                            &bootstrap,
+                            target,
+                            &side,
+                            target_side,
+                            config.client_wait_for_child,
+                        )
+                    } else {
+                        Ok(lune_require(&bootstrap, target))
+                    }
+                };
+            let mint = require_for(
+                &out.join("shared/Mint/Mint.luau"),
+                &crate::config::Side::Shared,
+            )?;
+            let registry = require_for(
+                &out.join(side.as_str())
+                    .join(format!("{}.luau", config.registry_name)),
+                &side,
+            )?;
+            let mut contents = format!(
+                "--!strict\n-- [mint] generated bootstrap\nif not game:IsLoaded() then game.Loaded:Wait() end\nlocal Mint = {mint}\nlocal _ = {registry}\n"
+            );
+            for (id, class) in parsed
+                .iter()
+                .enumerate()
+                .filter(|(_, class)| side.sees(&class.header.schema.side))
+            {
+                let require = require_for(&output_path(id), &class.header.schema.side)?;
+                contents.push_str(&format!("local _ = {require}\n"));
+            }
+            contents.push_str(&format!(
+                "Mint.runPhases({})\n",
+                config.startup_warn_seconds
+            ));
+            outputs.push((bootstrap, contents.into_bytes()));
+        }
+    }
+    let output_paths = outputs.iter().map(|(path, _)| path.clone()).collect();
+    let mut files = outputs;
+    files.extend(maps);
+    files.extend(artifacts);
+    let written = crate::storage::persist(&root, &out, &cache, &files)?;
+    Ok(BuildReport {
+        files: output_paths,
+        warnings,
+        compiled: compiled_count,
+        reused: reused_count,
+        written,
+    })
+}

@@ -1,0 +1,99 @@
+{
+  "name": "Mint",
+  "scopeName": "source.mint",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "name": "storage.modifier.annotation.mint",
+      "match": "@[A-Za-z_][A-Za-z0-9_]*"
+    },
+    {
+      "name": "keyword.control.mint",
+      "match": "\\b(?:className|override|priority|reactive|dynamic|extends|private|service|tracked|before|pooled|signal|static|struct|after|match|case|enum|func|name|tags|var|is|on)\\b"
+    },
+    {
+      "include": "source.luau"
+    },
+    {
+      "include": "#luau-minimal"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.luau",
+          "begin": "--\\[\\[",
+          "end": "\\]\\]"
+        },
+        {
+          "name": "comment.line.double-dash.luau",
+          "match": "--.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.luau",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "match": "\\\\.",
+              "name": "constant.character.escape.luau"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.luau",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "match": "\\\\.",
+              "name": "constant.character.escape.luau"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.luau",
+          "begin": "`",
+          "end": "`",
+          "patterns": [
+            {
+              "match": "\\\\.",
+              "name": "constant.character.escape.luau"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.long.luau",
+          "begin": "\\[\\[",
+          "end": "\\]\\]"
+        }
+      ]
+    },
+    "luau-minimal": {
+      "patterns": [
+        {
+          "name": "keyword.control.luau",
+          "match": "\\b(?:continue|function|elseif|export|repeat|return|break|false|local|until|while|else|then|true|type|and|end|for|nil|not|do|if|in|or)\\b"
+        },
+        {
+          "name": "constant.numeric.luau",
+          "match": "\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?)\\b"
+        },
+        {
+          "name": "support.type.luau",
+          "match": "\\b(?:number|string|boolean|nil|any|unknown|never)\\b"
+        }
+      ]
+    }
+  }
+}

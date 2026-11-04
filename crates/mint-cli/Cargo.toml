@@ -1,0 +1,15 @@
+[package]
+name = "mint-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mint"
+path = "src/main.rs"
+
+[dependencies]
+mint-core = { path = "../mint-core" }
+serde_json.workspace = true
+serde.workspace = true
+notify = { version = "=6.1.1", default-features = false, features = ["macos_kqueue"] }

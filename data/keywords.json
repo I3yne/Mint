@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "contextual": true,
+  "headers": [
+    "extends",
+    "className",
+    "name",
+    "tags",
+    "dynamic",
+    "tracked",
+    "pooled",
+    "service"
+  ],
+  "declarations": [
+    "var",
+    "func",
+    "private",
+    "static",
+    "override",
+    "reactive",
+    "signal",
+    "on",
+    "enum",
+    "struct"
+  ],
+  "body": [
+    "is",
+    "match",
+    "case"
+  ],
+  "order": [
+    "before",
+    "after",
+    "priority"
+  ],
+  "annotations": [
+    "server",
+    "client",
+    "ready"
+  ],
+  "reservedPluginAnnotations": [
+    "remote",
+    "replicated",
+    "component"
+  ],
+  "luau": [
+    "and",
+    "break",
+    "do",
+    "else",
+    "elseif",
+    "end",
+    "false",
+    "for",
+    "function",
+    "if",
+    "in",
+    "local",
+    "nil",
+    "not",
+    "or",
+    "repeat",
+    "return",
+    "then",
+    "true",
+    "until",
+    "while",
+    "continue",
+    "type",
+    "export"
+  ],
+  "note": "Contextual keywords remain valid identifiers outside their declaration positions."
+}

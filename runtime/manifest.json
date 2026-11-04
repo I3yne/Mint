@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "modules": {
+    "Services": {
+      "dependencies": []
+    },
+    "TableUtil": {
+      "dependencies": []
+    },
+    "Mint": {
+      "dependencies": [
+        "Signal"
+      ]
+    },
+    "Object": {
+      "dependencies": []
+    },
+    "Maid": {
+      "dependencies": [
+        "vendor/Trove"
+      ]
+    },
+    "Signal": {
+      "dependencies": [
+        "vendor/SignalPlus"
+      ]
+    },
+    "vendor/Trove": {
+      "dependencies": []
+    },
+    "vendor/SignalPlus": {
+      "dependencies": []
+    },
+    "Scheduler": {
+      "dependencies": [
+        "Services"
+      ]
+    },
+    "Timer": {
+      "dependencies": [
+        "Services"
+      ]
+    },
+    "Spring": {
+      "dependencies": []
+    },
+    "TweenHelper": {
+      "dependencies": [
+        "Services"
+      ]
+    },
+    "Pool": {
+      "dependencies": []
+    }
+  }
+}

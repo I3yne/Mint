@@ -1,0 +1,310 @@
+//! Resolve generated filesystem modules through the configured Rojo project.
+use crate::{
+    config::{Side, valid_identifier},
+    diagnostics::{Diagnostic, Diagnostics, Result, Span},
+};
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Clone, Debug)]
+struct Mapping {
+    path: PathBuf,
+    instance: Vec<String>,
+}
+#[derive(Clone, Debug)]
+pub struct RojoMap {
+    mappings: Vec<Mapping>,
+    project: PathBuf,
+}
+
+fn normalize(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                result.pop();
+            }
+            other => result.push(other.as_os_str()),
+        }
+    }
+    result
+}
+fn invalid(project: &Path, message: impl Into<String>) -> Diagnostics {
+    Diagnostic::error(
+        "MINT0602",
+        project,
+        "",
+        Span::new("", 0, 0),
+        message,
+        "map each output side in the configured Rojo project",
+    )
+    .into()
+}
+impl RojoMap {
+    pub fn load(project: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(project)
+            .map_err(|e| invalid(project, format!("cannot read Rojo project: {e}")))?;
+        let json: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| invalid(project, format!("invalid Rojo project JSON: {e}")))?;
+        let tree = json
+            .get("tree")
+            .and_then(|v| v.as_object())
+            .ok_or_else(|| invalid(project, "Rojo project must contain an object tree"))?;
+        let root = project.parent().unwrap_or(Path::new("."));
+        let mut mappings = Vec::new();
+        fn visit(
+            node: &serde_json::Map<String, serde_json::Value>,
+            root: &Path,
+            instance: &mut Vec<String>,
+            mappings: &mut Vec<Mapping>,
+        ) {
+            if let Some(path) = node.get("$path").and_then(|v| v.as_str()) {
+                mappings.push(Mapping {
+                    path: normalize(&root.join(path)),
+                    instance: instance.clone(),
+                });
+            }
+            for (name, value) in node {
+                if !name.starts_with('$')
+                    && let Some(child) = value.as_object()
+                {
+                    instance.push(name.clone());
+                    visit(child, root, instance, mappings);
+                    instance.pop();
+                }
+            }
+        }
+        visit(tree, root, &mut Vec::new(), &mut mappings);
+        Ok(Self {
+            mappings,
+            project: project.to_owned(),
+        })
+    }
+    fn instance_path(&self, output: &Path) -> Result<Vec<String>> {
+        let output = normalize(output);
+        let candidates: Vec<_> = self
+            .mappings
+            .iter()
+            .filter_map(|mapping| {
+                output
+                    .strip_prefix(&mapping.path)
+                    .ok()
+                    .map(|rel| (mapping, rel))
+            })
+            .collect();
+        let Some(length) = candidates
+            .iter()
+            .map(|(mapping, _)| mapping.path.components().count())
+            .max()
+        else {
+            return Err(invalid(
+                &self.project,
+                format!("{} is not mapped by the Rojo project", output.display()),
+            ));
+        };
+        let nearest: Vec<_> = candidates
+            .into_iter()
+            .filter(|(mapping, _)| mapping.path.components().count() == length)
+            .collect();
+        if nearest.len() != 1 {
+            return Err(invalid(
+                &self.project,
+                format!("{} has ambiguous Rojo mappings", output.display()),
+            ));
+        }
+        let (mapping, relative) = nearest[0];
+        let mut instance = mapping.instance.clone();
+        instance.extend(
+            relative
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+        );
+        if mapping.path == output {
+            // A project may map an individual file; its virtual node already names it.
+        } else if let Some(last) = instance.last_mut()
+            && let Some(stem) = last
+                .strip_suffix(".luau")
+                .or_else(|| last.strip_suffix(".lua"))
+        {
+            *last = stem.to_owned();
+        }
+        if instance.len() < 2 {
+            return Err(invalid(
+                &self.project,
+                "mapped module must be under a DataModel service",
+            ));
+        }
+        Ok(instance)
+    }
+    pub fn module_require(
+        &self,
+        from: &Path,
+        to: &Path,
+        from_side: &Side,
+        to_side: &Side,
+        wait: bool,
+    ) -> Result<String> {
+        let from = self.instance_path(from)?;
+        let to = self.instance_path(to)?;
+        let wait = wait && *from_side == Side::Client && *to_side == Side::Shared;
+        let mut expr = if from[0] == to[0] && !wait {
+            let dir = &from[..from.len() - 1];
+            let common = dir.iter().zip(&to).take_while(|(a, b)| a == b).count();
+            let mut s = "script.Parent".to_owned();
+            for _ in common..dir.len() {
+                s.push_str(".Parent");
+            }
+            for part in &to[common..] {
+                access(&mut s, part);
+            }
+            s
+        } else {
+            let mut s = format!(
+                "game:GetService({})",
+                serde_json::to_string(&to[0]).unwrap()
+            );
+            for part in &to[1..] {
+                if wait {
+                    s.push_str(&format!(
+                        ":WaitForChild({})",
+                        serde_json::to_string(part).unwrap()
+                    ));
+                } else {
+                    access(&mut s, part);
+                }
+            }
+            s
+        };
+        if wait {
+            expr.push_str(" :: ModuleScript");
+        }
+        Ok(format!("require({expr})"))
+    }
+}
+fn access(expr: &mut String, part: &str) {
+    if valid_identifier(part)
+        && !matches!(
+            part,
+            "and"
+                | "break"
+                | "do"
+                | "else"
+                | "elseif"
+                | "end"
+                | "false"
+                | "for"
+                | "function"
+                | "if"
+                | "in"
+                | "local"
+                | "nil"
+                | "not"
+                | "or"
+                | "repeat"
+                | "return"
+                | "then"
+                | "true"
+                | "until"
+                | "while"
+        )
+    {
+        expr.push('.');
+        expr.push_str(part);
+    } else {
+        expr.push_str(&format!("[{}]", serde_json::to_string(part).unwrap()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn map() -> RojoMap {
+        RojoMap {
+            project: "/p/default.project.json".into(),
+            mappings: vec![
+                Mapping {
+                    path: "/p/out/shared".into(),
+                    instance: vec!["ReplicatedStorage".into(), "Shared".into()],
+                },
+                Mapping {
+                    path: "/p/out/server".into(),
+                    instance: vec!["ServerScriptService".into(), "Server".into()],
+                },
+                Mapping {
+                    path: "/p/out/client".into(),
+                    instance: vec![
+                        "StarterPlayer".into(),
+                        "StarterPlayerScripts".into(),
+                        "Client".into(),
+                    ],
+                },
+            ],
+        }
+    }
+    #[test]
+    fn resolves_same_and_cross_root_paths() {
+        let m = map();
+        assert_eq!(
+            m.module_require(
+                Path::new("/p/out/shared/combat/A.luau"),
+                Path::new("/p/out/shared/util/B.luau"),
+                &Side::Shared,
+                &Side::Shared,
+                false
+            )
+            .unwrap(),
+            "require(script.Parent.Parent.util.B)"
+        );
+        assert_eq!(
+            m.module_require(
+                Path::new("/p/out/server/A.luau"),
+                Path::new("/p/out/shared/util/B.luau"),
+                &Side::Server,
+                &Side::Shared,
+                false
+            )
+            .unwrap(),
+            "require(game:GetService(\"ReplicatedStorage\").Shared.util.B)"
+        );
+        assert_eq!(
+            m.module_require(
+                Path::new("/p/out/client/A.luau"),
+                Path::new("/p/out/shared/util/B.luau"),
+                &Side::Client,
+                &Side::Shared,
+                true
+            )
+            .unwrap(),
+            "require(game:GetService(\"ReplicatedStorage\"):WaitForChild(\"Shared\"):WaitForChild(\"util\"):WaitForChild(\"B\") :: ModuleScript)"
+        );
+        assert!(
+            m.module_require(
+                Path::new("/p/out/client/A.luau"),
+                Path::new("/p/unmapped/B.luau"),
+                &Side::Client,
+                &Side::Shared,
+                false
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn ambiguous_mappings_fail_instead_of_guessing() {
+        let mut m = map();
+        m.mappings.push(Mapping {
+            path: "/p/out/shared".into(),
+            instance: vec!["ReplicatedStorage".into(), "Other".into()],
+        });
+        let error = m
+            .module_require(
+                Path::new("/p/out/server/A.luau"),
+                Path::new("/p/out/shared/B.luau"),
+                &Side::Server,
+                &Side::Shared,
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(error.0[0].code, "MINT0602");
+        assert!(error.0[0].message.contains("ambiguous"));
+    }
+}

@@ -1,0 +1,8 @@
+-- schema fields from plugin template
+{% for field in class.fields %}-- {{ field.name }}
+{% endfor %}
+{{ class.name }}.__pluginMarker = true
+{% if class.annotations %}-- class annotation: {{ class.annotationArgs.decorate }}
+{% endif %}{% for field in class.fields %}{% if field.annotations %}-- annotated field: {{ field.name }} {{ field.annotationArgs.mark }}
+{% endif %}{% endfor %}{% for method in class.methods %}{% if method.annotations %}-- annotated method: {{ method.name }} {{ method.annotationArgs.trace }}
+{% endif %}{% endfor %}

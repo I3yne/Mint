@@ -1,0 +1,120 @@
+//! Versioned class schema shared by the index, CLI, extension, and plugins.
+use crate::config::Side;
+use serde::Serialize;
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClassSchema {
+    pub schema_version: u32,
+    pub name: String,
+    pub file: String,
+    pub side: Side,
+    pub parent: String,
+    pub class_name: Option<String>,
+    pub tags: Vec<String>,
+    pub dynamic_tags: bool,
+    pub tracked_tags: Vec<String>,
+    pub annotations: Vec<String>,
+    pub annotation_args: std::collections::BTreeMap<String, String>,
+    pub fields: Vec<Field>,
+    pub methods: Vec<Method>,
+    pub signals: Vec<Signal>,
+    pub ons: Vec<Handler>,
+    pub uses_maid: bool,
+}
+impl ClassSchema {
+    pub fn new(name: impl Into<String>, file: impl Into<String>, side: Side) -> Self {
+        Self {
+            schema_version: 1,
+            name: name.into(),
+            file: file.into(),
+            side,
+            parent: "Object".into(),
+            class_name: None,
+            tags: vec![],
+            dynamic_tags: false,
+            tracked_tags: vec![],
+            annotations: vec![],
+            annotation_args: Default::default(),
+            fields: vec![],
+            methods: vec![],
+            signals: vec![],
+            ons: vec![],
+            uses_maid: false,
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Parameter {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub type_name: Option<String>,
+    pub default: Option<String>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Field {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub type_name: Option<String>,
+    pub private: bool,
+    #[serde(rename = "static")]
+    pub is_static: bool,
+    pub reactive: bool,
+    pub ready: bool,
+    pub annotations: Vec<String>,
+    #[serde(rename = "annotationArgs")]
+    pub annotation_args: std::collections::BTreeMap<String, String>,
+    pub line: usize,
+}
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MethodKind {
+    Public,
+    Private,
+    Static,
+    Override,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Method {
+    pub name: String,
+    pub kind: MethodKind,
+    pub params: Vec<Parameter>,
+    pub returns: Option<String>,
+    pub annotations: Vec<String>,
+    #[serde(rename = "annotationArgs")]
+    pub annotation_args: std::collections::BTreeMap<String, String>,
+    pub line: usize,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Signal {
+    pub name: String,
+    pub params: Vec<Parameter>,
+    pub line: usize,
+}
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Order {
+    pub before: Vec<String>,
+    pub after: Vec<String>,
+    pub priority: Option<i32>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Handler {
+    pub target: String,
+    pub params: Vec<Parameter>,
+    pub order: Order,
+    pub line: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stable_schema_defaults() {
+        let schema = ClassSchema::new("Player", "src/Player.mint", Side::Shared);
+        let value = serde_json::to_value(schema).unwrap();
+        assert_eq!(value["schemaVersion"], 1);
+        assert_eq!(value["side"], "shared");
+        assert_eq!(value["parent"], "Object");
+        assert!(value["fields"].as_array().unwrap().is_empty());
+    }
+}

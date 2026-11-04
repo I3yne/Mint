@@ -1,0 +1,170 @@
+[
+  {
+    "package": "ariadne-0.6.0",
+    "repository": "zesterer/ariadne",
+    "revision": "afeff531d1571316cbe23cf41cc23be0a117be8e",
+    "archive_sha256": "30607cbea5d56e8bfdd65e7e1407bfa9ef2cba25127080f31deddb916a206f09"
+  },
+  {
+    "package": "autocfg-1.5.1",
+    "repository": "cuviper/autocfg",
+    "revision": "2799b09c24e6632f8e653c5cd8fc303e85a906ba",
+    "archive_sha256": "d53c5c11758ba60802fe9a5f4b8f82f6ed78104149c75aa7a486f729d1d4f578"
+  },
+  {
+    "package": "bytecount-0.6.9",
+    "repository": "llogiq/bytecount",
+    "revision": "f06647f90a45ab302d9423dbe85019d595abf8c2",
+    "archive_sha256": "81c302a5e686056f00c31ac0334f0f91e03e192f9a2e90f0d34083e78bdc3811"
+  },
+  {
+    "package": "cfg-if-1.0.5",
+    "repository": "rust-lang/cfg-if",
+    "revision": "8b0a2b0fc1fa3b3741b9e72895f390cf499fe36f",
+    "archive_sha256": "4e80272557affc829e02f3b19c16db1732fd07d81e6c046809b489ba921d7594"
+  },
+  {
+    "package": "derive_more-1.0.0",
+    "repository": "JelteF/derive_more",
+    "revision": "d7f5b9e94d024790682f6fc4dcca13941cce64c8",
+    "archive_sha256": "2e353063173e90a56e68bdc7cba63cda9013b347dbf0cbe4986122831db14af2"
+  },
+  {
+    "package": "derive_more-impl-1.0.0",
+    "repository": "JelteF/derive_more",
+    "revision": "d7f5b9e94d024790682f6fc4dcca13941cce64c8",
+    "archive_sha256": "2e353063173e90a56e68bdc7cba63cda9013b347dbf0cbe4986122831db14af2"
+  },
+  {
+    "package": "full_moon-3.0.0",
+    "repository": "Kampfkarren/full-moon",
+    "revision": "60f02d5dc2236b57355557e4c306046081fc2fdd",
+    "archive_sha256": "3ca8392f1704fea9ca3f1187096ba7a66b3604b4c72e48f63da6afe44e388650"
+  },
+  {
+    "package": "full_moon_derive-0.11.0",
+    "repository": "Kampfkarren/full-moon",
+    "revision": "71fb6acfb265ba8239669d764658fd5bfcd29a6c",
+    "archive_sha256": "1786abae78762e39028ee82cd123135faf1fbe0398bb817da09eb904af55bb35"
+  },
+  {
+    "package": "hashbrown-0.12.3",
+    "repository": "rust-lang/hashbrown",
+    "revision": "1d2c1a81d1b53285decbd64410a21a90112613d7",
+    "archive_sha256": "98b693c4a83c85300135e76dc17f7372fdccfb9f0c5ad9d688e43d2cbd098e27"
+  },
+  {
+    "package": "indexmap-1.9.3",
+    "repository": "indexmap-rs/indexmap",
+    "revision": "861fad73de14b7f08d2dc56ed83607aef621b42e",
+    "archive_sha256": "e7943dc16978e21c033e46a05cbf43af96e1d39f266fac5983b41cfa598c7fe6"
+  },
+  {
+    "package": "itoa-1.0.18",
+    "repository": "dtolnay/itoa",
+    "revision": "af77385d0daf4d0e949e81f2588be2e44f69f086",
+    "archive_sha256": "faaa5e8da63c539145573e6a139b8fc1f2c92430a4dafa076a2882978af37ca3"
+  },
+  {
+    "package": "memchr-2.8.3",
+    "repository": "BurntSushi/memchr",
+    "revision": "5fdb40c054e1fff359a2f7bdf7f87a13b34b465d",
+    "archive_sha256": "e495766ab0c8d0e9781b7a852c61d21d35200533123723c4080a78bc9cc5d739"
+  },
+  {
+    "package": "paste-1.0.15",
+    "repository": "dtolnay/paste",
+    "revision": "a2c7e27875277450ed28147623ba5218dd23e732",
+    "archive_sha256": "50c6e7c69a7b19a99a7b3953a1e0163079504082290eae0ae202aa9f29eb88cf"
+  },
+  {
+    "package": "proc-macro2-1.0.107",
+    "repository": "dtolnay/proc-macro2",
+    "revision": "ed8a5497669cd63db33bf24646f261b012bbbc4a",
+    "archive_sha256": "4c08a84862c9ed28bdd262280e232262e067792a55fee2973f5a9660d1b708d3"
+  },
+  {
+    "package": "quote-1.0.47",
+    "repository": "dtolnay/quote",
+    "revision": "723dcb47d3f0ddc896e17287c8a8d3f2ea2317d5",
+    "archive_sha256": "bd85b94468225a6c4ec5c9d4eff5a3ab3b1b86af3e27496dcab40e6f11be530a"
+  },
+  {
+    "package": "serde-1.0.229",
+    "repository": "serde-rs/serde",
+    "revision": "7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8",
+    "archive_sha256": "bf75f83a1020f0d37a70221b96bd7571fdf3ec7f24838bd739704d2870629108"
+  },
+  {
+    "package": "serde_core-1.0.229",
+    "repository": "serde-rs/serde",
+    "revision": "7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8",
+    "archive_sha256": "bf75f83a1020f0d37a70221b96bd7571fdf3ec7f24838bd739704d2870629108"
+  },
+  {
+    "package": "serde_derive-1.0.229",
+    "repository": "serde-rs/serde",
+    "revision": "7fc3b4c30c94f73a96ebd1553f2b090d928fc3a8",
+    "archive_sha256": "bf75f83a1020f0d37a70221b96bd7571fdf3ec7f24838bd739704d2870629108"
+  },
+  {
+    "package": "serde_json-1.0.154",
+    "repository": "serde-rs/json",
+    "revision": "20572a6d066958542d79cdd6cf1a7cd9f0c8e1f8",
+    "archive_sha256": "d638770aea490d6b9b94b67fa14c3533778431a8715792b2fac80e7ca405d721"
+  },
+  {
+    "package": "smol_str-0.3.4",
+    "repository": "rust-analyzer/smol_str",
+    "revision": "02336c59bed57d292997c0b5a69e436785aa3be3",
+    "archive_sha256": "28fee0923b3b7d90a91186a8ad9e11a66dd9ec52be5a88e07921312164f94ae4"
+  },
+  {
+    "package": "syn-1.0.109",
+    "repository": "dtolnay/syn",
+    "revision": "bfa790b8e445dc67b7ab94d75adb1a92d6296c9a",
+    "archive_sha256": "1ddbbed83606c081aca26b6f4bbc7aa1ce0ba72efb42509f523f5b6b5cb4a813"
+  },
+  {
+    "package": "syn-2.0.119",
+    "repository": "dtolnay/syn",
+    "revision": "3295f9e9841785ac88a5e558c884854d5fb7d67f",
+    "archive_sha256": "48bcbb33e88a5cfe21b40456f63848a0e064df0e66773d2e7fa2c2eae260216a"
+  },
+  {
+    "package": "syn-3.0.9",
+    "repository": "dtolnay/syn",
+    "revision": "7c44a5565b4421035101cc16184e9af08ab5fc77",
+    "archive_sha256": "b84a77113d3dec3092f2c2107ebae30c7f50e6a08e57f2b8ad92e56a6a82323e"
+  },
+  {
+    "package": "unicode-ident-1.0.27",
+    "repository": "dtolnay/unicode-ident",
+    "revision": "c1ac3afb721f3cea6527bc2255340a04d0de3ca0",
+    "archive_sha256": "8d22265e168da4dc80a233d0757647e40f84298be64fb051f2b838f7b781bfa0"
+  },
+  {
+    "package": "unicode-width-0.2.3",
+    "repository": "unicode-rs/unicode-width",
+    "revision": "f8c8b20d0ef0102dc4c136bcd5a1b39d2aef8a69",
+    "archive_sha256": "049e72204eb7049e7e618ea9b386d2a231dc2d959bf6f0abb42980f1d1215136"
+  },
+  {
+    "package": "unicode-xid-0.2.6",
+    "repository": "unicode-rs/unicode-xid",
+    "revision": "5d50587f19713cd35f1f48e5d4d011aa9c54dbff",
+    "archive_sha256": "3a5f04806846590af47647f4ee010ca466f0dd4bcc7e39c3bf86a2fafc1f195d"
+  },
+  {
+    "package": "yansi-1.0.1",
+    "repository": "SergioBenitez/yansi",
+    "revision": "3e35184fc181fef63bc11dedb22413e821168255",
+    "archive_sha256": "f25921e53ad799330d320a78d0fadf4fe865ee0aa63c34e58b219854f81cb08d"
+  },
+  {
+    "package": "zmij-1.0.23",
+    "repository": "dtolnay/zmij",
+    "revision": "7b7cc48b58028e8af7be87e94c0c1c8936f1a57c",
+    "archive_sha256": "d5163c9ea35acce680b0534aa3ed393e22aed91b6948da539305427585eb4be7"
+  }
+]

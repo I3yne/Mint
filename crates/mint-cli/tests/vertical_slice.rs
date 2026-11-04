@@ -1,0 +1,2028 @@
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
+fn fixture() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/slice")
+}
+fn temp() -> PathBuf {
+    let p = std::env::temp_dir().join(format!(
+        "mint-test-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(p.join("src")).unwrap();
+    fs::copy(
+        fixture().join("default.project.json"),
+        p.join("default.project.json"),
+    )
+    .unwrap();
+    p
+}
+#[test]
+fn golden_build_and_schema() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::copy(
+        fixture().join("src/Warrior.mint"),
+        root.join("src/Warrior.mint"),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("out/shared/Warrior.luau")).unwrap(),
+        fs::read_to_string(fixture().join("Warrior.golden.luau")).unwrap()
+    );
+    let source = fs::read_to_string(root.join("src/Warrior.mint")).unwrap();
+    let generated = fs::read_to_string(root.join("out/shared/Warrior.luau")).unwrap();
+    assert!(generated.lines().count() >= source.lines().count());
+    let (line_index, source_line) = source
+        .lines()
+        .enumerate()
+        .find(|(_, line)| line.contains("hp -= amount"))
+        .unwrap();
+    let output_line = generated.lines().nth(line_index).unwrap();
+    assert!(output_line.contains("self.hp -= amount"));
+    let out_col = output_line.find("hp -=").unwrap() + 1;
+    let expected_col = source_line.find("hp -=").unwrap() + 1;
+    let location = format!(
+        "{}:{}:{}",
+        root.join("out/shared/Warrior.luau").display(),
+        line_index + 1,
+        out_col
+    );
+    let mapped = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["map", &location])
+        .output()
+        .unwrap();
+    assert!(
+        mapped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&mapped.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&mapped.stdout).trim(),
+        format!(
+            "{}:{}:{}",
+            root.join("src/Warrior.mint").display(),
+            line_index + 1,
+            expected_col
+        )
+    );
+    let constructor = generated
+        .lines()
+        .position(|line| line.starts_with("function Warrior.new"))
+        .unwrap()
+        + 1;
+    let location = format!(
+        "{}:{constructor}",
+        root.join("out/shared/Warrior.luau").display()
+    );
+    let mapped = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["map", &location])
+        .output()
+        .unwrap();
+    assert!(mapped.status.success());
+    let init_line = source
+        .lines()
+        .position(|line| line.starts_with("func _init"))
+        .unwrap()
+        + 1;
+    assert!(
+        String::from_utf8_lossy(&mapped.stdout)
+            .trim()
+            .ends_with(&format!("Warrior.mint:{init_line}:1"))
+    );
+    assert!(root.join(".mint/maps/shared/Warrior.mintmap").exists());
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("schema")
+        .arg(root.join("src/Warrior.mint"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let schema: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        schema["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "hp")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn error_does_not_emit_partial_outputs() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/A.mint"), "var hp := 1\n").unwrap();
+    fs::write(root.join("src/B.mint"), "var x := mystery()\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0401"));
+    assert!(!root.join("out/shared/A.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+#[test]
+fn duplicate_class_names_are_reported() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    for f in ["A", "B"] {
+        fs::write(
+            root.join(format!("src/{f}.mint")),
+            "className Warrior\nvar hp := 1\n",
+        )
+        .unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0110"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn body_errors_are_source_mapped_and_do_not_compile() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/Bad.mint"),
+        "var hp := 1\nfunc Reset()\n    local hp = 2\nend\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("MINT0311"), "{error}");
+    assert!(error.contains("Bad.mint:3:11"), "{error}");
+    assert!(!root.join("out/shared/Bad.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn inheritance_build_and_invalid_override() {
+    let root = temp();
+    let fixture = fixture().parent().unwrap().join("inheritance");
+    fs::copy(fixture.join("mint.config"), root.join("mint.config")).unwrap();
+    for name in ["Base", "Child"] {
+        fs::copy(
+            fixture.join(format!("src/{name}.mint")),
+            root.join(format!("src/{name}.mint")),
+        )
+        .unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for name in ["Base", "Child"] {
+        assert_eq!(
+            fs::read_to_string(root.join(format!("out/shared/{name}.luau"))).unwrap(),
+            fs::read_to_string(fixture.join(format!("{name}.golden.luau"))).unwrap()
+        );
+    }
+    fs::remove_dir_all(root.join("out")).unwrap();
+    fs::write(
+        root.join("src/Child.mint"),
+        "extends Base\nfunc Move(amount: number)\nend\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0210"));
+    assert!(!root.join("out/shared/Base.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn uninitialized_field_is_warning_not_build_failure() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Warn.mint"), "var uninitialized: number\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("MINT0410")
+            && stderr.contains("Warning")
+            && stderr.contains("Warn.mint:1:1"),
+        "{stderr}"
+    );
+    assert!(root.join("out/shared/Warn.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn passthrough_files_preserve_bytes_and_side_annotations() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let files: &[(&str, &[u8], &str)] = &[
+        ("A.luau", b"--@server\nthis is not parsed\xff", "server"),
+        ("B.client.luau", b"return 2\n", "client"),
+        ("C.server.luau", b"--@shared\nreturn 3\n", "shared"),
+        ("D.luau", b"return 4\n", "shared"),
+        ("E.luau", b"--@client\nreturn 5\n", "client"),
+    ];
+    for (name, contents, _) in files {
+        fs::write(root.join("src").join(name), contents).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    for (name, contents, side) in files {
+        assert_eq!(
+            fs::read(root.join("out").join(side).join(name)).unwrap(),
+            *contents
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn registries_follow_side_visibility_and_configurable_name() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("registryName = Classes", "registryName = Index");
+    fs::write(root.join("mint.config"), config).unwrap();
+    fs::write(root.join("src/Common.mint"), "className Common\n").unwrap();
+    fs::write(root.join("src/Server.mint"), "@server\nclassName Realm\n").unwrap();
+    fs::write(root.join("src/Client.mint"), "@client\nclassName Realm\n").unwrap();
+    fs::write(root.join("src/Unnamed.mint"), "var x := 1\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let shared = fs::read_to_string(root.join("out/shared/Index.luau")).unwrap();
+    let server = fs::read_to_string(root.join("out/server/Index.luau")).unwrap();
+    let client = fs::read_to_string(root.join("out/client/Index.luau")).unwrap();
+    assert!(
+        shared.contains("Common = ") && !shared.contains("Realm = ") && !shared.contains("Unnamed")
+    );
+    assert!(server.contains("Common = ") && server.contains("./Server"));
+    assert!(client.contains("Common = ") && client.contains("./Client"));
+    assert!(!root.join("out/shared/Classes.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn incremental_cache_and_manifest_cleanup_are_safe() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/First.mint"),
+        "className First\nfunc Build(): any\n return Second.new()\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Second.mint"),
+        "className Second\nfunc Get(): number\n return 1\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Other.mint"),
+        "className Other\nvar value := 1\n",
+    )
+    .unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let first = run();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(String::from_utf8_lossy(&first.stdout).contains("Compiled 3 class(es); reused 0"));
+    let generated = root.join("out/shared/First.luau");
+    let timestamp = fs::metadata(&generated).unwrap().modified().unwrap();
+    let second = run();
+    assert!(second.status.success());
+    assert!(
+        String::from_utf8_lossy(&second.stdout)
+            .contains("Compiled 0 class(es); reused 3 cached class(es); wrote 0")
+    );
+    assert_eq!(
+        timestamp,
+        fs::metadata(&generated).unwrap().modified().unwrap()
+    );
+    fs::write(
+        root.join("src/Second.mint"),
+        "className Second\nfunc Get(): number\n return 2\nend\n",
+    )
+    .unwrap();
+    let body_changed = run();
+    assert!(body_changed.status.success());
+    assert!(
+        String::from_utf8_lossy(&body_changed.stdout).contains("Compiled 1 class(es); reused 2")
+    );
+    fs::write(
+        root.join("src/Second.mint"),
+        "className Second\nvar extra := 2\nfunc Get(): number\n return 2\nend\n",
+    )
+    .unwrap();
+    let schema_changed = run();
+    assert!(schema_changed.status.success());
+    assert!(
+        String::from_utf8_lossy(&schema_changed.stdout).contains("Compiled 2 class(es); reused 1")
+    );
+    let expected = fs::read(&generated).unwrap();
+    fs::write(&generated, "tampered").unwrap();
+    let restored = run();
+    assert!(restored.status.success());
+    assert_eq!(fs::read(&generated).unwrap(), expected);
+    let unowned = root.join("out/shared/user-file.txt");
+    fs::write(&unowned, "leave me alone").unwrap();
+    fs::remove_file(root.join("src/First.mint")).unwrap();
+    fs::remove_file(root.join("src/Second.mint")).unwrap();
+    let cleaned = run();
+    assert!(
+        cleaned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cleaned.stderr)
+    );
+    assert!(!generated.exists() && !root.join("out/shared/Second.luau").exists());
+    assert!(!root.join(".mint/maps/shared/First.mintmap").exists());
+    assert!(!root.join(".mint/artifacts/shared/First.mintcache").exists());
+    assert_eq!(fs::read_to_string(unowned).unwrap(), "leave me alone");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn unsafe_manifest_does_not_delete_outside_the_project() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let victim = root.parent().unwrap().join(format!(
+        "victim-{}",
+        root.file_name().unwrap().to_string_lossy()
+    ));
+    fs::write(&victim, "safe").unwrap();
+    fs::create_dir_all(root.join(".mint")).unwrap();
+    fs::write(
+        root.join(".mint/manifest.json"),
+        format!(
+            "{{\"version\":1,\"outputs\":[\"../{}\"]}}",
+            victim.file_name().unwrap().to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "safe");
+    fs::remove_file(victim).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn stale_manifest_paths_cannot_follow_symlinks() {
+    use std::os::unix::fs::symlink;
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Thing.mint"), "className Thing\n").unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    assert!(build().status.success());
+    let victim = root.join("victim.txt");
+    fs::write(&victim, "safe").unwrap();
+    let output = root.join("out/shared/Thing.luau");
+    fs::remove_file(&output).unwrap();
+    symlink(&victim, &output).unwrap();
+    fs::remove_file(root.join("src/Thing.mint")).unwrap();
+    let result = build();
+    assert!(!result.status.success());
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "safe");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn registry_collision_does_not_overwrite_class() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Classes.mint"), "var x := 1\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("duplicate output"));
+    assert!(!root.join("out/shared/Classes.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn init_scaffolds_a_buildable_strict_project_without_overwriting() {
+    let root = temp();
+    fs::remove_file(root.join("default.project.json")).unwrap();
+    let init = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("init")
+            .arg(&root)
+            .output()
+            .unwrap()
+    };
+    let output = init();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        fs::read_to_string(root.join("src/Hello.mint"))
+            .unwrap()
+            .starts_with("--!strict\n")
+    );
+    assert!(root.join("definitions/globalTypes.d.luau").is_file());
+    assert!(root.join("out/.luaurc").is_file());
+    let build = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let config = fs::read(root.join("mint.config")).unwrap();
+    assert!(!init().status.success());
+    assert_eq!(config, fs::read(root.join("mint.config")).unwrap());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_validates_config_tools_and_versions() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temp();
+    fs::remove_file(root.join("default.project.json")).unwrap();
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("init")
+            .arg(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    for (name, version) in [("luau-lsp", "1.70.1"), ("rojo", "Rojo 7.7.1")] {
+        let file = bin.join(name);
+        fs::write(&file, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("doctor")
+            .arg(&root)
+            .env("PATH", &bin)
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::write(bin.join("rojo"), "#!/bin/sh\necho Rojo 7.7.0\n").unwrap();
+    let output = run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("expected 7.7.1"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn check_maps_analyzer_diagnostics_and_emits_json() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temp();
+    fs::remove_file(root.join("default.project.json")).unwrap();
+    assert!(
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("init")
+            .arg(&root)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let config = fs::read_to_string(root.join("mint.config"))
+        .unwrap()
+        .replace("analyzer = luau-lsp", "analyzer = bin/luau-lsp");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    for (name, script) in [
+        ("rojo", "#!/bin/sh\necho '{}'\n"),
+        (
+            "luau-lsp",
+            "#!/bin/sh\nfor arg do case \"$arg\" in */Hello.luau) printf '%s [game/ReplicatedStorage/MintShared/Hello]:7.17-7.23: TypeError: bad value\\n' \"$arg\";; esac; done\nexit 1\n",
+        ),
+    ] {
+        let path = bin.join(name);
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("check")
+            .arg(&root)
+            .args(["--message-format", "json"])
+            .env("PATH", &bin)
+            .output()
+            .unwrap()
+    };
+    let output = run();
+    assert!(!output.status.success());
+    let diagnostics: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        diagnostics[0]["file"],
+        root.join("src/Hello.mint").to_string_lossy().as_ref()
+    );
+    assert_eq!(diagnostics[0]["line"], 7);
+    assert_eq!(diagnostics[0]["column"], 12);
+    assert_eq!(diagnostics[0]["generated"], false);
+    assert_eq!(diagnostics[0]["code"], "Luau.TypeError");
+    assert_eq!(diagnostics[0]["severity"], "error");
+    let analyzer = bin.join("luau-lsp");
+    let generated = fs::read_to_string(root.join("out/shared/Hello.luau")).unwrap();
+    let constructor = generated
+        .lines()
+        .position(|line| line.starts_with("function Hello.new"))
+        .unwrap()
+        + 1;
+    fs::write(&analyzer, format!("#!/bin/sh\nprintf '%s\n' \"$PWD/out/shared/Hello.luau:{constructor}.1-{constructor}.4: TypeError: generated issue\"\nexit 1\n")).unwrap();
+    let generated_output = run();
+    let generated_diagnostics: serde_json::Value =
+        serde_json::from_slice(&generated_output.stdout).unwrap();
+    assert_eq!(generated_diagnostics[0]["generated"], true);
+    assert_eq!(generated_diagnostics[0]["line"], 4);
+    fs::write(&analyzer, "#!/bin/sh\nprintf '%s\n' \"$PWD/out/shared/Mint/vendor/SignalPlus.luau:97.10-97.15: TypeError: known upstream error\" \"$PWD/out/shared/Hello.luau:7.1-7.2: LocalUnused: unrelated warning\"\nexit 1\n").unwrap();
+    let output = run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let diagnostics: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(diagnostics.as_array().unwrap().len(), 2);
+    assert!(
+        diagnostics
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|diagnostic| diagnostic["severity"] == "warning")
+    );
+    let denied = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("check")
+        .arg(&root)
+        .args(["--message-format", "json", "--deny-warnings"])
+        .env("PATH", &bin)
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(1));
+    let diagnostics: serde_json::Value = serde_json::from_slice(&denied.stdout).unwrap();
+    assert_eq!(diagnostics.as_array().unwrap().len(), 2);
+    fs::write(root.join("src/Hello.mint"), "className 123\n").unwrap();
+    let output = run();
+    assert!(!output.status.success());
+    let diagnostics: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(diagnostics[0]["code"].as_str().unwrap().starts_with("MINT"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn watch_rebuilds_after_errors_and_removes_stale_outputs() {
+    use std::{
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Watcher.mint");
+    fs::write(&source, "className Watcher\nvar value := 1\n").unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune", "--watch"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let guard = Stop(child);
+    let output = root.join("out/shared/Watcher.luau");
+    let wait = |predicate: &dyn Fn() -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while !predicate() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(predicate(), "watcher did not produce expected result");
+    };
+    wait(&|| output.is_file());
+    fs::write(&source, "className 123\n").unwrap();
+    thread::sleep(Duration::from_millis(500));
+    assert!(output.is_file());
+    fs::write(&source, "className Watcher\nvar value := 9876\n").unwrap();
+    wait(&|| fs::read_to_string(&output).is_ok_and(|text| text.contains("9876")));
+    fs::remove_file(&source).unwrap();
+    wait(&|| !output.exists());
+    drop(guard);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn later_file_local_does_not_hide_earlier_unresolved_name() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/Test.mint"),
+        "func F()\n return notYetDeclared\nend\nlocal notYetDeclared = 1\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0320"));
+    fs::write(
+        root.join("src/Test.mint"),
+        "local declared = 1\nfunc F()\n return declared\nend\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn init_yield_warns_and_invalid_lifecycle_hooks_fail() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Lifecycle.mint");
+    fs::write(&source, "func _init()\n task.wait()\nend\n").unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let result = build();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0420"));
+    fs::write(
+        &source,
+        "func _init()\n local task = { wait = function() end }\n task.wait()\nend\n",
+    )
+    .unwrap();
+    let shadowed = build();
+    assert!(shadowed.status.success());
+    assert!(!String::from_utf8_lossy(&shadowed.stderr).contains("MINT0420"));
+    fs::write(&source, "static func _destroy()\nend\n").unwrap();
+    let result = build();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("invalid lifecycle hook"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn ready_fields_are_unavailable_during_init_and_require_defaults() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Ready.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for expression in ["value", "self.value"] {
+        fs::write(
+            &source,
+            format!("@ready var value := 42\nfunc _init()\n print({expression})\nend\n"),
+        )
+        .unwrap();
+        let result = build();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0501"));
+    }
+    fs::write(&source, "@ready var value: number\n").unwrap();
+    assert!(!build().status.success());
+    fs::write(
+        &source,
+        "@ready var value := 42\nfunc _ready()\n print(value)\nend\n",
+    )
+    .unwrap();
+    let result = build();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn maid_is_scoped_and_copied_only_when_used() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Example.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(&source, "func run()\n local maid = {}\n print(maid)\nend\n").unwrap();
+    assert!(build().status.success());
+    assert!(!root.join("out/shared/Mint/Maid.luau").exists());
+    fs::write(&source, "func run()\n self.maid:Clean()\nend\n").unwrap();
+    assert!(build().status.success());
+    assert!(root.join("out/shared/Mint/vendor/Trove.luau").exists());
+    fs::write(&source, "var maid := 2\n").unwrap();
+    assert!(!build().status.success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn runtime_asset_collision_does_not_overwrite_source() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Example.mint"), "var value := 1\n").unwrap();
+    fs::create_dir_all(root.join("src/Mint")).unwrap();
+    let input = root.join("src/Mint/Object.luau");
+    fs::write(&input, "return 'user file'\n").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("duplicate output path"));
+    assert_eq!(fs::read_to_string(input).unwrap(), "return 'user file'\n");
+    assert!(!root.join("out/shared/Mint/Object.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn signals_reject_event_names_and_inherited_conflicts() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(&source, "signal Heartbeat(dt: number)\n").unwrap();
+    let result = build();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0712"));
+    fs::write(&source, "className Test\nsignal Hit(amount: number)\n").unwrap();
+    fs::write(root.join("src/Child.mint"), "extends Test\nvar Hit := 1\n").unwrap();
+    let result = build();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0210"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn signal_parameter_types_are_project_dependencies() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Token.mint"), "className Token\n").unwrap();
+    fs::write(root.join("src/Source.mint"), "signal Hit(target: Token)\n").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Source.luau")).unwrap();
+    assert!(generated.contains("require(\"./Token\")"));
+    assert!(generated.contains("__mint_Signal.Signal<Token>"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn handlers_reject_invalid_targets_order_and_side() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for (text, code) in [
+        ("@server\non PreRender(dt)\nend\n", "MINT0710"),
+        ("on Missing()\nend\n", "MINT0101"),
+        (
+            "signal Hit(value: number)\non Hit(v) priority 1\nend\n",
+            "MINT0101",
+        ),
+        ("signal Hit(value: number)\non Hit(a, b)\nend\n", "MINT0101"),
+    ] {
+        fs::write(&source, text).unwrap();
+        let result = build();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(code),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn reactive_fields_reject_unsafe_writes_and_types() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for (text, code) in [
+        (
+            "reactive var hp := 1\nvar other := 0\nfunc F()\n hp, other = 2, 3\nend\n",
+            "MINT0720",
+        ),
+        (
+            "reactive var hp := 1\nfunc F(key: string)\n self[key] = 2\nend\n",
+            "MINT0722",
+        ),
+        ("reactive var bad: {number} = {}\n", "MINT0721"),
+        (
+            "reactive var hp := 1\nsignal HpChanged(value: number)\n",
+            "MINT0101",
+        ),
+    ] {
+        fs::write(&source, text).unwrap();
+        let result = build();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(code),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::write(
+        &source,
+        "reactive var hp := 1\nfunc F()\n self['hp'] += 1\nend\n",
+    )
+    .unwrap();
+    let config = root.join("mint.config");
+    let settings = fs::read_to_string(&config)
+        .unwrap()
+        .replace("useReadModifier = false", "useReadModifier = true");
+    fs::write(config, settings).unwrap();
+    let result = build();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Test.luau")).unwrap();
+    assert!(generated.contains("read hp: number"));
+    assert!(generated.contains("self.HpChanged:Fire"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn scheduled_handlers_report_order_cycles_and_yield_warning() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let a = root.join("src/A.mint");
+    let b = root.join("src/B.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(&a, "className A\non Heartbeat(dt) after B\nend\n").unwrap();
+    fs::write(&b, "className B\non Heartbeat(dt) after A\nend\n").unwrap();
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0703"));
+    fs::write(&a, "className A\non Heartbeat(dt)\n task.wait()\nend\n").unwrap();
+    fs::write(&b, "className B\non Heartbeat(dt)\n local task = { wait = function() end }\n task.wait()\nend\n").unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr)
+            .matches("MINT0711")
+            .count(),
+        1
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn startup_handlers_are_static_and_validate_parameters() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for (text, code) in [
+        (
+            "var count := 1\non Startup()\n print(count)\nend\n",
+            "MINT0313",
+        ),
+        ("on Startup(value: number)\nend\n", "MINT0101"),
+    ] {
+        fs::write(&source, text).unwrap();
+        let output = build();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(code));
+    }
+    fs::write(
+        &source,
+        "static var count := 1\non Startup()\n print(count)\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/server/MintBootstrap.server.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn strict_class_tags_must_be_declared() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("tagsStrict = false", "tagsStrict = true")
+        .replace("tags =\n", "tags = Enemy\n");
+    fs::write(root.join("mint.config"), config).unwrap();
+    fs::write(root.join("src/Test.mint"), "tags Enemy, Flying\n").unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0731"));
+    fs::write(root.join("src/Test.mint"), "tags Enemy\n").unwrap();
+    assert!(build().status.success());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn dynamic_tag_calls_require_header_and_respect_shadowing() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let file = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for call in ["self:AddTag(\"X\")", "RemoveTag(\"X\")"] {
+        fs::write(&file, format!("func Go()\n    {call}\nend\n")).unwrap();
+        let result = build();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("MINT0730"));
+    }
+    fs::write(
+        &file,
+        "func Go()\n    local self = { AddTag = function() end }\n    self:AddTag(\"X\")\nend\n",
+    )
+    .unwrap();
+    let result = build();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn strict_literal_tag_calls_respect_scope() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("tagsStrict = false", "tagsStrict = true")
+        .replace("tags =\n", "tags = Enemy\n");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let file = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for call in [
+        "HasTag(\"Other\")",
+        "self:AddTag(\"Other\")",
+        "Mint.getTagged(\"Other\")",
+    ] {
+        fs::write(&file, format!("dynamic tags\nfunc Go()\n    {call}\nend\n")).unwrap();
+        let result = build();
+        assert!(!result.status.success(), "{call}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("MINT0731"),
+            "{call}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::write(
+        &file,
+        "func Go()\n local self = { HasTag = function() end }\n self:HasTag(\"Other\")\nend\n",
+    )
+    .unwrap();
+    let result = build();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn typed_tag_parameter_calls_enforce_receiver_capability_and_strict_literals() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("tagsStrict = false", "tagsStrict = true")
+        .replace("tags =\n", "tags = Enemy\n");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let class = root.join("src/Target.mint");
+    let caller = root.join("src/Caller.mint");
+    fs::write(&class, "className Target\n").unwrap();
+    fs::write(
+        &caller,
+        "func Go(other: Target)\n other:AddTag(\"Enemy\")\nend\n",
+    )
+    .unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0730"));
+    fs::write(&class, "className Target\ndynamic tags\n").unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // Changing the receiver's header must invalidate a previously successful caller.
+    fs::write(&class, "className Target\n").unwrap();
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0730"));
+    fs::write(&class, "className Target\ndynamic tags\n").unwrap();
+    fs::write(
+        &caller,
+        "func Go(other: Target)\n other:AddTag(\"Unknown\")\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0731"));
+    fs::write(&caller, "func Go(other: Target)\n do\n  local other = {AddTag = function() end}\n  other:AddTag(\"Unknown\")\n end\nend\n").unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn data_modules_import_cycle_and_minimal_runtime() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("bootstrap = true", "bootstrap = false");
+    fs::write(root.join("mint.config"), config).unwrap();
+    fs::write(
+        root.join("src/OtherName.mint"),
+        "enum State\n Idle\n Run\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Record.mint"),
+        "struct Record\n state: State = State.Idle\nend\n",
+    )
+    .unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let registry = fs::read_to_string(root.join("out/shared/Classes.luau")).unwrap();
+    assert!(registry.contains("State = ") && registry.contains("Record = "));
+    assert!(!root.join("out/shared/Mint/Object.luau").exists());
+    let record = fs::read_to_string(root.join("out/shared/Record.luau")).unwrap();
+    assert!(record.contains("require(\"./OtherName\")"));
+    fs::write(
+        root.join("src/OtherName.mint"),
+        "struct State\n record: Record\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0601"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn enum_match_checks_exhaustiveness_and_members() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    let state = root.join("src/State.mint");
+    let class = root.join("src/Runner.mint");
+    fs::write(&state, "enum State\n Idle\n Run\nend\n").unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        &class,
+        "func Go(value: State)\n match value\n case State.Idle\n  print(1)\n end\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("MINT0810")
+            && String::from_utf8_lossy(&output.stderr).contains("Run")
+    );
+    fs::write(
+        &class,
+        "func Go(value: State)\n match value\n case State.Idle, State.Run\n  print(1)\n end\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Runner.luau")).unwrap();
+    assert!(generated.contains("unreachable match") && generated.contains("== \"Idle\""));
+    fs::write(&state, "enum State\n Idle\n Run\n Jump\nend\n").unwrap();
+    let output = build();
+    assert!(!output.status.success() && String::from_utf8_lossy(&output.stderr).contains("Jump"));
+    fs::write(&class, "func Go(value: State)\n match value\n case State.Nope\n  print(1)\n else\n  print(2)\n end\nend\n").unwrap();
+    let output = build();
+    assert!(
+        !output.status.success() && String::from_utf8_lossy(&output.stderr).contains("MINT0811")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn match_enum_validation_respects_local_shadowing() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/State.mint"),
+        "enum State\n Idle\n Run\nend\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/Runner.mint"), "local State = { Other = 'Other' }\nfunc Go(value: string)\n match value\n case State.Other\n  print(1)\n end\nend\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Runner.luau")).unwrap();
+    assert!(generated.contains("== State.Other") && !generated.contains("unreachable match"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn explain_catalog_and_exit_statuses() {
+    let mint = env!("CARGO_BIN_EXE_mint");
+    let explain = Command::new(mint)
+        .args(["explain", "MINT0311"])
+        .output()
+        .unwrap();
+    assert!(explain.status.success());
+    let text = String::from_utf8_lossy(&explain.stdout);
+    assert!(text.contains("MINT0311") && text.contains("shadow") && text.contains("Fix:"));
+    let unknown = Command::new(mint)
+        .args(["explain", "MINT9999"])
+        .output()
+        .unwrap();
+    assert_eq!(unknown.status.code(), Some(2));
+    let usage = Command::new(mint).arg("--invalid").output().unwrap();
+    assert_eq!(usage.status.code(), Some(2));
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\nvar value: number\n",
+    )
+    .unwrap();
+    let build = |deny: bool| {
+        let mut command = Command::new(mint);
+        command.arg("build").arg(&root).args(["--target", "lune"]);
+        if deny {
+            command.arg("--deny-warnings");
+        }
+        command.output().unwrap()
+    };
+    assert_eq!(build(false).status.code(), Some(0));
+    assert_eq!(build(true).status.code(), Some(1));
+    fs::write(root.join("src/Test.mint"), "className 123\n").unwrap();
+    assert_eq!(build(false).status.code(), Some(1));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn build_mode_override_is_temporary_and_invalidates_cache() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Test.mint"), "className Test\n").unwrap();
+    let build = |mode: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune", "--mode", mode])
+            .output()
+            .unwrap()
+    };
+    assert!(build("debug").status.success());
+    let generated = root.join("out/shared/Test.luau");
+    assert!(
+        fs::read_to_string(&generated)
+            .unwrap()
+            .contains("__creationTrace")
+    );
+    assert!(build("release").status.success());
+    assert!(
+        !fs::read_to_string(&generated)
+            .unwrap()
+            .contains("__creationTrace")
+    );
+    assert!(
+        fs::read_to_string(root.join("mint.config"))
+            .unwrap()
+            .contains("mode = debug")
+    );
+    assert_eq!(build("invalid").status.code(), Some(2));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn builtin_imports_are_scoped_and_cache_and_runtime_closure_are_minimal() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\nfunc F(Timer: any)\n local Spring = {}\n return Timer, Spring\nend\n",
+    )
+    .unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!root.join("out/shared/Mint/Timer.luau").exists());
+    assert!(!root.join("out/shared/Mint/Spring.luau").exists());
+    assert!(!root.join("out/shared/Mint/Pool.luau").exists());
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\nfunc F(value: any = Timer.after(1, function() end))\n return value\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/shared/Mint/Timer.luau").exists());
+    assert!(root.join("out/shared/Test.luau").exists());
+    assert!(!root.join("out/shared/Mint/Spring.luau").exists());
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\nfunc F()\n return 1\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!root.join("out/shared/Mint/Timer.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn pooled_descendant_changes_parent_callback_cache_and_is_cleaned_up() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Base.mint"), "className Base\nsignal Changed(value: number)\non Changed(value: number)\n print(value)\nend\n").unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let base = root.join("out/shared/Base.luau");
+    assert!(
+        !fs::read_to_string(&base)
+            .unwrap()
+            .contains("__mint_handler_generation")
+    );
+    fs::write(
+        root.join("src/Child.mint"),
+        "className Child\nextends Base\npooled\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        fs::read_to_string(&base)
+            .unwrap()
+            .contains("__mint_handler_generation")
+    );
+    assert!(root.join("out/shared/Mint/Pool.luau").exists());
+    fs::remove_file(root.join("src/Child.mint")).unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !fs::read_to_string(&base)
+            .unwrap()
+            .contains("__mint_handler_generation")
+    );
+    assert!(!root.join("out/shared/Mint/Pool.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn plugin_fields_hooks_schema_cache_and_errors_are_project_aware() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = alpha");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let plugin = root.join("plugins/alpha");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("plugin.config"),
+        "name = alpha\nadds.field = Added:number\nhook.init = init.template\n",
+    )
+    .unwrap();
+    fs::write(plugin.join("init.template"), "self.Added = 7\n").unwrap();
+    let source = root.join("src/Test.mint");
+    fs::write(
+        &source,
+        "className Test\nfunc Read(): number\n return Added\nend\n",
+    )
+    .unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let schema = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("schema")
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(schema.status.success());
+    let schema: serde_json::Value = serde_json::from_slice(&schema.stdout).unwrap();
+    assert_eq!(schema["fields"][0]["name"], "Added");
+    let emitted = root.join("out/shared/Test.luau");
+    assert!(
+        fs::read_to_string(&emitted)
+            .unwrap()
+            .contains("self.Added = 7")
+    );
+    fs::write(plugin.join("init.template"), "self.Added = 42\n").unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        fs::read_to_string(&emitted)
+            .unwrap()
+            .contains("self.Added = 42")
+    );
+    fs::write(plugin.join("init.template"), "{{ missing }}\n").unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown template variable"));
+    fs::write(plugin.join("init.template"), "self.Added = 7\n").unwrap();
+    fs::write(&source, "className Test\nvar Added: number = 1\n").unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("conflicts with a class member"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn provided_plugin_modules_respect_sides_scope_and_manifest_cleanup() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = sample");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let plugin = root.join("plugins/sample");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("plugin.config"),
+        "name = sample\nprovides = ClientTool:client:tool.luau\n",
+    )
+    .unwrap();
+    fs::write(plugin.join("tool.luau"), "return { value = 11 }\n").unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        &source,
+        "@server\nclassName Test\nfunc Read()\n return ClientTool.value\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0902"));
+    fs::write(
+        &source,
+        "@client\nclassName Test\nfunc Read()\n return ClientTool.value\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/client/Mint/ClientTool.luau").exists());
+    assert!(
+        fs::read_to_string(root.join("out/client/Test.luau"))
+            .unwrap()
+            .contains("local ClientTool = require(\"./Mint/ClientTool\")")
+    );
+    fs::write(
+        &source,
+        "@client\nclassName Test\nfunc Read(ClientTool: any)\n return ClientTool.value\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!root.join("out/client/Mint/ClientTool.luau").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn plugin_annotations_are_scoped_typed_and_exposed_in_schema() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = sample");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let plugin = root.join("plugins/sample");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("plugin.config"),
+        "name = sample\nannotations = component:class, mark:field, trace:func\n",
+    )
+    .unwrap();
+    let source = root.join("src/Test.mint");
+    fs::write(&source, "--!strict\n@component(\"Enemy\")\nclassName Test\n@mark(2)\nvar Value: number = 3\n@trace(\"read\") func Read(): number\n return Value\nend\n").unwrap();
+    let run = |command: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg(command)
+            .arg(if command == "schema" { &source } else { &root })
+            .args(if command == "build" {
+                vec!["--target", "lune"]
+            } else {
+                vec![]
+            })
+            .output()
+            .unwrap()
+    };
+    let output = run("build");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Test.luau")).unwrap();
+    assert!(
+        !generated.contains("@mark")
+            && !generated.contains("@component")
+            && !generated.contains("@trace")
+    );
+    assert!(
+        generated
+            .lines()
+            .nth(6)
+            .unwrap()
+            .contains("return self.Value")
+    );
+    let output = run("schema");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let schema: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(schema["annotations"][0], "component");
+    assert_eq!(schema["annotationArgs"]["component"], "\"Enemy\"");
+    assert_eq!(schema["fields"][0]["annotations"][0], "mark");
+    assert_eq!(schema["fields"][0]["annotationArgs"]["mark"], "2");
+    assert_eq!(schema["methods"][0]["annotationArgs"]["trace"], "\"read\"");
+    fs::write(&source, "className Test\n@trace var Value: number = 3\n").unwrap();
+    let output = run("build");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0120"));
+    fs::write(&source, "@component(\"unterminated\"\nclassName Test\n").unwrap();
+    let output = run("build");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0120"));
+    fs::write(root.join("mint.config"), "plugins =\n").unwrap();
+    fs::write(&source, "@component(\"Enemy\")\nclassName Test\n").unwrap();
+    let output = run("build");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0121"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn standalone_ready_annotation_keeps_original_line_count() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\n@ready\nvar Value: number = 3\nfunc Read(): number\n return Value\nend\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let generated = fs::read_to_string(root.join("out/shared/Test.luau")).unwrap();
+    assert_eq!(generated.lines().nth(1).unwrap(), "");
+    assert!(
+        generated
+            .lines()
+            .nth(4)
+            .unwrap()
+            .contains("return self.Value")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn embedded_input_plugin_resolves_handler_targets_and_enforces_client_side() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = input");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let source = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        &source,
+        "@server\nclassName Test\non Input.Jump(pressed: boolean)\n print(pressed)\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0902"));
+    fs::write(
+        &source,
+        "@client\nclassName Test\non Input.Jump(pressed: boolean)\n print(pressed)\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/client/Mint/Input.luau").exists());
+    assert!(root.join("out/shared/Mint/Signal.luau").exists());
+    assert!(root.join("out/shared/Mint/Services.luau").exists());
+    assert!(
+        !fs::read_to_string(root.join("out/client/Mint/Input.luau"))
+            .unwrap()
+            .contains("__MINT_REQUIRE_")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = component");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let source = root.join("src/Component.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    fs::write(&source, "@component(\"Enemy\")\nclassName Component\n").unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires _init(instance: Instance)"));
+    fs::write(
+        &source,
+        "@component(tag)\nclassName Component\nfunc _init(instance: Instance)\nend\n",
+    )
+    .unwrap();
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("non-empty literal tag"));
+    fs::write(
+        root.join("src/Base.mint"),
+        "className Base\nfunc _init(instance: Instance)\n print(instance)\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        &source,
+        "@component(\"Enemy\")\nclassName Component\nextends Base\n",
+    )
+    .unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(root.join("out/shared/Mint/ComponentService.luau").exists());
+    assert!(
+        !fs::read_to_string(root.join("out/shared/Base.luau"))
+            .unwrap()
+            .contains("ComponentService")
+    );
+    assert!(
+        fs::read_to_string(root.join("out/shared/Component.luau"))
+            .unwrap()
+            .contains("ComponentService.register(Component, \"Enemy\", \"Component\")")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn plugin_templates_and_runtime_placeholders_fail_safely() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = sample");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let plugin = root.join("plugins/sample");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(
+        plugin.join("plugin.config"),
+        "name = sample\nprovides = Helper:shared:helper.luau\ntemplates = extra.template\n",
+    )
+    .unwrap();
+    fs::write(
+        plugin.join("extra.template"),
+        "-- generated for {{ class.name }}\n",
+    )
+    .unwrap();
+    fs::write(
+        plugin.join("helper.luau"),
+        "local bad = __MINT_REQUIRE_Missing__\nreturn bad\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Test.mint"),
+        "className Test\nfunc Read()\n return Helper\nend\n",
+    )
+    .unwrap();
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    let output = build();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("unknown runtime dependency placeholder")
+    );
+    fs::write(plugin.join("helper.luau"), "return {}\n").unwrap();
+    let output = build();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        fs::read_to_string(root.join("out/shared/Test.luau"))
+            .unwrap()
+            .contains("-- generated for Test")
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn schema_supports_data_modules_for_editor_navigation() {
+    let root = temp();
+    fs::write(
+        root.join("src/State.mint"),
+        "enum State\n Idle\n Active\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Stats.mint"),
+        "struct Stats\n value: number = 1\nend\n",
+    )
+    .unwrap();
+    for name in ["State", "Stats"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("schema")
+            .arg(root.join("src").join(format!("{name}.mint")))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let schema: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(schema["className"], name);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn extension_connect_snippet_is_valid_mint() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(root.join("src/Test.mint"), "className Test\nsignal Damaged(amount: number)\nfunc Listen()\n Damaged:Connect(function(amount)\n  _onDamaged(amount)\n end)\nend\n\nprivate func _onDamaged(amount: number)\n\nend\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .args(["--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn lazy_lune_registry_reports_known_yield_warning() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("registry = eager", "registry = lazy");
+    fs::write(root.join("mint.config"), config).unwrap();
+    fs::write(
+        root.join("src/Simple.mint"),
+        "className Simple\nvar Value: number = 1\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["build", root.to_str().unwrap(), "--target", "lune"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0603"));
+    fs::remove_dir_all(root).unwrap();
+}

@@ -1,0 +1,129 @@
+--!strict
+-- One RunService connection per event; per-class arrays are sorted outside dispatch.
+local Services = require(script.Parent.Services)
+
+type Batch = { name: string, event: string, rank: number, handler: (any, ...any) -> (), instances: {any}, slot: string, debug: boolean }
+type State = { batches: {Batch}, connection: any }
+local events: {[string]: State} = {}
+local ranks: {[string]: {[string]: number}} = {}
+local Scheduler = {}
+
+local function sortBatches(state: State)
+    table.sort(state.batches, function(a: Batch, b: Batch): boolean
+        return if a.rank == b.rank then a.name < b.name else a.rank < b.rank
+    end)
+end
+
+local function runBatch(batch: Batch, ...: any)
+    local i = 1
+    while i <= #batch.instances do
+        local object = batch.instances[i]
+        batch.handler(object, ...)
+        -- A callback may destroy its own instance, swapping another into this slot.
+        if batch.instances[i] == object then i += 1 end
+    end
+end
+
+local function report(message: any)
+    warn("Mint scheduler: " .. tostring(message))
+end
+
+local function dispatch(state: State, ...: any)
+    for _, batch in state.batches do
+        if batch.debug then
+            local i = 1
+            while i <= #batch.instances do
+                local object = batch.instances[i]
+                local ok, message = (pcall :: any)(batch.handler, object, ...)
+                if not ok then report(debug.traceback(tostring(message), 2)) end
+                if batch.instances[i] == object then i += 1 end
+            end
+        else
+            local ok, message = (pcall :: any)(runBatch, batch, ...)
+            if not ok then report(message) end
+        end
+    end
+end
+
+-- Build a snapshot only on request; the scheduler already holds these objects.
+function Scheduler.leakReport(): {{ object: any, class: string, trace: string }}
+    local result: {{ object: any, class: string, trace: string }} = {}
+    local seen: {[any]: boolean} = {}
+    for _, state in events do
+        for _, batch in state.batches do
+            if batch.debug then
+                for _, object in batch.instances do
+                    if not seen[object] then
+                        seen[object] = true
+                        table.insert(result, { object = object, class = batch.name, trace = (rawget(object, "__creationTrace") :: any) or "creation traceback unavailable" })
+                    end
+                end
+            end
+        end
+    end
+    return result
+end
+
+function Scheduler.configure(schedule: {[string]: {[string]: number}})
+    ranks = schedule
+    for event, state in events do
+        for _, batch in state.batches do batch.rank = (ranks[event] or {})[batch.name] or batch.rank end
+        sortBatches(state)
+    end
+end
+
+function Scheduler.register(event: string, rank: number, class: any, method: string, debugMode: boolean, name: string): Batch
+    local existing = events[event]
+    local state: State
+    if existing then
+        state = existing
+    else
+        local created: State = { batches = {}, connection = nil }
+        created.connection = Services.get("RunService")[event]:Connect(function(...) dispatch(created, ...) end)
+        events[event] = created
+        state = created
+    end
+    local batch: Batch = {
+        name = name, event = event, rank = (ranks[event] or {})[name] or rank,
+        handler = class[method], instances = {}, slot = "__sidx_" .. event .. "_" .. name, debug = debugMode,
+    }
+    table.insert(state.batches, batch)
+    sortBatches(state)
+    return batch
+end
+
+function Scheduler.remove(batch: Batch, object: any)
+    local index: number? = rawget(object, batch.slot)
+    if not index then return end
+    local last: any = table.remove(batch.instances)
+    if index <= #batch.instances then
+        batch.instances[index] = last
+        rawset(last :: any, batch.slot, index)
+    end
+    rawset(object, batch.slot, nil)
+end
+
+function Scheduler.removeAll(object: any)
+    local batches: {Batch}? = rawget(object, "__schedulerBatches")
+    if not batches then return end
+    for _, batch in batches do Scheduler.remove(batch, object) end
+    rawset(object, "__schedulerBatches", nil)
+end
+
+function Scheduler.add(batch: Batch, object: any)
+    if rawget(object, batch.slot) then return end
+    table.insert(batch.instances, object)
+    rawset(object, batch.slot, #batch.instances)
+    local existing: any = rawget(object, "__schedulerBatches")
+    local batches: {Batch}
+    if existing then
+        batches = existing
+    else
+        batches = {}
+        rawset(object, "__schedulerBatches", batches)
+        rawset(object, "__unregister", Scheduler.removeAll)
+    end
+    table.insert(batches, batch)
+end
+
+return Scheduler
