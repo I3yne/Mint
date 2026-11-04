@@ -1114,3 +1114,48 @@ fn dynamic_tag_calls_require_header_and_respect_shadowing() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn strict_literal_tag_calls_respect_scope() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("tagsStrict = false", "tagsStrict = true")
+        .replace("tags =\n", "tags = Enemy\n");
+    fs::write(root.join("mint.config"), config).unwrap();
+    let file = root.join("src/Test.mint");
+    let build = || {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--target", "lune"])
+            .output()
+            .unwrap()
+    };
+    for call in [
+        "HasTag(\"Other\")",
+        "self:AddTag(\"Other\")",
+        "Mint.getTagged(\"Other\")",
+    ] {
+        fs::write(&file, format!("dynamic tags\nfunc Go()\n    {call}\nend\n")).unwrap();
+        let result = build();
+        assert!(!result.status.success(), "{call}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("MINT0731"),
+            "{call}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::write(
+        &file,
+        "func Go()\n local self = { HasTag = function() end }\n self:HasTag(\"Other\")\nend\n",
+    )
+    .unwrap();
+    let result = build();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}

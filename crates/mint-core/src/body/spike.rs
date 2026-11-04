@@ -63,6 +63,28 @@ fn call_info(args: &ast::FunctionArgs) -> Option<CallInfo> {
         _ => None,
     }
 }
+fn plain_string_argument(args: &ast::FunctionArgs) -> Option<String> {
+    let token = match args {
+        ast::FunctionArgs::Parentheses { arguments, .. } if !arguments.is_empty() => {
+            match arguments.iter().next() {
+                Some(ast::Expression::String(token)) => token,
+                _ => return None,
+            }
+        }
+        ast::FunctionArgs::String(token) => token,
+        _ => return None,
+    };
+    if let full_moon::tokenizer::TokenType::StringLiteral { literal, .. } =
+        token.token().token_type()
+    {
+        let value = literal.to_string();
+        // Escape interpretation is intentionally deferred rather than guessed.
+        if !value.contains('\\') {
+            return Some(value);
+        }
+    }
+    None
+}
 fn service_literal(method: &ast::MethodCall) -> Option<String> {
     if method.name().token().to_string() != "GetService" {
         return None;
@@ -95,6 +117,7 @@ struct ResolverCollector {
     service_calls: Vec<(String, NameReference)>,
     event_references: Vec<(String, NameReference)>,
     self_method_calls: Vec<(String, NameReference)>,
+    tag_calls: Vec<(String, String, String, NameReference)>,
     super_calls: BTreeMap<usize, SuperCall>,
     helpers: Vec<HelperRange>,
     type_depth: usize,
@@ -328,6 +351,41 @@ impl Visitor for ResolverCollector {
                     method.name().token().to_string(),
                     NameReference {
                         name: "self".into(),
+                        start,
+                        location: location_of(token),
+                    },
+                ));
+            }
+            let receiver = token.token().to_string();
+            let tag_call = match suffixes.as_slice() {
+                [ast::Suffix::Call(ast::Call::MethodCall(method)), ..] if receiver == "self" => {
+                    plain_string_argument(method.args())
+                        .map(|tag| (method.name().token().to_string(), tag))
+                }
+                [ast::Suffix::Call(ast::Call::AnonymousCall(args)), ..] => {
+                    plain_string_argument(args).map(|tag| (receiver.clone(), tag))
+                }
+                [
+                    ast::Suffix::Index(ast::Index::Dot { name, .. }),
+                    ast::Suffix::Call(ast::Call::AnonymousCall(args)),
+                    ..,
+                ] if receiver == "Mint" => {
+                    plain_string_argument(args).map(|tag| (name.token().to_string(), tag))
+                }
+                _ => None,
+            };
+            if let Some((name, tag)) = tag_call
+                && matches!(
+                    name.as_str(),
+                    "HasTag" | "AddTag" | "RemoveTag" | "getTagged"
+                )
+            {
+                self.tag_calls.push((
+                    name,
+                    receiver.clone(),
+                    tag,
+                    NameReference {
+                        name: receiver,
                         start,
                         location: location_of(token),
                     },
@@ -807,6 +865,34 @@ pub fn event_references(
         })
         .collect())
 }
+#[derive(Clone, Debug)]
+pub struct TagCall {
+    pub name: String,
+    pub receiver: String,
+    pub tag: String,
+    pub location: SourceLocation,
+}
+
+/// Literal tag calls with unshadowed receivers; escaped literals are not guessed.
+pub fn tag_calls(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<Vec<TagCall>, Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    Ok(collector
+        .tag_calls
+        .into_iter()
+        .filter(|(_, _, _, reference)| is_free(&collector.bindings, reference))
+        .map(|(name, receiver, tag, reference)| TagCall {
+            name,
+            receiver,
+            tag,
+            location: reference.location,
+        })
+        .collect())
+}
+
 /// Calls to `self:method(...)` and unshadowed bare methods, retaining lexical scope.
 pub fn self_method_calls(
     body: &str,

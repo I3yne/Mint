@@ -619,6 +619,7 @@ pub struct Runtime<'a> {
     pub scheduler_require: Option<&'a str>,
     pub schedule_require: Option<&'a str>,
     pub mint_require: Option<&'a str>,
+    pub strict_tags: Option<&'a [String]>,
     pub read_modifier: bool,
     pub debug: bool,
 }
@@ -1533,6 +1534,36 @@ pub fn compile_project(
                         "MINT0730",
                         format!("{} requires dynamic tags", call.name),
                         "declare dynamic tags in the class header",
+                    ));
+                }
+            }
+        }
+        if let Some(allowed) = runtime.as_ref().and_then(|runtime| runtime.strict_tags)
+            && let Ok(calls) = crate::body::tag_calls(&wrapped_body, &specs, f.line)
+        {
+            let user_locals = file_locals_before(&class, source, f.header.start);
+            for call in calls {
+                let is_tag_api = (call.receiver == "self"
+                    && matches!(call.name.as_str(), "HasTag" | "AddTag" | "RemoveTag"))
+                    || (call.receiver == "Mint"
+                        && call.name == "getTagged"
+                        && !user_locals.contains(&call.receiver))
+                    || (call.receiver == call.name
+                        && matches!(call.name.as_str(), "HasTag" | "AddTag" | "RemoveTag")
+                        && !user_locals.contains(&call.name));
+                if is_tag_api && !allowed.contains(&call.tag) {
+                    return Err(err(
+                        path,
+                        source,
+                        lowered.original_span(
+                            source,
+                            f.body.start,
+                            call.location.line.saturating_sub(f.line).max(1),
+                            call.location.column,
+                        ),
+                        "MINT0731",
+                        format!("tag '{}' is not declared in mint.config", call.tag),
+                        "add it to the tags list or disable tagsStrict",
                     ));
                 }
             }

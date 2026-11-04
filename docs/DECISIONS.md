@@ -137,3 +137,7 @@ Static class tags use one class-level set, shared by a child with no new tags an
 **Question:** Does `tracked tags Enemy` itself assign a tag, or select which existing/dynamic tags participate in the registry?
 
 **Choice:** Tracking selects membership to observe; declare `tags Enemy` or dynamically add `Enemy` to make an instance a member. Registration happens after `_init`, captures its mutations, and skips instances destroyed in `_init`. Inherited tracked sets are merged; only tracked, currently present tags enter the strong registry. Dynamic membership updates are idempotent; Destroy unregisters before signal/maid cleanup, and reentrant destruction during a TagAdded callback cannot re-register. `Mint.getTagged` returns an independent unordered snapshot; `Mint.TagAdded`/`TagRemoved` are SignalPlus signals allocated lazily on first use. Retaining snapshots holds their objects. If owner intent is that tracked names also imply static assignment, merge the tracked names into the generated class tag set instead.
+
+## D028 — Strict literal tag checks (incremental)
+
+Under `tagsStrict`, direct unshadowed bare or `self:` calls to `HasTag`/`AddTag`/`RemoveTag`, and `Mint.getTagged`, validate simple string-literal arguments against the config (MINT0731). Lexically shadowed locals are not mistaken for runtime APIs. Escaped/interpolated/dynamic strings are deliberately not guessed; receiver references to other typed instances remain future work. Header validation from D025 still applies.

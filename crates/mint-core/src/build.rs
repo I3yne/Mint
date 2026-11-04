@@ -571,6 +571,7 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
                         scheduler_require: scheduler_require.as_deref(),
                         schedule_require: schedule_require.as_deref(),
                         mint_require: mint_require.as_deref(),
+                        strict_tags: config.tags_strict.then_some(config.tags.as_slice()),
                         read_modifier: config.use_read_modifier,
                         debug: config.mode == crate::config::Mode::Debug,
                     }),
