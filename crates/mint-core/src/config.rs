@@ -50,8 +50,17 @@ pub struct Config {
     pub registry_name: String,
     pub bootstrap: bool,
     pub client_wait_for_child: bool,
+    /// Emit Luau's `read` property modifier. **Leave false**: Studio's analyzer
+    /// rejects it with "read keyword is illegal here"; only luau-lsp's new solver
+    /// accepts it (D019/D048). Kept so the emission stays tested.
     pub use_read_modifier: bool,
     pub tags_strict: bool,
+    /// Emit `--!native` at the top of the generated Scheduler module. **Off by
+    /// default**: Studio measured ~17-26% (release) and ~13% (debug) on S04's
+    /// dispatch benchmark, which is real but modest and machine-dependent, and
+    /// native code compiles per-platform with a longer first-run cost. Opt in
+    /// where dispatch is hot (D051).
+    pub native_scheduler: bool,
     pub tags: Vec<String>,
     pub startup_warn_seconds: f64,
     pub analyzer: PathBuf,
@@ -74,6 +83,7 @@ impl Default for Config {
             client_wait_for_child: false,
             use_read_modifier: false,
             tags_strict: false,
+            native_scheduler: false,
             tags: vec![],
             startup_warn_seconds: 10.0,
             analyzer: "tools/luau-lsp".into(),
@@ -197,6 +207,7 @@ impl Config {
                 "clientWaitForChild" => boolean!(client_wait_for_child),
                 "useReadModifier" => boolean!(use_read_modifier),
                 "tagsStrict" => boolean!(tags_strict),
+                "nativeScheduler" => boolean!(native_scheduler),
                 "tags" => c.tags = split_list(value.trim()),
                 "plugins" => c.plugins = split_list(value.trim()),
                 "startupWarnSeconds" => match value.parse::<f64>() {
@@ -353,6 +364,20 @@ mod tests {
         assert!(!d.has_errors());
         assert_eq!(c.mode, Mode::Debug);
         assert!(!c.use_read_modifier);
+        assert!(
+            !c.native_scheduler,
+            "native code generation must be opt-in (D051)"
+        );
+    }
+    #[test]
+    fn native_scheduler_is_opt_in_and_parsed() {
+        let (c, d) = Config::parse(Path::new("mint.config"), "nativeScheduler = true\n").unwrap();
+        assert!(!d.has_errors());
+        assert!(c.native_scheduler);
+        let (c, _) = Config::parse(Path::new("mint.config"), "nativeScheduler = false\n").unwrap();
+        assert!(!c.native_scheduler);
+        // A misspelling is still rejected rather than silently ignored.
+        assert!(Config::parse(Path::new("mint.config"), "nativeSchedulr = true\n").is_err());
     }
     #[test]
     fn typo_unknown_duplicate_and_enum() {

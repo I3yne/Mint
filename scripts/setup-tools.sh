@@ -69,9 +69,22 @@ for spec in "luau-lsp:1.70.1" "lune:0.11.1" "rojo:7.7.1"; do
     printf '{"reason":"one or more tools do not match the pinned versions"}\n' > tools/.binary-fallback.json
   fi
 done
-# Git source replacement is generated, never committed. The normal path uses Cargo.lock.
-if [[ ! -d .cargo/vendor ]] && [[ "$FALLBACK" != 0 ]] && ! curl -fsS --connect-timeout 5 --max-time 10 https://index.crates.io/config.json -o /dev/null; then
-  python3 scripts/bootstrap-offline.py crates
+# The Git-source vendor tree (.cargo/vendor + .cargo/config.toml) is a
+# sandbox-only override: generated, gitignored, and strictly opt-in via
+# MINT_SANDBOX_OFFLINE=1. The normal path resolves the committed Cargo.lock
+# from crates.io and never touches .cargo/.
+if [[ -d .cargo/vendor ]]; then
+  echo 'NOTE: .cargo/vendor exists; cargo will use the sandbox Git-source vendor override, not crates.io. Delete .cargo/ to restore the normal path.' >&2
+elif ! curl -fsS --connect-timeout 5 --max-time 10 https://index.crates.io/config.json -o /dev/null; then
+  if [[ "$FALLBACK" != 0 && "${MINT_SANDBOX_OFFLINE:-0}" == 1 ]]; then
+    echo 'WARNING: crates.io index unreachable; MINT_SANDBOX_OFFLINE=1 set — building the Git-source vendor fallback (D003).' >&2
+    python3 scripts/bootstrap-offline.py crates
+  else
+    echo 'error: the crates.io index is unreachable, so dependencies cannot be fetched.' >&2
+    echo 'Normal fix: restore network access to crates.io (setup never replaces the registry by default).' >&2
+    echo 'Restricted-egress sandboxes only: rerun with MINT_SANDBOX_OFFLINE=1 to opt into the Git-source vendor fallback documented in D003.' >&2
+    exit 1
+  fi
 fi
 cat > tools/env.sh <<EOF
 export PATH="$ROOT/tools:$(dirname "$(command -v cargo)"):\$PATH"

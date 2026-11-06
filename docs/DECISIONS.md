@@ -92,11 +92,13 @@ The supplied Trove 1.8.0 source triggers luau-lsp 1.70.1's new solver on its `On
 
 ### D018 — SignalPlus generic typing
 
-The unchanged SignalPlus 3.7.2 source reports generic/return errors at lines 69, 73, 97 and 107 in luau-lsp 1.70.1 (varying by solver). The adapter wraps the real constructor in a generic `new` with an internal cast, so a typed `Signal<number>` connect/fire probe is clean in both solvers; vendor diagnostics are narrowly downgraded to warnings by `mint check` while all others stay fatal. Studio must verify its analyzer and runtime (S17).
+The unchanged SignalPlus 3.7.2 source reports generic/return errors at lines 69, 73, 97 and 107 in luau-lsp 1.70.1 (varying by solver). The adapter wraps the real constructor in a generic `new` with an internal cast, so a typed `Signal<number>` connect/fire probe is clean in both solvers; vendor diagnostics are narrowly downgraded to warnings by `mint check` while all others stay fatal.
+
+**Studio result (0.745.0.7451137, S16/S17):** Studio's analyzer reports **no errors** for the unchanged Trove or SignalPlus, and SignalPlus shows **16 warnings — identical to the untouched Packages copy of the library**. Connect/Once/Fire/Destroy behave correctly and generated Maid cleanup runs child-then-parent before Trove cleanup. So the upstream typing issue is real but benign in Studio; the line-specific downgrade exists for the sandbox analyzer (luau-lsp), not for Studio. **Vendor files must not be modified to silence these** — matching the original copy's diagnostic count is the acceptance criterion, and it is met.
 
 ### D019 — Reactive instrumentation limits and `read`
 
-Reactive writes use line-preserving AST insertions; statically named `self["field"]` is supported, while dynamic `self[key]` writes in reactive classes report MINT0722 because they could silently bypass notifications. Writes from outside a class are not instrumented. `useReadModifier = true` emits read-only public reactive properties plus mutable internal fields: luau-lsp 1.70.1's new solver accepts and enforces this, while the old solver rejects `read`, so the default stays false pending Studio S01. Enum reactive types remain for M7.
+Reactive writes use line-preserving AST insertions; statically named `self["field"]` is supported, while dynamic `self[key]` writes in reactive classes report MINT0722 because they could silently bypass notifications. Writes from outside a class are not instrumented. `useReadModifier = true` emits read-only public reactive properties plus mutable internal fields: luau-lsp 1.70.1's new solver accepts and enforces this, while the old solver rejects `read`. Studio's analyzer also rejects it (S01, D048), so the option is permanently off by default and documented as unsupported in Roblox. Enum reactive types remain for M7.
 
 ### D020 — Side-aware schedule selection
 
@@ -119,6 +121,38 @@ A shared class module executes in both server and client VMs, but ordering can d
 **Question:** What is the measured cost of the planned debug per-instance isolation versus release batch isolation?
 
 **Choice and result:** Keep debug per-instance `pcall` and release per-class batch `pcall`: debug continues after each failing instance, while release continues at the next class. On this sandbox with Lune 0.10.5, `tools/lune run bench/scheduler.luau` (real scheduler, mocked event, 5 samples of 100 frames, median, trivial callback) measured ns/instance/call: 1,000 release 47.6 / debug 183.6; 10,000 release 47.3 / debug 184.8; 50,000 release 43.9 / debug 189.8. Each event made one connection. These include the callback and dispatch, not just pcall, and are not Roblox performance claims. Re-run the companion Studio script and compare interpreter/native there (S04); pinned Lune remains owner verification.
+
+**Studio results (0.745.0.7451137, S05).** `bench/studio/features.server.luau` medians in ns/op, interpreter / `--!native` / Lune on the same machine, with `<native>` confirmed present in the Script Profiler:
+
+| Case | Interpreter | `--!native` | Lune |
+| --- | ---: | ---: | ---: |
+| Constructor literal | 110.7 | 85.0 | 102.4 |
+| Constructor assign | 161.6 | 126.4 | 174.0 |
+| Inheritance chained | 81.8 | 72.2 | 96.4 |
+| Inheritance flattened | 47.6 | 37.5 | 41.9 |
+| Private local | 13.2 | 6.6 | 25.5 |
+| Reactive plain write | 8.9 | 7.3 | 6.5 |
+| Reactive guarded write | 24.3 | 8.6 | 8.6 |
+| HasTag lookup | 6.9 | 2.9 | 3.1 |
+
+What the numbers support: `--!native` is faster than the interpreter in **every** case, and the local/table-lookup cases gain the most (private local 13.2 → 6.6, guarded write 24.3 → 8.6, HasTag 6.9 → 2.9), which is the expected shape for `--!native`. Flattened inheritance is decisively cheaper than the chained form in Studio (47.6 vs 81.8 interpreter, 37.5 vs 72.2 native) and Lune agrees (41.9 vs 96.4), so the generated flattened-style constructor is the right default. Literal construction beats assign-then-set everywhere (110.7 vs 161.6 interpreter). Lune is **not** a reliable stand-in for either Studio mode: it is faster than Studio's interpreter in 5 of the 8 cases (guarded write 8.6 vs 24.3, literal 102.4 vs 110.7) and slower in 3 (private local 25.5 vs 13.2, chained call 96.4 vs 81.8, assign 174.0 vs 161.6), so it errs in both directions and must not be used to predict Roblox performance. It does reproduce the qualitative ordering that matters for code generation — literal beats assign, flattened beats chained, plain write beats guarded write — which is what the sandbox bench is for. These remain microbenchmarks on one machine with a trivial workload, not gameplay predictions.
+
+Superseded in part by D047: a release batch that fails no longer abandons its healthy instances, so the Lune table describes only the healthy path (which still pays exactly one `pcall` per class).
+
+**Studio results (0.745.0.7451137, S04) — these supersede the sandbox Lune table as the reference.** `bench/studio/scheduler.server.luau`, server Script, measured after the 5 s settle, median ns/instance/call, **one RunService connection on every row**:
+
+| Instances | Interpreter release / debug | `--!native` on bench script only | `--!native` on bench **and** generated Scheduler |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 87.0 / 172.2 | 96.5 / 161.3 | **64.0 / 148.2** |
+| 10,000 | 92.4 / 178.1 | 98.1 / 170.2 | **69.0 / 155.3** |
+| 50,000 | 88.8 / 184.0 | 101.5 / 177.8 | **73.9 / 160.1** |
+
+`<native>` was confirmed present in the Script Profiler. What the numbers establish:
+
+- **Per-instance cost is flat from 1k to 50k** — release moves 87.0 → 92.4 → 88.8 and debug 172.2 → 178.1 → 184.0, a spread of about 5 ns within run-to-run noise. Dispatch is a linear walk of one sorted batch list, so no per-instance overhead grows with batch size and 50k instances remain viable.
+- **Release is ~2× faster than debug** (1.93–2.07×), the cost of per-instance `pcall` + `debug.traceback`. This validates keeping both strategies rather than standardizing on one.
+- **`--!native` helps only on the Scheduler module.** Native on the *bench script alone* does nothing useful: release gets **worse** (87.0 → 96.5, 92.4 → 98.1, 88.8 → 101.5) and debug improves only 3–6%, because the time is spent in the Scheduler's dispatch loop, not in the driver. Native on the **Scheduler** gives 26.4% / 25.3% / 16.8% in release and 13.9% / 12.8% / 13.0% in debug. The gain shrinks at 50k in release, so quote it as "~17–26% in release, ~13% in debug", not a flat 25%.
+- **Lune is not a proxy for Studio here.** On the owner's machine `bench/scheduler.luau` measured release 79.8 / 91.3 / 93.9 and debug 534.7 / 536.0 / 525.5. The release column is close to Studio's interpreter (within 8%), but the debug column is **~3× slower than Studio's debug** (535 vs 178 at 10k), so Lune badly overstates debug cost. This is not a regression: the debug path is unchanged since this table was first written (still one `pcall` + `debug.traceback` per instance) and the release healthy path still pays exactly one `pcall` per batch — the difference is the host runtime. Treat Lune as ordering evidence only (release is cheaper than debug, dispatch is flat), never as magnitudes for either Studio mode.
 
 ## D024 — Debug scheduler leak reports
 
@@ -160,7 +194,7 @@ Known visible enum cases compare singleton strings, reject unknown members (MINT
 
 ## D033 — Timer, Spring and TweenHelper runtime foundations
 
-Timer uses one lazy shared Heartbeat connection, disconnects when empty, and creates tasks only to run due callbacks rather than one waiting thread per timer. A repeating timer fires at most once per frame and carries its remainder; timers created during dispatch begin on a later tick. Handles support `Cancel` and `Destroy` for Trove cleanup. Spring uses bounded semi-implicit integration for number/Vector2/Vector3, with `Spring.critical` setting critical damping; very large time steps are capped at 4096 substeps and should not be treated as physically exact. TweenHelper plays a TweenService tween and adds a cancellation closure to the supplied maid. Both-solver and mock Lune tests exist; auto-import/copy integration is the next step.
+Timer uses one lazy shared Heartbeat connection, disconnects when empty, and creates tasks only to run due callbacks rather than one waiting thread per timer. A repeating timer fires at most once per frame and re-anchors its next deadline to the next whole interval after the current clock reading (no catch-up burst). Timers created during dispatch begin on the next frame, so a chain of zero-delay timers advances one link per frame. Handles support `Cancel` and `Destroy` for Trove cleanup. **Timing changed in D049:** deadlines are absolute and compared against one monotonic clock; frame `dt` no longer affects when a timer fires. Spring uses bounded semi-implicit integration for number/Vector2/Vector3, with `Spring.critical` setting critical damping; very large time steps are capped at 4096 substeps and should not be treated as physically exact. TweenHelper plays a TweenService tween and adds a cancellation closure to the supplied maid. Both-solver and mock Lune tests exist; auto-import/copy integration is the next step.
 
 ## D034 — Scoped auto-import of built-in helpers
 
@@ -207,3 +241,102 @@ Pooled fields are assigned individually, so Luau can widen the result of an unan
 ## D044 — M12 performance measurements and documentation audit
 
 On the sandbox fallback Lune 0.10.5, `bench/features.luau` (median of five, 1M operations/sample) measured constructor literal 57.5 ns/op, empty+assign 99.1, chained lookup 56.3, flattened lookup 23.8, private local 13.3, plain write 6.1, guarded write 9.9, and tag-table lookup 4.1. These are simplified microbenchmarks, not the full reactive Signal or tag registry cost. The actual Scheduler benchmark measured release/debug ns per instance: 1k 44.9/176.4; 10k 43.7/181.0; 50k 42.5/182.1, one mocked connection per event. Results vary with hardware, runtime and noise; do not treat them as Studio results or guarantees. Studio companion scripts and interpreter/native instructions are S04/S05. The 100-file cold `mint check` on this sandbox took 2.799 s (includes build and analyzer); `scripts/measure-analyzer.sh` reproduces it without a performance threshold. D001–D043 were reviewed; the stated owner-verification items, tooling fallbacks, upstream exceptions and optional narrowing remain open, not silently promoted to verified.
+
+## D045 — Published full-moon 3.0.0 is the only baseline; known-gap tests are tolerant
+
+The owner's machine reproduced a failure the sandbox never saw: with full-moon 3.0.0 from crates.io, `known_gap_if_local` failed because the parse succeeds. Root cause: full-moon has no Git tags, and the D003 sandbox reconstruction pinned commit `60f02d5` (where the version string first became 3.0.0). The crates.io archive was published two commits later, from `83b6f2957ed63132abcb270dd6f75e685273c02b`, after the "If local const" parser change. The complete diff between the two trees is that one feature (new `IfConditionBinding` AST nodes), so no goldens, corpus expectations, or other tests change: the integer-literal gap, the `goto` gate, and all tokenizer behavior are identical.
+
+Choices: (1) `known_gap_*` tests no longer assert rejection; while the linked parser rejects a fixture they assert the MINT0301 gate, and once it accepts the fixture they print "gap closed on this parser" and pass. (2) Closing a gap must actually work, not just parse: the resolver now registers `if local`/`if const` bindings (statement, `elseif`, and if-expression forms) as branch-scoped locals, including the usual MINT0311 member-shadow error. This references publish-tree APIs, so the code intentionally no longer builds against pre-publish "3.0.0" revisions. (3) The D003 vendor fallback is strictly opt-in (`MINT_SANDBOX_OFFLINE=1` in both `setup-tools.sh` and `bootstrap-offline.py`), fails with instructions instead of silently replacing the registry when crates.io is unreachable, and now reconstructs full-moon from the publish commit so the sandbox approximation matches the locked crates.io archive (`Cargo.lock` checksum verified against the crates.io index). `check-all.sh` warns when a leftover `.cargo/config.toml` override is active.
+
+How to flip: on any future parser upgrade, keep the tolerant known-gap tests; re-audit newly accepted syntax for resolver support before claiming it works. To return a sandbox checkout to the normal path, delete `.cargo/` and let Cargo use the committed `Cargo.lock`.
+
+## D046 — Bootstrap never waits for game load on the server; the client wait is bounded
+
+**Question:** Studio round 1 (S07/S24) showed neither the server nor the client running any startup phase handler: the last thing that executed was the generated bootstrap's `if not game:IsLoaded() then game.Loaded:Wait() end`, and the only output was `Mint startup phase Startup is still running`.
+
+**Choice:** Remove the game-load wait entirely from the **server** bootstrap. Server startup phases create the world; a server started before any client joins must not block on a client-load event, and `game.Loaded` has no place in world construction. On the **client**, keep a wait but make it bounded and targeted: the bootstrap checks `FindFirstChild("<mapped shared root>")` (no yield in the normal case) and otherwise calls `WaitForChild(root, 5)`; if that expires it warns `ReplicatedStorage.<root> missing after 5s; client modules will fail to load` and continues, so the next `require` fails loudly instead of the whole bootstrap suspending. The wait is generated **inline** rather than through the runtime, because the runtime module itself lives under the root being awaited; `Mint.waitForRoot(service, name, timeout)` still exists for user scripts that want the same bounded helper. Neither side references `game:IsLoaded()` or `game.Loaded` any more.
+
+**Reason:** A silent infinite suspension is the worst failure mode for an owner debugging in Studio: no error, no output, no phase. A bounded wait plus an explicit warning converts it into a signal. The trace below makes any remaining stall point to a phase and handler by name.
+
+**Debug trace:** Debug builds also emit `Mint.setStartupTrace(true)` after the requires. With it, `runPhases` prints `[mint startup]` lines for startup begin, each phase begin/end with handler counts and elapsed seconds, each handler start/end with its class name, handler errors, and startup complete. The `startupWarnSeconds` warning fires in both modes and names the handlers still pending, so even a release build says `... is still running after 12.00s (waiting on: Beta)`. Release builds do not contain the call and pay one boolean check per phase event. This is the primary diagnostic in S07.
+
+**How to flip:** If a future Studio test shows the client genuinely needs to wait for replication, raise the bound (or make it a config key) rather than removing the timeout. Never reintroduce an unbounded wait on the server.
+
+## D047 — Release scheduler batches self-isolate after a failure
+
+**Question:** In release mode only, `unit.Elapsed` stayed 0 after `Enemy:Enrage()` and `task.wait(0.2)`, while debug worked. What can make a scheduled handler stop ticking in release but not debug?
+
+**Choice:** Keep one `pcall` per class batch on the healthy path (D023's fast path is unchanged), but when the batch call fails, switch that batch to per-instance isolation until a complete pass succeeds. While isolated, each instance is called individually; instances that fail are remembered in a weak-keyed map and reported once, not once per frame, and healthy instances keep ticking. Isolation starts on the frame **after** the failure: the failing frame is not re-walked, because the failure point is unknown and re-running instances that already executed would double-apply effects. Debug keeps its per-instance `pcall` with a traceback and never enters this mode.
+
+**Reason:** In release, one failing instance aborted the entire class batch on **every** frame, so a single bad object silently froze the state of all its siblings — exactly "the update does not tick, in release only". The likely Studio trigger is a pooled instance whose table was cleared while a stale batch slot survived (or any user handler that errors). Debug isolates per instance, which is why the same scene looked healthy there. Verified by `tests/runtime/scheduler_isolation.test.luau`, which fails on the previous scheduler (`healthy.Elapsed` stays 0) and passes now, and by the release-mode combat harness in `examples/combat/run.luau` asserting `Elapsed` advances over simulated Heartbeat frames and after pooled reuse.
+
+**Cost:** A healthy frame still pays exactly one `pcall` per class. Only frames where a batch already failed pay per-instance calls, and no handler ever runs twice in a frame.
+
+**How to flip:** If per-frame log volume is a concern, keep the once-per-instance report and drop the isolation; do not return to "abort the whole batch", which hides every sibling's work. Studio S24 is the owner confirmation for the actual engine behaviour.
+
+## D048 — `read` stays off permanently: Studio's analyzer rejects the modifier
+
+**Question:** Does Studio's Luau analyzer accept and enforce the `read` property modifier that `useReadModifier = true` emits?
+
+**Answer from Studio round 1 (0.745.0.7451137):** no. Studio reports `read keyword is illegal here`, so a project built with `useReadModifier = true` does not analyze cleanly in Studio. Only luau-lsp's new solver (`--flag:LuauSolverV2=true`) accepts it; the old solver rejects it too.
+
+**Choice:** `useReadModifier` keeps defaulting to **false** and is documented as unsupported in Roblox. The compiler still implements the emission (it is small, tested, and correct for luau-lsp's new solver), but nothing defaults to it, every fixture and example sets `useReadModifier = false`, and docs state plainly that turning it on produces code Studio rejects. Read-only-from-outside members stay plain properties in the exported type, which is the shape Studio accepts.
+
+**Reason:** Mint's contract is that generated code analyzes clean in Studio (Section 3.2/6.3 of the plan, and the analyzer is the type checker). Emitting syntax the engine's analyzer rejects would break that contract for every user who flipped the switch. A config option nobody can safely use is worse than an honest default.
+
+**How to flip:** Only if a future Studio release accepts `read` *and* enforces it. Until then do not enable it in examples, tests or the `mint init` template. If Roblox adds the syntax, re-run the S01 steps and update this entry with the Studio version that changed it.
+
+## D049 — Timers use one absolute monotonic deadline, never accumulated frame dt
+
+**Question:** In Studio, `Timer.after(0.5, cb)` fired at 0.417 s, 2.306 s, 2.244 s, 2.149 s and 2.107 s on five Play runs. What makes a timer miss its deadline by up to 1.8 s and sometimes fire early?
+
+**Diagnosis:** the old `Timer` kept `remaining` and did `remaining -= dt` on every Heartbeat, firing when the running total reached zero. That design has two independent faults. (1) It never reads a clock, so latency is whatever the sum of `dt` happens to be; a frame whose `dt` is not real elapsed time (Startup's first Heartbeat, a hitch, an engine `dt` clamped to the step, coalesced frames) makes the total drift by exactly that much, and the drift is permanent for that timer. The ~2 s runs are consistent with a first Heartbeat that delivered much less than a second of dt while ~2 s of wall time passed. (2) `remaining <= 0` plus floating-point summation can fire strictly early: 0.417 s is below the requested 0.5 s, which no correct timer may do. There is no way to fix this by trusting `dt` more carefully; the delta is simply not a clock.
+
+**Outcome (Studio 0.745.0.7451137 control test):** the rewrite was kept, and the environment turned out to be the larger share of the original readings. A plain `task.delay(0.5, …)` fired at **1.95–2.34 s** in the same first seconds of Play on the same machine — Studio's Heartbeat gaps are 1–2 s while a session starts, so *every* frame-driven and callback-scheduled timing suffers there, including Roblox's own `task.delay`. Once Play settles, the Mint Timer fires at `0.503`–`0.549 s`, never below `0.500` — lateness of 3–49 ms, i.e. one to three 60 Hz frames (a 0.549 s fire means a frame was dropped or the engine stepped at ~30 Hz for that interval, not that the deadline drifted). So the ~2.1–2.3 s readings were mostly starved Heartbeat, while the `0.417 s` early fire could only have come from the timer's own delta arithmetic. Both symptoms are gone: the clock comparison cannot fire early, and the settled-state lateness is bounded by frame pacing. **Measurement rule adopted: timing in the first ~3 s after Play starts is unreliable in Studio, including `task.delay`; wait before measuring.** This is recorded in `docs/STUDIO_TODO.md` S19 so future timing items are not diagnosed against a starving scheduler.
+
+**Choice:** one monotonic clock is the source of truth for both scheduling and comparison. `schedule` reads `os.clock()` once, stores `due = created + seconds` and `created`, and `tick` compares `now() >= due`. Frame `dt` is ignored for timing. A timer therefore fires on the **first frame at or after** its deadline and can never fire before it. Repeating timers advance their deadline by whole intervals from the previous due time (not from "now"), which keeps the rate stable; a long hitch still yields at most one callback per frame and no catch-up storm. `os.clock` is the chosen clock because it is monotonic in both the server and client process, and because it is the same clock the S19 measurement uses (`t0 = os.clock()`), so "0.5 s" means the same thing to the timer and to the test that checks it. `workspace.DistributedGameTime` / `workspace:GetServerTimeNow()` are deliberately **not** used: they are resynchronized and can move backwards, which would let a timer fire early. If Studio ever shows the deadline drifting relative to wall time, the fix is to change the single `now()` function (for example to the engine's `time()`), **never** to mix two clocks or to reintroduce `dt` — that is precisely the class of bug this replaced.
+
+**Debug trace:** debug builds call `Timer.setTrace(true)` from the first debug class that imports Timer, and then print `[mint timer] create` (requested, due, current), `fire` (requested, elapsed, late) and `cancel` lines. Release builds contain no trace call and pay one boolean check per timer event.
+
+**Tests:** `tests/runtime/timer_fidelity.test.luau` reproduces the Studio shape — engine-like jitter, a 0.4 s hitch, and a frame `dt` that is scaled and jittered *independently of how far the clock moved* — and asserts every timer fires once, never early, and never later than the largest single frame. It fails on the previous `Timer` (3 of 4 cases) and passes now. `tests/runtime/timer_clock.test.luau` drives a fake clock and fake Heartbeat through nine cases: irregular dt summing past the deadline, a clock that jumps while `dt` stays tiny (the old design's failure), `dt` summing past while the clock has not moved (it must **not** fire), startup finished or running, `Timer.every` rate and no-burst behaviour, cancel-before-due and a zero delay, nested timers created inside a callback, a chain of zero-delay timers advancing one link per frame, and Studio's starved-Heartbeat startup (frames 1.95 s apart) where the callback must still run exactly once at the first frame at or after its deadline, with the timer behaving normally once the scheduler settles. The suite fails on the previous `Timer` at the "clock jumps, dt tiny" case and passes now; `tests/runtime/builtins.test.luau` was moved onto the same fake clock, and the builtins fixture asserts that a 0.4 s frame does not fire a 0.5 s timer.
+
+**How to flip:** keep `now()` as the single clock. If Roblox later exposes a strictly monotonic game-time clock that is also continuous across resync, it can replace `os.clock` inside `now()` only — never at individual call sites, and never mixing two sources for scheduling and comparison.
+
+## D050 — Input emits a release only for a press it actually saw
+
+**Context:** Studio 0.745.0.7451137 (S21) reported `Releases > Presses` on every device — 14/29 desktop, 9/17 mobile, 8/24 gamepad — produced by a burst of `Jump false` events with `input = Enum.UserInputType.None` immediately after `Configure`, before the player touched anything: 16 on desktop and gamepad, 8 on the mobile emulator, plus one on each rebind and unbind/clear.
+
+**Cause:** the plugin treated every `Enum.UserInputState.End` *and* every `Enum.UserInputState.Cancel` as a release. `ContextActionService` invokes a bound handler for reasons that are not a player release: unbinding an action, a focus change, and engine cancels whose input is `Enum.UserInputType.None` (or absent). Each of those became a `Fire(false, input)` with no matching press. The plugin registers exactly one handler per action, so the 16-vs-8 split is not duplicated listeners; the most likely reading is that the engine cancels once per bound input context it tears down, and the desktop/gamepad sets resolve more of those than the mobile emulator does. The fix does not depend on that count being explained: it suppresses *every* release that has no press behind it, so any number of spurious cancels — 8, 16 or 200 — now emits nothing.
+
+**Choice:** per-action pressed state is authoritative. `Begin` sets it and fires `true`; `End`/`Cancel` fire `false` **only** if the action is currently pressed, and clear the state in the same step. Consequences, all deliberate:
+- `Cancel` on an unpressed action emits **nothing**. This is what removes the Studio burst and it costs nothing: an action that was never pressed has no press to release.
+- `Cancel` while pressed emits exactly one release — a lost focus must not leave a consumer believing a key is still held.
+- Rebind, unbind and clear while pressed emit **at most one** release each, before the binding goes away, so no consumer is left with a stuck press.
+- A second `Begin` while held closes the first press before opening the second, so presses and releases stay paired when two bound keys overlap.
+- Duplicate `End`/`Cancel` cannot emit twice.
+- A release whose own input is absent or `None` reports the input of the press it ends, so consumers never see a bare/None release following a real press.
+- The action's pressed state is per action, not per key: it is independent of any listener, so a listener connected mid-press still observes the release.
+- Re-entrancy is safe: releasing fires a signal, so a listener can call `bind`, `unbind` or `clear` from inside it. `unbind` and `clear` capture the action's `version` (bumped by every `bind`) before firing, and skip their teardown when it changed, so a rebind made from inside a release is not immediately undone. `clear` iterates a snapshot of the names and detaches each entry before firing, so no traversal ever runs over a table being mutated.
+
+**Rejected alternatives:** filtering only on `input.UserInputType ~= None` would have hidden this fixture's case but still emitted a release for a `None`-free `Cancel` with no press behind it (unbind and focus loss both produce those). Deduplicating in time would have guessed at frame boundaries and could suppress a genuine fast tap. Tracking pressed state is the only rule that pairs events by construction.
+
+**Debug trace:** debug builds call `Input.setTrace(true)` from the first debug class that imports Input, and print `[mint input] handler` (action, pressed state, `UserInputState`, input type) for every handler call, `release` with a reason (`rebind`, `unbind`, `clear`, `rebegin`) for each emitted release, and `ignore … reason=not-pressed` for each suppressed one. Release builds contain no trace call and pay one boolean check per handler call.
+
+**Tests:** `tests/runtime/input_actions.test.luau` mocks ContextActionService — reproducing its habit of delivering `Cancel` with a `None` input on unbind — and covers binding emitting nothing, unpressed `Cancel`, pressed `Cancel`, rebind/unbind/clear while pressed, duplicate release, two held keys, the release input type, and the trace gate. It fails on the previous plugin at its first release-without-press assertion. `tests/fixtures/input/run.luau` drives the generated controller through 16 spurious cancels and asserts `Presses == Releases` throughout.
+
+## D051 — `--!native` on the generated Scheduler is opt-in, not a default
+
+**Question:** S04 measured `--!native` on the generated Scheduler module at ~17–26% faster in release and ~13% in debug. Should Mint emit it by default?
+
+**Choice:** No. It is available as `nativeScheduler = true` in `mint.config`, **off by default**. When enabled, the build inserts `--!native` as the first directive of `out/shared/Mint/Scheduler.luau` only — before the module's own `--!strict` — and touches nothing else in the runtime. Off, the output is byte-identical to a build that never knew the option.
+
+**Why not the default:**
+- **The gain is real but modest and workload-dependent.** ~13% in debug matters less than it looks, because debug is already ~2× the cost of release and that is deliberate (per-instance `pcall` + traceback for diagnosis). The release gain shrinks with batch size in the same table (26.4% at 1k, 25.3% at 10k, **16.8% at 50k**), so quoting "25%" would overstate it for the largest case Mint claims to support.
+- **It is one machine, one Studio build, one workload.** A trivial callback isolates dispatch cost, which is the right thing to measure for dispatch, but it is not representative of real handlers. A default should not rest on a single benchmark on one host.
+- **Native code has a cost outside the measured window.** It is compiled per platform, lengthens first-run/load time, and interacts with platform availability; none of that appears in a steady-state median. Switching a default makes every Mint project pay it.
+- **The evidence points at dispatch, not the driver.** Native on the *bench script alone* gave nothing (release regressed 6–14%). So the win is specific to the module that walks the batch list, which is exactly the kind of local optimization a project should adopt when profiling says its dispatch is hot — not something the compiler should assume.
+
+**How to flip:** set `nativeScheduler = true`. If later Studio measurements across representative projects show a consistent win at 10k–50k instances, make it the default in a release-mode-only emission and record that here; the machinery (`runtime_assets::collect_with`) already isolates the change to one module.
+
+**Tests:** `native_scheduler_is_opt_in_and_parsed` (default false, true/false parse, misspellings still rejected) and `native_scheduler_option_emits_native_only_on_the_scheduler` (off by default, exactly one line added when on, `--!native` precedes `--!strict`, `Object.luau` byte-identical either way). Both analyzer solvers accept the emitted module.
+

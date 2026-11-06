@@ -10,6 +10,7 @@ pub mod parser;
 pub mod plugins;
 pub mod project;
 pub mod project_loader;
+pub mod salvage;
 pub mod schema;
 pub mod skeleton;
 

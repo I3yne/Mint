@@ -7,22 +7,38 @@ export interface MintSchema {
   schemaVersion: number; name: string; file: string; side: 'shared' | 'server' | 'client';
   className: string | null; parent: string; fields: Field[]; signals: Signal[]; methods: Method[];
 }
+/**
+ * Parse the JSON printed by `mint schema`.
+ *
+ * Declarations only: a schema that arrives with a member array missing is
+ * treated as empty for that collection rather than discarded, so one odd
+ * collection cannot disable completion and semantic colours for the whole file.
+ */
 export function parseSchema(text: string): MintSchema {
   const value: unknown = JSON.parse(text);
   if (!value || typeof value !== 'object') throw new Error('Mint schema is not an object');
   const data = value as Record<string, unknown>;
   if (data.schemaVersion !== 1 || typeof data.name !== 'string' || typeof data.file !== 'string' ||
       !['shared', 'server', 'client'].includes(String(data.side)) || typeof data.parent !== 'string' ||
-      !(data.className === null || typeof data.className === 'string') ||
-      !Array.isArray(data.fields) || !Array.isArray(data.signals) || !Array.isArray(data.methods)) {
+      !(data.className === null || typeof data.className === 'string')) {
     throw new Error('Unsupported or incomplete Mint schema');
   }
-  for (const collection of [data.fields, data.signals, data.methods] as unknown[][]) {
-    if (collection.some(item => !item || typeof item !== 'object' || typeof (item as {name?: unknown}).name !== 'string')) {
-      throw new Error('Invalid Mint schema member');
+  const collection = (key: 'fields' | 'signals' | 'methods'): unknown[] => {
+    const raw = data[key];
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw)) throw new Error(`Mint schema '${key}' is not an array`);
+    return raw;
+  };
+  const result = {...data, fields: collection('fields'), signals: collection('signals'), methods: collection('methods')};
+  for (const [key, items] of [['fields', result.fields], ['signals', result.signals], ['methods', result.methods]] as const) {
+    if (items.some(item => !item || typeof item !== 'object' || typeof (item as {name?: unknown}).name !== 'string')) {
+      throw new Error(`Invalid Mint schema member in '${key}'`);
     }
   }
-  return data as unknown as MintSchema;
+  for (const item of result.signals as {params?: unknown}[]) {
+    if (!Array.isArray(item.params)) item.params = [];
+  }
+  return result as unknown as MintSchema;
 }
 export function visible(from: MintSchema['side'], target: MintSchema['side']): boolean {
   return target === 'shared' || from === target;

@@ -12,6 +12,10 @@ s = p.read_text().replace('analyzer = tools/luau-lsp', 'analyzer = ' + str(root 
 p.write_text(s)
 PY_CONFIG
 PATH="$ROOT/tools:$PATH" "$mint" check "$tmp" > "$tmp/check.log" 2>&1 || { cat "$tmp/check.log" >&2; exit 1; }
+# S22: MINT0420 is a static warning on the _init source, emitted by check and build
+# because the fixture's _init contains a conditional task.wait. Pin it so a silent
+# regression cannot make the documented Studio expectation unreproducible again.
+grep -q "MINT0420" "$tmp/check.log" || { echo "check-component: expected MINT0420 for the yielding _init in the fixture" >&2; cat "$tmp/check.log" >&2; exit 1; }
 for expected in "$ROOT"/tests/fixtures/component/golden/*.luau; do
   cmp "$expected" "$tmp/out/shared/$(basename "$expected")"
 done

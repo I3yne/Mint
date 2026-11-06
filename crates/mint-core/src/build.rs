@@ -82,6 +82,10 @@ pub enum BuildTarget {
 }
 
 /// Parse and validate every input before writing any generated class.
+/// Upper bound on how long the generated client bootstrap waits for its
+/// ReplicatedStorage root before warning and continuing.
+const CLIENT_WAIT_SECONDS: f64 = 5.0;
+
 pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
     build_target(root, BuildTarget::Roblox)
 }
@@ -469,9 +473,11 @@ pub fn build_report_with_mode(
                 }
             }
         }
-        for (name, contents) in
-            crate::runtime_assets::collect(&modules, target_kind == BuildTarget::Lune)?
-        {
+        for (name, contents) in crate::runtime_assets::collect_with(
+            &modules,
+            target_kind == BuildTarget::Lune,
+            config.native_scheduler,
+        )? {
             outputs.push((out.join("shared/Mint").join(name), contents));
         }
     }
@@ -897,6 +903,8 @@ pub fn build_report_with_mode(
         outputs.push((registry_path, contents.into_bytes()));
     }
     if config.bootstrap {
+        let shared_root = crate::rojo::RojoMap::load(&root.join(&config.project))?
+            .replicated_storage_child_for(&out.join("shared"));
         for side in [crate::config::Side::Server, crate::config::Side::Client] {
             let suffix = if side == crate::config::Side::Server {
                 "server"
@@ -934,9 +942,31 @@ pub fn build_report_with_mode(
                     .join(format!("{}.luau", config.registry_name)),
                 &side,
             )?;
-            let mut contents = format!(
-                "--!strict\n-- [mint] generated bootstrap\nif not game:IsLoaded() then game.Loaded:Wait() end\nlocal Mint = {mint}\nlocal _ = {registry}\n"
-            );
+            let mut contents = String::from("--!strict\n-- [mint] generated bootstrap\n");
+            // The server never blocks on `game.Loaded`: server phase handlers
+            // create the world, and a server started before any client joins
+            // must not stall waiting for a load event (S07/D046).
+            // The client may run before ReplicatedStorage content exists
+            // (ReplicatedFirst, early StarterPlayerScripts), so it waits for the
+            // mapped shared root first. The wait is generated inline, not through
+            // the runtime, because the runtime itself lives under that root. It is
+            // bounded: a missing root warns and then fails loudly on the first
+            // require instead of suspending the bootstrap forever.
+            if side == crate::config::Side::Client
+                && let Some(root_name) = shared_root.clone()
+            {
+                let root = serde_json::to_string(&root_name).unwrap();
+                contents.push_str(&format!(
+                    "local __mint_replicated = game:GetService(\"ReplicatedStorage\")\n\
+                     if not __mint_replicated:FindFirstChild({root}) then\n\
+                     \x20   warn(\"Mint bootstrap: waiting up to {wait}s for ReplicatedStorage.\" .. {root})\n\
+                     \x20   if not __mint_replicated:WaitForChild({root}, {wait}) then warn(\"Mint bootstrap: ReplicatedStorage.\" .. {root} .. \" missing after {wait}s; client modules will fail to load\") end\n\
+                     end\n",
+                    wait = CLIENT_WAIT_SECONDS,
+                ));
+            }
+            contents.push_str(&format!("local Mint = {mint}\n"));
+            contents.push_str(&format!("local _ = {registry}\n"));
             for (id, class) in parsed
                 .iter()
                 .enumerate()
@@ -945,10 +975,16 @@ pub fn build_report_with_mode(
                 let require = require_for(&output_path(id), &class.header.schema.side)?;
                 contents.push_str(&format!("local _ = {require}\n"));
             }
+            // Debug builds trace every phase/handler so a Studio startup stall
+            // is visible in Output without a debugger (S07). Release stays quiet.
+            if config.mode == crate::config::Mode::Debug {
+                contents.push_str("Mint.setStartupTrace(true)\n");
+            }
             contents.push_str(&format!(
                 "Mint.runPhases({})\n",
                 config.startup_warn_seconds
             ));
+
             outputs.push((bootstrap, contents.into_bytes()));
         }
     }

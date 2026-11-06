@@ -1,5 +1,12 @@
 # Mint feasibility report
 
+> Historical research snapshot (2026-11-03 spikes). Parser corpus counts such
+> as 50/58 and 119/127 are measurements of one parser build in one
+> environment, not current guarantees; the published crates.io full-moon
+> 3.0.0 parses differently from older same-versioned revisions (it accepts
+> `if local`). Current state: `docs/parser-gaps.md` and D045 in
+> `docs/DECISIONS.md`.
+
 ## Executive Summary
 
 - **คำตัดสิน:** Mint มีความเป็นไปได้ในฐานะโปรเจ็กต์ แต่ยังไม่ควรล็อก parser ก่อนทดสอบ Luau รุ่นปัจจุบันด้วยเครื่องมือ/Studio จริง

@@ -17,7 +17,8 @@ These items require Roblox Studio or a human. They do not block implementation. 
   ```
   Inspect Script Analysis both for this external assignment and the generated `Combatant.ApplyDamage`, which writes Health internally. Expect the external write to be rejected and the internal one accepted. The old standalone solver rejects `read` entirely; report Studio's behavior separately.
 - Report: Studio version, solver behavior, output/errors, and whether enforcement matched. luau-lsp 1.70.1 new solver passes/enforces it; old solver rejects `read`.
-- Status: Not run (owner required).
+- **Result (Studio 0.745.0.7451137): FAILED in Studio — `read keyword is illegal here`.** Studio's solver rejects the modifier outright, so `useReadModifier = true` produces code Studio cannot analyze. Decision D048: the option is permanently **off by default** and documented as unsupported for Roblox; emitted code keeps plain properties for read-only-from-outside members. No further Studio run is needed for this item.
+- Status: **Passed (question answered: do not use `read`).**
 
 ### S02 — Strict analysis of generated modules in Studio (private fields hidden in exported types)
 
@@ -33,7 +34,7 @@ These items require Roblox Studio or a human. They do not block implementation. 
   ```
   Compare Studio's diagnostics for the public and private accesses; remove the deliberate error after the test.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Strict analysis of generated modules is clean in Studio: private fields stay hidden in the exported type and internal writes are accepted.
 
 ### S03 — RunService event sides and parameter signatures (all 7 exposed events on server and client; also try `Misprediction`/`Rollback` to decide whether to expose)
 
@@ -61,21 +62,43 @@ These items require Roblox Studio or a human. They do not block implementation. 
   ```
   Some prediction events may not fire without specific server-authority conditions; silence does not prove unavailability. Stop Play to disconnect.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- **Result (Studio 0.745.0.7451137):**
+  - `Misprediction` **cannot be connected at all**: the connect fails with capability `PluginOrOpenCloud`. It must never be exposed; a user calling `on Misprediction()` would get a runtime error. It stays out of `data/events.json` exposure and the docs.
+  - `Rollback` connects on **both** server and client, but was never observed firing (including under ordinary Play with movement). Not exposed: an event that never fires is indistinguishable from a bug and would mislead users. Revisit only if a reproduction shows it firing.
+  - `RenderStepped` and `PreRender` connect **only on the client**, as documented. Connecting them from a server script errors.
+  - Heartbeat, PreAnimation, PreSimulation, PostSimulation and Stepped connect on both sides with the documented parameter arity.
+  - `RobloxGuiFocusedChanged` was not attempted (Roblox-internal security), and remains unexposed.
+  - Decision: keep the current seven exposed events, keep Misprediction/Rollback unexposed, and record the capability detail in `docs/roblox-runservice-events.md`.
+- Status: **Passed** (sides and exposure confirmed; both gated events stay gated).
 
 ### S04 — Scheduler: ordering, per-frame cost for 1k/10k/50k instances; debug vs release pcall strategy numbers (Script Profiler `<native>` check)
 
 - Goal: Scheduler: ordering, per-frame cost for 1k/10k/50k instances; debug vs release pcall strategy numbers (Script Profiler `<native>` check)
-- Steps: In a separate Studio test place, build/sync `examples/combat/default.project.json`; Services is in `ReplicatedStorage.SharedContent.Mint` and Scheduler is in `ServerScriptService.ServerCode.Mint`. Paste `bench/studio/scheduler.server.luau` into a Script and run Play. It temporarily replaces Services' RunService override, so do not run this in a production place. Record all six CSV rows; each should show one connection and finite median ns/call. Repeat in interpreter and with `--!native` at the start of the benchmark and generated Scheduler modules; inspect Script Profiler for `<native>`. Compare ordering and cleanup separately using `tests/fixtures/schedule`; check the D023 Lune numbers only as a baseline, not a target.
-- Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Steps: In a separate Studio test place, build/sync `examples/combat/default.project.json`, then paste `bench/studio/scheduler.server.luau` into a **server** Script and run Play. It temporarily replaces Services' RunService override, so do not run this in a production place.
+- **Correct paths** — the Scheduler is *shared* code, so neither module is under `ServerCode` (an earlier version of these steps said `ServerScriptService.ServerCode.Mint`, which does not exist and made the script hang on `WaitForChild`):
+  - `ReplicatedStorage.SharedContent.Mint.Services`
+  - `ReplicatedStorage.SharedContent.Mint.Scheduler`
+  - `ServerScriptService.ServerCode` contains only `Classes.luau`, `MintSchedule.luau` and `MintBootstrap.server.luau`; there is no `Mint` folder there.
+  The script resolves every hop through a bounded `WaitForChild` (10 s) that errors with the **exact missing path** instead of yielding forever, and it waits 5 s after Play starts before measuring — the first ~3 s of a Play session have 1–2 s Heartbeat gaps, so a measurement taken there is meaningless (see S19).
+- Record all six CSV rows; each should show one connection and a finite median ns/call. Repeat in interpreter and with `--!native` at the start of the benchmark and generated Scheduler modules; inspect Script Profiler for `<native>`. Compare ordering and cleanup separately using `tests/fixtures/schedule`; check the D023 Lune numbers only as a baseline, not a target.
+- Report: Studio version, role, output/errors, and whether behavior matched the stated expectation. Paste the six rows and say whether `<native>` appeared.
+- Status: **Passed** (Studio 0.745.0.7451137), server, after the 5 s settle, one RunService connection on every row. Median ns/instance/call:
+
+  | Instances | interpreter (rel/dbg) | native on bench only | native on bench + Scheduler |
+  | ---: | ---: | ---: | ---: |
+  | 1,000 | 87.0 / 172.2 | 96.5 / 161.3 | 64.0 / 148.2 |
+  | 10,000 | 92.4 / 178.1 | 98.1 / 170.2 | 69.0 / 155.3 |
+  | 50,000 | 88.8 / 184.0 | 101.5 / 177.8 | 73.9 / 160.1 |
+
+  `<native>` confirmed in the Script Profiler. **Conclusions:** per-instance cost is flat from 1k to 50k (no size-dependent overhead, so 50k is viable); release is ~2× faster than debug in Studio (validating the two pcall strategies); `--!native` on the **generated Scheduler** gives ~17–26% in release and ~13% in debug, while native on the bench script alone gives nothing (release actually regresses) because the time is in the dispatch loop. Full table, Lune comparison and the caveat that Lune overstates debug cost by ~3× are in D023. Note `Scheduler.remove` is the public drain API used by the bench (D023 area).
+- Diagnosis of the round-1 failure ("Infinite yield possible" at Script line 8): the script waited on `ServerScriptService.ServerCode:WaitForChild("Mint")`, and `ServerCode` has no `Mint` child — only the server classes, schedule table and bootstrap. Nothing was wrong with the Scheduler; the bench never got to run it. Fixed, and `scripts/check-bench-paths.sh` now fails if any Studio bench script names a path the built tree does not produce.
 
 ### S05 — Benchmarks: constructor styles, inheritance flatten vs chain, private local functions (re-run the Lune benchmark scripts in Studio, interpreter and `--!native`)
 
 - Goal: Benchmarks: constructor styles, inheritance flatten vs chain, private local functions (re-run the Lune benchmark scripts in Studio, interpreter and `--!native`)
 - Steps: In a separate Studio test place, paste `bench/studio/features.server.luau` into a server Script and run Play. Record the eight median ns/op values for constructor literal/assign, chained/flattened lookup, private local, plain/guarded writes and tag lookup. Repeat after adding `--!native` as the first line and check Script Profiler for `<native>`; compare with `tools/lune run bench/features.luau` on the same machine. The guarded write and tag cases are microbenchmarks, not full signal-dispatch or gameplay measurements.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Eight medians collected in both interpreter and `--!native`, with `<native>` confirmed present in the Script Profiler. ns/op, interpreter / native / Lune: constructor literal 110.7/85.0/102.4; constructor assign 161.6/126.4/174.0; inheritance chained 81.8/72.2/96.4; flattened 47.6/37.5/41.9; private local 13.2/6.6/25.5; reactive plain write 8.9/7.3/6.5; reactive guarded write 24.3/8.6/8.6; HasTag lookup 6.9/2.9/3.1. Full table and what it supports recorded in D023. `--!native` is faster than the interpreter in every case; flattened inheritance beats chained in all three environments; literal construction beats assign. Lune is **not** a substitute for either Studio mode (faster in 5 of 8 cases, slower in 3).
 
 ### S06 — Client shared-module replication and `WaitForChild`
 
@@ -104,14 +127,45 @@ The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resol
    print("wait", marker ~= nil, marker and require(marker).value)
    ```
 4. Expect the deliberately delayed direct lookup to fail and the wait lookup to print `42`. Also test your real Rojo-mapped shared folders without the artificial delay; record whether direct requires ever race and the Studio/client versions. If waiting is required, set `clientWaitForChild = true` and expect the documented analyzer limitation until a typed solution is available.
-- Status: Not run (owner required).
+- **Result (Studio 0.745.0.7451137):** direct requires of the Rojo-mapped shared modules did not race in normal Play, so **`clientWaitForChild` stays `false`** (its default, and what every fixture and example uses). The generated client bootstrap still waits for the shared root itself (bounded, D046), which covers the startup ordering without changing module require paths. No further Studio run needed unless a real project shows a race.
+- Status: **Passed** (`clientWaitForChild = false` confirmed).
 
-### S07 — Bootstrap scripts: startup phases, `game:IsLoaded()` waiting, `ReplicatedFirst` implications
+### S07 — Bootstrap scripts: startup phases, game-load waiting, `ReplicatedFirst` implications
 
-- Goal: Bootstrap scripts: startup phases, `game:IsLoaded()` waiting, `ReplicatedFirst` implications
-- Steps: Build `tests/fixtures/startup` as a Roblox target (`mint build tests/fixtures/startup`), sync its `default.project.json` with Rojo, and open it in Studio. In both server and client Play output expect startup handlers to run once, `PreStartup` before `Startup` and `PostStartup` after all yielding Startup handlers finish. Set `startupWarnSeconds = 0.001` to observe a single warning during the deliberately yielding handler. Inspect `Mint.started` and subscribe via `Mint.onStarted` before and after startup. Place a separate diagnostic LocalScript in ReplicatedFirst to print `game:IsLoaded()` before/after `game.Loaded:Wait()` and compare its timing against `MintBootstrap.client` in StarterPlayerScripts; bootstrap does not block ReplicatedFirst scripts. Confirm repeated manual `Mint.runPhases` after completion does not rerun handlers.
-- Report: Studio version, role, output/errors, ordering, game-load observations, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Goal: confirm startup phases run to completion on a real server and client, that nothing blocks forever, and that the debug trace locates a stall.
+- Build and sync `tests/fixtures/startup` in **debug** mode (`mint build tests/fixtures/startup`), Rojo-sync `default.project.json`, enter Play (server + one client), and read the server Output. Each handler now prints a `[startup]` marker and debug builds print a `[mint startup]` trace.
+- **Expected server output, in exactly this order** (timestamps/`0.000s` vary):
+  ```
+  [mint startup] startup begin
+  [mint startup] PreStartup begin (1 handler)
+  [mint startup] PreStartup handler start Alpha
+  [startup] alpha-pre
+  [mint startup] PreStartup handler end Alpha
+  [mint startup] PreStartup end (0.000s)
+  [mint startup] Startup begin (2 handlers)
+  [mint startup] Startup handler start Beta
+  [startup] beta-start
+  [mint startup] Startup handler start Alpha
+  [startup] alpha-startup
+  [mint startup] Startup handler end Alpha
+  [startup] beta-end
+  [mint startup] Startup handler end Beta
+  [mint startup] Startup end (0.020s)
+  [mint startup] PostStartup begin (1 handler)
+  [mint startup] PostStartup handler start Alpha
+  [startup] alpha-post
+  [mint startup] PostStartup handler end Alpha
+  [mint startup] PostStartup end (0.000s)
+  [mint startup] startup complete
+  WARN Mint startup phase Startup is still running after 0.02s (waiting on: Beta)
+  ```
+  Ordering facts to confirm: `PreStartup` fully completes before `Startup` begins; `Beta` starts before `Alpha` (the `after Beta` clause); `Alpha`'s Startup handler **finishes while `Beta` is still yielding**, and `PostStartup` still waits for `beta-end`; the warning fires once because `startupWarnSeconds = 0.001` and `Beta` yields 0.02 s, and it **names the handler still blocking the phase** (`waiting on: Beta`) — that line is the fastest way to identify a stalled startup.
+- The **server must never print or wait on `game.Loaded`**: a server started before any client joins must reach `startup complete`. The generated server bootstrap has no `game:IsLoaded()`/`game.Loaded` reference at all now; if startup stalls, the last `[mint startup]` line names the phase and handler.
+- Client: the bootstrap checks `ReplicatedStorage.SharedContent` immediately and, only if it is absent, waits at most **5 s** before warning `Mint bootstrap: ReplicatedStorage.SharedContent missing after 5s; client modules will fail to load` instead of hanging. In a normal Play session the check succeeds with no output at all. Compare against a ReplicatedFirst diagnostic LocalScript that prints `game:IsLoaded()` before and after `game.Loaded:Wait()`; the Mint bootstrap no longer participates in that wait.
+- Then build the same fixture in **release** mode and repeat: the `[startup]` handler markers must appear in the same order and there must be **no** `[mint startup]` trace lines (the trace is debug-only).
+- Also confirm repeated manual `Mint.runPhases` after completion never reruns handlers, and that with `bootstrap = false` a manual `Mint.runPhases(5)` from a Script produces the same markers.
+- Report: Studio version, role (Play solo vs server+client), the full server and client Output, whether the order matched the block above, and any warning text that differs.
+- Status: **Passed** (Studio 0.745.0.7451137). Startup phases run to completion on server and client with the documented order and the debug `[mint startup]` trace; nothing waits on `game.Loaded`. Sandbox verification: Lune asserts the same order, the trace lines and absence of any game-load wait (`tests/fixtures/startup/run.luau`), and the Rust CLI test `bootstrap_startup_contract` pins the generated bootstrap text. **Re-run after the S07/S19 round confirmed it again:** the phases still complete in order with the debug trace, and the server still never waits on `game.Loaded`.
 
 ### S08 — `task.spawn`-based ready phase behavior with yielding `_ready`
 
@@ -131,21 +185,21 @@ The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resol
   ```
   Expect immediate `false`, later `true`, and no post-destroy ready completion/error. Also run pooled cancellation in S20; report actual scheduling if it differs.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). A yielding `_ready` does not block `Class.new`; the ready phase completes later and the instance is usable immediately.
 
 ### S09 — `.luaurc` in `out/` and Rojo: no stray Instances
 
 - Goal: `.luaurc` in `out/` and Rojo: no stray Instances
 - Steps: Run `mint build examples/combat`, then `rojo build examples/combat/default.project.json -o combat.rbxlx`. Open the place in Studio and inspect Explorer under `ReplicatedStorage.SharedContent`, `ServerScriptService.ServerCode`, and `StarterPlayer.StarterPlayerScripts.ClientCode`. No `.luaurc` or other configuration file should become a Roblox Instance. Inspect Script Analysis for the intended Luau strict diagnostics. Report any unexpected Instance paths or missing modules.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). `.luaurc` in `out/` does not appear as an Instance and does not break the Rojo build.
 
 ### S10 — `Input` plugin on desktop/mobile/gamepad; `Component` plugin with tagged Instances (add/remove at runtime, destroy)
 
 - Goal: `Input` plugin on desktop/mobile/gamepad; `Component` plugin with tagged Instances (add/remove at runtime, destroy)
 - Steps: Run the exact desktop/mobile/gamepad Input procedure in S21 and the CollectionService add/remove/destroy procedure in S22. Report each device and behavior separately.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: Not run as its own numbered run, but **substantively covered** by later rounds: the Input half was verified on desktop, gamepad and the mobile emulator by S21 (all passed), and the Component-with-tagged-instances half by S22 (all three cases passed, including removal while `_init` yields). Only re-run S10 independently if you want the two halves exercised in a single session.
 
 ### S11 — Trove/SignalPlus behavior in Studio once vendor files are in
 
@@ -164,21 +218,24 @@ The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resol
   ```
   Expect `2` both times; check actual module API if Studio reports a typing mismatch and report errors. Originals and licenses must remain unchanged.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Trove/SignalPlus behave correctly in Studio with the bundled vendor files.
 
 ### S12 — Stack traces: confirm Studio error lines match `.mint` lines for a deliberately failing method in each side; test `mint map` on a real traceback
 
 - Goal: Stack traces: confirm Studio error lines match `.mint` lines for a deliberately failing method in each side; test `mint map` on a real traceback
 - Steps: In a disposable copy of `examples/combat`, add `func TraceProbe() error("Mint trace probe") end` on three separate lines to both `Combatant.mint` and `CombatInput.mint`, and add the same method to `CombatService.mint`. Build and sync the copy. In a server Script call `require(game.ReplicatedStorage.SharedContent.shared.Combatant).new():TraceProbe()` and, in a separate server Script, call `require(game.ServerScriptService.ServerCode.server.CombatService).new():TraceProbe()`. In a LocalScript call `require(game.Players.LocalPlayer.PlayerScripts.ClientCode.client.CombatInput).new():TraceProbe()`. For each uncaught traceback, compare the Studio source line to its original `.mint` line, then run `mint map <copy>/out/<side>/<path>.luau:<line>` on the reported generated file/line. Report the exact traces and mapping results. Use separate scripts so one error does not stop the others.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Studio tracebacks point at the right `.mint` line and `mint map` resolves a real Roblox traceback.
 
 ### S13 — Unverified side-table entries in `data/sides.json`
 
 - Goal: Unverified side-table entries in `data/sides.json`
 - Steps: Compare entries marked `"verified": false` in `data/sides.json` with Studio. In a server Script and a StarterPlayerScripts LocalScript run `for _, name in {"RunService", "Players", "UserInputService", "ContextActionService", "ServerStorage", "ReplicatedStorage"} do local ok, service = pcall(game.GetService, game, name); print(name, ok, service) end`. Record each result separately and compare service *use*, not just successful `GetService`, with Roblox documentation and `docs/roblox-runservice-events.md`. For other entries, select a safe representative API and test it in the intended role; avoid privileged operations. Report Studio version, event/member, security failures and observations; a successful lookup alone does not verify an API's side.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed, with a scope caveat** (Studio 0.745.0.7451137). `game:GetService(name)` succeeded on **both** a server Script and a client LocalScript for `RunService`, `Players`, `UserInputService`, `ContextActionService`, `ServerStorage` and `ReplicatedStorage`. On the client, `ServerStorage` exists but **its children are not replicated**.
+- **What this does and does not verify.** It verifies *lookup* on both sides and confirms the six asserted `sides` entries. It does **not** verify *usability* on a side: a client can fetch `ServerStorage` and still be unable to use it, which is exactly what the non-replicated children show. The record was therefore updated conservatively — `verified: true` is set **only** for those six, each carrying a note stating precisely what was shown, and `ServerStorage`'s note says lookup only. The remaining **338** service entries stay `verified: false`.
+- All of this is generator-owned: the flags and notes live in `scripts/gen-data.py` and `data/sides.json` is regenerated, never hand-edited (deterministic; re-running produces no further diff). `verified` is documentation-only — the compiler reads only `sides` — so no behaviour changed.
+- **Still unverified:** 338 of 344 service entries, i.e. everything except those six. Any of them that Mint later auto-imports or annotates would need its own evidence before being marked, and nothing here establishes script *security* (D007), only side availability for these six.
 
 ### S14 — VS Code extension manual checklist (install VSIX, highlighting, diagnostics, snippets, semantic tokens)
 
@@ -200,7 +257,7 @@ rojo --version
 scripts/check-all.sh
 ```
 
-Report the versions and failures, if any. Do not copy the sandbox's generated `.cargo/config.toml` or Git-source vendor tree into the local checkout.
+Report the versions and failures, if any. Do not copy the sandbox's generated `.cargo/config.toml` or Git-source vendor tree into the local checkout. If `.cargo/` exists locally (or `check-all.sh` warns that the sandbox vendor override is active), delete `.cargo/` — the committed `Cargo.lock` resolves from crates.io. Generating that override now requires explicit `MINT_SANDBOX_OFFLINE=1` (D045).
 
 ### S15 — Lazy registry can require on first `__index`
 1. In `ReplicatedStorage`, create a ModuleScript named `LazyProbeTarget` with:
@@ -228,19 +285,21 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
    print("again", registry.Target.value)
    ```
 4. Expect `before nil`, one `LazyProbeTarget loaded`, and two `42` values without a yield-boundary error. Repeat from a LocalScript. Report Studio version, output and errors. Lune 0.10.5 currently requires preloading before a registry lookup; also retry the pinned Lune 0.11.1 locally.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Lazy registry requires on first `__index` without errors in Studio.
 
 ### S16 — Trove typing and generated Maid cleanup
 
 - Build the lifecycle/combat example with Maid usage and open the generated modules in Studio's current analyzer. Check whether unchanged Trove `Once` reports an error and whether the protected Maid API typechecks at use sites.
 - Destroy a derived object whose parent registered cleanup; confirm child then parent hooks run before Trove cleanup and a second Destroy does nothing. Report Studio version, solver behavior and exact diagnostics/output.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Unchanged Trove shows **no errors** in Studio's analyzer, and the generated Maid cleanup works: child then parent hooks run before Trove cleanup and a second `Destroy` does nothing. No vendor changes; the bundled Trove source stays as shipped.
+- Note: this closes the Studio half of D018's open question for Trove. The luau-lsp workaround for SignalPlus (D018/D021) is still needed for the sandbox analyzer, which reports the upstream generic errors that Studio's analyzer does not.
 
 ### S17 — SignalPlus typing and scheduling
 
 - In Studio, analyze the unchanged bundled SignalPlus and a typed `Signal<number>` Connect/Fire use; compare diagnostics at vendor lines 69, 73, 97 and 107 with D018.
 - Confirm Connect, Once, Fire and Destroy behavior and whether Deferred ModuleScript attribute changes callback timing as expected. Report Studio version, output and diagnostics.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Unchanged SignalPlus shows **no errors** in Studio and **16 warnings**, identical to the original Packages copy of the library. Connect, Once, Fire and Destroy behave correctly. The 16 warnings come from vendor code, not from Mint output.
+- This matches D018's expectation: the upstream generic/return typing is the library's own, so the counts must equal what the untouched Packages copy reports — and they do. **Do not modify the vendor files** to silence them; the line-specific downgrade in `mint check` (D018/D021) exists precisely so unchanged vendor source can stay unmodified.
 
 ### S18 — Static, dynamic and tracked Mint tags
 
@@ -264,28 +323,45 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   ```
   Expect `initial true true 2 1`, `changed true true 1 2`, `snapshot 2`, and `after destroy 0 0`, plus one added/removed event per actual tracked membership transition; callback print order can be asynchronous. Repeat in a separate client context. `tracked tags` selects which already-present tags are tracked; it does not assign them (D027).
 - Report: Studio version, role, counts/events, errors, and whether the expected values matched.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Static, dynamic and tracked tags behave as specified in Studio.
 ### S19 — Built-in timer, spring and tween helpers
 
-- Build `tests/fixtures/builtins` with `mint build tests/fixtures/builtins`, sync its Rojo project, then paste into a server Script:
-  ```luau
-  local root = game:GetService("ReplicatedStorage"):WaitForChild("SharedContent")
-  local Helpers = require(root.Helpers)
-  local instance = Helpers.new()
-  local handle = instance:Schedule(function() print("timer fired") end)
-  local spring = instance:MakeSpring()
-  spring.Target = 1
-  for _ = 1, 120 do spring:Step(1 / 120) end
-  print("spring", spring.Position)
-  local part = Instance.new("Part")
-  part.Parent = workspace
-  local tween = instance:TweenPart(part, TweenInfo.new(0.2))
-  task.wait(1)
-  print("transparency", part.Transparency)
-  handle:Cancel(); tween:Cancel(); instance:Destroy(); part:Destroy()
-  ```
-- Expect `timer fired` once, spring near 1, and transparency 1. Inspect the generated module in Studio for type errors. Also test multiple handles and cancellation from inside a callback. Report version, output and diagnostics.
-- Status: Not run (owner required).
+**Status: PASSED** (Studio 0.745.0.7451137). Spring and TweenHelper passed immediately; the Timer's apparent failure turned out to be the measurement environment, not the timer (details below). The Timer rewrite (D049) stands and needs no further change.
+
+> **Measurement note:** timing in the first ~3 s after Play starts is unreliable in Studio, including `task.delay`; wait before measuring. A short-delay measurement taken during startup says nothing about the timer: let Play settle ~3 s, *then* create the timer. This applies to S19 and to any future timing item.
+
+What happened: round 1 measured `Timer.after(0.5, …)` at `0.417, 2.306, 2.244, 2.149 and 2.107 s` over five Play runs and the Timer was opened as a bug. A **control test** then settled it — a plain `task.delay(0.5, …)` fired at **1.95–2.34 s** in the same first seconds of Play, on the same machine. Studio's **Heartbeat gaps run 1–2 s while the session is starting**, so every frame-driven and callback-scheduled timing suffers, including Roblox's own `task.delay`. Once the engine settles, the Mint Timer fires at **`0.503`–`0.549 s`, never below `0.500`** — lateness of 3–49 ms, one to three 60 Hz frames, exactly the residual frame pacing and nothing more.
+
+The rewrite was still worth making and is kept: the old timer subtracted frame `dt` from a running total and fired when that total reached zero, trusting a delta that can disagree with real elapsed time, and its original `0.417 s` run fired *early* — impossible for a timer that compares against a monotonic clock. It now stores an absolute due time on one clock (`os.clock`) and fires on the first frame at or after it.
+
+**Re-run this exact check, five times, in a debug build:**
+
+1. `mint build tests/fixtures/builtins` (debug is the fixture's config), Rojo-sync `tests/fixtures/builtins/default.project.json`.
+2. Paste into a server Script and press Play:
+   ```luau
+   local root = game:GetService("ReplicatedStorage"):WaitForChild("SharedContent")
+   local Helpers = require(root.Helpers)
+   local instance = Helpers.new()
+   local t0 = os.clock()
+   local handle = instance:Schedule(function()
+       print(string.format("timer fired %.3f", os.clock() - t0))
+   end)
+   task.wait(3)
+   handle:Cancel(); instance:Destroy()
+   ```
+3. **Expected: `timer fired` exactly once per run, never below `0.500`, and within a frame or two above it (~`0.500`–`0.550` once Play has settled).** Repeat five times. Measured inside the first ~3 s of Play you may instead see 1–2 s delays from Heartbeat starvation — `task.delay` shows the same thing, so that is the environment, not the timer; let the engine settle and measure again. A value below `0.500` at any point is still a hard failure — report it with the trace below.
+4. Debug builds print a `[mint timer]` trace the first time any debug class imports Timer (release prints none):
+   ```
+   [mint timer] create  requested=0.500s  due=12345.678  current=12345.178
+   [mint timer] fire    requested=0.500s  elapsed=0.517s  late=0.017s
+   [mint timer] cancel  requested=0.500s  current=12678.001
+   ```
+   `late = elapsed - requested` is how far past the deadline the first eligible frame was; once Play has settled it is a few frames at most (3–49 ms measured at 60 Hz; a dropped frame shows up directly). A large `late` means frames were not ticking (see S04/S07) rather than a timer bug.
+5. Also confirm the rest of the helper behaviour is unchanged: `Timer.every(0.5, …)` fires once per 0.5 s (at most once per frame, no burst after a hitch), `handle:Cancel()` before it fires prints a `[mint timer] cancel` line and never runs the callback, a timer created *inside* a callback starts its own countdown, and a nested `Timer.after(0, …)` runs on the next frame.
+6. Spring and TweenHelper: `spring.Position` near 1 after 120 steps of `1/120`, and `part.Transparency` 1 after `TweenInfo.new(0.2)`; both already passed and should be unchanged.
+7. Inspect the generated module for analyzer errors; both solvers pass in CI.
+
+- Status: **Passed** (Studio 0.745.0.7451137). Settled-state delays `0.503`–`0.549 s`, never below `0.500`; spring `Position` ≈ 1 and `TweenHelper` transparency 1 unchanged; both analyzer solvers clean. The first-seconds discrepancies were reproduced with plain `task.delay(0.5)` at 1.95–2.34 s, so they were Studio scheduling during startup, not the Mint Timer. Headless coverage stays `tests/runtime/timer_clock.test.luau` (9 fake-clock cases, the ninth modelling exactly this starved-Heartbeat startup: frames 1.95 s apart must still fire the callback once, never early, and the timer must behave normally once the scheduler settles) and `tests/runtime/timer_fidelity.test.luau` (engine-like jitter, a 0.4 s hitch, and a frame `dt` scaled independently of the clock); both fail on the previous `Timer`. No further action.
 
 ### S20 — Pooled lifecycle and reuse
 
@@ -304,29 +380,43 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   b:Destroy()
   ```
 - Expect `before 20 1`, `untracked 0`, `reused true 30 1 1`. With `--mode debug`, call `a:Destroy()` twice **before** a subsequent `new` and expect one double-destroy warning. Repeat with a yielded `_ready` (see `Queued.mint`) and verify a prior generation does not resume after Destroy. Never use stale references after reuse (D035). Report Studio version, output and diagnostics.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Pooled lifecycle: reuse, prewarm, cleanup and destroy warnings behave as specified in Studio.
 
 ### S21 — Input actions across desktop, touch and gamepad
 
-- Build `tests/fixtures/input` with `mint build tests/fixtures/input`, sync its Rojo project, then paste in a **LocalScript** under StarterPlayerScripts:
-  ```luau
-  local root = game:GetService("Players").LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("ClientCode")
-  local Input = require(root.Mint.Input)
-  local Controller = require(root.Controller)
-  local controller = Controller.new()
-  task.wait() -- allow the generated on-handler to connect
-  controller:Configure()
-  Input.Jump:Connect(function(pressed, input) print("Jump", pressed, input and input.UserInputType) end)
-  print("bindings", #Input.getBindings("Jump"), "touch button", Input.touchButton("Jump"))
-  task.wait(15) -- press Space, mouse button 1, gamepad A, and the touch button
-  print("counts", controller.Presses, controller.Releases)
-  controller:Reconfigure() -- W, preserving touch-button setting
-  print("rebound", #Input.getBindings("Jump"))
-  task.wait(10) -- press W and the touch button
-  controller:Destroy(); Input.unbind("Jump"); Input.clear()
-  ```
-- Expect three initial bindings, one after rebind, matching press/release events and cleanup. Run desktop, mobile emulator and gamepad; record Studio version, button behavior, counts and diagnostics. Roblox enum arrays spanning different enum categories need an explicit `{EnumItem}` annotation (as in the fixture).
-- Status: Not run (owner required).
+**Round 1 (0.745.0.7451137) failed — phantom releases.** Binding worked (3 bindings, then 1 after rebind; touch button nil on desktop/gamepad and `ContextActionButton` on the mobile emulator; W worked after rebind), but immediately after `Configure`, before any input, `Jump` fired `false` many times with `input = Enum.UserInputType.None` (16 on desktop and gamepad, 8 on the mobile emulator), plus one on each rebind and unbind/clear. Presses/Releases ended at 14/29 desktop, 9/17 mobile, 8/24 gamepad. Cause and fix in D050.
+
+
+**Fix (D050).** Each action tracks whether it is pressed and emits a release only for a press it actually observed; a `Cancel` with no press behind it (unbind, focus loss, a `None` input) emits nothing, `Cancel` while pressed emits exactly one release, rebind/unbind/clear while pressed emit at most one release, a second `Begin` while held closes the first press, and duplicate `End`/`Cancel` cannot emit twice. Debug builds print `[mint input] handler|release|ignore …`; release builds print nothing.
+
+
+**Steps as re-run (kept for future regressions):**
+
+1. `mint build tests/fixtures/input --mode debug` and Rojo-sync `tests/fixtures/input/default.project.json`.
+2. Paste this **LocalScript** under StarterPlayerScripts:
+   ```luau
+   local root = game:GetService("Players").LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("ClientCode")
+   local Input = require(root.Mint.Input)
+   local Controller = require(root.Controller)
+   local controller = Controller.new()
+   task.wait() -- allow the generated on-handler to connect
+   controller:Configure()
+   Input.Jump:Connect(function(pressed, input) print("Jump", pressed, input and input.UserInputType) end)
+   print("bindings", #Input.getBindings("Jump"), "touch button", Input.touchButton("Jump"))
+   task.wait(15) -- press Space, mouse button 1, gamepad A, and the touch button
+   print("counts", controller.Presses, controller.Releases)
+   controller:Reconfigure() -- W, preserving touch-button setting
+   print("rebound", #Input.getBindings("Jump"))
+   task.wait(10) -- press W and the touch button
+   print("final", controller.Presses, controller.Releases)
+   controller:Destroy(); Input.unbind("Jump"); Input.clear()
+   ```
+3. **Expect:** no `Jump false` line at all before the first real press. `bindings 3` and `touch button` nil on desktop/gamepad, `ContextActionButton` on the mobile emulator; `rebound 1`. **`counts` and `final` must have `Presses == Releases` on every device** (round 1 was 14/29, 9/17, 8/24). No line may print `input` as `None`. If a device reports an off-by-one, copy the `[mint input]` lines — each `release`/`ignore` names its reason (`rebind`, `unbind`, `clear`, `rebegin`, `not-pressed`).
+4. Run desktop, gamepad and the mobile emulator. Report the Studio version, the three `counts`/`final` pairs, and any `[mint input]` line whose reason is not `not-pressed`.
+
+**Headless verification:** `tests/runtime/input_actions.test.luau` mocks ContextActionService (including its habit of delivering `Cancel` with a `None` input on unbind) and asserts binding emits nothing, unpressed `Cancel` is silent, pressed `Cancel` emits one pair, rebind/unbind/clear while pressed emit at most one release, duplicate releases are ignored, two held keys stay paired, and the trace gate is off by default. It fails on the previous plugin at its first release-without-press assertion. `tests/fixtures/input/run.luau` drives the generated controller through 16 spurious cancels and asserts `Presses == Releases` throughout; `scripts/check-input.sh` runs it in both modes, both solvers, and against the golden file.
+- Status: **Passed** (Studio 0.745.0.7451137) on **desktop, gamepad and the mobile emulator**. **Presses == Releases everywhere** — desktop `6/6` then `10/10`, mobile `5/5` then `8/8`, gamepad `3/3` — with the spurious `Cancel(UserInputType.None)` events suppressed, `bindings` `3` then `1` after the rebind, and the touch button nil on desktop/gamepad and `ContextActionButton` on the mobile emulator. Round 1 had ended at 14/29, 9/17 and 8/24.
+- The fix (D050): an action emits a release only for a press it actually observed, so unbind, focus change and `None`-input engine cancels can no longer invent one. Headless regression coverage: `tests/runtime/input_actions.test.luau`, `tests/fixtures/input/run.luau` and the `s21_sim.luau` replay — all three fail on the previous plugin.
 
 ### S22 — CollectionService components
 
@@ -351,8 +441,22 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   print("destroying", Components.get(Enemy, part) == nil)
   Components.stop()
   ```
-- Expect `attached true true`, `removed true true`, `readded true`, and `destroying true`. Repeat with a tagged instance present before startup, one added afterwards, and removal while an `_init` is yielding (the fixture intentionally warns MINT0420 for this race test). Report Studio version, output, diagnostics, and observed replication behavior on server/client.
-- Status: Not run (owner required).
+- Expect `attached true true`, `removed true true`, `readded true`, and `destroying true`. Report Studio version, output, diagnostics, and observed replication behavior on server/client.
+- **Where MINT0420 actually comes from (answered after the owner's round-1 probe).** MINT0420 is a **build-time static warning about the `.mint` source**, not a runtime signal and not a tag-removal detector. It fires when the compiler's token scan of `_init` finds a literal `task.wait(...)` or `:<Something>Wait(...)` in its body, whether or not that line ever executes. In this fixture that line is `if instance:GetAttribute("DelayInit") then task.wait(0.03) end`, so **every** `mint build` and `mint check` of `tests/fixtures/component` prints it — the owner's build output already contained it. Nothing about `AddTag`/`RemoveTag` can add or suppress it.
+  - The owner's probe (`AddTag`, `task.wait(0.015)`, `RemoveTag`, `task.wait(2)`) therefore could not have produced a warning in the Output window: the warning was emitted by the build, before Play, not by the running game. The result being correct is the expected outcome — the runtime already handles the race, and the fixture asserts it headlessly (`tests/fixtures/component/run.luau`, the `delayed` case: `RemoveTag` fires while `_init` is suspended, and the component must end up destroyed and cleaned).
+  - **To see the runtime race in Studio**, the `DelayInit` attribute must be set on the instance *before* the tag is added, because the fixture's `_init` only yields when that attribute is present:
+    ```luau
+    local part = Instance.new("Part"); part.Name = "RaceProbe"; part.Parent = workspace
+    part:SetAttribute("DelayInit", true)
+    CollectionService:AddTag(part, "Enemy")
+    task.wait(0.005) -- shorter than the 0.03 s _init yield
+    CollectionService:RemoveTag(part, "Enemy")
+    task.wait(0.2)
+    print("raced", Components.get(Enemy, part) == nil, part:GetAttribute("Cleaned"))
+    ```
+    Expect `raced true true`: no live component, and the instance is marked cleaned. An `raced false …` means the yielding `_init` resumed and adopted an instance whose tag had already gone.
+  - `scripts/check-component.sh` now pins the warning (`grep -q MINT0420` on the check log) so a silent regression cannot make this expectation unreproducible, and fails if the fixture's `task.wait` is removed.
+- Status: **Passed** (Studio 0.745.0.7451137), all three cases: a tagged instance present before startup, one added afterwards, and removal while an `_init` is yielding. `attached true true`, `removed true true`, `readded true` and `destroying true` all matched, and the race case reported `raced true true` — no live component and the instance marked `Cleaned`. The MINT0420 question is settled above and was never a runtime signal: the warning is emitted by `mint build`/`mint check` at compile time.
 
 ### S23 — VS Code extension (owner machine)
 
@@ -398,4 +502,19 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   require(client.Mint.Input).clear()
   ```
 - Expect one increment for each press, none for release. Repeat desktop, gamepad and mobile emulator and both debug and release builds. Report Studio version, output, analyzer diagnostics and cleanup results.
-- Status: Not run (owner required).
+- **Re-run after round 1 (D046/D047).** Round 1 found `Combat is ready` never printed (S07 fixed the bootstrap) and, in **release only**, `unit.Elapsed > 0` printing `false` while debug printed `true`. Repeat the whole script in **both** `mint build examples/combat --mode debug` and `--mode release`, and report both outputs:
+  - Expect `Combat is ready` exactly once per server session in both modes. If it is missing, debug mode now prints which phase and handler stalled; copy those `[mint startup]` lines verbatim.
+  - Expect `unit 75 fighting true 1` in both modes specifically the third value (`Elapsed > 0`). It must be `true` in release as well; a `false` there means a scheduled Heartbeat did not reach the instance, and the release scheduler now keeps healthy instances running even if one instance errors (it warns once per bad instance instead of aborting the class batch).
+  - Then create and destroy a few units and repeat the tick check on a **reused** pooled instance (`local again = Combatant.new(); again:Enrage(); task.wait(0.2); print("reused", again.Elapsed > 0)`) in release; expect `true`.
+  - Expect `cleaned 0` and `reset 100 waiting`, as before.
+- The same two checks are automated headlessly: `examples/combat/run.luau` (run by `scripts/check-examples.sh` for both modes) now asserts `Elapsed` advances over simulated Heartbeat frames and after pooled reuse.
+- Status: **Passed** (Studio 0.745.0.7451137), and **confirmed again in the S24 re-run**: both `--mode debug` and `--mode release` print `Combat is ready` once, `unit 75 fighting true 1` has `Elapsed > 0` true in **both** modes (the round-1 release-only failure is fixed), the reused pooled instance ticks (`reused true`), and `cleaned 0` / `reset 100 waiting` match. Combat example runs end to end: server/client startup, pooled lifecycle, signals, scheduler, tracked tags and Input plugin.
+
+### S25 — `if local` runtime support (D045)
+
+- Goal: the published full-moon 3.0.0 and luau-lsp 1.70.1 accept `if local`, and Mint resolves its bindings, but executing the generated code needs a Luau runtime with the feature. The sandbox's fallback Lune 0.10.5 rejects it ("Expected identifier when parsing expression, got 'local'"); pinned Lune 0.11.1 and Studio are unverified.
+- Build a tiny class locally (class `Probe`, `var hp := 100`, a `func Describe(candidate: number?): string` using `if local value = candidate then hp += value ... elseif const fallback = hp then ... end`, and a `func Pick(candidate: number?): number` returning `if local value = candidate then value else hp`). Confirm the generated `.luau` rewrites `hp` to `self.hp` everywhere except through the bound locals, `mint check` is clean, and then:
+  - Lune 0.11.1: run a script that requires the built class and prints `Describe(5)`, `Describe(nil)`, `Pick(nil)`, `Pick(7)`; expected values follow the bindings (`hp` becomes 105).
+  - Studio: sync the output with Rojo, require it in a server Script, and print the same four results in Play mode.
+- Report Lune/Studio versions and exact output. If Lune 0.11.1 still rejects the syntax, record the version that adds it and treat if-local bodies as Roblox-only until then (compile/analyzer behavior is unaffected).
+- Status: compile + both-solver analysis verified in the sandbox; runtime not run (owner required).

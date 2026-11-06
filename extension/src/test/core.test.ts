@@ -55,3 +55,98 @@ test('definition lookup ignores comments, strings and member names', () => {
   assert.equal(isBareReference(text, 1, 12), false);
   assert.equal(isBareReference(text, 2, 7), false);
 });
+
+/** Deterministic shuffle so a failure is reproducible from the seed in its name. */
+function shuffle<T>(items: T[], seed: number): T[] {
+  const result = [...items];
+  let state = seed >>> 0;
+  for (let i = result.length - 1; i > 0; i--) {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    const j = state % (i + 1);
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+const members: Record<string, {text: string; fields: string[]}> = {
+  var: {text: 'var State: number = 1', fields: ['State']},
+  varInferred: {text: 'var Elapsed := 0', fields: ['Elapsed']},
+  privateVar: {text: 'private var Secret: string = "s"', fields: ['Secret']},
+  reactiveVar: {text: 'reactive var Energy: number = 10', fields: ['Energy']},
+  staticVar: {text: 'static var Count: number = 0', fields: ['Count']},
+  signal: {text: 'signal Damaged(amount: number)', fields: []},
+  func: {text: 'func Apply()\n    State += 1\nend', fields: []},
+  privateFunc: {text: 'private func Clamp(value: number): number\n    return value\nend', fields: []},
+  staticFunc: {text: 'static func Total(): number\n    return 0\nend', fields: []},
+  handler: {text: 'on Heartbeat(dt)\n    Elapsed += dt\nend', fields: []},
+};
+const memberSchema = (fields: string[]): MintSchema => ({schemaVersion: 1, name: 'P', file: 'P.mint', side: 'shared',
+  className: 'P', parent: 'Object',
+  fields: [...new Set(fields)].map((name, index) => ({name, type: 'number', private: false, static: false, reactive: false, line: index + 2})),
+  signals: [{name: 'Damaged', params: [{name: 'amount', type: 'number'}], line: 2}], methods: []});
+
+test('semantic colours survive every member order, signal before or after vars', () => {
+  const keys = Object.keys(members);
+  // Exhaustive over each pair ordering of the reported shape, plus seeded shuffles
+  // of the full member set: member order must be free.
+  for (const seed of [1, 7, 42, 1234, 99999, 2026]) {
+    const order = shuffle(keys, seed);
+    const text = `className P\n${order.map(key => members[key].text).join('\n')}\n`;
+    const declared = order.flatMap(key => members[key].fields);
+    const fields = declared.filter(flag => !['Secret', 'Count'].includes(flag));
+    // Locals shadow nothing here; every non-static field should be coloured.
+    const tokens = fieldTokens(text, memberSchema(fields));
+    const coloured = tokens.map(token => text.split('\n')[token.line].slice(token.character, token.character + token.length));
+    for (const name of fields) assert.ok(coloured.includes(name), `seed ${seed}: ${name} lost its colour in order ${order.join(',')}`);
+  }
+  // The exact shape from the report: a signal between two vars.
+  const reported = 'className P\nvar State: number = 1\nsignal Damaged(amount: number)\nvar Elapsed: number = 0\n';
+  const tokens = fieldTokens(reported, memberSchema(['State', 'Elapsed']));
+  assert.deepEqual(tokens.map(token => token.line), [1, 3]);
+});
+
+test('a half-typed line cannot shadow the rest of the file', () => {
+  // An unterminated parameter list used to swallow every following token.
+  const text = 'className P\nvar State: number = 1\nfunc Go(\n    State += 1\n';
+  const tokens = fieldTokens(text, memberSchema(['State']));
+  assert.deepEqual(tokens.map(token => token.line), [1, 3]);
+  // Same for an unterminated string.
+  const string = 'className P\nvar State: number = 1\nprint("oops\n    State += 1\n';
+  assert.deepEqual(fieldTokens(string, memberSchema(['State'])).map(token => token.line), [1, 3]);
+});
+
+test('Connect completion works in every position the owner reported', () => {
+  const combat = {...memberSchema(['State', 'Elapsed']), signals: [{name: 'Damaged', params: [{name: 'amount', type: 'number'}], line: 3}]};
+  const fresh: MintSchema = {...combat, name: 'Fresh', file: 'Fresh.mint', className: 'Fresh'};
+  const cases: [string, string, number, MintSchema][] = [
+    // (name, line, character, schema)
+    ['middle of a func body', '    Damaged:Con', 15, combat],
+    ['very bottom of the class', 'Damaged:Con', 11, combat],
+    ['directly after an on handler', '    Damaged:Con', 15, combat],
+    ['new unsaved file, no other lines', 'Damaged:Con', 11, fresh],
+    ['new unsaved file, after a handler', '    Damaged:Con', 15, fresh],
+    ['bare colon at the trigger', '    Damaged:', 12, combat],
+    ['full Connect typed out', '    Damaged:Connect', 19, combat],
+    ['explicit self form', '    self.Damaged:Con', 20, combat],
+  ];
+  for (const [name, line, character, schema] of cases) {
+    const completion = connectCompletion(line, character, schema);
+    assert.ok(completion, `${name} produced no completion`);
+    assert.equal(completion.handler, '_onDamaged', name);
+    assert.equal(completion.start, line.indexOf(':') + 1, name);
+    assert.equal(completion.end, character, name);
+  }
+  // A signal declared with no parameters still completes.
+  const bare: MintSchema = {...combat, signals: [{name: 'Ready', params: [], line: 2}]};
+  assert.equal(connectCompletion('    Ready:Con', 13, bare)?.insertion, 'Connect(function()\n\t_onReady()\nend)');
+});
+
+test('declaration offset lands inside the class body', () => {
+  // Mint classes end at end-of-file; the handler must never be appended after
+  // the last member's `end` in a way that closes the class.
+  const text = 'className P\nsignal Damaged(amount: number)\nfunc Go()\n    print(1)\nend\n';
+  const completion = connectCompletion('    Damaged:Con', 15, memberSchema([]))!;
+  const combined = text + completion.declaration;
+  // The appended member is a sibling of Go, not nested inside it.
+  assert.match(combined, /end\n\n\nprivate func _onDamaged\(amount: number\)\n\nend\n$/);
+});

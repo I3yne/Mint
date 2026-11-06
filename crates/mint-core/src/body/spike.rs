@@ -140,6 +140,16 @@ fn location_of(token: &TokenReference) -> SourceLocation {
     }
 }
 
+fn if_condition_kind(binding: &ast::luau::IfConditionBinding, branch: &str) -> &'static str {
+    let is_const = binding.local_token().token().to_string() == "const";
+    match (branch, is_const) {
+        ("elseif", true) => "elseif const",
+        ("elseif", false) => "elseif local",
+        (_, true) => "if const",
+        _ => "if local",
+    }
+}
+
 impl ResolverCollector {
     fn inspect_event(&mut self, token: &TokenReference, suffixes: &[&ast::Suffix]) {
         let receiver = token.token().to_string();
@@ -201,6 +211,28 @@ impl ResolverCollector {
         if let Some((start, end)) = range_of(body.block()) {
             self.helpers.push(HelperRange { start, end, name });
         }
+    }
+
+    /// An `if local`/`if const` binding covers only its own branch and becomes
+    /// active after the `then` token, so the initializer still resolves names
+    /// against the enclosing scope. An empty branch has no node range; fall
+    /// back to a zero-width scope at the activation point so the binding is
+    /// still recorded (it participates in member-shadow diagnostics).
+    fn add_if_binding(
+        &mut self,
+        binding: &ast::luau::IfConditionBinding,
+        then_token: &TokenReference,
+        branch_range: Option<(usize, usize)>,
+        branch: &str,
+    ) {
+        let activation = then_token.token().end_position().bytes();
+        let (start, end) = branch_range.unwrap_or((activation, activation));
+        self.add_binding(
+            binding.name(),
+            Some((start.min(activation), end)),
+            activation,
+            if_condition_kind(binding, branch),
+        );
     }
 }
 
@@ -290,28 +322,62 @@ impl Visitor for ResolverCollector {
     }
 
     fn visit_numeric_for(&mut self, loop_node: &ast::NumericFor) {
-        if let Some((start, end)) = range_of(loop_node.block()) {
-            let activation = loop_node.do_token().token().end_position().bytes();
+        let activation = loop_node.do_token().token().end_position().bytes();
+        // An empty body has no node range; use a zero-width scope at the
+        // activation point so the binding is still recorded (shadow checks).
+        let (start, end) = range_of(loop_node.block()).unwrap_or((activation, activation));
+        self.add_binding(
+            loop_node.index_variable(),
+            Some((start.min(activation), end)),
+            activation,
+            "numeric for variable",
+        );
+    }
+
+    fn visit_generic_for(&mut self, loop_node: &ast::GenericFor) {
+        let activation = loop_node.do_token().token().end_position().bytes();
+        let (start, end) = range_of(loop_node.block()).unwrap_or((activation, activation));
+        for name in loop_node.names().iter() {
             self.add_binding(
-                loop_node.index_variable(),
+                name,
                 Some((start.min(activation), end)),
                 activation,
-                "numeric for variable",
+                "generic for variable",
             );
         }
     }
 
-    fn visit_generic_for(&mut self, loop_node: &ast::GenericFor) {
-        if let Some((start, end)) = range_of(loop_node.block()) {
-            let activation = loop_node.do_token().token().end_position().bytes();
-            for name in loop_node.names().iter() {
-                self.add_binding(
-                    name,
-                    Some((start.min(activation), end)),
-                    activation,
-                    "generic for variable",
-                );
-            }
+    fn visit_if(&mut self, node: &ast::If) {
+        if let Some(binding) = node.binding() {
+            self.add_if_binding(binding, node.then_token(), range_of(node.block()), "if");
+        }
+    }
+
+    fn visit_else_if(&mut self, node: &ast::ElseIf) {
+        if let Some(binding) = node.binding() {
+            self.add_if_binding(binding, node.then_token(), range_of(node.block()), "elseif");
+        }
+    }
+
+    fn visit_if_expression(&mut self, node: &ast::luau::IfExpression) {
+        if let Some(binding) = node.binding() {
+            self.add_if_binding(
+                binding,
+                node.then_token(),
+                range_of(node.if_expression()),
+                "if",
+            );
+        }
+    }
+
+    fn visit_else_if_expression(&mut self, node: &ast::luau::ElseIfExpression) {
+        if let Some(binding) = node.binding() {
+            self.add_if_binding(
+                binding,
+                node.then_token(),
+                range_of(node.expression()),
+                "elseif",
+            );
         }
     }
 

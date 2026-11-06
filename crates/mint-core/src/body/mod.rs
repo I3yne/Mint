@@ -178,6 +178,113 @@ local varargs = pass(x, y)
         );
     }
     #[test]
+    fn if_condition_bindings_behave_like_branch_locals() {
+        let body = "
+if local found = lookup(hp) then
+ print(found, x)
+end
+if const fixed = hp then
+ print(fixed)
+end
+if hp > 0 then
+elseif local other = lookup(y) then
+ print(other)
+end
+local v = 1
+if local v = v then
+ print(v)
+end
+print(hp)
+";
+        let (output, _) = resolve_body(body, &fields(), &[], 1).unwrap();
+        for expected in [
+            "if local found = lookup(self.hp) then",
+            "print(found, self.x)",
+            "if const fixed = self.hp then",
+            "print(fixed)",
+            "if self.hp > 0 then",
+            "elseif local other = lookup(self.y) then",
+            "print(other)",
+            "if local v = v then",
+            "print(v)",
+            "print(self.hp)",
+        ] {
+            assert!(output.contains(expected), "missing: {expected}\n{output}");
+        }
+        full_moon::parse(&output).unwrap();
+        // A binding may not shadow a class member, same as a plain local.
+        let error = resolve_body("\nif local hp = 1 then end\n", &fields(), &[], 1).unwrap_err();
+        assert_eq!(error[0].code, "MINT0311");
+        assert_eq!((error[0].location.line, error[0].location.column), (2, 10));
+        // The binding stops at the end of its branch.
+        let globals = vec!["print".into()];
+        let fields = vec!["hp".into()];
+        let ctx = ResolveContext {
+            fields: &fields,
+            known_globals: &globals,
+            class_name: "Hero",
+            check_unknown: true,
+            ..Default::default()
+        };
+        let errors = resolve_body_with_context(
+            "\nif local scoped = hp then\n print(scoped)\nend\nprint(scoped)\n",
+            &ctx,
+            &[],
+            1,
+        )
+        .unwrap_err();
+        assert_eq!(
+            errors.iter().map(|e| e.code).collect::<Vec<_>>(),
+            ["MINT0320"]
+        );
+    }
+    #[test]
+    fn if_expression_bindings_stay_in_their_branch() {
+        let body = "
+local text = if local thing = hp then thing else x
+local more = if hp then y elseif local extra = x then extra else hp
+";
+        let (output, _) = resolve_body(body, &fields(), &[], 1).unwrap();
+        for expected in [
+            "local text = if local thing = self.hp then thing else self.x",
+            "local more = if self.hp then self.y elseif local extra = self.x then extra else self.hp",
+        ] {
+            assert!(output.contains(expected), "missing: {expected}\n{output}");
+        }
+        full_moon::parse(&output).unwrap();
+        let globals = vec!["print".into()];
+        let fields = vec!["hp".into()];
+        let ctx = ResolveContext {
+            fields: &fields,
+            known_globals: &globals,
+            class_name: "Hero",
+            check_unknown: true,
+            ..Default::default()
+        };
+        let errors = resolve_body_with_context(
+            "\nlocal text = if local scoped = hp then scoped else scoped\n",
+            &ctx,
+            &[],
+            1,
+        )
+        .unwrap_err();
+        assert_eq!(
+            errors.iter().map(|e| e.code).collect::<Vec<_>>(),
+            ["MINT0320"]
+        );
+    }
+    #[test]
+    fn for_variables_shadow_members_even_with_empty_bodies() {
+        for body in [
+            "\nfor hp = 1, 2 do end\n",
+            "\nfor key, hp in {} do end\n",
+            "\nfor hp = 1, 2 do\n print(1)\nend\n",
+        ] {
+            let errors = resolve_body(body, &fields(), &[], 1).unwrap_err();
+            assert_eq!(errors[0].code, "MINT0311", "{body}: {errors:?}");
+        }
+    }
+    #[test]
     fn typeof_value_refs_respect_lexical_bindings_and_offsets() {
         let source = "local localValue = 1\nlocal x: typeof(Project.new()) = nil :: any\nlocal y: typeof(localValue) = nil :: any\n";
         let refs = typeof_value_references(source, &[]).unwrap();

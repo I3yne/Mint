@@ -3,10 +3,18 @@ export interface ConnectCompletion { signal: string; start: number; end: number;
 function signature(params: Parameter[]): string {
   return params.map(param => `${param.name}${param.type ? `: ${param.type}` : ''}`).join(', ');
 }
-/** Generate a callback plus a separate private method with an intentionally blank body line. */
+/**
+ * Generate a callback plus a separate private method with an intentionally blank body line.
+ *
+ * Only the current line is consulted, because the rest of the buffer is usually
+ * what made the compiler bail: completion has to work on an incomplete line,
+ * anywhere in a body, in any member order, and in a file that was never saved.
+ * `character` is a UTF-16 column, matching VS Code.
+ */
 export function connectCompletion(line: string, character: number, schema: MintSchema): ConnectCompletion | undefined {
   const prefix = line.slice(0, character);
   if (prefix.includes('--')) return undefined;
+  // `Hit:` is the moment the trigger fires, so the member prefix may be empty.
   const found = /(?:\bself\.)?\b([A-Za-z_][A-Za-z0-9_]*):(?:C(?:o(?:n(?:n(?:e(?:c(?:t)?)?)?)?)?)?)?$/.exec(prefix);
   if (!found) return undefined;
   const signal = schema.signals.find(s => s.name === found[1]);
@@ -19,8 +27,8 @@ export function connectCompletion(line: string, character: number, schema: MintS
   const params = signal.params.map(param => {
     let name = param.name;
     if (occupied.has(name)) {
-      const base = `${name}Arg`; name = base; let suffix = 2;
-      while (occupied.has(name)) name = `${base}${suffix++}`;
+      const alt = `${name}Arg`; name = alt; let count = 2;
+      while (occupied.has(name)) name = `${alt}${count++}`;
     }
     occupied.add(name); return {...param, name};
   });

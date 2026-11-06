@@ -2,7 +2,20 @@
 -- One RunService connection per event; per-class arrays are sorted outside dispatch.
 local Services = require(script.Parent.Services)
 
-type Batch = { name: string, event: string, rank: number, handler: (any, ...any) -> (), instances: {any}, slot: string, debug: boolean }
+type Batch = {
+    name: string,
+    event: string,
+    rank: number,
+    handler: (any, ...any) -> (),
+    instances: {any},
+    slot: string,
+    debug: boolean,
+    -- Release-only fault isolation: set after a batch pcall fails, cleared once
+    -- a full isolated pass succeeds. `broken` remembers offending instances so
+    -- each one is reported once instead of every frame.
+    failing: boolean?,
+    broken: {[any]: boolean},
+}
 type State = { batches: {Batch}, connection: any }
 local events: {[string]: State} = {}
 local ranks: {[string]: {[string]: number}} = {}
@@ -39,8 +52,45 @@ local function dispatch(state: State, ...: any)
                 if batch.instances[i] == object then i += 1 end
             end
         else
-            local ok, message = (pcall :: any)(runBatch, batch, ...)
-            if not ok then report(message) end
+            -- Release runs one pcall per class batch (D023). A single failing
+            -- instance must not silence its whole class on every frame, so a
+            -- failed batch switches to per-instance isolation from the next
+            -- frame until a complete pass succeeds. Healthy frames still pay
+            -- exactly one pcall, no handler ever runs twice in a frame, and the
+            -- offending instance is reported once rather than once per frame.
+            if batch.failing then
+                local recovered = true
+                local broken = batch.broken
+                local i = 1
+                while i <= #batch.instances do
+                    local object = batch.instances[i]
+                    local instanceOk, instanceMessage = (pcall :: any)(batch.handler, object, ...)
+                    if instanceOk then
+                        broken[object] = nil
+                    else
+                        recovered = false
+                        if not broken[object] then
+                            broken[object] = true
+                            report("instance skipped in " .. batch.name .. ": " .. tostring(instanceMessage))
+                        end
+                    end
+                    if batch.instances[i] == object then i += 1 end
+                end
+                if recovered then
+                    batch.failing = false
+                    table.clear(broken)
+                end
+            else
+                -- One pcall per class on the healthy path. The failure point is
+                -- unknown, so nothing is retried this frame: instances that
+                -- already ran must not run twice, and the rest resume on the
+                -- next frame in isolation mode.
+                local ok, message = (pcall :: any)(runBatch, batch, ...)
+                if not ok then
+                    batch.failing = true
+                    report(tostring(message))
+                end
+            end
         end
     end
 end
@@ -86,6 +136,7 @@ function Scheduler.register(event: string, rank: number, class: any, method: str
     local batch: Batch = {
         name = name, event = event, rank = (ranks[event] or {})[name] or rank,
         handler = class[method], instances = {}, slot = "__sidx_" .. event .. "_" .. name, debug = debugMode,
+        broken = (setmetatable({}, { __mode = "k" }) :: any) :: {[any]: boolean},
     }
     table.insert(state.batches, batch)
     sortBatches(state)

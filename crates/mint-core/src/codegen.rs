@@ -2308,6 +2308,17 @@ pub fn compile_project(
     out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
     if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
         out.push_str(&format!("-- [mint:debug]\n{name}.__debug = true\n"));
+        // Timer and Input tracing are per-build, not per-class: enable them from
+        // the first debug class that imports the helper (S19, S21). Guarded by
+        // the import so a project that never uses them emits nothing extra.
+        for helper in ["Timer", "Input"] {
+            if runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.builtins.iter().any(|import| import.name == helper))
+            {
+                out.push_str(&format!("{helper}.setTrace(true)\n"));
+            }
+        }
     }
     let init = class
         .functions

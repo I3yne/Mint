@@ -28,4 +28,6 @@ done
 for mode in release debug; do
   "$mint" build "$tmp" --target lune --mode "$mode" >/dev/null
   (cd "$tmp" && "$ROOT/tools/lune" run run.luau)
+  # S21: replay the owner's Studio LocalScript and require paired events only.
+  (cd "$tmp" && "$ROOT/tools/lune" run s21_sim.luau)
 done

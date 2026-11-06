@@ -66,7 +66,7 @@ pub struct Field {
     pub annotation_args: std::collections::BTreeMap<String, String>,
     pub line: usize,
 }
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MethodKind {
     Public,

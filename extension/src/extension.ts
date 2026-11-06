@@ -9,12 +9,14 @@ import { fieldTokens, isBareReference } from './core/semantic';
 import { parseSchema, visible, type MintSchema } from './core/schema';
 
 interface Result { stdout: string; stderr: string; code: number }
-function execute(command: string, args: string[], cwd: string, timeout = 120_000): Promise<Result> {
+/** `input` is written to stdin; it lets the CLI analyze an unsaved buffer. */
+function execute(command: string, args: string[], cwd: string, timeout = 120_000, input?: string): Promise<Result> {
   return new Promise((resolve, reject) => {
-    execFile(command, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    const child = execFile(command, args, { cwd, timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error && typeof error.code !== 'number') { reject(error); return; }
       resolve({ stdout, stderr, code: error && typeof error.code === 'number' ? error.code : 0 });
     });
+    if (input !== undefined) child.stdin?.end(input);
   });
 }
 function setting(name: string, uri?: vscode.Uri): string {
@@ -38,19 +40,33 @@ async function projectRoot(uri?: vscode.Uri): Promise<string | undefined> {
 function activeUri(): vscode.Uri | undefined { return vscode.window.activeTextEditor?.document.uri; }
 
 class SchemaStore {
-  private cache = new Map<string, {mtime: number; size: number; schema: MintSchema}>();
+  private cache = new Map<string, {key: string; schema: MintSchema}>();
   private indexes = new Map<string, {expires: number; values: {uri: vscode.Uri; schema: MintSchema}[]}>();
   clear(): void { this.cache.clear(); this.indexes.clear(); }
+  /**
+   * Ask the compiler for the member index of one file.
+   *
+   * A buffer that is open in the editor is sent over stdin and parsed
+   * tolerantly, because it is usually mid-sentence: the very line that needs a
+   * completion is the line the strict parser would reject. Saved files on disk
+   * keep using the strict path, so this never invents a member for code that
+   * does not compile.
+   */
   async schema(uri: vscode.Uri): Promise<MintSchema | undefined> {
     if (uri.scheme !== 'file') return undefined;
     try {
-      const stat = await fs.stat(uri.fsPath), previous = this.cache.get(uri.fsPath);
-      if (previous && previous.mtime === stat.mtimeMs && previous.size === stat.size) return previous.schema;
+      const open = vscode.workspace.textDocuments.find(document => document.uri.toString() === uri.toString() && !document.isClosed);
+      const key = open ? `buffer:${open.version}` : await fs.stat(uri.fsPath).then(stat => `disk:${stat.mtimeMs}:${stat.size}`);
+      const previous = this.cache.get(uri.fsPath);
+      if (previous && previous.key === key) return previous.schema;
       const root = await projectRoot(uri) ?? path.dirname(uri.fsPath);
-      const result = await execute(setting('executablePath', uri), ['schema', uri.fsPath], root, 15_000);
+      const args = ['schema', uri.fsPath];
+      const result = open
+        ? await execute(setting('executablePath', uri), [...args, '--stdin', '--tolerant'], root, 15_000, open.getText())
+        : await execute(setting('executablePath', uri), args, root, 15_000);
       if (result.code !== 0) return undefined;
       const schema = parseSchema(result.stdout);
-      this.cache.set(uri.fsPath, {mtime: stat.mtimeMs, size: stat.size, schema});
+      this.cache.set(uri.fsPath, {key, schema});
       return schema;
     } catch { return undefined; }
   }
@@ -164,14 +180,20 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(vscode.languages.registerCompletionItemProvider({language:'mint', scheme:'file'}, {
     async provideCompletionItems(document, position) {
+      // A brand-new unsaved buffer has no file on disk yet; the store analyzes
+      // whatever the document holds, so it answers here too.
       const schema = await schemas.withParent(document.uri); if (!schema) return [];
       const line = document.lineAt(position.line).text;
       const completion = connectCompletion(line, position.character, schema); if (!completion) return [];
+      // The handler is a member: append it at the end of the class body, which is
+      // the end of the file. Every position is valid, including the last line.
       const last = document.lineAt(document.lineCount - 1).range.end;
-      if (last.isEqual(position)) return [];
       const item = new vscode.CompletionItem(`Connect → ${completion.handler}`, vscode.CompletionItemKind.Method);
       item.detail = `Connect ${completion.signal} and add a private handler`;
-      item.filterText = 'Connect'; item.insertText = completion.insertion;
+      // Never let the editor's word filter hide the item: the typed text is
+      // `Con`, but the item label is `Connect → _onDamaged`.
+      item.filterText = `${completion.signal}:Connect`;
+      item.insertText = completion.insertion;
       item.range = new vscode.Range(position.line, completion.start, position.line, completion.end);
       item.additionalTextEdits = [vscode.TextEdit.insert(last, completion.declaration)];
       return [item];

@@ -38,6 +38,25 @@ task.wait()
 assert(fighter.Health == 90 and fighter.State == State.Fighting and fighter:Describe() == "fighting" and events == 10)
 assert(#Mint.getTagged("Combatant") == 1 and #Mint.getTagged("Enraged") == 1)
 assert(heartbeat); heartbeat(0.5); assert(fighter.Elapsed == 0.5)
+-- Studio's release build is where a scheduled update silently stopped ticking
+-- (S24). Drive real Heartbeat frames through the actual Scheduler in this build's
+-- mode, exactly like the engine would, and require Elapsed to advance.
+do
+    local before = fighter.Elapsed
+    for _ = 1, 10 do heartbeat(1 / 60) end
+    assert(fighter.Elapsed > before, "Elapsed did not advance over simulated Heartbeat frames")
+    -- A second, independently created instance must also tick (release batches
+    -- run every member of the class, not just the first).
+    local second = Combatant.new()
+    local frames = 0
+    heartbeat(0.25)
+    assert(second.Elapsed > 0 and fighter.Elapsed > 0.5, "both live instances tick")
+    second:Destroy()
+    heartbeat(0.25)
+    assert(not second.Elapsed, "a destroyed pooled instance leaves the batch")
+    frames += 1
+    assert(frames == 1)
+end
 local input = load("Input")
 local controller = load("CombatInput").new(); task.wait(); controller:Configure()
 callbacks.__mint_input_Attack("__mint_input_Attack", "Begin", {}); task.wait(); assert(controller.Attacks == 1)
@@ -46,5 +65,8 @@ fighter:Destroy()
 assert(#Mint.getTagged("Combatant") == 0 and #Mint.getTagged("Enraged") == 0)
 local reused = Combatant.new()
 assert(rawequal(fighter, reused) and reused.Health == 100 and reused.State == State.Idle and reused.Elapsed == 0)
+-- The reused pooled instance must rejoin the scheduler batch in both modes.
+heartbeat(0.25)
+assert(reused.Elapsed > 0, "reused pooled instance ticks: " .. tostring(reused.Elapsed))
 reused:Destroy()
 print("combat example passed")

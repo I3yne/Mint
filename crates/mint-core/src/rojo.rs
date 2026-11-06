@@ -136,6 +136,21 @@ impl RojoMap {
         }
         Ok(instance)
     }
+    /// Return the first child of ReplicatedStorage that the generated output is
+    /// mapped through, if any. The client bootstrap waits for exactly this
+    /// instance before requiring shared modules (bounded by a timeout so a
+    /// missing root warns instead of suspending forever). Mappings that place
+    /// output directly in ReplicatedStorage return `None`: the service itself
+    /// already exists, so no wait is needed.
+    pub fn replicated_storage_child_for(&self, output: &Path) -> Option<String> {
+        let instance = self.instance_path(output).ok()?;
+        // `instance_path` guarantees at least [service, child]; the second
+        // segment is the direct child of ReplicatedStorage that output lives in.
+        (instance.first().map(String::as_str) == Some("ReplicatedStorage"))
+            .then(|| instance.get(1).cloned())
+            .flatten()
+    }
+
     pub fn module_require(
         &self,
         from: &Path,

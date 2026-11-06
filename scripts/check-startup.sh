@@ -18,7 +18,7 @@ import subprocess, sys
 mint, root = sys.argv[1], Path(sys.argv[2])
 source = (root / 'src/Alpha.mint').read_text().splitlines()
 out = (root / 'out/shared/Alpha.luau').read_text().splitlines()
-line = next(i for i, text in enumerate(source) if 'Recorder.Record("alpha")' in text)
+line = next(i for i, text in enumerate(source) if 'Recorder.Record("alpha-startup")' in text)
 col = out[line].index('Recorder') + 1
 mapped = subprocess.check_output([mint, 'map', f'{root}/out/shared/Alpha.luau:{line+1}:{col}'], text=True).strip()
 assert mapped == f'{root}/src/Alpha.mint:{line+1}:{source[line].index("Recorder")+1}', mapped
@@ -32,11 +32,18 @@ for solver in true false; do
   unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/(SignalPlus.luau .*:(69|73|97|107)|Trove.luau .*:489)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
   if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze" >&2; exit 1; fi
 done
-for registry in eager lazy; do
-  sed -i -E "s/registry = (eager|lazy)/registry = $registry/" "$tmp/mint.config"
-  "$mint" build "$tmp" --target lune >/dev/null
-  (cd "$tmp" && "$ROOT/tools/lune" run run.luau)
+# Debug traces every phase/handler; release is silent but must keep the order.
+for mode in debug release; do
+  for registry in eager lazy; do
+    sed -i -E "s/registry = (eager|lazy)/registry = $registry/" "$tmp/mint.config"
+    "$mint" build "$tmp" --target lune --mode "$mode" >/dev/null
+    (cd "$tmp" && MINT_STARTUP_TRACE="${mode}" "$ROOT/tools/lune" run run.luau)
+  done
 done
+# The client bootstrap must proceed when its root exists and warn (not hang)
+# when it is missing; it is analyzer-checked elsewhere but never executed.
+"$mint" build "$tmp" --target lune --mode debug >/dev/null
+(cd "$tmp" && "$ROOT/tools/lune" run "$ROOT/tests/fixtures/startup/client_boot.luau")
 sed -i 's/bootstrap = true/bootstrap = false/' "$tmp/mint.config"
-"$mint" build "$tmp" --target lune >/dev/null
+"$mint" build "$tmp" --target lune --mode debug >/dev/null
 (cd "$tmp" && MINT_MANUAL_STARTUP=1 "$ROOT/tools/lune" run run.luau)
