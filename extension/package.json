@@ -23,6 +23,9 @@
     "onCommand:mint.check",
     "onCommand:mint.mapError"
   ],
+  "extensionRecommendations": [
+    "JohnnyMorganz.luau-lsp"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "languages": [

@@ -232,7 +232,7 @@ In addition to `hook.epilogue`, plugin `templates` entries are emitted as schema
 
 ## D042 — VS Code extension architecture
 
-The extension uses a pure TypeScript core and a thin VS Code adapter. Grammar keywords regenerate from `data/keywords.json`; missing external `source.luau` falls back to a bundled minimal Luau grammar. Build/watch launch process tasks without a shell; check consumes JSON into a diagnostic collection, converts Unicode columns to UTF-16 and debounces save checks. Schema-driven Connect completion emits a bare private handler call and a blank handler body, avoiding member/parameter collisions; definitions and field semantic tokens use saved schemas. Semantic shadowing is intentionally conservative and suppresses bare field coloring when any same-name local/parameter is found in the file. Roblox trace mapping uses Rojo's sourcemap and refuses ambiguous suffixes. `mint schema` now supports enum/struct names. CLI/schema providers use the last saved content, and VS Code UI testing remains owner-only S23. TypeScript 7.0.2 and vsce 4.1.0 are pinned; dev-only minimatch is overridden to 11.0.1 to address its advisory and `npm audit` reports zero vulnerabilities.
+The extension uses a pure TypeScript core and a thin VS Code adapter. Grammar keywords regenerate from `data/keywords.json`; missing external `source.luau` falls back to a bundled minimal Luau grammar. Build/watch launch process tasks without a shell; check consumes JSON into a diagnostic collection, converts Unicode columns to UTF-16 and debounces save checks. Schema-driven Connect completion emits a bare private handler call and a blank handler body, avoiding member/parameter collisions; definitions and field semantic tokens use saved schemas. Semantic shadowing is intentionally conservative and suppresses bare field coloring when any same-name local/parameter is found in the file. Roblox trace mapping uses Rojo's sourcemap and refuses ambiguous suffixes. `mint schema` now supports enum/struct names. **Superseded by D052:** schema providers no longer use the last saved content — they analyze the live buffer (the `mint schema` core still defaults to the saved file). VS Code UI testing remains owner-only S23. TypeScript 7.0.2 and vsce 4.1.0 are pinned; dev-only minimatch is overridden to 11.0.1 to address its advisory and `npm audit` reports zero vulnerabilities.
 
 ## D043 — Pooled default helper return types and dual-solver vendor diagnostics
 
@@ -340,3 +340,31 @@ How to flip: on any future parser upgrade, keep the tolerant known-gap tests; re
 
 **Tests:** `native_scheduler_is_opt_in_and_parsed` (default false, true/false parse, misspellings still rejected) and `native_scheduler_option_emits_native_only_on_the_scheduler` (off by default, exactly one line added when on, `--!native` precedes `--!strict`, `Object.luau` byte-identical either way). Both analyzer solvers accept the emitted module.
 
+## D052 — Editors index the live buffer; the compiler keeps its veto
+
+**Question:** S23 reported that semantic field colors disappeared when a `signal` came before a `var`, and that Connect completion was inconsistent — sometimes absent at the bottom of a class, after an `on` handler, or in a new file. Which layer owns the defect, and how should editor analysis relate to the compiler?
+
+**Findings (reproduced, not assumed):**
+- **The compiler was never wrong about member order.** `mint schema` reports every member for all **5040** orderings of the seven member kinds, and the strict parser accepts all of them. "Signals must be last" was a coincidence, not a rule.
+- **BUG E was in the extension's token walker.** Its parameter scan looked for a closing `)` that does not exist while a `func` line is being typed, ran to the end of the buffer, and registered every following name as a shadowed local — which suppresses exactly the property color that vanished. An unterminated string walked the same way.
+- **BUG F was the provider analyzing the file on disk.** A brand-new unsaved file had no schema at all, and in every other case the answer depended on whether the last save had compiled. The completion is requested on a line that is by definition incomplete, so `mint schema <file>` failed, the provider got `undefined`, and returned an empty list. That single mechanism explains all four reported positions.
+
+**Choice:** Editor features analyze **the buffer the user is editing**, never a saved snapshot, through two opt-in CLI flags on `mint schema`:
+- `--stdin` reads the source from standard input. The path argument is still required and still selects `mint.config`, side and plugins.
+- `--tolerant` never fails. When the strict parse rejects the buffer, a new `mint_core::salvage` module returns the members it can index, line by line, so one half-typed line cannot hide its neighbours.
+
+**Why a separate salvage path instead of loosening the parser:**
+- **The compiler keeps its veto.** Default `mint schema`, `mint check` and `mint build` are byte-for-byte unchanged in behaviour: incomplete code is still an error where an error is useful. Tolerant mode is opt-in and named, so no script silently loses a diagnostic.
+- **A strict parser cannot serve an editor.** Editors must answer while the text is invalid; that is the state in which completion is requested. Making the parser accept junk would blunt the diagnostics that S23 already passed.
+- **Line-scoped recovery cannot invent cross-line structure.** Salvage claims only what one line can prove (`var`, `const`, `signal`, `func`, `on`, modifiers, parameters) and never rewrites, infers or type-checks. Anything it reports, the strict parser reports for the same line once finished.
+- **The alternative — a language server in Rust — is far larger.** This keeps the contract to one JSON producer with two flags, which the VSIX can call today.
+
+**Consequences:**
+- The extension re-analyzes per document **version**, so the index tracks typing without an explicit refresh command.
+- Member order is explicitly free and is covered by tests for every member kind in exhaustive and seeded-shuffled orders.
+- Field coloring no longer depends on unrelated later text: the shadow scan is bounded by the declaration line, and unterminated strings stop at the newline.
+- The Luau grammar stays a **recommendation**, not a dependency: `extensionRecommendations` names `JohnnyMorganz.luau-lsp` while `extensionDependencies` stays empty, so a missing Luau extension cannot block activation. Without it, `"include": "source.luau"` is silently skipped and the bundled `#luau-minimal` grammar covers comments, strings, Mint keywords, numbers and core Luau types; schema-driven features are unaffected.
+
+**Tests:** `salvage` (7 tests: every member kind in one shuffled order, half-typed lines, an unterminated call, headers/side, nested `end`s, nested parameter types, a missing `)`); `schema_tolerant_stdin_indexes_incomplete_buffers` (CLI: strict rejects the half-typed buffer, tolerant returns every member, an open call still yields its signal and enclosing method); extension `semantic colours survive every member order…`, `a half-typed line cannot shadow the rest of the file`, `Connect completion works in every position the owner reported`, `declaration offset lands inside the class body`. Reverting the shadow-scan fix makes the half-typed-line test fail, which is how it was confirmed to be the actual cause.
+
+**How to flip:** none — `--stdin`/`--tolerant` are additive. If a future editor wants a different contract, add a third flag rather than changing the default output.
