@@ -13,6 +13,237 @@
       "match": "@[A-Za-z_][A-Za-z0-9_]*"
     },
     {
+      "name": "meta.declaration.mint",
+      "begin": "^(?=\\s*(?:(?:private|static|reactive|override)\\s+)?var\\b)",
+      "end": "(?=\\n)|\\z",
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "name": "storage.modifier.mint",
+          "match": "\\b(?:private|static|reactive|override)\\b"
+        },
+        {
+          "name": "keyword.control.mint",
+          "match": "\\b(?:var)\\b"
+        },
+        {
+          "name": "entity.name.function.mint",
+          "match": "(?<=\\b(?:var|private|static|reactive|override))\\*\\s*[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "support.type.luau",
+          "match": "\\b(?:number|string|boolean|nil|any|unknown|never)\\b"
+        },
+        {
+          "name": "constant.numeric.luau",
+          "match": "\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?)\\b"
+        }
+      ]
+    },
+    {
+      "name": "meta.declaration.mint",
+      "begin": "^(?=\\s*(?:(?:private|static|reactive|override)\\s+)?func\\b)",
+      "end": "(?=\\n)|\\z",
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "name": "storage.modifier.mint",
+          "match": "\\b(?:private|static|reactive|override)\\b"
+        },
+        {
+          "name": "keyword.control.mint",
+          "match": "\\b(?:func)\\b"
+        },
+        {
+          "name": "entity.name.function.mint",
+          "match": "(?<=\\b(?:func|private|static|reactive|override))\\*\\s*[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "support.type.luau",
+          "match": "\\b(?:number|string|boolean|nil|any|unknown|never)\\b"
+        },
+        {
+          "name": "constant.numeric.luau",
+          "match": "\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?)\\b"
+        }
+      ]
+    },
+    {
+      "name": "meta.declaration.mint",
+      "begin": "^(?=\\s*signal\\b)",
+      "end": "(?=\\n)|\\z",
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "name": "storage.modifier.mint",
+          "match": "\\b(?:private|static|reactive|override)\\b"
+        },
+        {
+          "name": "keyword.control.mint",
+          "match": "\\b(?:signal)\\b"
+        },
+        {
+          "name": "entity.name.function.mint",
+          "match": "(?<=\\b(?:signal|private|static|reactive|override))\\*\\s*[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "support.type.luau",
+          "match": "\\b(?:number|string|boolean|nil|any|unknown|never)\\b"
+        },
+        {
+          "name": "constant.numeric.luau",
+          "match": "\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?)\\b"
+        }
+      ]
+    },
+    {
+      "name": "meta.declaration.mint",
+      "begin": "^(?=\\s*on\\b)",
+      "end": "(?=\\n)|\\z",
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "name": "storage.modifier.mint",
+          "match": "\\b(?:private|static|reactive|override)\\b"
+        },
+        {
+          "name": "keyword.control.mint",
+          "match": "\\b(?:on)\\b"
+        },
+        {
+          "name": "entity.name.function.mint",
+          "match": "(?<=\\b(?:on|private|static|reactive|override))\\*\\s*[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "support.type.luau",
+          "match": "\\b(?:number|string|boolean|nil|any|unknown|never)\\b"
+        },
+        {
+          "name": "constant.numeric.luau",
+          "match": "\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?)\\b"
+        }
+      ]
+    },
+    {
+      "name": "meta.declaration.mint",
+      "begin": "^(?=\\s*(?:(?:private|static|reactive|override)\\s+)?enum\\b)",
+      "end": "(?=\\n)|\\z",
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "name": "storage.modifier.mint",
+          "match": "\\b(?:private|static|reactive|override)\\b"
+        },
+        {
+          "name": "keyword.control.mint",
+          "match": "\\b(?:enum)\\b"
+        },
+        {
+          "name": "entity.name.function.mint",
+          "match": "(?<=\\b(?:enum|private|static|reactive|override))\\*\\s*[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "support.type.luau",
+          "match": "\\b(?:number|string|boolean|nil|any|unknown|never)\\b"
+        },
+        {
+          "name": "constant.numeric.luau",
+          "match": "\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?)\\b"
+        }
+      ]
+    },
+    {
+      "name": "meta.declaration.mint",
+      "begin": "^(?=\\s*(?:(?:private|static|reactive|override)\\s+)?struct\\b)",
+      "end": "(?=\\n)|\\z",
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "name": "storage.modifier.mint",
+          "match": "\\b(?:private|static|reactive|override)\\b"
+        },
+        {
+          "name": "keyword.control.mint",
+          "match": "\\b(?:struct)\\b"
+        },
+        {
+          "name": "entity.name.function.mint",
+          "match": "(?<=\\b(?:struct|private|static|reactive|override))\\*\\s*[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "support.type.luau",
+          "match": "\\b(?:number|string|boolean|nil|any|unknown|never)\\b"
+        },
+        {
+          "name": "constant.numeric.luau",
+          "match": "\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?)\\b"
+        }
+      ]
+    },
+    {
+      "name": "meta.declaration.mint",
+      "begin": "^(?=\\s*(?:className|name|extends|tags|pooled|service|dynamic|tracked)\\b)",
+      "end": "(?=\\n)|\\z",
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "name": "storage.modifier.mint",
+          "match": "\\b(?:private|static|reactive|override)\\b"
+        },
+        {
+          "name": "keyword.control.mint",
+          "match": "\\b(?:(?:className|name|extends|tags|pooled|service|dynamic|tracked))\\b"
+        },
+        {
+          "name": "entity.name.function.mint",
+          "match": "(?<=\\b(?:(?:className|name|extends|tags|pooled|service|dynamic|tracked)|private|static|reactive|override))\\*\\s*[A-Za-z_][A-Za-z0-9_]*"
+        },
+        {
+          "name": "support.type.luau",
+          "match": "\\b(?:number|string|boolean|nil|any|unknown|never)\\b"
+        },
+        {
+          "name": "constant.numeric.luau",
+          "match": "\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?)\\b"
+        }
+      ]
+    },
+    {
       "name": "keyword.control.mint",
       "match": "\\b(?:className|override|priority|reactive|dynamic|extends|private|service|tracked|before|pooled|signal|static|struct|after|match|case|enum|func|name|tags|var|is|on)\\b"
     },

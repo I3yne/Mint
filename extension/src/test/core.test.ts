@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSchema, visible, type MintSchema } from '../core/schema';
-import { connectCompletion } from '../core/completion';
+import { connectCompletion, planConnect } from '../core/completion';
 import { diagnosticMessage, parseDiagnostics, utf16Column } from '../core/diagnostics';
 import { parseTrace, resolveRojoPath } from '../core/navigation';
 import { fieldTokens, isBareReference } from '../core/semantic';
@@ -149,4 +149,73 @@ test('declaration offset lands inside the class body', () => {
   const combined = text + completion.declaration;
   // The appended member is a sibling of Go, not nested inside it.
   assert.match(combined, /end\n\n\nprivate func _onDamaged\(amount: number\)\n\nend\n$/);
+});
+
+/** Split a buffer into lines the way VS Code numbers them (single `\n` lines, `\r` kept). */
+const bufferLines = (text: string): string[] => text.split('\n');
+
+test('Connect completion is correct when the cursor is on the very last line', () => {
+  const combat: MintSchema = {...memberSchema(['Attacks']),
+    name: 'CombatInput', className: 'CombatInput', side: 'client',
+    signals: [{name: 'Damaged', params: [{name: 'amount', type: 'number'}], line: 3}],
+    methods: [{name: 'Configure', params: [], line: 5}]};
+  const buffers: [string, string][] = [
+    // (name, buffer that ends with the cursor on `Damaged:Con`)
+    ['no trailing newline', 'className CombatInput\nvar Attacks: number = 0\nsignal Damaged(amount: number)\nfunc Configure()\n    Damaged:Con'],
+    ['trailing newline', 'className CombatInput\nvar Attacks: number = 0\nsignal Damaged(amount: number)\nfunc Configure()\n    Damaged:Con\nend\n'],
+    ['CRLF', 'className CombatInput\r\nvar Attacks: number = 0\r\nsignal Damaged(amount: number)\r\nfunc Configure()\r\n    Damaged:Con'],
+    ['inside the last member', 'className CombatInput\nsignal Damaged(amount: number)\nfunc Configure()\n    Damaged:Con\nend\n'],
+    ['mid-file control', 'className CombatInput\nsignal Damaged(amount: number)\nfunc Configure()\n    Damaged:Con\nend\nvar Attacks: number = 0\n'],
+  ];
+  for (const [name, text] of buffers) {
+    const lines = bufferLines(text);
+    const line = lines.findIndex(candidate => candidate.includes('Damaged:Con'));
+    const character = lines[line].length;
+    const completion = connectCompletion(lines[line], character, combat)!;
+    const plan = planConnect(completion, line, lines.length, lines[lines.length - 1].length);
+    // The corruption in F2 came from two edits at the same spot: the append and
+    // the replace both addressed the end of the final line, and VS Code applied
+    // them in an order that spliced the handler into the callback. Never allow
+    // the append to share the cursor's line when the cursor ends the buffer.
+    // Fold exactly when the cursor's replacement ends at the end of the buffer:
+    // there the append and the replace address the same offset.
+    const atDocumentEnd = line === lines.length - 1 && plan.replaceEnd === lines[lines.length - 1].length;
+    assert.equal(plan.append === null, atDocumentEnd, `${name}: folding decision`);
+    // Whatever the branch, the append must never share the cursor line's text
+    // range when both edits are applied to the same document.
+    if (plan.append) {
+      const sameLine = plan.append.line === line;
+      assert.equal(sameLine && plan.append.character === plan.replaceEnd, false,
+        `${name}: append collides with the replacement`);
+    }
+    // Apply exactly one or two disjoint edits, both against the original text.
+    const apply = (edits: {line: number; character: number; endLine: number; endCharacter: number; text: string}[]) => {
+      const flat = lines.join('\n');
+      const offset = (l: number, ch: number) => lines.slice(0, l).reduce((n, s) => n + s.length + 1, 0) + ch;
+      let out = flat;
+      for (const edit of [...edits].sort((a, b) => offset(b.line, b.character) - offset(a.line, a.character))) {
+        out = out.slice(0, offset(edit.line, edit.character)) + edit.text + out.slice(offset(edit.endLine, edit.endCharacter));
+      }
+      return out;
+    };
+    const edits = [{line, character: plan.replaceStart, endLine: line, endCharacter: plan.replaceEnd, text: plan.replaceText}];
+    if (plan.append) edits.push({...plan.append, endLine: plan.append.line, endCharacter: plan.append.character, text: completion.declaration});
+    const result = apply(edits);
+    // The callback is formatted at the cursor: one Connect call, correctly nested.
+    assert.match(result, /Damaged:Connect\(function\(amount\)\n\t_onDamaged\(amount\)\nend\)/, `${name}: callback`);
+    // The handler is the last member, after the class body, with a blank body line.
+    assert.match(result, /private func _onDamaged\(amount: number\)\n\nend\n$/, `${name}: declaration last`);
+    // Nothing was spliced into or after the callback.
+    // The F2 corruption left a tell-tale fragment (`nect(function…`) because the
+    // replacement started mid-word; a lone `Connect(` is correct, so anchor on
+    // text that can only appear when the edit landed in the wrong place.
+    assert.doesNotMatch(result, /\bDama(nect|Connect)|\bCon(nect)?\(function[^\n]*Damaged:Con/, `${name}: no spliced text`);
+    // `Damaged:Connect(` contains `Damaged:Con`, so assert the typed text was
+    // replaced rather than left dangling: no bare `:Con` remains.
+    assert.doesNotMatch(result, /:Con(?![nect])/, `${name}: typed prefix fully replaced`);
+    assert.doesNotMatch(result, /private func _onDamaged[\s\S]*Damaged:Connect/, `${name}: declaration before callback`);
+    // The result is one well-formed document: exactly one callback and one handler.
+    assert.equal(result.split('Damaged:Connect').length - 1, 1, `${name}: single callback`);
+    assert.equal(result.split('private func _onDamaged').length - 1, 1, `${name}: single handler`);
+  }
 });

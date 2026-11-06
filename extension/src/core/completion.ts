@@ -1,5 +1,48 @@
 import type { MintSchema, Parameter } from './schema';
 export interface ConnectCompletion { signal: string; start: number; end: number; insertion: string; handler: string; declaration: string }
+/**
+ * Decide how to apply a completion: the callback replaces the typed member text,
+ * and the handler declaration is appended after the class body.
+ *
+ * Both edits are expressed against the document *as it is now*, and VS Code
+ * validates every position against that document — a position one line past the
+ * end is silently clamped onto the last line. So when the cursor sits at the end
+ * of the last line (a `Damaged:Con` typed below the final member), an
+ * "end of document" insert and the replacement of `Con` target the same offset.
+ * VS Code applied the insert first, which spliced the handler into the middle of
+ * the callback (BUG F2). In exactly that case the two edits are folded into one
+ * replacement, so there is a single, unambiguous edit.
+ *
+ * In every other case they stay separate: the declaration is appended at the end
+ * of the last line, which is after the class body because a Mint class body ends
+ * at end of file.
+ */
+export interface ConnectPlan {
+  replaceStart: number;
+  replaceEnd: number;
+  replaceText: string;
+  /** Where the declaration goes, or `null` when it is folded into `replaceText`. */
+  append: { line: number; character: number } | null;
+}
+export function planConnect(completion: ConnectCompletion, cursorLine: number, lineCount: number, lastLineLength: number): ConnectPlan {
+  const atDocumentEnd = cursorLine === lineCount - 1 && completion.end === lastLineLength;
+  if (atDocumentEnd) {
+    // The declaration already starts with a blank line, which separates the two
+    // members once the callback has been closed.
+    return {
+      replaceStart: completion.start,
+      replaceEnd: completion.end,
+      replaceText: completion.insertion + completion.declaration,
+      append: null,
+    };
+  }
+  return {
+    replaceStart: completion.start,
+    replaceEnd: completion.end,
+    replaceText: completion.insertion,
+    append: { line: lineCount - 1, character: lastLineLength },
+  };
+}
 function signature(params: Parameter[]): string {
   return params.map(param => `${param.name}${param.type ? `: ${param.type}` : ''}`).join(', ');
 }

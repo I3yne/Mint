@@ -48,6 +48,32 @@
         "path": "./syntaxes/mint.tmLanguage.json"
       }
     ],
+    "semanticTokenTypes": [
+      {
+        "id": "mintProperty",
+        "superType": "property",
+        "description": "A Mint class field, colored by the schema."
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "mint",
+        "scopes": {
+          "mintProperty": [
+            "variable.other.property.mint",
+            "variable.other.readwrite.mint",
+            "variable.other.property",
+            "variable.other.readwrite"
+          ],
+          "property": [
+            "variable.other.property.mint",
+            "variable.other.readwrite.mint",
+            "variable.other.property",
+            "variable.other.readwrite"
+          ]
+        }
+      }
+    ],
     "snippets": [
       {
         "language": "mint",
@@ -91,6 +117,20 @@
           "description": "Run mint check after saving a Mint source file."
         }
       }
+    },
+    "configurationDefaults": {
+      "[mint]": {
+        "editor.semanticHighlighting.enabled": true,
+        "editor.semanticTokenColorCustomizations": {
+          "enabled": true,
+          "rules": {
+            "mintProperty": {
+              "foreground": "#4FC1FF",
+              "fontStyle": ""
+            }
+          }
+        }
+      }
     }
   },
   "scripts": {
@@ -102,7 +142,9 @@
     "@types/node": "22.19.11",
     "@types/vscode": "1.95.0",
     "@vscode/vsce": "4.1.0",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.3.2"
   },
   "overrides": {
     "minimatch": "11.0.1"

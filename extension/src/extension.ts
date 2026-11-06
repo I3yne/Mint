@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
-import { connectCompletion } from './core/completion';
+import { connectCompletion, planConnect } from './core/completion';
 import { diagnosticMessage, parseDiagnostics, utf16Column, type MintDiagnostic } from './core/diagnostics';
 import { outputPath, parseTrace, resolveRojoPath, type RojoNode } from './core/navigation';
 import { fieldTokens, isBareReference } from './core/semantic';
@@ -185,22 +185,34 @@ export function activate(context: vscode.ExtensionContext): void {
       const schema = await schemas.withParent(document.uri); if (!schema) return [];
       const line = document.lineAt(position.line).text;
       const completion = connectCompletion(line, position.character, schema); if (!completion) return [];
-      // The handler is a member: append it at the end of the class body, which is
-      // the end of the file. Every position is valid, including the last line.
-      const last = document.lineAt(document.lineCount - 1).range.end;
+      // The handler is a member appended after the class body. When the cursor is
+      // at the very end of the document that append point is the same offset as
+      // the text being replaced, and VS Code applied the two edits in an order
+      // that spliced the handler into the callback (BUG F2); the plan folds them
+      // into one edit in that case.
+      const plan = planConnect(completion, position.line, document.lineCount,
+        document.lineAt(document.lineCount - 1).text.length);
       const item = new vscode.CompletionItem(`Connect → ${completion.handler}`, vscode.CompletionItemKind.Method);
       item.detail = `Connect ${completion.signal} and add a private handler`;
       // Never let the editor's word filter hide the item: the typed text is
       // `Con`, but the item label is `Connect → _onDamaged`.
       item.filterText = `${completion.signal}:Connect`;
-      item.insertText = completion.insertion;
-      item.range = new vscode.Range(position.line, completion.start, position.line, completion.end);
-      item.additionalTextEdits = [vscode.TextEdit.insert(last, completion.declaration)];
+      item.insertText = plan.replaceText;
+      item.range = new vscode.Range(position.line, plan.replaceStart, position.line, plan.replaceEnd);
+      if (plan.append) {
+        item.additionalTextEdits = [vscode.TextEdit.insert(
+          new vscode.Position(plan.append.line, plan.append.character), completion.declaration)];
+      }
       return [item];
     }
   }, ':'));
 
-  const legend = new vscode.SemanticTokensLegend(['property'], []);
+  // `mintProperty` is a contributed token type (see package.json) whose
+  // `semanticTokenScopes` maps to Mint TextMate scopes first and to the generic
+  // property scopes only as a fallback. It is intentionally not the built-in
+  // `property`: a TextMate theme or a co-installed grammar can claim `property`,
+  // while `variable.other.property.mint` is ours alone.
+  const legend = new vscode.SemanticTokensLegend(['mintProperty'], []);
   context.subscriptions.push(vscode.languages.registerDocumentSemanticTokensProvider({language:'mint', scheme:'file'}, {
     async provideDocumentSemanticTokens(document) {
       const builder = new vscode.SemanticTokensBuilder(legend);
