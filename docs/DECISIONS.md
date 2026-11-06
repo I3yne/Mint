@@ -388,3 +388,17 @@ How to flip: on any future parser upgrade, keep the tolerant known-gap tests; re
 **Tests:** `extension/src/test/grammar.test.ts` tokenizes the exact `CombatInput.mint` and `Combatant.mint` from the report with `vscode-textmate` and the **real** `source.luau` fixture (`src/test/fixtures/Luau.tmLanguage.json`, taken from `luau-lsp` 1.70.1), asserting every declaration keeps `keyword.control.mint` and none carries `variable.other.readwrite.luau`, plus a typed-annotation case proving body statements stay Luau. Removing the declaration patterns makes all three fail, which is how the cause and the fix were confirmed rather than assumed.
 
 **How to flip:** none. This is a correctness fix to the shipped grammar, not an option.
+
+## D054 — README and license state only what the code verifies
+
+The root `README.md` is written against the CLI's own argument parsing rather than its usage string, because `build` and `check` accept flags (`--target`, `--mode`, `--watch`, `--deny-warnings`, `--message-format`) that the one-line usage text does not list. Every command, config key and setting it names is checked against `crates/mint-cli/src/main.rs`, `crates/mint-core/src/config.rs` and `extension/package.json`; the opt-in settings it recommends carry the decision that justifies each default (`useReadModifier` D048, `nativeScheduler` D051, `clientWaitForChild` D008).
+
+Mint is MIT, matching the already-declared `license` in the workspace `Cargo.toml`. Vendored Trove and SignalPlus keep their own MIT licenses untouched, and `THIRD_PARTY_NOTICES.md` records them together with the two luau-lsp 1.70.1 test artifacts (the TextMate grammar fixture and the Roblox definitions that `mint init` copies). Replacing either vendor directory means carrying its license with it.
+
+## D055 — Location assertions are generated into the diagnostic reference
+
+`docs/ERRORS.md` is rendered by `scripts/gen-errors.py` and verified with `--check`, so a hand-written coverage section would have made the generator's output stale. The reference therefore gains a generated **Location fixtures** section: the generator scans every test function that both names a `MINT` code and asserts a span position, and lists the codes that have such a test and the codes that do not.
+
+The fixtures themselves live in `crates/mint-core/tests/front_end.rs`. A fixture may name the offending source text instead of a line number, and the harness resolves that text to its line while asserting it occurs on exactly one line — a fixture that drifts then fails loudly instead of pinning the wrong line. Two behaviours are worth recording because they surprised the author and are now asserted:
+- `Span::new` derives the line and column from the text *before* `start`, and never lets `end` fall below `start + 1`. An empty span at offset 0 is therefore line 1, column 1 — not column 2.
+- A dangling annotation with nothing after it is reported at end of file (`Span::new(source, len, len)`), which is one line past the annotation's own line when the file ends in a newline.

@@ -1,5 +1,152 @@
 # Mint
 
-Mint compiles a small class-oriented extension of Luau into readable Roblox Luau. It includes lifecycle, signals, scheduling, data types, tags, pooling, optional plugins and a VS Code extension.
+Mint is a source-to-source compiler for Roblox. You write `.mint` files — Luau plus class declarations, lifecycle hooks, signals, scheduling, tags and pooling — and it compiles them to **readable Luau** that you can read, diff and debug. The output looks like code you would have written by hand; it is not a framework runtime you have to learn.
 
-Start with [Getting started](docs/GETTING_STARTED.md), then see the [language reference](docs/LANGUAGE.md), [diagnostics](docs/ERRORS.md), and [architecture](docs/ARCHITECTURE.md). Runnable projects are in [examples/basic](examples/basic) and [examples/combat](examples/combat). The implementation plan, progress, decisions and owner-only Studio verification queue are in `docs/`.
+Mint is not a type checker. It emits Luau and `mint check` runs `luau-lsp` over the result, so your types are checked by the same analyzer Roblox uses, on the generated code that actually runs.
+
+```mint
+--!strict
+className Player
+extends Actor
+
+var Health: number = 100
+signal Damaged(amount: number)
+
+func ApplyDamage(amount: number)
+    Health -= amount
+    Damaged:Fire(amount)
+end
+
+on Heartbeat(dt)
+    if Health <= 0 then
+        Destroy()
+    end
+end
+```
+
+## Install
+
+Mint is a single Rust binary. From a checkout:
+
+```sh
+cargo install --path crates/mint-cli --locked
+```
+
+This installs `mint` into `~/.cargo/bin`, which `rustup` already puts on your `PATH`. If `mint` is not found afterwards, add it yourself:
+
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"      # add to ~/.bashrc or ~/.zshrc to persist
+```
+
+You also need [Rojo](https://rojo.space) — both to sync into Studio and because `mint check` asks it for a sourcemap — and `luau-lsp` for the analysis itself:
+
+```sh
+rojo --version
+luau-lsp --version
+mint doctor            # reports which tools Mint can find
+```
+
+## Quick start
+
+```sh
+mint init my-game      # never overwrites: writes mint.config, default.project.json, src/Hello.mint
+cd my-game
+mint build .           # compiles src/ -> out/
+rojo serve             # sync default.project.json into Studio
+```
+
+`mint build . --watch` rebuilds while you edit, and `--mode release` selects release behavior (debug is the default and is better for reading lifecycle and scheduler diagnostics). `mint init` also copies Roblox definitions and an `out/.luaurc`, so a new project analyzes without a Mint checkout.
+
+The interesting part of `mint.config` is where sources and output live and which side is the default:
+
+```ini
+src = src                 -- input directory
+out = out                 -- output directory
+project = default.project.json
+defaultSide = shared      -- shared | none
+mode = debug              -- debug | release
+```
+
+See [Getting started](docs/GETTING_STARTED.md) for a guided walkthrough and [configuration](docs/LANGUAGE.md#configuration-and-diagnostics) for every key.
+
+## Command line
+
+```
+mint init [path]
+mint doctor [project-directory]
+mint check [project-directory] [--message-format human|json] [--deny-warnings]
+mint build [project-directory] [--target roblox|lune] [--mode debug|release] [--deny-warnings] [--watch]
+mint schema <file.mint> [--stdin] [--tolerant]
+mint map <out-file>:<line>[:<col>]
+mint explain <code>
+mint --version
+```
+
+`mint check` builds first and then analyzes the output, mapping diagnostics back to the `.mint` line and column. `mint map` resolves a runtime traceback from generated Luau back to source, and `mint explain MINT0311` prints the long form of any diagnostic code. `mint schema` is the editor interface; `--stdin --tolerant` let an editor ask about a buffer that is still being typed (see the extension README).
+
+## VS Code extension
+
+The extension lives in [extension](extension) and provides highlighting, snippets, compiler diagnostics, schema-driven completion, semantic field colors, go-to-definition and Roblox stack mapping.
+
+```sh
+cd extension
+npm ci
+npm test
+npm run package          # writes mint-language-0.1.0.vsix
+```
+
+Install the `.vsix` with **Extensions: Install from VSIX**, then set `mint.executablePath` and `mint.rojoPath` if the tools are not on your `PATH`. The extension recommends but does not require the Luau extension (`JohnnyMorganz.luau-lsp`); [extension/README.md](extension/README.md) explains exactly what changes with and without it, and how to report a colouring problem.
+
+## Configuration you may want
+
+Four keys deserve a decision rather than a default. All are documented in [LANGUAGE.md](docs/LANGUAGE.md#configuration-and-diagnostics) and reasoned about in [DECISIONS.md](docs/DECISIONS.md).
+
+| Key | Default | What it does |
+|---|---|---|
+| `useReadModifier` | `false` | Emits Luau's `read` property modifier. **Leave it off:** Studio's analyzer rejects `read` with `read keyword is illegal here` (S01, D048). Only `luau-lsp`'s new solver accepts it. |
+| `nativeScheduler` | `false` | Emits `--!native` on the generated `Scheduler` module only. Studio measured ~17–26% faster release dispatch and ~13% in debug, at the cost of per-platform native compile time (D051). Turn it on when profiling says scheduler dispatch is hot. |
+| `clientWaitForChild` | `false` | Makes client requires use `:WaitForChild` chains. Off is the Studio-verified default because the analyzer cannot resolve those chains statically (D008). Turn it on when replication safety matters more. |
+| `registry` | `eager` | `eager` requires all classes at startup; `lazy` requires on first `__index`. |
+
+`mode`, `defaultSide`, `bootstrap`, `tagsStrict`, `tags`, `startupWarnSeconds`, `analyzer`, `definitions`, `plugins` and `allowFakeVendor` are covered in the language reference.
+
+## Pinned tool versions
+
+| Tool | Version | Why this one |
+|---|---|---|
+| Rust | 1.99.1 | Edition 2024; pinned in `rust-toolchain.toml` |
+| luau-lsp | 1.70.1 | Matches the analyzer Studio ships closely enough to trust `mint check` |
+| Lune | 0.11.1 | Runs the headless example and runtime harnesses |
+| Rojo | 7.7.1 | Builds and serves the example projects |
+
+`scripts/setup-tools.sh` installs exactly these into `tools/` and prints what it got. The sandbox fallbacks (Rust 1.97.0, Lune 0.10.5, Rojo 7.7.0) are documented in [DECISIONS.md](docs/DECISIONS.md) and the owner's pinned-version run is the one open item in [STUDIO_TODO.md](docs/STUDIO_TODO.md).
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [GETTING_STARTED.md](docs/GETTING_STARTED.md) | Build from source, run the examples, create a project |
+| [LANGUAGE.md](docs/LANGUAGE.md) | The full language and configuration reference |
+| [ERRORS.md](docs/ERRORS.md) | Diagnostic codes and how to fix them |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the compiler, runtime and editor fit together |
+| [DECISIONS.md](docs/DECISIONS.md) | Why each non-obvious choice was made, and how to reverse it |
+| [PROGRESS.md](docs/PROGRESS.md) | Milestone history and verification results |
+| [STUDIO_TODO.md](docs/STUDIO_TODO.md) | Studio/VS Code verification queue and its results |
+
+Runnable projects: [examples/basic](examples/basic) and [examples/combat](examples/combat).
+
+## Repository layout
+
+```
+crates/mint-cli      the mint binary: build, watch, check, schema, map, explain, init, doctor
+crates/mint-core     parser, skeleton, codegen, plugins, project index, runtime assets
+data/                generated Roblox data (services, sides, instance classes, keywords)
+examples/            runnable projects used by the test suite
+extension/           VS Code extension (TypeScript)
+vendor/              unmodified Trove 1.8.0 and SignalPlus 3.7.2 sources
+scripts/             setup, verification and data-generation scripts
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE). Vendored third-party code keeps its own license; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

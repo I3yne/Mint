@@ -2,6 +2,25 @@
 
 These items require Roblox Studio or a human. They do not block implementation. Report your Studio build, server/client role, exact output, and any error trace for each test.
 
+## Studio round 1 summary
+
+- **Date:** 2026-11-06 (rounds closed across sessions; this file records the final state).
+- **Studio:** 0.745.0.7451137. **VS Code:** 1.144.1. **Hosts:** Windows 10 22H2 and WSL Ubuntu.
+- **Passed: 23 of 25 sections** — S01–S24 (S10 is closed as covered by S21 + S22, S14 is S23). **Two items remain open and both are optional/owner-only:** S25 (`if local` runtime, needs a Lune 0.11.1 or Studio run) and the pinned-version check below.
+- **Bugs found by Studio verification and fixed:** each was found by a check in this file, reproduced headlessly, fixed, and covered by a regression test.
+
+  | # | Bug | Symptom | Fix |
+  |---|---|---|---|
+  | A | Startup bootstrap | `Combat is ready` never printed; the bootstrap never ran the ready phase | S07 / D046 |
+  | B | Release scheduler batch isolation | In release only, a scheduled Heartbeat never reached an instance (`Elapsed > 0` was `false`) because one erroring instance aborted the class batch | S24 / D047 |
+  | C | Timer clock source | Timers drifted because deadlines accumulated frame `dt` instead of one absolute monotonic deadline | S19 / D049 |
+  | D | Input phantom releases | A release was emitted for presses the plugin never saw (focus loss, rebind, `Cancel` with a `None` input) | S21 / D050 |
+  | E | VS Code field colours | Colours vanished for members after a `signal`: the embedded Luau grammar left a `type_annotation` region open | S23 / D053 |
+  | F, F2 | VS Code completion | `Damaged:Con` was missing in some positions (analysis used the saved file, and an incomplete buffer made `mint schema` fail); accepting it on the last line spliced the handler into the callback | S23 / D052, D053 |
+
+- **Known Studio caveat — early-Play timing.** The first ~3 s after Play are unreliable: Heartbeat gaps of 1–2 s occur, and this affects plain `task.delay` too, not just Mint. Benchmarks and timer measurements therefore discard that window and settle for 5 s before measuring. Do not read S04/S19-style numbers taken immediately after Play.
+- **Known caveat — vendor typing.** Unchanged Trove and SignalPlus report upstream analyzer warnings in Studio and luau-lsp. Those vendor files are not modified to silence them; matching the original copy's diagnostic count is the acceptance criterion (S16/S17).
+
 ## Priority checks
 
 ### S01 — `read` modifier: accepted and enforced by Studio's analyzer? (decides `useReadModifier`)
@@ -199,7 +218,7 @@ The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resol
 - Goal: `Input` plugin on desktop/mobile/gamepad; `Component` plugin with tagged Instances (add/remove at runtime, destroy)
 - Steps: Run the exact desktop/mobile/gamepad Input procedure in S21 and the CollectionService add/remove/destroy procedure in S22. Report each device and behavior separately.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run as its own numbered run, but **substantively covered** by later rounds: the Input half was verified on desktop, gamepad and the mobile emulator by S21 (all passed), and the Component-with-tagged-instances half by S22 (all three cases passed, including removal while `_init` yields). Only re-run S10 independently if you want the two halves exercised in a single session.
+- Status: **Passed (= S21 + S22).** Closed as covered rather than re-run as its own session: the Input half passed on desktop, gamepad and the mobile emulator under S21, and the Component-with-tagged-instances half passed all three cases under S22, including removal while `_init` yields. No behaviour was left unverified by merging the two.
 
 ### S11 — Trove/SignalPlus behavior in Studio once vendor files are in
 
@@ -242,11 +261,11 @@ The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resol
 - Goal: VS Code extension manual checklist (install VSIX, highlighting, diagnostics, snippets, semantic tokens)
 - Steps: Follow the complete VS Code owner-machine procedure in S23, including install, syntax, tasks, diagnostics, completion, semantic tokens, definitions and mapping.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed (= S23).** Verified through the S23 owner procedure on VS Code 1.144.1: install, highlighting, snippets, tasks, diagnostics (including clearing), completion, semantic tokens, definitions and mapping all behaved as specified, and stayed correct with the Luau Language Server enabled (D053).
 
-## Owner: verify pinned versions locally
+## OPEN (optional, owner-only): verify pinned versions locally
 
-The owner accepted sandbox fallback versions; this does not block implementation. On an unrestricted local machine, install Rust/cargo 1.99.1, luau-lsp 1.70.1, Lune 0.11.1 and Rojo 7.7.1. Run:
+**This is the only other open item besides S25.** The owner accepted the sandbox fallback versions (Rust 1.97.0, Lune 0.10.5, Rojo 7.7.0); this does not block implementation or any shipped behaviour. On an unrestricted local machine, install Rust/cargo 1.99.1, luau-lsp 1.70.1, Lune 0.11.1 and Rojo 7.7.1. Run:
 
 ```sh
 rustc --version
@@ -256,6 +275,8 @@ lune --version
 rojo --version
 scripts/check-all.sh
 ```
+
+Report any version that differs from the pinned set and any failure it causes. Pinned versions live in `README.md` (root) and in `docs/GETTING_STARTED.md`.
 
 Report the versions and failures, if any. Do not copy the sandbox's generated `.cargo/config.toml` or Git-source vendor tree into the local checkout. If `.cargo/` exists locally (or `check-all.sh` warns that the sandbox vendor override is active), delete `.cargo/` — the committed `Cargo.lock` resolves from crates.io. Generating that override now requires explicit `MINT_SANDBOX_OFFLINE=1` (D045).
 
@@ -484,7 +505,7 @@ The rewrite was still worth making and is kept: the old timer subtracted frame `
   2. **BUG F2:** put the cursor on the very last line of the file (no newline after it) inside a `func`, type `Damaged:Con`, and accept the item. The result must be one `Damaged:Connect(function(amount) … end)` at the cursor and `private func _onDamaged(amount: number)` after the last member — nothing spliced in between. Repeat with a trailing newline and with CRLF line endings, and save + `mint check` the result.
   3. **BUG E:** leave `luau-lsp` **enabled**. In `CombatInput.mint`, confirm `var`, `func` and `on` are the Mint keyword colour and that the members *after* `signal Damaged(amount: number)` are coloured normally. Run **Developer: Inspect Editor Tokens and Scopes** on `var` and confirm the scope stack contains `keyword.control.mint` (and `meta.declaration.mint`) with no `variable.other.readwrite.luau`.
   4. If any token still looks wrong, send the Inspect panel contents using the format in `extension/README.md` under "Reporting a colouring problem".
-- Status: **Partially Passed** — highlighting, snippets, commands, diagnostics (including clearing), go-to-definition, semantic field colors, Map Roblox Error and schema refresh all verified in VS Code 1.144.1 on WSL. BUG E and BUG F (above) are fixed and covered by automated tests but need the owner's re-run; the VSIX must be rebuilt and reinstalled to pick the fixes up.
+- Status: **Passed** (VS Code 1.144.1, Windows 10 22H2 and WSL Ubuntu). Round 6 verified highlighting, snippets, commands, diagnostics including clearing, go-to-definition, semantic field colors, Map Roblox Error and schema refresh. Round 7 re-ran BUG E and BUG F2 on a rebuilt VSIX **with `JohnnyMorganz.luau-lsp` installed and enabled** and both passed: field colours no longer stop after a `signal`, and accepting `Damaged:Con` on the last line of the file produces a correctly nested callback with the private handler after the last member. The earlier failures were Mint's own embedded-grammar and completion-edit bugs, not the Luau server (D053).
 
 ### S24 — Complete combat example
 
@@ -535,4 +556,8 @@ The rewrite was still worth making and is kept: the old timer subtracted frame `
   - Lune 0.11.1: run a script that requires the built class and prints `Describe(5)`, `Describe(nil)`, `Pick(nil)`, `Pick(7)`; expected values follow the bindings (`hp` becomes 105).
   - Studio: sync the output with Rojo, require it in a server Script, and print the same four results in Play mode.
 - Report Lune/Studio versions and exact output. If Lune 0.11.1 still rejects the syntax, record the version that adds it and treat if-local bodies as Roblox-only until then (compile/analyzer behavior is unaffected).
-- Status: compile + both-solver analysis verified in the sandbox; runtime not run (owner required).
+- Status: **OPEN — optional, owner-only.** Compile and both-solver analysis are verified in the sandbox; the runtime half has not been run. It unblocks nothing shipped (compile and analyzer behaviour are unaffected) and is only needed before relying on `if local` bodies at runtime.
+
+---
+
+**Status of this file:** Studio round 1 is closed. 23 of 25 sections passed; the only open entries are the two optional, owner-only items in this file (S25 and the pinned-version check). Everything else has been verified on Studio 0.745.0.7451137 and/or VS Code 1.144.1.
