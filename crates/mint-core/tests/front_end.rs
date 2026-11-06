@@ -16,6 +16,8 @@ enum Where {
     Line(usize),
 }
 
+use Where::{At, Line};
+
 impl Where {
     fn resolve(self, source: &str) -> usize {
         match self {
@@ -39,8 +41,7 @@ impl Where {
 }
 
 fn check(source: &str, code: &str, where_: Where) {
-    let error = parse_class(Path::new("Test.mint"), source, Some(Side::Shared))
-        .unwrap_err();
+    let error = parse_class(Path::new("Test.mint"), source, Some(Side::Shared)).unwrap_err();
     let found = &error.0[0];
     assert_eq!(found.code, code, "{source:?}");
     assert!(!found.fix.is_empty(), "{code} must carry a fix: {source:?}");
@@ -61,24 +62,58 @@ fn check(source: &str, code: &str, where_: Where) {
 fn diagnostic_code_fixtures() {
     let fixtures = [
         // A bare keyword before a field is not a Luau modifier Mint understands.
-        ("MINT0101", "reactive private", "reactive private var x = 1\n", At("reactive private")),
-        ("MINT0101", "annotation before modifier", "private @ready var x = 1\n", At("private @ready")),
-        ("MINT0120", "unknown", "@unknown var x = 1\n", At("@unknown")),
+        (
+            "MINT0101",
+            "reactive private",
+            "reactive private var x = 1\n",
+            At("reactive private"),
+        ),
+        (
+            "MINT0101",
+            "annotation before modifier",
+            "private @ready var x = 1\n",
+            At("private @ready"),
+        ),
+        (
+            "MINT0120",
+            "unknown",
+            "@unknown var x = 1\n",
+            At("@unknown"),
+        ),
         ("MINT0121", "remote", "@remote var x = 1\n", At("@remote")),
         // @ready is a field annotation; the error points at the `local` line.
-        ("MINT0502", "local", "@ready local x = 1\n", At("local x = 1")),
+        (
+            "MINT0502",
+            "local",
+            "@ready local x = 1\n",
+            At("local x = 1"),
+        ),
         // A dangling annotation is reported at end of file, which is where it
         // would have found its declaration.
         ("MINT0101", "bare annotation", "@ready\n", Line(2)),
         // Reported on the second annotation, which is the repeated one.
-        ("MINT0904", "two sides", "@server\n@client\nvar x := 1\n", Line(2)),
-        ("MINT0101", "unclosed if", "func Foo()\n if true then\nend\n", At("func Foo")),
-        ("MINT0102", "top-level call", "print('outside')\n", At("print('outside')")),
+        (
+            "MINT0904",
+            "two sides",
+            "@server\n@client\nvar x := 1\n",
+            Line(2),
+        ),
+        (
+            "MINT0101",
+            "unclosed if",
+            "func Foo()\n if true then\nend\n",
+            At("func Foo"),
+        ),
+        (
+            "MINT0102",
+            "top-level call",
+            "print('outside')\n",
+            At("print('outside')"),
+        ),
     ];
     // Each row names its own failure, so a bad fixture points at the row.
     for (code, tag, source, where_) in fixtures {
-        let error = parse_class(Path::new("Test.mint"), source, Some(Side::Shared))
-            .unwrap_err();
+        let error = parse_class(Path::new("Test.mint"), source, Some(Side::Shared)).unwrap_err();
         assert_eq!(error.0[0].code, code, "{tag}: {source:?}");
         assert!(!error.0[0].fix.is_empty(), "{tag} must carry a fix");
         let expected = where_.resolve(source);
@@ -93,8 +128,16 @@ fn diagnostic_code_fixtures() {
 /// the class header, which is the regression this asserts against.
 #[test]
 fn diagnostic_location_follows_the_offending_line_not_the_header() {
-    check("className Sample\n\n@unknown var x = 1\n", "MINT0120", Where::Line(3));
-    check("className Sample\n@ready local x = 1\n", "MINT0502", Where::Line(2));
+    check(
+        "className Sample\n\n@unknown var x = 1\n",
+        "MINT0120",
+        Where::Line(3),
+    );
+    check(
+        "className Sample\n@ready local x = 1\n",
+        "MINT0502",
+        Where::Line(2),
+    );
 }
 
 /// A class with no side and no `defaultSide` is reported at the top of the file
