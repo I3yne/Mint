@@ -23,6 +23,6 @@ Mint's grammar embeds Luau syntax through `"include": "source.luau"`, which is *
 `mint schema` is the only compiler interface these features use, and it has two editor-facing flags:
 
 - `--stdin` reads the source from standard input instead of the file, so unsaved buffers are analyzed. The path argument is still required: it selects the project, `mint.config` side and plugins.
-- `--tolerant` never fails. If the strict parser rejects the buffer — which it will, because the line you are completing is usually half-written — the members it can index are still returned, so one incomplete line cannot hide the declarations around it.
+- `--tolerant` never fails. If the strict parser rejects the buffer — which it will, because the line you are completing is usually half-written — the members it can index are still returned, so one incomplete line cannot hide the declarations around it. The same flag keeps the editor working when the project itself is misconfigured: a `mint.config` that does not parse falls back to shared-side indexing instead of disabling every schema-driven feature in the project.
 
 These flags exist for editors. Use plain `mint schema <file>` when you want the compiler's verdict; `mint check` remains the authoritative diagnostic path.

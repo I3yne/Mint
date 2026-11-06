@@ -207,9 +207,18 @@ fn run() -> std::result::Result<(), CliError> {
             };
             let project = absolute.ancestors().find(|ancestor| ancestor.join("mint.config").is_file());
             let (side, plugins) = if let Some(root) = project {
-                let (config, _) = mint_core::config::Config::load(root).map_err(|e| report(&e))?;
-                let plugins = mint_core::plugins::PluginSet::load(root, &config.plugins).map_err(|e| report(&e))?;
-                (config.default_side, plugins)
+                // A broken config must not blind the editor: fall back to plain
+                // shared-side indexing, which is right for the vast majority of
+                // files, instead of refusing to answer at all.
+                match mint_core::config::Config::load(root) {
+                    Ok((config, _)) => match mint_core::plugins::PluginSet::load(root, &config.plugins) {
+                        Ok(plugins) => (config.default_side, plugins),
+                        Err(_) if tolerant => (config.default_side, mint_core::plugins::PluginSet::default()),
+                        Err(e) => return Err(report(&e)),
+                    },
+                    Err(_) if tolerant => (Some(Side::Shared), mint_core::plugins::PluginSet::default()),
+                    Err(e) => return Err(report(&e)),
+                }
             } else { (Some(Side::Shared), mint_core::plugins::PluginSet::default()) };
             let strict = || -> std::result::Result<mint_core::schema::ClassSchema, mint_core::diagnostics::Diagnostics> {
                 let header = mint_core::parser::parse_header_with_plugins(path, &text, side.clone(), &plugins)?;

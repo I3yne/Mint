@@ -2344,3 +2344,39 @@ fn schema_tolerant_stdin_indexes_incomplete_buffers() {
     assert_eq!(schema["methods"][0]["name"], "Go");
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A project whose `mint.config` does not parse must still yield an index in
+/// tolerant mode; the editor would otherwise go blind in that whole project.
+#[test]
+fn schema_tolerant_survives_a_broken_config() {
+    let root = temp();
+    fs::write(root.join("mint.config"), "defaultSide = not_a_side\n").unwrap();
+    let path = root.join("src/Probe.mint");
+    fs::write(
+        &path,
+        "className Probe\nsignal Damaged(amount: number)\nvar Elapsed: number = 0\n",
+    )
+    .unwrap();
+    let strict = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("schema")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        !strict.status.success(),
+        "strict mode must still report the config error"
+    );
+    let tolerant = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["schema", path.to_str().unwrap(), "--tolerant"])
+        .output()
+        .unwrap();
+    assert!(
+        tolerant.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tolerant.stderr)
+    );
+    let schema: serde_json::Value = serde_json::from_slice(&tolerant.stdout).unwrap();
+    assert_eq!(schema["signals"][0]["name"], "Damaged");
+    assert_eq!(schema["fields"][0]["name"], "Elapsed");
+    fs::remove_dir_all(root).unwrap();
+}
