@@ -12,7 +12,7 @@
 //! colours only, and every member it reports is one the strict parser would also
 //! report once the line is finished.
 use crate::{
-    config::{valid_identifier, Side},
+    config::{Side, valid_identifier},
     schema::{ClassSchema, Field, Handler, Method, MethodKind, Order, Parameter, Signal},
 };
 
@@ -74,7 +74,10 @@ fn parameter(text: &str) -> Option<Parameter> {
 
 /// Parse the contents of a `( ... )` list, tolerating a missing `)`.
 fn parameters(text: &str) -> Vec<Parameter> {
-    split_top_level(text).into_iter().filter_map(parameter).collect()
+    split_top_level(text)
+        .into_iter()
+        .filter_map(parameter)
+        .collect()
 }
 
 /// Grab a balanced `( ... )` body starting at `open`, or everything that follows
@@ -261,7 +264,8 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
                     schema.tags = tags(value_of(line, "tags"));
                 }
                 "tracked" => {
-                    schema.tracked_tags = tags(value_of(line, "tracked").trim_start_matches("tags"));
+                    schema.tracked_tags =
+                        tags(value_of(line, "tracked").trim_start_matches("tags"));
                 }
                 "dynamic" => schema.dynamic_tags = true,
                 "@server" => schema.side = Side::Server,
@@ -287,7 +291,11 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
         }
         if let Some(at) = keyword_at(line, "signal") {
             if let Some((name, params)) = head(&format!("signal{}", &line[at..]), "signal") {
-                schema.signals.push(Signal { name, params, line: number });
+                schema.signals.push(Signal {
+                    name,
+                    params,
+                    line: number,
+                });
             }
             depth += block_delta(line);
             continue;
@@ -371,10 +379,17 @@ mod tests {
         assert!(find("Gamma").reactive);
         assert_eq!(schema.signals.len(), 1);
         assert_eq!(schema.signals[0].name, "Boom");
-        assert_eq!(schema.signals[0].params[0].type_name.as_deref(), Some("number"));
+        assert_eq!(
+            schema.signals[0].params[0].type_name.as_deref(),
+            Some("number")
+        );
         assert_eq!(schema.ons[0].target, "Heartbeat");
         assert_eq!(schema.ons[0].params[0].name, "dt");
-        let methods: Vec<_> = schema.methods.iter().map(|m| (m.name.as_str(), m.kind)).collect();
+        let methods: Vec<_> = schema
+            .methods
+            .iter()
+            .map(|m| (m.name.as_str(), m.kind))
+            .collect();
         assert_eq!(methods[0].0, "Act");
         assert_eq!(methods[1].0, "Hide");
         assert_eq!(methods[1].1, MethodKind::Private);
@@ -431,7 +446,11 @@ mod tests {
     }
     #[test]
     fn missing_close_paren_still_reports_parameters() {
-        let schema = parse_schema("className P\nsignal Hit(amount: number\n", "P.mint", shared());
+        let schema = parse_schema(
+            "className P\nsignal Hit(amount: number\n",
+            "P.mint",
+            shared(),
+        );
         assert_eq!(schema.signals[0].params[0].name, "amount");
     }
 }
