@@ -1,6 +1,6 @@
 # Mint
 
-Mint is a source-to-source compiler for Roblox. You write `.mint` files — Luau plus class declarations, lifecycle hooks, signals, scheduling, tags and pooling — and it compiles them to **readable Luau** that you can read, diff and debug. The output looks like code you would have written by hand; it is not a framework runtime you have to learn.
+Mint is a source-to-source compiler for Roblox. You write `.mint` files — Luau plus class declarations, lifecycle hooks, signals, scheduling, tags, pooling and typed remotes — and it compiles them to **readable Luau** that you can read, diff and debug. The output looks like code you would have written by hand; it is not a framework runtime you have to learn.
 
 Mint is not a type checker. It emits Luau and `mint check` runs `luau-lsp` over the result, so your types are checked by the same analyzer Roblox uses, on the generated code that actually runs.
 
@@ -127,13 +127,14 @@ Four keys deserve a decision rather than a default. All are documented in [LANGU
 |---|---|
 | [GETTING_STARTED.md](docs/GETTING_STARTED.md) | Build from source, run the examples, create a project |
 | [LANGUAGE.md](docs/LANGUAGE.md) | The full language and configuration reference |
+| [REPLICATION.md](docs/REPLICATION.md) | `@remote`: the design, the IR and the security checklist |
 | [ERRORS.md](docs/ERRORS.md) | Diagnostic codes and how to fix them |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the compiler, runtime and editor fit together |
 | [DECISIONS.md](docs/DECISIONS.md) | Why each non-obvious choice was made, and how to reverse it |
 | [PROGRESS.md](docs/PROGRESS.md) | Milestone history and verification results |
 | [STUDIO_TODO.md](docs/STUDIO_TODO.md) | Studio/VS Code verification queue and its results |
 
-Runnable projects: [examples/basic](examples/basic) and [examples/combat](examples/combat).
+Runnable projects: [examples/basic](examples/basic), [examples/combat](examples/combat) and [examples/shop](examples/shop), which is a two-class networked game built on `@remote`.
 
 ## Repository layout
 
