@@ -528,6 +528,23 @@ test("a missing remote raises from the client with the qualified name", function
     expect(string.find(tostring(message), "Absent.Call") ~= nil, "names the remote")
 end)
 
+test("dump reports every registered remote and survives having none", function()
+    local h = harness()
+    expect(h.Net.dump():find("no remotes registered") ~= nil, "empty report")
+
+    h.Net.declare(spec("Hud.Show", "event", { rate = 5, window = 2, timeout = 3 }))
+    h.Net.handle(spec("Shop.Buy", "request"), function() return 1 end, 0)
+    local report = h.Net.dump()
+    expect(report:find("Hud.Show") ~= nil, "listed the declared remote")
+    expect(report:find("Shop.Buy") ~= nil, "listed the handled remote")
+    expect(report:find("rate 5/2s") ~= nil, "showed the rate: " .. report)
+    expect(report:find("request") ~= nil, "showed the kind")
+    -- Sorted, so two dumps of the same state are comparable in a bug report.
+    local hud = report:find("Hud.Show") :: number
+    local shop = report:find("Shop.Buy") :: number
+    expect(hud < shop, "sorted by name")
+end)
+
 -- Each test already ran when it was registered above; this loop is what makes a
 -- failure surface. Returning true is the contract `tests/runtime/run.luau` needs.
 local failures = 0

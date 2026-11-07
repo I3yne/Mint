@@ -526,7 +526,7 @@ Source of truth: `docs/MINT_REPLICATION_PLAN.md`. Design as implemented: `docs/R
 | R5 Diagnostics, source maps, tooling | done |
 | R6 Example and end-to-end | done |
 | R7 Docs and Studio pack | done |
-| R8 optional (`reliable = false`, `Net.dump`) | |
+| R8 optional (`reliable = false`, `Net.dump`) | done |
 
 **R0 — done.** `docs/REPLICATION.md` records the design, IR shape, type/validator table, loading, security checklist and known limits. The spike ran first, as the plan requires, and passed on both solvers: client and shared callers type-check through the facade, while `Shop.Prices`, `Shop.new()` and `Shop as a type` are hard `TypeError`s in both. It also established that facade requires need a `rojo sourcemap` to resolve (D057) and that annotation arguments can use plain Luau named arguments and dotted keys, so no parser extension is needed (D056). Next: R1 — parse `@remote`, enforce rules 2.2, emit the IR file and schema entries.
 
@@ -537,3 +537,7 @@ R6 also found a real bug the unit tests could not: a server-to-client remote's h
 **R7 — done.** `LANGUAGE.md` gained a Remotes section: the annotation, the three targets, the twelve rule codes, the facade and what it makes a hard error, loading, the runtime contract and every config key. `GETTING_STARTED.md` points at `examples/shop` for the smallest complete networked game. `STUDIO_TODO.md` S26–S36 covers the engine half — replication to two real clients, Studio's analyzer on the generated tree, violations, handler isolation, `mint map`, the editor and manual loading — with paste-ready scripts and expected output for each.
 
 R7 also closed two gaps it found. `MINT1101` was documented in `ERRORS.md` and `data/errors.json` but never emitted, so R1's warning did not exist; `RemoteParam.limited` now records whether the author wrote a bound, and an unbounded string or array reports the default it received. And `@remote(...)` argument completion did not exist although the plan listed it: typing `@remote(` now offers `to`/`timeout`/`reliable` and `@remote(to = ` offers the three targets, which matters because a dotted limit key is rejected and the nested-table spelling is not otherwise discoverable.
+
+**R8 — done.** Both optional items shipped. `reliable = false` was already wired through the spec and the runtime but had never been analyzed or run; it does analyze clean under both solvers and passes the harness, so the gate the plan set is met. `Net.dump()` is new: a sorted, human-readable report of every registered remote with its rate, timeout and call/reject/error counts, with `Net.stats()` staying the table form for code.
+
+R8 also found a dead config key. `remoteFolder` was parsed, defaulted and validated — an invalid instance name was a hard error — and then read by nothing, so setting it produced a clean build that still used `MintRemotes`. The harness passed anyway because it hardcoded the same default. The generated loader now calls `Net.setFolderName` when the value differs, which is the only point early enough on both sides, and a golden test plus a harness run with a renamed folder keep it honest (D063).

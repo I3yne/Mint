@@ -386,3 +386,35 @@ fn an_array_parameter_without_max_count_warns() {
     assert_eq!(warnings.len(), 1, "{warnings:#?}");
     assert!(warnings[0].fix.contains("maxCount"));
 }
+
+#[test]
+fn the_ir_written_to_disk_holds_project_relative_paths() {
+    // An absolute path in the artifact would make two checkouts of the same
+    // project produce different IR, and every consumer that keys on `file`
+    // would see a change that is not one. `Remote.file` stays absolute in
+    // memory (the build opens it); only the written form is relative.
+    let root = std::env::temp_dir().join(format!("mint-ir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let mut remote = collect_one(
+        &format!("{SERVER_HEADER}@remote\nstatic func Buy(player: Player)\nend\n"),
+        Side::Server,
+        true,
+    )
+    .unwrap()
+    .remotes
+    .remove(0);
+    remote.file = root.join("src/Shop.mint").to_string_lossy().into_owned();
+    let manifest = RemoteManifest {
+        ir_version: 1,
+        remotes: vec![remote],
+    };
+    remote::write_ir(&root, std::path::Path::new(".mint"), &manifest).unwrap();
+    let written = std::fs::read_to_string(root.join(".mint/remotes.ir.json")).unwrap();
+    assert!(written.contains("\"file\": \"src/Shop.mint\""), "{written}");
+    assert!(
+        !written.contains(&root.to_string_lossy().into_owned()),
+        "{written}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -280,7 +280,10 @@ local Shop = server.load("out/server/server/Shop.luau")
 local serverLoader = server.load("out/server/MintRemotes.luau")
 serverLoader.load()
 
-local folder = ReplicatedStorage:FindFirstChild("MintRemotes")
+-- The folder is `remoteFolder` in mint.config; the loader tells the runtime,
+-- so the harness asks the runtime rather than assuming the default.
+local remoteFolderName = read("mint.config"):match("remoteFolder%s*=%s*([%w_]+)") or "MintRemotes"
+local folder = ReplicatedStorage:FindFirstChild(remoteFolderName)
 expect(folder ~= nil, "the server created the remote folder")
 expect(folder:FindFirstChild("Shop.Buy") ~= nil, "Buy remote exists after load()")
 expect(folder:FindFirstChild("Shop.GetPrice") ~= nil, "GetPrice remote exists")

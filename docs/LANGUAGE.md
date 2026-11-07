@@ -158,6 +158,8 @@ At runtime `Net` rate-limits per player per remote (`remoteRate` calls per `remo
 
 Bound a parameter on the annotation itself with a nested table: `@remote(itemId = { maxLen = 32 })`, `@remote(count = { min = 1, max = 99 })`, `@remote(ids = { maxCount = 16 })`. Without one, the configured default applies and `MINT1101` tells you so. A dotted key (`@remote(itemId.maxLen = 32)`) is rejected with the nesting shown in the fix text, because Luau named arguments cannot contain a dot.
 
+Two optional extras. `reliable = false` on a `@remote` puts it on an `UnreliableRemoteEvent`, for state that is re-sent constantly and where a lost packet beats a stale one; the facade, the validators and the arity are unchanged. `Net.dump()` returns a sorted, human-readable report of every registered remote with its rate, timeout and call/reject/error counts, which is what to paste into a bug report; `Net.stats()` is the table form for code.
+
 Configuration: `remoteBackend = remoteevent` (the only backend; `buffer` reports that it is not implemented yet), `remoteFolder = MintRemotes`, `remoteRate = 30`, `remoteWindow = 1`, `remoteMaxString = 200`, `remoteMaxArray = 64`, `remoteTimeout = 10`. See [REPLICATION.md](REPLICATION.md) for the design, the IR and the security checklist, and `examples/shop` for a worked two-class game.
 
 ## Configuration and diagnostics

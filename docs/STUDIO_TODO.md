@@ -790,6 +790,32 @@ an `ItemSlot` enum.
   the manual path). The Studio step is here because the harness cannot see the
   *Roblox* bootstrap, only the loader.
 
+### S37 — `reliable = false`
+
+- Goal: an unreliable remote still works, and a lost message is acceptable.
+- Add `reliable = false` to `Announce` in `examples/shop/src/client/Hud.mint`
+  (`@remote(to = all, text = { maxLen = 200 }, reliable = false)`), rebuild and
+  resync. Confirm in S26 that `Hud.Announce` is an **UnreliableRemoteEvent**.
+- Call `Hud.Announce("x")` from the server. Expect the clients to receive it.
+  Through the local loopback nothing is dropped, so this only proves the class
+  and the connection; the behaviour under loss is Roblox's, not ours.
+- Report the instance class of `Hud.Announce` from S26's listing, and whether the
+  message arrived. Analysis under both solvers and the Lune harness are already
+  green with this setting.
+
+### S38 — `Net.dump()`
+
+- Goal: the report is useful on a real, busy server.
+- With the game running normally (a few joins, some `Buy` calls and one
+  deliberate bad call), print `require(rs.SharedContent.Mint.Net).dump()` from
+  the server and from a client.
+- Expect one line per registered remote, sorted by name, each with its kind,
+  `rate N/Ms`, `timeout`, and call/rejected/error counts. The server should show
+  the client-to-server remotes with calls, and the client the server-to-client
+  ones.
+- Report both outputs verbatim. A remote missing from the server's list is S26;
+  counts that do not match what the session did are worth a bug.
+
 **Status of this file:** Studio round 1 is closed. 23 of 25 sections passed; the only open entries from that round are the two optional, owner-only items (S25 and the pinned-version check). Everything else has been verified on Studio 0.745.0.7451137 and/or VS Code 1.144.1.
 
-Replication round (S26–S36): **all open.** Every one is a Studio or editor check that cannot run in the sandbox. The compile, analyzer and headless halves are already covered — `scripts/check-replication.sh` builds `examples/shop`, analyzes every generated file under both solvers and runs the Lune harness in both modes; `cargo test -p mint-core` covers the twelve rule codes, the warning and the goldens. What these sections add is the engine itself: replication between two real clients, Studio's analyzer on the generated tree, and the editor's view of `@remote`. S36 is the one most likely to surface something, because `bootstrap = false` changes which code path creates the server-to-client remotes.
+Replication round (S26–S38): **all open.** Every one is a Studio or editor check that cannot run in the sandbox. The compile, analyzer and headless halves are already covered — `scripts/check-replication.sh` builds `examples/shop`, analyzes every generated file under both solvers and runs the Lune harness in both modes; `cargo test -p mint-core` covers the twelve rule codes, the warning and the goldens. What these sections add is the engine itself: replication between two real clients, Studio's analyzer on the generated tree, and the editor's view of `@remote`. S36 is the one most likely to surface something, because `bootstrap = false` changes which code path creates the server-to-client remotes. S37–S38 cover the optional extras: an unreliable remote and the `Net.dump()` report.

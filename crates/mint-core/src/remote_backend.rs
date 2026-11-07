@@ -32,7 +32,11 @@ pub trait Backend {
     /// reach the shared tree through relative parents.
     fn facades(&self, manifest: &RemoteManifest, shared: &str) -> Vec<GeneratedFile>;
     /// `out/<side>/MintRemotes.luau`, or `None` when a side has no handlers.
-    fn loaders(&self, manifest: &RemoteManifest, shared: &str) -> Vec<GeneratedFile>;
+    ///
+    /// `folder` is `remoteFolder`; a loader names it once so the runtime and
+    /// every side agree, and so a project can move its remotes without the
+    /// generated facades changing.
+    fn loaders(&self, manifest: &RemoteManifest, shared: &str, folder: &str) -> Vec<GeneratedFile>;
 }
 
 /// Which transport the IR targets. Only `remoteevent` is implemented; the value
@@ -624,6 +628,7 @@ pub fn render_loader(
     handlers: &[Handler],
     declares: &[Handler],
     shared: &str,
+    folder: &str,
 ) -> String {
     let mut out = String::new();
     out.push_str("--!strict\n");
@@ -638,6 +643,15 @@ pub fn render_loader(
     out.push_str("function MintRemotes.load(): Loader\n");
     out.push_str("    if MintRemotes.loaded then\n        return MintRemotes\n    end\n");
     out.push_str("    MintRemotes.loaded = true\n");
+    // `remoteFolder` is a config setting, so the runtime must be told before the
+    // first `getFolder`. Only emitted when it differs from the runtime default,
+    // so the common case has no generated call to explain.
+    if folder != "MintRemotes" {
+        out.push_str(&format!(
+            "    -- `remoteFolder = {folder}` in mint.config\n    \
+             require(game:GetService(\"ReplicatedStorage\").{shared}.Mint.Net).setFolderName(\"{folder}\")\n"
+        ));
+    }
     for handler in handlers {
         // `script.Parent` is the side root; a class that lives in a folder keeps
         // that folder in the output, exactly as it did in the source.
@@ -716,7 +730,7 @@ impl Backend for RemoteEventBackend {
             .collect()
     }
 
-    fn loaders(&self, manifest: &RemoteManifest, shared: &str) -> Vec<GeneratedFile> {
+    fn loaders(&self, manifest: &RemoteManifest, shared: &str, folder: &str) -> Vec<GeneratedFile> {
         let mut out = Vec::new();
         for (side, server) in [("server", true), ("client", false)] {
             let mut handlers: Vec<Handler> = manifest
@@ -758,7 +772,7 @@ impl Backend for RemoteEventBackend {
             declares.retain(|candidate| !handlers.iter().any(|h| h.class == candidate.class));
             out.push(GeneratedFile {
                 path: format!("{side}/MintRemotes.luau"),
-                source: render_loader(side, &handlers, &declares, shared),
+                source: render_loader(side, &handlers, &declares, shared, folder),
                 origin: None,
             });
         }

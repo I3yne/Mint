@@ -247,7 +247,7 @@ fn the_loader_requires_only_that_sides_handlers() {
         ),
         hud,
     ]);
-    let files = RemoteEventBackend::default().loaders(&manifest, "Shared");
+    let files = RemoteEventBackend::default().loaders(&manifest, "Shared", "MintRemotes");
     assert_eq!(files.len(), 2);
     let server = files
         .iter()
@@ -291,7 +291,7 @@ fn a_server_to_client_remote_is_declared_by_its_own_facade() {
     // The loader requires the facade so the declare runs on the server.
     // Both sides get a loader: the client registers the handler, the server
     // only creates the instance.
-    let loaders = RemoteEventBackend::default().loaders(&manifest, "Shared");
+    let loaders = RemoteEventBackend::default().loaders(&manifest, "Shared", "MintRemotes");
     assert_eq!(loaders.len(), 2);
     let server = loaders
         .iter()
@@ -330,7 +330,7 @@ fn a_side_without_handlers_has_no_loader() {
         Direction::ClientToServer,
         vec![],
     )]);
-    let files = RemoteEventBackend::default().loaders(&manifest, "Shared");
+    let files = RemoteEventBackend::default().loaders(&manifest, "Shared", "MintRemotes");
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, "server/MintRemotes.luau");
 }
@@ -351,4 +351,31 @@ fn luau_types_are_written_without_leaking_internals() {
         }),
         "\"a\" | 1"
     );
+}
+
+#[test]
+fn a_custom_remote_folder_is_named_once_in_the_loader() {
+    // `remoteFolder` was parsed and validated but never read, so a project that
+    // set it silently kept using `MintRemotes`. The loader is where it belongs:
+    // it runs before any facade, on both sides.
+    let mut hud = remote("Hud", "Show", Direction::ServerToClient, vec![]);
+    hud.target = Some(Target::All);
+    let manifest = manifest(vec![hud]);
+    let files = RemoteEventBackend::default().loaders(&manifest, "Shared", "MyRemotes");
+    let server = files
+        .iter()
+        .find(|file| file.path == "server/MintRemotes.luau")
+        .unwrap();
+    assert!(
+        server.source.contains("setFolderName(\"MyRemotes\")"),
+        "{}",
+        server.source
+    );
+    // The default emits nothing, so the usual build has no call to explain.
+    let plain = RemoteEventBackend::default().loaders(&manifest, "Shared", "MintRemotes");
+    let plain_server = plain
+        .iter()
+        .find(|file| file.path == "server/MintRemotes.luau")
+        .unwrap();
+    assert!(!plain_server.source.contains("setFolderName"));
 }

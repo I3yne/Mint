@@ -174,7 +174,7 @@ require the same module safely.
 ```
 plugins = replication
 remoteBackend = remoteevent      -- `buffer` errors as not implemented yet
-remoteFolder = MintRemotes
+remoteFolder = MintRemotes         -- emitted as Net.setFolderName by the loader
 remoteRate = 30                  -- calls per window, per player, per remote
 remoteWindow = 1
 remoteMaxString = 200
@@ -198,7 +198,24 @@ ordering guarantee across different remotes; a class loaded late registers late;
 and an exploiter can still fire any remote the server exposes, so handlers must
 still enforce game rules (ownership, cooldown, distance).
 
-## 9. Spike result (R0)
+## 9. Optional extras
+
+**`reliable = false`** puts that remote on an `UnreliableRemoteEvent`. It is for
+state that is re-sent constantly and where a lost packet is better than a stale
+one — a position update, a health bar. The generated facade, the validators and
+the arity are identical; only the instance class changes, and `Net.handle`
+picks it from the same `reliable` field the spec already carries. Verified to
+analyze clean under both solvers and to pass the end-to-end harness; it is
+opt-in per remote because dropping a message is a behaviour change, not a
+tuning knob.
+
+**`Net.dump()`** returns a sorted, human-readable report of every registered
+remote — kind, rate, timeout and call/reject/error counts. It is what to paste
+into a bug report; `Net.stats()` is the table form for code. Nothing in the
+runtime calls it, so a release build that never uses it carries only the
+function.
+
+## 10. Spike result (R0)
 
 `spikes/replication/` contains the throwaway proof, run by
 `spikes/replication/run-spike.sh`:
@@ -210,7 +227,7 @@ still enforce game rules (ownership, cooldown, distance).
 
 Result under both solvers is recorded in section 10.
 
-## 10. Spike findings
+## 11. Spike findings
 
 Run with `bash spikes/replication/run-spike.sh` (luau-lsp 1.70.1, the shipped
 definitions snapshot, a `rojo sourcemap` of a real project). Both solvers were

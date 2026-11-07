@@ -294,7 +294,7 @@ pub fn build_report_with_mode(
         for generated in backend
             .facades(&remotes, &shared)
             .into_iter()
-            .chain(backend.loaders(&remotes, &shared))
+            .chain(backend.loaders(&remotes, &shared, &remote_config.folder))
         {
             // Remember which sides got a loader: the bootstrap below must call
             // `load()` before any phase, and `outputs` is not on disk yet.

@@ -200,13 +200,17 @@ impl RemoteManifest {
 }
 
 /// Defaults and limits from `mint.config`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RemoteConfig {
     pub rate: f64,
     pub window: f64,
     pub max_string: usize,
     pub max_array: usize,
     pub timeout: f64,
+    /// The ReplicatedStorage folder the runtime creates and looks up. It is a
+    /// runtime setting rather than a generated constant, so a game can move the
+    /// remotes without a rebuild: the loader calls `Net.setFolderName`.
+    pub folder: String,
 }
 
 impl RemoteConfig {
@@ -216,6 +220,7 @@ impl RemoteConfig {
             window: config.remote_window,
             max_string: config.remote_max_string,
             max_array: config.remote_max_array,
+            folder: config.remote_folder.clone(),
             timeout: config.remote_timeout,
         }
     }
@@ -1093,8 +1098,26 @@ fn data_shapes_of(shapes: &[DataShape]) -> Vec<DataShape> {
 
 /// Write the IR next to the build cache so it is never confused with generated
 /// Luau and never synced by Rojo.
+///
+/// Paths are written relative to the project root. `Remote.file` is absolute in
+/// memory because the build opens it, but an absolute path in the artifact would
+/// make the IR machine-specific: a second checkout, a CI run and a user's
+/// machine would all disagree about an otherwise identical project, and any
+/// consumer that keys on the file would see a spurious change. The relative
+/// form is also what a reader of the file expects, since every other path in
+/// `.mint/` is project-relative.
 pub fn write_ir(root: &Path, cache: &Path, manifest: &RemoteManifest) -> std::io::Result<()> {
+    let mut portable = RemoteManifest {
+        ir_version: manifest.ir_version,
+        remotes: manifest.remotes.clone(),
+    };
+    for remote in &mut portable.remotes {
+        let path = Path::new(&remote.file);
+        if let Ok(relative) = path.strip_prefix(root) {
+            remote.file = relative.to_string_lossy().replace('\\', "/");
+        }
+    }
     let dir = root.join(cache);
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("remotes.ir.json"), manifest.to_json())
+    std::fs::write(dir.join("remotes.ir.json"), portable.to_json())
 }

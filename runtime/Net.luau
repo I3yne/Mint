@@ -411,6 +411,41 @@ function Net.fireAllExcept(spec: Spec, except: Player, ...: any)
     end
 end
 
+-- A one-shot report of every registered remote and how it has behaved, for a
+-- bug report or a live ops command. `stats()` is the machine-readable form; this
+-- is the thing a human pastes into a chat. Kept separate so a release build can
+-- drop it if it ever needs to: nothing in the runtime calls it.
+function Net.dump(): string
+    local lines = { string.format("[mint net] %s", if isServer then "server" else "client") }
+    local names = {}
+    for name in specs do
+        table.insert(names, name)
+    end
+    table.sort(names)
+    for _, name in names do
+        local spec = specs[name]
+        local entry = stats[name] or { calls = 0, rejected = 0, errors = 0 }
+        table.insert(
+            lines,
+            string.format(
+                "  %s  %s  rate %d/%gs  timeout %gs  calls %d rejected %d errors %d",
+                name,
+                spec.kind,
+                spec.rate,
+                spec.window,
+                spec.timeout,
+                entry.calls,
+                entry.rejected,
+                entry.errors
+            )
+        )
+    end
+    if #names == 0 then
+        table.insert(lines, "  (no remotes registered)")
+    end
+    return table.concat(lines, "\n")
+end
+
 function Net.stats(): { [string]: Stats }
     local copy = {}
     for name, entry in stats do
