@@ -227,16 +227,16 @@ pub fn build_report_with_mode(
     // Index the complete project first so forward references, duplicate names,
     // side violations and inheritance cycles are detected before emitting files.
     let (mut index, parsed) =
-        project_loader::index_sources_with_plugins(&inputs, config.default_side.clone(), &plugins)?;
+        project_loader::index_sources_with_plugins(&inputs, config.default_side, &plugins)?;
     // Replication: build the transport-independent IR before emitting anything,
     // so a bad `@remote` fails the build without half-written output.
     let remote_enabled = config.plugins.iter().any(|name| name == "replication");
     let mut data_shapes: Vec<(String, crate::config::Side, Vec<String>)> = Vec::new();
     for (path, source) in &inputs {
         if let Ok(crate::skeleton::ParsedFile::Data(file)) =
-            crate::skeleton::parse_file(path, source, config.default_side.clone())
+            crate::skeleton::parse_file(path, source, config.default_side)
         {
-            let side = crate::parser::parse_header(path, source, config.default_side.clone())
+            let side = crate::parser::parse_header(path, source, config.default_side)
                 .map(|header| header.schema.side)
                 .unwrap_or(crate::config::Side::Shared);
             if file.kind == crate::data_file::DataKind::Enum {
@@ -695,7 +695,7 @@ pub fn build_report_with_mode(
             .map(|name| {
                 let side = plugins
                     .module(name)
-                    .map_or(crate::config::Side::Shared, |module| module.side.clone());
+                    .map_or(crate::config::Side::Shared, |module| module.side);
                 let target = out
                     .join(side.as_str())
                     .join("Mint")
@@ -902,7 +902,7 @@ pub fn build_report_with_mode(
                 let (output, _compiled, offsets) = codegen::compile_project(
                     path,
                     source,
-                    config.default_side.clone(),
+                    config.default_side,
                     parent,
                     parents.contains(&Some(id)),
                     &imports,

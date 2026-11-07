@@ -4,7 +4,7 @@
 //! drifts to the wrong line fails here rather than in review.
 use mint_core::{
     config::{Config, Side},
-    diagnostics::{Diagnostic, Diagnostics, Span},
+    diagnostics::{Diagnostics, Span},
     plugins::PluginSet,
     project::ProjectIndex,
     remote::{self, Direction, Kind, RemoteConfig, RemoteManifest, RemoteType, Target},
@@ -29,13 +29,11 @@ fn collect_one(source: &str, side: Side, enabled: bool) -> Result<RemoteManifest
         .expect("builtin replication plugin");
     let parsed = mint_core::skeleton::parse_class_with_plugins(path, source, Some(side), &plugins)?;
     let mut index = ProjectIndex::default();
-    index
-        .insert(mint_core::project::ProjectClass {
-            schema: parsed.header.schema.clone(),
-            source: source.into(),
-            declaration: Span::new(source, 0, 0),
-        })
-        .map_err(|diagnostics| diagnostics)?;
+    index.insert(mint_core::project::ProjectClass {
+        schema: parsed.header.schema.clone(),
+        source: source.into(),
+        declaration: Span::new(source, 0, 0),
+    })?;
     remote::collect(&index, &[], &remote_config(), enabled)
 }
 

@@ -221,9 +221,9 @@ fn run() -> std::result::Result<(), CliError> {
                 }
             } else { (Some(Side::Shared), mint_core::plugins::PluginSet::default()) };
             let strict = || -> std::result::Result<mint_core::schema::ClassSchema, mint_core::diagnostics::Diagnostics> {
-                let header = mint_core::parser::parse_header_with_plugins(path, &text, side.clone(), &plugins)?;
+                let header = mint_core::parser::parse_header_with_plugins(path, &text, side, &plugins)?;
                 if header.kind == mint_core::parser::FileKind::Class {
-                    let mut class = skeleton::parse_class_with_plugins(path, &text, side.clone(), &plugins)?;
+                    let mut class = skeleton::parse_class_with_plugins(path, &text, side, &plugins)?;
                     plugins.apply_fields(path, &text, &mut class)?;
                     Ok(class.header.schema)
                 } else {

@@ -954,7 +954,7 @@ pub enum ParsedFile {
     Data(crate::data_file::DataFile),
 }
 pub fn parse_file(path: &Path, source: &str, default_side: Option<Side>) -> Result<ParsedFile> {
-    let header = parse_header(path, source, default_side.clone())?;
+    let header = parse_header(path, source, default_side)?;
     match header.kind {
         FileKind::Class => {
             parse_class(path, source, default_side).map(|class| ParsedFile::Class(Box::new(class)))

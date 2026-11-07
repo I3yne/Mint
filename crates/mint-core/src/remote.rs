@@ -811,17 +811,17 @@ pub fn collect(
                     ));
                 }
                 declared.remove(0);
-            } else if let Some(first) = declared.first() {
-                if first.name == "player" {
-                    return Err(err(
-                        path,
-                        source,
-                        span,
-                        "MINT1013",
-                        "a server-to-client remote must not declare `player`",
-                        "remove it; the facade's server-side stub takes the target player",
-                    ));
-                }
+            } else if let Some(first) = declared.first()
+                && first.name == "player"
+            {
+                return Err(err(
+                    path,
+                    source,
+                    span,
+                    "MINT1013",
+                    "a server-to-client remote must not declare `player`",
+                    "remove it; the facade's server-side stub takes the target player",
+                ));
             }
             // The return type becomes `T?`: nil means timeout, validation
             // failure or handler error, which are not distinguished.

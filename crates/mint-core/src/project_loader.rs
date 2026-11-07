@@ -29,10 +29,9 @@ pub fn index_sources_with_plugins(
     let mut index = ProjectIndex::default();
     let mut parsed = Vec::new();
     for (path, source) in inputs {
-        let header =
-            crate::parser::parse_header_with_plugins(path, source, default_side.clone(), plugins)?;
+        let header = crate::parser::parse_header_with_plugins(path, source, default_side, plugins)?;
         let mut class = if header.kind == crate::parser::FileKind::Class {
-            skeleton::parse_class_with_plugins(path, source, default_side.clone(), plugins)?
+            skeleton::parse_class_with_plugins(path, source, default_side, plugins)?
         } else {
             let data = crate::data_file::parse(path, source)?;
             let mut header = header;
