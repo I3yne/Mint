@@ -2,7 +2,17 @@
 export interface Parameter { name: string; type: string | null; default?: string | null }
 export interface Signal { name: string; params: Parameter[]; line: number }
 export interface Field { name: string; type: string | null; private: boolean; static: boolean; reactive: boolean; line: number }
-export interface Method { name: string; params: Parameter[]; line: number }
+/** Present only on a `@remote` method; filled from the annotation, the IR, or both. */
+export interface RemoteInfo {
+  qualifiedName: string;
+  direction: 'clientToServer' | 'serverToClient';
+  kind?: 'event' | 'request' | null;
+  target?: 'player' | 'all' | 'except' | null;
+}
+export interface Method {
+  name: string; params: Parameter[]; line: number; annotations?: string[];
+  annotationsArgs?: Record<string, string>; remote?: RemoteInfo | null;
+}
 export interface MintSchema {
   schemaVersion: number; name: string; file: string; side: 'shared' | 'server' | 'client';
   className: string | null; parent: string; fields: Field[]; signals: Signal[]; methods: Method[];

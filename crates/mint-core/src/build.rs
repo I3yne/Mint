@@ -285,6 +285,27 @@ pub fn build_report_with_mode(
             if generated.path == "client/MintRemotes.luau" {
                 remote_sides.1 = true;
             }
+            // A generated file gets a map too, so `mint map` on a trace through
+            // a facade lands on the `.mint` line that declared the remote.
+            if let Some((file, line)) = &generated.origin {
+                let target = out.join(&generated.path);
+                let mut map_path = cache
+                    .join("maps")
+                    .join(target.strip_prefix(&out).expect("output under root"));
+                map_path.set_extension("mintmap");
+                if let Some(parent) = map_path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
+                }
+                let source = inputs
+                    .iter()
+                    .find(|(path, _)| path.to_string_lossy() == file.as_str())
+                    .map(|(_, text)| text.as_str())
+                    .unwrap_or("");
+                let map =
+                    crate::remote_backend::generated_map(file, source, &generated.source, *line);
+                let encoded = serde_json::to_vec_pretty(&map).expect("map serializes");
+                fs::write(&map_path, encoded).map_err(|e| io_error(&map_path, e))?;
+            }
             outputs.push((out.join(&generated.path), generated.source.into_bytes()));
         }
     }

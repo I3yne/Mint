@@ -937,31 +937,38 @@ pub fn collect(
 
 /// Attach the IR description to each class schema so `mint schema` and the
 /// editor can complete remote names without re-deriving the rules.
+/// Fills `Method.remote` for one schema from a manifest.
+///
+/// Shared with the `mint schema` command, which parses a single file and so has
+/// no project to collect from but still knows every annotation on it.
+pub fn annotate_schema(schema: &mut crate::schema::ClassSchema, manifest: &RemoteManifest) {
+    let class_name = schema
+        .class_name
+        .clone()
+        .unwrap_or_else(|| schema.name.clone());
+    for method in schema.methods.iter_mut() {
+        let qualified = format!("{class_name}.{}", method.name);
+        if let Some(remote) = manifest
+            .remotes
+            .iter()
+            .find(|remote| remote.qualified_name == qualified)
+        {
+            method.remote = Some(crate::schema::RemoteInfo {
+                qualified_name: qualified,
+                direction: remote.direction.as_str().to_owned(),
+                kind: Some(match remote.kind {
+                    Kind::Event => "event".into(),
+                    Kind::Request => "request".into(),
+                }),
+                target: remote.target.map(|target| target.as_str().to_owned()),
+            });
+        }
+    }
+}
+
 pub fn annotate_schemas(index: &mut ProjectIndex, manifest: &RemoteManifest) {
     for class in index.classes_mut() {
-        let class_name = class
-            .schema
-            .class_name
-            .clone()
-            .unwrap_or_else(|| class.schema.name.clone());
-        for method in class.schema.methods.iter_mut() {
-            let qualified = format!("{class_name}.{}", method.name);
-            if let Some(remote) = manifest
-                .remotes
-                .iter()
-                .find(|remote| remote.qualified_name == qualified)
-            {
-                method.remote = Some(crate::schema::RemoteInfo {
-                    qualified_name: qualified,
-                    direction: remote.direction.as_str().to_owned(),
-                    kind: Some(match remote.kind {
-                        Kind::Event => "event".into(),
-                        Kind::Request => "request".into(),
-                    }),
-                    target: remote.target.map(|target| target.as_str().to_owned()),
-                });
-            }
-        }
+        annotate_schema(&mut class.schema, manifest);
     }
 }
 

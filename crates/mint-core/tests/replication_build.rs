@@ -342,6 +342,29 @@ end
 }
 
 #[test]
+fn a_facade_gets_a_source_map_pointing_at_its_remote_line() {
+    let project = Project::new("map", &[("Shop.mint", SERVER_SHOP)]);
+    project.build().expect("builds");
+    let map = project.read(".mint/maps/shared/ShopRemotes.mintmap");
+    let map: serde_json::Value = serde_json::from_str(&map).expect("map is JSON");
+    // The annotation is on line 5 and `static func Buy` on line 6; the map points
+    // at the declaration, because that is the line an author edits.
+    assert!(
+        map["source"]
+            .as_str()
+            .expect("source")
+            .ends_with("Shop.mint"),
+        "got {map}"
+    );
+    let generated = &map["generated"][0];
+    assert_eq!(
+        generated["mapTo"].as_u64(),
+        Some(6),
+        "a trace through the facade must land on the remote declaration: {map}"
+    );
+}
+
+#[test]
 fn the_generated_tree_contains_the_loader_and_the_runtime() {
     let project = Project::new(
         "tree",

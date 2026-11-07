@@ -9,6 +9,24 @@
       "include": "#strings"
     },
     {
+      "name": "meta.annotation.mint",
+      "match": "(@[A-Za-z_][A-Za-z0-9_]*)(\\()([^)\\n]*)(\\))",
+      "captures": {
+        "1": {
+          "name": "storage.modifier.annotation.mint"
+        },
+        "2": {
+          "name": "punctuation.section.parens.begin.mint"
+        },
+        "3": {
+          "name": "variable.parameter.annotation.mint"
+        },
+        "4": {
+          "name": "punctuation.section.parens.end.mint"
+        }
+      }
+    },
+    {
       "name": "storage.modifier.annotation.mint",
       "match": "@[A-Za-z_][A-Za-z0-9_]*"
     },

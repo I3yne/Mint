@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSchema, visible, type MintSchema } from '../core/schema';
-import { connectCompletion, planConnect } from '../core/completion';
+import { connectCompletion, planConnect, remoteCompletion } from '../core/completion';
 import { diagnosticMessage, parseDiagnostics, utf16Column } from '../core/diagnostics';
 import { parseTrace, resolveRojoPath } from '../core/navigation';
 import { fieldTokens, isBareReference } from '../core/semantic';
@@ -218,4 +218,63 @@ test('Connect completion is correct when the cursor is on the very last line', (
     assert.equal(result.split('Damaged:Connect').length - 1, 1, `${name}: single callback`);
     assert.equal(result.split('private func _onDamaged').length - 1, 1, `${name}: single handler`);
   }
+});
+
+// --- remote completion (R5) -------------------------------------------------
+
+const remoteSchema: MintSchema = {
+  schemaVersion: 1, name: 'Shop', file: 'Shop.mint', side: 'server', className: 'Shop', parent: 'Object',
+  fields: [], signals: [],
+  methods: [
+    { name: 'Buy', line: 6, params: [{ name: 'player', type: 'Player' }, { name: 'itemId', type: 'string' }],
+      remote: { qualifiedName: 'Shop.Buy', direction: 'clientToServer', kind: 'event' } },
+    { name: 'GetPrice', line: 11, params: [{ name: 'player', type: 'Player' }, { name: 'itemId', type: 'string' }],
+      remote: { qualifiedName: 'Shop.GetPrice', direction: 'clientToServer', kind: 'request' } },
+    { name: 'Prices', line: 16, params: [] },
+  ],
+};
+
+test('completion offers only the remotes after ClassName.', () => {
+  const plan = remoteCompletion('  Shop.', 7, remoteSchema);
+  assert.ok(plan);
+  assert.equal(plan.className, 'Shop');
+  assert.deepEqual(plan.items.map((item) => item.name), ['Buy', 'GetPrice']);
+  // `player` is supplied by the engine, so it is not part of the advertised call.
+  assert.match(plan.items[0].detail, /\(itemId: string\)/);
+  assert.match(plan.items[0].detail, /client to server/);
+});
+
+test('completion filters by the typed prefix and replaces only it', () => {
+  const plan = remoteCompletion('  Shop.GetP', 11, remoteSchema);
+  assert.ok(plan);
+  assert.equal(plan.replaceStart, 7);
+  assert.equal(plan.replaceEnd, 11);
+  assert.deepEqual(plan.items.map((item) => item.name), ['GetPrice']);
+});
+
+test('completion stays out of the way for a local class and plain text', () => {
+  // The file's own class uses ordinary member completion.
+  assert.equal(remoteCompletion('  Shop.', 7, { ...remoteSchema, className: 'Shop' , methods: [] }), undefined);
+  assert.equal(remoteCompletion('local x = 1', 11, remoteSchema), undefined);
+});
+
+test('a class with no remotes offers nothing', () => {
+  const plain: MintSchema = { ...remoteSchema, className: 'Other', methods: [{ name: 'Ping', line: 3, params: [] }] };
+  assert.equal(remoteCompletion('  Shop.', 7, plain), undefined);
+});
+
+test('a facade path from a trace resolves through the Rojo sourcemap', () => {
+  // A trace inside generated Luau names the facade's instance path; the map
+  // command then hands that .luau to `mint map`, which reads the facade's own
+  // mintmap (R5). What this pins is that the sourcemap resolves the facade,
+  // which is the half the extension owns.
+  const tree = { name: 'game', children: [
+    { name: 'ReplicatedStorage', children: [
+      { name: 'Shared', children: [
+        { name: 'ShopRemotes', filePaths: ['out/shared/ShopRemotes.luau'] },
+      ] },
+    ] },
+  ] };
+  const file = resolveRojoPath(tree, 'ReplicatedStorage.Shared.ShopRemotes');
+  assert.equal(file, 'out/shared/ShopRemotes.luau');
 });

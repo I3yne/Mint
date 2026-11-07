@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
-import { connectCompletion, planConnect } from './core/completion';
+import { connectCompletion, planConnect, remoteCompletion } from './core/completion';
 import { diagnosticMessage, parseDiagnostics, utf16Column, type MintDiagnostic } from './core/diagnostics';
 import { outputPath, parseTrace, resolveRojoPath, type RojoNode } from './core/navigation';
 import { fieldTokens, isBareReference } from './core/semantic';
@@ -206,6 +206,26 @@ export function activate(context: vscode.ExtensionContext): void {
       return [item];
     }
   }, ':'));
+
+  // Remote names after `ClassName.`. A facade exports only the stubs, so the
+  // only members that exist on an opposite-side class are its remotes; offering
+  // anything else would suggest code the analyzer then rejects.
+  context.subscriptions.push(vscode.languages.registerCompletionItemProvider({language:'mint', scheme:'file'}, {
+    async provideCompletionItems(document, position) {
+      const schema = await schemas.withParent(document.uri); if (!schema) return [];
+      const line = document.lineAt(position.line).text;
+      const plan = remoteCompletion(line, position.character, schema); if (!plan) return [];
+      const range = new vscode.Range(position.line, plan.replaceStart, position.line, plan.replaceEnd);
+      return plan.items.map((remote) => {
+        const item = new vscode.CompletionItem(remote.name, vscode.CompletionItemKind.Method);
+        item.detail = `${plan.className}.${remote.name}${remote.detail}`;
+        item.documentation = new vscode.MarkdownString(
+          `\`@remote\` on \`${plan.className}\`. The facade exports this stub, so it is the only kind of member callable from here.`);
+        item.range = range;
+        return item;
+      });
+    }
+  }, '.'));
 
   // `mintProperty` is a contributed token type (see package.json) whose
   // `semanticTokenScopes` maps to Mint TextMate scopes first and to the generic

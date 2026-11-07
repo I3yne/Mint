@@ -51,6 +51,14 @@ grammar = {
     'name': 'Mint', 'scopeName': 'source.mint',
     'patterns': [
         {'include': '#comments'}, {'include': '#strings'},
+        # Annotation arguments (`@remote(to = all)`, `@limit count min=1`) are
+        # part of the annotation line, not Luau expression syntax, so they are
+        # claimed whole before the embedded grammar sees them.
+        {'name':'meta.annotation.mint','match':r'(@[A-Za-z_][A-Za-z0-9_]*)(\()([^)\n]*)(\))',
+         'captures':{'1':{'name':'storage.modifier.annotation.mint'},
+                     '2':{'name':'punctuation.section.parens.begin.mint'},
+                     '3':{'name':'variable.parameter.annotation.mint'},
+                     '4':{'name':'punctuation.section.parens.end.mint'}}},
         {'name':'storage.modifier.annotation.mint','match':r'@[A-Za-z_][A-Za-z0-9_]*'},
         # A member declaration is a whole-line construct in Mint, and these rules
         # must precede the generic keyword rule below or that rule consumes the

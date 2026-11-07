@@ -234,7 +234,7 @@ fn run() -> std::result::Result<(), CliError> {
                     Ok(schema)
                 }
             };
-            let schema = match strict() {
+            let mut schema = match strict() {
                 Ok(schema) => schema,
                 // An editor buffer is incomplete almost by definition; recover what
                 // it can index instead of hiding every member while the user types.
@@ -243,6 +243,10 @@ fn run() -> std::result::Result<(), CliError> {
                 }
                 Err(e) => return Err(report(&e)),
             };
+            // A method carrying `@remote` is reported as such even though this
+            // command sees one file and cannot build the project's IR: the
+            // editor needs the annotation to offer remote names after `Class.`.
+            annotate_remotes(&mut schema);
             println!("{}", serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?);
             Ok(())
         }
@@ -270,5 +274,33 @@ fn main() -> ExitCode {
             }
             ExitCode::from(error.code)
         }
+    }
+}
+
+/// Marks `@remote` methods in a single-file schema.
+///
+/// `mint schema` parses one file, so it cannot collect the project's IR. The
+/// annotation alone identifies a remote, and the direction follows the class
+/// side, which is all the editor features need.
+fn annotate_remotes(schema: &mut mint_core::schema::ClassSchema) {
+    let class = schema
+        .class_name
+        .clone()
+        .unwrap_or_else(|| schema.name.clone());
+    let direction = match schema.side {
+        Side::Server => "clientToServer",
+        Side::Client => "serverToClient",
+        Side::Shared => return,
+    };
+    for method in schema.methods.iter_mut() {
+        if !method.annotations.iter().any(|name| name == "remote") {
+            continue;
+        }
+        method.remote = Some(mint_core::schema::RemoteInfo {
+            qualified_name: format!("{class}.{}", method.name),
+            direction: direction.to_owned(),
+            kind: None,
+            target: None,
+        });
     }
 }

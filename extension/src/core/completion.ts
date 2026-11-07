@@ -83,3 +83,56 @@ export function connectCompletion(line: string, character: number, schema: MintS
     handler, declaration: `\n\nprivate func ${handler}(${signature(params)})\n\nend\n`
   };
 }
+
+/**
+ * Completion of a remote name after `ClassName.`.
+ *
+ * A facade exports only its stubs, so the only members that exist on an
+ * opposite-side class are the remotes. Offering anything else would suggest
+ * code the analyzer then rejects, so this deliberately returns only methods
+ * carrying `@remote`.
+ */
+export interface RemoteCompletion {
+  /** The identifier the user typed, e.g. `Shop`. */
+  className: string;
+  /** Where the member text after the dot starts. */
+  replaceStart: number;
+  replaceEnd: number;
+  items: { name: string; detail: string }[];
+}
+export function remoteCompletion(
+  line: string, character: number, schema: MintSchema,
+): RemoteCompletion | undefined {
+  // Look back from the cursor for `Ident.` immediately before it.
+  const before = line.slice(0, character);
+  const match = /([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$/.exec(before);
+  if (!match) return undefined;
+  const [, className, typed] = match;
+  // The schema describes *this* file's class (`Shop` in Shop.mint). A member
+  // completion for that class comes from the ordinary schema path; this one is
+  // for reaching a class on the other side, whose schema the caller supplies.
+  if (className === schema.className && schema.methods.every((method) => !method.remote)) {
+    return undefined;
+  }
+  // Filtering here rather than leaving it to the client keeps the advertised
+  // set equal to what `replaceStart`/`replaceEnd` will overwrite.
+  const wanted = typed.toLowerCase();
+  const items = schema.methods
+    .filter((method) => method.remote && method.name.toLowerCase().startsWith(wanted))
+    .map((method) => {
+      const remote = method.remote!;
+      const params = method.params
+        .filter((param) => param.name !== 'player')
+        .map((param) => `${param.name}: ${param.type ?? 'any'}`)
+        .join(', ');
+      const direction = remote.direction === 'clientToServer' ? 'client to server' : 'server to client';
+      return { name: method.name, detail: `(${params}) — @remote ${direction}` };
+    });
+  if (items.length === 0) return undefined;
+  return {
+    className,
+    replaceStart: character - typed.length,
+    replaceEnd: character,
+    items,
+  };
+}
