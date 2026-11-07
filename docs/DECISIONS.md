@@ -417,3 +417,12 @@ The fixtures themselves live in `crates/mint-core/tests/front_end.rs`. A fixture
 ## D057 — R0 spike: requires need a sourcemap, facades do not need a fallback
 
 The R0 spike (`spikes/replication/`) proved the facade design on both luau-lsp solvers. Two operational facts that affect tests: a facade `require` resolves only with `--sourcemap` (without one, luau-lsp reports `Unknown require: unsupported path` and then cascades into `Key 'X' not found in external type 'Instance'`), and the old and new solvers agree exactly on the three negative cases. Consequence: every future test that analyzes generated facades must build a Rojo sourcemap first, exactly as `scripts/check-*.sh` already do. No alternative design is needed.
+
+## D058 — R2: facades are one module per class, with only the helpers they use
+
+The backend lives behind a `Backend` trait (`facades`, `loaders`) so a buffer backend can slot in without touching syntax, per plan §5. Three choices were forced by the two-solver requirement:
+
+- **`SPEC_<Name>: Net.Spec` is annotated at the definition site.** A table literal's `kind` widens to `string` on the old solver, which then rejects the literal against `Net.Spec`. Annotating the local fixes it on both and costs one token per spec.
+- **Only the used validators' helpers are emitted.** A facade for a class whose remotes take only strings would otherwise carry five unused local functions, and the old solver's `FunctionUnused` lint fails a strict analysis. Each helper is emitted on demand, in a stable order.
+- **`pcall` results are packed.** `local ok, message = pcall(fn, ...)` is a type error on the old solver when `fn` is a dynamic value, because it cannot infer the second return. `table.pack(pcall(...))` keeps it one value and works on both.
+- **Request stubs assert the return type.** `Node.invokeServer` is `any` at the runtime boundary (a handler may return anything), so a `-> number?` stub needs `:: number?`. The validator and timeout paths both produce nil, which `T?` admits, so this is a narrowing to the declared contract, not a lie.

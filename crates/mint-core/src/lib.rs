@@ -16,6 +16,7 @@ pub mod skeleton;
 
 pub mod registry;
 pub mod remote;
+pub mod remote_backend;
 pub mod rojo;
 pub mod sides;
 pub mod sourcemap;

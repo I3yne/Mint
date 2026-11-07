@@ -51,6 +51,11 @@
     },
     "Pool": {
       "dependencies": []
+    },
+    "Net": {
+      "dependencies": [
+        "Services"
+      ]
     }
   }
 }

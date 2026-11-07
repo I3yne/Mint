@@ -183,11 +183,13 @@ local function handleServer(spec: Spec, fn: (...any) -> any)
                 fireViolation(player, spec.name, "invalid arguments")
                 return
             end
-            local ok, message = pcall(fn, player, table.unpack(args, 1, table.maxn(args)))
-            if not ok then
+            -- `table.pack` keeps this a single value: the older solver cannot
+            -- infer pcall's second return through a dynamic callee.
+            local outcome = table.pack(pcall(fn, player, table.unpack(args, 1, table.maxn(args))))
+            if not outcome[1] then
                 entry.errors += 1
                 if debugMode then
-                    warn(string.format("[mint net] %s handler error: %s", spec.name, tostring(message)))
+                    warn(string.format("[mint net] %s handler error: %s", spec.name, tostring(outcome[2])))
                 end
             end
         end)
@@ -214,11 +216,11 @@ local function handleClient(spec: Spec, fn: (...any) -> ())
                 fireViolation(Players.LocalPlayer :: Player, spec.name, "invalid arguments from server")
                 return
             end
-            local ok, message = pcall(fn, table.unpack(args, 1, table.maxn(args)))
-            if not ok then
+            local outcome = table.pack(pcall(fn, table.unpack(args, 1, table.maxn(args))))
+            if not outcome[1] then
                 entry.errors += 1
                 if debugMode then
-                    warn(string.format("[mint net] %s handler error: %s", spec.name, tostring(message)))
+                    warn(string.format("[mint net] %s handler error: %s", spec.name, tostring(outcome[2])))
                 end
             end
         end)
@@ -262,7 +264,8 @@ function Net.fireServer(spec: Spec, ...: any): ()
 end
 
 function Net.invokeServer(spec: Spec, ...: any): any
-    local args = { ... }
+    -- Pack the varargs once: `...` cannot be captured by a nested closure.
+    local args = table.pack(...)
     if debugMode and not spec.validate(args) then
         error(string.format("invalid arguments for %s", spec.name), 0)
     end
@@ -272,7 +275,7 @@ function Net.invokeServer(spec: Spec, ...: any): any
     local result: any = nil
     task.spawn(function()
         local ok, value = pcall(function()
-            return remote:InvokeServer(...)
+            return remote:InvokeServer(table.unpack(args, 1, args.n))
         end)
         if not done then
             done = true
@@ -298,7 +301,8 @@ function Net.fireClient(spec: Spec, player: Player, ...: any)
     if not remote then
         return
     end
-    ;(remote :: any):FireClient(player, ...)
+    local instance = remote :: any
+    instance:FireClient(player, ...)
 end
 
 function Net.fireAllClients(spec: Spec, ...: any)
@@ -306,7 +310,8 @@ function Net.fireAllClients(spec: Spec, ...: any)
     if not remote then
         return
     end
-    ;(remote :: any):FireAllClients(...)
+    local instance = remote :: any
+    instance:FireAllClients(...)
 end
 
 function Net.fireAllExcept(spec: Spec, except: Player, ...: any)
@@ -316,7 +321,8 @@ function Net.fireAllExcept(spec: Spec, except: Player, ...: any)
     end
     for _, player in Players:GetPlayers() do
         if player ~= except then
-            ;(remote :: any):FireClient(player, ...)
+            local instance = remote :: any
+    instance:FireClient(player, ...)
         end
     end
 end

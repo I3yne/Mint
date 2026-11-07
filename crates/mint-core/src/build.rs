@@ -256,6 +256,19 @@ pub fn build_report_with_mode(
     )?;
     crate::remote::annotate_schemas(&mut index, &remotes);
     if !remotes.is_empty() {
+        // Facades and the per-side loader are wholly generated, so they are
+        // written like pass-through files rather than compiled artifacts.
+        use crate::remote_backend::{Backend, RemoteEventBackend};
+        let backend = RemoteEventBackend::default();
+        for generated in backend
+            .facades(&remotes)
+            .into_iter()
+            .chain(backend.loaders(&remotes))
+        {
+            outputs.push((out.join(&generated.path), generated.source.into_bytes()));
+        }
+    }
+    if !remotes.is_empty() {
         crate::remote::write_ir(&root, &config.cache, &remotes)
             .map_err(|e| io_error(&root.join(&config.cache), e))?;
     }
@@ -497,6 +510,11 @@ pub fn build_report_with_mode(
             modules.push("Pool");
         }
         modules.extend(plugin_dependencies.iter().copied());
+        // `@remote` facades require `Mint/Net` directly, so it joins the
+        // closure whenever the plugin is enabled (not only when a class used it).
+        if remote_enabled && !modules.contains(&"Net") {
+            modules.push("Net");
+        }
         for names in &builtin_uses {
             for name in names {
                 if plugins.module(name).is_none() {
