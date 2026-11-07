@@ -122,6 +122,22 @@ fn builtin(name: &str) -> Option<Plugin> {
                 include_str!("../../../../plugins/component/register.luau.template").into(),
             )]),
         ),
+        "replication" => (
+            "Net",
+            Side::Shared,
+            include_str!("../../../../runtime/Net.luau"),
+            vec![
+                Annotation {
+                    name: "remote".into(),
+                    target: "func".into(),
+                },
+                Annotation {
+                    name: "replicated".into(),
+                    target: "field".into(),
+                },
+            ],
+            BTreeMap::new(),
+        ),
         _ => return None,
     };
     Some(Plugin {
@@ -583,7 +599,7 @@ impl PluginSet {
         let mut seen = BTreeSet::new();
         let mut plugins = Vec::new();
         for name in names {
-            if !valid_identifier(name) || name == "replication" {
+            if !valid_identifier(name) {
                 return Err(error(
                     &config,
                     "",
@@ -792,7 +808,16 @@ mod tests {
         assert_eq!(set.plugins[0].modules[0].side, Side::Shared);
         assert_eq!(set.plugins[0].hooks["init"], "self.Counter = 0\n");
         assert!(PluginSet::load(&root, &["alpha".into()]).is_err());
-        assert!(PluginSet::load(&root, &["replication".into()]).is_err());
+        // `replication` became an embedded plugin with the @remote round, so it
+        // now loads by name like input and component (D056).
+        let replication = PluginSet::load(&root, &["replication".into()]).unwrap();
+        assert_eq!(replication.plugins[0].name, "replication");
+        assert!(
+            replication.plugins[0]
+                .annotations
+                .iter()
+                .any(|a| a.name == "remote" && a.target == "func")
+        );
         plugin(&root, "beta", "name = beta\nrequires = alpha\n");
         assert!(PluginSet::load(&root, &["alpha".into(), "beta".into()]).is_err());
         plugin(&root, "beta", "name = beta\nannotations = stamp:func\n");

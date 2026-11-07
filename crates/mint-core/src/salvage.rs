@@ -200,6 +200,7 @@ fn method(rest: &str, line: &str, number: usize) -> Option<Method> {
         annotations: vec![],
         annotation_args: Default::default(),
         line: number,
+        remote: None,
     })
 }
 

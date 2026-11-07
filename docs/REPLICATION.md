@@ -1,0 +1,235 @@
+# Replication: `@remote`
+
+This is the design as implemented. It covers the round-1 scope in
+`MINT_REPLICATION_PLAN.md`: typed, validated network calls between a `@server`
+class and a `@client` class, with a shared generated facade so each side calls a
+remote with ordinary method syntax.
+
+Everything here is decided; `DECISIONS.md` D056 onward records why, and how to
+change each choice.
+
+## 1. What exists
+
+`@remote` on a **`static func`** in a class with an explicit `@server` or
+`@client` side declares a network call. The class side decides the direction:
+
+| Class side | Direction | Handler runs on | Callable from |
+|---|---|---|---|
+| `@server` | client to server | the server | client code, through `ShopRemotes` |
+| `@client` | server to client | the client | server code, through `HudRemotes` |
+
+```mint
+--!strict
+@server
+className Shop
+
+static var Prices: {[string]: number} = {}
+
+@remote
+static func Buy(player: Player, itemId: string, count: number)
+    -- `player` is the sender, supplied by the engine. Never trust the rest.
+end
+
+@remote(timeout = 5)
+static func GetPrice(player: Player, itemId: string): number
+    return Prices[itemId] or 0
+end
+```
+
+```mint
+@client
+className Hud
+
+@remote(to = player)
+static func ShowMessage(text: string)
+    -- runs on one client when the server calls Hud.ShowMessage(target, text)
+end
+
+@remote(to = all)
+static func Announce(text: string) end
+
+@remote(to = except)
+static func PlayerJoined(name: string) end
+```
+
+Call sites never mention the transport:
+
+```mint
+-- client code
+Shop.Buy("sword", 1)                     -- fire and forget
+local price = Shop.GetPrice("sword")     -- yields; number?, nil on timeout
+
+-- server code
+Hud.ShowMessage(player, "Welcome")       -- to = player: target first
+Hud.Announce("Round start")              -- to = all: no target
+Hud.PlayerJoined(excluded, "Bob")        -- to = except: skipped player first
+```
+
+The first argument of a client-to-server handler is always `player: Player`, and
+it is never sent over the wire: the engine supplies the real sender, so a client
+cannot spoof it. The generated stub omits it, which is why the call reads
+`Shop.Buy("sword", 1)` rather than `Shop.Buy(player, ...)`.
+
+## 2. The facade (why opposite-side calls are safe)
+
+Normally a client file cannot reference a `@server` class (MINT0901) and vice
+versa. Remotes need an exception that does not weaken that rule, so for every
+class that declares remotes the compiler generates a **shared facade module**:
+
+```
+out/shared/<dir>/ShopRemotes.luau
+```
+
+The facade contains the typed stubs, the validators, and the per-remote
+metadata. Its **exported type contains only the remote functions**. When a
+client file writes `Shop.Buy(...)`, the auto-import binds `Shop` to
+`ShopRemotes`, and the analyzer then enforces the rest:
+
+- calling a remote type-checks, including argument and return types;
+- touching anything that is not a remote (`Shop.Prices`, `Shop.new()`) is an
+  analyzer error, and the compiler also reports `MINT1010` for the simple
+  `Class.Member` pattern so the error appears without opening `out/`;
+- using the class as a *type* from the opposite side is `MINT1011`.
+
+The facade never requires the class module and never requires a data module from
+a one-sided side, so there is no import cycle: it depends only on shared data and
+the runtime `Net`.
+
+The R0 spike below is what proved this holds in the analyzer rather than only in
+theory.
+
+## 3. Runtime `Net`
+
+`runtime/Net.luau` is a shared module. All Roblox access goes through
+`Services`, so Lune tests can substitute fakes.
+
+Server side:
+
+- one `RemoteEvent` per event remote, one `RemoteFunction` per request remote,
+  named by qualified name (`Shop.Buy`), inside `ReplicatedStorage.MintRemotes`;
+  the instance is parented only after its connection exists, so a client never
+  finds a remote that cannot answer;
+- `Net.handle(spec, fn)` wraps the handler in this order — **rate limit, then
+  validate, then `pcall`** — so a rejected call never reaches user code and a
+  user error never reaches the client;
+- violations (rate exceeded, validation failed) fire `Net.Violation`, which the
+  game may use for its own policy. Mint never kicks anyone.
+
+Client side:
+
+- `fireServer` / `invokeServer` stubs; in **debug** the stub validates before
+  sending and raises at the call site, so the Studio traceback points at the
+  caller's `.mint` line;
+- `invokeServer` implements its own timeout, returning `nil` on timeout — a
+  timed-out call may still run on the server, which is documented;
+- handlers wait for their remote with `WaitForChild` (never a busy loop).
+
+## 4. Types and validators
+
+Generated inline per parameter, in this order, with no table allocation for
+scalars:
+
+| Type | Check |
+|---|---|
+| `number` | `type == "number"`, finite (rejects NaN), optional min/max |
+| `string` | `type == "string"`, `#v <= maxLen` |
+| `boolean` | `type == "boolean"` |
+| `Vector2`/`Vector3`/`CFrame`/`Color3` | `typeof`, every component finite; `Color3` in [0, 1] |
+| Mint `enum` | membership in the enum's values |
+| Mint `struct` | table, exact field set, each field recursively, no metatable |
+| `T?` | `nil` or `T` |
+| `{T}` | array shape only, `#v <= maxCount`, each element |
+| `Instance` | **rejected** (`MINT1004`): send an id and look it up |
+
+Depth is limited, so a cyclic or deeply nested declared type is a compile error
+rather than a runtime surprise.
+
+## 5. IR
+
+One project-wide IR, written to `.mint/remotes.ir.json` and included in
+`mint schema`. Generated code comes only from the IR, through a
+`RemoteEventBackend` trait, so a buffer backend can be added without changing
+syntax. The numeric `id` exists only in the IR file and the schema — never in
+generated Luau, so adding a remote does not rewrite unrelated classes.
+
+## 6. Loading
+
+A class with remotes must load even if nothing `require`s it, because loading is
+what registers its handlers. Each side gets `out/<side>/MintRemotes.luau` whose
+`load()` requires exactly the remote-handler classes of that side; the generated
+bootstrap calls it before the first startup phase. With `bootstrap = false` the
+user calls it — documented in `LANGUAGE.md`.
+
+## 7. Configuration
+
+```
+plugins = replication
+remoteBackend = remoteevent      -- `buffer` errors as not implemented yet
+remoteFolder = MintRemotes
+remoteRate = 30                  -- calls per window, per player, per remote
+remoteWindow = 1
+remoteMaxString = 200
+remoteMaxArray = 64
+remoteTimeout = 10
+```
+
+## 8. Security checklist
+
+| # | Property | How it holds |
+|---|---|---|
+| 1 | The server never trusts client values | every parameter validated before the handler; `player` comes from the engine |
+| 2 | Only compiler-generated names reach handlers | only registered names connect; unknown instances are never read |
+| 3 | A client cannot crash the server | validation, `pcall` isolation, and limits enforced before iteration |
+| 4 | Rate limits are per player per remote | one token bucket per (remote, player), weakly keyed and cleaned on `PlayerRemoving` |
+| 5 | Server handler errors never return to the client | `pcall` result is discarded; a request returns `nil` |
+| 6 | Requests cannot leak partial values | the handler's return is passed through only on success |
+
+Known limits, stated rather than hidden: there is no replay protection and no
+ordering guarantee across different remotes; a class loaded late registers late;
+and an exploiter can still fire any remote the server exposes, so handlers must
+still enforce game rules (ownership, cooldown, distance).
+
+## 9. Spike result (R0)
+
+`spikes/replication/` contains the throwaway proof, run by
+`spikes/replication/run-spike.sh`:
+
+- `facade/ShopRemotes.luau` — the facade shape, exporting only stubs;
+- `facade/ClientCaller.luau` — opposite-side calls that must be clean;
+- `facade/SharedUser.luau` — a shared module importing the facade;
+- `negative/Neg.luau` — non-remote access and class-as-type, which must error.
+
+Result under both solvers is recorded in section 10.
+
+## 10. Spike findings
+
+Run with `bash spikes/replication/run-spike.sh` (luau-lsp 1.70.1, the shipped
+definitions snapshot, a `rojo sourcemap` of a real project). Both solvers were
+exercised via `--flag:LuauSolverV2=true|false`.
+
+| Claim | Old solver | New solver |
+|---|---|---|
+| (a) client calls `Shop.Buy` / `Shop.GetPrice` through the facade | clean | clean |
+| (c) a **shared** module imports the facade and calls a stub | clean | clean |
+| (b) `Shop.Prices` (non-remote field) | `TypeError: Key 'Prices' not found in table 'Facade'` | same |
+| (b) `Shop.new()` (non-remote method) | `TypeError: Key 'new' not found in table 'Facade'` | same |
+| (b) `local x: Shop` (class as a type) | `TypeError: Unknown type 'Shop'` | same |
+
+Three findings worth keeping:
+
+1. **The design holds.** Exporting a facade as an explicit `export type Facade`
+   and casting the return (`return facade :: Facade`) makes every non-remote
+   member a hard analyzer error, in both solvers, with no reliance on lint
+   behaviour. The opposite-side call is fully typed, including the `number?`
+   return.
+2. **Requires need a sourcemap.** A `require` of a sibling module only resolves
+   when luau-lsp is given `--sourcemap`; without one it reports `Unknown
+   require: unsupported path` and then cascades into `Key 'X' not found in
+   external type 'Instance'`. Mint always generates a sourcemap for `mint
+   check`, so this constrains the *spike harness*, not the feature — but any
+   test that analyzes generated facades must supply one.
+3. **The old solver is stricter about the sourcemap path but not about the
+   facade.** With the sourcemap present the two solvers agree exactly on all
+   three negative cases, so there is no need to special-case either.
+
+No fallback design is needed; R1 proceeds as planned.

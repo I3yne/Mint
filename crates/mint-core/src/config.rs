@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Server,
@@ -67,6 +67,16 @@ pub struct Config {
     pub definitions: PathBuf,
     pub plugins: Vec<String>,
     pub allow_fake_vendor: bool,
+    /// Replication (D056). `remoteevent` is the only implemented backend; the
+    /// value `buffer` is rejected as not implemented yet, not as unknown, so the
+    /// roadmap stays legible in the config file.
+    pub remote_backend: String,
+    pub remote_folder: String,
+    pub remote_rate: f64,
+    pub remote_window: f64,
+    pub remote_max_string: usize,
+    pub remote_max_array: usize,
+    pub remote_timeout: f64,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -90,6 +100,13 @@ impl Default for Config {
             definitions: "spikes/analyze/globalTypes.d.luau".into(),
             plugins: vec![],
             allow_fake_vendor: false,
+            remote_backend: "remoteevent".into(),
+            remote_folder: "MintRemotes".into(),
+            remote_rate: 30.0,
+            remote_window: 1.0,
+            remote_max_string: 200,
+            remote_max_array: 64,
+            remote_timeout: 10.0,
         }
     }
 }
@@ -220,6 +237,69 @@ impl Config {
                 "analyzer" => c.analyzer = value.into(),
                 "definitions" => c.definitions = value.into(),
                 "allowFakeVendor" => boolean!(allow_fake_vendor),
+                "remoteBackend" => match value {
+                    "remoteevent" => c.remote_backend = "remoteevent".into(),
+                    "buffer" => {
+                        ds.push(Diagnostic::error(
+                            "MINT0001",
+                            path,
+                            text,
+                            at.clone(),
+                            "the buffer remote backend is not implemented yet",
+                            "use remoteBackend = remoteevent until the buffer backend ships",
+                        ));
+                        continue;
+                    }
+                    _ => bad(
+                        "unknown remoteBackend".into(),
+                        "use remoteevent (buffer is reserved but not implemented)",
+                    ),
+                },
+                "remoteFolder" => {
+                    if !valid_identifier(value) {
+                        bad(
+                            "remoteFolder must be a valid instance name".into(),
+                            "use letters, digits and underscores, starting with a letter",
+                        );
+                        continue;
+                    }
+                    c.remote_folder = value.into();
+                }
+                "remoteRate" => match value.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n > 0.0 => c.remote_rate = n,
+                    _ => bad(
+                        "remoteRate must be positive".into(),
+                        "use a positive number of calls per window",
+                    ),
+                },
+                "remoteWindow" => match value.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n > 0.0 => c.remote_window = n,
+                    _ => bad(
+                        "remoteWindow must be positive".into(),
+                        "use a positive number of seconds",
+                    ),
+                },
+                "remoteMaxString" => match value.parse::<usize>() {
+                    Ok(n) if n > 0 => c.remote_max_string = n,
+                    _ => bad(
+                        "remoteMaxString must be positive".into(),
+                        "use a positive character count",
+                    ),
+                },
+                "remoteMaxArray" => match value.parse::<usize>() {
+                    Ok(n) if n > 0 => c.remote_max_array = n,
+                    _ => bad(
+                        "remoteMaxArray must be positive".into(),
+                        "use a positive element count",
+                    ),
+                },
+                "remoteTimeout" => match value.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n > 0.0 => c.remote_timeout = n,
+                    _ => bad(
+                        "remoteTimeout must be positive".into(),
+                        "use a positive number of seconds",
+                    ),
+                },
                 _ => {
                     let suggestion = did_you_mean(
                         key,

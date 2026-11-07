@@ -93,7 +93,7 @@
   {
     "code": "MINT0301",
     "title": "Luau parser gap",
-    "explanation": "The body cannot be parsed by Mint’s pinned full-moon parser.",
+    "explanation": "The body cannot be parsed by Mint\u2019s pinned full-moon parser.",
     "fix": "Fix syntax or move supported newer Luau syntax to a passthrough .luau file.",
     "example": "func F()\n  local x =\nend"
   },
@@ -149,7 +149,7 @@
   {
     "code": "MINT0401",
     "title": "Field type cannot be inferred",
-    "explanation": "Mint cannot infer a field’s exported type from its initializer.",
+    "explanation": "Mint cannot infer a field\u2019s exported type from its initializer.",
     "fix": "Add an explicit type annotation.",
     "example": "var value := someComplexCall()"
   },
@@ -327,6 +327,104 @@
     "explanation": "defaultSide is none and the class has no side annotation.",
     "fix": "Add @server or @client, or change defaultSide.",
     "example": "defaultSide = none  -- class has no side"
+  },
+  {
+    "code": "MINT1001",
+    "title": "Remote on a non-static function",
+    "explanation": "`@remote` applies only to a `static func`. Instance methods cannot be remotes, because the receiving side has no instance to call them on.",
+    "fix": "Declare the function as `static func`, or remove `@remote`.",
+    "example": "@remote\nfunc Buy(player: Player)\nend"
+  },
+  {
+    "code": "MINT1002",
+    "title": "Remote needs an explicit class side",
+    "explanation": "A class with `@remote` members must carry `@server` or `@client` in its header, even when `defaultSide` would supply one. A shared class cannot own a remote because neither direction is defined.",
+    "fix": "Add `@server` or `@client` to the class header.",
+    "example": "className Shop\n@remote\nstatic func Buy(player: Player)\nend"
+  },
+  {
+    "code": "MINT1003",
+    "title": "Missing or misplaced `player: Player`",
+    "explanation": "A client-to-server remote must declare `player: Player` as its first parameter. The engine supplies the real sender, so the generated client stub omits it and a client cannot spoof it.",
+    "fix": "Declare `player: Player` first in the handler.",
+    "example": "@remote\nstatic func Buy(itemId: string)\nend"
+  },
+  {
+    "code": "MINT1004",
+    "title": "Unsupported remote parameter type",
+    "explanation": "Only numbers, strings, booleans, Vector2/Vector3/CFrame/Color3, shared enums and structs, literals, optionals and arrays of those can cross the network. Instances, tables, functions and `any` cannot.",
+    "fix": "Send a supported type; to send an object, send its id and look it up on the receiver.",
+    "example": "@remote\nstatic func Give(player: Player, part: Instance)\nend"
+  },
+  {
+    "code": "MINT1005",
+    "title": "Enum or struct parameter is not shared",
+    "explanation": "A remote parameter names an enum or struct that lives on a one-sided module, so the other side cannot see its values.",
+    "fix": "Move the enum or struct into a shared file.",
+    "example": "@server\nenum Rarity  -- see the local file below\n..."
+  },
+  {
+    "code": "MINT1006",
+    "title": "Invalid `@remote(...)` argument",
+    "explanation": "An argument to `@remote(...)` is unknown or ill-typed. Accepted arguments are `to`, `reliable`, `rate`, `window`, `timeout`, and one nested table per parameter for limits.",
+    "fix": "Use a supported argument; per-parameter limits are written `count = { min = 1, max = 99 }`.",
+    "example": "@remote(to = everyone)\nstatic func Show(text: string)\nend"
+  },
+  {
+    "code": "MINT1007",
+    "title": "Duplicate remote name",
+    "explanation": "A `@server` and a `@client` class share a `className` and both declare a remote with the same function name, so the transport name is ambiguous.",
+    "fix": "Rename one of the two remote functions.",
+    "example": "@server className Shop: static func Buy\n@client className Shop: static func Buy"
+  },
+  {
+    "code": "MINT1008",
+    "title": "Return type on a server-to-client remote",
+    "explanation": "A server-to-client remote cannot return a value: the client cannot send a result back, and Mint never implements `InvokeClient`.",
+    "fix": "Remove the return type; client-to-server remotes are the ones that may return.",
+    "example": "@remote(to = player)\nstatic func Ask(text: string): number\nend"
+  },
+  {
+    "code": "MINT1009",
+    "title": "`to` on a client-to-server remote",
+    "explanation": "`to` selects the recipient of a server-to-client call. A client-to-server call always targets the server.",
+    "fix": "Remove `to`, or make the class `@client` if the direction is wrong.",
+    "example": "@server\n@remote(to = all)\nstatic func Buy(player: Player)\nend"
+  },
+  {
+    "code": "MINT1010",
+    "title": "Non-remote member used on an opposite-side class",
+    "explanation": "A file references a class from the opposite side and uses a member that is not a remote. Only the remote functions of an opposite-side class are callable.",
+    "fix": "Call a remote, or move the shared value into a shared module.",
+    "example": "local prices = Shop.Prices  -- Prices is not @remote"
+  },
+  {
+    "code": "MINT1011",
+    "title": "Opposite-side class used as a type",
+    "explanation": "Only an opposite-side class's remote functions are available through its facade; the class type itself lives on the other side.",
+    "fix": "Use the class only for remote calls, or move the shared type into a shared module.",
+    "example": "local s: Shop = nil"
+  },
+  {
+    "code": "MINT1013",
+    "title": "`player` declared on a server-to-client remote",
+    "explanation": "A server-to-client handler runs with no sender to report: the recipient is chosen by the caller, not the engine.",
+    "fix": "Remove `player`; the server-side stub in the facade takes the target player.",
+    "example": "@client\n@remote\nstatic func Show(player: Player, text: string)\nend"
+  },
+  {
+    "code": "MINT1014",
+    "title": "Optional return type on a request remote",
+    "explanation": "The generated stub already returns `T?`, where nil means timeout, validation failure or handler error. Declaring `T?` would produce `T??`.",
+    "fix": "Declare `: T` and rely on the stub's optional result.",
+    "example": "@remote\nstatic func Get(player: Player, id: string): string?\nend"
+  },
+  {
+    "code": "MINT1101",
+    "title": "Remote without parameter limits",
+    "explanation": "A string or array parameter uses the configured default limit (`remoteMaxString`, `remoteMaxArray`). This is a warning: the default is applied, but an explicit limit documents intent.",
+    "fix": "Set an explicit limit: `ids = { maxCount = 16 }`.",
+    "example": "@remote\nstatic func Send(player: Player, ids: {string})\nend"
   },
   {
     "code": "MINT9001",

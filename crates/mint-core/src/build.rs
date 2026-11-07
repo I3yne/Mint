@@ -226,8 +226,39 @@ pub fn build_report_with_mode(
     }
     // Index the complete project first so forward references, duplicate names,
     // side violations and inheritance cycles are detected before emitting files.
-    let (index, parsed) =
+    let (mut index, parsed) =
         project_loader::index_sources_with_plugins(&inputs, config.default_side.clone(), &plugins)?;
+    // Replication: build the transport-independent IR before emitting anything,
+    // so a bad `@remote` fails the build without half-written output.
+    let remote_enabled = config.plugins.iter().any(|name| name == "replication");
+    let mut data_shapes: Vec<(String, crate::config::Side, Vec<String>)> = Vec::new();
+    for (path, source) in &inputs {
+        if let Ok(crate::skeleton::ParsedFile::Data(file)) =
+            crate::skeleton::parse_file(path, source, config.default_side.clone())
+        {
+            let side = crate::parser::parse_header(path, source, config.default_side.clone())
+                .map(|header| header.schema.side)
+                .unwrap_or(crate::config::Side::Shared);
+            if file.kind == crate::data_file::DataKind::Enum {
+                data_shapes.push((
+                    file.name.clone(),
+                    side,
+                    file.members.iter().map(|m| m.name.clone()).collect(),
+                ));
+            }
+        }
+    }
+    let remotes = crate::remote::collect(
+        &index,
+        &data_shapes,
+        &crate::remote::RemoteConfig::from_config(&config),
+        remote_enabled,
+    )?;
+    crate::remote::annotate_schemas(&mut index, &remotes);
+    if !remotes.is_empty() {
+        crate::remote::write_ir(&root, &config.cache, &remotes)
+            .map_err(|e| io_error(&root.join(&config.cache), e))?;
+    }
     if config.tags_strict {
         for (id, class) in parsed.iter().enumerate() {
             for tag in class

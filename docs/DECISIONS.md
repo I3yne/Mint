@@ -402,3 +402,18 @@ Mint is MIT, matching the already-declared `license` in the workspace `Cargo.tom
 The fixtures themselves live in `crates/mint-core/tests/front_end.rs`. A fixture may name the offending source text instead of a line number, and the harness resolves that text to its line while asserting it occurs on exactly one line — a fixture that drifts then fails loudly instead of pinning the wrong line. Two behaviours are worth recording because they surprised the author and are now asserted:
 - `Span::new` derives the line and column from the text *before* `start`, and never lets `end` fall below `start + 1`. An empty span at offset 0 is therefore line 1, column 1 — not column 2.
 - A dangling annotation with nothing after it is reported at end of file (`Span::new(source, len, len)`), which is one line past the annotation's own line when the file ends in a newline.
+
+## D056 — Replication round 1: the plan is implemented as written
+
+`docs/MINT_REPLICATION_PLAN.md` is the specification for `@remote`; this entry records only where implementation forced a choice, each reversible.
+
+- **Annotation arguments are Luau table entries.** `annotation_args` already parses the parenthesised list as `{ ... }` and validates it with full_moon, so `@remote(to = all, rate = 30, count.min = 1, count.max = 99)` works with **Luau named-argument syntax** and dotted keys, without extending the parser. Chosen over the plan's fallback of repeated `@limit` lines because the fallback would have needed new syntax and a second annotation target. To flip: parse the argument string into repeated `name=value` pairs instead.
+- **Facade export shape.** The facade returns `facade :: Facade` where `Facade` is an explicit `export type` listing only the stubs. The R0 spike showed this is what makes a non-remote access a hard error rather than a lint warning, in both solvers (`docs/REPLICATION.md` §10). To flip: return the bare table and rely on lint diagnostics, which the plan rules out.
+- **Facade path.** `out/shared/<relative dir>/<Class>Remotes.luau`, matching the plan. Because a facade must be importable from either side, it is always emitted under the shared output root even for a `@server` class.
+- **Side of the "…Remotes" import.** The opposite-side auto-import binds the identifier to the facade and is recorded as a *shared* dependency, so the existing side checks continue to reject every other use of the class. This keeps MINT0901–0903 untouched for classes without remotes.
+- **IR id is never emitted.** `id` is the sorted index of `qualifiedName`, written only to `.mint/remotes.ir.json` and the schema, so adding a remote does not rewrite unrelated generated files.
+- **`UnreliableRemoteEvent` is available**, so `reliable = false` is a real option in R8 rather than an error; the definitions snapshot lists it.
+
+## D057 — R0 spike: requires need a sourcemap, facades do not need a fallback
+
+The R0 spike (`spikes/replication/`) proved the facade design on both luau-lsp solvers. Two operational facts that affect tests: a facade `require` resolves only with `--sourcemap` (without one, luau-lsp reports `Unknown require: unsupported path` and then cascades into `Key 'X' not found in external type 'Instance'`), and the old and new solvers agree exactly on the three negative cases. Consequence: every future test that analyzes generated facades must build a Rojo sourcemap first, exactly as `scripts/check-*.sh` already do. No alternative design is needed.

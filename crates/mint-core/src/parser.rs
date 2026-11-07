@@ -270,6 +270,9 @@ pub fn parse_header_with_plugins(
         ));
     }
     errors.finish()?;
+    // `schema` is the one the loop mutated; `header.schema` was a stale clone
+    // until this point, so anything derived during the loop must be set here.
+    schema.explicit_side = explicit_side;
     header.schema = schema;
     Ok(header)
 }

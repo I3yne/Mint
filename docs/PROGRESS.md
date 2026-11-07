@@ -511,3 +511,21 @@ Member declarations are now claimed as whole-line regions with a **zero-width** 
 **Location fixtures.** The diagnostic fixtures in `front_end.rs` previously proved only that a code appears and that its line was greater than zero. They now assert *which* line, and the table carries a descriptive tag per row. Two fixtures are multi-line on purpose, so a diagnostic that lands on the class header instead of the offending line fails. `gen-errors.py` renders the coverage into `docs/ERRORS.md`: 33 of 48 codes have a location assertion; the other 15 are listed so the gap is visible rather than assumed absent. Tracing the emitters corrected three of the author's guesses — `Span::new` computes the column from the text before the span (so an empty span at offset 0 is column 1, not 2), a repeated `@client` reports on the second annotation line, and a dangling annotation reports at end of file (D055).
 
 **Verification.** `scripts/check-all.sh` passes end to end (exit 0, "All enabled checks passed"): `cargo fmt --check`, `cargo clippy -D warnings` across all targets, the full test suite, the generated-data and generated-reference checks, and every example and runtime harness — including the 100-file cold `mint check` at 2.8 s and both examples in both modes. The new location fixtures all passed on their first run, which is worth noting: they were written by reading the emitters while the sandbox had no usable crate cache, and every traced position turned out to be right, including the two that contradicted the author's first guess.
+
+## Session 2026-11-07 (replication round 1)
+
+Source of truth: `docs/MINT_REPLICATION_PLAN.md`. Design as implemented: `docs/REPLICATION.md`.
+
+| Milestone | State |
+|---|---|
+| R0 Study and design doc (incl. spike) | done |
+| R1 Syntax, rules, IR | in progress |
+| R2 Validators and facade generation | |
+| R3 Runtime `Net` | |
+| R4 Cross-side auto-import and loading | |
+| R5 Diagnostics, source maps, tooling | |
+| R6 Example and end-to-end | |
+| R7 Docs and Studio pack | |
+| R8 optional (`reliable = false`, `Net.dump`) | |
+
+**R0 — done.** `docs/REPLICATION.md` records the design, IR shape, type/validator table, loading, security checklist and known limits. The spike ran first, as the plan requires, and passed on both solvers: client and shared callers type-check through the facade, while `Shop.Prices`, `Shop.new()` and `Shop as a type` are hard `TypeError`s in both. It also established that facade requires need a `rojo sourcemap` to resolve (D057) and that annotation arguments can use plain Luau named arguments and dotted keys, so no parser extension is needed (D056). Next: R1 — parse `@remote`, enforce rules 2.2, emit the IR file and schema entries.

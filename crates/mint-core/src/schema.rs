@@ -9,6 +9,10 @@ pub struct ClassSchema {
     pub name: String,
     pub file: String,
     pub side: Side,
+    /// True when the class header carries an explicit `@server`/`@client`.
+    /// `@remote` requires this even when `defaultSide` would imply a side
+    /// (replication rule 2.2.1).
+    pub explicit_side: bool,
     pub parent: String,
     pub class_name: Option<String>,
     pub tags: Vec<String>,
@@ -29,6 +33,7 @@ impl ClassSchema {
             name: name.into(),
             file: file.into(),
             side,
+            explicit_side: false,
             parent: "Object".into(),
             class_name: None,
             tags: vec![],
@@ -84,6 +89,21 @@ pub struct Method {
     #[serde(rename = "annotationArgs")]
     pub annotation_args: std::collections::BTreeMap<String, String>,
     pub line: usize,
+    /// Present when this method is a `@remote`; filled in from the IR so the
+    /// editor sees the transport name and direction without re-deriving rules.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RemoteInfo>,
+}
+/// What an editor needs to know about one remote member.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteInfo {
+    pub qualified_name: String,
+    pub direction: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Signal {

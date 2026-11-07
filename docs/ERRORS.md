@@ -481,6 +481,172 @@ defaultSide is none and the class has no side annotation.
 defaultSide = none  -- class has no side
 ```
 
+## MINT1001 — Remote on a non-static function
+
+`@remote` applies only to a `static func`. Instance methods cannot be remotes, because the receiving side has no instance to call them on.
+
+**Fix:** Declare the function as `static func`, or remove `@remote`.
+
+```
+@remote
+func Buy(player: Player)
+end
+```
+
+## MINT1002 — Remote needs an explicit class side
+
+A class with `@remote` members must carry `@server` or `@client` in its header, even when `defaultSide` would supply one. A shared class cannot own a remote because neither direction is defined.
+
+**Fix:** Add `@server` or `@client` to the class header.
+
+```
+className Shop
+@remote
+static func Buy(player: Player)
+end
+```
+
+## MINT1003 — Missing or misplaced `player: Player`
+
+A client-to-server remote must declare `player: Player` as its first parameter. The engine supplies the real sender, so the generated client stub omits it and a client cannot spoof it.
+
+**Fix:** Declare `player: Player` first in the handler.
+
+```
+@remote
+static func Buy(itemId: string)
+end
+```
+
+## MINT1004 — Unsupported remote parameter type
+
+Only numbers, strings, booleans, Vector2/Vector3/CFrame/Color3, shared enums and structs, literals, optionals and arrays of those can cross the network. Instances, tables, functions and `any` cannot.
+
+**Fix:** Send a supported type; to send an object, send its id and look it up on the receiver.
+
+```
+@remote
+static func Give(player: Player, part: Instance)
+end
+```
+
+## MINT1005 — Enum or struct parameter is not shared
+
+A remote parameter names an enum or struct that lives on a one-sided module, so the other side cannot see its values.
+
+**Fix:** Move the enum or struct into a shared file.
+
+```
+@server
+enum Rarity  -- see the local file below
+...
+```
+
+## MINT1006 — Invalid `@remote(...)` argument
+
+An argument to `@remote(...)` is unknown or ill-typed. Accepted arguments are `to`, `reliable`, `rate`, `window`, `timeout`, and one nested table per parameter for limits.
+
+**Fix:** Use a supported argument; per-parameter limits are written `count = { min = 1, max = 99 }`.
+
+```
+@remote(to = everyone)
+static func Show(text: string)
+end
+```
+
+## MINT1007 — Duplicate remote name
+
+A `@server` and a `@client` class share a `className` and both declare a remote with the same function name, so the transport name is ambiguous.
+
+**Fix:** Rename one of the two remote functions.
+
+```
+@server className Shop: static func Buy
+@client className Shop: static func Buy
+```
+
+## MINT1008 — Return type on a server-to-client remote
+
+A server-to-client remote cannot return a value: the client cannot send a result back, and Mint never implements `InvokeClient`.
+
+**Fix:** Remove the return type; client-to-server remotes are the ones that may return.
+
+```
+@remote(to = player)
+static func Ask(text: string): number
+end
+```
+
+## MINT1009 — `to` on a client-to-server remote
+
+`to` selects the recipient of a server-to-client call. A client-to-server call always targets the server.
+
+**Fix:** Remove `to`, or make the class `@client` if the direction is wrong.
+
+```
+@server
+@remote(to = all)
+static func Buy(player: Player)
+end
+```
+
+## MINT1010 — Non-remote member used on an opposite-side class
+
+A file references a class from the opposite side and uses a member that is not a remote. Only the remote functions of an opposite-side class are callable.
+
+**Fix:** Call a remote, or move the shared value into a shared module.
+
+```
+local prices = Shop.Prices  -- Prices is not @remote
+```
+
+## MINT1011 — Opposite-side class used as a type
+
+Only an opposite-side class's remote functions are available through its facade; the class type itself lives on the other side.
+
+**Fix:** Use the class only for remote calls, or move the shared type into a shared module.
+
+```
+local s: Shop = nil
+```
+
+## MINT1013 — `player` declared on a server-to-client remote
+
+A server-to-client handler runs with no sender to report: the recipient is chosen by the caller, not the engine.
+
+**Fix:** Remove `player`; the server-side stub in the facade takes the target player.
+
+```
+@client
+@remote
+static func Show(player: Player, text: string)
+end
+```
+
+## MINT1014 — Optional return type on a request remote
+
+The generated stub already returns `T?`, where nil means timeout, validation failure or handler error. Declaring `T?` would produce `T??`.
+
+**Fix:** Declare `: T` and rely on the stub's optional result.
+
+```
+@remote
+static func Get(player: Player, id: string): string?
+end
+```
+
+## MINT1101 — Remote without parameter limits
+
+A string or array parameter uses the configured default limit (`remoteMaxString`, `remoteMaxArray`). This is a warning: the default is applied, but an explicit limit documents intent.
+
+**Fix:** Set an explicit limit: `ids = { maxCount = 16 }`.
+
+```
+@remote
+static func Send(player: Player, ids: {string})
+end
+```
+
 ## MINT9001 — Runtime or vendor unavailable
 
 A required runtime module or owner-supplied vendor library is missing.
@@ -497,15 +663,15 @@ Coverage of location assertions: whether a test checks *which line* a
 diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
 rebuilds both lists from the test sources, so they cannot drift.
 
-33 of 48 codes have a location fixture:
+33 of 62 codes have a location fixture:
 
 ```
 MINT0001 MINT0002 MINT0101 MINT0102 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT9001
 ```
 
-The remaining 15 codes have no location assertion yet. Many
+The remaining 29 codes have no location assertion yet. Many
 still report a real source span; they simply lack a test pinning it:
 
 ```
-MINT0110 MINT0111 MINT0201 MINT0212 MINT0420 MINT0601 MINT0602 MINT0701 MINT0702 MINT0703 MINT0710 MINT0711 MINT0901 MINT0902 MINT0903
+MINT0110 MINT0111 MINT0201 MINT0212 MINT0420 MINT0601 MINT0602 MINT0701 MINT0702 MINT0703 MINT0710 MINT0711 MINT0901 MINT0902 MINT0903 MINT1001 MINT1002 MINT1003 MINT1004 MINT1005 MINT1006 MINT1007 MINT1008 MINT1009 MINT1010 MINT1011 MINT1013 MINT1014 MINT1101
 ```

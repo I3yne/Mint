@@ -64,6 +64,9 @@ impl ProjectIndex {
         self.classes.push(class);
         Ok(id)
     }
+    pub fn classes_mut(&mut self) -> &mut [ProjectClass] {
+        &mut self.classes
+    }
     pub fn classes(&self) -> &[ProjectClass] {
         &self.classes
     }
