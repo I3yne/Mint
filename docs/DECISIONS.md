@@ -426,3 +426,12 @@ The backend lives behind a `Backend` trait (`facades`, `loaders`) so a buffer ba
 - **Only the used validators' helpers are emitted.** A facade for a class whose remotes take only strings would otherwise carry five unused local functions, and the old solver's `FunctionUnused` lint fails a strict analysis. Each helper is emitted on demand, in a stable order.
 - **`pcall` results are packed.** `local ok, message = pcall(fn, ...)` is a type error on the old solver when `fn` is a dynamic value, because it cannot infer the second return. `table.pack(pcall(...))` keeps it one value and works on both.
 - **Request stubs assert the return type.** `Node.invokeServer` is `any` at the runtime boundary (a handler may return anything), so a `-> number?` stub needs `:: number?`. The validator and timeout paths both produce nil, which `T?` admits, so this is a narrowing to the declared contract, not a lie.
+
+## D059 — R3: registration lives in `MintRemotes`, not in the class module
+
+A class module is generated from its own source, so it has no stable way to name its facade's Rojo path: the facade sits in `shared` while the class sits under a side, and the relative walk differs per project layout. Two consequences:
+
+- **`MintRemotes.load()` does the registration.** It requires the class (so the handler functions exist), requires the facade by a *literal* path, and calls `facade(classTable)`. Literal paths matter: luau-lsp only resolves a `require` it can read statically, and resolving it is what makes `Net.Spec` and every stub signature type-check. A dynamically walked `require(node)` reports `Unknown require: unsupported path` on both solvers and loses all facade typing.
+- **`Net.handle` takes the arity explicitly.** The runtime must reject extra arguments (plan §3.1) without reflecting on the handler, so the facade passes `remote.params.len()`.
+
+The facade therefore gains `register` as part of its exported type. It is a closure (`MintRemotes.load()`), not a method, because the plan's bootstrap calls it with no receiver.

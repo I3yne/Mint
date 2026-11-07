@@ -248,12 +248,22 @@ pub fn build_report_with_mode(
             }
         }
     }
-    let remotes = crate::remote::collect(
+    let mut remotes = crate::remote::collect(
         &index,
         &data_shapes,
         &crate::remote::RemoteConfig::from_config(&config),
         remote_enabled,
     )?;
+    // Facade placement mirrors the class's folder below `src`, so both sides and
+    // the loader agree on one path without any generated Luau knowing about it.
+    for remote in &mut remotes.remotes {
+        let path = Path::new(&remote.file);
+        let relative = path.strip_prefix(&src).ok().unwrap_or(path);
+        if let Some(parent) = relative.parent() {
+            let dir = parent.to_string_lossy().replace('\\', "/");
+            remote.dir = dir.trim_matches('/').to_string();
+        }
+    }
     crate::remote::annotate_schemas(&mut index, &remotes);
     if !remotes.is_empty() {
         // Facades and the per-side loader are wholly generated, so they are

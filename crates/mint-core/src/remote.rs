@@ -134,6 +134,10 @@ pub struct Remote {
     pub qualified_name: String,
     pub class: String,
     pub file: String,
+    /// Project-relative source directory below `src`, e.g. `shop`. Only decides
+    /// where the facade lives, never how it behaves.
+    #[serde(skip)]
+    pub dir: String,
     pub line: usize,
     pub direction: Direction,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -888,6 +892,7 @@ pub fn collect(
                 qualified_name: format!("{class_name}.{}", method.name),
                 class: class_name.clone(),
                 file: schema.file.clone(),
+                dir: String::new(),
                 line,
                 direction,
                 target: args.to.map(|(target, _)| target),

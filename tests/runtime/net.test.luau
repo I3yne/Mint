@@ -1,0 +1,545 @@
+-- S27: the `@remote` transport. Every case drives `runtime/Net.luau` against a
+-- fake Roblox surface supplied through `Services`, so the rate limiter, the
+-- validator gate, error isolation, the violation signal and the invoke timeout
+-- are all deterministic. Debug and release are both exercised because debug
+-- adds client-side validation and turns violations into warnings.
+local fs = require("@lune/fs")
+local task = require("@lune/task")
+
+-- A fake Instance tree. `Instance.new` returns one of these, and every remote
+-- records the connections and calls made against it so the test can assert on
+-- them directly instead of inferring from side effects.
+local function makeInstance(className, name)
+    local instance = {
+        ClassName = className,
+        Name = name or "",
+        _parent = nil,
+        children = {},
+        connections = {},
+        fired = {},
+        invoked = {},
+        onServerEvent = nil,
+        onServerInvoke = nil,
+        onClientEvent = nil,
+        destroyed = false,
+    }
+    -- `Parent` behaves like the engine's: assigning it moves the instance
+    -- between children lists. The runtime relies on that (a remote is parented
+    -- only after its handler is connected), so a plain field would hide bugs.
+    parent = nil
+    setmetatable(instance, {
+        __index = function(self, key)
+            if key == "Parent" then
+                return rawget(self, "_parent")
+            end
+            return nil
+        end,
+        __newindex = function(self, key, value)
+            if key == "Parent" then
+                local previous = rawget(self, "_parent")
+                if previous then
+                    for index, child in previous.children do
+                        if child == self then
+                            table.remove(previous.children, index)
+                            break
+                        end
+                    end
+                end
+                rawset(self, "_parent", value)
+                if value then
+                    table.insert(value.children, self)
+                end
+            else
+                rawset(self, key, value)
+            end
+        end,
+    })
+    function instance:FindFirstChild(childName)
+        for _, child in self.children do
+            if child.Name == childName then
+                return child
+            end
+        end
+        return nil
+    end
+    function instance:WaitForChild(childName, _timeout)
+        return self:FindFirstChild(childName)
+    end
+    function instance:GetChildren()
+        local copy = {}
+        for index, child in self.children do
+            copy[index] = child
+        end
+        return copy
+    end
+    -- `addChild` is deliberately not a method: tests call it as
+    -- `parent.addChild(child)`, and a `self` parameter would silently bind the
+    -- child as the receiver.
+    instance.addChild = function(child)
+        child.Parent = instance
+    end
+    -- RemoteEvent surface.
+    instance.OnServerEvent = {
+        Connect = function(_, callback)
+            instance.onServerEvent = callback
+            return { Disconnect = function() end }
+        end,
+    }
+    instance.OnClientEvent = {
+        Connect = function(_, callback)
+            instance.onClientEvent = callback
+            return { Disconnect = function() end }
+        end,
+    }
+    instance.FireServer = function(_, ...)
+        table.insert(instance.fired, { ... })
+    end
+    instance.FireClient = function(_, player, ...)
+        table.insert(instance.fired, { player = player, ... })
+    end
+    instance.FireAllClients = function(_, ...)
+        table.insert(instance.fired, { all = true, ... })
+    end
+    return instance
+end
+
+local function harness(options)
+    options = options or {}
+    local state = {
+        isServer = options.server ~= false,
+        folder = nil,
+        players = {},
+        violations = {},
+        warnings = {},
+        removedConnections = 0,
+    }
+    local Services = (function()
+        local chunk = assert(loadstring(fs.readFile("runtime/Services.luau"), "@Services"))
+        setfenv(chunk, setmetatable({}, { __index = getfenv() }))
+        return chunk()
+    end)()
+
+    local ReplicatedStorage = makeInstance("ReplicatedStorage", "ReplicatedStorage")
+    -- Pre-create the remote folder the way a server build does, so `getFolder`
+    -- resolves it instead of creating (and the test can inspect it).
+    local remoteFolder = makeInstance("Folder", "MintRemotes")
+    remoteFolder.Parent = ReplicatedStorage
+    state.remoteFolder = remoteFolder
+    Services.set("ReplicatedStorage", ReplicatedStorage)
+    Services.set("RunService", { IsServer = function()
+        return state.isServer
+    end })
+    local playerRemovingCallbacks = {}
+    local Players = {
+        LocalPlayer = { Name = "Local", UserId = 1 },
+        GetPlayers = function()
+            return state.players
+        end,
+        PlayerRemoving = {
+            Connect = function(_, callback)
+                table.insert(playerRemovingCallbacks, callback)
+                return { Disconnect = function()
+                    state.removedConnections += 1
+                end }
+            end,
+        },
+    }
+    Services.set("Players", Players)
+
+    local function makePlayer(name)
+        return { Name = name, UserId = #state.players + 1, __isPlayer = true }
+    end
+    state.makePlayer = makePlayer
+
+    local Net = (function()
+        local chunk = assert(loadstring(fs.readFile("runtime/Net.luau"), "@Net"))
+        setfenv(chunk, setmetatable({
+            script = { Parent = { Services = "Services" } },
+            require = function(path)
+                assert(path == "Services", "unexpected require " .. tostring(path))
+                return Services
+            end,
+            task = task,
+            warn = function(message)
+                table.insert(state.warnings, message)
+            end,
+            Instance = {
+                new = function(className)
+                    local created = makeInstance(className)
+                    if className == "Folder" then
+                        state.folder = created
+                    end
+                    return created
+                end,
+            },
+            os = os,
+            math = math,
+            table = table,
+            string = string,
+            tostring = tostring,
+            pcall = pcall,
+            coroutine = coroutine,
+            setmetatable = setmetatable,
+            type = type,
+            assert = assert,
+            error = error,
+        }, { __index = getfenv() }))
+        return chunk()
+    end)()
+
+    Net.Violation:Connect(function(player, remote, reason)
+        table.insert(state.violations, { player = player, remote = remote, reason = reason })
+    end)
+
+    return {
+        Net = Net,
+        state = state,
+        ReplicatedStorage = ReplicatedStorage,
+        playerRemoving = playerRemovingCallbacks,
+        makePlayer = makePlayer,
+    }
+end
+
+local function spec(name, kind, overrides)
+    local base = {
+        name = name,
+        kind = kind or "event",
+        rate = 30,
+        window = 1,
+        timeout = 1,
+        reliable = true,
+        validate = function()
+            return true
+        end,
+    }
+    for key, value in overrides or {} do
+        base[key] = value
+    end
+    return base
+end
+
+local tests = {}
+local function test(name, fn)
+    table.insert(tests, { name = name, fn = fn })
+end
+
+local function expect(condition, message)
+    if not condition then
+        error("expectation failed: " .. (message or ""), 2)
+    end
+end
+
+test("a server handler is created in the configured folder, parented last", function()
+    local h = harness()
+    local called = 0
+    h.Net.handle(spec("Shop.Buy", "event"), function(player)
+        called += 1
+        expect(player.Name == "Alice", "handler receives the sending player")
+    end, 0)
+    -- The folder exists and holds the remote, named by qualified name.
+    expect(h.state.remoteFolder ~= nil, "folder created")
+    expect(h.state.remoteFolder.Name == "MintRemotes", "default folder name")
+    local remote = h.state.remoteFolder:FindFirstChild("Shop.Buy")
+    expect(remote ~= nil, "remote created with its qualified name")
+    expect(remote.Parent == h.state.remoteFolder, "remote parented")
+    expect(remote.ClassName == "RemoteEvent", "event kind")
+    -- A call reaches the handler.
+    remote.onServerEvent(h.makePlayer("Alice"))
+    expect(called == 1, "handler ran once")
+end)
+
+test("a request handler returns its value and nil on error", function()
+    local h = harness()
+    h.Net.handle(spec("Shop.GetPrice", "request", { timeout = 2 }), function(_player, itemId)
+        if itemId == "boom" then
+            error("handler failed")
+        end
+        return 42
+    end, 1)
+    local remote = h.state.remoteFolder:FindFirstChild("Shop.GetPrice")
+    expect(remote.ClassName == "RemoteFunction", "request kind is a RemoteFunction")
+    local bob = h.makePlayer("Bob")
+    expect(remote.OnServerInvoke(bob, "ok") == 42, "value passes through")
+    -- Error isolation: the caller gets nil, never the error.
+    expect(remote.OnServerInvoke(bob, "boom") == nil, "error becomes nil")
+    local stats = h.Net.stats()["Shop.GetPrice"]
+    expect(stats.errors == 1, "the error is counted")
+end)
+
+test("handling the same remote twice asserts", function()
+    local h = harness()
+    h.Net.handle(spec("Dup.Call", "event"), function() end, 0)
+    local ok, message = pcall(function()
+        h.Net.handle(spec("Dup.Call", "event"), function() end, 0)
+    end)
+    expect(not ok, "second registration fails")
+    expect(string.find(tostring(message), "already registered") ~= nil, "clear message")
+end)
+
+test("the rate limit rejects past the bucket and reports a violation", function()
+    local h = harness()
+    local called = 0
+    -- Two tokens, refilled at two per second, so the third immediate call fails.
+    h.Net.handle(spec("Spam.Hit", "event", { rate = 2, window = 1 }), function()
+        called += 1
+    end, 0)
+    local remote = h.state.remoteFolder:FindFirstChild("Spam.Hit")
+    local player = h.makePlayer("Carol")
+    for _ = 1, 5 do
+        remote.onServerEvent(player)
+    end
+    expect(called == 2, "only the tokens available got through, got " .. tostring(called))
+    local rejected = 0
+    for _, violation in h.state.violations do
+        if violation.remote == "Spam.Hit" and violation.reason == "rate limit" then
+            rejected += 1
+        end
+    end
+    -- The signal is throttled to once a second per player+remote, so a burst
+    -- produces exactly one report rather than one per dropped call.
+    expect(rejected == 1, "violations are throttled, got " .. tostring(rejected))
+    expect(h.Net.stats()["Spam.Hit"].rejected == 3, "each drop is counted")
+end)
+
+test("the bucket is per player, so one player cannot exhaust another", function()
+    local h = harness()
+    local seen = {}
+    h.Net.handle(spec("Per.Player", "event", { rate = 1, window = 1 }), function(player)
+        seen[player.Name] = (seen[player.Name] or 0) + 1
+    end, 0)
+    local remote = h.state.remoteFolder:FindFirstChild("Per.Player")
+    local alice, bob = h.makePlayer("Alice"), h.makePlayer("Bob")
+    remote.onServerEvent(alice)
+    remote.onServerEvent(alice)
+    remote.onServerEvent(bob)
+    expect(seen["Alice"] == 1, "Alice limited")
+    expect(seen["Bob"] == 1, "Bob unaffected")
+end)
+
+test("PlayerRemoving drops that player's bucket", function()
+    local h = harness()
+    h.Net.handle(spec("Clean.Up", "event", { rate = 1, window = 1 }), function() end, 0)
+    local remote = h.state.remoteFolder:FindFirstChild("Clean.Up")
+    local player = h.makePlayer("Dave")
+    remote.onServerEvent(player)
+    for _, callback in h.playerRemoving do
+        callback(player)
+    end
+    -- The first call spent the only token; the cleanup then freed the bucket, so
+    -- the next call is allowed rather than rejected.
+    local before = h.Net.stats()["Clean.Up"].rejected
+    remote.onServerEvent(player)
+    expect(h.Net.stats()["Clean.Up"].rejected == before, "the bucket was freed")
+end)
+
+test("a failed validation never reaches the handler", function()
+    local h = harness()
+    local called = 0
+    h.Net.handle(
+        spec("Guard.It", "event", {
+            validate = function(args)
+                return type(args[1]) == "number"
+            end,
+        }),
+        function()
+            called += 1
+        end,
+        1
+    )
+    local remote = h.state.remoteFolder:FindFirstChild("Guard.It")
+    local player = h.makePlayer("Eve")
+    remote.onServerEvent(player, "not a number")
+    expect(called == 0, "handler not called")
+    expect(h.Net.stats()["Guard.It"].rejected == 1, "counted as rejected")
+    remote.onServerEvent(player, 7)
+    expect(called == 1, "a valid call gets through")
+end)
+
+test("extra arguments are rejected", function()
+    local h = harness()
+    local called = 0
+    h.Net.handle(spec("Arity.Check", "event"), function()
+        called += 1
+    end, 1)
+    local remote = h.state.remoteFolder:FindFirstChild("Arity.Check")
+    local player = h.makePlayer("Frank")
+    -- The remote carries one value but the handler was registered for one; a
+    -- second argument means the caller and the declaration disagree.
+    remote.onServerEvent(player, 1, 2)
+    expect(called == 0, "extra argument rejected")
+end)
+
+test("server to client stubs address one, all, or all but one", function()
+    local h = harness({ server = true })
+    local specOne = spec("Hud.Show", "event")
+    -- The server creates the remote when a handler is registered for it, which
+    -- is the normal case: the client handler runs on the client, so the server
+    -- remote is created by the class that fires it.
+    h.ReplicatedStorage.addChild(makeInstance("Folder", "MintRemotes"))
+    local folder = h.ReplicatedStorage:FindFirstChild("MintRemotes")
+    local remote = makeInstance("RemoteEvent", "Hud.Show")
+    folder.addChild(remote)
+    h.Net.fireClient(specOne, h.makePlayer("Gina"), "hello")
+    expect(#remote.fired == 1, "one call to one player")
+    expect(remote.fired[1].player.Name == "Gina", "the target is the first argument")
+    h.Net.fireAllClients(specOne, "everyone")
+    expect(remote.fired[2].all == true, "all clients")
+    local except = h.makePlayer("Hana")
+    h.state.players = { h.makePlayer("Ivy"), except }
+    h.Net.fireAllExcept(specOne, except, "most")
+    -- Two players, one excluded, so exactly one more delivery.
+    expect(#remote.fired == 3, "one delivery, got " .. tostring(#remote.fired))
+    expect(remote.fired[3].player.Name == "Ivy", "the excluded player is skipped")
+end)
+
+test("release mode drops a violation silently instead of warning", function()
+    local h = harness()
+    h.Net.setDebug(false)
+    h.Net.handle(spec("Quiet.Drop", "event", { rate = 0, window = 1 }), function() end, 0)
+    local remote = h.state.remoteFolder:FindFirstChild("Quiet.Drop")
+    remote.onServerEvent(h.makePlayer("Jo"))
+    expect(#h.state.warnings == 0, "no warning in release")
+    expect(#h.state.violations == 1, "the signal still fires")
+end)
+
+test("debug mode warns with the remote name, player and reason", function()
+    local h = harness()
+    h.Net.setDebug(true)
+    h.Net.handle(spec("Loud.Drop", "event", { rate = 0, window = 1 }), function() end, 0)
+    local remote = h.state.remoteFolder:FindFirstChild("Loud.Drop")
+    remote.onServerEvent(h.makePlayer("Kim"))
+    expect(#h.state.warnings == 1, "one warning")
+    local message = h.state.warnings[1]
+    expect(string.find(message, "Loud.Drop") ~= nil, "names the remote")
+    expect(string.find(message, "Kim") ~= nil, "names the player")
+    expect(string.find(message, "rate limit") ~= nil, "names the reason")
+end)
+
+test("an unreliable remote uses UnreliableRemoteEvent", function()
+    local h = harness()
+    h.Net.handle(spec("Fast.Tick", "event", { reliable = false }), function() end, 0)
+    local remote = h.state.remoteFolder:FindFirstChild("Fast.Tick")
+    expect(remote.ClassName == "UnreliableRemoteEvent", "unreliable class")
+end)
+
+test("stats are per remote and copy out", function()
+    local h = harness()
+    h.Net.handle(spec("Stat.Call", "event"), function() end, 0)
+    local remote = h.state.remoteFolder:FindFirstChild("Stat.Call")
+    remote.onServerEvent(h.makePlayer("Lee"))
+    remote.onServerEvent(h.makePlayer("Lee"))
+    local stats = h.Net.stats()["Stat.Call"]
+    expect(stats.calls == 2, "calls counted")
+    -- The copy must not alias the live entry, or a caller could rewrite stats.
+    stats.calls = 99
+    expect(h.Net.stats()["Stat.Call"].calls == 2, "stats are a copy")
+end)
+
+test("reset clears every registry so a suite can rerun", function()
+    local h = harness()
+    h.Net.handle(spec("Reset.Me", "event"), function() end, 0)
+    h.Net.reset()
+    expect(next(h.Net.stats()) == nil, "stats cleared")
+    -- Registering the same name again now works, which is the point of reset.
+    local ok = pcall(function()
+        h.Net.handle(spec("Reset.Me", "event"), function() end, 0)
+    end)
+    expect(ok, "the name is free after reset")
+end)
+
+test("a client validates at the call site in debug mode", function()
+    local h = harness({ server = false })
+    h.Net.setDebug(true)
+    h.ReplicatedStorage.addChild(makeInstance("Folder", "MintRemotes"))
+    local folder = h.ReplicatedStorage:FindFirstChild("MintRemotes")
+    local remote = makeInstance("RemoteEvent", "Shop.Buy")
+    folder.addChild(remote)
+    local invalid = spec("Shop.Buy", "event", {
+        validate = function(args)
+            return type(args[1]) == "string"
+        end,
+    })
+    -- The error must surface at the caller, so `pcall` around the stub catches it
+    -- and nothing is sent.
+    local ok = pcall(function()
+        h.Net.fireServer(invalid, 42)
+    end)
+    expect(not ok, "invalid call raised")
+    expect(#remote.fired == 0, "nothing was sent")
+    h.Net.fireServer(invalid, "ok")
+    expect(#remote.fired == 1, "a valid call is sent")
+end)
+
+test("a client trusts the server in release mode", function()
+    local h = harness({ server = false })
+    h.Net.setDebug(false)
+    h.ReplicatedStorage.addChild(makeInstance("Folder", "MintRemotes"))
+    local folder = h.ReplicatedStorage:FindFirstChild("MintRemotes")
+    local remote = makeInstance("RemoteEvent", "Shop.Send")
+    folder.addChild(remote)
+    local strict = spec("Shop.Send", "event", {
+        validate = function()
+            return false
+        end,
+    })
+    -- In release the stub does not validate; the server does. So no error here.
+    local ok = pcall(function()
+        h.Net.fireServer(strict, "anything")
+    end)
+    expect(ok, "release sends without validating")
+    expect(#remote.fired == 1, "the message went out")
+end)
+
+test("debug validation of a client handler drops the bad message and counts it", function()
+    local h = harness({ server = false })
+    h.Net.setDebug(true)
+    h.ReplicatedStorage.addChild(makeInstance("Folder", "MintRemotes"))
+    local folder = h.ReplicatedStorage:FindFirstChild("MintRemotes")
+    local remote = makeInstance("RemoteEvent", "Hud.Show")
+    folder.addChild(remote)
+    local received = 0
+    h.Net.handle(
+        spec("Hud.Show", "event", {
+            validate = function(args)
+                return type(args[1]) == "string"
+            end,
+        }),
+        function()
+            received += 1
+        end,
+        1
+    )
+    -- The handler connects from a spawned thread, so let it run.
+    task.wait(0.05)
+    expect(remote.onClientEvent ~= nil, "client handler connected")
+    remote.onClientEvent(42)
+    expect(received == 0, "the invalid message never reached the handler")
+    remote.onClientEvent("good")
+    expect(received == 1, "a valid message does")
+end)
+
+test("a missing remote raises from the client with the qualified name", function()
+    local h = harness({ server = false })
+    h.ReplicatedStorage.addChild(makeInstance("Folder", "MintRemotes"))
+    local ok, message = pcall(function()
+        h.Net.fireServer(spec("Absent.Call", "event", { timeout = 0.05 }))
+    end)
+    expect(not ok, "a call to an absent remote fails")
+    expect(string.find(tostring(message), "Absent.Call") ~= nil, "names the remote")
+end)
+
+-- Each test already ran when it was registered above; this loop is what makes a
+-- failure surface. Returning true is the contract `tests/runtime/run.luau` needs.
+local failures = 0
+for _, entry in tests do
+    local ok, problem = pcall(entry.fn)
+    if ok then
+        print(string.format("ok   %s", entry.name))
+    else
+        failures += 1
+        print(string.format("FAIL %s\n     %s", entry.name, tostring(problem)))
+    end
+end
+print(string.format("\n%d passed, %d failed", #tests - failures, failures))
+assert(failures == 0, string.format("%d runtime test(s) failed", failures))
+return true

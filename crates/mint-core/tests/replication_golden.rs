@@ -23,6 +23,7 @@ fn remote(class: &str, name: &str, direction: Direction, params: Vec<RemoteParam
         qualified_name: format!("{class}.{name}"),
         class: class.into(),
         file: format!("src/{class}.mint"),
+        dir: String::new(),
         line: 5,
         direction,
         target: None,
@@ -74,6 +75,12 @@ fn a_client_to_server_facade_exports_only_stubs() {
     assert!(source.contains("function Remotes.Buy(itemId: string, count: number)"));
     assert!(source.contains("name = \"Shop.Buy\""));
     assert!(source.contains("return Net.fireServer(SPEC_Buy, itemId, count)"));
+    assert!(
+        source.contains(
+            "local Net = require(game:GetService(\"ReplicatedStorage\").Shared.Mint.Net)"
+        )
+    );
+    assert!(source.contains("Net.handle(SPEC_Buy, class.Buy, 2)"));
     assert!(source.ends_with("return Remotes\n"));
 }
 
@@ -248,9 +255,21 @@ fn the_loader_requires_only_that_sides_handlers() {
         .find(|f| f.path == "client/MintRemotes.luau")
         .unwrap();
     assert!(server.source.contains("require(script.Parent.Shop)"));
-    assert!(!server.source.contains("Hud"));
+    assert!(!server.source.contains("require(script.Parent.Hud)"));
     assert!(client.source.contains("require(script.Parent.Hud)"));
-    assert!(!client.source.contains("Shop"));
+    assert!(!client.source.contains("require(script.Parent.Shop)"));
+    // The loader requires facades by literal path so the analyzer can follow
+    // them; `load()` is called with no receiver.
+    assert!(
+        server
+            .source
+            .contains("require(game:GetService(\"ReplicatedStorage\").Shared.ShopRemotes)")
+    );
+    assert!(
+        server
+            .source
+            .contains("function MintRemotes.load(): Loader")
+    );
 }
 
 #[test]

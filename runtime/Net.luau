@@ -4,7 +4,8 @@
 -- Everything Roblox-specific goes through `Services` so Lune tests can supply
 -- fakes. Handlers are always wrapped in the same order -- rate limit, then
 -- validate, then pcall -- so a rejected call never reaches user code and a user
--- error never reaches the client.
+-- error never reaches the caller. Nothing here kicks or bans: violations are
+-- reported through `Net.Violation` and are themselves throttled.
 local Services = require(script.Parent.Services)
 
 local RunService = Services.get("RunService")
@@ -12,7 +13,6 @@ local Players = Services.get("Players")
 local ReplicatedStorage = Services.get("ReplicatedStorage")
 
 local Net = {}
-Net.__index = Net
 
 export type Spec = {
     name: string,
@@ -20,29 +20,36 @@ export type Spec = {
     rate: number,
     window: number,
     timeout: number,
+    reliable: boolean?,
     validate: (args: { any }) -> boolean,
 }
 
+export type Stats = { calls: number, rejected: number, errors: number }
+
 type Bucket = { tokens: number, at: number }
-type Stats = { calls: number, rejected: number, errors: number }
+type Handler = (player: Player, remote: string, reason: string) -> ()
 
 local specs: { [string]: Spec } = {}
 local connections: { any } = {}
 local stats: { [string]: Stats } = {}
-local buckets: { [any]: { [string]: Bucket } } = setmetatable({}, { __mode = "k" }) :: any
+-- Weakly keyed by Player and cleaned on PlayerRemoving, so a session that sees
+-- many players does not accumulate buckets.
+local buckets: { [Player]: { [string]: Bucket } } = setmetatable({}, { __mode = "k" }) :: any
+-- Lazy client-side cache of remote instances, keyed by qualified name.
+local clientRemotes: { [string]: Instance } = {}
 local folder: Instance? = nil
+local folderName = "MintRemotes"
 local isServer = RunService:IsServer()
 local debugMode = false
 
--- Violation is a tiny Signal so the runtime keeps no dependency on the Mint
--- class runtime (Net is required by facades before any class exists).
-local handlers: { (player: Player, remote: string, reason: string) -> () } = {}
-local violations = {}
-
+local handlers: { Handler } = {}
 local lastViolation: { [string]: number } = {}
 local VIOLATION_INTERVAL = 1
 
-function violations.connect(fn: (player: Player, remote: string, reason: string) -> ()): () -> ()
+-- `Net.Violation` is a tiny signal, not the Mint Signal class: Net is required by
+-- facades before any class exists, so it must not depend on the class runtime.
+local Violation = {}
+function Violation:Connect(fn: Handler): () -> ()
     handlers[#handlers + 1] = fn
     return function()
         local index = table.find(handlers, fn)
@@ -51,8 +58,9 @@ function violations.connect(fn: (player: Player, remote: string, reason: string)
         end
     end
 end
+Net.Violation = Violation :: any
 
-local function fireViolation(player: Player, remote: string, reason: string)
+local function reportViolation(player: Player, remote: string, reason: string)
     -- Throttled per player+remote so a flood cannot spam the game's logger.
     local key = tostring(player) .. "\0" .. remote
     local now = os.clock()
@@ -62,43 +70,53 @@ local function fireViolation(player: Player, remote: string, reason: string)
     end
     lastViolation[key] = now
     for _, fn in handlers do
-        local ok = pcall(fn, player, remote, reason)
-        if not ok then
-            -- A broken listener must not break validation.
-        end
+        -- A broken listener must not break validation.
+        pcall(fn, player, remote, reason)
     end
     if debugMode then
         warn(string.format("[mint net] %s from %s: %s", remote, player.Name, reason))
     end
 end
 
-function Net.Violation(player: Player, remote: string, reason: string)
-    fireViolation(player, remote, reason)
-end
-
 function Net.setDebug(value: boolean)
     debugMode = value
 end
 
+function Net.isDebug(): boolean
+    return debugMode
+end
+
+-- The folder is created once by `Net` on the server and replicated to clients.
+function Net.setFolderName(name: string)
+    folderName = name
+    folder = nil
+end
+
 local function getFolder(): Instance
-    if folder then
-        return folder :: Instance
+    local cached = folder
+    if cached then
+        return cached
     end
-    local existing = ReplicatedStorage:FindFirstChild("MintRemotes")
+    local existing = ReplicatedStorage:FindFirstChild(folderName)
     if existing then
         folder = existing
         return existing
     end
+    -- Clients cannot create it: the server owns the folder. Creating one here
+    -- would produce an empty client-only folder that replicates nowhere.
+    if not isServer then
+        local waited = ReplicatedStorage:WaitForChild(folderName, 10)
+        if waited then
+            folder = waited
+            return waited
+        end
+        error(string.format("remote folder %s is not available", folderName), 0)
+    end
     local created = Instance.new("Folder")
-    created.Name = "MintRemotes"
+    created.Name = folderName
     created.Parent = ReplicatedStorage
     folder = created
     return created
-end
-
-local function remoteName(name: string): string
-    -- Qualified names contain a dot, which is legal in an instance name.
-    return name
 end
 
 local function statsFor(name: string): Stats
@@ -110,6 +128,7 @@ local function statsFor(name: string): Stats
     return entry
 end
 
+-- Token bucket per remote per Player, refilled at `rate / window` tokens/second.
 local function withinRate(spec: Spec, player: Player): boolean
     if not isServer then
         return true
@@ -139,34 +158,53 @@ local function withinRate(spec: Spec, player: Player): boolean
     return true
 end
 
--- Server: connect a client-to-server handler.
-local function handleServer(spec: Spec, fn: (...any) -> any)
-    local instance = Instance.new(if spec.kind == "request" then "RemoteFunction" else "RemoteEvent") :: any
-    instance.Name = remoteName(spec.name)
+-- Reject extra arguments as well as ill-typed ones: a caller that passes more
+-- arguments than declared has a bug, and silently ignoring them hides it.
+local function validateCall(spec: Spec, args: { any }, expected: number): boolean
+    if #args > expected then
+        return false
+    end
+    return spec.validate(args)
+end
+
+local function handlerError(spec: Spec, entry: Stats, trace: any)
+    entry.errors += 1
+    if debugMode then
+        warn(string.format("[mint net] %s handler error: %s", spec.name, tostring(trace)))
+    end
+end
+
+-- Server: create the instance and connect the handler.
+local function handleServer(spec: Spec, fn: (...any) -> any, expected: number)
+    local className = if spec.kind == "request" then "RemoteFunction" else "RemoteEvent"
+    if className == "RemoteEvent" and spec.reliable == false then
+        className = "UnreliableRemoteEvent"
+    end
+    local instance = Instance.new(className) :: any
+    instance.Name = spec.name
     if spec.kind == "request" then
         instance.OnServerInvoke = function(player: Player, ...: any): any
             local entry = statsFor(spec.name)
             entry.calls += 1
             if not withinRate(spec, player) then
                 entry.rejected += 1
-                fireViolation(player, spec.name, "rate limit")
+                reportViolation(player, spec.name, "rate limit")
                 return nil
             end
-            local args = { ... }
-            if not spec.validate(args) then
+            local args = table.pack(...)
+            if not validateCall(spec, args, expected) then
                 entry.rejected += 1
-                fireViolation(player, spec.name, "invalid arguments")
+                reportViolation(player, spec.name, "invalid arguments")
                 return nil
             end
-            local ok, result = pcall(fn, player, table.unpack(args, 1, table.maxn(args)))
-            if not ok then
-                entry.errors += 1
-                if debugMode then
-                    warn(string.format("[mint net] %s handler error: %s", spec.name, tostring(result)))
-                end
+            local outcome = table.pack(pcall(fn, player, table.unpack(args, 1, args.n)))
+            if not outcome[1] then
+                handlerError(spec, entry, outcome[2])
                 return nil
             end
-            return result
+            -- Request/response replies are not validated on the way out: the
+            -- type is checked when the handler returns it, in Luau, not here.
+            return outcome[2]
         end
     else
         local connection = instance.OnServerEvent:Connect(function(player: Player, ...: any)
@@ -174,112 +212,128 @@ local function handleServer(spec: Spec, fn: (...any) -> any)
             entry.calls += 1
             if not withinRate(spec, player) then
                 entry.rejected += 1
-                fireViolation(player, spec.name, "rate limit")
+                reportViolation(player, spec.name, "rate limit")
                 return
             end
-            local args = { ... }
-            if not spec.validate(args) then
+            local args = table.pack(...)
+            if not validateCall(spec, args, expected) then
                 entry.rejected += 1
-                fireViolation(player, spec.name, "invalid arguments")
+                reportViolation(player, spec.name, "invalid arguments")
                 return
             end
-            -- `table.pack` keeps this a single value: the older solver cannot
-            -- infer pcall's second return through a dynamic callee.
-            local outcome = table.pack(pcall(fn, player, table.unpack(args, 1, table.maxn(args))))
+            local outcome = table.pack(pcall(fn, player, table.unpack(args, 1, args.n)))
             if not outcome[1] then
-                entry.errors += 1
-                if debugMode then
-                    warn(string.format("[mint net] %s handler error: %s", spec.name, tostring(outcome[2])))
-                end
+                handlerError(spec, entry, outcome[2])
             end
         end)
         connections[#connections + 1] = connection
     end
+    -- Parent last: a client must never observe a remote with no handler.
     instance.Parent = getFolder()
 end
 
--- Client: connect a server-to-client handler, waiting for the instance.
-local function handleClient(spec: Spec, fn: (...any) -> ())
+-- Client: wait for the server to create the instance, then connect.
+local function handleClient(spec: Spec, fn: (...any) -> any, expected: number)
     task.spawn(function()
-        local parent = getFolder()
-        local instance = parent:WaitForChild(remoteName(spec.name), spec.timeout)
+        local instance = getFolder():WaitForChild(spec.name, spec.timeout)
         if not instance then
-            warn(string.format("[mint net] %s never arrived; handler not connected", spec.name))
+            if debugMode then
+                warn(string.format("[mint net] %s never arrived; handler not connected", spec.name))
+            end
             return
         end
+        clientRemotes[spec.name] = instance
         local connection = (instance :: any).OnClientEvent:Connect(function(...: any)
             local entry = statsFor(spec.name)
             entry.calls += 1
-            local args = { ... }
-            if debugMode and not spec.validate(args) then
+            local args = table.pack(...)
+            -- The server already validated; this is a developer safety net, so it
+            -- only runs in debug mode and cannot drop a legitimate message.
+            if debugMode and not validateCall(spec, args, expected) then
                 entry.rejected += 1
-                fireViolation(Players.LocalPlayer :: Player, spec.name, "invalid arguments from server")
+                reportViolation(Players.LocalPlayer :: Player, spec.name, "invalid arguments from server")
                 return
             end
-            local outcome = table.pack(pcall(fn, table.unpack(args, 1, table.maxn(args))))
+            local outcome = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
             if not outcome[1] then
-                entry.errors += 1
-                if debugMode then
-                    warn(string.format("[mint net] %s handler error: %s", spec.name, tostring(outcome[2])))
-                end
+                handlerError(spec, entry, outcome[2])
             end
         end)
         connections[#connections + 1] = connection
     end)
 end
 
-function Net.handle(spec: Spec, fn: (...any) -> any)
+-- `expected` is the number of values the remote carries (params minus the
+-- implicit player), generated alongside the spec so the runtime never needs to
+-- introspect the handler.
+function Net.handle(spec: Spec, fn: (...any) -> any, expected: number?)
     assert(specs[spec.name] == nil, string.format("remote %s is already registered", spec.name))
     specs[spec.name] = spec
+    local count = expected or 0
     if isServer then
-        if spec.kind == "event" or spec.kind == "request" then
-            handleServer(spec, fn)
-        end
+        handleServer(spec, fn, count)
     else
-        handleClient(spec, fn)
+        handleClient(spec, fn, count)
     end
 end
 
-local function clientRemote(spec: Spec, make: string): any
+local function clientRemote(spec: Spec): any
+    local cached = clientRemotes[spec.name]
+    if cached then
+        return cached
+    end
     local parent = getFolder()
-    local existing = parent:FindFirstChild(remoteName(spec.name))
+    local existing = parent:FindFirstChild(spec.name)
     if existing then
+        clientRemotes[spec.name] = existing
         return existing
     end
-    local instance = parent:WaitForChild(remoteName(spec.name), spec.timeout)
+    -- Lazy and yielding, never a busy wait: the server normally creates remotes
+    -- during its own load, which precedes any client call.
+    local instance = parent:WaitForChild(spec.name, spec.timeout)
     if not instance then
         error(string.format("remote %s is not available", spec.name), 0)
     end
-    local _ = make
+    clientRemotes[spec.name] = instance
     return instance
 end
 
 function Net.fireServer(spec: Spec, ...: any): ()
-    local args = { ... }
+    local args = table.pack(...)
     if debugMode and not spec.validate(args) then
+        -- Raise at the call site so the Studio stack trace points at the .mint
+        -- line that made the call, not inside Net.
         error(string.format("invalid arguments for %s", spec.name), 0)
     end
-    local remote = clientRemote(spec, "event")
-    remote:FireServer(...)
+    local remote = clientRemote(spec)
+    remote:FireServer(table.unpack(args, 1, args.n))
 end
 
+-- Returns nil on timeout, validation failure or handler error; the three are
+-- deliberately not distinguished. A call that times out may still run on the
+-- server, so handlers should be idempotent or guard on a request id.
 function Net.invokeServer(spec: Spec, ...: any): any
-    -- Pack the varargs once: `...` cannot be captured by a nested closure.
     local args = table.pack(...)
     if debugMode and not spec.validate(args) then
         error(string.format("invalid arguments for %s", spec.name), 0)
     end
-    local remote = clientRemote(spec, "request")
+    local remote = clientRemote(spec)
     local thread = coroutine.running()
     local done = false
     local result: any = nil
     task.spawn(function()
-        local ok, value = pcall(function()
+        local outcome = table.pack(pcall(function()
             return remote:InvokeServer(table.unpack(args, 1, args.n))
-        end)
+        end))
         if not done then
             done = true
-            result = if ok then value else nil
+            if outcome[1] then
+                result = outcome[2]
+            else
+                local entry = statsFor(spec.name)
+                handlerError(spec, entry, outcome[2])
+                result = nil
+            end
             if coroutine.status(thread) == "suspended" then
                 task.spawn(thread)
             end
@@ -290,14 +344,16 @@ function Net.invokeServer(spec: Spec, ...: any): any
         task.wait(0.05)
     end
     if not done then
-        -- A timed-out call may still run on the server; documented.
         return nil
     end
     return result
 end
 
+-- Server-to-client stubs. A missing remote means the client has not loaded the
+-- handler yet; that is dropped rather than queued, because a stale message
+-- delivered later is worse than none.
 function Net.fireClient(spec: Spec, player: Player, ...: any)
-    local remote = getFolder():FindFirstChild(remoteName(spec.name))
+    local remote = getFolder():FindFirstChild(spec.name)
     if not remote then
         return
     end
@@ -306,7 +362,7 @@ function Net.fireClient(spec: Spec, player: Player, ...: any)
 end
 
 function Net.fireAllClients(spec: Spec, ...: any)
-    local remote = getFolder():FindFirstChild(remoteName(spec.name))
+    local remote = getFolder():FindFirstChild(spec.name)
     if not remote then
         return
     end
@@ -315,14 +371,14 @@ function Net.fireAllClients(spec: Spec, ...: any)
 end
 
 function Net.fireAllExcept(spec: Spec, except: Player, ...: any)
-    local remote = getFolder():FindFirstChild(remoteName(spec.name))
+    local remote = getFolder():FindFirstChild(spec.name)
     if not remote then
         return
     end
     for _, player in Players:GetPlayers() do
         if player ~= except then
             local instance = remote :: any
-    instance:FireClient(player, ...)
+            instance:FireClient(player, ...)
         end
     end
 end
@@ -335,6 +391,8 @@ function Net.stats(): { [string]: Stats }
     return copy
 end
 
+-- Tests only: clears registries, disconnects everything and drops the folder
+-- reference so the next call re-resolves it.
 function Net.reset()
     for _, connection in connections do
         pcall(function()
@@ -347,16 +405,18 @@ function Net.reset()
     table.clear(buckets)
     table.clear(lastViolation)
     table.clear(handlers)
+    table.clear(clientRemotes)
     folder = nil
 end
 
--- PlayerRemoving cleans the bucket table so a long session does not grow it.
--- The table is weakly keyed, but tokens are held per player, so drop eagerly.
+-- Server-only bookkeeping. Registered outside `Net.handle` so `reset` can be
+-- followed by a fresh registration in tests without leaking this connection.
 if isServer then
-    local playerAdded = Players.PlayerRemoving:Connect(function(player)
+    local removing = Players.PlayerRemoving:Connect(function(player)
+        -- The table is weak, but a bucket holds numbers, so drop eagerly too.
         buckets[player] = nil
     end)
-    connections[#connections + 1] = playerAdded
+    connections[#connections + 1] = removing
 end
 
 return Net
