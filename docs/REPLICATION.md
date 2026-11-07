@@ -160,6 +160,15 @@ what registers its handlers. Each side gets `out/<side>/MintRemotes.luau` whose
 bootstrap calls it before the first startup phase. With `bootstrap = false` the
 user calls it — documented in `LANGUAGE.md`.
 
+A server-to-client remote is a special case: its *handler* is on the client, so
+nothing on the server calls `Net.handle` for it, and `Net.fireClient` looks the
+instance up by name and drops the message when it is missing. The server loader
+therefore also requires the facade of a class whose remotes all point away from
+the server — that facade call runs `Net.declare(spec)`, which creates the remote
+instance on the server only. Without it every server-to-client remote would be
+silently dead. `Net.declare` is a no-op outside the server, so the client can
+require the same module safely.
+
 ## 7. Configuration
 
 ```

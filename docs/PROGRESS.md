@@ -519,13 +519,17 @@ Source of truth: `docs/MINT_REPLICATION_PLAN.md`. Design as implemented: `docs/R
 | Milestone | State |
 |---|---|
 | R0 Study and design doc (incl. spike) | done |
-| R1 Syntax, rules, IR | in progress |
-| R2 Validators and facade generation | |
-| R3 Runtime `Net` | |
-| R4 Cross-side auto-import and loading | |
-| R5 Diagnostics, source maps, tooling | |
-| R6 Example and end-to-end | |
-| R7 Docs and Studio pack | |
+| R1 Syntax, rules, IR | done |
+| R2 Validators and facade generation | done |
+| R3 Runtime `Net` | done |
+| R4 Cross-side auto-import and loading | done |
+| R5 Diagnostics, source maps, tooling | done |
+| R6 Example and end-to-end | done |
+| R7 Docs and Studio pack | in progress |
 | R8 optional (`reliable = false`, `Net.dump`) | |
 
 **R0 — done.** `docs/REPLICATION.md` records the design, IR shape, type/validator table, loading, security checklist and known limits. The spike ran first, as the plan requires, and passed on both solvers: client and shared callers type-check through the facade, while `Shop.Prices`, `Shop.new()` and `Shop as a type` are hard `TypeError`s in both. It also established that facade requires need a `rojo sourcemap` to resolve (D057) and that annotation arguments can use plain Luau named arguments and dotted keys, so no parser extension is needed (D056). Next: R1 — parse `@remote`, enforce rules 2.2, emit the IR file and schema entries.
+
+**R6 — done.** `examples/shop` is a two-file game: a `@server` `Shop` with a client-to-server event (`Buy`), a request (`GetPrice`) and a server-to-client `Greet`, and a `@client` `Hud` with `ShowMessage`/`Announce` plus client-side calls back through the facade. Struct parameters (`Purchase`, `Receipt`) and a shared enum (`ItemSlot`) are resolved end to end, which is what forced `DataShape.dir` through the IR: a facade has to import `Shared.Purchase` from the folder the module actually lands in. `scripts/check-replication.sh` builds the example, analyzes every generated file under both solvers, and runs `run.luau`, which drives both halves of `Net` against one fake `ReplicatedStorage`.
+
+R6 also found a real bug the unit tests could not: a server-to-client remote's handler lives on the client, so no server class registers it, `fireClient` looked up a remote nobody created and dropped every message. `Net.declare` now creates those instances on the server (D061), the facade calls it, and the server loader requires the facades whose handlers are all on the other side. The e2e asserts it directly: `Hud.ShowMessage` and `Hud.Announce` exist after `MintRemotes.load()`, and a fired message reaches the client handler.

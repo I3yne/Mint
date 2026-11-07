@@ -231,7 +231,7 @@ pub fn build_report_with_mode(
     // Replication: build the transport-independent IR before emitting anything,
     // so a bad `@remote` fails the build without half-written output.
     let remote_enabled = config.plugins.iter().any(|name| name == "replication");
-    let mut data_shapes: Vec<(String, crate::config::Side, Vec<String>)> = Vec::new();
+    let mut data_shapes: Vec<crate::remote::DataShape> = Vec::new();
     for (path, source) in &inputs {
         if let Ok(crate::skeleton::ParsedFile::Data(file)) =
             crate::skeleton::parse_file(path, source, config.default_side)
@@ -239,13 +239,30 @@ pub fn build_report_with_mode(
             let side = crate::parser::parse_header(path, source, config.default_side)
                 .map(|header| header.schema.side)
                 .unwrap_or(crate::config::Side::Shared);
-            if file.kind == crate::data_file::DataKind::Enum {
-                data_shapes.push((
-                    file.name.clone(),
-                    side,
-                    file.members.iter().map(|m| m.name.clone()).collect(),
-                ));
-            }
+            // Both enums and structs can be a remote parameter: an enum by its
+            // member list, a struct by its field types.
+            let is_enum = file.kind == crate::data_file::DataKind::Enum;
+            data_shapes.push(crate::remote::DataShape {
+                name: file.name.clone(),
+                side,
+                members: file.members.iter().map(|m| m.name.clone()).collect(),
+                fields: file
+                    .members
+                    .iter()
+                    .map(|m| (m.name.clone(), m.type_name.clone()))
+                    .collect(),
+                is_enum,
+                // Data modules keep their source folder in the output, which is
+                // where a facade must import them from.
+                dir: Path::new(path)
+                    .strip_prefix(&src)
+                    .ok()
+                    .and_then(|relative| relative.parent())
+                    .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default()
+                    .trim_matches('/')
+                    .to_string(),
+            });
         }
     }
     let mut remotes = crate::remote::collect(
@@ -272,10 +289,15 @@ pub fn build_report_with_mode(
         // written like pass-through files rather than compiled artifacts.
         use crate::remote_backend::{Backend, RemoteEventBackend};
         let backend = RemoteEventBackend::default();
+        // Generated code names the project's actual shared tree, because a side
+        // module cannot reach it through relative parents.
+        let shared = crate::rojo::RojoMap::load(&root.join(&config.project))?
+            .replicated_storage_child_for(&out.join("shared"))
+            .unwrap_or_else(|| "Shared".into());
         for generated in backend
-            .facades(&remotes)
+            .facades(&remotes, &shared)
             .into_iter()
-            .chain(backend.loaders(&remotes))
+            .chain(backend.loaders(&remotes, &shared))
         {
             // Remember which sides got a loader: the bootstrap below must call
             // `load()` before any phase, and `outputs` is not on disk yet.

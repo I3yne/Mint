@@ -263,6 +263,34 @@ local function handleClient(spec: Spec, fn: (...any) -> any, expected: number)
     end)
 end
 
+-- A server-to-client remote's *handler* lives on the client, so the class that
+-- owns it never runs `Net.handle` on the server. Something still has to create
+-- the instance there: `fireClient` looks it up by name and drops the message
+-- when it is missing, which would make every server-to-client remote silently
+-- dead. The server-side facade calls `Net.declare` for exactly those remotes,
+-- so the instances exist as soon as the server boots.
+function Net.declare(spec: Spec)
+    if not isServer then
+        return
+    end
+    if specs[spec.name] then
+        return
+    end
+    specs[spec.name] = spec
+    local parent = getFolder()
+    if parent:FindFirstChild(spec.name) then
+        return
+    end
+    local className = if spec.kind == "request" then "RemoteFunction" else "RemoteEvent"
+    if className == "RemoteEvent" and spec.reliable == false then
+        className = "UnreliableRemoteEvent"
+    end
+    local instance = Instance.new(className) :: any
+    instance.Name = spec.name
+    -- No handler on this side, so there is nothing to connect before parenting.
+    instance.Parent = parent
+end
+
 -- `expected` is the number of values the remote carries (params minus the
 -- implicit player), generated alongside the spec so the runtime never needs to
 -- introspect the handler.

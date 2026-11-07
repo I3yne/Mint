@@ -372,13 +372,13 @@ end)
 test("server to client stubs address one, all, or all but one", function()
     local h = harness({ server = true })
     local specOne = spec("Hud.Show", "event")
-    -- The server creates the remote when a handler is registered for it, which
-    -- is the normal case: the client handler runs on the client, so the server
-    -- remote is created by the class that fires it.
-    h.ReplicatedStorage.addChild(makeInstance("Folder", "MintRemotes"))
-    local folder = h.ReplicatedStorage:FindFirstChild("MintRemotes")
-    local remote = makeInstance("RemoteEvent", "Hud.Show")
-    folder.addChild(remote)
+    -- The handler lives on the client, so the class that owns the remote never
+    -- registers it on the server. `Net.declare` is what keeps the instance from
+    -- being missing: without it `fireClient` would drop every message.
+    h.Net.declare(specOne)
+    local folder = h.state.remoteFolder
+    local remote = folder:FindFirstChild("Hud.Show")
+    expect(remote ~= nil, "declare created the remote on the server")
     h.Net.fireClient(specOne, h.makePlayer("Gina"), "hello")
     expect(#remote.fired == 1, "one call to one player")
     expect(remote.fired[1].player.Name == "Gina", "the target is the first argument")

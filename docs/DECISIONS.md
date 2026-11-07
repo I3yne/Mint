@@ -443,3 +443,10 @@ The facade therefore gains `register` as part of its exported type. It is a clos
 - **MINT1011 lives in the type-reference loop.** A *value* reference resolves through the facade and is correct; a *type* reference cannot, because the facade exports stubs. Checking it where type references already resolve keeps the two cases distinct without a second scan.
 - **`Net` joins the runtime closure only when a facade is emitted.** A project that enables the plugin but declares no remotes pays nothing.
 - **The bootstrap calls `MintRemotes.load()` before `Mint.runPhases`.** The build tracks which sides got a loader in a flag rather than testing the filesystem, because `outputs` is not written until later in the same function.
+
+## D061 — R6: the server declares the remotes it can only fire
+
+- **The bug the example found.** A server-to-client `@remote` has its *handler* in the client class, so no server class ever calls `Net.handle` for it. `Net.fireClient` looks the instance up by name and drops the message when it is missing, so every `to = player|all|except` remote was silently dead — the unit tests did not catch it because they hand-built the remote instance.
+- **`Net.declare(spec)` creates without connecting.** It is idempotent, skips when a spec is already registered (a client-to-server remote of the same class created it), and no-ops off the server so a client requiring the same facade creates nothing.
+- **The facade declares, the loader requires.** `render_facade` emits `Net.declare(SPEC_X)` for each `ServerToClient` remote at module scope; `render_loader` requires the facades of classes whose remotes all point away from the server. Putting the call in the facade keeps it next to the spec it uses; putting the require in the loader means `bootstrap = false` still gets it, because the loader is the one thing a user is told to call.
+- **`data_shapes` carries the folder.** R6 also finished struct/enum parameters end-to-end, which required a third thing in the IR beyond name and side: the source folder, so a facade imports `Shared.Purchase` from `Shared.Purchase` rather than from the shared root.

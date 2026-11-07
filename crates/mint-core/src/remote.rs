@@ -86,11 +86,17 @@ pub enum RemoteType {
     Enum {
         name: String,
         values: Vec<String>,
+        /// Output folder of the data module below the shared root, e.g.
+        /// `shared`. Empty when it sits at the root.
+        #[serde(skip_serializing_if = "String::is_empty", default)]
+        dir: String,
     },
     /// A Mint `struct`; field order is declaration order.
     Struct {
         name: String,
         fields: Vec<RemoteField>,
+        #[serde(skip_serializing_if = "String::is_empty", default)]
+        dir: String,
     },
     Optional {
         value: Box<RemoteType>,
@@ -515,6 +521,14 @@ pub struct DataShape {
     pub side: Side,
     /// Enum member names, in declaration order.
     pub members: Vec<String>,
+    /// Struct fields as `(name, declared type)`, in declaration order. Empty for
+    /// an enum. A struct parameter is validated field by field, so the declared
+    /// types have to come along.
+    pub fields: Vec<(String, Option<String>)>,
+    /// `true` for an enum, `false` for a struct.
+    pub is_enum: bool,
+    /// Output folder of the data module below the shared root.
+    pub dir: String,
 }
 
 /// Parse one declared type into a [`RemoteType`].
@@ -528,7 +542,7 @@ pub fn resolve_type(
     span: Span,
     text: &str,
     config: &RemoteConfig,
-    enums: &[DataShape],
+    shapes: &[DataShape],
     depth: usize,
 ) -> Result<RemoteType> {
     let text = text.trim();
@@ -553,14 +567,14 @@ pub fn resolve_type(
         ));
     }
     if let Some(inner) = text.strip_suffix('?') {
-        let value = resolve_type(path, source, span.clone(), inner, config, enums, depth + 1)?;
+        let value = resolve_type(path, source, span.clone(), inner, config, shapes, depth + 1)?;
         return Ok(RemoteType::Optional {
             value: Box::new(value),
         });
     }
     if text.starts_with('{') && text.ends_with('}') {
         let inner = &text[1..text.len() - 1];
-        let value = resolve_type(path, source, span.clone(), inner, config, enums, depth + 1)?;
+        let value = resolve_type(path, source, span.clone(), inner, config, shapes, depth + 1)?;
         return Ok(RemoteType::Array {
             value: Box::new(value),
             max_count: config.max_array,
@@ -612,7 +626,7 @@ pub fn resolve_type(
     if let Some(simple) = simple {
         return Ok(simple);
     }
-    if let Some(shape) = enums.iter().find(|shape| shape.name == text) {
+    if let Some(shape) = shapes.iter().find(|shape| shape.name == text) {
         if shape.side != Side::Shared {
             return Err(err(
                 path,
@@ -623,9 +637,45 @@ pub fn resolve_type(
                 "move the enum or struct into a shared file; both sides must be able to see the values",
             ));
         }
-        return Ok(RemoteType::Enum {
+        if shape.is_enum {
+            return Ok(RemoteType::Enum {
+                name: shape.name.clone(),
+                values: shape.members.clone(),
+                dir: shape.dir.clone(),
+            });
+        }
+        // A struct is validated field by field, so each declared type resolves
+        // through this same function: a struct of structs, or of enums, works.
+        let mut fields = Vec::new();
+        for (name, declared) in &shape.fields {
+            let declared = declared.as_deref().ok_or_else(|| {
+                err(
+                    path,
+                    source,
+                    span.clone(),
+                    "MINT1004",
+                    format!("`{}` has an untyped field `{name}`", shape.name),
+                    "give the field a type: number, string, boolean, Vector3, CFrame, Color3, a shared enum or struct, an optional, or an array of these",
+                )
+            })?;
+            let ty = resolve_type(
+                path,
+                source,
+                span.clone(),
+                declared,
+                config,
+                shapes,
+                depth + 1,
+            )?;
+            fields.push(RemoteField {
+                name: name.clone(),
+                type_name: ty,
+            });
+        }
+        return Ok(RemoteType::Struct {
             name: shape.name.clone(),
-            values: shape.members.clone(),
+            fields,
+            dir: shape.dir.clone(),
         });
     }
     Err(unsupported(text))
@@ -693,11 +743,11 @@ pub fn apply_limits(
 /// as each class is visited.
 pub fn collect(
     index: &ProjectIndex,
-    data: &[(String, Side, Vec<String>)],
+    data: &[DataShape],
     config: &RemoteConfig,
     enabled: bool,
 ) -> Result<RemoteManifest> {
-    let enums = enum_shapes(data);
+    let shapes = data_shapes_of(data);
     let mut remotes: Vec<Remote> = Vec::new();
     for class in index.classes() {
         let schema = &class.schema;
@@ -846,7 +896,7 @@ pub fn collect(
                             span.clone(),
                             declared_type,
                             config,
-                            &enums,
+                            &shapes,
                             0,
                         )?)
                     }
@@ -864,8 +914,15 @@ pub fn collect(
                         "annotate every remote parameter; the validator is generated from the type",
                     ));
                 };
-                let resolved =
-                    resolve_type(path, source, span.clone(), declared_type, config, &enums, 0)?;
+                let resolved = resolve_type(
+                    path,
+                    source,
+                    span.clone(),
+                    declared_type,
+                    config,
+                    &shapes,
+                    0,
+                )?;
                 let resolved = apply_limits(path, source, resolved, &param.name, &args.limits)?;
                 params.push(RemoteParam {
                     name: param.name.clone(),
@@ -972,19 +1029,9 @@ pub fn annotate_schemas(index: &mut ProjectIndex, manifest: &RemoteManifest) {
     }
 }
 
-/// Every `enum` in the project, keyed by name, so a parameter can name one.
-///
-/// Only enums are shapes here: a `struct` parameter arrives in R2 with its field
-/// list, and until then a struct name resolves to `MINT1004` with the same fix
-/// suggestion as any other unsupported type.
-fn enum_shapes(data: &[(String, Side, Vec<String>)]) -> Vec<DataShape> {
-    data.iter()
-        .map(|(name, side, members)| DataShape {
-            name: name.clone(),
-            side: *side,
-            members: members.clone(),
-        })
-        .collect()
+/// Every `enum` and `struct` in the project, by name, so a parameter can name one.
+fn data_shapes_of(shapes: &[DataShape]) -> Vec<DataShape> {
+    shapes.to_vec()
 }
 
 /// Write the IR next to the build cache so it is never confused with generated

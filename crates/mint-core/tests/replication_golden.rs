@@ -60,7 +60,7 @@ fn a_client_to_server_facade_exports_only_stubs() {
         Direction::ClientToServer,
         vec![param("itemId", 0, string(32)), param("count", 1, number())],
     )]);
-    let files = RemoteEventBackend::default().facades(&manifest);
+    let files = RemoteEventBackend::default().facades(&manifest, "Shared");
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, "shared/ShopRemotes.luau");
     let source = &files[0].source;
@@ -95,7 +95,7 @@ fn a_request_facade_returns_an_optional() {
     request.kind = Kind::Request;
     request.returns = Some(number());
     request.timeout = 5.0;
-    let files = RemoteEventBackend::default().facades(&manifest(vec![request]));
+    let files = RemoteEventBackend::default().facades(&manifest(vec![request]), "Shared");
     let source = &files[0].source;
     // `: T` in the source becomes `T?` at the call site.
     assert!(source.contains("GetPrice: (itemId: string) -> number?,"));
@@ -128,7 +128,7 @@ fn a_server_to_client_facade_takes_the_target_first() {
             vec![param("text", 0, string(200))],
         );
         show.target = Some(target);
-        let files = RemoteEventBackend::default().facades(&manifest(vec![show]));
+        let files = RemoteEventBackend::default().facades(&manifest(vec![show]), "Shared");
         let source = &files[0].source;
         let signature = if parameter.is_empty() {
             "Show: (text: string) -> (),".to_string()
@@ -177,7 +177,7 @@ fn validators_are_generated_for_each_supported_type() {
             ),
         ],
     )]);
-    let source = &RemoteEventBackend::default().facades(&manifest)[0].source;
+    let source = &RemoteEventBackend::default().facades(&manifest, "Shared")[0].source;
     assert!(
         source.contains("local function validate_Send(count, name, flag, ids, maybe): boolean")
     );
@@ -202,6 +202,7 @@ fn structs_and_enums_validate_their_members() {
                 RemoteType::Enum {
                     name: "Rarity".into(),
                     values: vec!["Common".into(), "Rare".into()],
+                    dir: String::new(),
                 },
             ),
             param(
@@ -209,6 +210,7 @@ fn structs_and_enums_validate_their_members() {
                 1,
                 RemoteType::Struct {
                     name: "Order".into(),
+                    dir: String::new(),
                     fields: vec![
                         MintField {
                             name: "id".into(),
@@ -223,7 +225,7 @@ fn structs_and_enums_validate_their_members() {
             ),
         ],
     )]);
-    let source = &RemoteEventBackend::default().facades(&manifest)[0].source;
+    let source = &RemoteEventBackend::default().facades(&manifest, "Shared")[0].source;
     assert!(source.contains("isOneOf(rarity, { \"Common\", \"Rare\" })"));
     assert!(source.contains("isPlainTable(order)"));
     assert!(source.contains("#(order.id) <= 8"));
@@ -244,7 +246,7 @@ fn the_loader_requires_only_that_sides_handlers() {
         ),
         hud,
     ]);
-    let files = RemoteEventBackend::default().loaders(&manifest);
+    let files = RemoteEventBackend::default().loaders(&manifest, "Shared");
     assert_eq!(files.len(), 2);
     let server = files
         .iter()
@@ -270,6 +272,53 @@ fn the_loader_requires_only_that_sides_handlers() {
             .source
             .contains("function MintRemotes.load(): Loader")
     );
+    // The facade exports a table whose `register` takes the class; calling the
+    // table itself would be a runtime error on every server boot.
+    assert!(server.source.contains(".register(__Shop)"));
+    assert!(!server.source.contains("__ShopFacade(__Shop)"));
+}
+
+#[test]
+fn a_server_to_client_remote_is_declared_by_its_own_facade() {
+    // The handler is on the client, so the server has to create the instance or
+    // `fireClient` drops every message. The facade owns the spec, so it declares.
+    let mut hud = remote("Hud", "Show", Direction::ServerToClient, vec![]);
+    hud.target = Some(Target::All);
+    let manifest = manifest(vec![hud]);
+    let facade = &RemoteEventBackend::default().facades(&manifest, "Shared")[0].source;
+    assert!(facade.contains("Net.declare(SPEC_Show)"), "{facade}");
+    // The loader requires the facade so the declare runs on the server.
+    // Both sides get a loader: the client registers the handler, the server
+    // only creates the instance.
+    let loaders = RemoteEventBackend::default().loaders(&manifest, "Shared");
+    assert_eq!(loaders.len(), 2);
+    let server = loaders
+        .iter()
+        .find(|file| file.path == "server/MintRemotes.luau")
+        .unwrap();
+    assert!(
+        server
+            .source
+            .contains("require(game:GetService(\"ReplicatedStorage\").Shared.HudRemotes)"),
+        "{}",
+        server.source
+    );
+    // Nothing is registered here: the server has no handler for this remote.
+    assert!(!server.source.contains(".register("));
+}
+
+#[test]
+fn a_client_to_server_remote_is_not_declared() {
+    let manifest = manifest(vec![remote(
+        "Shop",
+        "Buy",
+        Direction::ClientToServer,
+        vec![param("id", 0, string(8))],
+    )]);
+    let facade = &RemoteEventBackend::default().facades(&manifest, "Shared")[0].source;
+    // The server side creates it through `Net.handle`; declaring it too would
+    // register the spec twice and assert at runtime.
+    assert!(!facade.contains("Net.declare"));
 }
 
 #[test]
@@ -280,7 +329,7 @@ fn a_side_without_handlers_has_no_loader() {
         Direction::ClientToServer,
         vec![],
     )]);
-    let files = RemoteEventBackend::default().loaders(&manifest);
+    let files = RemoteEventBackend::default().loaders(&manifest, "Shared");
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, "server/MintRemotes.luau");
 }
