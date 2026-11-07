@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
-import { connectCompletion, planConnect, remoteCompletion } from './core/completion';
+import { annotationCompletion, connectCompletion, planConnect, remoteCompletion } from './core/completion';
 import { diagnosticMessage, parseDiagnostics, utf16Column, type MintDiagnostic } from './core/diagnostics';
 import { outputPath, parseTrace, resolveRojoPath, type RojoNode } from './core/navigation';
 import { fieldTokens, isBareReference } from './core/semantic';
@@ -226,6 +226,22 @@ export function activate(context: vscode.ExtensionContext): void {
       });
     }
   }, '.'));
+
+  // `@remote(...)` argument names and the `to` value. Both are closed sets the
+  // compiler checks, so a typo is caught in the editor instead of by `mint check`.
+  context.subscriptions.push(vscode.languages.registerCompletionItemProvider({language:'mint', scheme:'file'}, {
+    provideCompletionItems(document, position) {
+      const line = document.lineAt(position.line).text;
+      const plan = annotationCompletion(line, position.character); if (!plan) return [];
+      const range = new vscode.Range(position.line, plan.replaceStart, position.line, plan.replaceEnd);
+      return plan.items.map((entry) => {
+        const item = new vscode.CompletionItem(entry.name, vscode.CompletionItemKind.Property);
+        item.detail = entry.detail;
+        item.range = range;
+        return item;
+      });
+    }
+  }, '(', '=', ' '));
 
   // `mintProperty` is a contributed token type (see package.json) whose
   // `semanticTokenScopes` maps to Mint TextMate scopes first and to the generic

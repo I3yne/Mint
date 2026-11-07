@@ -265,12 +265,9 @@ pub fn build_report_with_mode(
             });
         }
     }
-    let mut remotes = crate::remote::collect(
-        &index,
-        &data_shapes,
-        &crate::remote::RemoteConfig::from_config(&config),
-        remote_enabled,
-    )?;
+    let remote_config = crate::remote::RemoteConfig::from_config(&config);
+    let mut remotes = crate::remote::collect(&index, &data_shapes, &remote_config, remote_enabled)?;
+    warnings.extend(crate::remote::limit_warnings(&remotes, &remote_config));
     // Facade placement mirrors the class's folder below `src`, so both sides and
     // the loader agree on one path without any generated Luau knowing about it.
     for remote in &mut remotes.remotes {

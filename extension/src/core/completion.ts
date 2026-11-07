@@ -136,3 +136,49 @@ export function remoteCompletion(
     items,
   };
 }
+
+export interface AnnotationCompletion {
+  /** Where the typed argument text starts, so the item replaces exactly it. */
+  replaceStart: number;
+  replaceEnd: number;
+  items: { name: string; detail: string }[];
+}
+
+/**
+ * Completion of `@remote(...)` argument names, and of the `to` value.
+ *
+ * Both are closed sets the compiler checks, so offering them from the editor
+ * catches a typo before `mint check` does. The parser reports a bad value as
+ * `MINT1006`, which is a slow way to learn that the only spellings are
+ * `player`, `all` and `except`.
+ */
+export function annotationCompletion(line: string, character: number): AnnotationCompletion | undefined {
+  const before = line.slice(0, character);
+  // `to = <partial>` inside the parentheses: only the three targets.
+  const target = /@remote\([^)]*\bto\s*=\s*([A-Za-z]*)$/.exec(before);
+  if (target) {
+    const typed = target[1];
+    const wanted = typed.toLowerCase();
+    const items = [
+      { name: 'player', detail: 'to one player (the default)' },
+      { name: 'all', detail: 'to every player' },
+      { name: 'except', detail: 'to every player but one' },
+    ].filter((item) => item.name.startsWith(wanted));
+    if (items.length === 0) return undefined;
+    return { replaceStart: character - typed.length, replaceEnd: character, items };
+  }
+  // `@remote(<partial>`: the argument names, plus the `param = { ... }` form for
+  // a per-parameter limit, which is the one that has no other discoverable
+  // spelling (a dotted key is rejected).
+  const args = /@remote\(([^)]*)$/.exec(before);
+  if (!args) return undefined;
+  const typed = /([A-Za-z_][A-Za-z0-9_]*)?$/.exec(args[1])?.[1] ?? '';
+  const wanted = typed.toLowerCase();
+  const items = [
+    { name: 'to', detail: 'player | all | except (server to client only)' },
+    { name: 'timeout', detail: 'client wait for a request, in seconds' },
+    { name: 'reliable', detail: 'false sends over UnreliableRemoteEvent' },
+  ].filter((item) => item.name.startsWith(wanted));
+  if (items.length === 0) return undefined;
+  return { replaceStart: character - typed.length, replaceEnd: character, items };
+}

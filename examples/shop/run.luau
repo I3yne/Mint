@@ -338,6 +338,27 @@ expect(announce.fired[1].all == true, "announce addresses all clients")
 -- The client-side handler really runs when the server fires at it.
 showMessage.onClientEvent("hello from the server")
 
+-- To everyone but one player: the stub takes the excluded player first and the
+-- excluded player is not part of the payload the client receives.
+local announceExcept = folder:FindFirstChild("Hud.AnnounceExcept")
+expect(announceExcept ~= nil, "the except remote was declared")
+expect(announceExcept.onClientEvent ~= nil, "the client connected AnnounceExcept")
+-- `fireAllExcept` walks the player list, so the world needs two players for the
+-- exclusion to be observable; with one, nothing is delivered.
+local eve = makePlayer("Eve")
+local frank = makePlayer("Frank") -- `makePlayer` appends to the list `GetPlayers` returns
+Players.LocalPlayer = eve
+local beforeExcept = #announceExcept.fired
+Hud.AnnounceExcept(frank, "stepped away")
+local delivered = #announceExcept.fired - beforeExcept
+-- Everyone in the list except Frank: the local player, Alice and Eve.
+expect(delivered == #players - 1, "everyone but the excluded player, got " .. delivered)
+expect(announceExcept.fired[#announceExcept.fired].player == eve, "the last delivery was Eve")
+expect(
+    announceExcept.fired[#announceExcept.fired][1] == "stepped away",
+    "only the real payload follows the target"
+)
+
 -- ---------------------------------------------------------------------------
 -- Client to server through the client's own facade: the stub builds the payload
 -- and `Net.fireServer` sends it, so the two halves are joined by the shared tree.

@@ -349,3 +349,40 @@ fn an_empty_project_has_an_empty_manifest() {
     assert!(manifest.is_empty());
     assert_eq!(manifest.ir_version, 1);
 }
+
+#[test]
+fn an_unlimited_string_parameter_warns_once_and_an_explicit_limit_does_not() {
+    // `MINT1101` exists because the resolved IR cannot tell an unset limit from
+    // one that happens to equal the default, so the flag travels with the param.
+    let unlimited =
+        format!("{SERVER_HEADER}@remote\nstatic func Send(player: Player, text: string)\nend\n");
+    let manifest = collect_one(&unlimited, Side::Server, true).unwrap();
+    assert!(!manifest.remotes[0].params[0].limited);
+    let warnings = remote::limit_warnings(&manifest, &remote_config());
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].code, "MINT1101");
+    assert_eq!(
+        warnings[0].severity,
+        mint_core::diagnostics::Severity::Warning
+    );
+    assert!(warnings[0].fix.contains("maxLen"));
+
+    let limited = format!(
+        "{SERVER_HEADER}@remote(text = {{ maxLen = 200 }})\nstatic func Send(player: Player, text: string)\nend\n"
+    );
+    let manifest = collect_one(&limited, Side::Server, true).unwrap();
+    assert!(manifest.remotes[0].params[0].limited);
+    assert!(remote::limit_warnings(&manifest, &remote_config()).is_empty());
+}
+
+#[test]
+fn an_array_parameter_without_max_count_warns() {
+    let source =
+        format!("{SERVER_HEADER}@remote\nstatic func Send(player: Player, ids: {{string}})\nend\n");
+    let manifest = collect_one(&source, Side::Server, true).unwrap();
+    let warnings = remote::limit_warnings(&manifest, &remote_config());
+    // One warning for the array's own `maxCount`, not a second for its element
+    // limit: both defaults land on the same declaration.
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert!(warnings[0].fix.contains("maxCount"));
+}

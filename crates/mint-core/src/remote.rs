@@ -129,6 +129,12 @@ pub struct RemoteParam {
     /// to report which argument failed validation.
     #[serde(rename = "sentIndex")]
     pub sent_index: usize,
+    /// Whether the author set an explicit bound with `@remote(param.maxLen = n)`
+    /// or `param.maxCount`. The resolved type cannot say: an unset string falls
+    /// back to `remoteMaxString`, which is indistinguishable from writing that
+    /// number out. `MINT1101` is what makes the difference visible.
+    #[serde(default)]
+    pub limited: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -923,11 +929,13 @@ pub fn collect(
                     &shapes,
                     0,
                 )?;
+                let limited = args.limits.iter().any(|limit| limit.param == param.name);
                 let resolved = apply_limits(path, source, resolved, &param.name, &args.limits)?;
                 params.push(RemoteParam {
                     name: param.name.clone(),
                     type_name: resolved,
                     sent_index,
+                    limited,
                 });
             }
             // A limit naming a parameter that does not exist is a typo, not a
@@ -990,6 +998,55 @@ pub fn collect(
         ir_version: 1,
         remotes,
     })
+}
+
+/// `MINT1101`: a string or array parameter with no explicit bound.
+///
+/// The resolved type cannot say whether a limit was written: an unset string
+/// falls back to `remoteMaxString`, which reads exactly like writing that number
+/// out. `RemoteParam.limited` records the difference, and this turns it into an
+/// informational warning. Arrays are reported once, by their element limit,
+/// because a second warning on the same declaration would only be noise.
+pub fn limit_warnings(
+    manifest: &RemoteManifest,
+    config: &RemoteConfig,
+) -> Vec<crate::diagnostics::Diagnostic> {
+    let mut out = Vec::new();
+    for remote in &manifest.remotes {
+        let source = std::fs::read_to_string(&remote.file).unwrap_or_default();
+        for param in &remote.params {
+            if param.limited {
+                continue;
+            }
+            let (default, kind, what) = match &param.type_name {
+                RemoteType::String { max_len } if *max_len == config.max_string => {
+                    (config.max_string, "maxLen", "string")
+                }
+                RemoteType::Array { max_count, .. } if *max_count == config.max_array => {
+                    (config.max_array, "maxCount", "array")
+                }
+                _ => continue,
+            };
+            out.push(
+                crate::diagnostics::Diagnostic::error(
+                    "MINT1101",
+                    &remote.file,
+                    &source,
+                    Span::line(&source, remote.line),
+                    format!(
+                        "`{}` sends a {} with no explicit limit; the default of {} is applied",
+                        param.name, what, default
+                    ),
+                    format!(
+                        "set `@remote({} = {{ {} = {} }})` to document the limit",
+                        param.name, kind, default
+                    ),
+                )
+                .warning(),
+            );
+        }
+    }
+    out
 }
 
 /// Attach the IR description to each class schema so `mint schema` and the

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSchema, visible, type MintSchema } from '../core/schema';
-import { connectCompletion, planConnect, remoteCompletion } from '../core/completion';
+import { annotationCompletion, connectCompletion, planConnect, remoteCompletion } from '../core/completion';
 import { diagnosticMessage, parseDiagnostics, utf16Column } from '../core/diagnostics';
 import { parseTrace, resolveRojoPath } from '../core/navigation';
 import { fieldTokens, isBareReference } from '../core/semantic';
@@ -277,4 +277,23 @@ test('a facade path from a trace resolves through the Rojo sourcemap', () => {
   ] };
   const file = resolveRojoPath(tree, 'ReplicatedStorage.Shared.ShopRemotes');
   assert.equal(file, 'out/shared/ShopRemotes.luau');
+});
+
+test('@remote(...) completes its argument names and the to value', () => {
+  // `to` is a closed set of three; a typo is MINT1006, so the editor should not
+  // let one happen in the first place.
+  const to = annotationCompletion('@remote(to = ', 13);
+  assert.deepEqual(to?.items.map((item) => item.name), ['player', 'all', 'except']);
+  assert.equal(to?.replaceStart, 13);
+  const partial = annotationCompletion('@remote(to = al', 15);
+  assert.deepEqual(partial?.items.map((item) => item.name), ['all']);
+  // Argument names, filtered by what was typed.
+  const args = annotationCompletion('@remote()', 8);
+  assert.deepEqual(args?.items.map((item) => item.name), ['to', 'timeout', 'reliable']);
+  const timed = annotationCompletion('@remote(ti', 10);
+  assert.deepEqual(timed?.items.map((item) => item.name), ['timeout']);
+  // Outside an annotation nothing is offered: the provider must not answer for
+  // an ordinary call or a plain line.
+  assert.equal(annotationCompletion('  print(1)', 10), undefined);
+  assert.equal(annotationCompletion('@server', 7), undefined);
 });

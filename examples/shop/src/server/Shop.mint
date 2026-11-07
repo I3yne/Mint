@@ -20,7 +20,7 @@ end
 -- Client to server request. The declared return type makes the stub return
 -- `Receipt?`: nil means timeout, validation failure or handler error,
 -- deliberately not distinguished (replication plan 2.2 rule 4).
-@remote(timeout = 5)
+@remote(timeout = 5, id = { maxLen = 200 })
 static func GetPrice(player: Player, id: string): Receipt
     print(string.format("[shop] %s asked the price of %s", player.Name, id))
     local receipt = Receipt.new()

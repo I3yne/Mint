@@ -113,7 +113,52 @@ Use `else` when the alternatives are not exhaustive. Exhaustive enum matches are
 
 Mint imports built-ins when referenced: `Timer.after(seconds, callback)`, `Timer.every(seconds, callback)` (handles support `Cancel`/`Destroy`); `Spring.new(initial, stiffness, damping)` with `Target`, `Position` and `Step(dt)`; `TweenHelper.play(instance, info, goals, maid?)`; `TableUtil` clone/merge/freeze/deepClone/deepFreeze. Timers use a shared Heartbeat, fire on the first frame at or after their delay (never before it), and repeating callbacks run at most once per frame. Timer deadlines are measured with `os.clock`, so a slow frame delays a callback but never makes it fire early. Note that Roblox Studio starves Heartbeat for the first few seconds of a Play session (gaps of 1–2 s), which delays *any* frame-driven timer, including `task.delay`; measure after Play has settled.
 
-Enable `plugins = input, component` in `mint.config`. Client-only `Input.bind(action, inputs, touchButton?)` accepts `{EnumItem}`, with `rebind`, `unbind`, `getBindings`, `touchButton`, `keyLabel`, `clear`, and action signals such as `on Input.Attack(pressed: boolean)`. An action's signal fires `true` once per observed press and `false` once per press that ends, so presses and releases always pair: binding emits nothing, a `Cancel` with no press behind it (unbind, focus loss, a `None` input) emits nothing, and rebind/unbind/clear while pressed emit one release before the binding goes away (D050). `@component("Tag")` on a class with public `_init(instance: Instance)` creates and destroys objects with CollectionService tags; `ComponentService.get(class, instance)` retrieves one. Plugin descriptors can add annotations, fields, modules and lifecycle templates; see `plugins/` and D036–D041. `@remote` and `@replicated` are reserved, not implemented.
+Enable `plugins = input, component` in `mint.config`. Client-only `Input.bind(action, inputs, touchButton?)` accepts `{EnumItem}`, with `rebind`, `unbind`, `getBindings`, `touchButton`, `keyLabel`, `clear`, and action signals such as `on Input.Attack(pressed: boolean)`. An action's signal fires `true` once per observed press and `false` once per press that ends, so presses and releases always pair: binding emits nothing, a `Cancel` with no press behind it (unbind, focus loss, a `None` input) emits nothing, and rebind/unbind/clear while pressed emit one release before the binding goes away (D050). `@component("Tag")` on a class with public `_init(instance: Instance)` creates and destroys objects with CollectionService tags; `ComponentService.get(class, instance)` retrieves one. Plugin descriptors can add annotations, fields, modules and lifecycle templates; see `plugins/` and D036–D041. `@remote` needs `plugins = replication`; `@replicated` is reserved, not implemented.
+
+## Remotes
+
+With `plugins = replication`, annotate a `static func` in a `@server` or `@client` class with `@remote`. The class's side decides the direction:
+
+```
+@server
+className Shop
+
+@remote                                       -- client to server event
+static func Buy(player: Player, order: Purchase)
+    revenue += PriceOf(order)
+end
+
+@remote(timeout = 5)                          -- client to server request
+static func GetPrice(player: Player, id: string): Receipt
+    return PriceFor(id)
+end
+```
+
+```
+@client
+className Hud
+
+@remote                                       -- server to client, to one player
+static func ShowMessage(text: string) ... end
+
+@remote(to = all)                             -- server to client, to everyone
+static func Announce(text: string) ... end
+
+@remote(to = except)                          -- to everyone but one player
+static func AnnounceExcept(text: string) ... end
+```
+
+Rules the compiler enforces: the function must be `static` (`MINT1001`); the side must be explicit because a shared default side cannot own a remote (`MINT1002`); a client-to-server handler declares `player: Player` first and a server-to-client handler must not (`MINT1003`, `MINT1013`); parameters are numbers, strings, booleans, `Vector2`/`Vector3`/`CFrame`/`Color3`, shared enums and structs, optionals and arrays of these (`MINT1004`), with the enum or struct shared, not owned by one side (`MINT1005`); `@remote(...)` takes only `to`, `timeout` and `reliable` (`MINT1006`); qualified names are unique (`MINT1007`); a server-to-client handler returns nothing (`MINT1008`); `to` is server-to-client only (`MINT1009`).
+
+Every class with remotes gets `<Class>Remotes.luau` in `out/shared/`, a facade exporting only the stubs, so the analyzer accepts a call with the right argument and return types and rejects everything else. A client file that mentions `Shop` is bound to `ShopRemotes`, not to the server class: calling `Shop.Prices` or `Shop.new()` is `MINT1010`, and using `Shop` as a type is `MINT1011`. The facade is what makes the other side's surface visible without shipping the other side's code.
+
+Registration happens in `out/<side>/MintRemotes.luau`. The bootstrap calls `MintRemotes.load()` before the first startup phase; with `bootstrap = false` call it yourself, once, per side. It is idempotent. A class whose remotes all point away from a side still puts that side's facade in the loader, because that is what creates the remote instances the other side fires at (`Net.declare`, D061).
+
+At runtime `Net` rate-limits per player per remote (`remoteRate` calls per `remoteWindow` seconds, token bucket), validates before calling the handler, and isolates handler errors, so a bad call never reaches user code and a user error never reaches the caller. A violation fires `Net.Violation:Connect(function(player, remote, reason) end)`; Mint never kicks or bans. A request returns `nil` on timeout, validation failure or handler error, deliberately without distinguishing them, so a handler should be idempotent. In debug the client also validates before sending and raises at the call site, which points the traceback at your `.mint` line; release trusts the server, which validates anyway.
+
+Bound a parameter on the annotation itself with a nested table: `@remote(itemId = { maxLen = 32 })`, `@remote(count = { min = 1, max = 99 })`, `@remote(ids = { maxCount = 16 })`. Without one, the configured default applies and `MINT1101` tells you so. A dotted key (`@remote(itemId.maxLen = 32)`) is rejected with the nesting shown in the fix text, because Luau named arguments cannot contain a dot.
+
+Configuration: `remoteBackend = remoteevent` (the only backend; `buffer` reports that it is not implemented yet), `remoteFolder = MintRemotes`, `remoteRate = 30`, `remoteWindow = 1`, `remoteMaxString = 200`, `remoteMaxArray = 64`, `remoteTimeout = 10`. See [REPLICATION.md](REPLICATION.md) for the design, the IR and the security checklist, and `examples/shop` for a worked two-class game.
 
 ## Configuration and diagnostics
 

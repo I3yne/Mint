@@ -42,6 +42,7 @@ fn param(name: &str, sent_index: usize, type_name: RemoteType) -> RemoteParam {
         name: name.into(),
         type_name,
         sent_index,
+        limited: true,
     }
 }
 

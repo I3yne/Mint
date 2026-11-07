@@ -47,6 +47,18 @@ for solver in true false; do
 done
 
 # The e2e harness drives both halves of the runtime against the generated code.
-# Debug and release differ only in client-side validation, and both must pass.
+(cd "$tmp" && "$ROOT/tools/lune" run run.luau)
+
+# `bootstrap = false` removes the generated bootstrap, so each side has to call
+# `MintRemotes.load()` itself. The harness already does exactly that, which makes
+# it the proof that manual loading is complete: in particular that the server
+# still declares its server-to-client remotes, since the loader is what requires
+# those facades.
+sed -i 's/^bootstrap = true/bootstrap = false/' "$tmp/mint.config"
+"$mint" build "$tmp" >/dev/null
+if compgen -G "$tmp/out/*/MintBootstrap.*" > /dev/null; then
+  echo 'bootstrap = false still emitted a bootstrap' >&2
+  exit 1
+fi
 (cd "$tmp" && "$ROOT/tools/lune" run run.luau)
 echo 'replication example passed'
