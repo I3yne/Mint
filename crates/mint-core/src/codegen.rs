@@ -605,6 +605,10 @@ pub fn compile_mapped(
 pub struct Import<'a> {
     pub name: &'a str,
     pub require: &'a str,
+    /// True when `require` names a facade because the class itself lives on the
+    /// opposite side. A facade exports stubs, not a class, so no type alias is
+    /// emitted for it.
+    pub facade: bool,
 }
 
 pub struct Parent<'a> {
@@ -2068,11 +2072,15 @@ pub fn compile_project(
     let import_prologue = imports
         .iter()
         .map(|import| {
-            let alias = if local_type_aliases.iter().any(|name| name == import.name) {
-                String::new()
-            } else {
-                format!("type {} = {}.{}; ", import.name, import.name, import.name)
-            };
+            // A facade has no class type to alias: it exports stubs, not a
+            // class, and `Shop` used as a type from the opposite side is
+            // MINT1011 rather than an alias to nothing.
+            let alias =
+                if import.facade || local_type_aliases.iter().any(|name| name == import.name) {
+                    String::new()
+                } else {
+                    format!("type {} = {}.{}; ", import.name, import.name, import.name)
+                };
             format!("local {} = {}; {alias}", import.name, import.require)
         })
         .collect::<String>();

@@ -435,3 +435,11 @@ A class module is generated from its own source, so it has no stable way to name
 - **`Net.handle` takes the arity explicitly.** The runtime must reject extra arguments (plan §3.1) without reflecting on the handler, so the facade passes `remote.params.len()`.
 
 The facade therefore gains `register` as part of its exported type. It is a closure (`MintRemotes.load()`), not a method, because the plan's bootstrap calls it with no receiver.
+
+## D060 — R4: an opposite-side reference resolves to the facade, and the side rules stay
+
+- **The decision needs a flag, not the IR.** Side resolution runs during indexing, before `remote::collect` exists, so `ProjectIndex` records which classes declare a `@remote` (`mark_remote`) during the same pass that inserts them. `resolve` and `add_import` treat exactly those classes as reachable through their facade; every other cross-side reference keeps MINT0901–0903. A class with no remotes is unchanged, which is what several existing side tests depend on.
+- **MINT1010 runs as one pass at the end.** The three reference loops each have a different span source (a function body, a synthesized `return <expr>`, a passthrough range), and the member name only survives in the written text. Instead of threading a range through three sites, one final pass walks the passthrough regions and function bodies of every file that imported a facade. That also keeps comments out of the search, which a whole-file scan would not.
+- **MINT1011 lives in the type-reference loop.** A *value* reference resolves through the facade and is correct; a *type* reference cannot, because the facade exports stubs. Checking it where type references already resolve keeps the two cases distinct without a second scan.
+- **`Net` joins the runtime closure only when a facade is emitted.** A project that enables the plugin but declares no remotes pays nothing.
+- **The bootstrap calls `MintRemotes.load()` before `Mint.runPhases`.** The build tracks which sides got a loader in a flag rather than testing the filesystem, because `outputs` is not written until later in the same function.

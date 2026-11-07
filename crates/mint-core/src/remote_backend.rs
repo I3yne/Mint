@@ -257,15 +257,6 @@ enum Helper {
 }
 
 impl Helper {
-    fn name(self) -> &'static str {
-        match self {
-            Helper::OneOf => "isOneOf",
-            Helper::PlainTable => "isPlainTable",
-            Helper::Array => "isArray",
-            Helper::CFrame => "finiteComponents",
-        }
-    }
-
     fn source(self) -> &'static str {
         match self {
             Helper::OneOf => {

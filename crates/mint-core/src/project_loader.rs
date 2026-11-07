@@ -62,11 +62,23 @@ pub fn index_sources_with_plugins(
                 )
             })
             .unwrap_or_else(|| Span::new(source, 0, 0));
-        index.insert(ProjectClass {
+        let declares_remote = class
+            .header
+            .schema
+            .methods
+            .iter()
+            .any(|method| method.annotations.iter().any(|name| name == "remote"));
+        let index_of = index.insert(ProjectClass {
             schema: class.header.schema.clone(),
             source: source.clone(),
             declaration,
         })?;
+        if declares_remote {
+            // Recorded here, not after the IR is built: side resolution runs
+            // during indexing, and it is this flag that decides whether an
+            // opposite-side reference is a facade import or a side error.
+            index.mark_remote(index_of);
+        }
         parsed.push(class);
     }
     for (id, class) in parsed.iter().enumerate() {
@@ -680,6 +692,25 @@ pub fn index_sources_with_plugins(
                 }
                 if locals.contains(&reference.name) {
                     return Err(Diagnostic::error("MINT0311", &inputs[id].0, source, span, format!("type '{}' conflicts with a file-local value needed for its class import", reference.name), "rename the file-local value or declare your own type alias").into());
+                }
+                // A class reachable only through its facade has no type here:
+                // the facade exports stubs, not the class. Using it as a type is
+                // a mistake even though a *value* reference to it would resolve.
+                if index.has_remotes(target)
+                    && !schema.side.sees(&parsed[target].header.schema.side)
+                {
+                    return Err(Diagnostic::error(
+                        "MINT1011",
+                        &inputs[id].0,
+                        source,
+                        span,
+                        format!(
+                            "class '{}' is not visible on this side; only its @remote functions are callable",
+                            reference.name
+                        ),
+                        "call a remote instead, or move the shared type into a shared module",
+                    )
+                    .into());
                 }
                 index
                     .add_value_import(id, target)
@@ -1314,7 +1345,104 @@ pub fn index_sources_with_plugins(
             }
         }
     }
+    // MINT1010: a facade exposes only the stubs, so a member used through it must
+    // be a remote. This runs as one pass at the end rather than three times
+    // inside the reference loops, because those loops see three different span
+    // sources and the member name is only in the written text.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        if schema.side == Side::Shared {
+            continue;
+        }
+        for target in index.value_imports_from(id) {
+            if !index.has_remotes(target) || schema.side.sees(&parsed[target].header.schema.side) {
+                continue;
+            }
+            check_facade_members(
+                &inputs[id].0,
+                &inputs[id].1,
+                class,
+                schema,
+                &parsed[target].header.schema,
+            )?;
+        }
+    }
     Ok((index, parsed))
+}
+
+/// Reports `MINT1010` for `<class>.<member>` where `member` is not a remote.
+///
+/// The analyzer rejects the access anyway, but only this knows the fix, and it
+/// can point at the member instead of the whole call.
+fn check_facade_members(
+    path: &Path,
+    source: &str,
+    class: &crate::skeleton::ParsedClass,
+    schema: &crate::schema::ClassSchema,
+    target: &crate::schema::ClassSchema,
+) -> Result<()> {
+    let name = match target.class_name.as_deref() {
+        Some(name) => name,
+        None => return Ok(()),
+    };
+    let remotes: std::collections::BTreeSet<&str> = target
+        .methods
+        .iter()
+        .filter(|method| method.annotations.iter().any(|a| a == "remote"))
+        .map(|method| method.name.as_str())
+        .collect();
+    // Every region the class pastes through verbatim, which is where calls live.
+    // Comments and strings are excluded by only reading passthrough ranges and
+    // function bodies, never the whole file.
+    let mut regions: Vec<std::ops::Range<usize>> = class.passthrough.clone();
+    regions.extend(schema.methods.iter().filter_map(|method| {
+        class
+            .functions
+            .iter()
+            .find(|function| function.name == method.name)
+            .map(|function| function.body.clone())
+    }));
+    let mut blocked: Vec<(usize, String)> = Vec::new();
+    for range in regions {
+        let body = &source[range.clone()];
+        let mut from = 0;
+        while let Some(offset) = body[from..].find(name) {
+            let at = from + offset;
+            from = at + name.len();
+            // A member reference, not a prefix of a longer identifier.
+            if at > 0 {
+                let before = body.as_bytes()[at - 1];
+                if before.is_ascii_alphanumeric() || before == b'_' {
+                    continue;
+                }
+            }
+            let Some(after) = body[from..].strip_prefix('.') else {
+                continue;
+            };
+            let member: String = after
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if member.is_empty() || remotes.contains(member.as_str()) {
+                continue;
+            }
+            blocked.push((range.start + at, member));
+        }
+    }
+    let Some((at, member)) = blocked.into_iter().next() else {
+        return Ok(());
+    };
+    Err(Diagnostic::error(
+        "MINT1010",
+        path,
+        source,
+        Span::new(source, at, at + name.len() + 1 + member.len()),
+        format!("class '{name}' is server-side; only its @remote functions are callable here"),
+        format!(
+            "'{member}' is not @remote: call a remote, or move '{member}' into a shared module"
+        ),
+    )
+    .into())
 }
 #[cfg(test)]
 mod tests {

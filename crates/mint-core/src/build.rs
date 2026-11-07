@@ -265,6 +265,8 @@ pub fn build_report_with_mode(
         }
     }
     crate::remote::annotate_schemas(&mut index, &remotes);
+    // (server, client) loaders that exist for this build.
+    let mut remote_sides = (false, false);
     if !remotes.is_empty() {
         // Facades and the per-side loader are wholly generated, so they are
         // written like pass-through files rather than compiled artifacts.
@@ -275,6 +277,14 @@ pub fn build_report_with_mode(
             .into_iter()
             .chain(backend.loaders(&remotes))
         {
+            // Remember which sides got a loader: the bootstrap below must call
+            // `load()` before any phase, and `outputs` is not on disk yet.
+            if generated.path == "server/MintRemotes.luau" {
+                remote_sides.0 = true;
+            }
+            if generated.path == "client/MintRemotes.luau" {
+                remote_sides.1 = true;
+            }
             outputs.push((out.join(&generated.path), generated.source.into_bytes()));
         }
     }
@@ -350,6 +360,29 @@ pub fn build_report_with_mode(
         let mut target = out.join(parsed[id].header.schema.side.as_str()).join(rel);
         target.set_extension("luau");
         target
+    };
+    // Where a class's facade lives in `out`. Mirrors the class's folder below
+    // `src`, exactly as the backend places it.
+    let facade_output_path = |out: &Path, schema: &crate::schema::ClassSchema| -> PathBuf {
+        let class = schema
+            .class_name
+            .clone()
+            .unwrap_or_else(|| schema.name.clone());
+        let relative = Path::new(&schema.file);
+        let below = relative
+            .strip_prefix(&src)
+            .ok()
+            .and_then(|path| path.parent())
+            .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let below = below.trim_matches('/');
+        if below.is_empty() {
+            out.join("shared").join(format!("{class}Remotes.luau"))
+        } else {
+            out.join("shared")
+                .join(below)
+                .join(format!("{class}Remotes.luau"))
+        }
     };
     // Every Mint class derives from Object, even when it has no hooks.
     let uses_runtime: Vec<bool> = parsed
@@ -521,8 +554,10 @@ pub fn build_report_with_mode(
         }
         modules.extend(plugin_dependencies.iter().copied());
         // `@remote` facades require `Mint/Net` directly, so it joins the
-        // closure whenever the plugin is enabled (not only when a class used it).
-        if remote_enabled && !modules.contains(&"Net") {
+        // closure whenever one is emitted. A project that enables the plugin but
+        // declares no remotes pays nothing for it.
+        let facades_emitted = index.has_remotes_at_least_one();
+        if remote_enabled && facades_emitted && !modules.contains(&"Net") {
             modules.push("Net");
         }
         for names in &builtin_uses {
@@ -597,16 +632,34 @@ pub fn build_report_with_mode(
             None
         };
         let require_for = |other: usize| -> Result<String> {
+            // A reference that crossed sides resolved through a facade, so the
+            // require must name the facade, not the (invisible) class module.
+            let behind_facade = index.has_remotes(other)
+                && !class
+                    .header
+                    .schema
+                    .side
+                    .sees(&parsed[other].header.schema.side);
             if let Some(rojo) = &rojo {
+                let target = if behind_facade {
+                    facade_output_path(&out, &parsed[other].header.schema)
+                } else {
+                    output_path(other)
+                };
                 rojo.module_require(
                     &output_path(id),
-                    &output_path(other),
+                    &target,
                     &class.header.schema.side,
-                    &parsed[other].header.schema.side,
+                    &crate::config::Side::Shared,
                     config.client_wait_for_child,
                 )
             } else {
-                Ok(lune_require(&output_path(id), &output_path(other)))
+                let target = if behind_facade {
+                    facade_output_path(&out, &parsed[other].header.schema)
+                } else {
+                    output_path(other)
+                };
+                Ok(lune_require(&output_path(id), &target))
             }
         };
         let require = parents[id].map(require_for).transpose()?;
@@ -629,6 +682,12 @@ pub fn build_report_with_mode(
                     .as_deref()
                     .expect("named class reference"),
                 require,
+                facade: index.has_remotes(*other)
+                    && !class
+                        .header
+                        .schema
+                        .side
+                        .sees(&parsed[*other].header.schema.side),
             })
             .collect();
         let builtin_requires: Vec<String> = builtin_uses[id]
@@ -657,7 +716,11 @@ pub fn build_report_with_mode(
         let builtin_imports: Vec<codegen::Import<'_>> = builtin_uses[id]
             .iter()
             .zip(&builtin_requires)
-            .map(|(name, require)| codegen::Import { name, require })
+            .map(|(name, require)| codegen::Import {
+                name,
+                require,
+                facade: false,
+            })
             .collect();
         let object_require = if uses_runtime[id] {
             let object_path = out.join("shared/Mint/Object.luau");
@@ -1025,6 +1088,20 @@ pub fn build_report_with_mode(
                 ));
             }
             contents.push_str(&format!("local Mint = {mint}\n"));
+            // Remote handlers must exist before any phase runs, because a phase
+            // handler may fire one immediately. `load()` is idempotent.
+            let has_loader = if side == crate::config::Side::Server {
+                remote_sides.0
+            } else {
+                remote_sides.1
+            };
+            if has_loader {
+                let loads = out.join(side.as_str()).join("MintRemotes.luau");
+                let require = require_for(&loads, &side)?;
+                contents.push_str(&format!(
+                    "local MintRemotes = {require}\nMintRemotes.load()\n"
+                ));
+            }
             contents.push_str(&format!("local _ = {registry}\n"));
             for (id, class) in parsed
                 .iter()
