@@ -831,12 +831,19 @@ an `ItemSlot` enum.
 - Goal: the VSIX handles the new annotation.
 - `cd extension && npm ci && npm test && npm run package`, install the VSIX,
   reload.
-- In a `.mint` file: confirm `@remote` highlights as an annotation; that typing
-  `@remote(` offers `to`, `timeout` and `reliable`, and `@remote(to = ` offers
-  `player`/`all`/`except`; and that typing `Shop.` on the opposite side
-  completes only remote names (from `mint schema`), not class members. The
-  annotation completion is new this round and is covered by Node tests, which
-  say which items are offered but not that VS Code shows them.
+- In a `.mint` file: confirm `@remote` highlights as an annotation, and that
+  the two completions fire:
+  - `@remote(` offers `to`, `timeout`, `reliable` (and filters as you type:
+    `@remote(ti` offers only `timeout`);
+  - `@remote(to = ` offers `player`, `all`, `except`.
+  - `Shop.` on the opposite side completes only remote names from `mint
+    schema`, not class members.
+- Both are covered by Node tests, which pin the offered items and the filtered
+  results exactly; what they cannot show is that VS Code renders them or that
+  the grammar paints `@remote` — that is what this step is for. Highlighting is
+  generic (`meta.annotation.mint` matches any `@name(`), so if a *different*
+  annotation highlights and `@remote` does not, the renderer is at fault, not
+  the grammar.
 - Confirm **Mint: Map Roblox Error** works on a path from S33.
 - Report VS Code version, whether completion offered only remotes, and anything
   that looked wrong.
@@ -923,4 +930,10 @@ an `ItemSlot` enum.
 
 **Status of this file:** Studio round 1 is closed. 23 of 25 sections passed; the only open entries from that round are the two optional, owner-only items (S25 and the pinned-version check). Everything else has been verified on Studio 0.745.0.7451137 and/or VS Code 1.144.1.
 
-Replication round (S26–S38): **all open.** Every one is a Studio or editor check that cannot run in the sandbox. The compile, analyzer and headless halves are already covered — `scripts/check-replication.sh` builds `examples/shop`, analyzes every generated file under both solvers and runs the Lune harness in both modes; `cargo test -p mint-core` covers the twelve rule codes, the warning and the goldens. What these sections add is the engine itself: replication between two real clients, Studio's analyzer on the generated tree, and the editor's view of `@remote`. S36 is the one most likely to surface something, because `bootstrap = false` changes which code path creates the server-to-client remotes. S37–S38 cover the optional extras: an unreliable remote and the `Net.dump()` report.
+Replication round (S26–S38): **S26 and S29 passed**, S27 and S28 are partial pending the re-runs below, the rest are open. Each is a Studio or editor check that cannot run in the sandbox.
+
+The sandbox half is green and, since the first run of this round, has been extended where the round exposed a gap rather than only where it exposed a bug: `scripts/check-replication.sh` builds `examples/shop`, analyzes every generated file under both solvers and runs the Lune harness in both modes; `cargo test -p mint-core` covers the twelve rule codes, the warning and the goldens. Struct validation now rejects extra fields (D065) because writing S30 showed it did not; `invokeServer` no longer resumes its own caller (D064) because S28 hit it in Studio; the harness pins `Net.dump()`'s shape and exercises `reliable = false` and the `bootstrap = false` path.
+
+What these sections still add is the engine itself: replication between two real clients, Studio's analyzer on the generated tree, and the editor's view of `@remote`. Two steps above were rewritten after their instructions were found to be wrong in a way no offline check could catch — a step that is wrong on paper passes silently in CI and fails on the owner's machine, which is the worst place to spend the round.
+
+**Re-run first:** S27 from a server `Script` (not the Command Bar — it is a separate VM, which is the whole of BUG H), and S28 three times watching for the absence of the `task.spawn` message rather than the presence of the reply.
