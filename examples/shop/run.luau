@@ -378,6 +378,29 @@ expect(#buy.fired == 1, "the client stub fired the server remote")
 buy.onServerEvent(alice, buy.fired[1][1])
 expect(Shop.Revenue() == before + 5, "the round trip moved revenue")
 
+-- The exact S27 sequence: a client buys a sword x2 and the server's static state
+-- moves. `PriceOf` prices a Weapon at a flat 25, so the count does not multiply
+-- and the expected revenue after this call is exactly 25 more.
+local revenueBefore = Shop.Revenue()
+local PurchaseModule = server.load("out/shared/shared/Purchase.luau")
+local ItemSlotModule = server.load("out/shared/shared/ItemSlot.luau")
+local sword = PurchaseModule.new(ItemSlotModule.Weapon, "sword", 2)
+sent.Buy(sword)
+buy.onServerEvent(alice, buy.fired[#buy.fired][1])
+expect(
+    Shop.Revenue() == revenueBefore + 25,
+    "sword x2 priced at 25 flat, revenue " .. tostring(Shop.Revenue())
+)
+expect(Shop.LastBuyer() == alice, "the handler recorded the buyer")
+
+-- Revenue lives in the class module's static state, so a second `require` of the
+-- same path must observe it. Studio's Command Bar is reported to disagree
+-- (STUDIO_TODO S27), which is why the harness proves the module-level fact here:
+-- if a fresh load returned a different table, this would fail.
+local again = server.load("out/server/server/Shop.luau")
+expect(again.Revenue() == Shop.Revenue(), "a re-require sees the same static state")
+expect(again.Revenue() > 0, "revenue survived the re-require")
+
 -- ---------------------------------------------------------------------------
 -- Debug vs release. Debug validates on the client before sending and raises at
 -- the call site; release trusts the caller and leaves validation to the server,

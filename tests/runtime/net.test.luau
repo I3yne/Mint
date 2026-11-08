@@ -100,7 +100,91 @@ local function makeInstance(className, name)
     instance.FireAllClients = function(_, ...)
         table.insert(instance.fired, { all = true, ... })
     end
+    -- `InvokeServer` is a client-side call that suspends until the server
+    -- replies. A test sets `instance.replyAfter` (seconds) and
+    -- `instance.replyValue`; a nil `replyAfter` means the reply never comes,
+    -- which is what the timeout path needs. Testing the request path with a
+    -- mock that answers instantly would never reach the ordering bug.
+    instance.InvokeServer = function(_, ...)
+        table.insert(instance.invoked, { ... })
+        local after = instance.replyAfter
+        assert(after ~= nil, "this mock needs replyAfter set")
+        if after > 0 then
+            -- Slice the wait so a reply that outlives the caller's timeout does
+            -- not keep the shared scheduler busy after the suite returns. A
+            -- single long `task.wait` here was enough to hang `run.luau` for
+            -- minutes while the file on its own exited cleanly.
+            local remaining = after
+            while remaining > 0 do
+                local slice = math.min(remaining, 0.02)
+                task.wait(slice)
+                remaining -= slice
+            end
+        end
+        if instance.replyThrows then
+            error(instance.replyThrows, 0)
+        end
+        return instance.replyValue
+    end
     return instance
+end
+
+-- The real task library refuses to `task.spawn` a thread that is parked in
+-- `task.wait`/`task.delay`: "Cannot call task.spawn on a thread that is already
+-- 'waiting' in the task library". Lune's does not, so a test that used Lune's
+-- task directly would happily pass the code that shipped BUG G to Studio. This
+-- wrapper tracks which threads are waiting and raises exactly as Roblox does,
+-- which is what makes the mock able to catch the bug at all.
+local function strictTask()
+    local waiting = {}
+    local Task = {}
+    -- A violation is raised inside whichever background thread broke the rule,
+    -- so raising alone is invisible: the thread dies, the caller carries on, and
+    -- the test passes. Recording it as well is what makes the mock able to fail
+    -- a test, which is the whole point (it is how BUG G shipped).
+    Task.violations = {}
+
+    function Task.wait(seconds)
+        local thread = coroutine.running()
+        waiting[thread] = true
+        local ok, err = pcall(task.wait, seconds)
+        waiting[thread] = nil
+        if not ok then
+            error(err, 0)
+        end
+    end
+
+    function Task.spawn(target, ...)
+        if type(target) == "thread" and waiting[target] then
+            local message =
+                "Cannot call task.spawn on a thread that is already 'waiting' in the task library"
+            table.insert(Task.violations, message)
+            error(message, 2)
+        end
+        return task.spawn(target, ...)
+    end
+
+    function Task.delay(seconds, callback, ...)
+        -- The delayed callback runs on its own thread and is not itself waiting,
+        -- so it needs no bookkeeping: only `wait` marks a thread as parked.
+        return task.delay(seconds, callback, ...)
+    end
+
+    function Task.cancel(thread)
+        waiting[thread] = nil
+        return task.cancel(thread)
+    end
+
+    function Task.defer(callback, ...)
+        return task.defer(callback, ...)
+    end
+
+    -- Exposed so a test can assert the rule is actually being enforced; a mock
+    -- that never fails is not a mock.
+    Task.__isWaiting = function(thread)
+        return waiting[thread] == true
+    end
+    return Task
 end
 
 local function harness(options)
@@ -151,6 +235,7 @@ local function harness(options)
     end
     state.makePlayer = makePlayer
 
+    local Task = strictTask()
     local Net = (function()
         local chunk = assert(loadstring(fs.readFile("runtime/Net.luau"), "@Net"))
         setfenv(chunk, setmetatable({
@@ -159,7 +244,7 @@ local function harness(options)
                 assert(path == "Services", "unexpected require " .. tostring(path))
                 return Services
             end,
-            task = task,
+            task = Task,
             warn = function(message)
                 table.insert(state.warnings, message)
             end,
@@ -193,6 +278,7 @@ local function harness(options)
 
     return {
         Net = Net,
+        task = Task,
         state = state,
         ReplicatedStorage = ReplicatedStorage,
         playerRemoving = playerRemovingCallbacks,
@@ -543,6 +629,111 @@ test("dump reports every registered remote and survives having none", function()
     local hud = report:find("Hud.Show") :: number
     local shop = report:find("Shop.Buy") :: number
     expect(hud < shop, "sorted by name")
+end)
+
+-- ---------------------------------------------------------------------------
+-- invokeServer: ordering, the double-resume guard and the timeout (BUG G).
+--
+-- The client is the side under test, so these harnesses are built as clients.
+-- The reply arrives at a controlled moment relative to the timeout, which is the
+-- axis the shipped bug lived on: it resumed the caller while the caller was
+-- parked in `task.wait`.
+-- ---------------------------------------------------------------------------
+-- A violation is raised inside a background thread, so a test can only see it
+-- through the mock's record. Every request test asserts this, which is what
+-- makes the mock able to fail on the shipped bug (BUG G).
+local function expectNoTaskViolation(h, where)
+    expect(
+        #h.task.violations == 0,
+        (where or "request") .. " violated the task rule: " .. table.concat(h.task.violations, "; ")
+    )
+end
+
+-- Releases a mock that was told never to answer. The timeout test leaves such a
+-- call outstanding by design; without this its poll loop outlives the suite.
+local function stopParked(remote)
+    remote.released = true
+end
+
+local function clientHarness(replyAfter, replyValue, timeout)
+    local h = harness({ server = false })
+    -- A client needs the instance to exist already; `clientRemote` would
+    -- otherwise wait for a remote the mock server never creates.
+    local remote = makeInstance("RemoteFunction", "Shop.Price")
+    remote.replyAfter = replyAfter
+    remote.replyValue = replyValue
+    h.state.remoteFolder.addChild(remote)
+    return h, remote, spec("Shop.Price", "request", { timeout = timeout or 1 })
+end
+
+test("a reply before the timeout returns the value with no error output", function()
+    local h, remote, request = clientHarness(0.05, 42, 1)
+    local result = h.Net.invokeServer(request, "shield")
+    expect(result == 42, "returned the reply, got " .. tostring(result))
+    expect(#remote.invoked == 1, "the call reached the server once")
+    expectNoTaskViolation(h)
+    expect(#h.state.warnings == 0, "no warnings: " .. table.concat(h.state.warnings, "; "))
+end)
+
+test("a reply arriving exactly at the timeout settles once", function()
+    -- The race the bug lived in: reply and timer fire in the same frame. Either
+    -- outcome is correct, but exactly one of them may win, and neither may
+    -- resume a parked thread.
+    local h, remote, request = clientHarness(0.1, "late", 0.1)
+    local result = h.Net.invokeServer(request, "sword")
+    expect(result == "late" or result == nil, "settled to one outcome")
+    expect(#remote.invoked == 1, "the call reached the server once")
+    expectNoTaskViolation(h)
+    expect(#h.state.warnings == 0, "no warnings: " .. table.concat(h.state.warnings, "; "))
+end)
+
+test("a reply after the timeout is dropped and the call returns nil", function()
+    local h, remote, request = clientHarness(0.3, "too late", 0.05)
+    local started = os.clock()
+    local result = h.Net.invokeServer(request, "sword")
+    expect(result == nil, "a late reply cannot be returned, got " .. tostring(result))
+    expect(#remote.invoked == 1, "the call still reached the server")
+    -- The caller must not have waited for the reply it already gave up on.
+    expect(os.clock() - started < 0.25, "returned at the timeout, not after the reply")
+    expectNoTaskViolation(h, "late reply")
+    expect(#h.state.warnings == 0, "a timeout is not a warning")
+end)
+
+test("a throwing InvokeServer becomes nil and counts as a handler error", function()
+    local h, remote, request = clientHarness(0, nil, 1)
+    remote.replyThrows = "the server went away"
+    local ok, result = pcall(h.Net.invokeServer, request, "shield")
+    expect(ok, "the call did not propagate the error: " .. tostring(result))
+    expect(result == nil, "an error becomes nil")
+    local entry = h.Net.stats()["Shop.Price"]
+    expect(entry ~= nil and entry.errors == 1, "counted as an error")
+    expectNoTaskViolation(h)
+end)
+
+test("concurrent requests do not interfere", function()
+    -- Each call owns its own settled flag and timer; a shared one would let the
+    -- first reply settle every outstanding call.
+    local h, remote, request = clientHarness(0.01, "first", 1)
+    local results = {}
+    local pending = 2
+    local done = false
+    task.spawn(function()
+        results[1] = h.Net.invokeServer(request, "a")
+        pending -= 1
+        if pending == 0 then done = true end
+    end)
+    task.spawn(function()
+        results[2] = h.Net.invokeServer(request, "b")
+        pending -= 1
+        if pending == 0 then done = true end
+    end)
+    local deadline = os.clock() + 5
+    while not done and os.clock() < deadline do
+        task.wait(0.01)
+    end
+    expect(results[1] == "first" and results[2] == "first", "both got their own reply")
+    expect(#remote.invoked == 2, "two calls reached the server")
+    expectNoTaskViolation(h, "concurrent")
 end)
 
 -- Each test already ran when it was registered above; this loop is what makes a

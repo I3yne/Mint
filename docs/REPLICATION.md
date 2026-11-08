@@ -120,8 +120,12 @@ Client side:
 - `fireServer` / `invokeServer` stubs; in **debug** the stub validates before
   sending and raises at the call site, so the Studio traceback points at the
   caller's `.mint` line;
-- `invokeServer` implements its own timeout, returning `nil` on timeout — a
-  timed-out call may still run on the server, which is documented;
+- `invokeServer` implements its own timeout by counting slices of `task.wait`
+  and returning `nil` when they run out — a timed-out call may still run on the
+  server, which is documented. It never resumes the caller: a watcher publishes
+  the result and the caller collects it on its own wake-up, because resuming a
+  thread parked in the task library is an error on Roblox (D064). The first of
+  {reply, timeout} wins, so a late reply cannot overwrite a returned result;
 - handlers wait for their remote with `WaitForChild` (never a busy loop).
 
 ## 4. Types and validators

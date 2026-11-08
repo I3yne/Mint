@@ -340,41 +340,76 @@ end
 -- Returns nil on timeout, validation failure or handler error; the three are
 -- deliberately not distinguished. A call that times out may still run on the
 -- server, so handlers should be idempotent or guard on a request id.
+--
+-- Two rules make this work, and both were learned the hard way (D064):
+--
+-- * Nothing resumes the caller. It waits in `task.wait`, and `task.spawn` on a
+--   thread that is already waiting is an error in Roblox -- "Cannot call
+--   task.spawn on a thread that is already 'waiting' in the task library". The
+--   watcher only publishes a result; the caller collects it on its own wake-up.
+-- * The timeout counts slices of `task.wait`, not seconds of `os.clock`. Roblox
+--   documents `os.clock` as CPU time, which need not advance while a thread
+--   yields, so a clock-based deadline could spin forever when a handler never
+--   replies. A single long `task.delay` is the other tempting form and is
+--   correct on Roblox, but a cancelled delay still holds a Lune process for its
+--   full duration, which made the offline suite hang once per long request.
 function Net.invokeServer(spec: Spec, ...: any): any
     local args = table.pack(...)
     if debugMode and not spec.validate(args) then
         error(string.format("invalid arguments for %s", spec.name), 0)
     end
     local remote = clientRemote(spec)
-    local thread = coroutine.running()
-    local done = false
-    local result: any = nil
+
+    -- `settled` is the single gate. The FIRST of {reply, timeout} wins and every
+    -- later write is dropped, so a reply that arrives after the timeout can
+    -- neither resume the caller nor overwrite a result it already returned.
+    local settled = false
+    local timedOut = false
+    local succeeded = false
+    local value: any = nil
+
     task.spawn(function()
         local outcome = table.pack(pcall(function()
             return remote:InvokeServer(table.unpack(args, 1, args.n))
         end))
-        if not done then
-            done = true
-            if outcome[1] then
-                result = outcome[2]
-            else
-                local entry = statsFor(spec.name)
-                handlerError(spec, entry, outcome[2])
-                result = nil
-            end
-            if coroutine.status(thread) == "suspended" then
-                task.spawn(thread)
-            end
+        if settled then
+            -- Timed out already: the call still happened, the answer is dropped.
+            return
         end
+        settled = true
+        succeeded = outcome[1]
+        value = outcome[2]
     end)
-    local deadline = os.clock() + spec.timeout
-    while not done and os.clock() < deadline do
-        task.wait(0.05)
+
+    -- The wait is sliced rather than counted from a clock. `os.clock` is
+    -- documented as CPU time on Roblox and need not advance while a thread
+    -- yields, so a deadline built from it can stall; counting the slices that
+    -- actually elapsed is what the scheduler observes. Slicing also avoids one
+    -- long `task.delay`: a delay cancelled before it fires still keeps a Lune
+    -- process alive for its whole duration, which made the offline suite hang
+    -- per request. Every slice yields, so the thread that delivers the reply
+    -- still runs.
+    local slice = math.min(0.02, spec.timeout)
+    local slices = math.max(1, math.ceil(spec.timeout / slice))
+    for _ = 1, slices do
+        if settled then
+            break
+        end
+        task.wait(slice)
     end
-    if not done then
+    if not settled then
+        settled = true
+        timedOut = true
+    end
+
+    if timedOut then
         return nil
     end
-    return result
+    if not succeeded then
+        handlerError(spec, statsFor(spec.name), value)
+        return nil
+    end
+    return value
 end
 
 -- Server-to-client stubs. A missing remote means the client has not loaded the

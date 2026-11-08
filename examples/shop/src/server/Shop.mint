@@ -29,8 +29,9 @@ static func GetPrice(player: Player, id: string): Receipt
     return receipt
 end
 
--- Server to client, to one player (the default). The server-side stub takes the
--- target first, so a caller writes `Hud.ShowMessage(player, text)`.
+-- A second client-to-server event, with no parameters beyond the implicit
+-- player. `Greet` exercises the zero-argument arity, which the runtime must
+-- reject extra arguments for.
 @remote
 static func Greet(player: Player)
     print(string.format("[shop] greeting %s", player.Name))

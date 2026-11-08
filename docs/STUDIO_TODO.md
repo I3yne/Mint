@@ -600,18 +600,25 @@ an `ItemSlot` enum.
   for _, child in folder:GetChildren() do print(child.Name, child.ClassName) end
   ```
 - Expect the folder on **both** the server and the client, with six children:
-  `Shop.Buy` (RemoteEvent), `Shop.GetPrice` (RemoteFunction), `Shop.Greet`
-  (RemoteEvent), `Hud.ShowMessage`, `Hud.Announce` and `Hud.AnnounceExcept`
-  (RemoteEvents). The three `Shop.*` come from the server class; the three
-  `Hud.*` are server-to-client remotes, whose handlers are on the client, and
-  which exist on the server only because the facade declares them.
+  `Shop.Buy`, `Shop.Greet` (RemoteEvents), `Shop.GetPrice` (RemoteFunction),
+  `Hud.ShowMessage`, `Hud.Announce` and `Hud.AnnounceExcept` (RemoteEvents).
+  The three `Shop.*` are client-to-server and are created by `Net.handle` on the
+  server. The three `Hud.*` are server-to-client, so their handlers live on the
+  client; they exist on the **server** only because the client facade declares
+  them (`Net.declare`) and the server loader requires that facade.
 - Report the printed list and whether the client sees the same names. A missing
-  server-to-client remote on the server means `Net.declare` did not run; a
-  client missing any of them means replication had not caught up when you
-  looked (re-check after `task.wait(2)`).
+  `Hud.*` on the server means `Net.declare` did not run; a client missing any of
+  them means replication had not caught up when you looked (re-check after
+  `task.wait(2)`).
+- **Status: PASSED** (Studio 0.745.0.7451137, debug build). All six remotes were
+  present on both sides, including the three `Hud.*` declared on the server.
 
 ### S27 — client to server event
 
+- **Status: PARTIAL — the event works; the revenue read-back does not (BUG H).**
+  The handler ran exactly once and printed `[shop] <name> bought sword x2`, so
+  the client-to-server path is confirmed. A server Command Bar `Revenue()`
+  printed `0`, which this section below now explains and corrects.
 - Goal: `Shop.Buy` arrives with the player the engine supplied.
 - In a **LocalScript** under `StarterPlayerScripts` (or the client Command Bar):
 
@@ -627,29 +634,70 @@ an `ItemSlot` enum.
   Shop.Buy(order)
   ```
 - Expect the server output `[shop] <YourName> bought sword x2`, exactly once.
-  Then, from a server Script, print `require(ServerScriptService.ServerCode.server.Shop).Revenue()`
-  — expect `25`.
+- **Read revenue from a server `Script`, not the Command Bar** (BUG H). The
+  handler definitely adds to the class's static state: the Lune harness drives the
+  same stub→handler path and asserts `Revenue() == 25` after a sword x2, and that
+  a second `require` of the module observes the same table. A Command Bar `require`
+  is the unreliable part — it runs in a different Lua VM from the one the
+  bootstrap loaded `Shop` in, so it can hand back a fresh module whose `revenue`
+  is still `0` even though the handler ran on the server. That looks exactly like
+  "the handler did not update revenue" and is not.
+  - Put this in a **server `Script`** under `ServerScriptService` and read the
+    output:
+
+    ```lua
+    task.wait(5) -- let the client's Buy arrive
+    local Shop = require(game:GetService("ServerScriptService").ServerCode.server.Shop)
+    print("revenue", Shop.Revenue(), "lastBuyer", Shop.LastBuyer())
+    ```
+
+  - Expect `revenue 25 lastBuyer <YourName>`.
+  - If the Command Bar disagrees with a `Script`, that is the VM difference and
+    expected; report both so the doc can say which to trust.
+- `PriceOf` prices any `Weapon` at a flat `25`, so a sword **x2** yields 25, not
+  50. The count is carried and printed but does not multiply the price.
 - A second call from the *same* client within the rate window is fine (the
   default is 30 per second); a loop of 100 calls should print at most 30
   handler lines and then report violations (S30).
 
 ### S28 — request and response
 
+- **Status: PARTIAL — the reply is correct; the client logged a task error
+  (BUG G, fixed).** `GetPrice("shield")` returned `price 40 shield`, but the
+  client logged `Cannot call task.spawn on a thread that is already 'waiting'`
+  at `Net:366` about 3 s in. Re-run the re-verification below.
 - Goal: `GetPrice` returns a value, and the timeout path returns `nil`.
 - Client:
 
   ```lua
+  local rs = game:GetService("ReplicatedStorage")
   local Shop = require(rs.SharedContent.server.ShopRemotes)
   local receipt = Shop.GetPrice("shield")
   print("price", receipt and receipt.paid, receipt and receipt.id)
   ```
 - Expect `price 40 shield`, and the server output `[shop] <YourName> asked the
   price of shield`.
+- **Do not declare `Shop` in the same LocalScript twice.** `require` caches per
+  path, so reusing the name is fine, but a second `local Shop = require(...)` in
+  the same scope is a redeclaration; use distinct names when testing S27 and S28
+  in one script.
 - Timing: the remote has `timeout = 5`, which is the *client* wait. The handler
-  returns immediately, so this should be prompt. To see the timeout path, make a
-  test handler yield for longer than its timeout and confirm the client gets
-  `nil` rather than an error (the Lune suite covers this; Studio is confirming
-  that a timeout does not throw).
+  returns immediately, so this should be prompt.
+- **BUG G (re-verify).** A debug run used to log, about 3 s after the call and
+  just before the return, `Cannot call task.spawn on a thread that is already
+  'waiting' in the task library` at `Net:366`. The old `invokeServer` polled in
+  `task.wait` and then resumed the caller from a watcher thread, which is exactly
+  what that message forbids; the timeout was also built from `os.clock`, which is
+  CPU time on Roblox and need not advance while a thread yields. It now waits in
+  slices, never resumes the caller, and settles through a single flag.
+  - Re-run this step and watch the **client** output for the whole 5 s after the
+    call. Expect `price 40 shield` and **no** error, warning or stack trace.
+  - Worth repeating three times: the failure was a race, so one clean run is
+    weak evidence.
+- To see the timeout path, make a test handler yield longer than its timeout
+  (e.g. `task.wait(7)` in `GetPrice`) and confirm the client gets `nil` rather
+  than an error or a hang. The Lune suite covers both directions and now fails on
+  the old code (it asserts the mock recorded no illegal `task.spawn`).
 
 ### S29 — server to client, all three targets
 
@@ -671,6 +719,8 @@ an `ItemSlot` enum.
   player one`, and not the one-player line. This is the check Lune cannot do.
 - Report each client's full output. A message reaching the wrong client is a
   blocking defect; a missing message is S26 (the instance was not created).
+- **Status: PASSED** (Studio 0.745.0.7451137, two players). `player`, `all` and
+  `except` each reached exactly the intended clients and no others.
 
 ### S30 — validation, rate limit and the violation signal
 
@@ -679,6 +729,7 @@ an `ItemSlot` enum.
 - On the **server**, connect the signal first:
 
   ```lua
+  local rs = game:GetService("ReplicatedStorage")
   local Net = require(rs.SharedContent.Mint.Net)
   Net.Violation:Connect(function(player, remote, reason)
       print("violation", player.Name, remote, reason)
@@ -807,8 +858,12 @@ an `ItemSlot` enum.
 
 - Goal: the report is useful on a real, busy server.
 - With the game running normally (a few joins, some `Buy` calls and one
-  deliberate bad call), print `require(rs.SharedContent.Mint.Net).dump()` from
-  the server and from a client.
+  deliberate bad call), print the report from the server and from a client:
+
+  ```lua
+  local rs = game:GetService("ReplicatedStorage")
+  print(require(rs.SharedContent.Mint.Net).dump())
+  ```
 - Expect one line per registered remote, sorted by name, each with its kind,
   `rate N/Ms`, `timeout`, and call/rejected/error counts. The server should show
   the client-to-server remotes with calls, and the client the server-to-client
