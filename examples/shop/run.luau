@@ -444,5 +444,42 @@ local firedBefore = #buy.fired
 releaseFacade.Buy({ slot = "NotASlot", id = "sword", count = 1 })
 expect(#buy.fired == firedBefore + 1, "release sends without client-side validation")
 
+-- `Net.dump()` is the thing a developer reaches for when a remote is silent, so
+-- its shape is worth pinning: one header, one sorted line per remote, and the
+-- counters that actually moved.
+local report = serverNet.dump()
+local lines = {}
+for line in string.gmatch(report, "[^\n]+") do
+    table.insert(lines, line)
+end
+expect(lines[1] == "[mint net] server", "dump names the side: " .. tostring(lines[1]))
+local listed = {}
+for index = 2, #lines do
+    local name = string.match(lines[index], "^  (%S+)  ")
+    if name then table.insert(listed, name) end
+end
+local sorted = table.clone(listed)
+table.sort(sorted)
+local same = #listed == #sorted
+if same then
+    for index = 1, #listed do
+        if listed[index] ~= sorted[index] then same = false end
+    end
+end
+expect(same, "dump lines are sorted by name")
+expect(#listed >= 3, "dump lists the registered remotes, got " .. #listed)
+local buyLine = string.match(report, "\n  Shop%.Buy  ([^\n]+)")
+expect(buyLine ~= nil, "dump has a line for Shop.Buy")
+expect(string.find(buyLine, "rate 30/1s", 1, true) ~= nil, "rate is reported: " .. tostring(buyLine))
+expect(string.find(buyLine, "timeout 10s", 1, true) ~= nil, "timeout is reported: " .. tostring(buyLine))
+expect(string.find(buyLine, "calls ", 1, true) ~= nil, "call count is reported")
+-- A request keeps its own timeout; a per-remote value that silently fell back
+-- to the default would be a spec-plumbing bug the counts would not show.
+local priceLine = string.match(report, "\n  Shop%.GetPrice  ([^\n]+)")
+expect(
+    priceLine ~= nil and string.find(priceLine, "timeout 5s", 1, true) ~= nil,
+    "GetPrice reports its own timeout: " .. tostring(priceLine)
+)
+
 print("e2e ok: " .. tostring(#violations) .. " violation(s), revenue " .. tostring(Shop.Revenue()))
 return true

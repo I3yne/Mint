@@ -789,24 +789,38 @@ an `ItemSlot` enum.
 ### S32 — `mint check` blames your line, not the generated file
 
 - Goal: an error in a facade points at the `@remote` line.
-- Break a remote deliberately: change `Shop.mint`'s `@remote` `GetPrice` return
-  type to a struct that is not `@shared` (e.g. declare a class-owned struct and
-  return it), or remove `Purchase` from the shared folder.
-- Run `mint check examples/shop`. Expect a `MINT10xx` pointing at
-  `src/server/Shop.mint`, on the `@remote` line, with a fix line — not a path
-  under `out/`.
-- Then trigger a *Luau* error inside a facade (e.g. rename a struct field so the
-  generated type reference is wrong) and confirm the same blame. Report the
-  exact code, file and line.
+- Break a remote deliberately. The cheapest break that is definitely a
+  *facade* error: change `GetPrice`'s declared return type to `ItemSlot`, the
+  shared enum, which the handler does not actually return.
+- Run `mint check examples/shop`. Verified shape in the sandbox (the exact
+  paths differ per checkout):
+
+  ```
+  /…/examples/shop/src/server/Shop.mint:29:5: error: Luau.TypeError: Expected this to be '"Armour" | "Consumable" | "Weapon"', but got 'Receipt'; …
+  ```
+
+  The point is the file: `src/server/Shop.mint`, the handler's own line, never
+  anything under `out/`. A second shape to try: rename a field in
+  `src/shared/Purchase.mint` (`id` → `identifier`) and check that both the
+  server handler and the client's `Purchase.new()` are blamed at their `.mint`
+  lines.
+- Report the exact code, file and line for whichever break you used.
 
 ### S33 — `mint map` on a generated facade
 
 - Goal: error mapping works for replication output.
-- Run `mint map examples/shop/out/shared/server/ShopRemotes.luau:82:5`, a line
-  inside the `Buy` stub. Expect
-  `examples/shop/src/server/Shop.mint:14:1`, the handler's first body line.
-  (Verified in the sandbox; the check is here because the editor path also has
-  to find it.)
+- Find `function Remotes.Buy` in `examples/shop/out/shared/server/ShopRemotes.luau`
+  (`grep -n "function Remotes.Buy" …`) and map a line inside its body:
+
+  ```sh
+  grep -n "function Remotes.Buy" examples/shop/out/shared/server/ShopRemotes.luau
+  mint map examples/shop/out/shared/server/ShopRemotes.luau:<that line + 2>:5
+  ```
+
+  Expect `examples/shop/src/server/Shop.mint:14:1`, the handler's first body
+  line. Verified in the sandbox — but do not hardcode the generated line number:
+  it moves whenever a remote is added, which is exactly the kind of stale
+  instruction that makes a passing step look broken.
 - Then, in Studio, trigger a real Luau error inside a remote handler and use
   **Mint: Map Roblox Error** with the marshalled path and line. Expect the
   editor to open `Shop.mint` at the handler.
@@ -831,10 +845,17 @@ an `ItemSlot` enum.
 
 - Goal: the harness every change is gated on also runs on your machine.
 - From `examples/shop`: `lune run run.luau`. Expect the final line
-  `e2e ok: 1 violation(s), revenue 30` and exit code 0. It prints one handler
-  line per delivered call along the way.
-- Run it once with `mint build examples/shop --mode release` and once with
-  `--mode debug` first; the assertions differ only in client-side validation.
+  `e2e ok: 1 violation(s), revenue 55` and exit code 0. It prints one handler
+  line per delivered call along the way (two `[shop] ... bought` lines, one
+  `asked the price of`, one `[hud]`). Revenue is 55, not a round number: the
+  calls add 25 (sword), 5 (plate) and 25 again (the S27 sword-x2 step).
+- Run it once after `mint build examples/shop --mode release` and once after
+  `--mode debug`; the assertions differ only in client-side validation. The
+  harness reads the built `out/`, so rebuild before each run or you are testing
+  the previous mode.
+- The whole run takes under a second and must exit on its own. A run that hangs
+  is a leaked timer in the runtime and worth reporting — `invokeServer` was
+  rewritten partly because a cancelled `task.delay` kept Lune alive (D064).
 - Report the tail of the output and the exit code for both modes.
 
 ### S36 — debug bootstrap and `bootstrap = false`
@@ -884,10 +905,19 @@ an `ItemSlot` enum.
   local rs = game:GetService("ReplicatedStorage")
   print(require(rs.SharedContent.Mint.Net).dump())
   ```
-- Expect one line per registered remote, sorted by name, each with its kind,
-  `rate N/Ms`, `timeout`, and call/rejected/error counts. The server should show
-  the client-to-server remotes with calls, and the client the server-to-client
-  ones.
+- Expect one header line and one line per registered remote, sorted by name,
+  each with its kind, `rate <n>/<window>`, `timeout`, and the call / rejected /
+  error counts. The harness pins the shape, and this is a real line from it:
+
+  ```
+  [mint net] server
+    Shop.Buy  event  rate 30/1s  timeout 10s  calls 7 rejected 4 errors 0
+  ```
+
+  The server should show the client-to-server remotes with calls, and the client
+  the server-to-client ones. `timeout` is the default 10s here because `Buy`
+  does not set one; `GetPrice` shows `5s`. A `rejected` count with no `calls` is
+  normal for a payload turned away before the handler.
 - Report both outputs verbatim. A remote missing from the server's list is S26;
   counts that do not match what the session did are worth a bug.
 
