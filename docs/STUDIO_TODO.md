@@ -615,13 +615,9 @@ an `ItemSlot` enum.
 
 ### S27 — client to server event
 
-- **Status: PARTIAL — the event works; the revenue read-back was measured the
-  wrong way (BUG H).** The handler ran exactly once and printed
-  `[shop] <name> bought sword x2`, so the client-to-server path is confirmed.
-  A server Command Bar `Revenue()` printed `0`. That is the Command Bar's
-  separate VM, not the handler: the harness drives the same path and sees 25 in
-  static state. The read-back below now uses a `Script`; **re-run that one part
-  and this becomes a pass** — nothing else in this section needs repeating.
+- **Status: PASSED** (Studio 0.745.0.7451137). The handler ran exactly once with
+  the engine-supplied player, and revenue read `25` from a server `Script`. The
+  earlier `0` was the Command Bar's separate VM (BUG H), not the handler.
 - Goal: `Shop.Buy` arrives with the player the engine supplied.
 - In a **LocalScript** under `StarterPlayerScripts` (or the client Command Bar):
 
@@ -665,12 +661,11 @@ an `ItemSlot` enum.
 
 ### S28 — request and response
 
-- **Status: PARTIAL — the reply is correct; the client logged a task error
-  (BUG G, fixed).** `GetPrice("shield")` returned `price 40 shield`, but the
-  client logged `Cannot call task.spawn on a thread that is already 'waiting'`
-  at `Net:366` about 3 s in. Re-run the re-verification below. (`Net:366` is
-  where it used to be — the fixed file is shorter, so a stack trace pointing
-  there would now be a different bug.)
+- **Status: PASSED** (Studio 0.745.0.7451137, **three runs**). `GetPrice`
+  answered and the client logged no `task.spawn` error in any run (BUG G,
+  fixed). Slow first calls are engine settling, not Mint: the first call after
+  Play start took ~2.2 s, and one issued after 10 s took 19 ms — the same
+  warm-up seen in S19, so nothing to chase.
 - Goal: `GetPrice` returns a value, and the timeout path returns `nil`.
 - Client:
 
@@ -706,6 +701,9 @@ an `ItemSlot` enum.
 
 ### S29 — server to client, all three targets
 
+- **Status: PASSED** (Studio 0.745.0.7451137, two players). `player`, `all` and
+  `except` each reached exactly the clients named, and `Hud.Announce` remained
+  reliable.
 - Goal: `to = player`, `to = all` and `to = except` reach the right clients.
 - Start a 2-player local server (**Test → Clients and Servers → 2 players**).
   From a **server** Script:
@@ -793,23 +791,71 @@ an `ItemSlot` enum.
 
 ### S32 — `mint check` blames your line, not the generated file
 
-- Goal: an error in a facade points at the `@remote` line.
-- Break a remote deliberately. The cheapest break that is definitely a
-  *facade* error: change `GetPrice`'s declared return type to `ItemSlot`, the
-  shared enum, which the handler does not actually return.
-- Run `mint check examples/shop`. Verified shape in the sandbox (the exact
-  paths differ per checkout):
+- **Status: PASSED** (Studio 0.745.0.7451137). Both breakages were blamed on
+  `src/server/Shop.mint` lines 29:5 and 28:5 — the owner's own observed lines,
+  each with the breaks applied separately — never on anything under `out/`.
+- Goal: an error in a facade points at the `.mint` line that caused it, not at
+  the generated file.
+- Do this from a clean tree, so the revert at the end is unambiguous.
 
-  ```
-  /…/examples/shop/src/server/Shop.mint:29:5: error: Luau.TypeError: Expected this to be '"Armour" | "Consumable" | "Weapon"', but got 'Receipt'; …
-  ```
+1. **Confirm you are clean.** `git status --short examples/shop` prints nothing.
+   If it does, stop — a revert below would throw away real work.
+2. **Break 1 — the declared type contradicts the value.** In
+   `examples/shop/src/server/Shop.mint`, find the `GetPrice` signature and
+   change its return type from `Receipt` to `ItemSlot`:
 
-  The point is the file: `src/server/Shop.mint`, the handler's own line, never
-  anything under `out/`. A second shape to try: rename a field in
-  `src/shared/Purchase.mint` (`id` → `identifier`) and check that both the
-  server handler and the client's `Purchase.new()` are blamed at their `.mint`
-  lines.
-- Report the exact code, file and line for whichever break you used.
+   ```mint
+   -- before
+   static func GetPrice(player: Player, id: string): Receipt
+   -- after
+   static func GetPrice(player: Player, id: string): ItemSlot
+   ```
+
+   The body still returns a `Receipt`, so the type is now a lie.
+3. **Break 2 — assign a field that does not exist.** In the same function body,
+   after `receipt.paid = PriceFor(id)`, add one line:
+
+   ```mint
+   receipt.quantity = 2
+   ```
+
+   `Receipt` has no `quantity` field.
+4. **Run** `mint check examples/shop` (from the repo root) and capture the whole
+   output. Expected shape — path, line, column, severity, code, then the
+   analyzer's own sentence:
+
+   ```
+   /…/examples/shop/src/server/Shop.mint:29:5: error: Luau.TypeError: Cannot add property 'quantity' to table 'Receipt'
+         receipt.quantity = 2
+         ^
+   fix: 'Receipt' has no field 'quantity': add it to the struct definition if it belongs there, or remove the assignment (a struct's type has a fixed field set)
+   /…/examples/shop/src/server/Shop.mint:30:5: error: Luau.TypeError: Expected this to be '"Armour" | "Consumable" | "Weapon"', but got 'Receipt'; none of the union options are compatible
+         return receipt
+         ^
+   fix: the value is 'Receipt' but the position expects '"Armour" | "Consumable" | "Weapon"': change the declared type if 'Receipt' is right, or the value if '"Armour" | "Consumable" | "Weapon"' is
+   ```
+
+   Note that with **both** breaks applied the type error sits one line lower
+   than with break 1 alone, because the added assignment shifts `return receipt`
+   down; the numbers above assume both are in place. Run them one at a time and
+   expect `29:5` for each.
+
+5. **Check what matters, in this order.**
+   - Every `error:` line names `examples/shop/src/server/Shop.mint`. **No line
+     names a path under `examples/shop/out/`.**
+   - The line numbers are the `.mint` file's own, not the generated file's.
+   - Each error appears **exactly once**. luau-lsp reports a diagnostic several
+     times over (the repeat count tracks how many other files it analyzed, so a
+     full build gave three identical lines for one error); `mint check` collapses
+     byte-identical file:line:column:code:message entries, so a repeat here is a
+     regression worth reporting.
+   - The `out/shared/Mint/vendor/SignalPlus.luau` warnings are expected and are
+     not your breaks — they are marked as unchanged vendor source with a D018 /
+     D021 reference.
+6. **Revert.** `git checkout examples/shop/src/server/Shop.mint`, then
+   `mint check examples/shop` again and confirm your two errors are gone. Re-run
+   `mint build examples/shop` if you want `out/` back in step with `src/`.
+7. Report the exact code, file and line for both breaks.
 
 ### S33 — `mint map` on a generated facade
 
@@ -855,6 +901,8 @@ an `ItemSlot` enum.
 
 ### S35 — Lune end-to-end, both modes
 
+- **Status: PASSED** (debug and release, both `e2e ok: 1 violation(s), revenue
+  55`, exit 0).
 - Goal: the harness every change is gated on also runs on your machine.
 - From `examples/shop`: `lune run run.luau`. Expect the final line
   `e2e ok: 1 violation(s), revenue 55` and exit code 0. It prints one handler
@@ -935,10 +983,10 @@ an `ItemSlot` enum.
 
 **Status of this file:** Studio round 1 is closed. 23 of 25 sections passed; the only open entries from that round are the two optional, owner-only items (S25 and the pinned-version check). Everything else has been verified on Studio 0.745.0.7451137 and/or VS Code 1.144.1.
 
-Replication round (S26–S38): **S26 and S29 passed**, S27 and S28 are partial pending the re-runs below, the rest are open. Each is a Studio or editor check that cannot run in the sandbox.
+Replication round (S26–S38): **six passed** — S26, S27, S28, S29, S32 and S35. S30, S31, S33, S34, S36, S37 and S38 remain. Each is a Studio or editor check that cannot run in the sandbox.
 
 The sandbox half is green and, since the first run of this round, has been extended where the round exposed a gap rather than only where it exposed a bug: `scripts/check-replication.sh` builds `examples/shop`, analyzes every generated file under both solvers and runs the Lune harness in both modes; `cargo test -p mint-core` covers the twelve rule codes, the warning and the goldens. Struct validation now rejects extra fields (D065) because writing S30 showed it did not; `invokeServer` no longer resumes its own caller (D064) because S28 hit it in Studio; the harness pins `Net.dump()`'s shape and exercises `reliable = false` and the `bootstrap = false` path.
 
 What these sections still add is the engine itself: replication between two real clients, Studio's analyzer on the generated tree, and the editor's view of `@remote`. Two steps above were rewritten after their instructions were found to be wrong in a way no offline check could catch — a step that is wrong on paper passes silently in CI and fails on the owner's machine, which is the worst place to spend the round.
 
-**Re-run first:** S27 from a server `Script` (not the Command Bar — it is a separate VM, which is the whole of BUG H), and S28 three times watching for the absence of the `task.spawn` message rather than the presence of the reply.
+**Both bugs from the first pass are closed and re-verified:** BUG G (the `task.spawn` message) by three clean S28 runs, BUG H (the Command Bar reading `0`) by S27 reading revenue from a `Script` and getting 25.

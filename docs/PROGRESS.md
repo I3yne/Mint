@@ -553,3 +553,11 @@ The suite had never called `invokeServer`: the fake remote had no `InvokeServer`
 **BUG H (S27) — a documentation defect, not a runtime one.** The handler does update static state: the Lune harness drives the same stub→handler path and asserts `Revenue() == 25` after a sword x2, and that a second `require` of the module sees the same table. The step was wrong twice over: `PriceOf` prices a Weapon at a flat 25, so x2 is 25 not 50 (that part of the doc was right), and the read-back used a server **Command Bar** `require`, which can return a module instance from a different VM than the bootstrap's. S27 now reads revenue from a server `Script`.
 
 **Docs.** Every S26–S38 script is now self-contained (two used an `rs` defined only in an earlier section) and every `require` path was checked against the built `out/` tree programmatically. S26 and S29 are marked passed with observations; S27 and S28 are partial pending re-runs.
+
+## Session 2026-11-09 (Studio replication round, second pass)
+
+Six of the replication sections now pass on Studio 0.745.0.7451137: S26, S27, S28, S29, S32 and S35. The two bugs from the first pass are closed and re-verified rather than assumed fixed — BUG G by three clean S28 runs, BUG H by S27 reading revenue from a `Script`. The slow first call in S28 (~2.2 s at Play start, 19 ms once warm) is engine settling, matching S19, and is not a defect.
+
+S32 exposed a real annoyance: `mint check` printed each error twice. The analyzer is what repeats it — a direct run over a full file list prints one error three times, and the count tracks how many files were analyzed. Mint now collapses byte-identical diagnostics and keeps the first (D066). The same work replaced the generic `correct the reported Luau issue` line with a specific one for the messages whose text already names both sides, and left it generic everywhere else, because a fabricated hint is worse than a vague honest one.
+
+S32 was also rewritten as numbered steps with a clean-tree check and a `git checkout` revert, after the first version's second breakage ("rename a field in Purchase") did not reproduce as described. The replacement breaks were run here first, and the doc quotes their real output — including that assigning an undeclared field says `Cannot add property 'quantity' to table 'Receipt'`, not the `Key ... not found` shape I had assumed.
