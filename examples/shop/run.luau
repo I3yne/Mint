@@ -305,15 +305,29 @@ local getPrice = folder:FindFirstChild("Shop.GetPrice")
 local receipt = getPrice.OnServerInvoke(alice, "shield")
 expect(type(receipt) == "table" and receipt.paid == 40, "GetPrice returned a receipt")
 
--- Validation runs before the handler: a bad payload is dropped and reported.
+-- Validation runs before the handler, and the rejected payloads never reach it.
 local serverNet = server.cache["out/shared/Mint/Net.luau"]
 local violations = {}
 serverNet.Violation:Connect(function(player, remote, reason)
     table.insert(violations, { player = player, remote = remote, reason = reason })
 end)
+
+local revenueBefore = Shop.Revenue()
+-- A wrong enum value.
 buy.onServerEvent(alice, { slot = "NotASlot", id = "sword", count = 1 })
-expect(Shop.Revenue() == 25, "an invalid payload never reached the handler")
-expect(#violations == 1, "the violation was reported")
+-- An extra field: the validator compares the key count, so a client cannot
+-- smuggle a key the handler might later read.
+buy.onServerEvent(alice, { slot = "Weapon", id = "sword", count = 1, bonus = 999 })
+-- A metatable cannot pose as a plain struct.
+buy.onServerEvent(alice, setmetatable({ slot = "Weapon", id = "sword", count = 1 }, {}))
+-- A string over `maxLen`.
+buy.onServerEvent(alice, { slot = "Weapon", id = string.rep("x", 300), count = 1 })
+
+expect(Shop.Revenue() == revenueBefore, "no invalid payload reached the handler")
+-- One report, not four: the signal is throttled per player+remote to one per
+-- second so a flood cannot spam the game's logger. The handler staying untouched
+-- above is the security property; the count is only the notification.
+expect(#violations == 1, "the rejections were reported once, got " .. #violations)
 
 -- ---------------------------------------------------------------------------
 -- Client: the same tree, the other `Net`.

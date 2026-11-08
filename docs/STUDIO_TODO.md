@@ -735,23 +735,43 @@ an `ItemSlot` enum.
       print("violation", player.Name, remote, reason)
   end)
   ```
-- From a client, call `Shop.Buy` with a bad payload. The generated validator
-  rejects a wrong enum value, a missing field, an extra field, a non-string
-  `id` and an `id` longer than `maxLen`:
+- **Build release first** (`mint build examples/shop --mode release`). This step
+  is about the *server* rejecting a hostile client, and in a debug build the
+  client catches the bad payload locally before it is ever sent — so the server
+  never sees it and no violation fires. That difference is the point of the last
+  bullet, so run release for the assertions and debug afterwards to compare.
+- From a client LocalScript, call `Shop.Buy` with a bad payload:
 
   ```lua
+  local rs = game:GetService("ReplicatedStorage")
+  local Shop = require(rs.SharedContent.server.ShopRemotes)
+  local Purchase = require(rs.SharedContent.shared.Purchase)
+  local ItemSlot = require(rs.SharedContent.shared.ItemSlot)
+
+  -- A wrong enum value, rejected by the generated validator.
   Shop.Buy({ slot = "NotASlot", id = "sword", count = 1 })
+  -- An extra field: the validator checks the exact field set.
+  Shop.Buy({ slot = ItemSlot.Weapon, id = "sword", count = 1, bonus = 99 })
+  -- Too long for `maxLen = 200`.
+  Shop.Buy({ slot = ItemSlot.Weapon, id = string.rep("x", 300), count = 1 })
+  -- A metatable: rejected explicitly, so an object cannot pose as a struct.
+  Shop.Buy(setmetatable({ slot = ItemSlot.Weapon, id = "sword", count = 1 }, {}))
   ```
-- Expect **no** `[shop]` line for that call and one
-  `violation <You> Shop.Buy invalid arguments`. Repeat with a metatable
-  (`setmetatable({...}, {})`) — also rejected.
-- Then flood: `for i = 1, 100 do Shop.Buy(order) end`. Expect at most 30 handler
-  lines per second and `violation ... rate limit` after that.
+- Expect **no** `[shop]` line for any of those. The signal is throttled per
+  player+remote to one per second, so four rapid calls produce **one**
+  `violation <You> Shop.Buy invalid arguments` line, not four; add
+  `task.wait(1.1)` between them if you want to see each one. The security
+  property is the missing `[shop]` line, not the report count — the handler must
+  never run for any of them. (The harness asserts exactly this: four rejected
+  payloads, zero revenue change, one report.)
+- Then flood: `for i = 1, 100 do Shop.Buy(order) end`, with a valid `order`.
+  Expect at most 30 handler lines in the first second and
+  `violation ... rate limit` after that.
 - Confirm nothing kicks or bans the player. Mint never does; the game decides.
-- Debug vs release: in `mint build --mode debug` the *client* also validates and
-  raises at the call site, so the bad payload above errors in the LocalScript
-  before sending. Rebuild with `--mode release` to see the server-side rejection
-  instead. Report both.
+- **Now rebuild debug** and repeat only the first bad payload. Expect the
+  LocalScript to raise at the call site (`invalid arguments for Shop.Buy`) and
+  **no** server violation, because nothing was sent. Report both builds: release
+  proving the server rejects, debug proving the caller is told early.
 
 ### S31 — handler errors stay on the server
 

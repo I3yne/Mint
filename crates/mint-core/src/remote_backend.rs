@@ -143,8 +143,13 @@ fn validate_expr(local: &str, ty: &RemoteType) -> String {
                 .iter()
                 .map(|field| validate_expr(&format!("{local}.{}", field.name), &field.type_name))
                 .collect::<Vec<_>>();
+            let names = fields
+                .iter()
+                .map(|field| format!("\"{}\"", field.name))
+                .collect::<Vec<_>>();
             format!(
-                "isPlainTable({local}) and {}",
+                "isPlainTable({local}) and hasExactFields({local}, {{ {} }}) and {}",
+                names.join(", "),
                 if checks.is_empty() {
                     "true".to_string()
                 } else {
@@ -268,6 +273,7 @@ fn stub_body(remote: &Remote) -> String {
 enum Helper {
     OneOf,
     PlainTable,
+    ExactFields,
     Array,
     CFrame,
 }
@@ -281,6 +287,25 @@ impl Helper {
         if value == candidate then return true end
     end
     return false
+end"#
+            }
+            Helper::ExactFields => {
+                r#"local function hasExactFields(value: any, allowed: { string }): boolean
+    local count = 0
+    for key in value do
+        local known = false
+        for _, candidate in allowed do
+            if key == candidate then
+                known = true
+                break
+            end
+        end
+        if not known then return false end
+        count += 1
+    end
+    -- A missing field is caught by the per-field checks; this rejects an extra
+    -- one, so a client cannot smuggle a key the handler will later read.
+    return count == #allowed
 end"#
             }
             Helper::PlainTable => {
@@ -334,6 +359,7 @@ fn collect_helpers(ty: &RemoteType, out: &mut std::collections::BTreeSet<Helper>
         }
         RemoteType::Struct { fields, .. } => {
             out.insert(Helper::PlainTable);
+            out.insert(Helper::ExactFields);
             for field in fields {
                 collect_helpers(&field.type_name, out);
             }

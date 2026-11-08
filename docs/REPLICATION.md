@@ -140,7 +140,7 @@ scalars:
 | `boolean` | `type == "boolean"` |
 | `Vector2`/`Vector3`/`CFrame`/`Color3` | `typeof`, every component finite; `Color3` in [0, 1] |
 | Mint `enum` | membership in the enum's values |
-| Mint `struct` | table, exact field set, each field recursively, no metatable |
+| Mint `struct` | table, no metatable, **exact** field set (`hasExactFields` walks the keys and compares the count, so an extra key is rejected, not just a missing one), each field recursively |
 | `T?` | `nil` or `T` |
 | `{T}` | array shape only, `#v <= maxCount`, each element |
 | `Instance` | **rejected** (`MINT1004`): send an id and look it up |

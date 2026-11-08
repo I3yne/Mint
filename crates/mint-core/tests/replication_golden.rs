@@ -379,3 +379,41 @@ fn a_custom_remote_folder_is_named_once_in_the_loader() {
         .unwrap();
     assert!(!plain_server.source.contains("setFolderName"));
 }
+
+#[test]
+fn a_struct_rejects_an_extra_field_not_just_a_missing_one() {
+    // REPLICATION.md promises "table, exact field set"; the generated validator
+    // only checked the declared fields, so a client could smuggle a key the
+    // handler would later read. `hasExactFields` closes that.
+    let manifest = manifest(vec![remote(
+        "Shop",
+        "Buy",
+        Direction::ClientToServer,
+        vec![param(
+            "order",
+            0,
+            RemoteType::Struct {
+                name: "Order".into(),
+                dir: String::new(),
+                fields: vec![
+                    MintField {
+                        name: "id".into(),
+                        type_name: string(8),
+                    },
+                    MintField {
+                        name: "count".into(),
+                        type_name: number(),
+                    },
+                ],
+            },
+        )],
+    )]);
+    let source = &RemoteEventBackend::default().facades(&manifest, "Shared")[0].source;
+    assert!(
+        source.contains("hasExactFields(order, { \"id\", \"count\" })"),
+        "{source}"
+    );
+    // The helper must count keys, because a missing field is already caught by
+    // the per-field checks and only the count rejects an unknown one.
+    assert!(source.contains("return count == #allowed"), "{source}");
+}
