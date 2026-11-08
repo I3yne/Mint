@@ -728,67 +728,183 @@ an `ItemSlot` enum.
 
 ### S30 — validation, rate limit and the violation signal
 
+- **Status: PARTIAL — release half PASSED, debug half FAILED (BUG I).** In a
+  release build the server rejected every bad payload (no `[shop]` line, three
+  `violation` reports, the flood capped at 30/s with `rate limit`, no kick).
+  In a debug build the client raised **no** error at the call site and the server
+  still received the payloads, logging violations exactly as release did. Cause:
+  the generated bootstrap never called `Net.setDebug`, so the debug flag was
+  false on every side and debug behaved like release. Fixed; see the re-run at
+  the end.
 - Goal: a malformed or flooding client is rejected without reaching user code,
   and `Net.Violation` reports it.
-- On the **server**, connect the signal first:
 
-  ```lua
-  local rs = game:GetService("ReplicatedStorage")
-  local Net = require(rs.SharedContent.Mint.Net)
-  Net.Violation:Connect(function(player, remote, reason)
-      print("violation", player.Name, remote, reason)
-  end)
-  ```
-- **Build release first** (`mint build examples/shop --mode release`). This step
-  is about the *server* rejecting a hostile client, and in a debug build the
-  client catches the bad payload locally before it is ever sent — so the server
-  never sees it and no violation fires. That difference is the point of the last
-  bullet, so run release for the assertions and debug afterwards to compare.
-- From a client LocalScript, call `Shop.Buy` with a bad payload:
+#### Setup
 
-  ```lua
-  local rs = game:GetService("ReplicatedStorage")
-  local Shop = require(rs.SharedContent.server.ShopRemotes)
-  local Purchase = require(rs.SharedContent.shared.Purchase)
-  local ItemSlot = require(rs.SharedContent.shared.ItemSlot)
+1. **Add the listener on the server.** Insert a **`Script`** directly under
+   `ServerScriptService` (not a LocalScript, not the Command Bar) with:
 
-  -- A wrong enum value, rejected by the generated validator.
-  Shop.Buy({ slot = "NotASlot", id = "sword", count = 1 })
-  -- An extra field: the validator checks the exact field set.
-  Shop.Buy({ slot = ItemSlot.Weapon, id = "sword", count = 1, bonus = 99 })
-  -- Too long for `maxLen = 200`.
-  Shop.Buy({ slot = ItemSlot.Weapon, id = string.rep("x", 300), count = 1 })
-  -- A metatable: rejected explicitly, so an object cannot pose as a struct.
-  Shop.Buy(setmetatable({ slot = ItemSlot.Weapon, id = "sword", count = 1 }, {}))
-  ```
-- Expect **no** `[shop]` line for any of those. The signal is throttled per
-  player+remote to one per second, so four rapid calls produce **one**
-  `violation <You> Shop.Buy invalid arguments` line, not four; add
-  `task.wait(1.1)` between them if you want to see each one. The security
-  property is the missing `[shop]` line, not the report count — the handler must
-  never run for any of them. (The harness asserts exactly this: four rejected
-  payloads, zero revenue change, one report.)
-- Then flood: `for i = 1, 100 do Shop.Buy(order) end`, with a valid `order`.
-  Expect at most 30 handler lines in the first second and
-  `violation ... rate limit` after that.
-- Confirm nothing kicks or bans the player. Mint never does; the game decides.
-- **Now rebuild debug** and repeat only the first bad payload. Expect the
-  LocalScript to raise at the call site (`invalid arguments for Shop.Buy`) and
-  **no** server violation, because nothing was sent. Report both builds: release
-  proving the server rejects, debug proving the caller is told early.
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local Net = require(rs.SharedContent.Mint.Net)
+   Net.Violation:Connect(function(player, remote, reason)
+       print("violation", player.Name, remote, reason)
+   end)
+   ```
+
+2. **Add the driver on the client.** Insert a **`LocalScript`** under
+   `StarterPlayerScripts` with the driver below. Each call is spaced so the
+   throttle cannot merge the reports.
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local Shop = require(rs.SharedContent.server.ShopRemotes)
+   local ItemSlot = require(rs.SharedContent.shared.ItemSlot)
+
+   -- A "valid order" for the flood below: three declared fields, correct types.
+   local function validOrder()
+       return { slot = ItemSlot.Weapon, id = "sword", count = 1 }
+   end
+
+   task.wait(2) -- let the server's remotes load
+
+   -- 1. A wrong enum value.
+   Shop.Buy({ slot = "NotASlot", id = "sword", count = 1 })
+   task.wait(1.1)
+   -- 2. An extra field: the validator checks the exact field set.
+   Shop.Buy({ slot = ItemSlot.Weapon, id = "sword", count = 1, bonus = 99 })
+   task.wait(1.1)
+   -- 3. An id longer than `maxLen = 200`.
+   Shop.Buy({ slot = ItemSlot.Weapon, id = string.rep("x", 300), count = 1 })
+   task.wait(1.1)
+   -- 4. Flood with valid orders, to hit the rate limit.
+   for _ = 1, 100 do Shop.Buy(validOrder()) end
+   ```
+
+#### Release build (the part that passed)
+
+3. `mint build examples/shop --mode release`, sync, press Play.
+4. **Expected server output**, in order:
+
+   ```
+   violation <You> Shop.Buy invalid arguments
+   violation <You> Shop.Buy invalid arguments
+   violation <You> Shop.Buy invalid arguments
+   [shop] <You> bought sword x1     <- up to 30 of these, then:
+   violation <You> Shop.Buy rate limit
+   ```
+
+   - Exactly three `invalid arguments` reports, one per bad payload — the
+     `task.wait(1.1)` spacing is what makes all three appear; unsliced they
+     collapse to one, because the signal is throttled per player+remote to one
+     per second.
+   - **No** `[shop]` line for calls 1–3. That is the security property.
+   - At most **30** handler lines from the flood in the first second, then a
+     `rate limit` report.
+   - **Nothing kicks or bans.** Mint never does; the game decides.
+
+#### Debug build (this is what BUG I broke)
+
+5. `mint build examples/shop --mode debug`, sync, press Play, run only call 1.
+6. **Expected:** the LocalScript raises at its own call site with
+   `invalid arguments for Shop.Buy`, and the server logs **no** violation,
+   because nothing was sent. The traceback names your LocalScript line, not
+   `Net`.
+
+#### Two things that will mislead you
+
+- **Do not include a metatable payload in the server-side list.** Roblox drops
+  metatables when it serializes a remote argument ("if a table has a metatable,
+  all of the metatable information is lost in the transfer"), so a metatable
+  table arrives at the server **plain** and passes every check. That is not a
+  hole — the metatable never arrives — but it means the metatable rejection is a
+  *sending-side* check only: it fires in a debug client before serialization,
+  and can never fire on the server. Test it in the debug build as call 1b, not
+  here.
+- **A debug build that behaves exactly like release** is BUG I's symptom, not a
+  passing test. If step 6 produces a violation report instead of a call-site
+  error, the debug flag is off and `Net.isDebug()` in either side will say
+  `false`.
+
+#### What to report
+
+The full server output for the release run, whether step 6 raised at the call
+site, and the value of `require(rs.SharedContent.Mint.Net).isDebug()` on both a
+server Script and a client LocalScript in the debug build (expect `true` twice).
 
 ### S31 — handler errors stay on the server
 
-- Goal: a remote handler that throws does not break the client or the session.
-- Temporarily make `Shop.Buy` call `error("boom")` at its start (edit
-  `src/server/Shop.mint`, re-run `mint build examples/shop`, re-sync). Call it
-  from the client.
-- Expect: the client call returns normally (an event has no return value to
-  receive), the server output contains the error and a `[mint net]` hint in
-  debug, other remotes keep working, and the game does not stop. For
-  `GetPrice`, expect `nil` at the call site.
-- Revert the edit afterwards. Report whether the server survived and what the
-  client saw.
+- **Status: PARTIAL — isolation PASSED, logging FAILED (BUG J).** A handler
+  calling `error("boom")` was contained: the client call returned normally, other
+  remotes kept working, the game did not stop, and `GetPrice` returned `nil` at
+  the call site. But the server printed **nothing at all** — no error text, no
+  `[mint net]` hint, no traceback. Two causes, both fixed: the `warn` was gated
+  on `Net`'s debug flag, which the generated bootstrap never set (so no build was
+  ever in debug mode), and the report used the bare `pcall` message with no
+  traceback. Re-run step 5 below.
+- Goal: a remote handler that throws is contained, reported on the server in
+  debug, and silent in release.
+
+> Studio's analyzer will underline the code after `error(...)` as
+> `UnreachableCode`. That is correct and expected — `error` never returns, so
+> nothing after it can run. Do not "fix" it.
+
+#### Setup
+
+1. **Open** `examples/shop/src/server/Shop.mint` and find the `Buy` handler.
+   Its first body line is `revenue += PriceOf(order)`.
+2. **Insert the throw** as the new first line of the body:
+
+   ```mint
+   static func Buy(player: Player, order: Purchase)
+       error("boom")
+       revenue += PriceOf(order)
+   ```
+
+3. **Rebuild in debug:** `mint build examples/shop --mode debug`, sync, Play.
+4. **Call it from a client** — a **LocalScript** under `StarterPlayerScripts`:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local Shop = require(rs.SharedContent.server.ShopRemotes)
+   task.wait(2)
+   Shop.Buy({ slot = "Weapon", id = "sword", count = 1 })
+   print("the client call returned normally")
+   ```
+
+#### What you should see
+
+5. **Server output** in a debug build — one warning, with the handler's own
+   message and a traceback naming the `.mint` line:
+
+   ```
+   [mint net] Shop.Buy handler error: boom
+   Stack Begin
+   Script '…/ServerCode/server/Shop', Line NN
+   Stack End
+   ```
+
+   `NN` is the generated line for your inserted `error("boom")`. Feed that
+   `Script` path and line to **Mint: Map Roblox Error** and it must open
+   `Shop.mint` at the `Buy` handler — that is the S33 part B check.
+6. **Client output:** `the client call returned normally`. An event has no
+   return value to receive; the error never reaches the caller.
+7. **The session survives.** Call a *different* remote afterwards
+   (`Shop.GetPrice("shield")`) and confirm it still answers `price 40 shield`.
+8. **Repeat for a request.** Move the `error("boom")` into `GetPrice` instead,
+   rebuild, and call `Shop.GetPrice("shield")` from the client. Expect **`nil`**
+   at the call site plus the same `[mint net]` warning on the server.
+9. **Release build.** `mint build examples/shop --mode release`, rebuild, repeat
+   step 4 with the `Buy` throw restored. Expect **no** warning at all — release
+   contains the error silently, and `Net.dump()`'s `errors` count is the signal
+   that is left. This is a deliberate split, not an oversight (D067).
+10. **Revert:** `git checkout examples/shop/src/server/Shop.mint`, then
+    `mint build examples/shop` to put `out/` back in step.
+
+#### What to report
+
+The server output block for step 5 verbatim (it is what S33 part B needs), what
+the client printed in steps 6 and 8, and whether step 9 was silent.
 
 ### S32 — `mint check` blames your line, not the generated file
 
@@ -860,45 +976,107 @@ an `ItemSlot` enum.
 
 ### S33 — `mint map` on a generated facade
 
-- Goal: error mapping works for replication output.
-- Find `function Remotes.Buy` in `examples/shop/out/shared/server/ShopRemotes.luau`
-  (`grep -n "function Remotes.Buy" …`) and map a line inside its body:
+- **Status: PARTIAL — part A PASSED, part B blocked by BUG J (now fixed).**
+  `mint map` resolved a generated facade line to `Shop.mint:14:1`. Part B could
+  not be judged because the server produced no error text at all to map
+  (BUG J); re-run part B against the fixed build.
+- Goal: error mapping works for replication output, both from the CLI and from a
+  real Studio traceback.
 
-  ```sh
-  grep -n "function Remotes.Buy" examples/shop/out/shared/server/ShopRemotes.luau
-  mint map examples/shop/out/shared/server/ShopRemotes.luau:<that line + 2>:5
-  ```
+#### Part A — the CLI, no Studio needed
 
-  Expect `examples/shop/src/server/Shop.mint:14:1`, the handler's first body
-  line. Verified in the sandbox — but do not hardcode the generated line number:
-  it moves whenever a remote is added, which is exactly the kind of stale
-  instruction that makes a passing step look broken.
-- Then, in Studio, trigger a real Luau error inside a remote handler and use
-  **Mint: Map Roblox Error** with the marshalled path and line. Expect the
-  editor to open `Shop.mint` at the handler.
-- Report both results, including the exact Roblox error text.
+1. **Find a stub** in the generated facade:
+
+   ```sh
+   grep -n "function Remotes.Buy" examples/shop/out/shared/server/ShopRemotes.luau
+   ```
+
+   Note the line number it prints; the body starts two lines below.
+2. **Map a line inside the body** (substitute the number you saw + 2):
+
+   ```sh
+   mint map examples/shop/out/shared/server/ShopRemotes.luau:<line + 2>:5
+   ```
+
+3. **Expect** `examples/shop/src/server/Shop.mint:14:1` — the handler's first
+   body line. Verified in the sandbox. Do **not** hardcode the generated line:
+   it moves whenever a remote is added, which is the kind of stale instruction
+   that makes a passing step look broken.
+
+#### Part B — a real Studio traceback
+
+4. **Produce a real error** from a remote handler in a debug build. S31 steps 1–5
+   are the cheapest way; any handler that throws works.
+5. **Copy the marshalled path and line** from the server's `[mint net]` warning:
+
+   ```
+   [mint net] Shop.Buy handler error: boom
+   Stack Begin
+   Script '…/ServerCode/server/Shop', Line NN
+   Stack End
+   ```
+
+6. **Run `Mint: Map Roblox Error`** from the command palette (VS Code). It
+   prompts for the script path and line; paste the `Script '…'` value and `NN`
+   from step 5.
+7. **Expect** the editor to open `examples/shop/src/server/Shop.mint` at the
+   `Buy` handler — not the generated `Shop.luau`.
+
+#### What to report
+
+The exact `mint map` output for part A, and for part B the full server warning
+block plus whether the editor opened the `.mint` file at the right handler.
 
 ### S34 — editor support for `@remote`
 
-- Goal: the VSIX handles the new annotation.
-- `cd extension && npm ci && npm test && npm run package`, install the VSIX,
-  reload.
-- In a `.mint` file: confirm `@remote` highlights as an annotation, and that
-  the two completions fire:
-  - `@remote(` offers `to`, `timeout`, `reliable` (and filters as you type:
-    `@remote(ti` offers only `timeout`);
-  - `@remote(to = ` offers `player`, `all`, `except`.
-  - `Shop.` on the opposite side completes only remote names from `mint
-    schema`, not class members.
-- Both are covered by Node tests, which pin the offered items and the filtered
-  results exactly; what they cannot show is that VS Code renders them or that
-  the grammar paints `@remote` — that is what this step is for. Highlighting is
-  generic (`meta.annotation.mint` matches any `@name(`), so if a *different*
-  annotation highlights and `@remote` does not, the renderer is at fault, not
-  the grammar.
-- Confirm **Mint: Map Roblox Error** works on a path from S33.
-- Report VS Code version, whether completion offered only remotes, and anything
-  that looked wrong.
+- **Status: open.** Needs VS Code; nothing here can install an extension.
+- Goal: the VSIX handles the `@remote` annotation as well as the language does.
+
+#### Setup
+
+1. **Build and install the extension.** From the repo root:
+
+   ```sh
+   cd extension
+   npm ci          # first time only
+   npm test        # expect: # fail 0
+   npm run package # writes mint-language-<version>.vsix
+   ```
+
+2. **Install the VSIX:** in VS Code, *Extensions → ⋯ → Install from VSIX…*,
+   choose the file, then **reload the window** (Command Palette →
+   *Developer: Reload Window*). Reloading matters: the grammar and providers are
+   registered at activation.
+3. **Open a `.mint` file that declares a remote**, e.g.
+   `examples/shop/src/server/Shop.mint`. Make sure the status bar says the
+   language is **Mint**, not Luau or Plain Text — a wrong language mode makes
+   every check below fail for the wrong reason.
+
+#### Checks
+
+4. **Highlighting.** `@remote` should be painted as an annotation, the same as
+   `@shared` / `@server`. The grammar matches any `@name(` generically
+   (`meta.annotation.mint`), so if `@shared` highlights but `@remote` does not,
+   the bug is in rendering, not in the grammar.
+5. **Argument names.** Place the cursor inside the parentheses of `@remote(`
+   and trigger completion (Ctrl+Space). Expect exactly `to`, `timeout`,
+   `reliable`. Type `ti` first and expect it narrowed to `timeout` alone.
+6. **Target values.** In `@remote(to = `, expect exactly `player`, `all`,
+   `except`. Type `al` and expect only `all`.
+7. **Remote names on the opposite side.** In a client file, type `Shop.` and
+   expect only the remote names from `mint schema` — `Buy`, `GetPrice`, `Greet`
+   — and **not** class members like `new` or `Revenue`. When a remote is
+   decorated with `register`, the completion also emits a handler skeleton.
+8. **Error mapping.** Command Palette → **Mint: Map Roblox Error**, paste a
+   script path and line from S33 part B. Expect the editor to open the `.mint`
+   file at the handler.
+
+#### What to report
+
+VS Code version, the exact completion lists you saw for steps 5–7, whether
+step 4 held, and anything that looked wrong. If a completion is missing, say
+whether `npm test` passed — the Node tests pin the offered items exactly, so a
+green suite plus an empty popup points at the editor, not at the provider.
 
 ### S35 — Lune end-to-end, both modes
 
@@ -921,70 +1099,234 @@ an `ItemSlot` enum.
 
 ### S36 — debug bootstrap and `bootstrap = false`
 
-- Goal: the documented manual loading path works.
-- Set `bootstrap = false` in `examples/shop/mint.config`, rebuild. The generated
-  bootstrap files disappear, so the game raises errors until each side calls the
-  loader itself. Add to a server Script:
+- **Status: PASSED** (Studio 0.745.0.7451137, debug build). With no generated
+  bootstrap the game raised until each side called the loader itself; with the
+  two calls in place the remotes came up on both sides, `load()` twice was
+  harmless, and the client saw the three `Hud.*` remotes declared by the server.
+- Goal: the documented manual loading path works, and replaces the bootstrap
+  completely.
 
-  ```lua
-  local MintRemotes = require(game:GetService("ServerScriptService").ServerCode.MintRemotes)
-  MintRemotes.load()
-  ```
+#### Setup
 
-  and the equivalent on the client (`StarterPlayerScripts.ClientCode.MintRemotes`).
-- Expect S26–S29 to pass again with those two calls in place, and calling
-  `load()` twice to be harmless (it is idempotent).
-- Report whether anything was missing compared to the bootstrap path — in
-  particular whether the client saw the server-to-client remotes, since the
-  server loader is what declares them.
-- This is now also automated: `scripts/check-replication.sh` rebuilds with
-  `bootstrap = false`, asserts no `MintBootstrap.*` was emitted, and runs the
-  harness again (the harness calls `MintRemotes.load()` itself, so it exercises
-  the manual path). The Studio step is here because the harness cannot see the
-  *Roblox* bootstrap, only the loader.
+1. **Turn the bootstrap off.** In `examples/shop/mint.config` change the existing
+   line (there is only one; adding a second `bootstrap` key is `MINT0001`
+   duplicate-key):
+
+   ```
+   bootstrap = false
+   ```
+
+2. **Rebuild in debug:** `mint build examples/shop --mode debug`. Confirm the
+   bootstrap files are gone:
+
+   ```sh
+   ls examples/shop/out/server/ examples/shop/out/client/ | grep -i bootstrap
+   ```
+
+   Expect **no output**. The build still writes 15 files (21 minus the two
+   bootstraps and their four maps).
+
+3. **Add the server loader.** A **`Script`** under `ServerScriptService`:
+
+   ```lua
+   local MintRemotes = require(game:GetService("ServerScriptService").ServerCode.MintRemotes)
+   MintRemotes.load()
+   print("server remotes", require(game:GetService("ReplicatedStorage").SharedContent.Mint.Net).isDebug())
+   ```
+
+4. **Add the client loader.** A **`LocalScript`** under `StarterPlayerScripts`:
+
+   ```lua
+   local MintRemotes = require(game:GetService("StarterPlayerScripts").ClientCode.MintRemotes)
+   MintRemotes.load()
+   MintRemotes.load() -- deliberately twice: idempotent
+   print("client remotes loaded")
+   ```
+
+5. **Without step 3 or 4**, Play should raise on the first remote call with a
+   missing-instance error. That is the expected "no bootstrap" state and worth
+   seeing once; add the loaders back afterwards.
+
+#### What you should see
+
+6. **Server:** eight remotes under `ReplicatedStorage.MintRemotes` — three
+   `Shop.*`, three `Hud.*`, and the two the loader creates itself. The client
+   sees the same set once replication catches up (`task.wait(2)` before
+   counting).
+7. **The `Hud.*` remotes on the server prove the manual path.** Their handlers
+   live on the client, so the *facade* declares them; if they are missing on the
+   server, `Net.declare` did not run and every `Hud.Announce` will be silently
+   dropped.
+8. **`isDebug()` must print `true`** in a debug build. This is the one thing the
+   manual path must not lose: `Net.setDebug(true)` is emitted by the bootstrap,
+   so without a bootstrap **nothing sets the flag**. Add the line yourself:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   require(rs.SharedContent.Mint.Net).setDebug(true)
+   ```
+
+   `MintRemotes.load()` does not do it (it is the loader, not the bootstrap).
+   If S30 or S31 fail after this step while passing normally, a missing
+   `setDebug` is the first thing to check.
+9. **Re-run S26** (the remote listing) to confirm both sides are still complete.
+
+#### Revert
+
+10. `bootstrap = true` in `mint.config`, `mint build examples/shop`, and delete
+    the two loader scripts.
+
+#### What to report
+
+The remote listing from step 6 on both sides, whether step 5 raised as expected,
+and the `isDebug()` value from step 8.
 
 ### S37 — `reliable = false`
 
-- Goal: an unreliable remote still works, and a lost message is acceptable.
-- Add `reliable = false` to `Announce` in `examples/shop/src/client/Hud.mint`
-  (`@remote(to = all, text = { maxLen = 200 }, reliable = false)`), rebuild and
-  resync. Confirm in S26 that `Hud.Announce` is an **UnreliableRemoteEvent**.
-- Call `Hud.Announce("x")` from the server. Expect the clients to receive it.
-  Through the local loopback nothing is dropped, so this only proves the class
-  and the connection; the behaviour under loss is Roblox's, not ours.
-- Report the instance class of `Hud.Announce` from S26's listing, and whether the
-  message arrived. Analysis under both solvers and the Lune harness are already
-  green with this setting.
+- **Status: open.** The sandbox half is green (`reliable = false` reaches the
+  spec, the analyzer passes under both solvers, the harness still runs), so this
+  is a class-and-delivery confirmation in Studio.
+- Goal: an unreliable remote still works end to end, and the class is right.
+
+#### Setup
+
+1. **Mark the remote.** In `examples/shop/src/client/Hud.mint`, find the
+   `Announce` declaration and add `reliable = false`:
+
+   ```mint
+   @remote(to = all, text = { maxLen = 200 }, reliable = false)
+   static func Announce(text: string)
+   ```
+
+2. **Rebuild in debug:** `mint build examples/shop --mode debug`, sync, Play.
+
+#### Checks
+
+3. **The class.** From a **server** `Script`, list the folder:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local folder = rs:WaitForChild("MintRemotes")
+   for _, remote in folder:GetChildren() do
+       print(remote.Name, remote.ClassName)
+   end
+   ```
+
+   Expect `Hud.Announce  UnreliableRemoteEvent` and every other remote
+   `RemoteEvent` (or `RemoteFunction` for `Shop.GetPrice`).
+4. **Delivery.** From the same server Script:
+
+   ```lua
+   local Hud = require(rs.SharedContent.client.HudRemotes)
+   task.wait(2) -- let clients connect
+   Hud.Announce("x")
+   ```
+
+   A **client** `LocalScript` should already be listening:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local Hud = require(rs.SharedContent.client.HudRemotes)
+   Hud.Announce:Connect(function(text)
+       print("announce", text)
+   end)
+   ```
+
+   Expect `announce x` on every client. Through the local loopback nothing is
+   dropped, so this proves the class and the connection, not loss behaviour —
+   loss is Roblox's, not ours.
+5. **Revert** `reliable = false` and rebuild if you want the example back to its
+   shipping shape.
+
+#### What to report
+
+The full `Name ClassName` listing from step 3 (that answers S26's class question
+for the unreliable case too), and whether every client printed `announce x`.
+
+---
 
 ### S38 — `Net.dump()`
 
-- Goal: the report is useful on a real, busy server.
-- With the game running normally (a few joins, some `Buy` calls and one
-  deliberate bad call), print the report from the server and from a client:
+- **Status: open.** The shape is pinned by the harness; this step is about the
+  counts matching a live, busy session.
+- Goal: the report is useful on a real server.
 
-  ```lua
-  local rs = game:GetService("ReplicatedStorage")
-  print(require(rs.SharedContent.Mint.Net).dump())
-  ```
-- Expect one header line and one line per registered remote, sorted by name,
-  each with its kind, `rate <n>/<window>`, `timeout`, and the call / rejected /
-  error counts. The harness pins the shape, and this is a real line from it:
+#### Setup
 
-  ```
-  [mint net] server
-    Shop.Buy  event  rate 30/1s  timeout 10s  calls 7 rejected 4 errors 0
-  ```
+1. **Generate some traffic first.** With the example running (debug build), use
+   a client LocalScript to make a handful of good calls and one bad one:
 
-  The server should show the client-to-server remotes with calls, and the client
-  the server-to-client ones. `timeout` is the default 10s here because `Buy`
-  does not set one; `GetPrice` shows `5s`. A `rejected` count with no `calls` is
-  normal for a payload turned away before the handler.
-- Report both outputs verbatim. A remote missing from the server's list is S26;
-  counts that do not match what the session did are worth a bug.
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local Shop = require(rs.SharedContent.server.ShopRemotes)
+   task.wait(2)
+   for _ = 1, 5 do
+       Shop.Buy({ slot = "Weapon", id = "sword", count = 1 })
+   end
+   Shop.Buy({ slot = "NotASlot", id = "sword", count = 1 }) -- one rejected
+   print("price", Shop.GetPrice("shield") and Shop.GetPrice("shield").paid)
+   ```
+
+   Join with **two players** if you can, so `Hud.AnnounceExcept` has a real
+   exclusion to report.
+
+#### Checks
+
+2. **Print from the server** — a `Script` under `ServerScriptService`, or the
+   Command Bar (that is fine for a *read*, unlike S27's revenue question):
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   print(require(rs.SharedContent.Mint.Net).dump())
+   ```
+
+3. **Print from a client** — a `LocalScript`:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   print(require(rs.SharedContent.Mint.Net).dump())
+   ```
+
+4. **Expect** one header line, then one line per remote sorted by name:
+
+   ```
+   [mint net] server
+     Hud.Announce  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+     Hud.AnnounceExcept  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+     Hud.ShowMessage  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+     Shop.Buy  event  rate 30/1s  timeout 10s  calls 6 rejected 1 errors 0
+     Shop.GetPrice  request  rate 30/1s  timeout 5s  calls 1 rejected 0 errors 0
+     Shop.Greet  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+   ```
+
+   (Real output from the harness, with the step-1 traffic; your counts will
+   differ but the shape and the `rejected` arithmetic will not.)
+
+   - The **server** lists all six, because the loader declares the `Hud.*` ones
+     too — a `Hud.*` line with `calls 0` is correct, since its handler lives on
+     the client. What the server *records* is the client-to-server traffic, and
+     what the client *records* is the server-to-client traffic.
+   - `calls` counts every arrival including ones later rejected; `rejected`
+     counts those turned away before the handler. `6 calls, 1 rejected` for
+     `Buy` above is five good plus the bad one.
+   - `Shop.GetPrice` shows `timeout 5s`; everything else shows the default
+     `10s`, because only `GetPrice` sets `timeout`.
+   - With S31's temporary `error("boom")` in place, `errors` becomes non-zero —
+     that count is the release-safe signal for a contained handler error.
+5. **A remote missing from the server's list** means `Net.declare` did not run
+   (S26's failure mode). Counts that disagree with what the session actually did
+   are worth reporting as a bug.
+
+#### What to report
+
+Both outputs verbatim — the whole block, not a summary — plus what you actually
+did in step 1 so the counts can be checked against it.
 
 **Status of this file:** Studio round 1 is closed. 23 of 25 sections passed; the only open entries from that round are the two optional, owner-only items (S25 and the pinned-version check). Everything else has been verified on Studio 0.745.0.7451137 and/or VS Code 1.144.1.
 
-Replication round (S26–S38): **six passed** — S26, S27, S28, S29, S32 and S35. S30, S31, S33, S34, S36, S37 and S38 remain. Each is a Studio or editor check that cannot run in the sandbox.
+Replication round (S26–S38): **seven passed** — S26, S27, S28, S29, S32, S35, S36. S30 and S31 are partial (release half and isolation half passed; both blocked on bugs now fixed), S33 part A passed with part B blocked by the same fix. S34, S37 and S38 remain.
+
+Round 2 found two more bugs, both from one omission: **the generated bootstrap never called `Net.setDebug`**, so no build was ever in debug mode and a debug build behaved exactly like release. That is BUG I (S30: no client-side validation at the call site) and BUG J (S31: a throwing handler produced no server output), and it is why S33 part B had nothing to map. Fixed, with a test that fails on the old code and a traceback now captured with `xpcall` rather than lost to `pcall`. Each is a Studio or editor check that cannot run in the sandbox.
 
 The sandbox half is green and, since the first run of this round, has been extended where the round exposed a gap rather than only where it exposed a bug: `scripts/check-replication.sh` builds `examples/shop`, analyzes every generated file under both solvers and runs the Lune harness in both modes; `cargo test -p mint-core` covers the twelve rule codes, the warning and the goldens. Struct validation now rejects extra fields (D065) because writing S30 showed it did not; `invokeServer` no longer resumes its own caller (D064) because S28 hit it in Studio; the harness pins `Net.dump()`'s shape and exercises `reliable = false` and the `bootstrap = false` path.
 
@@ -994,14 +1336,13 @@ What these sections still add is the engine itself: replication between two real
 
 **What is left for the owner**, in the order worth doing them:
 
-| Step | What it needs | Why it is still open |
+| Step | Needs | Why it is still open |
 | --- | --- | --- |
-| S30 | `mint build examples/shop --mode release`, then a client script plus the server `Net.Violation` listener | assert-and-compare step: needs a release build and a second look in debug |
-| S31 | a temporary `error("boom")` in `Shop.mint`, then revert | needs an edit-and-revert the sandbox cannot observe in Studio |
-| S33 | `mint map` on a facade, and the editor's *Map Roblox Error* | needs Studio's own traceback and the installed VSIX |
+| S30 (debug half) | `mint build examples/shop --mode debug`, then a client LocalScript | BUG I broke the debug half; the fix needs confirming, and `isDebug()` should now print `true` |
+| S31 | a temporary `error("boom")` in `Shop.mint`, then revert | BUG J broke the logging; the fix needs confirming, and its output is what S33 part B maps |
+| S33 (part B) | the `[mint net]` traceback from S31 + *Map Roblox Error* | blocked on S31's output; part A already passed |
 | S34 | `npm ci && npm test && npm run package`, install the VSIX, reload | needs VS Code |
-| S36 | `bootstrap = false` + two manual `load()` calls | the loader half is already automated; the Roblox half needs Studio |
 | S37 | `reliable = false` on `Hud.Announce`, check the instance class | needs the DataModel to show an `UnreliableRemoteEvent` |
-| S38 | `Net.dump()` from a busy server and a client | needs live traffic; the output shape is now pinned by the harness |
+| S38 | `Net.dump()` under live traffic | needs a busy session; the shape is now pinned by the harness |
 
-S33 and S34 are the two that cannot be checked here at all — S33 needs a real Studio traceback and S34 needs an installed extension. S30, S31, S36, S37 and S38 have their sandbox halves already green, so they are mostly confirmation.
+S30's release half passed and stays passed — only the debug half needs the re-run. S33 and S34 are the two that cannot be checked here at all: S33 part B needs a real Studio traceback, S34 needs an installed extension. S30's debug half, S31 and S33 part B are not confirmations — they are the first look at behaviour that was previously dead, so expect something to surface. S37 and S38 have their sandbox halves green and are confirmations.

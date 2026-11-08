@@ -600,6 +600,7 @@ pub fn build_report_with_mode(
         if remote_enabled && facades_emitted && !modules.contains(&"Net") {
             modules.push("Net");
         }
+
         for names in &builtin_uses {
             for name in names {
                 if plugins.module(name).is_none() {
@@ -1065,6 +1066,10 @@ pub fn build_report_with_mode(
         outputs.push((registry_path, contents.into_bytes()));
     }
     if config.bootstrap {
+        // Whether any class declares a remote, i.e. whether the replication
+        // facades (and the `Net` they need) exist in this build. The bootstrap
+        // uses it to decide whether it may touch `Net` at all.
+        let has_remotes = index.has_remotes_at_least_one();
         let shared_root = crate::rojo::RojoMap::load(&root.join(&config.project))?
             .replicated_storage_child_for(&out.join("shared"));
         for side in [crate::config::Side::Server, crate::config::Side::Client] {
@@ -1128,6 +1133,28 @@ pub fn build_report_with_mode(
                 ));
             }
             contents.push_str(&format!("local Mint = {mint}\n"));
+            // Net's debug flag gates everything a developer needs in Studio and
+            // nothing a player should pay for: client-side validation that raises
+            // at the call site (so the traceback names the .mint line), the
+            // `[mint net]` handler-error warning with its traceback, and the
+            // violation warn. It defaults to false, and until this line existed
+            // nothing in generated code ever turned it on -- so a debug build
+            // behaved exactly like release no matter what `mode` said (BUG I, J).
+            // It must be set before the remotes load, so the very first call is
+            // already covered.
+            // Only when `Net` is actually in the build. It joins the runtime
+            // closure when a facade needs it, and a project with no remotes must
+            // not pay for it -- so requiring it here unconditionally would write a
+            // require for a file that was never emitted, and the project would
+            // fail at start-up. `has_remotes` is the same condition that put it in
+            // the closure.
+            if config.mode == crate::config::Mode::Debug && has_remotes {
+                let net = require_for(
+                    &out.join("shared/Mint/Net.luau"),
+                    &crate::config::Side::Shared,
+                )?;
+                contents.push_str(&format!("{net}.setDebug(true)\n"));
+            }
             // Remote handlers must exist before any phase runs, because a phase
             // handler may fire one immediately. `load()` is idempotent.
             let has_loader = if side == crate::config::Side::Server {

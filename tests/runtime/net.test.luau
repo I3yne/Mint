@@ -736,6 +736,123 @@ test("concurrent requests do not interfere", function()
     expectNoTaskViolation(h, "concurrent")
 end)
 
+test("a debug event handler that throws warns with a traceback", function()
+    -- BUG J: a handler calling error("boom") produced no server output in Studio.
+    -- The error was contained by pcall, and the warn that should have reported it
+    -- was gated on a debug flag nothing in generated code ever set. This asserts
+    -- the log itself: message, remote name, and a traceback that names a frame.
+    local h = harness()
+    h.Net.setDebug(true)
+    h.Net.handle(spec("Boom.Event", "event"), function()
+        error("boom")
+    end, 0)
+    local remote = h.state.remoteFolder:FindFirstChild("Boom.Event")
+    remote.onServerEvent(h.makePlayer("Lee"))
+    expect(#h.state.warnings == 1, "one warning, got " .. tostring(#h.state.warnings))
+    local message = h.state.warnings[1]
+    expect(string.find(message, "Boom.Event") ~= nil, "names the remote: " .. message)
+    expect(string.find(message, "boom") ~= nil, "carries the handler's message: " .. message)
+    -- A traceback, not just the message: `pcall` alone loses the stack, so the
+    -- runtime captures it with xpcall. Assert on a *second* line, because the
+    -- header wording differs between Lune ("file:line") and Roblox ("Stack
+    -- Begin"/"Stack End") and the contract is "the frames are there", not "the
+    -- header is spelled a particular way".
+    local _, newlines = string.gsub(message, "\n", "")
+    expect(newlines >= 1, "has a frame beyond the error line: " .. message)
+    -- The session must survive: the error was contained, not propagated.
+    local ok = pcall(function()
+        remote.onServerEvent(h.makePlayer("Max"))
+    end)
+    expect(ok, "the connection still works after a throwing handler")
+end)
+
+test("a debug request handler that throws warns and returns nil", function()
+    local h = harness()
+    h.Net.setDebug(true)
+    h.Net.handle(spec("Boom.Request", "request"), function()
+        error("bad request")
+    end, 0)
+    local remote = h.state.remoteFolder:FindFirstChild("Boom.Request")
+    local result = remote.OnServerInvoke(h.makePlayer("Nia"))
+    expect(result == nil, "a throwing request returns nil, got " .. tostring(result))
+    expect(#h.state.warnings == 1, "one warning")
+    expect(string.find(h.state.warnings[1], "bad request") ~= nil, h.state.warnings[1])
+end)
+
+test("release mode says nothing about a throwing handler", function()
+    -- The plan's split: debug diagnoses, release stays quiet. A release server
+    -- that warned on every contained error would be noise in production, and the
+    -- error count in `Net.dump` is the release-safe signal.
+    local h = harness()
+    h.Net.setDebug(false)
+    h.Net.handle(spec("Quiet.Boom", "event"), function()
+        error("boom")
+    end, 0)
+    local remote = h.state.remoteFolder:FindFirstChild("Quiet.Boom")
+    remote.onServerEvent(h.makePlayer("Ola"))
+    expect(#h.state.warnings == 0, "no warning in release")
+end)
+
+test("the debug flag defaults to off, so a build must set it explicitly", function()
+    -- BUG I and J in one assertion. `Net` ships with `debugMode = false` and only
+    -- `setDebug` changes it, so anything gated on debug is dead until something
+    -- turns it on. In a real build that something is the generated bootstrap
+    -- (`bootstrap_startup_contract` asserts the text); this pins the default,
+    -- because the *reason* the bug was invisible is that the harness set the flag
+    -- by hand and the bootstrap did not. If this ever flips to true the tests
+    -- below stop proving anything.
+    local h = harness()
+    expect(h.Net.isDebug() == false, "a fresh Net is not in debug mode")
+    local remote = h.state.remoteFolder:FindFirstChild("Shop.Buy")
+    if remote == nil then
+        h.Net.handle(spec("Shop.Buy", "event"), function() end, 1)
+        remote = h.state.remoteFolder:FindFirstChild("Shop.Buy")
+    end
+    -- A handler that throws, in the default mode: contained, and silent.
+    h.Net.handle(spec("Default.Boom", "event"), function()
+        error("boom")
+    end, 0)
+    local boom = h.state.remoteFolder:FindFirstChild("Default.Boom")
+    local ok = pcall(function()
+        boom.onServerEvent(h.makePlayer("Pat"))
+    end)
+    expect(ok, "a throwing handler never propagates")
+    expect(#h.state.warnings == 0, "and says nothing until debug is turned on")
+    h.Net.setDebug(true)
+    boom.onServerEvent(h.makePlayer("Pat"))
+    expect(#h.state.warnings == 1, "turning the flag on is what makes it speak")
+end)
+
+test("a debug client validates before sending, a release client sends", function()
+    -- The client half of BUG I. S30 saw a debug client send a bad payload anyway,
+    -- because `Net.setDebug` was never called by the bootstrap. This drives the
+    -- same stub a `.mint` call reaches: `fireServer` with a spec whose validator
+    -- rejects.
+    local function clientSide(debug)
+        local h = harness({ server = false })
+        h.Net.setDebug(debug)
+        local instance = makeInstance("RemoteEvent", "Shop.Buy")
+        h.state.remoteFolder.addChild(instance)
+        local bad = spec("Shop.Buy", "event", {
+            validate = function(): boolean
+                return false
+            end,
+        })
+        local raised = not pcall(function()
+            h.Net.fireServer(bad, { slot = "NotASlot" })
+        end)
+        return raised, #instance.fired
+    end
+
+    local debugRaised, debugSent = clientSide(true)
+    expect(debugRaised, "debug raises at the call site")
+    expect(debugSent == 0, "and nothing is sent, got " .. tostring(debugSent))
+
+    local releaseRaised, releaseSent = clientSide(false)
+    expect(not releaseRaised, "release does not raise: the server validates")
+    expect(releaseSent == 1, "release sends it, got " .. tostring(releaseSent))
+end)
+
 -- Each test already ran when it was registered above; this loop is what makes a
 -- failure surface. Returning true is the contract `tests/runtime/run.luau` needs.
 local failures = 0

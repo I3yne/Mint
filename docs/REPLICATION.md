@@ -141,6 +141,8 @@ scalars:
 | `Vector2`/`Vector3`/`CFrame`/`Color3` | `typeof`, every component finite; `Color3` in [0, 1] |
 | Mint `enum` | membership in the enum's values |
 | Mint `struct` | table, no metatable, **exact** field set (`hasExactFields` walks the keys and compares the count, so an extra key is rejected, not just a missing one), each field recursively |
+
+A metatable cannot cross a remote: Roblox's own documentation says "if a table has a metatable, all of the metatable information is lost in the transfer". So the `no metatable` check can only ever fire on the **sending** side, before serialization — which means it fires on a client in debug mode and never on the server. A client that sends `setmetatable({...}, {})` in release delivers a plain table that passes every server check. This is not a hole to close (the metatable is dropped, so nothing dangerous arrives); it is a reason not to treat the metatable case as a server-side security test. See D068.
 | `T?` | `nil` or `T` |
 | `{T}` | array shape only, `#v <= maxCount`, each element |
 | `Instance` | **rejected** (`MINT1004`): send an id and look it up |

@@ -68,6 +68,24 @@ impl Project {
     fn exists(&self, relative: &str) -> bool {
         self.root.join(relative).exists()
     }
+
+    /// Overrides `mode` in the generated config. The template ships debug, so
+    /// only release needs an override today.
+    fn mode(&mut self, mode: &str) {
+        let path = self.root.join("mint.config");
+        let config = fs::read_to_string(&path).expect("read config");
+        let updated: String = config
+            .lines()
+            .map(|line| {
+                if line.trim_start().starts_with("mode") {
+                    format!("mode = {mode}\n")
+                } else {
+                    format!("{line}\n")
+                }
+            })
+            .collect();
+        fs::write(path, updated).expect("write config");
+    }
 }
 
 impl Drop for Project {
@@ -426,4 +444,83 @@ end
     // not be copied: paying for `Net` in every project would be a regression.
     assert!(!project.exists("out/server/MintRemotes.luau"));
     assert!(!project.exists("out/shared/Mint/Net.luau"));
+}
+
+/// D067: the bootstrap is where `Net`'s debug flag gets turned on, because
+/// `debugMode` defaults to false and nothing else in generated code sets it.
+/// Without it every debug-only behaviour is dead in a real build -- which is
+/// exactly what Studio round 2 found (BUG I and J).
+#[test]
+fn a_debug_build_turns_nets_debug_flag_on_from_the_bootstrap() {
+    let project = Project::new(
+        "debug-flag",
+        &[(
+            "Plain.mint",
+            r#"--!strict
+@server
+className Plain
+
+@remote
+static func Ping(player: Player, text: string)
+    print(text)
+end
+"#,
+        )],
+    );
+    project.build().expect("builds");
+    assert!(
+        project.exists("out/shared/Mint/Net.luau"),
+        "a facade needs Net, so it must be emitted"
+    );
+    for side in ["server", "client"] {
+        let bootstrap = project.read(&format!("out/{side}/MintBootstrap.{side}.luau"));
+        assert!(
+            bootstrap.contains("setDebug(true)"),
+            "{side} debug bootstrap must turn Net's debug flag on:\n{bootstrap}"
+        );
+        // Before the remotes load: the first forwarded call must already be
+        // validated, and the first handler must already report its errors.
+        if let Some(load_at) = bootstrap.find("MintRemotes.load()") {
+            assert!(
+                bootstrap.find("setDebug(true)").unwrap() < load_at,
+                "{side} must set the flag before loading remotes:\n{bootstrap}"
+            );
+        }
+        // And after the runtime is required, or there is no `Net` to call.
+        assert!(
+            bootstrap.find("local Mint = ").unwrap() < bootstrap.find("setDebug(true)").unwrap(),
+            "{side} must set the flag after requiring the runtime:\n{bootstrap}"
+        );
+    }
+}
+
+/// The same project built for release must not carry the debug line: release
+/// stays quiet, and a release server that logged every contained error would be
+/// noise in production (D067).
+#[test]
+fn a_release_build_leaves_nets_debug_flag_alone() {
+    let mut project = Project::new(
+        "release-flag",
+        &[(
+            "Plain.mint",
+            r#"--!strict
+@server
+className Plain
+
+@remote
+static func Ping(player: Player, text: string)
+    print(text)
+end
+"#,
+        )],
+    );
+    project.mode("release");
+    project.build().expect("builds");
+    for side in ["server", "client"] {
+        let bootstrap = project.read(&format!("out/{side}/MintBootstrap.{side}.luau"));
+        assert!(
+            !bootstrap.contains("setDebug"),
+            "{side} release bootstrap must not enable debug flags:\n{bootstrap}"
+        );
+    }
 }

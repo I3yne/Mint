@@ -2055,6 +2055,22 @@ fn bootstrap_startup_contract() {
         )
     };
     let (debug_server, debug_client) = build("debug");
+    // This fixture declares no remotes, so `Net` is not part of the build. The
+    // bootstrap must therefore not mention it: an unconditional `setDebug`
+    // require wrote a require for a file that was never emitted, and
+    // `check-startup.sh` caught the project failing at start-up with
+    // "No such file or directory" from inside the bootstrap. The case *with*
+    // remotes is covered by `examples/shop` and by the e2e harness.
+    assert!(
+        !root.join("out/shared/Mint/Net.luau").is_file(),
+        "a project with no remotes must not emit Net"
+    );
+    for (side, text) in [("server", &debug_server), ("client", &debug_client)] {
+        assert!(
+            !text.contains("setDebug"),
+            "{side} bootstrap must not touch Net when the build has no remotes:\n{text}"
+        );
+    }
     for (side, text) in [("server", &debug_server), ("client", &debug_client)] {
         assert!(
             !text.contains("game.Loaded"),
@@ -2093,11 +2109,25 @@ fn bootstrap_startup_contract() {
         !debug_server.contains("WaitForChild") && !debug_server.contains("FindFirstChild"),
         "the server has no shared root to wait for:\n{debug_server}"
     );
+    // Net's debug flag gating. It defaults to false and nothing else in
+    // generated code sets it, so a bootstrap that forgets this line makes a
+    // debug build behave exactly like release -- no client-side validation at
+    // the call site (BUG I) and no `[mint net]` handler-error warning (BUG J).
+
     // Release keeps the same control flow but stays quiet.
     let (release_server, release_client) = build("release");
     assert!(!release_server.contains("setStartupTrace"));
     assert!(!release_client.contains("setStartupTrace"));
+    assert!(
+        !release_server.contains("setDebug") && !release_client.contains("setDebug"),
+        "release must not enable debug flags: \n{release_server}\n{release_client}"
+    );
+
     assert!(release_client.contains("WaitForChild(\"SharedContent\", 5)"));
+    assert!(
+        !root.join("out/shared/Mint/Net.luau").is_file(),
+        "release pays nothing for Net when there are no remotes"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 

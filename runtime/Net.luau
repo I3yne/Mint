@@ -167,10 +167,18 @@ local function validateCall(spec: Spec, args: { any }, expected: number): boolea
     return spec.validate(args)
 end
 
-local function handlerError(spec: Spec, entry: Stats, trace: any)
+-- A handler that throws is contained (the `pcall` in the wrapper) and, in debug,
+-- reported with a traceback. `pcall` alone loses the stack, so the traceback is
+-- captured inside the `pcall` with `xpcall` at the call site and handed here --
+-- a `debug.traceback()` called now would describe this function, not the throw.
+local function handlerError(spec: Spec, entry: Stats, trace: any, stack: string?)
     entry.errors += 1
     if debugMode then
-        warn(string.format("[mint net] %s handler error: %s", spec.name, tostring(trace)))
+        local detail = tostring(trace)
+        if stack and #stack > 0 then
+            detail = detail .. "\n" .. stack
+        end
+        warn(string.format("[mint net] %s handler error: %s", spec.name, detail))
     end
 end
 
@@ -197,9 +205,18 @@ local function handleServer(spec: Spec, fn: (...any) -> any, expected: number)
                 reportViolation(player, spec.name, "invalid arguments")
                 return nil
             end
-            local outcome = table.pack(pcall(fn, player, table.unpack(args, 1, args.n)))
+            local stack = ""
+            local outcome = table.pack(xpcall(
+                fn,
+                function(err: any): any
+                    stack = debug.traceback(tostring(err), 2)
+                    return err
+                end,
+                player,
+                table.unpack(args, 1, args.n)
+            ))
             if not outcome[1] then
-                handlerError(spec, entry, outcome[2])
+                handlerError(spec, entry, outcome[2], stack)
                 return nil
             end
             -- Request/response replies are not validated on the way out: the
@@ -221,9 +238,18 @@ local function handleServer(spec: Spec, fn: (...any) -> any, expected: number)
                 reportViolation(player, spec.name, "invalid arguments")
                 return
             end
-            local outcome = table.pack(pcall(fn, player, table.unpack(args, 1, args.n)))
+            local stack = ""
+            local outcome = table.pack(xpcall(
+                fn,
+                function(err: any): any
+                    stack = debug.traceback(tostring(err), 2)
+                    return err
+                end,
+                player,
+                table.unpack(args, 1, args.n)
+            ))
             if not outcome[1] then
-                handlerError(spec, entry, outcome[2])
+                handlerError(spec, entry, outcome[2], stack)
             end
         end)
         connections[#connections + 1] = connection
@@ -254,9 +280,17 @@ local function handleClient(spec: Spec, fn: (...any) -> any, expected: number)
                 reportViolation(Players.LocalPlayer :: Player, spec.name, "invalid arguments from server")
                 return
             end
-            local outcome = table.pack(pcall(fn, table.unpack(args, 1, args.n)))
+            local stack = ""
+            local outcome = table.pack(xpcall(
+                fn,
+                function(err: any): any
+                    stack = debug.traceback(tostring(err), 2)
+                    return err
+                end,
+                table.unpack(args, 1, args.n)
+            ))
             if not outcome[1] then
-                handlerError(spec, entry, outcome[2])
+                handlerError(spec, entry, outcome[2], stack)
             end
         end)
         connections[#connections + 1] = connection

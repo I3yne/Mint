@@ -9,14 +9,37 @@ local game = {
     IsLoaded = function() return false end,
     Loaded = { Wait = function() table.insert(warnings, "waited for game") end },
     GetService = function(_, name)
-        if name == "RunService" then return { IsClient = function() return false end } end
+        if name == "RunService" then
+            return { IsClient = function() return false end, IsServer = function() return true end }
+        end
+        -- The debug bootstrap turns `Net`'s debug flag on (D067), which loads the
+        -- runtime, which asks for the services it binds at module scope. These are
+        -- the minimum a headless `Net` needs before anything is called.
+        if name == "Players" then
+            return {
+                LocalPlayer = nil,
+                GetPlayers = function() return {} end,
+                PlayerRemoving = { Connect = function() return { Disconnect = function() end } end },
+            }
+        end
         assert(name == "ReplicatedStorage", "unexpected service " .. name)
         -- The client bootstrap finds its shared root here; the server must never
         -- touch game.Loaded (S07 regression).
+        --
+        -- The debug bootstrap now also requires `SharedContent.Mint.Net` to turn
+        -- its debug flag on (D067), so the root has to resolve one level deeper.
+        -- The node is a marker the `require` shim below recognises by identity;
+        -- a bare `{}` made this a "No such file or directory" when the shim
+        -- string-matched a nil path.
+        local net = { Name = "Net", mintModule = "Net" }
+        local shared = {
+            Name = "SharedContent",
+            Mint = { Name = "Mint", Net = net },
+        }
         return {
             Name = "ReplicatedStorage",
-            FindFirstChild = function(_, child) return child == "SharedContent" and {} or nil end,
-            WaitForChild = function(_, child) return child == "SharedContent" and {} or nil end,
+            FindFirstChild = function(_, child) return child == "SharedContent" and shared or nil end,
+            WaitForChild = function(_, child) return child == "SharedContent" and shared or nil end,
         }
     end,
 }
@@ -35,7 +58,27 @@ local function load(name)
     elseif name == "Trove" then path = "out/shared/Mint/vendor/Trove.luau"
     else path = "out/shared/Mint/" .. name .. ".luau" end
     local chunk = assert(loadstring(fs.readFile(path), "@" .. name))
-    local globals = { task = task, game = game, print = capturePrint, script = { GetAttribute = function() return false end }, warn = function(msg) table.insert(warnings, msg) end, require = function(path)
+    -- `script.Parent.Services` is how a runtime module reaches its sibling, so
+    -- the fake `script` needs a `Parent` that can hand one back. Only the
+    -- modules that ask for a sibling resolve; anything else is a test bug.
+    local siblings = { Services = "Services" }
+    local scriptNode = {
+        GetAttribute = function() return false end,
+        Parent = setmetatable({}, {
+            __index = function(_, key)
+                return siblings[key] and { mintModule = siblings[key] } or nil
+            end,
+        }),
+    }
+    local globals = { task = task, game = game, print = capturePrint, script = scriptNode, warn = function(msg) table.insert(warnings, msg) end, require = function(path)
+        -- A generated require is either a module node from the fake tree (the
+        -- bootstrap asks for `SharedContent.Mint.Net` this way) or a name the
+        -- fixture already maps.
+        if type(path) == "table" then
+            local name = path.mintModule
+            assert(name, "an unmapped module node was required")
+            return load(name)
+        end
         local dependency = string.match(path, "([^/]+)$")
         assert(dependency, path)
         return load(dependency)

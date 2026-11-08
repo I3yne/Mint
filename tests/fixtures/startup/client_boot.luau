@@ -21,10 +21,19 @@ local function runBootstrap(root_present)
             return root_present and { Name = child } or nil
         end,
     }
-    local runService = { IsClient = function() return true end }
+    local runService = { IsClient = function() return true end, IsServer = function() return false end }
+    -- A debug client bootstrap also loads `Net` to turn its debug flag on (D067),
+    -- and `Net` binds these services at module scope. Headless, they need only
+    -- enough shape to survive that.
+    local players = {
+        LocalPlayer = nil,
+        GetPlayers = function() return {} end,
+        PlayerRemoving = { Connect = function() return { Disconnect = function() end } end },
+    }
     local game = { GetService = function(_, name)
         if name == "ReplicatedStorage" then return replicated end
         if name == "RunService" then return runService end
+        if name == "Players" then return players end
         error("unexpected service " .. name)
     end }
     local function load(name)
@@ -43,10 +52,25 @@ local function runBootstrap(root_present)
         setfenv(chunk, setmetatable({
             task = task,
             game = game,
-            script = { Parent = {}, GetAttribute = function() return false end },
+            -- `script.Parent.Services` is how a runtime module reaches its sibling;
+            -- a bare `{}` cannot answer for one.
+            script = {
+                GetAttribute = function() return false end,
+                Parent = setmetatable({}, {
+                    __index = function(_, key)
+                        return key == "Services" and { mintModule = "Services" } or nil
+                    end,
+                }),
+            },
             print = function(...) table.insert(printed, table.concat({ ... }, " ")) end,
             warn = function(message) table.insert(warnings, message) end,
-            require = function(path) return load(string.match(path, "([^/]+)$")) end,
+            require = function(path)
+                if type(path) == "table" then
+                    assert(path.mintModule, "an unmapped module node was required")
+                    return load(path.mintModule)
+                end
+                return load(string.match(path, "([^/]+)$"))
+            end,
         }, { __index = getfenv() }))
         loaded[name] = chunk() or true
         return loaded[name]

@@ -318,16 +318,29 @@ buy.onServerEvent(alice, { slot = "NotASlot", id = "sword", count = 1 })
 -- An extra field: the validator compares the key count, so a client cannot
 -- smuggle a key the handler might later read.
 buy.onServerEvent(alice, { slot = "Weapon", id = "sword", count = 1, bonus = 999 })
--- A metatable cannot pose as a plain struct.
-buy.onServerEvent(alice, setmetatable({ slot = "Weapon", id = "sword", count = 1 }, {}))
 -- A string over `maxLen`.
 buy.onServerEvent(alice, { slot = "Weapon", id = string.rep("x", 300), count = 1 })
+-- A metatable is NOT in this list, and deliberately so: Roblox drops metatables
+-- when it serializes a remote argument, so by the time the server sees the table
+-- it is plain and passes. The harness handing the metatable straight to
+-- `onServerEvent` models something the engine never delivers, and asserting on it
+-- here would have certified a security property that does not exist. The check
+-- still runs where it can -- on the sending side, before serialization -- and
+-- `Net.fireServer` in debug is what exercises it (see the client section below).
 
 expect(Shop.Revenue() == revenueBefore, "no invalid payload reached the handler")
--- One report, not four: the signal is throttled per player+remote to one per
+-- One report, not three: the signal is throttled per player+remote to one per
 -- second so a flood cannot spam the game's logger. The handler staying untouched
 -- above is the security property; the count is only the notification.
 expect(#violations == 1, "the rejections were reported once, got " .. #violations)
+
+-- The generated bootstrap is what Studio actually runs, and it is where the
+-- debug flag has to be turned on: `Net.setDebug` defaults to false and nothing
+-- else calls it, so a bootstrap that forgets it makes debug behave exactly like
+-- release (BUG I and J). That contract is asserted in
+-- `crates/mint-cli/tests/bootstrap_debug_flag.rs`, because executing the
+-- bootstrap here would mean mocking every instance API the start-up phases use;
+-- the flag's *effect* is covered by the debug/release cases in this file.
 
 -- ---------------------------------------------------------------------------
 -- Client: the same tree, the other `Net`.
@@ -428,12 +441,22 @@ local function freshClient()
 end
 
 local debugClient = freshClient()
+-- Set by hand here because this harness wires its own side. In a real build the
+-- generated bootstrap does it; `bootstrap_startup_contract` in the CLI tests
+-- asserts that, because executing a real bootstrap would mean mocking every
+-- instance API the start-up phases touch.
 debugClient.cache["out/shared/Mint/Net.luau"].setDebug(true)
 local debugFacade = debugClient.load("out/shared/server/ShopRemotes.luau")
 local raised = not pcall(function()
     debugFacade.Buy({ slot = "NotASlot", id = "sword", count = 1 })
 end)
 expect(raised, "debug raises at the call site for an invalid payload")
+-- The metatable check belongs here and only here: it must fire before the
+-- arguments are serialized, so the sending side is the single place it can work.
+local metatableRejected = not pcall(function()
+    debugFacade.Buy(setmetatable({ slot = "Weapon", id = "sword", count = 1 }, {}))
+end)
+expect(metatableRejected, "debug rejects a metatable before it leaves the client")
 
 local releaseClient = freshClient()
 releaseClient.cache["out/shared/Mint/Net.luau"].setDebug(false)
