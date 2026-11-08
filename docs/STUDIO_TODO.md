@@ -591,6 +591,9 @@ an `ItemSlot` enum.
 
 ### S26 — Studio loads the generated remotes
 
+- **Status: PASSED** (Studio 0.745.0.7451137, debug build). All six remotes were
+  present on both sides, including the three `Hud.*` declared on the server.
+
 - Goal: `MintRemotes.load()` runs on both sides and every remote exists.
 - Open `shop.rbxlx` and press Play. From the server Command Bar:
 
@@ -610,8 +613,6 @@ an `ItemSlot` enum.
   `Hud.*` on the server means `Net.declare` did not run; a client missing any of
   them means replication had not caught up when you looked (re-check after
   `task.wait(2)`).
-- **Status: PASSED** (Studio 0.745.0.7451137, debug build). All six remotes were
-  present on both sides, including the three `Hud.*` declared on the server.
 
 ### S27 — client to server event
 
@@ -990,3 +991,17 @@ The sandbox half is green and, since the first run of this round, has been exten
 What these sections still add is the engine itself: replication between two real clients, Studio's analyzer on the generated tree, and the editor's view of `@remote`. Two steps above were rewritten after their instructions were found to be wrong in a way no offline check could catch — a step that is wrong on paper passes silently in CI and fails on the owner's machine, which is the worst place to spend the round.
 
 **Both bugs from the first pass are closed and re-verified:** BUG G (the `task.spawn` message) by three clean S28 runs, BUG H (the Command Bar reading `0`) by S27 reading revenue from a `Script` and getting 25.
+
+**What is left for the owner**, in the order worth doing them:
+
+| Step | What it needs | Why it is still open |
+| --- | --- | --- |
+| S30 | `mint build examples/shop --mode release`, then a client script plus the server `Net.Violation` listener | assert-and-compare step: needs a release build and a second look in debug |
+| S31 | a temporary `error("boom")` in `Shop.mint`, then revert | needs an edit-and-revert the sandbox cannot observe in Studio |
+| S33 | `mint map` on a facade, and the editor's *Map Roblox Error* | needs Studio's own traceback and the installed VSIX |
+| S34 | `npm ci && npm test && npm run package`, install the VSIX, reload | needs VS Code |
+| S36 | `bootstrap = false` + two manual `load()` calls | the loader half is already automated; the Roblox half needs Studio |
+| S37 | `reliable = false` on `Hud.Announce`, check the instance class | needs the DataModel to show an `UnreliableRemoteEvent` |
+| S38 | `Net.dump()` from a busy server and a client | needs live traffic; the output shape is now pinned by the harness |
+
+S33 and S34 are the two that cannot be checked here at all — S33 needs a real Studio traceback and S34 needs an installed extension. S30, S31, S36, S37 and S38 have their sandbox halves already green, so they are mostly confirmation.
