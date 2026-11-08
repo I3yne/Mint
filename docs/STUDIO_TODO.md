@@ -878,15 +878,23 @@ server Script and a client LocalScript in the debug build (expect `true` twice).
    message and a traceback naming the `.mint` line:
 
    ```
-   [mint net] Shop.Buy handler error: boom
+   [mint net] Shop.Buy handler error: …/ServerCode/server/Shop:15: boom
    Stack Begin
-   Script '…/ServerCode/server/Shop', Line NN
+   Script '…/ServerCode/server/Shop', Line 15
    Stack End
    ```
 
-   `NN` is the generated line for your inserted `error("boom")`. Feed that
-   `Script` path and line to **Mint: Map Roblox Error** and it must open
-   `Shop.mint` at the `Buy` handler — that is the S33 part B check.
+   The first line is the summary the runtime builds: `[mint net]`, the remote's
+   qualified name, `handler error:`, then the error object — which on Roblox
+   already carries the script path and line. The frames follow from
+   `debug.traceback`. The exact line number (`15` above) is the generated line
+   for your inserted `error("boom")`; check it with
+   `grep -n 'error("boom")' examples/shop/out/server/server/Shop.luau`.
+
+   Feed that `Script` path and line to **Mint: Map Roblox Error** and it must
+   open `Shop.mint` at the `Buy` handler — that is the S33 part B check.
+   `mint map` resolves the same pair to `Shop.mint:15:5` for the sandbox build of
+   this exact edit, so a mismatch on your line is the interesting result.
 6. **Client output:** `the client call returned normally`. An event has no
    return value to receive; the error never reaches the caller.
 7. **The session survives.** Call a *different* remote afterwards
