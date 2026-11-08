@@ -615,10 +615,13 @@ an `ItemSlot` enum.
 
 ### S27 — client to server event
 
-- **Status: PARTIAL — the event works; the revenue read-back does not (BUG H).**
-  The handler ran exactly once and printed `[shop] <name> bought sword x2`, so
-  the client-to-server path is confirmed. A server Command Bar `Revenue()`
-  printed `0`, which this section below now explains and corrects.
+- **Status: PARTIAL — the event works; the revenue read-back was measured the
+  wrong way (BUG H).** The handler ran exactly once and printed
+  `[shop] <name> bought sword x2`, so the client-to-server path is confirmed.
+  A server Command Bar `Revenue()` printed `0`. That is the Command Bar's
+  separate VM, not the handler: the harness drives the same path and sees 25 in
+  static state. The read-back below now uses a `Script`; **re-run that one part
+  and this becomes a pass** — nothing else in this section needs repeating.
 - Goal: `Shop.Buy` arrives with the player the engine supplied.
 - In a **LocalScript** under `StarterPlayerScripts` (or the client Command Bar):
 
@@ -665,7 +668,9 @@ an `ItemSlot` enum.
 - **Status: PARTIAL — the reply is correct; the client logged a task error
   (BUG G, fixed).** `GetPrice("shield")` returned `price 40 shield`, but the
   client logged `Cannot call task.spawn on a thread that is already 'waiting'`
-  at `Net:366` about 3 s in. Re-run the re-verification below.
+  at `Net:366` about 3 s in. Re-run the re-verification below. (`Net:366` is
+  where it used to be — the fixed file is shorter, so a stack trace pointing
+  there would now be a different bug.)
 - Goal: `GetPrice` returns a value, and the timeout path returns `nil`.
 - Client:
 
