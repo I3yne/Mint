@@ -1080,6 +1080,14 @@ block plus whether the editor opened the `.mint` file at the right handler.
 
 - **Status: open.** Needs VS Code; nothing here can install an extension.
 - Goal: the VSIX handles the `@remote` annotation as well as the language does.
+- **Already verified here** (the completion engine called directly against the
+  compiled bundle, not just through its unit tests): `@remote(` offers
+  `to, timeout, reliable`; `@remote(ti` narrows to `timeout`; `@remote(to = `
+  offers `player, all, except`; `@remote(to = al` narrows to `all`; and from a
+  client file `Shop.` offers `Buy, GetPrice, Greet` with no `new` or `Revenue`.
+  So if a check below comes up empty in VS Code, the fault is in the extension
+  host, the language mode, or the activation — not in the logic. The VSIX also
+  passes `npm test` and builds clean.
 
 #### Setup
 
