@@ -1363,8 +1363,20 @@ for the unreliable case too), and whether every client printed `announce x`.
 
    - The **server** lists all six, because the loader declares the `Hud.*` ones
      too — a `Hud.*` line with `calls 0` is correct, since its handler lives on
-     the client. What the server *records* is the client-to-server traffic, and
-     what the client *records* is the server-to-client traffic.
+     the client. What the server *records* is the client-to-server traffic.
+   - The **client** lists **only the three it handles**, not all six — a module
+     only knows about remotes it has a spec for, and the client never handles
+     `Shop.*`. Real client output from the harness:
+
+     ```
+     [mint net] client
+       Hud.Announce  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+       Hud.AnnounceExcept  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+       Hud.ShowMessage  event  rate 30/1s  timeout 10s  calls 1 rejected 0 errors 0
+     ```
+
+     A client list containing `Shop.*` would mean the client is registering
+     handlers for remotes it should only be calling — worth reporting.
    - `calls` counts every arrival including ones later rejected; `rejected`
      counts those turned away before the handler. `6 calls, 1 rejected` for
      `Buy` above is five good plus the bad one.
