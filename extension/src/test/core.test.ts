@@ -35,6 +35,16 @@ test('diagnostics parse and UTF-16 column conversion', () => {
 });
 test('Roblox and Windows stack trace mapping paths', () => {
   assert.deepEqual(parseTrace("Script 'ReplicatedStorage.Shared.Hero', Line 12"), {path:'ReplicatedStorage.Shared.Hero', line:12, column:1});
+  // The exact shape a `[mint net]` handler-error warning carries in Studio: a
+  // dotted DataModel path, a line, then ": " and the error text. The trailing
+  // text must not become part of the path, or the Rojo lookup fails.
+  assert.deepEqual(parseTrace('ServerScriptService.ServerCode.server.Shop:15: boom'),
+    {path:'ServerScriptService.ServerCode.server.Shop', line:15, column:1});
+  // The same location without the error text, and with a column.
+  assert.deepEqual(parseTrace('ServerScriptService.ServerCode.server.Shop:15'),
+    {path:'ServerScriptService.ServerCode.server.Shop', line:15, column:1});
+  assert.deepEqual(parseTrace('ServerScriptService.ServerCode.server.Shop:15:5'),
+    {path:'ServerScriptService.ServerCode.server.Shop', line:15, column:5});
   assert.deepEqual(parseTrace('C:\\project\\out\\Hero.luau:9:4: error'), {path:'C:\\project\\out\\Hero.luau', line:9, column:4});
   const root = {name:'Game', children:[{name:'ReplicatedStorage', children:[{name:'Shared', children:[{name:'Hero',filePaths:['out/shared/Hero.luau']}]}]}]};
   assert.equal(resolveRojoPath(root, 'game.ReplicatedStorage.Shared.Hero'), 'out/shared/Hero.luau');

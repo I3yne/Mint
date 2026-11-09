@@ -196,7 +196,7 @@ remoteTimeout = 10
 | 2 | Only compiler-generated names reach handlers | only registered names connect; unknown instances are never read |
 | 3 | A client cannot crash the server | validation, `pcall` isolation, and limits enforced before iteration |
 | 4 | Rate limits are per player per remote | one token bucket per (remote, player), weakly keyed and cleaned on `PlayerRemoving` |
-| 5 | Server handler errors never return to the client | `pcall` result is discarded; a request returns `nil` |
+| 5 | Server handler errors never return to the client | `xpcall` result is discarded; a request returns `nil`; in debug the server warns `[mint net] <Remote> handler error: <message>` followed by the traceback frames, with the message appearing once (D069) |
 | 6 | Requests cannot leak partial values | the handler's return is passed through only on success |
 
 Known limits, stated rather than hidden: there is no replay protection and no

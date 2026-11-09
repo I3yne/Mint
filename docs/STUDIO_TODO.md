@@ -589,17 +589,41 @@ rojo build examples/shop/default.project.json -o shop.rbxlx
 `AnnounceExcept` to all but one), plus shared `Purchase`/`Receipt` structs and
 an `ItemSlot` enum.
 
+> **Never read runtime state from the Command Bar.** The Command Bar runs in its
+> own Lua VM with its own `require` cache, so `require(...Mint.Net).isDebug()`
+> there answers for a *different* `Net` than the one the bootstrap configured —
+> it printed `false` in a confirmed debug build (round 3), and a Command Bar
+> `require` of `Shop` printed revenue `0` in round 1 (BUG H). Every step that
+> inspects state — `isDebug()`, `Net.dump()`, a class's statics, `Violation` —
+> must run from a **`Script`** on the server or a **`LocalScript`** on the
+> client. Listing instances is safe from the Command Bar; asking a module what it
+> currently thinks is not.
+
 ### S26 — Studio loads the generated remotes
 
 - **Status: PASSED** (Studio 0.745.0.7451137, debug build). All six remotes were
   present on both sides, including the three `Hud.*` declared on the server.
 
 - Goal: `MintRemotes.load()` runs on both sides and every remote exists.
-- Open `shop.rbxlx` and press Play. From the server Command Bar:
+- Open `shop.rbxlx` and press Play. **Listing instances is the one thing that is
+  safe from the Command Bar** — it reads the DataModel, not a module's state, so
+  the Command Bar's separate VM does not matter here. (Asking a module a question
+  from the Command Bar *is* unsafe; see the note above S26.) From the server
+  Command Bar:
 
   ```lua
   local folder = game:GetService("ReplicatedStorage"):FindFirstChild("MintRemotes")
   print(folder, folder and #folder:GetChildren())
+  for _, child in folder:GetChildren() do print(child.Name, child.ClassName) end
+  ```
+
+  For the client half, use a **LocalScript** under `StarterPlayerScripts` — the
+  client Command Bar works for listing too, but a LocalScript also proves the
+  tree is there for real client code:
+
+  ```lua
+  local folder = game:GetService("ReplicatedStorage"):WaitForChild("MintRemotes", 5)
+  print("client sees", folder and #folder:GetChildren())
   for _, child in folder:GetChildren() do print(child.Name, child.ClassName) end
   ```
 - Expect the folder on **both** the server and the client, with six children:
@@ -620,7 +644,9 @@ an `ItemSlot` enum.
   the engine-supplied player, and revenue read `25` from a server `Script`. The
   earlier `0` was the Command Bar's separate VM (BUG H), not the handler.
 - Goal: `Shop.Buy` arrives with the player the engine supplied.
-- In a **LocalScript** under `StarterPlayerScripts` (or the client Command Bar):
+- In a **LocalScript** under `StarterPlayerScripts` (**not** the client Command
+  Bar — a `require` there resolves in a different VM, and the shared fixture
+  between the two cases is exactly what BUG H was):
 
   ```lua
   local rs = game:GetService("ReplicatedStorage")
@@ -728,14 +754,11 @@ an `ItemSlot` enum.
 
 ### S30 — validation, rate limit and the violation signal
 
-- **Status: PARTIAL — release half PASSED, debug half FAILED (BUG I).** In a
-  release build the server rejected every bad payload (no `[shop]` line, three
-  `violation` reports, the flood capped at 30/s with `rate limit`, no kick).
-  In a debug build the client raised **no** error at the call site and the server
-  still received the payloads, logging violations exactly as release did. Cause:
-  the generated bootstrap never called `Net.setDebug`, so the debug flag was
-  false on every side and debug behaved like release. Fixed; see the re-run at
-  the end.
+- **Status: PASSED** (Studio 0.745.0.7451137, round 3). Debug: the bad payload
+  raised at the call site — `invalid arguments for Shop.Buy`, stack naming the
+  LocalScript line — and the server logged **no** violation, because nothing was
+  sent. Release: three `invalid arguments` reports, at most 30 handler lines,
+  then `rate limit`, and no kick. BUG I is fixed and confirmed.
 - Goal: a malformed or flooding client is rejected without reaching user code,
   and `Net.Violation` reports it.
 
@@ -823,25 +846,28 @@ an `ItemSlot` enum.
   here.
 - **A debug build that behaves exactly like release** is BUG I's symptom, not a
   passing test. If step 6 produces a violation report instead of a call-site
-  error, the debug flag is off and `Net.isDebug()` in either side will say
-  `false`.
+  error, the debug flag is off. Check it with `isDebug()` in a **server
+  `Script`** and a **client `LocalScript`** — both should print `true`. Do not
+  check it from the Command Bar: that answers for a different module instance
+  and will print `false` even when the build is fine (round 3).
 
 #### What to report
 
 The full server output for the release run, whether step 6 raised at the call
-site, and the value of `require(rs.SharedContent.Mint.Net).isDebug()` on both a
-server Script and a client LocalScript in the debug build (expect `true` twice).
+site, and the value of `require(rs.SharedContent.Mint.Net).isDebug()` from a
+**server `Script`** and a **client `LocalScript`** in the debug build (expect
+`true` twice). A `false` from either of those is a real failure; a `false` from
+the Command Bar means nothing at all, because it reads a different module
+instance.
 
 ### S31 — handler errors stay on the server
 
-- **Status: PARTIAL — isolation PASSED, logging FAILED (BUG J).** A handler
-  calling `error("boom")` was contained: the client call returned normally, other
-  remotes kept working, the game did not stop, and `GetPrice` returned `nil` at
-  the call site. But the server printed **nothing at all** — no error text, no
-  `[mint net]` hint, no traceback. Two causes, both fixed: the `warn` was gated
-  on `Net`'s debug flag, which the generated bootstrap never set (so no build was
-  ever in debug mode), and the report used the bare `pcall` message with no
-  traceback. Re-run step 5 below.
+- **Status: PASSED** (Studio 0.745.0.7451137, round 3). The throw was contained:
+  the client call returned normally, a `GetPrice` after the failed `Buy` still
+  answered `40`, and a throwing `GetPrice` returned `nil` at the call site. The
+  server printed the `[mint net]` warning with the traceback. BUG J is fixed and
+  confirmed; the only change since is that the message is no longer duplicated
+  (see step 5).
 - Goal: a remote handler that throws is contained, reported on the server in
   debug, and silent in release.
 
@@ -878,23 +904,31 @@ server Script and a client LocalScript in the debug build (expect `true` twice).
    message and a traceback naming the `.mint` line:
 
    ```
-   [mint net] Shop.Buy handler error: …/ServerCode/server/Shop:15: boom
-   Stack Begin
-   Script '…/ServerCode/server/Shop', Line 15
-   Stack End
+   [mint net] Shop.Buy handler error: ServerScriptService.ServerCode.server.Shop:15: boom
+   ServerScriptService.ServerCode.server.Shop:15 function Buy
+   ReplicatedStorage.SharedContent.Mint.Net:242
    ```
 
    The first line is the summary the runtime builds: `[mint net]`, the remote's
    qualified name, `handler error:`, then the error object — which on Roblox
-   already carries the script path and line. The frames follow from
-   `debug.traceback`. The exact line number (`15` above) is the generated line
-   for your inserted `error("boom")`; check it with
-   `grep -n 'error("boom")' examples/shop/out/server/server/Shop.luau`.
+   already carries the script path and line. Everything after it is the
+   traceback, frames only: the throw site first, then the `Net` wrapper.
 
-   Feed that `Script` path and line to **Mint: Map Roblox Error** and it must
-   open `Shop.mint` at the `Buy` handler — that is the S33 part B check.
-   `mint map` resolves the same pair to `Shop.mint:15:5` for the sandbox build of
-   this exact edit, so a mismatch on your line is the interesting result.
+   - The error text appears **once**. It used to appear twice, because the
+     traceback was built with `debug.traceback(message)`, which puts the message
+     in front of the first frame; the frames are now built with
+     `debug.traceback(nil, 2)`. A doubled line here is a regression.
+   - There is **no `Stack Begin` / `Stack End`** wrapper — that is `debug.info`
+     formatting, not `debug.traceback`. The frames are plain `path:line` lines,
+     the same form the debugger prints.
+   - `15` is the generated line for your inserted `error("boom")`; check it with
+     `grep -n 'error("boom")' examples/shop/out/server/server/Shop.luau`.
+
+   Feed `ServerScriptService.ServerCode.server.Shop:15` to **Mint: Map Roblox
+   Error** and it must open `Shop.mint` at the `Buy` handler — that is the S33
+   part B check. (The dotted path is a DataModel path; the command resolves it
+   through the Rojo sourcemap before calling `mint map`, so paste it with the
+   line and without the error text.)
 6. **Client output:** `the client call returned normally`. An event has no
    return value to receive; the error never reaches the caller.
 7. **The session survives.** Call a *different* remote afterwards
@@ -984,10 +1018,9 @@ the client printed in steps 6 and 8, and whether step 9 was silent.
 
 ### S33 — `mint map` on a generated facade
 
-- **Status: PARTIAL — part A PASSED, part B blocked by BUG J (now fixed).**
-  `mint map` resolved a generated facade line to `Shop.mint:14:1`. Part B could
-  not be judged because the server produced no error text at all to map
-  (BUG J); re-run part B against the fixed build.
+- **Status: PASSED** (Studio 0.745.0.7451137, round 3). Part A: `mint map`
+  resolved a generated facade line to `Shop.mint:14:1`. Part B:
+  **Mint: Map Roblox Error** opened `Shop.mint` at the `error("boom")` line.
 - Goal: error mapping works for replication output, both from the CLI and from a
   real Studio traceback.
 
@@ -1015,20 +1048,28 @@ the client printed in steps 6 and 8, and whether step 9 was silent.
 
 4. **Produce a real error** from a remote handler in a debug build. S31 steps 1–5
    are the cheapest way; any handler that throws works.
-5. **Copy the marshalled path and line** from the server's `[mint net]` warning:
+5. **Copy the summary line** from the server's `[mint net]` warning. With
+   S31's `error("boom")` as `Buy`'s first statement it looks like this:
 
    ```
-   [mint net] Shop.Buy handler error: boom
-   Stack Begin
-   Script '…/ServerCode/server/Shop', Line NN
-   Stack End
+   [mint net] Shop.Buy handler error: ServerScriptService.ServerCode.server.Shop:15: boom
+   ServerScriptService.ServerCode.server.Shop:15 function Buy
+   ReplicatedStorage.SharedContent.Mint.Net:242
    ```
 
-6. **Run `Mint: Map Roblox Error`** from the command palette (VS Code). It
-   prompts for the script path and line; paste the `Script '…'` value and `NN`
-   from step 5.
+   What matters for this step is the first line's
+   `ServerScriptService.ServerCode.server.Shop:15` — a dotted DataModel path,
+   a line, then the error text after `: `. The following lines are the traceback
+   frames, also in `path:line` form.
+6. **Run `Mint: Map Roblox Error`** from the command palette (VS Code) and paste
+   `ServerScriptService.ServerCode.server.Shop:15`. Drop everything after the
+   line number: the command parses `path:line[:column]`, and text after a third
+   colon is ignored but confusing. A `Script '…', Line N` paste also works.
 7. **Expect** the editor to open `examples/shop/src/server/Shop.mint` at the
-   `Buy` handler — not the generated `Shop.luau`.
+   `Buy` handler — not the generated `Shop.luau`. The command resolves the dotted
+   path through the Rojo sourcemap first, so a path that is not in the sourcemap
+   fails with "Roblox path was not found uniquely"; paste a generated `.luau`
+   path instead in that case.
 
 #### What to report
 
@@ -1167,7 +1208,10 @@ green suite plus an empty popup points at the editor, not at the provider.
    dropped.
 8. **`isDebug()` must print `true`** in a debug build. This is the one thing the
    manual path must not lose: `Net.setDebug(true)` is emitted by the bootstrap,
-   so without a bootstrap **nothing sets the flag**. Add the line yourself:
+   so without a bootstrap **nothing sets the flag**. (Print it from the
+   `Script`/`LocalScript` you added in steps 3–4, **not** the Command Bar, which
+   would answer `false` regardless — see the note above S26.) Add the line
+   yourself:
 
    ```lua
    local rs = game:GetService("ReplicatedStorage")
@@ -1280,8 +1324,12 @@ for the unreliable case too), and whether every client printed `announce x`.
 
 #### Checks
 
-2. **Print from the server** — a `Script` under `ServerScriptService`, or the
-   Command Bar (that is fine for a *read*, unlike S27's revenue question):
+2. **Print from the server** — a **`Script`** under `ServerScriptService`, not
+   the Command Bar. `dump()` reads the counters held by *the* `Net` the
+   bootstrap configured; a Command Bar `require` gets a different module
+   instance with its own empty counters, so it reports `calls 0` for everything
+   no matter what happened (the same separate-VM problem as BUG H, and the reason
+   `isDebug()` reads `false` there in a confirmed debug build):
 
    ```lua
    local rs = game:GetService("ReplicatedStorage")
@@ -1332,25 +1380,20 @@ did in step 1 so the counts can be checked against it.
 
 **Status of this file:** Studio round 1 is closed. 23 of 25 sections passed; the only open entries from that round are the two optional, owner-only items (S25 and the pinned-version check). Everything else has been verified on Studio 0.745.0.7451137 and/or VS Code 1.144.1.
 
-Replication round (S26–S38): **seven passed** — S26, S27, S28, S29, S32, S35, S36. S30 and S31 are partial (release half and isolation half passed; both blocked on bugs now fixed), S33 part A passed with part B blocked by the same fix. S34, S37 and S38 remain.
+Replication round (S26–S38): **ten passed** — S26, S27, S28, S29, S30, S31, S32, S33, S35, S36. S34, S37 and S38 remain, and all three need a Studio or VS Code session the sandbox cannot provide.
 
-Round 2 found two more bugs, both from one omission: **the generated bootstrap never called `Net.setDebug`**, so no build was ever in debug mode and a debug build behaved exactly like release. That is BUG I (S30: no client-side validation at the call site) and BUG J (S31: a throwing handler produced no server output), and it is why S33 part B had nothing to map. Fixed, with a test that fails on the old code and a traceback now captured with `xpcall` rather than lost to `pcall`. Each is a Studio or editor check that cannot run in the sandbox.
+The round took three passes and found five bugs, every one of them invisible to the offline suite for the same reason: the harness reproduced what the bootstrap was *supposed* to do instead of running it. `invokeServer` resumed a caller parked in `task.wait` (BUG G); a Command Bar `require` was mistaken for the running module (BUG H); struct validation accepted extra fields (BUG I's neighbour, D065); the bootstrap never called `Net.setDebug`, so every debug-only behaviour was dead in a real build (BUG I and J); and the harness handed a metatable straight to `onServerEvent`, which Roblox never delivers (D068). Each fix has a test that fails on the old code.
 
-The sandbox half is green and, since the first run of this round, has been extended where the round exposed a gap rather than only where it exposed a bug: `scripts/check-replication.sh` builds `examples/shop`, analyzes every generated file under both solvers and runs the Lune harness in both modes; `cargo test -p mint-core` covers the twelve rule codes, the warning and the goldens. Struct validation now rejects extra fields (D065) because writing S30 showed it did not; `invokeServer` no longer resumes its own caller (D064) because S28 hit it in Studio; the harness pins `Net.dump()`'s shape and exercises `reliable = false` and the `bootstrap = false` path.
-
-What these sections still add is the engine itself: replication between two real clients, Studio's analyzer on the generated tree, and the editor's view of `@remote`. Two steps above were rewritten after their instructions were found to be wrong in a way no offline check could catch — a step that is wrong on paper passes silently in CI and fails on the owner's machine, which is the worst place to spend the round.
+Two findings were about the docs rather than the code, and both would have cost a round: S30 and S31 described behaviour that could not happen, and several steps invited a Command Bar read of module state, which always answers for a different instance. The steps are now explicit about `Script` vs `LocalScript` vs Command Bar, and the Command Bar rule is stated once, above S26, instead of being rediscovered per step.
 
 **Both bugs from the first pass are closed and re-verified:** BUG G (the `task.spawn` message) by three clean S28 runs, BUG H (the Command Bar reading `0`) by S27 reading revenue from a `Script` and getting 25.
 
-**What is left for the owner**, in the order worth doing them:
+**What is left for the owner** — three steps, all sandbox-unverifiable:
 
 | Step | Needs | Why it is still open |
 | --- | --- | --- |
-| S30 (debug half) | `mint build examples/shop --mode debug`, then a client LocalScript | BUG I broke the debug half; the fix needs confirming, and `isDebug()` should now print `true` |
-| S31 | a temporary `error("boom")` in `Shop.mint`, then revert | BUG J broke the logging; the fix needs confirming, and its output is what S33 part B maps |
-| S33 (part B) | the `[mint net]` traceback from S31 + *Map Roblox Error* | blocked on S31's output; part A already passed |
-| S34 | `npm ci && npm test && npm run package`, install the VSIX, reload | needs VS Code |
-| S37 | `reliable = false` on `Hud.Announce`, check the instance class | needs the DataModel to show an `UnreliableRemoteEvent` |
-| S38 | `Net.dump()` under live traffic | needs a busy session; the shape is now pinned by the harness |
+| S34 | `npm ci && npm test && npm run package`, install the VSIX, reload | needs VS Code; the provider logic is Node-tested, the rendering is not |
+| S37 | `reliable = false` on `Hud.Announce`, check the instance class | needs the DataModel to show an `UnreliableRemoteEvent`; the spec and the harness are already green |
+| S38 | `Net.dump()` from a `Script` (not the Command Bar) under live traffic | needs a busy session; the output shape is pinned by the harness |
 
-S30's release half passed and stays passed — only the debug half needs the re-run. S33 and S34 are the two that cannot be checked here at all: S33 part B needs a real Studio traceback, S34 needs an installed extension. S30's debug half, S31 and S33 part B are not confirmations — they are the first look at behaviour that was previously dead, so expect something to surface. S37 and S38 have their sandbox halves green and are confirmations.
+All three are confirmations rather than investigations: the sandbox halves are green and each step has been rewritten against real generated output. S34 is the only one where the editor itself is the thing under test — everything it exercises is Node-tested, but nothing can prove VS Code renders a completion popup without VS Code.

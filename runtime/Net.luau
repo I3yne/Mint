@@ -169,8 +169,14 @@ end
 
 -- A handler that throws is contained (the `pcall` in the wrapper) and, in debug,
 -- reported with a traceback. `pcall` alone loses the stack, so the traceback is
--- captured inside the `pcall` with `xpcall` at the call site and handed here --
--- a `debug.traceback()` called now would describe this function, not the throw.
+-- captured inside it with `xpcall` at the call site and handed here -- a
+-- `debug.traceback()` called now would describe this function, not the throw.
+--
+-- `debug.traceback(nil, 2)` deliberately builds the *frames only*. Passing the
+-- message makes the first frame repeat it, and on Roblox that produced a warning
+-- that said "Shop:15: boom" twice before showing any frame. The message is
+-- already in front of this string; `2` drops the capture function itself, so the
+-- first frame is the throw site the developer wants.
 local function handlerError(spec: Spec, entry: Stats, trace: any, stack: string?)
     entry.errors += 1
     if debugMode then
@@ -209,7 +215,7 @@ local function handleServer(spec: Spec, fn: (...any) -> any, expected: number)
             local outcome = table.pack(xpcall(
                 fn,
                 function(err: any): any
-                    stack = debug.traceback(tostring(err), 2)
+                    stack = debug.traceback(nil, 2)
                     return err
                 end,
                 player,
@@ -242,7 +248,7 @@ local function handleServer(spec: Spec, fn: (...any) -> any, expected: number)
             local outcome = table.pack(xpcall(
                 fn,
                 function(err: any): any
-                    stack = debug.traceback(tostring(err), 2)
+                    stack = debug.traceback(nil, 2)
                     return err
                 end,
                 player,
@@ -284,7 +290,7 @@ local function handleClient(spec: Spec, fn: (...any) -> any, expected: number)
             local outcome = table.pack(xpcall(
                 fn,
                 function(err: any): any
-                    stack = debug.traceback(tostring(err), 2)
+                    stack = debug.traceback(nil, 2)
                     return err
                 end,
                 table.unpack(args, 1, args.n)

@@ -498,3 +498,24 @@ The wording of every message was taken from a real analyzer run over a probe fil
 - **The S30/round-2 report of "3 violations from 4 bad payloads" is not a throttle bug.** The throttle was modelled directly: four violations 1.1 s apart report four times, so no off-by-one and no first-event suppression. The missing report is the metatable payload, and the reason is Roblox's: "if a table has a metatable, all of the metatable information is lost in the transfer". It arrives at the server as a plain table, passes `isPlainTable`, and reaches the handler. Nothing dangerous arrives — the metatable is gone — but the harness had been handing the metatable straight to `onServerEvent`, modelling something the engine never delivers.
 - **So the Lune harness was certifying a property that does not exist.** The e2e asserted that a metatable payload is rejected server-side and that it therefore proves a security claim. It now asserts the opposite where it is true: the metatable case is a *sending-side* check, exercised through `Net.fireServer` on a debug client (where it fires before serialization) and removed from the server-side list with the reason written next to it.
 - **The validator keeps the metatable check.** It is not useless: on a debug client it turns a confused payload into an error at the author's own line. It is only useless as a server-side defence, and the docs now say so instead of implying otherwise.
+
+## D069 — The handler-error warning prints the message once, then frames only
+
+- **`debug.traceback(message)` duplicates the message.** Studio round 3 showed the real warning:
+
+  ```
+  [mint net] Shop.Buy handler error: ServerScriptService.ServerCode.server.Shop:15: boom
+  ServerScriptService.ServerCode.server.Shop:15: boom
+  ServerScriptService.ServerCode.server.Shop:15 function Buy
+  ReplicatedStorage.SharedContent.Mint.Net:242
+  ```
+
+  The first line is the summary; the second is the traceback's own copy of the message, because passing a message to `debug.traceback` puts it in front of the first frame. The frames are now built with `debug.traceback(nil, 2)`, which yields exactly the throw site (`…:15 function Buy`) and the caller, with no message and no header. The `2` drops the capture function itself.
+- **There is no `Stack Begin` / `Stack End` block, and there never was one from `debug.traceback`.** That framing is Roblox's own formatting for a *thrown* error printed by the engine, not something `debug.traceback` returns. The docs had invented it; they now quote the real shape, and the Node test pins the exact string a developer will paste into **Mint: Map Roblox Error**, including the trailing `: boom` that must not become part of the path.
+- **The assertion is on the count, not the formatting.** The warn must contain the error text exactly once — `string.gsub(message, "boom", "")` returning 2 is the regression. Formatting is allowed to differ between Lune and Roblox; duplication is not, because it is ours.
+
+## D070 — The Command Bar answers for a different module instance
+
+- **Same class of problem as BUG H, now confirmed twice.** A Command Bar `require(...Mint.Net).isDebug()` returned `false` in a build whose bootstrap had just called `setDebug(true)`, and a Command Bar `require` of `Shop` returned revenue `0` after a handler provably incremented it. The Command Bar is a separate Lua VM with its own `require` cache: it can load a second copy of a module, so it observes that copy's defaults rather than the running game's state.
+- **So the docs now state one rule instead of rediscovering it per step.** Reading module state — `isDebug()`, `dump()`, a class's statics, connected signals — must happen in a `Script` or `LocalScript`. Listing instances is safe, because it reads the DataModel rather than a module, and S26 says so explicitly so the rule does not read as "never touch the Command Bar for anything".
+- **The failure mode is silent and confident**, which is why it cost two rounds: `false` and `0` are perfectly plausible answers, so the tool reports a bug that is not there rather than an error. Anything in these steps whose expected value is a default (`false`, `0`, empty) is now explicit about which VM must produce it.

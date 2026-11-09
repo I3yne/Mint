@@ -571,3 +571,11 @@ BUG J had a second cause: the report used `pcall`'s message, which carries no st
 The "4 payloads, 3 violations" report was not a throttle bug. The throttle was modelled directly and reports 4/4 at 1.1 s spacing. The missing report is the metatable payload, and Roblox's own documentation explains it: a metatable is lost in remote serialization, so the table arrives plain and passes. The harness had been handing the metatable straight to `onServerEvent`, modelling something the engine never delivers — so the e2e was certifying a security property that does not exist. It now asserts the check where it can fire, on the sending side, and the server-side list says why the metatable case is absent (D068).
 
 S30, S31, S33, S34, S36, S37 and S38 were rewritten as explicit numbered steps: which script kind and where it lives, what a valid payload is, which build mode, an expected-output block per check, and what to report.
+
+## Session 2026-11-11 (Studio replication round 3)
+
+Round 3 confirmed BUG I and BUG J fixed and passed S30, S31 and S33 alongside the eight already green — ten of thirteen replication sections now pass, and only S34, S37 and S38 remain, none of which the sandbox can run.
+
+The real Studio warning showed a defect the Lune harness could not: the handler-error message was printed twice. `debug.traceback(msg)` puts the message in front of the first frame, so a warning read `Shop:15: boom` and then `Shop:15: boom` again before any frame. The frames are now built with `debug.traceback(nil, 2)` — frames only, starting at the throw site — and the test asserts the error text appears exactly once, because formatting may legitimately differ between Lune and Roblox but duplication is ours. The docs had also invented a `Stack Begin`/`Stack End` wrapper that `debug.traceback` never produces; S31 and S33 now quote the real block.
+
+The other finding was about how the steps are written. `Net.isDebug()` read from the Command Bar returned `false` in a build that was demonstrably in debug mode — the same separate-VM problem as BUG H, confirmed twice. Every step that reads module state now says `Script` or `LocalScript`, the rule is stated once above S26 instead of being rediscovered per step, and S26 keeps the Command Bar for the one thing it does correctly: listing instances, which reads the DataModel rather than a module.

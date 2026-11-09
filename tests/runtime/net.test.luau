@@ -759,6 +759,13 @@ test("a debug event handler that throws warns with a traceback", function()
     -- header is spelled a particular way".
     local _, newlines = string.gsub(message, "\n", "")
     expect(newlines >= 1, "has a frame beyond the error line: " .. message)
+    -- The message must appear exactly once. `debug.traceback(msg)` puts the
+    -- message in front of the first frame, so a warning built that way said
+    -- "Shop:15: boom" twice in Studio before showing any frame; the frames are
+    -- built with `debug.traceback(nil, 2)` so the message stays in the summary
+    -- line only. Two occurrences is the regression.
+    local _, occurrences = string.gsub(message, "boom", "")
+    expect(occurrences == 1, string.format("the error text appears %d times, want 1: %s", occurrences, message))
     -- The session must survive: the error was contained, not propagated.
     local ok = pcall(function()
         remote.onServerEvent(h.makePlayer("Max"))
