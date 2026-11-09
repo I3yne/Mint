@@ -643,6 +643,14 @@ test("dump reports every registered remote and survives having none", function()
     expect(report:find("Shop.Buy") ~= nil, "listed the handled remote")
     expect(report:find("rate 5/2s") ~= nil, "showed the rate: " .. report)
     expect(report:find("request") ~= nil, "showed the kind")
+    -- S38 quotes a whole line to the owner, so pin the whole line rather than
+    -- the fields one at a time: a formatting change that dropped `errors` would
+    -- silently make the documented output wrong.
+    -- The values come from the fixture, not from the CLI defaults: this spec has
+    -- `timeout = 1`, so the line ends `timeout 1s` (codegen emits `timeout = 10`
+    -- for a remote that sets none, which is what the S38 sample shows).
+    local line = report:match(" *Shop%.Buy[^\n]*") :: string
+    expect(line == "  Shop.Buy  request  rate 30/1s  timeout 1s  calls 0 rejected 0 errors 0", "line is: [" .. tostring(line) .. "]")
     -- Sorted, so two dumps of the same state are comparable in a bug report.
     local hud = report:find("Hud.Show") :: number
     local shop = report:find("Shop.Buy") :: number

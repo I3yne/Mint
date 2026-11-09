@@ -1415,8 +1415,8 @@ Two findings were about the docs rather than the code, and both would have cost 
 
 | Step | Needs | Why it is still open |
 | --- | --- | --- |
-| S34 | `npm ci && npm test && npm run package`, install the VSIX, reload | needs VS Code; the provider logic is Node-tested, the rendering is not |
-| S37 | `reliable = false` on `Hud.Announce`, check the instance class | needs the DataModel to show an `UnreliableRemoteEvent`; the spec and the harness are already green |
-| S38 | `Net.dump()` from a `Script` (not the Command Bar) under live traffic | needs a busy session; the output shape is pinned by the harness |
+| S34 | `npm test && npm run package`, install the VSIX, reload, then checks 4–7 | needs VS Code only; checks 5–7 are already confirmed against the compiled bundle, so what is left is the install and the rendering |
+| S37 | `reliable = false` on `Hud.Announce`, check the instance class | needs the DataModel to show an `UnreliableRemoteEvent`, then a delivery check; both creation paths are now tested, so this is the class in a real place file |
+| S38 | `Net.dump()` from a `Script` (not the Command Bar) under live traffic | needs a busy session; both the server and the client output blocks are quoted from the harness and the printer is covered by a test |
 
 All three are confirmations rather than investigations: the sandbox halves are green and each step has been rewritten against real generated output. S34 is the only one where the editor itself is the thing under test — everything it exercises is Node-tested, but nothing can prove VS Code renders a completion popup without VS Code.
