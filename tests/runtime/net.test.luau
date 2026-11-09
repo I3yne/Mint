@@ -508,6 +508,24 @@ test("an unreliable remote uses UnreliableRemoteEvent", function()
     expect(remote.ClassName == "UnreliableRemoteEvent", "unreliable class")
 end)
 
+test("a declared unreliable remote also uses UnreliableRemoteEvent", function()
+    -- `declare` is the *other* path that creates an instance, and it is the one
+    -- a server-to-client remote takes: its handler lives on the client, so the
+    -- client facade declares the instance and the server merely gets it. S37
+    -- asks the owner to confirm the class of `Hud.Announce`, which reaches Studio
+    -- down this path -- testing only `handle` would leave the reported class
+    -- unverified.
+    local h = harness()
+    h.Net.declare(spec("Hud.Fast", "event", { reliable = false }))
+    local remote = h.state.remoteFolder:FindFirstChild("Hud.Fast")
+    expect(remote ~= nil, "declare created it")
+    expect(remote.ClassName == "UnreliableRemoteEvent", "declared class is " .. tostring(remote.ClassName))
+    -- A reliable one alongside it, so the branch is shown to be conditional
+    -- rather than every declared remote being unreliable.
+    h.Net.declare(spec("Hud.Slow", "event"))
+    expect(h.state.remoteFolder:FindFirstChild("Hud.Slow").ClassName == "RemoteEvent", "reliable stays RemoteEvent")
+end)
+
 test("stats are per remote and copy out", function()
     local h = harness()
     h.Net.handle(spec("Stat.Call", "event"), function() end, 0)

@@ -1235,9 +1235,12 @@ and the `isDebug()` value from step 8.
 
 ### S37 — `reliable = false`
 
-- **Status: open.** The sandbox half is green (`reliable = false` reaches the
-  spec, the analyzer passes under both solvers, the harness still runs), so this
-  is a class-and-delivery confirmation in Studio.
+- **Status: open.** The sandbox half is green and now covers both creation
+  paths: `reliable = false` reaches the spec, `Net.handle` and `Net.declare` each
+  produce an `UnreliableRemoteEvent` (a test asserts both, plus that a reliable
+  neighbour stays a `RemoteEvent`), the analyzer passes under both solvers and
+  the harness still runs. What is left is seeing the class in a real DataModel
+  and confirming delivery.
 - Goal: an unreliable remote still works end to end, and the class is right.
 
 #### Setup
