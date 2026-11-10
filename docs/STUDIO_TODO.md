@@ -1095,9 +1095,11 @@ block plus whether the editor opened the `.mint` file at the right handler.
   - **Fixed:** the name before the dot is now resolved against the project index
     (`extension/src/core/remoteClass.ts`), which is built from `.mint` files on
     disk — so an unopened `Shop.mint` resolves, and so does one open in another
-    tab. Paths are compared after `path.resolve`, separator unification and case
-    folding, because `mint schema` reports `.\examples\shop\src\server\Shop.mint`
-    on Windows while the editor holds `C:/…/Shop.mint`.
+    tab. Paths are normalised without `node:path` — drive letters, UNC prefixes
+    and both separators are handled directly, then case is folded — because
+    `mint schema` reports `.\examples\shop\src\server\Shop.mint` on Windows while
+    the editor holds `C:/…/Shop.mint`, and `path.resolve` on a non-Windows host
+    reads a drive letter as a relative name.
   - **Also fixed by the same change:** facade visibility and direction were
     never filtered for the caller. `visible()` from `schema.ts` answers "may I
     inherit from it", where a client never sees a server class — the opposite of
@@ -1108,10 +1110,17 @@ block plus whether the editor opened the `.mint` file at the right handler.
     keystroke-after-dot — the parsed identifier, the file's own side and class,
     how many files were indexed, which class was resolved and how, and the names
     the project does know when it resolves to none.
-  - **Tests:** ten Node tests in `extension/src/test/core.test.ts` cover the
+  - **Tests:** eleven Node tests in `extension/src/test/core.test.ts` cover the
     Hud/Shop flow with Windows path spellings, an unopened opposite-side file,
-    an unknown class, an underscore-prefixed local, same-side rejection and the
-    direction filter in all three caller sides.
+    real `mint schema` JSON, an unknown class, an underscore-prefixed local,
+    same-side rejection, a stale duplicate class in a second project, and the
+    direction filter for all three caller sides.
+  - **To re-check it:** `cd extension && npm run compile`, then
+    **Developer: Reload Window**, open `examples/shop/src/client/Hud.mint`, and
+    type `Shop.` inside the class body. Expect `Buy`, `GetPrice`, `Greet`. The
+    `Mint` output channel states what was resolved and from how many files;
+    `extension/README.md` has a table for reading that line when it is still
+    wrong.
 - **Already verified here** (the completion engine called directly against the
   compiled bundle): `@remote(` offers `to, timeout, reliable`; `@remote(ti`
   narrows to `timeout`; `@remote(to = ` offers `player, all, except`;
