@@ -571,3 +571,38 @@ The wording of every message was taken from a real analyzer run over a probe fil
   remote name.** VS Code filters by the text before the cursor and may hide a
   provider's items behind its own word matches; `sortText` prefixed `0_` and an
   explicit `filterText` keep the real class's remotes visible and first.
+
+## D072 — Replication round 1 is closed, and Round 2 has not started
+
+- **S26–S38 all pass, and the sections are kept rather than deleted.** A check
+  that found a bug is the reproduction for that bug; deleting it makes the fix
+  impossible to re-verify, and the next change to the bootstrap or the runtime
+  would have nothing to fail against. They now read as regression recipes, not
+  as pending work.
+- **The bugs this round found share one cause, and it is worth naming.** The
+  offline suite passed throughout because the harness reproduced what the
+  bootstrap was *supposed* to do instead of running it: `run.luau` called
+  `setDebug` by hand (BUG I/J), handed a metatable straight to
+  `onServerEvent` (D068), and hardcoded the default `remoteFolder` (D063). Three
+  separate bugs survived a green suite for that single reason. The rule that
+  came out of it: if a test asserts bootstrap behaviour, it must observe
+  *generated* code or it is testing the harness.
+- **The limitations are written down as decisions, not left implicit.** No
+  replay protection, no cross-remote ordering, one `nil` for three failure modes,
+  a late request is not cancelled, rate limits are per (remote, player) and
+  in-process. Each is in `REPLICATION.md` §9a with its consequence for a handler,
+  because a limitation nobody wrote down reads as a bug the first time it bites.
+- **Round 2 stays unstarted, and its four hooks are documented as hooks.** The
+  IR `scope` field, stable network ids, a real `@replicated` annotation and a
+  buffer transport are named in §9a with what exists today — `Remote.id` is
+  build-local and never emitted; `@replicated` is reserved and produces
+  `MINT0121`; `trait Backend` has exactly one implementation and `BackendKind`
+  documents `buffer` as reserved, which config rejects. None is reachable from a
+  `.mint` file. Writing them up as "planned" without that boundary would make
+  the shipped feature look larger than it is.
+- **The buffer hook is a seam, not a promise.** Generated facades call
+  `Net.fireServer` / `Net.invokeServer` and never construct an instance, so a
+  second transport replaces the runtime and the backend without touching call
+  sites or the facades' shapes. That is verified against the generator
+  (`remote_backend.rs` emits only `Net.*` calls), and it is the only reason the
+  hook is worth naming.

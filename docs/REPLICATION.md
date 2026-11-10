@@ -221,6 +221,53 @@ into a bug report; `Net.stats()` is the table form for code. Nothing in the
 runtime calls it, so a release build that never uses it carries only the
 function.
 
+## 9a. Known limitations and the Round 2 hooks
+
+Everything below is a **known limitation of the shipped feature**, written down
+so it is a decision rather than a surprise. None of it is a Round 2 feature:
+Round 2 has not been started.
+
+### Known limitations
+
+- **No replay protection and no ordering across remotes.** Two calls to the same
+  remote arrive in order, because Roblox's `RemoteEvent` says so; two different
+  remotes have no relative order. A handler that reads a value another remote
+  just wrote must tolerate seeing it one frame later.
+- **A request returns `nil` for three different failures** — timeout, validation
+  failure and handler error — deliberately, so a handler cannot be probed for
+  the difference. The cost is that a caller cannot retry only on timeout; a
+  request that must be retried should carry an idempotency key.
+- **A late request is not cancelled.** A timed-out `invokeServer` still runs on
+  the server; the client just stops waiting. Handlers should be idempotent or
+  guard on a request id.
+- **Rate limits are per (remote, player) and in-process.** They are a
+  misbehaving-client guard, not a resource guarantee: a client with many remote
+  ids still consumes a token from each bucket.
+- **`rejected` on the server counts only what the server saw.** In debug the
+  client validates first, so a bad payload is rejected before it leaves and the
+  server's counter stays 0. `rejected 1` needs a release build (S38).
+- **Vendor typing.** Unchanged Trove and SignalPlus report upstream analyzer
+  warnings; they are not patched to silence them (S16, S17).
+- **`read` is off by default** because Studio's solver rejects the modifier
+  (D048); `read` is not emitted for Roblox targets.
+
+### Round 2 hooks
+
+These are the seams a second round would build on. Each exists in the code
+today; none is reachable from a `.mint` file, so none changes behaviour yet.
+
+| Hook | What exists now | What Round 2 would add |
+|---|---|---|
+| **IR `scope`** | `Remote` carries `class`, `file`, `line` and a sorted `id` (D056). Nothing distinguishes a *project-wide* remote from a *class-local* one | a `scope` field, so a remote can be declared once and shared by classes instead of per class |
+| **Network ids** | `Remote.id` is a build-local index used only in the IR file and the schema — never in generated Luau | a stable id derived from the qualified name, so two builds of the same source agree and a remote can be addressed without its string name |
+| **Reserved `@replicated`** | The annotation is **reserved but unimplemented**: writing it is `MINT0121`, "reserved for a plugin that is not enabled or implemented" (`data/errors.json`) | a real annotation for declaring a replicated data field, with its own validator and codegen |
+| **Buffer backend** | `trait Backend` with `RemoteEventBackend` as the only implementation (`remote_backend.rs`); `BackendKind` documents `buffer` as reserved, and config rejects it | a `RemoteBufferBackend` implementing the same two methods, plus a `Net` transport that filters on the client by what it actually receives rather than by type checking a payload |
+
+The important property of the last row is that it is **already** a seam: the
+generated facade calls `Net.fireServer` / `Net.invokeServer` and never touches
+an instance, so a second transport changes the runtime and the backend, not
+every call site nor the facades' shapes.
+
 ## 10. Spike result (R0)
 
 `spikes/replication/` contains the throwaway proof, run by

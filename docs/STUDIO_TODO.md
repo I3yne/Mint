@@ -2,6 +2,27 @@
 
 These items require Roblox Studio or a human. They do not block implementation. Report your Studio build, server/client role, exact output, and any error trace for each test.
 
+## Replication round 1 summary
+
+- **Date:** 2026-11-12 (five passes, closing the replication sections S26–S38).
+- **Studio:** 0.745.0.7451137. **VS Code:** 1.144.1 on **native Windows** with native Windows tooling. The host matters for BUG K: the compiler reports a source file the way that host saw it, so the same project yields `.\examples\...` on Windows and `examples/...` on POSIX. That difference is invisible when everything — the editor, the CLI and the tests — runs on one platform, which is why it took a native Windows run to surface.
+- **Passed: 13 of 13** — S26, S27, S28, S29, S30, S31, S32, S33, S34, S35, S36, S37, S38. **One item in the whole file remains open and it is optional:** S25 (`if local` runtime support, which needs a Luau runtime newer than the sandbox's fallback).
+- **Bugs found by the replication checks and fixed.** Letters are used only where the project already named a bug G–K; the rest are identified by decision. Every one was invisible to the offline suite for the same reason: the harness reproduced what the bootstrap was *supposed* to do instead of what it did. Each was reproduced headlessly, fixed, and given a test that fails on the old code.
+
+  | # | Bug | Symptom | Where |
+  |---|---|---|---|
+  | G | `invokeServer` resumed a parked caller | A request that timed out resumed the caller with `task.spawn` while it sat in `task.wait`, which Roblox rejects — "Cannot call `task.spawn` on a thread that is already 'waiting'". Intermittent, and only under a slow handler | S28 / D064 |
+  | H | Command Bar read a different VM | `require(...Mint.Net):dump()` from the Command Bar reported all-zero counters, and `isDebug()` reported `false`, in a server that was demonstrably in debug mode and counting. The Command Bar has its own `require` cache, so it can hold a second copy of a module | S27 / D070 |
+  | I | `Net.setDebug` never emitted | The bootstrap never called `setDebug`, so debug-only behaviour was dead in a real build: the client did not validate before sending, and the server's violations were silent | S30 / D067 |
+  | J | Handler traceback had no frames | `pcall` discards the stack, so the `[mint net]` warning held only the message and `Mint: Map Roblox Error` had nothing to map. Then, once frames were captured, the message was printed twice — `debug.traceback(msg)` puts the message in front of the first frame — and the docs had invented a `Stack Begin`/`Stack End` wrapper that `debug.traceback` never returns | S31, S33 / D069 |
+  | K | Completion ignored the class name | `Shop.` typed in `Hud.mint` offered Hud's remotes. The provider captured the identifier but filtered the *current* file's schema with it; `mint schema` was correct throughout. On Windows the class index also could not match `mint schema`'s `.\examples\...` spellings against the editor's `C:/...`, and `node:path` made the normaliser host-dependent | S34 / D071 |
+  | — | Struct validation accepted extra fields | The validator checked the declared fields but not the key set, so a client could add `bonus = 999` to a `Purchase` and the handler would read an attacker's value. S30's step had confidently listed "an extra field" among rejected payloads and would have failed in Studio | S30 / D065 |
+  | — | `remoteFolder` config was dead | The setting parsed, defaulted and validated — an invalid name was a hard error — and then nothing read it: remotes always landed in `MintRemotes`. The harness passed because it hardcoded the same default. The generated loader now calls `setFolderName` when the config differs, so the common case still emits no call | S26 / D063 |
+  | — | `MINT1101` was unreachable | A remote parameter with no explicit bound silently took the default limit, and the warning meant to say so never fired: the resolved type cannot distinguish "unset" from "written as the default". `RemoteParam.limited` now records the difference | S26 / D062 |
+
+- **Two doc bugs the round exposed**, both of which would have cost another pass: several steps invited a Command Bar read of module state (always a different instance — the rule is now stated once, above S26), and S37 told the owner to `Hud.Announce:Connect(...)` from a client `LocalScript`, where `Hud.Announce` is a facade *stub*, not a signal. Receiving is the class's own handler.
+- **Known limitation, stated rather than hidden:** `rejected` counts on the server only see payloads the client sent. In a debug build the client validates first, so a bad payload is rejected before it leaves and the server's count stays 0; `rejected 1` requires a release build. Both are correct behaviour, and S38 now says which is which.
+
 ## Studio round 1 summary
 
 - **Date:** 2026-11-06 (rounds closed across sessions; this file records the final state).
@@ -1078,13 +1099,19 @@ block plus whether the editor opened the `.mint` file at the right handler.
 
 ### S34 — editor support for `@remote`
 
-- **Status: PARTIAL** (VS Code 1.144.1 on Windows, round 4). Checks 4–6 pass:
-  `@remote` highlights, and the argument names and `to` values complete as
-  listed. Check 7 **fails** — that is BUG K, below. Checks 1–3 and 8 were
-  already green (S23).
+- **Status: PASSED** (VS Code 1.144.1 on Windows, native Windows tools,
+  round 5). All eight checks hold: `@remote` highlights, the argument names and
+  `to` values complete as listed, and — after BUG K was fixed — typing `Shop.`
+  inside `Hud.mint` lists `Buy`, `GetPrice`, `Greet`, **with or without
+  `Shop.mint` open in another tab**. Error mapping still opens the `.mint` file
+  at the failing handler (S33 part B). Checks 1–3 were already green (S23).
+- **History:** round 4 recorded this as partial — check 7 returned the current
+  file's remotes instead of the typed class's. See BUG K below for the cause and
+  the fix.
 - Goal: the VSIX handles the `@remote` annotation as well as the language does.
-- **BUG K: `Shop.` inside `Hud.mint` offered `Announce`, `AnnounceExcept`,
-  `ShowMessage` first** — the remotes of the *current* file's class, `Hud`,
+- **BUG K (fixed and re-verified in round 5): `Shop.` inside `Hud.mint` offered
+  `Announce`, `AnnounceExcept`, `ShowMessage` first** — the remotes of the
+  *current* file's class, `Hud`,
   instead of `Shop`'s. It stayed that way with `Shop.mint` open in another tab,
   and `mint schema` was correct for both files, so the CLI data was right and
   the extension was resolving the wrong class. The provider passed the current
@@ -1478,20 +1505,13 @@ for the unreliable case too), and whether every client printed `[hud] (all) x`.
 Both outputs verbatim — the whole block, not a summary — plus what you actually
 did in step 1 so the counts can be checked against it.
 
-**Status of this file:** Studio round 1 is closed. 23 of 25 sections passed; the only open entries from that round are the two optional, owner-only items (S25 and the pinned-version check). Everything else has been verified on Studio 0.745.0.7451137 and/or VS Code 1.144.1.
+**Status of this file: both rounds are closed.**
 
-Replication round (S26–S38): **twelve of thirteen passed** — S26, S27, S28, S29, S30, S31, S32, S33, S35, S36, S37 and S38. S34 is **partial**: annotation completion and highlighting pass, and remote-name completion is BUG K (fixed, awaiting a re-check).
+- **Studio round 1** — 23 of 25 sections passed. The only open entries are the two optional, owner-only items: S25 and the pinned-version check at the end of this file.
+- **Replication round 1** — **S26–S38 all passed.** The summary at the top of this file lists the versions, the eight bugs the round found, and how each was fixed.
 
-The round took four passes and found six bugs, every one of them invisible to the offline suite for the same reason: the harness reproduced what the bootstrap was *supposed* to do instead of running it. `invokeServer` resumed a caller parked in `task.wait` (BUG G); a Command Bar `require` was mistaken for the running module (BUG H); struct validation accepted extra fields (BUG I's neighbour, D065); the bootstrap never called `Net.setDebug`, so every debug-only behaviour was dead in a real build (BUG I and J); and the harness handed a metatable straight to `onServerEvent`, which Roblox never delivers (D068). Each fix has a test that fails on the old code.
+**Nothing is waiting on the owner.** The steps are kept as written because they are the reproduction instructions that found the bugs above; re-running them is how a future change gets checked, not a pending task.
 
-Two findings were about the docs rather than the code, and both would have cost a round: S30 and S31 described behaviour that could not happen, and several steps invited a Command Bar read of module state, which always answers for a different instance. The steps are now explicit about `Script` vs `LocalScript` vs Command Bar, and the Command Bar rule is stated once, above S26, instead of being rediscovered per step.
+The round took five passes. Four of them found code bugs and one found a doc bug that would have hidden a code bug: S37 told the owner to `Hud.Announce:Connect(...)` from a client `LocalScript`, where that name is a facade stub, so the step raised instead of demonstrating delivery. The check that mattered was already happening — the class's own handler printing `[hud] (all) x`.
 
-**Both bugs from the first pass are closed and re-verified:** BUG G (the `task.spawn` message) by three clean S28 runs, BUG H (the Command Bar reading `0`) by S27 reading revenue from a `Script` and getting 25.
-
-**What is left for the owner** — one re-check:
-
-| Step | Needs | Why it is still open |
-| --- | --- | --- |
-| S34 | `npm run compile`, reload the extension host, then type `Shop.` inside `Hud.mint` | needs VS Code; BUG K is fixed and Node-tested, but only the installed extension proves the provider runs |
-
-S37 and S38 passed in round 4. S34's annotation half (checks 4–6) passed too; what is open is check 7, remote-name completion, which was returning the current file's remotes instead of the typed class's (BUG K). The fix, the new tests and how to check it are below.
+Two other findings were about the docs rather than the code, and both would have cost a round: S30 and S31 described behaviour that could not happen, and several steps invited a Command Bar read of module state, which always answers for a different instance. The steps are now explicit about `Script` vs `LocalScript` vs Command Bar, and the rule is stated once, above S26, instead of being rediscovered per step.

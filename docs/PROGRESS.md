@@ -612,3 +612,38 @@ already happening. S38 expected `rejected 1` on the server for a bad payload; in
 a debug build the client validates before sending, so the server never sees it
 and `rejected` correctly stays 0. `rejected 1` needs a release build. Both steps
 now say what actually happens.
+
+## Session 2026-11-12 (replication round 1 closeout)
+
+S26–S38 all pass, on native Windows with native tooling, and the replication
+round is closed. Five passes found eight bugs; the letters G–K are the ones the
+project already named, and the rest are identified by decision: struct
+validation accepted extra fields (D065), `remoteFolder` was dead config (D063),
+and `MINT1101` could never fire because the resolved type could not distinguish
+an unset limit from one written as the default (D062).
+
+The pattern behind them is worth keeping. The offline suite was green through
+every one, because the harness reproduced what the bootstrap was *supposed* to
+do rather than running it — calling `setDebug` by hand, handing a metatable
+straight to `onServerEvent`, hardcoding the default `remoteFolder`. Three
+unrelated bugs survived for that one reason. The rule now: a test that asserts
+bootstrap behaviour has to observe generated code, or it is testing the harness.
+
+Native Windows mattered for the last bug. The compiler reports a source path the
+way its host saw it, so the same project yields `.\examples\...` on Windows and
+`examples/...` on POSIX; the extension's class index compared those spellings as
+strings, and `node:path` made the normaliser depend on the host it ran on. Both
+are gone, and a test pins all five spellings seen so far to one string.
+
+Known limitations are written down in `REPLICATION.md` §9a rather than left to be
+discovered — no replay protection, no cross-remote ordering, three failures
+collapsing to `nil`, a timed-out request still running on the server, rate
+limits per (remote, player) and in-process. The same section names the four
+Round 2 hooks (`scope`, network ids, `@replicated`, a buffer backend) and states
+what exists today for each: a build-local id never emitted, an annotation that
+is reserved and rejected, and one `Backend` implementation. Round 2 is not
+started.
+
+What is left in the whole queue is S25, `if local` runtime support, which needs
+a Luau runtime newer than the sandbox's fallback — optional and owner-only, the
+same as it was before this round.
