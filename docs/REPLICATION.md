@@ -6,7 +6,9 @@ class and a `@client` class, with a shared generated facade so each side calls a
 remote with ordinary method syntax.
 
 Everything here is decided; `DECISIONS.md` D056 onward records why, and how to
-change each choice.
+change each choice. What this round deliberately does **not** do — and the four
+seams a later round would build on — is in §9a, so the limits are read as part
+of the design rather than discovered one at a time.
 
 ## 1. What exists
 
