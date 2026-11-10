@@ -583,10 +583,11 @@ The wording of every message was taken from a real analyzer run over a probe fil
   offline suite passed throughout because the harness reproduced what the
   bootstrap was *supposed* to do instead of running it: `run.luau` called
   `setDebug` by hand (BUG I/J), handed a metatable straight to
-  `onServerEvent` (D068), and hardcoded the default `remoteFolder` (D063). Three
-  separate bugs survived a green suite for that single reason. The rule that
-  came out of it: if a test asserts bootstrap behaviour, it must observe
-  *generated* code or it is testing the harness.
+  `onServerEvent` (D068), and looked the remote folder up under the default name
+  with a fallback (D063) — so the dead `remoteFolder` config still had something
+  to match. Three separate bugs survived a green suite for that single reason.
+  The rule that came out of it: if a test asserts bootstrap behaviour, it must
+  observe *generated* code, or it is testing the harness.
 - **The limitations are written down as decisions, not left implicit.** No
   replay protection, no cross-remote ordering, one `nil` for three failure modes,
   a late request is not cancelled, rate limits are per (remote, player) and
