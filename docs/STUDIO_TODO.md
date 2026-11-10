@@ -1096,10 +1096,11 @@ block plus whether the editor opened the `.mint` file at the right handler.
     (`extension/src/core/remoteClass.ts`), which is built from `.mint` files on
     disk — so an unopened `Shop.mint` resolves, and so does one open in another
     tab. Paths are normalised without `node:path` — drive letters, UNC prefixes
-    and both separators are handled directly, then case is folded — because
-    `mint schema` reports `.\examples\shop\src\server\Shop.mint` on Windows while
-    the editor holds `C:/…/Shop.mint`, and `path.resolve` on a non-Windows host
-    reads a drive letter as a relative name.
+    and both separators are handled directly, then case is folded — because the
+    compiler reports the file the way it saw it (`.\` prefixed on Windows,
+    unprefixed on POSIX) while the editor holds `C:/…/Shop.mint`, and
+    `path.resolve` on a non-Windows host reads a drive letter as a relative name.
+    A test pins all five spellings seen so far to one string.
   - **Also fixed by the same change:** facade visibility and direction were
     never filtered for the caller. `visible()` from `schema.ts` answers "may I
     inherit from it", where a client never sees a server class — the opposite of

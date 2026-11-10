@@ -518,3 +518,21 @@ test('BUG K end to end: the provider flow with real `mint schema` JSON', () => {
   // ranking picks the wrong entry once more than one project is open.
   assert.ok(sameFile(index[1].fsPath, '.\\examples\\shop\\src\\server\\Shop.mint', root));
 });
+
+test('every spelling `mint schema` has produced normalises to one path', () => {
+  // Measured, not invented: the owner's Windows output is `.\\examples\\…`, this
+  // project's Linux output is `examples/…`, and an editor URI is `C:/…`. All
+  // three name the same file and must land on the same string.
+  const root = 'C:\\Users\\I3yne\\Mint-Extension';
+  const expected = 'c:/users/i3yne/mint-extension/examples/shop/src/server/shop.mint';
+  const spellings = [
+    '.\\examples\\shop\\src\\server\\Shop.mint',
+    'examples/shop/src/server/Shop.mint',
+    './/examples/shop/src/server/Shop.mint',
+    'C:\\Users\\I3yne\\Mint-Extension\\examples\\shop\\src\\server\\Shop.mint',
+    'c:/users/i3yne/mint-extension/examples/shop/src/server/Shop.mint',
+  ];
+  for (const spelling of spellings) assert.equal(normalisePath(spelling, root), expected, spelling);
+  // A different file must not collide, or the index would pick the wrong class.
+  assert.notEqual(normalisePath('.\\examples\\shop\\src\\client\\Hud.mint', root), expected);
+});
