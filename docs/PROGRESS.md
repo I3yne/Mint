@@ -579,3 +579,36 @@ Round 3 confirmed BUG I and BUG J fixed and passed S30, S31 and S33 alongside th
 The real Studio warning showed a defect the Lune harness could not: the handler-error message was printed twice. `debug.traceback(msg)` puts the message in front of the first frame, so a warning read `Shop:15: boom` and then `Shop:15: boom` again before any frame. The frames are now built with `debug.traceback(nil, 2)` — frames only, starting at the throw site — and the test asserts the error text appears exactly once, because formatting may legitimately differ between Lune and Roblox but duplication is ours. The docs had also invented a `Stack Begin`/`Stack End` wrapper that `debug.traceback` never produces; S31 and S33 now quote the real block.
 
 The other finding was about how the steps are written. `Net.isDebug()` read from the Command Bar returned `false` in a build that was demonstrably in debug mode — the same separate-VM problem as BUG H, confirmed twice. Every step that reads module state now says `Script` or `LocalScript`, the rule is stated once above S26 instead of being rediscovered per step, and S26 keeps the Command Bar for the one thing it does correctly: listing instances, which reads the DataModel rather than a module.
+
+## Session 2026-11-12 (Studio/VS Code replication round 4)
+
+Round 4 closed S37 and S38 and found one more bug, in the editor rather than the
+compiler: `Shop.` typed inside `Hud.mint` offered Hud's remotes, not Shop's, and
+went on doing it with `Shop.mint` open in another tab. `mint schema` was correct
+for both files, which is what localised it to the extension. The completion
+provider took the current document's schema and never looked up the identifier
+before the dot — it captured `Shop` in a group, then filtered the *current*
+class's methods with it. The tests passed because they handed the target schema
+in as an argument, the one thing the provider never had; a test can only catch
+this if it builds a project index and resolves a name.
+
+The fix is a lookup over every `.mint` on disk under the compiled root, so an
+unopened file resolves and "works when the other tab is open" never becomes the
+rule. Two things fell out of writing it. Windows path spellings cannot be
+compared with `node:path` — `mint schema` reports `.\examples\…\Shop.mint` while
+the editor holds `C:/…`, and `path.resolve` under Linux reads a drive letter as a
+relative name, which the first version of the normaliser did and its test caught.
+And the side filter for facades is the *inverse* of the one for inheritance:
+`visible('client','server')` is false, correctly, while a facade exists precisely
+to let a client call a server class. Reusing it would have hidden the class
+being asked for, which is worth a decision entry because it is the kind of
+"obvious reuse" that reintroduces the bug.
+
+Two round-4 reports were really doc bugs. S37 told the owner to
+`Hud.Announce:Connect(...)` from a client `LocalScript`; on the client that is a
+facade stub, a plain function, so it raised `attempt to index function with
+'Connect'` — the check that mattered was the handler's own print, which was
+already happening. S38 expected `rejected 1` on the server for a bad payload; in
+a debug build the client validates before sending, so the server never sees it
+and `rejected` correctly stays 0. `rejected 1` needs a release build. Both steps
+now say what actually happens.

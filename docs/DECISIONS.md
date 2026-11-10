@@ -519,3 +519,55 @@ The wording of every message was taken from a real analyzer run over a probe fil
 - **Same class of problem as BUG H, now confirmed twice.** A Command Bar `require(...Mint.Net).isDebug()` returned `false` in a build whose bootstrap had just called `setDebug(true)`, and a Command Bar `require` of `Shop` returned revenue `0` after a handler provably incremented it. The Command Bar is a separate Lua VM with its own `require` cache: it can load a second copy of a module, so it observes that copy's defaults rather than the running game's state.
 - **So the docs now state one rule instead of rediscovering it per step.** Reading module state — `isDebug()`, `dump()`, a class's statics, connected signals — must happen in a `Script` or `LocalScript`. Listing instances is safe, because it reads the DataModel rather than a module, and S26 says so explicitly so the rule does not read as "never touch the Command Bar for anything".
 - **The failure mode is silent and confident**, which is why it cost two rounds: `false` and `0` are perfectly plausible answers, so the tool reports a bug that is not there rather than an error. Anything in these steps whose expected value is a default (`false`, `0`, empty) is now explicit about which VM must produce it.
+
+## D071 — A `ClassName.` completion resolves the name, it does not assume the file
+
+- **BUG K: the identifier before the dot was parsed and then discarded.** In
+  `Hud.mint`, `Shop.` offered `Announce`, `AnnounceExcept` and `ShowMessage` —
+  Hud's remotes — and it did the same with `Shop.mint` open in another tab. The
+  provider took the current document's schema and handed it to
+  `remoteCompletion`, so the match `([A-Za-z_][A-Za-z0-9_]*)\.` captured `Shop`,
+  filtered the *current* class's methods, and produced an answer about the wrong
+  class. The tests did not catch it because they passed the target schema in as
+  the argument — the one thing the provider never had. `mint schema` was correct
+  throughout, which is what pointed the round-4 report at the extension rather
+  than the CLI.
+- **The fix is a lookup, so the index has to be real.** The class is now resolved
+  against the project index: every `.mint` on disk under the compiled root, each
+  with its schema. On disk rather than open documents, because "works when the
+  other file is open" is not a rule anyone can hold in their head, and because
+  the index is already built for `withParent` and go-to-definition.
+- **Windows paths cannot be compared as strings, and `node:path` is the wrong
+  tool.** `mint schema` reports `file` as `.\\examples\\shop\\src\\server\\Shop.mint`
+  while the editor holds `C:/…/Shop.mint`. `path.resolve` fixes one platform and
+  breaks the other: run under Linux, it treats `C:\\proj` as a *relative* name and
+  prefixes the working directory. The normaliser therefore handles drive
+  letters, UNC prefixes and both separators itself, and folds case — Windows
+  treats `C:` and `c:` as the same drive, and over-matching a case-only
+  difference is cheaper than missing every file. The bug was found by the test
+  written for it: the first version of the normaliser used `path.resolve` and
+  failed with `/home/user/mint-extension/extension/c:/proj/./examples/…`.
+- **The side filter for a facade is not the side filter for inheritance.**
+  `visible('client','server')` is `false`, correctly: a client may not see a
+  server class. A facade is the deliberate exception, so **reusing `visible`
+  here would hide exactly the class being asked for**. `facadeVisible` is the
+  inverse rule — a class is reachable through its facade from the other side, or
+  from either side when shared — and the two functions are kept apart with tests
+  that assert they disagree.
+- **The direction filter follows the caller, not the class.** A facade stub for
+  a client-to-server remote runs `Net.fireServer`; for a server-to-client remote
+  it runs `Net.fireClient`/`fireAllClients`. So a client file reaching `Shop.*`
+  can call only client-to-server remotes and a server file reaching `Hud.*` only
+  server-to-client ones. Filtering by the *declaring* class's own side would
+  show the one direction the caller cannot invoke.
+- **Diagnosis lives in the output channel, not in a reinstall.** One
+  `[completion]` line per trigger records the parsed identifier, the file's side
+  and class, how many files were indexed, which class resolved and how, and the
+  known class names when it resolves to none. That distinguishes the four ways
+  this can fail — wrong identifier, class not indexed, class indexed but
+  filtered by side, and no remotes surviving the direction filter — without
+  another round trip.
+- **Items are sorted ahead of word-based suggestions, and `filterText` is the
+  remote name.** VS Code filters by the text before the cursor and may hide a
+  provider's items behind its own word matches; `sortText` prefixed `0_` and an
+  explicit `filterText` keep the real class's remotes visible and first.

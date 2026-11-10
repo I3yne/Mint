@@ -5,6 +5,7 @@ import { annotationCompletion, connectCompletion, planConnect, remoteCompletion 
 import { diagnosticMessage, parseDiagnostics, utf16Column } from '../core/diagnostics';
 import { parseTrace, resolveRojoPath } from '../core/navigation';
 import { fieldTokens, isBareReference } from '../core/semantic';
+import { callableRemotes, facadeVisible, normalisePath, resolveRemoteClass, sameFile } from '../core/remoteClass';
 
 const schema: MintSchema = {schemaVersion: 1, name: 'Hero', file: 'Hero.mint', side: 'shared', className: 'Hero', parent: 'Object',
   fields: [{name:'Health', type:'number', private:false, static:false, reactive:false, line:2}],
@@ -306,4 +307,214 @@ test('@remote(...) completes its argument names and the to value', () => {
   // an ordinary call or a plain line.
   assert.equal(annotationCompletion('  print(1)', 10), undefined);
   assert.equal(annotationCompletion('@server', 7), undefined);
+});
+
+// --- BUG K: `Shop.` inside Hud.mint offered Hud's own remotes -----------------
+//
+// The provider used to pass the current file's schema to `remoteCompletion`
+// and never look up the name before the dot. In `Hud.mint` that meant `Shop.`
+// offered `Announce`, `AnnounceExcept` and `ShowMessage` — Hud's remotes —
+// while the same keystrokes in a file with no remotes offered nothing at all.
+// These tests build the real project index, with the Windows path spellings
+// the owner saw from `mint schema` (`.\\examples\\shop\\src\\server\\Shop.mint`),
+// and assert the resolution rather than only the item list.
+
+const hudSchema: MintSchema = {
+  schemaVersion: 1, name: 'Hud', file: '.\\examples\\shop\\src\\client\\Hud.mint',
+  side: 'client', className: 'Hud', parent: 'Object', fields: [], signals: [],
+  methods: [
+    { name: 'ShowMessage', line: 8, params: [{ name: 'text', type: 'string' }],
+      remote: { qualifiedName: 'Hud.ShowMessage', direction: 'serverToClient', kind: 'event', target: 'player' } },
+    { name: 'Announce', line: 13, params: [{ name: 'text', type: 'string' }],
+      remote: { qualifiedName: 'Hud.Announce', direction: 'serverToClient', kind: 'event', target: 'all' } },
+    { name: 'AnnounceExcept', line: 18, params: [{ name: 'text', type: 'string' }],
+      remote: { qualifiedName: 'Hud.AnnounceExcept', direction: 'serverToClient', kind: 'event', target: 'except' } },
+    { name: 'BuySword', line: 22, params: [] },
+  ],
+};
+const shopWindows: MintSchema = {
+  ...remoteSchema, file: '.\\examples\\shop\\src\\server\\Shop.mint',
+  methods: [
+    { name: 'Buy', line: 6, params: [{ name: 'player', type: 'Player' }, { name: 'order', type: 'Purchase' }],
+      remote: { qualifiedName: 'Shop.Buy', direction: 'clientToServer', kind: 'event' } },
+    { name: 'GetPrice', line: 11, params: [{ name: 'player', type: 'Player' }, { name: 'id', type: 'string' }],
+      remote: { qualifiedName: 'Shop.GetPrice', direction: 'clientToServer', kind: 'request' } },
+  ],
+};
+
+test('BUG K: `Shop.` in Hud.mint resolves Shop from the index, not Hud', () => {
+  const index = [
+    { fsPath: 'C:\\proj\\examples\\shop\\src\\client\\Hud.mint', schema: hudSchema },
+    { fsPath: 'C:\\proj\\examples\\shop\\src\\server\\Shop.mint', schema: shopWindows },
+  ];
+  const resolved = resolveRemoteClass('Shop', hudSchema, index, 'c:/proj');
+  assert.equal(resolved.schema?.className, 'Shop');
+  assert.equal(resolved.via, 'index');
+  // The item list must be Shop's remotes, not Hud's — this is the bug itself.
+  const plan = remoteCompletion('  Shop.', 7, resolved.schema!, hudSchema.side)!;
+  assert.deepEqual(plan.items.map((item) => item.name), ['Buy', 'GetPrice']);
+  assert.ok(!plan.items.some((item) => item.name === 'Announce'), 'must not offer Hud remotes');
+  // And with the old behaviour the answer would have been Hud's own list, which
+  // is exactly what the owner saw; asserting it here keeps the regression
+  // legible if the provider ever passes the wrong schema again.
+  const wrong = remoteCompletion('  Shop.', 7, hudSchema)!;
+  assert.deepEqual(wrong.items.map((item) => item.name), ['ShowMessage', 'Announce', 'AnnounceExcept']);
+});
+
+test('BUG K: Windows path spellings still match the indexed file', () => {
+  // `mint schema` reports `.\examples\...` with backslashes; the index holds a
+  // URI fsPath with forward slashes and a capital drive letter. Comparing those
+  // as strings never matched, which is why the fix has to normalise rather than
+  // concatenate.
+  const root = 'C:\\proj';
+  assert.equal(normalisePath('.\\examples\\shop\\src\\server\\Shop.mint', root), 'c:/proj/examples/shop/src/server/shop.mint');
+  assert.equal(normalisePath('C:/proj/examples/shop/src/server/Shop.mint'), 'c:/proj/examples/shop/src/server/shop.mint');
+  assert.ok(sameFile('c:\\proj\\examples\\shop\\src\\server\\Shop.mint', 'C:/PROJ/examples/shop/src/server/Shop.mint'));
+  // A schema reporting a project-relative path must still be placed correctly.
+  const index = [{ fsPath: 'C:\\proj\\examples\\shop\\src\\server\\Shop.mint', schema: shopWindows }];
+  const resolved = resolveRemoteClass('Shop', hudSchema, index, 'c:/proj');
+  assert.equal(resolved.schema?.className, 'Shop');
+});
+
+test('BUG K: the file being closed does not matter, the index is on disk', () => {
+  // `Shop.mint` is not an open document in the owner's editor; the indexer walks
+  // `.mint` files on disk, so nothing here depends on editor state. The test
+  // states it so a future change to index open documents only fails loudly.
+  const index = [{ fsPath: '/proj/examples/shop/src/server/Shop.mint', schema: shopWindows }];
+  assert.ok(resolveRemoteClass('Shop', hudSchema, index, '/proj').schema);
+});
+
+test('facade direction: a client file is offered client-to-server remotes only', () => {
+  // Reaching `Shop.*` from a client file means the facade stub runs
+  // `Net.fireServer`, so only client-to-server remotes are invocable. Showing a
+  // server-to-client one would be code the analyzer rejects.
+  const mixed: MintSchema = {
+    ...shopWindows,
+    methods: [
+      ...shopWindows.methods,
+      { name: 'Ping', line: 20, params: [], remote: { qualifiedName: 'Shop.Ping', direction: 'serverToClient', kind: 'event', target: 'all' } },
+    ],
+  };
+  assert.deepEqual(callableRemotes(mixed, 'client').map((method) => method.name), ['Buy', 'GetPrice']);
+  // A server file reaching the same class gets the opposite set, which is the
+  // real check that the filter follows the caller rather than the class.
+  assert.deepEqual(callableRemotes(mixed, 'server').map((method) => method.name), ['Ping']);
+  // A shared module has no facade to call through, so it sees them all.
+  assert.deepEqual(callableRemotes(mixed, 'shared').map((method) => method.name), ['Buy', 'GetPrice', 'Ping']);
+});
+
+test('facade visibility differs from inheritance visibility', () => {
+  // `visible` answers "may I inherit from it", where a client never sees a
+  // server class. A facade is the opposite exception, so reusing `visible` here
+  // would hide every class a client is supposed to call.
+  assert.equal(visible('client', 'server'), false);
+  assert.equal(facadeVisible('client', 'server'), true);
+  assert.equal(facadeVisible('server', 'client'), true);
+  assert.equal(facadeVisible('client', 'shared'), true);
+  assert.equal(facadeVisible('server', 'shared'), true);
+  // Same side is not reachable through a facade: those files use the class.
+  assert.equal(facadeVisible('client', 'client'), false);
+  assert.equal(facadeVisible('server', 'server'), false);
+  assert.equal(facadeVisible('shared', 'shared'), false);
+});
+
+test('BUG K: an unknown class names what the project does know', () => {
+  const index = [{ fsPath: 'C:\\proj\\Shop.mint', schema: shopWindows }];
+  const resolved = resolveRemoteClass('Shpo', hudSchema, index, 'C:\\proj');
+  assert.equal(resolved.schema, undefined);
+  assert.equal(resolved.via, 'none');
+  // A typo must be recognisable from the log line alone.
+  assert.deepEqual(resolved.known, ['Shop']);
+});
+
+test('a same-side class is not offered as a facade', () => {
+  // Two client classes cannot call each other's remotes through a facade.
+  const other: MintSchema = { ...hudSchema, className: 'Menu', file: 'Menu.mint' };
+  const resolved = resolveRemoteClass('Menu', hudSchema, [{ fsPath: '/p/Menu.mint', schema: other }], '/p');
+  assert.equal(resolved.schema, undefined);
+});
+
+test('an underscore-prefixed local still resolves, and says so', () => {
+  // `local _Shop = require(...)` is the Luau idiom for a deliberately unused
+  // binding; refusing the name would make the completion depend on a style
+  // choice rather than on what the name refers to.
+  const index = [{ fsPath: '/p/Shop.mint', schema: shopWindows }];
+  const resolved = resolveRemoteClass('_Shop', hudSchema, index, '/p');
+  assert.equal(resolved.schema?.className, 'Shop');
+  assert.equal(resolved.via, 'underscore');
+  // The replacement range must still cover what the user typed, not the bare name.
+  assert.equal(resolved.className, '_Shop');
+});
+
+test('a class and its own file agree, so ordinary completion is untouched', () => {
+  // `Shop.` inside Shop.mint is a same-side class reference: its remotes are not
+  // facade members there, so the provider declines rather than offering them.
+  const resolved = resolveRemoteClass('Shop', shopWindows, [{ fsPath: '/p/Shop.mint', schema: shopWindows }], '/p');
+  assert.equal(resolved.via, 'current');
+  assert.equal(resolved.schema?.className, 'Shop');
+});
+
+test('a stale duplicate class in another project does not shadow the real one', () => {
+  // Two workspace folders can each hold a `Shop`. The file's own project wins,
+  // and among equals the one that actually declares remotes wins, so a copy
+  // left over from another project cannot answer with an empty list.
+  const stale: MintSchema = { ...shopWindows, methods: [] };
+  const index = [
+    { fsPath: 'C:\\other\\Shop.mint', schema: stale },
+    { fsPath: 'C:\\proj\\examples\\shop\\src\\server\\Shop.mint', schema: shopWindows },
+  ];
+  const resolved = resolveRemoteClass('Shop', hudSchema, index, 'C:\\proj');
+  assert.deepEqual(resolved.schema?.methods.map((method) => method.name), ['Buy', 'GetPrice']);
+  // With no usable project root, the one with remotes still wins.
+  const noRoot = resolveRemoteClass('Shop', hudSchema, index);
+  assert.deepEqual(noRoot.schema?.methods.map((method) => method.name), ['Buy', 'GetPrice']);
+});
+
+test('the class name in the file is answered as current even with no remotes', () => {
+  // Falling through to the index here would report "no class" for a name that is
+  // right in front of the user; `current` explains it instead.
+  const plain: MintSchema = { ...hudSchema, methods: [] };
+  const resolved = resolveRemoteClass('Hud', plain, [{ fsPath: '/p/Hud.mint', schema: plain }], '/p');
+  assert.equal(resolved.via, 'current');
+  assert.equal(resolved.schema?.className, 'Hud');
+});
+
+test('BUG K end to end: the provider flow with real `mint schema` JSON', () => {
+  // The shapes here are what `mint schema` actually prints (`--stdin` from a
+  // buffer or from disk), including fields the provider does not read, so the
+  // parser and the resolver are exercised together rather than on a hand-made
+  // object that could omit whatever the code happens to need.
+  const shopJson = JSON.stringify({
+    schemaVersion: 1, name: 'Shop', file: '.\\examples\\shop\\src\\server\\Shop.mint', side: 'server',
+    explicitSide: true, parent: 'Object', className: 'Shop', tags: [], dynamicTags: false, trackedTags: [],
+    annotations: [], annotationArgs: {}, fields: [], signals: [], ons: [], usesMaid: false,
+    methods: [
+      { name: 'Buy', params: [{ name: 'player', type: 'Player' }, { name: 'order', type: 'Purchase' }], line: 15,
+        annotations: ['remote'], annotationsArgs: {}, remote: { qualifiedName: 'Shop.Buy', direction: 'clientToServer', kind: 'event' } },
+      { name: 'GetPrice', params: [{ name: 'player', type: 'Player' }, { name: 'id', type: 'string' }], line: 24,
+        annotations: ['remote'], annotationsArgs: {}, remote: { qualifiedName: 'Shop.GetPrice', direction: 'clientToServer', kind: 'request' } },
+    ],
+  });
+  const hudJson = JSON.stringify({
+    schemaVersion: 1, name: 'Hud', file: '.\\examples\\shop\\src\\client\\Hud.mint', side: 'client',
+    explicitSide: true, parent: 'Object', className: 'Hud', tags: [], dynamicTags: false, trackedTags: [],
+    annotations: [], annotationArgs: {}, fields: [], signals: [], ons: [], usesMaid: false,
+    methods: [
+      { name: 'Announce', params: [{ name: 'text', type: 'string' }], line: 13, annotations: ['remote'], annotationsArgs: {},
+        remote: { qualifiedName: 'Hud.Announce', direction: 'serverToClient', kind: 'event', target: 'all' } },
+    ],
+  });
+  const hudDoc = parseSchema(hudJson);
+  const index = [
+    { fsPath: 'C:\\Users\\dev\\proj\\examples\\shop\\src\\client\\Hud.mint', schema: hudDoc },
+    { fsPath: 'C:\\Users\\dev\\proj\\examples\\shop\\src\\server\\Shop.mint', schema: parseSchema(shopJson) },
+  ];
+  const root = 'C:\\Users\\dev\\proj';
+  const resolved = resolveRemoteClass('Shop', hudDoc, index, root);
+  assert.equal(resolved.schema?.className, 'Shop');
+  const plan = remoteCompletion('    Shop.', 9, resolved.schema!, hudDoc.side)!;
+  assert.deepEqual(plan.items.map((item) => item.name), ['Buy', 'GetPrice']);
+  // The two path spellings still have to be recognised as the same file, or the
+  // ranking picks the wrong entry once more than one project is open.
+  assert.ok(sameFile(index[1].fsPath, '.\\examples\\shop\\src\\server\\Shop.mint', root));
 });

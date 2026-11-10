@@ -10,6 +10,48 @@ Mapping Roblox paths uses the Rojo sourcemap; ambiguous runtime paths must be pa
 
 Input and Component plugin declarations use the project's enabled plugins. Compiler and Studio limitations are documented in the Mint repository's `docs/` directory.
 
+## Remote-name completion, and the output channel
+
+Typing `Shop.` in a Mint file offers the remotes of `Shop`, whichever file you
+are in — `Shop.mint` does not need to be open, and the list is not the current
+file's remotes. Only `@remote` members are offered, because a facade exports
+nothing else: `Shop.new` and `Shop.Prices` are analyzer errors, so suggesting
+them would be suggesting a compile failure. The direction is filtered too — a
+client file is offered the client-to-server remotes, a server file the
+server-to-client ones, since those are the stubs it can actually invoke.
+
+If the list is wrong or empty, open the **Mint** output channel (View →
+Output, then pick `Mint` in the dropdown) and trigger the completion again. Each
+trigger appends two lines:
+
+```
+[completion] "Shop" after "." in Hud.mint (client, class Hud); files indexed 42; resolved Shop (server) via index; known: Hud, Item, Player, Purchase, Shop
+[completion] Shop: 3 callable remote(s) Buy, GetPrice, Greet
+```
+
+The four ways this can fail each look different there, which is why the line
+exists:
+
+| What you see | What it means |
+| --- | --- |
+| `"Shpo" after "."` | the identifier parsed is not the class you meant — a typo, or a `.` inside a comment or string |
+| `files indexed 0` | no `mint.config` above this file, or the CLI could not run: check `mint.executablePath` and **Mint: Check** |
+| `resolved no class (none)` plus `known: …` | the name is not a class in this project; `known` lists the ones that are |
+| `resolved Shop (server) via index` then `nothing offered — no callable remote survived…` | the class was found but every remote points the other way; report it, with both lines |
+| `resolved Shop (server) via index` then `nothing offered — it is this file's own class…` | you are in `Shop.mint`; member completion there is the ordinary schema path, not a facade |
+
+`via current` means the name matched the file's own class, where ordinary member
+completion applies instead. `via underscore` means `_Shop` was resolved as
+`Shop`, the usual local binding for a facade.
+
+**Checking it from a clean state:** run `npm run compile` in `extension/`,
+reload the extension host (**Developer: Reload Window**), open
+`examples/shop/src/client/Hud.mint`, and type `Shop.` inside the class body.
+Expect `Buy`, `GetPrice` and `Greet` — not `Announce`, `AnnounceExcept` or
+`ShowMessage`, which are Hud's. The Node suite covers the same flow against
+Windows path spellings and an unopened opposite-side file
+(`npm test`, the `BUG K:` tests).
+
 ## Luau grammar dependency
 
 Mint's grammar embeds Luau syntax through `"include": "source.luau"`, a grammar this extension does not ship. It is provided by the Luau extension (`JohnnyMorganz.luau-lsp`).

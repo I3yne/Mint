@@ -1078,16 +1078,46 @@ block plus whether the editor opened the `.mint` file at the right handler.
 
 ### S34 — editor support for `@remote`
 
-- **Status: open.** Needs VS Code; nothing here can install an extension.
+- **Status: PARTIAL** (VS Code 1.144.1 on Windows, round 4). Checks 4–6 pass:
+  `@remote` highlights, and the argument names and `to` values complete as
+  listed. Check 7 **fails** — that is BUG K, below. Checks 1–3 and 8 were
+  already green (S23).
 - Goal: the VSIX handles the `@remote` annotation as well as the language does.
+- **BUG K: `Shop.` inside `Hud.mint` offered `Announce`, `AnnounceExcept`,
+  `ShowMessage` first** — the remotes of the *current* file's class, `Hud`,
+  instead of `Shop`'s. It stayed that way with `Shop.mint` open in another tab,
+  and `mint schema` was correct for both files, so the CLI data was right and
+  the extension was resolving the wrong class. The provider passed the current
+  document's schema to the completion and never looked up the identifier before
+  the dot (`extension/src/extension.ts`), so the typed name was parsed and then
+  discarded. It only *looked* right in the case the tests covered, where the
+  schema handed in happened to be the class being called.
+  - **Fixed:** the name before the dot is now resolved against the project index
+    (`extension/src/core/remoteClass.ts`), which is built from `.mint` files on
+    disk — so an unopened `Shop.mint` resolves, and so does one open in another
+    tab. Paths are compared after `path.resolve`, separator unification and case
+    folding, because `mint schema` reports `.\examples\shop\src\server\Shop.mint`
+    on Windows while the editor holds `C:/…/Shop.mint`.
+  - **Also fixed by the same change:** facade visibility and direction were
+    never filtered for the caller. `visible()` from `schema.ts` answers "may I
+    inherit from it", where a client never sees a server class — the opposite of
+    what a facade allows, so reusing it would have hidden every remote. The
+    filter now follows the *calling* file's side: a client file is offered
+    client-to-server remotes, a server file server-to-client ones.
+  - **Diagnosis:** the `Mint` output channel now logs one `[completion]` line per
+    keystroke-after-dot — the parsed identifier, the file's own side and class,
+    how many files were indexed, which class was resolved and how, and the names
+    the project does know when it resolves to none.
+  - **Tests:** ten Node tests in `extension/src/test/core.test.ts` cover the
+    Hud/Shop flow with Windows path spellings, an unopened opposite-side file,
+    an unknown class, an underscore-prefixed local, same-side rejection and the
+    direction filter in all three caller sides.
 - **Already verified here** (the completion engine called directly against the
-  compiled bundle, not just through its unit tests): `@remote(` offers
-  `to, timeout, reliable`; `@remote(ti` narrows to `timeout`; `@remote(to = `
-  offers `player, all, except`; `@remote(to = al` narrows to `all`; and from a
-  client file `Shop.` offers `Buy, GetPrice, Greet` with no `new` or `Revenue`.
-  So if a check below comes up empty in VS Code, the fault is in the extension
-  host, the language mode, or the activation — not in the logic. The VSIX also
-  passes `npm test` and builds clean.
+  compiled bundle): `@remote(` offers `to, timeout, reliable`; `@remote(ti`
+  narrows to `timeout`; `@remote(to = ` offers `player, all, except`;
+  `@remote(to = al` narrows to `all`. If a check below comes up empty in VS Code,
+  check the `Mint` output channel before suspecting the logic — it states which
+  class was resolved and from how many files.
 
 #### Setup
 
@@ -1120,20 +1150,27 @@ block plus whether the editor opened the `.mint` file at the right handler.
    `reliable`. Type `ti` first and expect it narrowed to `timeout` alone.
 6. **Target values.** In `@remote(to = `, expect exactly `player`, `all`,
    `except`. Type `al` and expect only `all`.
-7. **Remote names on the opposite side.** In a client file, type `Shop.` and
-   expect only the remote names from `mint schema` — `Buy`, `GetPrice`, `Greet`
-   — and **not** class members like `new` or `Revenue`. When a remote is
-   decorated with `register`, the completion also emits a handler skeleton.
+7. **Remote names on the opposite side.** Open
+   `examples/shop/src/client/Hud.mint` and type `Shop.` on a new line inside the
+   class body. Expect only Shop's client-to-server remotes — `Buy`, `GetPrice`,
+   `Greet` — and **not** `Announce`, `AnnounceExcept` or `ShowMessage`, which
+   belong to Hud, the file you are in, and not class members like `new` or
+   `Revenue`. `Shop.mint` does not need to be open. Then open the **Mint** output
+   channel and read the `[completion]` line: it should name the identifier
+   `Shop`, the file you are in (`Hud`, `client`), the number of files indexed,
+   and `resolved Shop (server) via index`, followed by a second line listing the
+   three remote names.
 8. **Error mapping.** Command Palette → **Mint: Map Roblox Error**, paste a
    script path and line from S33 part B. Expect the editor to open the `.mint`
    file at the handler.
 
 #### What to report
 
-VS Code version, the exact completion lists you saw for steps 5–7, whether
-step 4 held, and anything that looked wrong. If a completion is missing, say
-whether `npm test` passed — the Node tests pin the offered items exactly, so a
-green suite plus an empty popup points at the editor, not at the provider.
+VS Code version, the exact completion lists you saw for steps 5–7, the two
+`[completion]` lines from the Mint output channel for step 7, whether step 4
+held, and anything that looked wrong. If a completion is missing, say whether
+`npm test` passed — the Node tests pin the offered items exactly, so a green
+suite plus an empty popup points at the editor, not at the provider.
 
 ### S35 — Lune end-to-end, both modes
 
@@ -1243,12 +1280,17 @@ and the `isDebug()` value from step 8.
 
 ### S37 — `reliable = false`
 
-- **Status: open.** The sandbox half is green and now covers both creation
-  paths: `reliable = false` reaches the spec, `Net.handle` and `Net.declare` each
-  produce an `UnreliableRemoteEvent` (a test asserts both, plus that a reliable
-  neighbour stays a `RemoteEvent`), the analyzer passes under both solvers and
-  the harness still runs. What is left is seeing the class in a real DataModel
-  and confirming delivery.
+- **Status: PASSED** (Studio 0.745.0.7451137). `Hud.Announce` appeared as an
+  `UnreliableRemoteEvent` and every other remote stayed `RemoteEvent`/
+  `RemoteFunction`, and the client printed `[hud] (all) x` from the class's own
+  handler. The sandbox half had already covered both creation paths: `Net.handle`
+  and `Net.declare` each produce an `UnreliableRemoteEvent`, with a reliable
+  neighbour staying a `RemoteEvent`.
+- **Fixed after the round:** step 4 used to tell you to connect
+  `Hud.Announce:Connect(...)` from a client `LocalScript`. That is a facade stub,
+  not a signal, so it raised `attempt to index function with 'Connect'` — the
+  check that matters (the handler printing) was already happening without it.
+  The step now expects the handler's own output.
 - Goal: an unreliable remote still works end to end, and the class is right.
 
 #### Setup
@@ -1285,39 +1327,49 @@ and the `isDebug()` value from step 8.
    Hud.Announce("x")
    ```
 
-   A **client** `LocalScript` should already be listening:
+   Expect `[hud] (all) x` in the client's Output — the `@client` class's own
+   `Announce` handler prints it (`examples/shop/src/client/Hud.mint`), so there
+   is nothing to write on the client:
 
-   ```lua
-   local rs = game:GetService("ReplicatedStorage")
-   local Hud = require(rs.SharedContent.client.HudRemotes)
-   Hud.Announce:Connect(function(text)
-       print("announce", text)
-   end)
+   ```mint
+   @remote(to = all, text = { maxLen = 200 })
+   static func Announce(text: string)
+       print(string.format("[hud] (all) %s", text))
+   end
    ```
 
-   Expect `announce x` on every client. Through the local loopback nothing is
-   dropped, so this proves the class and the connection, not loss behaviour —
-   loss is Roblox's, not ours.
+   **Do not** try to listen from a client `LocalScript`. On the client
+   `Hud.Announce` is the facade *stub* — a plain function that calls
+   `Net.fireAllClients` — so `Hud.Announce:Connect(...)` raises
+   `attempt to index function with 'Connect'`. Receiving is the class's job, and
+   the class is already doing it. (If you want proof it arrived on a specific
+   client, watch that client's Output rather than adding a listener.)
+
+   Through the local loopback nothing is dropped, so this proves the class and
+   the delivery, not loss behaviour — loss is Roblox's, not ours.
 5. **Revert** `reliable = false` and rebuild if you want the example back to its
    shipping shape.
 
 #### What to report
 
 The full `Name ClassName` listing from step 3 (that answers S26's class question
-for the unreliable case too), and whether every client printed `announce x`.
+for the unreliable case too), and whether every client printed `[hud] (all) x`.
 
 ---
 
 ### S38 — `Net.dump()`
 
-- **Status: open.** The shape is pinned by the harness; this step is about the
-  counts matching a live, busy session.
+- **Status: PASSED** (Studio 0.745.0.7451137). The shape and the counts were
+  right: `Shop.Buy` `calls 5` with `rejected 0`, `Shop.GetPrice` `calls 1` and
+  `timeout 5s`, everything else `timeout 10s`. The one correction is that the
+  bad payload is rejected on the *client* in a debug build, so the server's
+  `rejected` stays 0 — see step 1 and the expected output below.
 - Goal: the report is useful on a real server.
 
 #### Setup
 
 1. **Generate some traffic first.** With the example running (debug build), use
-   a client LocalScript to make a handful of good calls and one bad one:
+   a client LocalScript to make a handful of good calls:
 
    ```lua
    local rs = game:GetService("ReplicatedStorage")
@@ -1326,12 +1378,22 @@ for the unreliable case too), and whether every client printed `announce x`.
    for _ = 1, 5 do
        Shop.Buy({ slot = "Weapon", id = "sword", count = 1 })
    end
-   Shop.Buy({ slot = "NotASlot", id = "sword", count = 1 }) -- one rejected
+   Shop.Buy({ slot = "NotASlot", id = "sword", count = 1 }) -- rejected: see below
    print("price", Shop.GetPrice("shield") and Shop.GetPrice("shield").paid)
    ```
 
    Join with **two players** if you can, so `Hud.AnnounceExcept` has a real
    exclusion to report.
+
+   **A bad payload does not reach the server in a debug build.** The client
+   validates before sending, so that last `Buy` raises at the call site in your
+   LocalScript and the server never sees it — the server's `rejected` therefore
+   stays **0**, and `Buy` counts only the five good calls. The client shows an
+   `invalid arguments` error with a stack pointing at your line; that is the
+   intended debug behaviour (release trusts the server, which validates anyway),
+   not a fault. To see `rejected 1` on the *server* you need a **release**
+   build, where the client sends and the server turns it away. Either is a
+   valid run; just match the counts to the mode you built.
 
 #### Checks
 
@@ -1361,17 +1423,20 @@ for the unreliable case too), and whether every client printed `announce x`.
      Hud.Announce  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
      Hud.AnnounceExcept  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
      Hud.ShowMessage  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
-     Shop.Buy  event  rate 30/1s  timeout 10s  calls 6 rejected 1 errors 0
+     Shop.Buy  event  rate 30/1s  timeout 10s  calls 5 rejected 0 errors 0
      Shop.GetPrice  request  rate 30/1s  timeout 5s  calls 1 rejected 0 errors 0
      Shop.Greet  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
    ```
 
-   (Real output from the harness, with the step-1 traffic; your counts will
-   differ but the shape and the `rejected` arithmetic will not.)
+   (Shapes from the harness and the round-4 run; your counts will differ but
+   the shape will not. In **debug** `Shop.Buy` reads `calls 5 rejected 0`: the
+   sixth call was rejected by the client before sending. In **release** it reads
+   `calls 6 rejected 1`.)
 
    - The **server** lists all six, because the loader declares the `Hud.*` ones
      too — a `Hud.*` line with `calls 0` is correct, since its handler lives on
-     the client. What the server *records* is the client-to-server traffic.
+     the client. All six show `event` except `Shop.GetPrice`, which is a
+     `request`. What the server *records* is the client-to-server traffic.
    - The **client** lists **only the three it handles**, not all six — a module
      only knows about remotes it has a spec for, and the client never handles
      `Shop.*`. Real client output from the harness:
@@ -1386,8 +1451,9 @@ for the unreliable case too), and whether every client printed `announce x`.
      A client list containing `Shop.*` would mean the client is registering
      handlers for remotes it should only be calling — worth reporting.
    - `calls` counts every arrival including ones later rejected; `rejected`
-     counts those turned away before the handler. `6 calls, 1 rejected` for
-     `Buy` above is five good plus the bad one.
+     counts those turned away before the handler. In debug the bad `Buy` never
+     arrives, so `5 calls, 0 rejected` is five good and nothing else; in release
+     it is `6 calls, 1 rejected` — five good plus the one the server refused.
    - `Shop.GetPrice` shows `timeout 5s`; everything else shows the default
      `10s`, because only `GetPrice` sets `timeout`.
    - With S31's temporary `error("boom")` in place, `errors` becomes non-zero —
@@ -1403,20 +1469,18 @@ did in step 1 so the counts can be checked against it.
 
 **Status of this file:** Studio round 1 is closed. 23 of 25 sections passed; the only open entries from that round are the two optional, owner-only items (S25 and the pinned-version check). Everything else has been verified on Studio 0.745.0.7451137 and/or VS Code 1.144.1.
 
-Replication round (S26–S38): **ten passed** — S26, S27, S28, S29, S30, S31, S32, S33, S35, S36. S34, S37 and S38 remain, and all three need a Studio or VS Code session the sandbox cannot provide.
+Replication round (S26–S38): **twelve of thirteen passed** — S26, S27, S28, S29, S30, S31, S32, S33, S35, S36, S37 and S38. S34 is **partial**: annotation completion and highlighting pass, and remote-name completion is BUG K (fixed, awaiting a re-check).
 
-The round took three passes and found five bugs, every one of them invisible to the offline suite for the same reason: the harness reproduced what the bootstrap was *supposed* to do instead of running it. `invokeServer` resumed a caller parked in `task.wait` (BUG G); a Command Bar `require` was mistaken for the running module (BUG H); struct validation accepted extra fields (BUG I's neighbour, D065); the bootstrap never called `Net.setDebug`, so every debug-only behaviour was dead in a real build (BUG I and J); and the harness handed a metatable straight to `onServerEvent`, which Roblox never delivers (D068). Each fix has a test that fails on the old code.
+The round took four passes and found six bugs, every one of them invisible to the offline suite for the same reason: the harness reproduced what the bootstrap was *supposed* to do instead of running it. `invokeServer` resumed a caller parked in `task.wait` (BUG G); a Command Bar `require` was mistaken for the running module (BUG H); struct validation accepted extra fields (BUG I's neighbour, D065); the bootstrap never called `Net.setDebug`, so every debug-only behaviour was dead in a real build (BUG I and J); and the harness handed a metatable straight to `onServerEvent`, which Roblox never delivers (D068). Each fix has a test that fails on the old code.
 
 Two findings were about the docs rather than the code, and both would have cost a round: S30 and S31 described behaviour that could not happen, and several steps invited a Command Bar read of module state, which always answers for a different instance. The steps are now explicit about `Script` vs `LocalScript` vs Command Bar, and the Command Bar rule is stated once, above S26, instead of being rediscovered per step.
 
 **Both bugs from the first pass are closed and re-verified:** BUG G (the `task.spawn` message) by three clean S28 runs, BUG H (the Command Bar reading `0`) by S27 reading revenue from a `Script` and getting 25.
 
-**What is left for the owner** — three steps, all sandbox-unverifiable:
+**What is left for the owner** — one re-check:
 
 | Step | Needs | Why it is still open |
 | --- | --- | --- |
-| S34 | `npm test && npm run package`, install the VSIX, reload, then checks 4–7 | needs VS Code only; checks 5–7 are already confirmed against the compiled bundle, so what is left is the install and the rendering |
-| S37 | `reliable = false` on `Hud.Announce`, check the instance class | needs the DataModel to show an `UnreliableRemoteEvent`, then a delivery check; both creation paths are now tested, so this is the class in a real place file |
-| S38 | `Net.dump()` from a `Script` (not the Command Bar) under live traffic | needs a busy session; both the server and the client output blocks are quoted from the harness and the printer is covered by a test |
+| S34 | `npm run compile`, reload the extension host, then type `Shop.` inside `Hud.mint` | needs VS Code; BUG K is fixed and Node-tested, but only the installed extension proves the provider runs |
 
-All three are confirmations rather than investigations: the sandbox halves are green and each step has been rewritten against real generated output. S34 is the only one where the editor itself is the thing under test — everything it exercises is Node-tested, but nothing can prove VS Code renders a completion popup without VS Code.
+S37 and S38 passed in round 4. S34's annotation half (checks 4–6) passed too; what is open is check 7, remote-name completion, which was returning the current file's remotes instead of the typed class's (BUG K). The fix, the new tests and how to check it are below.

@@ -2,7 +2,8 @@ import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
-import { annotationCompletion, connectCompletion, planConnect, remoteCompletion } from './core/completion';
+import { annotationCompletion, connectCompletion, parseRemoteIdentifier, planConnect, remoteCompletion } from './core/completion';
+import { resolveRemoteClass } from './core/remoteClass';
 import { diagnosticMessage, parseDiagnostics, utf16Column, type MintDiagnostic } from './core/diagnostics';
 import { outputPath, parseTrace, resolveRojoPath, type RojoNode } from './core/navigation';
 import { fieldTokens, isBareReference } from './core/semantic';
@@ -82,6 +83,17 @@ class SchemaStore {
     }
     this.indexes.set(root, {expires: Date.now() + 3000, values});
     return values;
+  }
+  /**
+   * The project index with each schema's absolute path attached.
+   *
+   * The completion provider needs to match a *typed name* to a file that is
+   * usually not open, and to prefer the one in the same project. `index()`
+   * already walks every `.mint` on disk and asks the compiler for its schema;
+   * this only keeps the path alongside, which the cache holds anyway.
+   */
+  async indexed(root: string): Promise<{ fsPath: string; schema: MintSchema }[]> {
+    return (await this.index(root)).map(entry => ({fsPath: entry.uri.fsPath, schema: entry.schema}));
   }
   async withParent(uri: vscode.Uri): Promise<MintSchema | undefined> {
     const schema = await this.schema(uri);
@@ -210,11 +222,39 @@ export function activate(context: vscode.ExtensionContext): void {
   // Remote names after `ClassName.`. A facade exports only the stubs, so the
   // only members that exist on an opposite-side class are its remotes; offering
   // anything else would suggest code the analyzer then rejects.
+  //
+  // BUG K: this used to pass the *current file's* schema and nothing else, so
+  // the identifier before the dot was parsed and then ignored — in Hud.mint,
+  // `Shop.` offered Hud's own remotes. The class named by the identifier is now
+  // looked up in the project index. The index is built from `.mint` files on
+  // disk, not from open documents, so it does not matter whether Shop.mint is
+  // open in another tab, which is what made the old behaviour look
+  // intermittent.
   context.subscriptions.push(vscode.languages.registerCompletionItemProvider({language:'mint', scheme:'file'}, {
     async provideCompletionItems(document, position) {
-      const schema = await schemas.withParent(document.uri); if (!schema) return [];
+      const own = await schemas.withParent(document.uri); if (!own) return [];
       const line = document.lineAt(position.line).text;
-      const plan = remoteCompletion(line, position.character, schema); if (!plan) return [];
+      const typed = parseRemoteIdentifier(line, position.character);
+      const root = await projectRoot(document.uri);
+      const entries = root ? await schemas.indexed(root) : [];
+      const resolved = typed ? resolveRemoteClass(typed.className, own, entries, root) : { className: '', via: 'none' as const, known: [] };
+      output.appendLine(`[completion] "${typed?.className ?? ''}" after "." in ${path.basename(document.uri.fsPath)} (${own.side}, class ${own.className ?? 'none'}); ` +
+        `files indexed ${entries.length}; resolved ${resolved.schema ? `${resolved.schema.className} (${resolved.schema.side}) via ${resolved.via}` : `no class (${resolved.via})`}; ` +
+        `known: ${resolved.known.join(', ') || 'none'}`);
+      if (!resolved.schema) return [];
+      const plan = remoteCompletion(line, position.character, resolved.schema, own.side);
+      if (!plan) {
+        // The class was found but nothing can be offered: either the name is
+        // this file's own class, where ordinary member completion applies, or
+        // no remote of it survived the side/direction filter. Both are silent
+        // empty popups otherwise, so both get a line.
+        const why = resolved.className === own.className
+          ? 'it is this file\'s own class, so ordinary member completion applies'
+          : 'no callable remote survived the side/direction filter';
+        output.appendLine(`[completion] ${resolved.className}: nothing offered — ${why}`);
+        return [];
+      }
+      output.appendLine(`[completion] ${plan.className}: ${plan.items.length} callable remote(s) ${plan.items.map((item) => item.name).join(', ')}`);
       const range = new vscode.Range(position.line, plan.replaceStart, position.line, plan.replaceEnd);
       return plan.items.map((remote) => {
         const item = new vscode.CompletionItem(remote.name, vscode.CompletionItemKind.Method);
@@ -222,6 +262,11 @@ export function activate(context: vscode.ExtensionContext): void {
         item.documentation = new vscode.MarkdownString(
           `\`@remote\` on \`${plan.className}\`. The facade exports this stub, so it is the only kind of member callable from here.`);
         item.range = range;
+        // The identifier typed is `Shop` but the item is `Buy`, and VS Code
+        // filters items by what was typed after the dot. Without this the whole
+        // list can be hidden behind word-based suggestions from the same editor.
+        item.filterText = remote.name;
+        item.sortText = `0_${remote.name}`;
         return item;
       });
     }

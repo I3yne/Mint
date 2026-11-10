@@ -1,4 +1,5 @@
 import type { MintSchema, Parameter } from './schema';
+import { callableRemotes } from './remoteClass';
 export interface ConnectCompletion { signal: string; start: number; end: number; insertion: string; handler: string; declaration: string }
 /**
  * Decide how to apply a completion: the callback replaces the typed member text,
@@ -100,14 +101,28 @@ export interface RemoteCompletion {
   replaceEnd: number;
   items: { name: string; detail: string }[];
 }
-export function remoteCompletion(
-  line: string, character: number, schema: MintSchema,
-): RemoteCompletion | undefined {
-  // Look back from the cursor for `Ident.` immediately before it.
+/**
+ * The `Ident.` a completion is happening after, or undefined.
+ *
+ * Shared with the provider, which needs the identifier *before* it can choose a
+ * schema — two copies of this regex would let the class that is looked up and
+ * the class that is completed drift apart.
+ */
+export function parseRemoteIdentifier(
+  line: string, character: number,
+): { className: string; typed: string; start: number } | undefined {
   const before = line.slice(0, character);
   const match = /([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z0-9_]*)$/.exec(before);
   if (!match) return undefined;
-  const [, className, typed] = match;
+  return {className: match[1], typed: match[2], start: character - match[2].length};
+}
+export function remoteCompletion(
+  line: string, character: number, schema: MintSchema, from?: MintSchema['side'],
+): RemoteCompletion | undefined {
+  // Look back from the cursor for `Ident.` immediately before it.
+  const parsed = parseRemoteIdentifier(line, character);
+  if (!parsed) return undefined;
+  const {className, typed} = parsed;
   // The schema describes *this* file's class (`Shop` in Shop.mint). A member
   // completion for that class comes from the ordinary schema path; this one is
   // for reaching a class on the other side, whose schema the caller supplies.
@@ -115,10 +130,16 @@ export function remoteCompletion(
     return undefined;
   }
   // Filtering here rather than leaving it to the client keeps the advertised
-  // set equal to what `replaceStart`/`replaceEnd` will overwrite.
+  // set equal to what `replaceStart`/`replaceEnd` will overwrite. `from` is the
+  // *calling* file's side: through a facade only the direction opposite the
+  // declaring class is invocable, so a server file reaching `Hud.Announce`
+  // must be offered a server-to-client remote, not a client-to-server one.
+  // Without `from` nothing is filtered, which is what a direct caller testing
+  // the identifier parsing wants.
   const wanted = typed.toLowerCase();
-  const items = schema.methods
-    .filter((method) => method.remote && method.name.toLowerCase().startsWith(wanted))
+  const candidates = from === undefined ? schema.methods.filter((method) => !!method.remote) : callableRemotes(schema, from);
+  const items = candidates
+    .filter((method) => method.name.toLowerCase().startsWith(wanted))
     .map((method) => {
       const remote = method.remote!;
       const params = method.params
@@ -131,7 +152,7 @@ export function remoteCompletion(
   if (items.length === 0) return undefined;
   return {
     className,
-    replaceStart: character - typed.length,
+    replaceStart: parsed.start,
     replaceEnd: character,
     items,
   };
