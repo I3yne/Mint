@@ -1111,11 +1111,12 @@ block plus whether the editor opened the `.mint` file at the right handler.
     keystroke-after-dot — the parsed identifier, the file's own side and class,
     how many files were indexed, which class was resolved and how, and the names
     the project does know when it resolves to none.
-  - **Tests:** eleven Node tests in `extension/src/test/core.test.ts` cover the
-    Hud/Shop flow with Windows path spellings, an unopened opposite-side file,
-    real `mint schema` JSON, an unknown class, an underscore-prefixed local,
-    same-side rejection, a stale duplicate class in a second project, and the
-    direction filter for all three caller sides.
+  - **Tests:** thirteen Node tests in `extension/src/test/core.test.ts` cover
+    the Hud/Shop flow with Windows path spellings, an unopened opposite-side
+    file, real `mint schema` JSON captured from the compiler, an unknown class,
+    an underscore-prefixed local, same-side rejection, a stale duplicate class
+    in a second project, every path spelling seen so far, and the direction
+    filter for all three caller sides.
   - **To re-check it:** `cd extension && npm run compile`, then
     **Developer: Reload Window**, open `examples/shop/src/client/Hud.mint`, and
     type `Shop.` inside the class body. Expect `Buy`, `GetPrice`, `Greet`. The
