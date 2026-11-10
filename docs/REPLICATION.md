@@ -199,10 +199,17 @@ remoteTimeout = 10
 | 5 | Server handler errors never return to the client | `xpcall` result is discarded; a request returns `nil`; in debug the server warns `[mint net] <Remote> handler error: <message>` followed by the traceback frames, with the message appearing once (D069) |
 | 6 | Requests cannot leak partial values | the handler's return is passed through only on success |
 
-Known limits, stated rather than hidden: there is no replay protection and no
-ordering guarantee across different remotes; a class loaded late registers late;
-and an exploiter can still fire any remote the server exposes, so handlers must
-still enforce game rules (ownership, cooldown, distance).
+Known limits are listed once, in [§9a](#9a-known-limitations-and-the-round-2-hooks),
+rather than restated here where the two copies would drift. The three that
+change how a handler must be written:
+
+- an exploiter can still fire any remote the server exposes, so **handlers must
+  enforce game rules** — ownership, cooldown, distance — because validation only
+  checks types and bounds, not intent;
+- a class loaded late registers late, so a remote is not necessarily handled on
+  the first frame;
+- there is no replay protection and no ordering guarantee across different
+  remotes.
 
 ## 9. Optional extras
 
@@ -229,10 +236,23 @@ Round 2 has not been started.
 
 ### Known limitations
 
-- **No replay protection and no ordering across remotes.** Two calls to the same
-  remote arrive in order, because Roblox's `RemoteEvent` says so; two different
-  remotes have no relative order. A handler that reads a value another remote
-  just wrote must tolerate seeing it one frame later.
+- **No replay protection, and no ordering guarantee across different remotes.**
+  Two remotes have no relative order, so a handler that reads a value another
+  remote just wrote must tolerate seeing it a frame later; do not build a
+  cross-remote protocol that assumes otherwise. Mint adds no sequencing of its
+  own on top of the transport. Nothing stops a captured payload being replayed,
+  which is why a handler that cares must carry an idempotency key.
+- **Validation is not authorisation.** It checks types and bounds; it cannot know
+  whether this player may move that item. Handlers still enforce game rules —
+  ownership, cooldown, distance — because an exploiter can fire any remote the
+  server exposes.
+- **A class loaded late registers late, and an early call waits.** A remote has
+  no handler until its loader runs. A client that calls before the instance
+  exists yields in `WaitForChild(spec.name, spec.timeout)` and raises
+  `remote <Name> is not available` if it never appears — the call is never
+  silently dropped, and a client is never left busy-waiting. A *server* that is
+  called before its handler is registered has nothing to receive it, so a class
+  must load before a client can rely on it.
 - **A request returns `nil` for three different failures** — timeout, validation
   failure and handler error — deliberately, so a handler cannot be probed for
   the difference. The cost is that a caller cannot retry only on timeout; a
