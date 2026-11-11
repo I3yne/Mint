@@ -479,6 +479,10 @@ pub fn parse_class_with_plugins(
                 annotations,
                 annotation_args,
                 line: current_line,
+                replication_index: None,
+                inferred_type: initializer
+                    .as_deref()
+                    .and_then(|value| crate::codegen::infer_type(value, &[], &[])),
             });
             fields.push(FieldDecl {
                 name: name.into(),

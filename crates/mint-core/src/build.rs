@@ -332,6 +332,17 @@ pub fn build_report_with_mode(
         crate::remote::write_ir(&root, &config.cache, &remotes)
             .map_err(|e| io_error(&root.join(&config.cache), e))?;
     }
+    // `@replicated` is a separate manifest because it has a separate reader:
+    // the client bootstrap and the runtime load it without touching remotes.
+    let replicated = crate::replication::collect(
+        &index,
+        &remote_config,
+        &data_shapes,
+        remote_enabled,
+    )?;
+    crate::replication::annotate_schemas(&mut index, &replicated);
+    crate::replication::write_ir(&root, &config.cache, &replicated)
+        .map_err(|e| io_error(&root.join(&config.cache), e))?;
     if config.tags_strict {
         for (id, class) in parsed.iter().enumerate() {
             for tag in class

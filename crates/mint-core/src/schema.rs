@@ -20,6 +20,9 @@ pub struct ClassSchema {
     pub tracked_tags: Vec<String>,
     pub annotations: Vec<String>,
     pub annotation_args: std::collections::BTreeMap<String, String>,
+    /// Wire class key when this class replicates; absent otherwise.
+    #[serde(rename = "replicationId", skip_serializing_if = "Option::is_none")]
+    pub replication_id: Option<u32>,
     pub fields: Vec<Field>,
     pub methods: Vec<Method>,
     pub signals: Vec<Signal>,
@@ -41,6 +44,7 @@ impl ClassSchema {
             tracked_tags: vec![],
             annotations: vec![],
             annotation_args: Default::default(),
+            replication_id: None,
             fields: vec![],
             methods: vec![],
             signals: vec![],
@@ -70,6 +74,16 @@ pub struct Field {
     #[serde(rename = "annotationArgs")]
     pub annotation_args: std::collections::BTreeMap<String, String>,
     pub line: usize,
+    /// Bit position in the replication field mask, when the field replicates.
+    /// Part of the IR so `mint schema` and the editor can show it.
+    #[serde(rename = "replicationIndex", skip_serializing_if = "Option::is_none")]
+    pub replication_index: Option<usize>,
+    /// The type the initializer implies for a `:=` declaration, when it can be
+    /// inferred. Replication needs a type to validate what the client receives,
+    /// and the plan's own example uses `@replicated var pos := Vector3.zero`,
+    /// so inference happens here rather than being refused later.
+    #[serde(rename = "inferredType", skip_serializing_if = "Option::is_none")]
+    pub inferred_type: Option<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]

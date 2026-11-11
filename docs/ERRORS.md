@@ -647,6 +647,156 @@ static func Send(player: Player, ids: {string})
 end
 ```
 
+## MINT1201 — `@replicated` on an unsupported member
+
+`@replicated` marks an instance `var` field, or a class header for options. It cannot be used on a `private var`, a `static var`, or a function.
+
+**Fix:** Move `@replicated` to a public instance `var`, or drop the annotation.
+
+```
+@replicated private var hp: number = 100
+```
+
+## MINT1202 — Replicated class is not `@server`
+
+Replication flows from the server to clients, so a class with replicated fields must be an explicit `@server` class.
+
+**Fix:** Mark the class `@server`, or remove `@replicated`.
+
+```
+@client
+className EnemyView
+
+@replicated var hp: number = 100
+```
+
+## MINT1203 — Unsupported replicated field type
+
+A replicated field crosses the wire, so its type must be one the transport can send: number, string, boolean, Vector2/3, CFrame, Color3, a shared enum or struct, an optional, or an array of these. Fields without an explicit type cannot be replicated either, because the client needs the type to validate what it receives.
+
+**Fix:** Give the field a supported explicit type, or send an id and look the object up on the client instead.
+
+```
+@replicated var target: Enemy = nil
+```
+
+## MINT1204 — Too many replicated fields
+
+A class may replicate at most 32 fields including inherited ones, because the wire format sends a 32-bit field mask.
+
+**Fix:** Group related fields into a struct, or split the class.
+
+```
+# a 33rd replicated field
+@replicated var extra: number = 0
+```
+
+## MINT1205 — `@replicated` combined with `@ready`
+
+`@ready var` is created by a server call that returns a value, so it has no value at construction time and cannot be part of the create message.
+
+**Fix:** Use a plain `@replicated var`, or keep the `@ready` field unreplicated.
+
+```
+@replicated @ready var config: Config = load()
+```
+
+## MINT1206 — External write to a replicated field
+
+Only the declaring class can write a replicated field reliably: an outside write is not instrumented, so the client would keep a stale value until the debug auditor notices.
+
+**Fix:** Move the write into a method of the declaring class, and have callers invoke that method.
+
+```
+func Damage(enemy: Enemy)
+    enemy.hp -= 10
+```
+
+## MINT1207 — Unsupported write form to a replicated field
+
+The compiler instruments assignments, compound assignments, in-place member and index writes, and the mutating `table.*` calls. A multi-assignment that includes a replicated field has no unambiguous place for the dirty mark.
+
+**Fix:** Assign the field on its own line, or wrap the value in a single assignment.
+
+```
+hp, x = 1, 2
+```
+
+## MINT1208 — Misuse of `replicate(...)`
+
+`replicate(field)` marks a replicated field dirty for the cases the compiler cannot see. It takes exactly one argument, which must be a replicated field of the enclosing class, and it must be used as a statement.
+
+**Fix:** Write `replicate(loot)` with no other arguments, inside the class that declares `loot`.
+
+```
+replicate(1)
+```
+
+## MINT1209 — Client code writes a replica field
+
+A replica is a read-only view of server state. Writing it on the client cannot change the server, and the next update would overwrite it anyway.
+
+**Fix:** Send an intent to the server with `@remote`, and let the server write the field.
+
+```
+@client
+func Paint(enemy: Enemy)
+    enemy.hp = 0
+```
+
+## MINT1210 — Reserved or colliding replica name
+
+The replica API uses `Id`, `Destroyed`, `Added`, `Removed`, `getAll`, `getById` and `onEach`, and every replicated field also gets a `<Field>Changed` signal. A field with one of those names, or one ending in `Changed`, would collide.
+
+**Fix:** Rename the field.
+
+```
+@replicated var Id: number = 0
+```
+
+## MINT1211 — Bad `@replicated(...)` arguments
+
+The class-level annotation accepts `rate = <hz>` (1 to 120) and `chunk = <objects per snapshot message>` (a whole number, at least 1).
+
+**Fix:** Write `@replicated(rate = 20)` or `@replicated(rate = 20, chunk = 50)`.
+
+```
+@replicated(rate = 0)
+className Enemy
+```
+
+## MINT1212 — Reserved `__r` prefix in user code
+
+The runtime keeps replication bookkeeping on server objects in fields whose names start with `__r`.
+
+**Fix:** Rename the field so it does not start with `__r`.
+
+```
+@replicated var __rshadow: number = 0
+```
+
+## MINT1213 — Duplicate replication class key
+
+A class's wire key is a 32-bit FNV-1a hash of its qualified name. Two replicated classes hashing to the same key would be indistinguishable on the wire.
+
+**Fix:** Rename one of the classes.
+
+```
+# two class names hashing to the same 32-bit key
+@replicated var hp: number = 100
+```
+
+## MINT1214 — Possible external write to a replicated field
+
+Replication Warning: this assignment targets a field name that is replicated somewhere in the project, and the receiver's type could not be determined. It may be a harmless write to an unrelated object.
+
+**Fix:** Write the field only from its declaring class, or ignore this warning if the receiver is not that class.
+
+```
+func Touch(other)
+    other.hp = 0
+```
+
 ## MINT9001 — Runtime or vendor unavailable
 
 A required runtime module or owner-supplied vendor library is missing.
@@ -663,15 +813,15 @@ Coverage of location assertions: whether a test checks *which line* a
 diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
 rebuilds both lists from the test sources, so they cannot drift.
 
-33 of 62 codes have a location fixture:
+33 of 76 codes have a location fixture:
 
 ```
 MINT0001 MINT0002 MINT0101 MINT0102 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT9001
 ```
 
-The remaining 29 codes have no location assertion yet. Many
+The remaining 43 codes have no location assertion yet. Many
 still report a real source span; they simply lack a test pinning it:
 
 ```
-MINT0110 MINT0111 MINT0201 MINT0212 MINT0420 MINT0601 MINT0602 MINT0701 MINT0702 MINT0703 MINT0710 MINT0711 MINT0901 MINT0902 MINT0903 MINT1001 MINT1002 MINT1003 MINT1004 MINT1005 MINT1006 MINT1007 MINT1008 MINT1009 MINT1010 MINT1011 MINT1013 MINT1014 MINT1101
+MINT0110 MINT0111 MINT0201 MINT0212 MINT0420 MINT0601 MINT0602 MINT0701 MINT0702 MINT0703 MINT0710 MINT0711 MINT0901 MINT0902 MINT0903 MINT1001 MINT1002 MINT1003 MINT1004 MINT1005 MINT1006 MINT1007 MINT1008 MINT1009 MINT1010 MINT1011 MINT1013 MINT1014 MINT1101 MINT1201 MINT1202 MINT1203 MINT1204 MINT1205 MINT1206 MINT1207 MINT1208 MINT1209 MINT1210 MINT1211 MINT1212 MINT1213 MINT1214
 ```
