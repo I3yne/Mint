@@ -7,12 +7,12 @@
     },
     "ServerScriptService": {
       "ServerCode": { "$path": "out/server" },
-      "StudioProbe": { "$path": "studio/ServerScriptService" }
+      "StudioProbe": { "$path": "studio/ServerScriptService/StudioProbe.server.luau" }
     },
     "StarterPlayer": {
       "StarterPlayerScripts": {
         "ClientCode": { "$path": "out/client" },
-        "StudioProbe": { "$path": "studio/StarterPlayerScripts" }
+        "StudioProbe": { "$path": "studio/StarterPlayerScripts/StudioProbe.client.luau" }
       }
     },
     "Workspace": {
