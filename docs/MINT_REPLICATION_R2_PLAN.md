@@ -178,29 +178,33 @@ Unknown keys keep failing with did-you-mean; include these in the cache key.
 
 ## 7. Milestones
 
+Checkbox legend: `[x]` done and green at HEAD; `[~]` **written but not re-executed
+since the session lost its Rust toolchain** (see `PROGRESS.md`) — done work that a
+reader must re-run before trusting; `[ ]` not done.
+
 ### P0: Study, spike, design doc
-- [ ] Read Round 1 docs and code (`Net`, facade generation, IR, backend trait, auto-import side relaxation), the `reactive` write instrumentation, Pool (D035), Scheduler ranks, startup phases and `Mint.started`.
-- [ ] **Spike** (kept under `spikes/replication-r2/`, then promoted into tests): prove the reactive instrumentation covers compound writes, named brackets, in-place table writes and `table.insert/remove/...` calls on a field with correct line preservation, and writes inside nested functions, `task.spawn`/`task.delay` callbacks and loops; list forms that cannot be supported and confirm they produce MINT1207.
-- [ ] Write `docs/REPLICATION_R2.md` (design as implemented, wire format, snapshot protocol, limits, security) and record decisions/deviations in `docs/DECISIONS.md`.
+- [~] Read Round 1 docs and code (`Net`, facade generation, IR, backend trait, auto-import side relaxation), the `reactive` write instrumentation, Pool (D035), Scheduler ranks, startup phases and `Mint.started`.
+- [~] **Spike** (kept under `spikes/replication-r2/`, then promoted into tests): prove the reactive instrumentation covers compound writes, named brackets, in-place table writes and `table.insert/remove/...` calls on a field with correct line preservation, and writes inside nested functions, `task.spawn`/`task.delay` callbacks and loops; list forms that cannot be supported and confirm they produce MINT1207.
+- [~] Write `docs/REPLICATION_R2.md` (design as implemented, wire format, snapshot protocol, limits, security) and record decisions/deviations in `docs/DECISIONS.md`.
 **Accept:** spike tests pass; doc exists.
 
 ### P1: Syntax, rules, IR v2
-- [ ] Annotation handling for `@replicated` (field and class targets, arguments), rule checks, MINT12xx diagnostics, `replicate` intrinsic recognition, schema output (`mint schema` lists replicated fields, class ids, indices), IR v2 file, cache invalidation.
+- [~] Annotation handling for `@replicated` (field and class targets, arguments), rule checks, MINT12xx diagnostics, `replicate` intrinsic recognition, schema output (`mint schema` lists replicated fields, class ids, indices), IR v2 file, cache invalidation.
 **Accept:** error fixtures for all codes; IR golden.
 
 ### P2: Compiler instrumentation and codegen
-- [ ] Write-capture rewrites (3.2.4) combined with `reactive`; inheritance of replicated fields; register/unregister calls in generated constructors/Destroy; goldens analyzer-clean in both solver modes; line-preservation invariant holds.
+- [~] Write-capture rewrites (3.2.4) combined with `reactive`; inheritance of replicated fields; register/unregister calls in generated constructors/Destroy; goldens analyzer-clean in both solver modes; line-preservation invariant holds.
 **Accept:** goldens for each write form, inheritance, reactive combo, pooled class.
 
 ### P3: Server runtime
-- [ ] `Replication` server half (section 5), flush scheduling, wire format, per-player snapshot protocol, Ready handler, Pool integration, stats.
-- [ ] Lune tests with mocked Players/remotes/Scheduler/Heartbeat: coalescing, one batch per tick, rate override, create-then-destroy before flush, destroy ordering, new id per recycle, snapshot chunking, filtering during snapshot, late joiner, player leaving mid-snapshot, Ready spam, batch splitting.
+- [x] `Replication` server half (section 5), flush scheduling, wire format, per-player snapshot protocol, Ready handler, Pool integration, stats.
+- [x] Lune tests with mocked Players/remotes/Scheduler/Heartbeat: coalescing, one batch per tick, rate override, create-then-destroy before flush, destroy ordering, new id per recycle, snapshot chunking, filtering during snapshot, late joiner, player leaving mid-snapshot, Ready spam, batch splitting.
 **Accept:** runtime tests green; analyzer clean.
 
 ### P4: Client runtime and facade
-- [ ] Client half, replica construction, signal queue after batch, `Added/Removed/onEach/getAll/getById/count`, debug write guard and incoming validation.
-- [ ] Facade generation (3.3), relaxed MINT1011 rule, `on Enemy.Added(...)` works; Ready sent after `Mint.started`; client targeted compile error `MINT1209`.
-- [ ] Lune e2e: server plus two mock clients wired through the mock network.
+- [~] Client half, replica construction, signal queue after batch, `Added/Removed/onEach/getAll/getById/count`, debug write guard and incoming validation.
+- [~] Facade generation (3.3), relaxed MINT1011 rule, `on Enemy.Added(...)` works; Ready sent after `Mint.started`; client targeted compile error `MINT1209`.
+- [~] Lune e2e: server plus two mock clients wired through the mock network.
 **Accept:** e2e green in debug and release; both solvers clean for facades and replicas.
 
 ### P5: Desync auditor, config, polish
