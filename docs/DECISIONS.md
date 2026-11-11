@@ -761,3 +761,39 @@ facade work, because until the facade exists the collision is not observable.
 calls `onEach`, `count`, `getAll`, `getById` and `Added`. P7 is therefore blocked on a
 P2 gap, and the P7 `[~]` in the plan is accurate for that reason as well as for the
 missing toolchain.
+
+### D077 addendum — the facade is implemented, as `<Class>Replica.luau`
+
+The gap above is now closed in this branch, in three pieces:
+
+1. `replication::render_replica_facade` emits the module: `export type <Class>Replica`
+   (Id plus every replicated field, typed), then `onEach`, `getAll`, `getById`,
+   `count`, each forwarding to the shared `Replication` runtime with the class key
+   baked in from the descriptor.
+2. `build.rs` writes it to `shared/<below src>/<Class>Replica.luau`, using the same
+   `strip_prefix(&src)` + `replace('\\', "/")` logic as `facade_output_path`, so the
+   two facades place themselves identically.
+3. `opposite_module` decides which generated module a cross-side reference resolves
+   to — `<Class>Remotes.luau` when the class owns remotes, else `<Class>Replica.luau`
+   when it replicates, else the class module itself. Both `require_for` and the
+   `facade:` flag now use it, so a client's require names the real file and the
+   analyzer sees a facade (stubs) rather than a class.
+
+**Why it is a separate file and not code appended to the class module:** a `@server`
+class compiles into `out/server/`, which a client cannot require at all. The client's
+only route to it is a shared module, which is exactly why `@remote` already works this
+way. My first attempt appended the forwarders to the class module and was reverted;
+it would have been unreachable from the side that needs it.
+
+**Still not verified by a compiler** — see the note at the top of this decision. The
+field names, the closure captures and the borrow order were each checked against the
+tree by hand (`ReplicationManifest::replicated_classes`, `ReplicatedClass::id`/
+`qualified_name`/`file`/`fields`, `ReplicatedField::name`/`type_name`, `Side::sees`
+taking `&Self`, `annotate_schemas(&mut index, ..)` running at line 343 before the
+closure at 464). That is not the same as `cargo check`.
+
+**`count` is still missing from `RESERVED_NAMES`.** It now matters: the facade defines
+`<Class>.count()`, and a replicated field named `count` would shadow it. Whether to fix
+it here is recorded as open, not done, because changing the reserved set is a
+compatibility decision (it turns previously-valid code into `MINT1210`) that deserves
+its own test.

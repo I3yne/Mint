@@ -435,6 +435,49 @@ pub fn build_report_with_mode(
                 .join(format!("{class}Remotes.luau"))
         }
     };
+    // `<Folder>/<Class>Replica.luau`, mirroring the source layout the way
+    // `facade_output_path` does for remotes.
+    let replica_facade_output_path =
+        |out: &Path, schema: &crate::schema::ClassSchema| -> PathBuf {
+            let class = schema
+                .class_name
+                .clone()
+                .unwrap_or_else(|| schema.name.clone());
+            let below = Path::new(&schema.file)
+                .strip_prefix(&src)
+                .ok()
+                .and_then(|path| path.parent())
+                .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            let below = below.trim_matches('/');
+            if below.is_empty() {
+                out.join("shared").join(format!("{class}Replica.luau"))
+            } else {
+                out.join("shared")
+                    .join(below)
+                    .join(format!("{class}Replica.luau"))
+            }
+        };
+    // A class on the opposite side is reachable only through a generated module:
+    // `<Class>Remotes.luau` if it owns remotes, else `<Class>Replica.luau` if it
+    // replicates. `None` means the class module itself is the right target.
+    let opposite_module = |other: usize, caller: crate::config::Side| -> Option<PathBuf> {
+        if caller.sees(&parsed[other].header.schema.side) {
+            return None;
+        }
+        if index.has_remotes(other) {
+            return Some(facade_output_path(&out, &parsed[other].header.schema));
+        }
+        let qualified = parsed[other]
+            .header
+            .schema
+            .class_name
+            .clone()
+            .unwrap_or_else(|| parsed[other].header.schema.name.clone());
+        replicated
+            .for_class(&qualified)
+            .map(|_| replica_facade_output_path(&out, &parsed[other].header.schema))
+    };
     // Every Mint class derives from Object, even when it has no hooks.
     let uses_runtime: Vec<bool> = parsed
         .iter()
@@ -692,18 +735,9 @@ pub fn build_report_with_mode(
         let require_for = |other: usize| -> Result<String> {
             // A reference that crossed sides resolved through a facade, so the
             // require must name the facade, not the (invisible) class module.
-            let behind_facade = index.has_remotes(other)
-                && !class
-                    .header
-                    .schema
-                    .side
-                    .sees(&parsed[other].header.schema.side);
+            let target = opposite_module(other, class.header.schema.side)
+                .unwrap_or_else(|| output_path(other));
             if let Some(rojo) = &rojo {
-                let target = if behind_facade {
-                    facade_output_path(&out, &parsed[other].header.schema)
-                } else {
-                    output_path(other)
-                };
                 rojo.module_require(
                     &output_path(id),
                     &target,
@@ -712,11 +746,6 @@ pub fn build_report_with_mode(
                     config.client_wait_for_child,
                 )
             } else {
-                let target = if behind_facade {
-                    facade_output_path(&out, &parsed[other].header.schema)
-                } else {
-                    output_path(other)
-                };
                 Ok(lune_require(&output_path(id), &target))
             }
         };
@@ -740,12 +769,11 @@ pub fn build_report_with_mode(
                     .as_deref()
                     .expect("named class reference"),
                 require,
-                facade: index.has_remotes(*other)
-                    && !class
-                        .header
-                        .schema
-                        .side
-                        .sees(&parsed[*other].header.schema.side),
+                // A class on the other side is reachable only through the module
+                // generated for it: `<Class>Remotes` when it owns remotes, and
+                // `<Class>Replica` when it replicates (D077). Either way it exports
+                // a facade, not a class, so no type alias is emitted.
+                facade: opposite_module(*other, class.header.schema.side).is_some(),
             })
             .collect();
         let builtin_requires: Vec<String> = builtin_uses[id]
@@ -1299,6 +1327,42 @@ pub fn build_report_with_mode(
             ));
 
             outputs.push((bootstrap, contents.into_bytes()));
+        }
+    }
+    // A client cannot require a `@server` class module, so the replica API lives
+    // in its own shared file, exactly as `<Class>Remotes.luau` does. This is what
+    // makes `Enemy.onEach(...)` resolve in client code (D077).
+    if !replicated.replicated_classes.is_empty() {
+        let shared = crate::rojo::RojoMap::load(&root.join(&config.project))?
+            .replicated_storage_child_for(&out.join("shared"))
+            .unwrap_or_else(|| "Shared".into());
+        for class in &replicated.replicated_classes {
+            if class.fields.is_empty() {
+                continue;
+            }
+            // `<Folder>/<Class>Replica.luau`, mirroring the source layout the same
+            // way `facade_output_path` does for remotes.
+            let relative = Path::new(&class.file);
+            let below = relative
+                .strip_prefix(&src)
+                .ok()
+                .and_then(|path| path.parent())
+                .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            let below = below.trim_matches('/').to_owned();
+            // `qualified_name` is already the bare class name: `collect` builds
+            // it with `qualified()`, which is `class_name` or the file stem.
+            let name = class.qualified_name.clone();
+            let target = if below.is_empty() {
+                out.join("shared").join(format!("{name}Replica.luau"))
+            } else {
+                out.join("shared")
+                    .join(&below)
+                    .join(format!("{name}Replica.luau"))
+            };
+            let contents =
+                crate::replication::render_replica_facade(&name, class, &shared);
+            outputs.push((target, contents.into_bytes()));
         }
     }
     let output_paths = outputs.iter().map(|(path, _)| path.clone()).collect();
