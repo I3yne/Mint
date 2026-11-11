@@ -18,6 +18,7 @@ fn source(name: &str) -> Option<&'static str> {
         "Object" => include_str!("../../../runtime/Object.luau"),
         "Maid" => include_str!("../../../runtime/Maid.luau"),
         "Signal" => include_str!("../../../runtime/Signal.luau"),
+        "Net" => include_str!("../../../runtime/Net.luau"),
         "vendor/Trove" => include_str!("../../../vendor/trove/init.luau"),
         "vendor/SignalPlus" => include_str!("../../../vendor/signalplus/source/init.luau"),
         _ => return None,
@@ -36,6 +37,21 @@ fn error(name: &str) -> Diagnostics {
 }
 /// Resolve transitive dependencies; paths are relative to out/shared/Mint.
 pub fn collect(names: &[&str], lune: bool) -> Result<Vec<(String, Vec<u8>)>> {
+    collect_with(names, lune, false)
+}
+
+/// As [collect], but optionally marks the emitted `Scheduler` module `--!native`.
+///
+/// `--!native` is a *module* directive, so it must precede the module's own
+/// `--!strict` line. It is inserted as its own line after the bundle comment and
+/// before the existing directive, leaving the source bytes otherwise untouched.
+/// Off by default (D051): Studio measured ~17-26% (release) / ~13% (debug) on
+/// S04's dispatch benchmark, and native code costs more to compile per platform.
+pub fn collect_with(
+    names: &[&str],
+    lune: bool,
+    native_scheduler: bool,
+) -> Result<Vec<(String, Vec<u8>)>> {
     let manifest: serde_json::Value =
         serde_json::from_str(MANIFEST).map_err(|_| error("manifest"))?;
     if manifest["version"] != 1 {
@@ -76,6 +92,11 @@ pub fn collect(names: &[&str], lune: bool) -> Result<Vec<(String, Vec<u8>)>> {
                 "require(script.Parent.vendor.SignalPlus)",
                 "require(\"./vendor/SignalPlus\")",
             );
+        }
+        if native_scheduler && name == "Scheduler" && !content.contains("--!native") {
+            // The module starts with a bundle comment then `--!strict`. Native has
+            // to be the first directive, so put it immediately before `--!strict`.
+            content = content.replacen("--!strict", "--!native\n--!strict", 1);
         }
         files.insert(format!("{name}.luau"), content.into_bytes());
         if name == "vendor/Trove" {

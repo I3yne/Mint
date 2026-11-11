@@ -7,6 +7,7 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/mint-target}
 export CARGO_BUILD_JOBS=2
 command -v cargo >/dev/null || { echo 'Run scripts/setup-tools.sh first.' >&2; exit 2; }
 printf '\n== Toolchain ==\n'; rustc --version; cargo --version
+if [[ -f .cargo/config.toml ]]; then echo 'WARNING: .cargo/config.toml is present; dependencies come from the sandbox Git-source vendor tree, not crates.io (D003). Delete .cargo/ for the normal crates.io path.' >&2; fi
 echo 'Sandbox fallback tool versions are owner-approved; pinned versions are a local owner verification.'
 cargo fmt --all -- --check
 cargo clippy -j2 --workspace --all-targets -- -D warnings
@@ -34,7 +35,9 @@ bash scripts/check-pool.sh
 bash scripts/check-plugins.sh
 bash scripts/check-input.sh
 bash scripts/check-component.sh
+bash scripts/check-bench-paths.sh
 if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
+if [[ -f scripts/check-replication.sh ]]; then bash scripts/check-replication.sh; fi
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
 bash scripts/measure-analyzer.sh

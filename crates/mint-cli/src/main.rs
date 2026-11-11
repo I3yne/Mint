@@ -32,9 +32,20 @@ impl CliError {
 }
 
 fn format_diagnostic(diagnostic: &mint_core::diagnostics::Diagnostic) -> String {
-    let mut output = match std::fs::read_to_string(&diagnostic.file) {
-        Ok(source) => diagnostic.render(&source),
-        Err(_) => diagnostic.to_string(),
+    format_diagnostic_with(diagnostic, None)
+}
+
+/// Render a diagnostic, preferring an in-memory source (stdin) over the file on disk.
+fn format_diagnostic_with(
+    diagnostic: &mint_core::diagnostics::Diagnostic,
+    memory: Option<&str>,
+) -> String {
+    let mut output = match memory {
+        Some(source) => diagnostic.render(source),
+        None => match std::fs::read_to_string(&diagnostic.file) {
+            Ok(source) => diagnostic.render(&source),
+            Err(_) => diagnostic.to_string(),
+        },
     };
     for related in &diagnostic.related {
         output.push_str(&format!("\nrelated: {related}"));
@@ -43,10 +54,17 @@ fn format_diagnostic(diagnostic: &mint_core::diagnostics::Diagnostic) -> String 
 }
 
 fn format_diagnostics(diagnostics: &mint_core::diagnostics::Diagnostics) -> String {
+    format_diagnostics_with(diagnostics, None)
+}
+
+fn format_diagnostics_with(
+    diagnostics: &mint_core::diagnostics::Diagnostics,
+    memory: Option<&str>,
+) -> String {
     diagnostics
         .0
         .iter()
-        .map(format_diagnostic)
+        .map(|diagnostic| format_diagnostic_with(diagnostic, memory))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -150,34 +168,85 @@ fn run() -> std::result::Result<(), CliError> {
             Ok(())
         }
         Some("schema") => {
-            let file = args.next().ok_or("usage: mint schema <file.mint>")?;
-            if args.next().is_some() {
-                return Err("usage: mint schema <file.mint>".into());
+            let usage = "usage: mint schema <file.mint> [--stdin] [--tolerant]";
+            let file = args.next().ok_or(usage)?;
+            // `--stdin` lets editors analyze unsaved buffers: the path still drives
+            // configuration/side resolution, but the source text comes from stdin.
+            // `--tolerant` never fails: it answers with the members it could index,
+            // for a buffer that is still being typed.
+            let (mut from_stdin, mut tolerant) = (false, false);
+            for flag in args {
+                match flag.as_str() {
+                    "--stdin" => from_stdin = true,
+                    "--tolerant" => tolerant = true,
+                    _ => return Err(usage.into()),
+                }
             }
             let path = Path::new(&file);
-            let text =
-                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let absolute = std::fs::canonicalize(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let text = if from_stdin {
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                    .map_err(|e| format!("stdin: {e}"))?;
+                text
+            } else {
+                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?
+            };
+            // An unsaved buffer may have no file on disk yet; resolve its parent instead so
+            // config lookup still works (a relative path against the current directory).
+            let absolute = std::fs::canonicalize(path).or_else(|_| {
+                let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+                let name = path.file_name().ok_or("schema path has no file name".to_string())?;
+                std::fs::canonicalize(parent)
+                    .map(|dir| dir.join(name))
+                    .map_err(|e| format!("{}: {e}", path.display()))
+            })?;
+            // Diagnostics for unsaved buffers must render against the buffer we received.
+            let memory = if from_stdin { Some(text.as_str()) } else { None };
+            let report = |e: &mint_core::diagnostics::Diagnostics| {
+                CliError::diagnostic(format_diagnostics_with(e, memory))
+            };
             let project = absolute.ancestors().find(|ancestor| ancestor.join("mint.config").is_file());
             let (side, plugins) = if let Some(root) = project {
-                let (config, _) = mint_core::config::Config::load(root).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
-                let plugins = mint_core::plugins::PluginSet::load(root, &config.plugins).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
-                (config.default_side, plugins)
+                // A broken config must not blind the editor: fall back to plain
+                // shared-side indexing, which is right for the vast majority of
+                // files, instead of refusing to answer at all.
+                match mint_core::config::Config::load(root) {
+                    Ok((config, _)) => match mint_core::plugins::PluginSet::load(root, &config.plugins) {
+                        Ok(plugins) => (config.default_side, plugins),
+                        Err(_) if tolerant => (config.default_side, mint_core::plugins::PluginSet::default()),
+                        Err(e) => return Err(report(&e)),
+                    },
+                    Err(_) if tolerant => (Some(Side::Shared), mint_core::plugins::PluginSet::default()),
+                    Err(e) => return Err(report(&e)),
+                }
             } else { (Some(Side::Shared), mint_core::plugins::PluginSet::default()) };
-            let header = mint_core::parser::parse_header_with_plugins(path, &text, side.clone(), &plugins)
-                .map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
-            let schema = if header.kind == mint_core::parser::FileKind::Class {
-                let mut class = skeleton::parse_class_with_plugins(path, &text, side, &plugins)
-                    .map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
-                plugins.apply_fields(path, &text, &mut class).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
-                class.header.schema
-            } else {
-                let data = mint_core::data_file::parse(path, &text).map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
-                let mut schema = header.schema;
-                schema.name = data.name.clone();
-                schema.class_name = Some(data.name);
-                schema
+            let strict = || -> std::result::Result<mint_core::schema::ClassSchema, mint_core::diagnostics::Diagnostics> {
+                let header = mint_core::parser::parse_header_with_plugins(path, &text, side, &plugins)?;
+                if header.kind == mint_core::parser::FileKind::Class {
+                    let mut class = skeleton::parse_class_with_plugins(path, &text, side, &plugins)?;
+                    plugins.apply_fields(path, &text, &mut class)?;
+                    Ok(class.header.schema)
+                } else {
+                    let data = mint_core::data_file::parse(path, &text)?;
+                    let mut schema = header.schema;
+                    schema.name = data.name.clone();
+                    schema.class_name = Some(data.name);
+                    Ok(schema)
+                }
             };
+            let mut schema = match strict() {
+                Ok(schema) => schema,
+                // An editor buffer is incomplete almost by definition; recover what
+                // it can index instead of hiding every member while the user types.
+                Err(_) if tolerant => {
+                    mint_core::salvage::parse_schema(&text, &file, side.unwrap_or(Side::Shared))
+                }
+                Err(e) => return Err(report(&e)),
+            };
+            // A method carrying `@remote` is reported as such even though this
+            // command sees one file and cannot build the project's IR: the
+            // editor needs the annotation to offer remote names after `Class.`.
+            annotate_remotes(&mut schema);
             println!("{}", serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?);
             Ok(())
         }
@@ -191,7 +260,7 @@ fn run() -> std::result::Result<(), CliError> {
             Ok(())
         }
         _ => Err(
-            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> | mint map <out-file>:<line>[:<col>] | mint explain <code> | mint --version"
+            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> [--stdin] [--tolerant] | mint map <out-file>:<line>[:<col>] | mint explain <code> | mint --version"
                 .into(),
         ),
     }
@@ -205,5 +274,33 @@ fn main() -> ExitCode {
             }
             ExitCode::from(error.code)
         }
+    }
+}
+
+/// Marks `@remote` methods in a single-file schema.
+///
+/// `mint schema` parses one file, so it cannot collect the project's IR. The
+/// annotation alone identifies a remote, and the direction follows the class
+/// side, which is all the editor features need.
+fn annotate_remotes(schema: &mut mint_core::schema::ClassSchema) {
+    let class = schema
+        .class_name
+        .clone()
+        .unwrap_or_else(|| schema.name.clone());
+    let direction = match schema.side {
+        Side::Server => "clientToServer",
+        Side::Client => "serverToClient",
+        Side::Shared => return,
+    };
+    for method in schema.methods.iter_mut() {
+        if !method.annotations.iter().any(|name| name == "remote") {
+            continue;
+        }
+        method.remote = Some(mint_core::schema::RemoteInfo {
+            qualified_name: format!("{class}.{}", method.name),
+            direction: direction.to_owned(),
+            kind: None,
+            target: None,
+        });
     }
 }

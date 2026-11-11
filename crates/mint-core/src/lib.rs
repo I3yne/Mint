@@ -10,10 +10,13 @@ pub mod parser;
 pub mod plugins;
 pub mod project;
 pub mod project_loader;
+pub mod salvage;
 pub mod schema;
 pub mod skeleton;
 
 pub mod registry;
+pub mod remote;
+pub mod remote_backend;
 pub mod rojo;
 pub mod sides;
 pub mod sourcemap;

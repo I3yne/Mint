@@ -13,23 +13,33 @@ Services.set("TweenService", { Create = function(_, instance, info, goals)
     assert(instance == "instance" and info == "info" and goals.alpha == 1)
     return tween
 end })
-local function load(name)
+local now = 0
+-- Timer is clock-based (one monotonic source for due time and comparison), so it
+-- receives a fake clock; the other helpers do not read the clock at all.
+local function load(name, clock)
     local chunk = assert(loadstring(fs.readFile("runtime/" .. name .. ".luau")))
-    setfenv(chunk, setmetatable({ script = { Parent = { Services = "Services" } }, require = function(path) assert(path == "Services"); return Services end, task = task }, { __index = getfenv() }))
+    local globals = { script = { Parent = { Services = "Services" } }, require = function(path) assert(path == "Services"); return Services end, task = task }
+    if clock then globals.os = { clock = clock } end
+    setfenv(chunk, setmetatable(globals, { __index = getfenv() }))
     return chunk()
 end
-local Timer, Spring, TweenHelper = load("Timer"), load("Spring"), load("TweenHelper")
+local Timer, Spring, TweenHelper = load("Timer", function() return now end), load("Spring"), load("TweenHelper")
+local function advance(seconds)
+    now += seconds
+    listener(seconds)
+    task.wait()
+end
 local after, every, nested = 0, 0, 0
 local once = Timer.after(1, function() after += 1; Timer.after(0, function() nested += 1 end) end)
 local recurring = Timer.every(0.5, function() every += 1 end)
 assert(connects == 1)
-listener(0.5); task.wait(); assert(every == 1 and after == 0)
-listener(0.5); task.wait(); assert(every == 2 and after == 1 and nested == 0)
-listener(0.1); task.wait(); assert(nested == 1)
+advance(0.5); assert(every == 1 and after == 0)
+advance(0.5); assert(every == 2 and after == 1 and nested == 0)
+advance(0.1); assert(nested == 1)
 once:Cancel(); recurring:Destroy(); recurring:Cancel()
 assert(disconnects == 1)
 Timer.after(0, function() after += 1 end)
-assert(connects == 2); listener(0); task.wait(); assert(after == 2 and disconnects == 2)
+assert(connects == 2); advance(0); assert(after == 2 and disconnects == 2)
 assert(not pcall(function() Timer.every(0, function() end) end))
 local spring = Spring.critical(0, 100)
 spring.Target = 10

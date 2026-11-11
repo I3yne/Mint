@@ -111,33 +111,96 @@ function Mint.onStarted(callback: () -> ())
     if Mint.started then task.spawn(callback) else Mint.Started:Once(callback) end
 end
 
+-- Startup tracing is debug-only: generated debug builds call Mint.setStartupTrace(true).
+-- The flag is a plain module field so release builds pay one boolean check per event.
+local startupTrace = false
+
+function Mint.setStartupTrace(enabled: boolean)
+    startupTrace = enabled
+end
+
+local function trace(message: string)
+    if startupTrace then print("[mint startup] " .. message) end
+end
+
+-- Optional helper for user scripts that need a bounded wait (the generated
+-- client bootstrap inlines its own wait, because this module lives under the
+-- very root it would be waiting for). Always use a timeout: an unbounded
+-- WaitForChild is how startup stalls silently.
+function Mint.waitForRoot(service: Instance, name: string, timeout: number): boolean
+    local target: any = service
+    local found: any = target:FindFirstChild(name)
+    if found then return true end
+    trace("waiting up to " .. tostring(timeout) .. "s for " .. tostring(target.Name) .. "." .. name)
+    found = target:WaitForChild(name, timeout)
+    if found then
+        trace("found " .. name)
+        return true
+    end
+    warn("Mint bootstrap: " .. name .. " did not appear within " .. tostring(timeout) .. "s; requires through it will fail")
+    return false
+end
+
 function Mint.runPhases(warnSeconds: number)
-    if Mint.started then return end
+    if Mint.started then
+        trace("runPhases ignored: startup already completed")
+        return
+    end
     if starting then error("Mint startup is already running", 2) end
     starting = true
+    trace("startup begin")
     for _, phase in { "PreStartup", "Startup", "PostStartup" } do
-        local pending = 0
         local entries: {PhaseHandler} = handlers[phase] or {}
+        trace(string.format("%s begin (%d handler%s)", phase, #entries, if #entries == 1 then "" else "s"))
+        -- Each handler gets its own thread; a handler that yields must not
+        -- prevent the remaining ones from starting, so all are spawned before
+        -- any waiting happens.
+        local pending = 0
+        local failed = false
+        -- Track which handlers are still running so a timeout can name them
+        -- instead of only naming the phase.
+        local running: {[string]: boolean} = {}
         for _, entry in entries do
             pending += 1
+            running[entry.name] = true
+            trace(phase .. " handler start " .. entry.name)
             task.spawn(function()
                 local ok, message = (pcall :: any)(entry.run)
-                if not ok then warn("Mint " .. phase .. " handler " .. entry.name .. ": " .. tostring(message)) end
                 pending -= 1
+                running[entry.name] = nil
+                if ok then
+                    trace(phase .. " handler end " .. entry.name)
+                else
+                    failed = true
+                    trace(phase .. " handler ERROR " .. entry.name .. ": " .. tostring(message))
+                    warn("Mint " .. phase .. " handler " .. entry.name .. ": " .. tostring(message))
+                end
             end)
         end
         local start = os.clock()
         local warned = false
         while pending > 0 do
             if not warned and os.clock() - start >= warnSeconds then
-                warn("Mint startup phase " .. phase .. " is still running")
+                local names: {string} = {}
+                for _, entry in entries do
+                    if running[entry.name] then table.insert(names, entry.name) end
+                end
+                table.sort(names)
+                warn(string.format(
+                    "Mint startup phase %s is still running after %.2fs (waiting on: %s)",
+                    phase,
+                    os.clock() - start,
+                    table.concat(names, ", ")
+                ))
                 warned = true
             end
             task.wait()
         end
+        trace(string.format("%s end (%.3fs%s)", phase, os.clock() - start, if failed then ", errors" else ""))
     end
     Mint.started = true
     starting = false
+    trace("startup complete")
     Mint.Started:Fire()
 end
 

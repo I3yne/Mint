@@ -2026,3 +2026,387 @@ fn lazy_lune_registry_reports_known_yield_warning() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("MINT0603"));
     fs::remove_dir_all(root).unwrap();
 }
+
+/// S07 regression: a server bootstrap must never block on `game.Loaded`, the
+/// client waits for its shared root with a bounded timeout, and the phase trace
+/// is debug-only.
+#[test]
+fn bootstrap_startup_contract() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/Boot.mint"),
+        "className Boot\non Startup()\n    print(\"boot\")\nend\n",
+    )
+    .unwrap();
+    let build = |mode: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .args(["build", root.to_str().unwrap(), "--mode", mode])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (
+            fs::read_to_string(root.join("out/server/MintBootstrap.server.luau")).unwrap(),
+            fs::read_to_string(root.join("out/client/MintBootstrap.client.luau")).unwrap(),
+        )
+    };
+    let (debug_server, debug_client) = build("debug");
+    // This fixture declares no remotes, so `Net` is not part of the build. The
+    // bootstrap must therefore not mention it: an unconditional `setDebug`
+    // require wrote a require for a file that was never emitted, and
+    // `check-startup.sh` caught the project failing at start-up with
+    // "No such file or directory" from inside the bootstrap. The case *with*
+    // remotes is covered by `examples/shop` and by the e2e harness.
+    assert!(
+        !root.join("out/shared/Mint/Net.luau").is_file(),
+        "a project with no remotes must not emit Net"
+    );
+    for (side, text) in [("server", &debug_server), ("client", &debug_client)] {
+        assert!(
+            !text.contains("setDebug"),
+            "{side} bootstrap must not touch Net when the build has no remotes:\n{text}"
+        );
+    }
+    for (side, text) in [("server", &debug_server), ("client", &debug_client)] {
+        assert!(
+            !text.contains("game.Loaded"),
+            "{side} bootstrap must not wait for game.Loaded:\n{text}"
+        );
+        assert!(
+            !text.contains("IsLoaded"),
+            "{side} bootstrap must not test game:IsLoaded:\n{text}"
+        );
+        assert!(
+            text.contains("Mint.setStartupTrace(true)"),
+            "{side} debug bootstrap must enable the startup trace"
+        );
+        assert!(text.contains("Mint.runPhases("));
+    }
+    // The client waits for the ReplicatedStorage root the output is mapped
+    // through, and the wait is bounded so it cannot hang forever. The wait is
+    // inlined rather than called through the runtime, because the runtime lives
+    // under the very root being awaited.
+    assert!(
+        debug_client.contains("FindFirstChild(\"SharedContent\")")
+            && debug_client.contains("WaitForChild(\"SharedContent\", 5)"),
+        "client has no bounded wait for its shared root:\n{debug_client}"
+    );
+    assert!(
+        debug_client.contains("missing after 5s"),
+        "an expired wait must warn instead of hanging:\n{debug_client}"
+    );
+    let wait_at = debug_client.find("FindFirstChild").unwrap();
+    let mint_at = debug_client.find("local Mint = ").unwrap();
+    assert!(
+        wait_at < mint_at,
+        "the client must wait before requiring the runtime:\n{debug_client}"
+    );
+    assert!(
+        !debug_server.contains("WaitForChild") && !debug_server.contains("FindFirstChild"),
+        "the server has no shared root to wait for:\n{debug_server}"
+    );
+    // Net's debug flag gating. It defaults to false and nothing else in
+    // generated code sets it, so a bootstrap that forgets this line makes a
+    // debug build behave exactly like release -- no client-side validation at
+    // the call site (BUG I) and no `[mint net]` handler-error warning (BUG J).
+
+    // Release keeps the same control flow but stays quiet.
+    let (release_server, release_client) = build("release");
+    assert!(!release_server.contains("setStartupTrace"));
+    assert!(!release_client.contains("setStartupTrace"));
+    assert!(
+        !release_server.contains("setDebug") && !release_client.contains("setDebug"),
+        "release must not enable debug flags: \n{release_server}\n{release_client}"
+    );
+
+    assert!(release_client.contains("WaitForChild(\"SharedContent\", 5)"));
+    assert!(
+        !root.join("out/shared/Mint/Net.luau").is_file(),
+        "release pays nothing for Net when there are no remotes"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// S19: Timer tracing is emitted only in debug builds and only for classes that
+/// import Timer, so a project that never uses timers pays nothing.
+#[test]
+fn timer_trace_is_debug_only_and_import_scoped() {
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::write(
+        root.join("src/WithTimer.mint"),
+        "className WithTimer\nfunc Wait(callback: () -> ()): Timer.Handle\n    return Timer.after(0.5, callback)\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/WithoutTimer.mint"),
+        "className WithoutTimer\nvar value := 1\n",
+    )
+    .unwrap();
+    let build = |mode: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .args([
+                "build",
+                root.to_str().unwrap(),
+                "--target",
+                "lune",
+                "--mode",
+                mode,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (
+            fs::read_to_string(root.join("out/shared/WithTimer.luau")).unwrap(),
+            fs::read_to_string(root.join("out/shared/WithoutTimer.luau")).unwrap(),
+        )
+    };
+    let (debug_timer, debug_plain) = build("debug");
+    assert!(
+        debug_timer.contains("Timer.setTrace(true)"),
+        "debug build must enable the timer trace:\n{debug_timer}"
+    );
+    assert!(
+        !debug_plain.contains("setTrace"),
+        "a class that never uses Timer must not emit the trace call:\n{debug_plain}"
+    );
+    let (release_timer, release_plain) = build("release");
+    assert!(!release_timer.contains("setTrace"));
+    assert!(!release_plain.contains("setTrace"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// D051: `nativeScheduler` is opt-in, affects only the Scheduler module, and
+/// places `--!native` before the module's own `--!strict` directive. Off by
+/// default, the build must be byte-identical to a build that never knew the key.
+#[test]
+fn native_scheduler_option_emits_native_only_on_the_scheduler() {
+    let root = temp();
+    let base = fs::read_to_string(fixture().join("mint.config")).unwrap();
+    fs::write(root.join("mint.config"), &base).unwrap();
+    // A class using a scheduled handler pulls the Scheduler into the output.
+    fs::write(
+        root.join("src/Scheduled.mint"),
+        "className Scheduled\non Heartbeat(dt: number)\nend\n",
+    )
+    .unwrap();
+    let build = |config: &str| {
+        fs::write(root.join("mint.config"), config).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .args(["build", root.to_str().unwrap(), "--target", "lune"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (
+            fs::read_to_string(root.join("out/shared/Mint/Scheduler.luau")).unwrap(),
+            fs::read_to_string(root.join("out/shared/Mint/Object.luau")).unwrap(),
+        )
+    };
+    let (plain, plain_object) = build(&base);
+    assert!(
+        !plain.contains("--!native"),
+        "native must be off by default:\n{plain}"
+    );
+    let (native, native_object) = build(&format!("{base}\nnativeScheduler = true\n"));
+    // Exactly one line added, and it precedes --!strict.
+    assert_eq!(plain.lines().count() + 1, native.lines().count());
+    assert!(
+        native.starts_with("--!native\n--!strict"),
+        "{}",
+        &native[..40.min(native.len())]
+    );
+    assert!(native.contains("\n"), "scheduler body must be preserved");
+    // Nothing else in the runtime changes.
+    assert_eq!(plain_object, native_object);
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// S21: the Input trace gate follows the same rule as the Timer one — debug only,
+/// and only for a class that actually imports Input. A class that does not use the
+/// plugin must not emit the call, so projects without input pay nothing.
+#[test]
+fn input_trace_is_debug_only_and_import_scoped() {
+    let root = temp();
+    let config = fs::read_to_string(fixture().join("mint.config"))
+        .unwrap()
+        .replace("plugins =", "plugins = input");
+    fs::write(root.join("mint.config"), config).unwrap();
+    fs::write(
+        root.join("src/WithInput.mint"),
+        "@client\nclassName WithInput\nfunc Bind()\n    Input.bind(\"Jump\", { Enum.KeyCode.Space })\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/WithoutInput.mint"),
+        "@client\nclassName WithoutInput\nvar value := 1\n",
+    )
+    .unwrap();
+    let build = |mode: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .args([
+                "build",
+                root.to_str().unwrap(),
+                "--target",
+                "lune",
+                "--mode",
+                mode,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (
+            fs::read_to_string(root.join("out/client/WithInput.luau")).unwrap(),
+            fs::read_to_string(root.join("out/client/WithoutInput.luau")).unwrap(),
+        )
+    };
+    let (debug_input, debug_plain) = build("debug");
+    assert!(
+        debug_input.contains("Input.setTrace(true)"),
+        "debug build must enable the input trace:\n{debug_input}"
+    );
+    assert!(
+        !debug_plain.contains("setTrace"),
+        "a class that never uses Input must not emit the trace call:\n{debug_plain}"
+    );
+    let (release_input, release_plain) = build("release");
+    assert!(!release_input.contains("setTrace"));
+    assert!(!release_plain.contains("setTrace"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// The editor contract: an unsaved buffer, read from stdin, that is still being
+/// typed must answer with an index instead of a diagnostic.
+#[test]
+fn schema_tolerant_stdin_indexes_incomplete_buffers() {
+    let root = temp();
+    // `Probe.mint` is deliberately never written: an unsaved buffer has no file.
+    let path = root.join("src/Probe.mint");
+    let run = |text: &str, flags: &[&str]| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("schema")
+            .arg(&path)
+            .args(flags)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        std::io::Write::write_all(&mut stdin, text.as_bytes()).unwrap();
+        drop(stdin);
+        child.wait_with_output().unwrap()
+    };
+    // Every member kind in a shuffled order. The strict parser accepts this, so
+    // tolerant mode must not lose or reorder anything relative to it.
+    let buffer = "className Probe\n\
+                  var Alpha: number = 1\n\
+                  signal Damaged(amount: number)\n\
+                  on Heartbeat(dt)\n  Alpha += dt\nend\n\
+                  private var Beta: string = \"b\"\n\
+                  static var Gamma: number = 3\n\
+                  func Go()\n  print(Alpha)\nend\n";
+    let strict = run(buffer, &["--stdin"]);
+    assert!(
+        strict.status.success(),
+        "member order is free: {}",
+        String::from_utf8_lossy(&strict.stderr)
+    );
+    let strict: serde_json::Value = serde_json::from_slice(&strict.stdout).unwrap();
+    assert_eq!(strict["fields"].as_array().unwrap().len(), 3);
+    // The buffer the editor really holds: the completion line is half-typed, so
+    // the strict parser fails and every provider would otherwise go blind.
+    let typing = "className Probe\n\
+                  var Alpha: number = 1\n\
+                  signal Damaged(amount: number)\n\
+                  on Heartbeat(dt)\n  Alpha += dt\nend\n\
+                  private var Beta: string = \"b\"\n\
+                  static var Gamma: number = 3\n\
+                  func Go()\n  Damaged:Connect(function(amount)\n";
+    assert!(
+        !run(typing, &["--stdin"]).status.success(),
+        "the strict parser must reject an unterminated call"
+    );
+    let output = run(buffer, &["--stdin", "--tolerant"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let schema: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let names = |key: &str| -> Vec<String> {
+        schema[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|member| member["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names("fields"), ["Alpha", "Beta", "Gamma"]);
+    assert_eq!(names("signals"), ["Damaged"]);
+    assert_eq!(names("methods"), ["Go"]);
+    assert_eq!(schema["ons"][0]["target"], "Heartbeat");
+    assert_eq!(schema["signals"][0]["params"][0]["type"], "number");
+    // The line that is being completed is not a declaration: it must not become
+    // a member, and it must not hide the ones around it.
+    let open = run(
+        "className Probe\nsignal Damaged(amount: number)\nfunc Go()\n  Damaged:Connect(function(amount)\n",
+        &["--stdin", "--tolerant"],
+    );
+    assert!(open.status.success());
+    let schema: serde_json::Value = serde_json::from_slice(&open.stdout).unwrap();
+    assert_eq!(schema["signals"][0]["name"], "Damaged");
+    assert_eq!(schema["methods"][0]["name"], "Go");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A project whose `mint.config` does not parse must still yield an index in
+/// tolerant mode; the editor would otherwise go blind in that whole project.
+#[test]
+fn schema_tolerant_survives_a_broken_config() {
+    let root = temp();
+    fs::write(root.join("mint.config"), "defaultSide = not_a_side\n").unwrap();
+    let path = root.join("src/Probe.mint");
+    fs::write(
+        &path,
+        "className Probe\nsignal Damaged(amount: number)\nvar Elapsed: number = 0\n",
+    )
+    .unwrap();
+    let strict = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("schema")
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        !strict.status.success(),
+        "strict mode must still report the config error"
+    );
+    let tolerant = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["schema", path.to_str().unwrap(), "--tolerant"])
+        .output()
+        .unwrap();
+    assert!(
+        tolerant.status.success(),
+        "{}",
+        String::from_utf8_lossy(&tolerant.stderr)
+    );
+    let schema: serde_json::Value = serde_json::from_slice(&tolerant.stdout).unwrap();
+    assert_eq!(schema["signals"][0]["name"], "Damaged");
+    assert_eq!(schema["fields"][0]["name"], "Elapsed");
+    fs::remove_dir_all(root).unwrap();
+}

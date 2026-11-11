@@ -2,6 +2,46 @@
 
 These items require Roblox Studio or a human. They do not block implementation. Report your Studio build, server/client role, exact output, and any error trace for each test.
 
+## Replication round 1 summary
+
+- **Date:** 2026-11-12 (five passes, closing the replication sections S26–S38).
+- **Studio:** 0.745.0.7451137. **VS Code:** 1.144.1 on **native Windows** with native Windows tooling. The host matters for BUG K: the compiler reports a source file the way that host saw it, so the same project yields `.\examples\...` on Windows and `examples/...` on POSIX. That difference is invisible when everything — the editor, the CLI and the tests — runs on one platform, which is why it took a native Windows run to surface.
+- **Passed: 13 of 13** — S26, S27, S28, S29, S30, S31, S32, S33, S34, S35, S36, S37, S38. **One item in the whole file remains open and it is optional:** S25 (`if local` runtime support, which needs a Luau runtime newer than the sandbox's fallback).
+- **Bugs found by the replication checks and fixed.** Letters are used only where the project already named a bug G–K; the rest are identified by decision. Every one was invisible to the offline suite for the same reason: the harness reproduced what the bootstrap was *supposed* to do instead of what it did. Each was reproduced headlessly, fixed, and given a test that fails on the old code.
+
+  | # | Bug | Symptom | Where |
+  |---|---|---|---|
+  | G | `invokeServer` resumed a parked caller | A request that timed out resumed the caller with `task.spawn` while it sat in `task.wait`, which Roblox rejects — "Cannot call `task.spawn` on a thread that is already 'waiting'". Intermittent, and only under a slow handler | S28 / D064 |
+  | H | Command Bar read a different VM | `require(...Mint.Net):dump()` from the Command Bar reported all-zero counters, and `isDebug()` reported `false`, in a server that was demonstrably in debug mode and counting. The Command Bar has its own `require` cache, so it can hold a second copy of a module | S27 / D070 |
+  | I | `Net.setDebug` never emitted | The bootstrap never called `setDebug`, so debug-only behaviour was dead in a real build: the client did not validate before sending, and the server's violations were silent | S30 / D067 |
+  | J | Handler traceback had no frames | `pcall` discards the stack, so the `[mint net]` warning held only the message and `Mint: Map Roblox Error` had nothing to map. Then, once frames were captured, the message was printed twice — `debug.traceback(msg)` puts the message in front of the first frame — and the docs had invented a `Stack Begin`/`Stack End` wrapper that `debug.traceback` never returns | S31, S33 / D069 |
+  | K | Completion ignored the class name | `Shop.` typed in `Hud.mint` offered Hud's remotes. The provider captured the identifier but filtered the *current* file's schema with it; `mint schema` was correct throughout. On Windows the class index also could not match `mint schema`'s `.\examples\...` spellings against the editor's `C:/...`, and `node:path` made the normaliser host-dependent | S34 / D071 |
+  | — | Struct validation accepted extra fields | The validator checked the declared fields but not the key set, so a client could add `bonus = 999` to a `Purchase` and the handler would read an attacker's value. S30's step had confidently listed "an extra field" among rejected payloads and would have failed in Studio | S30 / D065 |
+  | — | `remoteFolder` config was dead | The setting parsed, defaulted and validated — an invalid name was a hard error — and then nothing read it: remotes always landed in `MintRemotes`. The harness passed because it hardcoded the same default. The generated loader now calls `setFolderName` when the config differs, so the common case still emits no call | S26 / D063 |
+  | — | `MINT1101` was unreachable | A remote parameter with no explicit bound silently took the default limit, and the warning meant to say so never fired: the resolved type cannot distinguish "unset" from "written as the default". `RemoteParam.limited` now records the difference | S26 / D062 |
+
+- **Two doc bugs the round exposed**, both of which would have cost another pass: several steps invited a Command Bar read of module state (always a different instance — the rule is now stated once, above S26), and S37 told the owner to `Hud.Announce:Connect(...)` from a client `LocalScript`, where `Hud.Announce` is a facade *stub*, not a signal. Receiving is the class's own handler.
+- **Known limitation, stated rather than hidden:** `rejected` counts on the server only see payloads the client sent. In a debug build the client validates first, so a bad payload is rejected before it leaves and the server's count stays 0; `rejected 1` requires a release build. Both are correct behaviour, and S38 now says which is which.
+
+## Studio round 1 summary
+
+- **Date:** 2026-11-06 (rounds closed across sessions; this file records the final state).
+- **Studio:** 0.745.0.7451137. **VS Code:** 1.144.1. **Hosts:** Windows 10 22H2 and WSL Ubuntu.
+- **Passed: 23 of 25 sections** — S01–S24 (S10 is closed as covered by S21 + S22, S14 is S23). **Two items remain open and both are optional/owner-only:** S25 (`if local` runtime, needs a Lune 0.11.1 or Studio run) and the pinned-version check below.
+- **Bugs found by Studio verification and fixed:** each was found by a check in this file, reproduced headlessly, fixed, and covered by a regression test.
+
+  | # | Bug | Symptom | Fix |
+  |---|---|---|---|
+  | A | Startup bootstrap | `Combat is ready` never printed; the bootstrap never ran the ready phase | S07 / D046 |
+  | B | Release scheduler batch isolation | In release only, a scheduled Heartbeat never reached an instance (`Elapsed > 0` was `false`) because one erroring instance aborted the class batch | S24 / D047 |
+  | C | Timer clock source | Timers drifted because deadlines accumulated frame `dt` instead of one absolute monotonic deadline | S19 / D049 |
+  | D | Input phantom releases | A release was emitted for presses the plugin never saw (focus loss, rebind, `Cancel` with a `None` input) | S21 / D050 |
+  | E | VS Code field colours | Colours vanished for members after a `signal`: the embedded Luau grammar left a `type_annotation` region open | S23 / D053 |
+  | F, F2 | VS Code completion | `Damaged:Con` was missing in some positions (analysis used the saved file, and an incomplete buffer made `mint schema` fail); accepting it on the last line spliced the handler into the callback | S23 / D052, D053 |
+
+- **Known Studio caveat — early-Play timing.** The first ~3 s after Play are unreliable: Heartbeat gaps of 1–2 s occur, and this affects plain `task.delay` too, not just Mint. Benchmarks and timer measurements therefore discard that window and settle for 5 s before measuring. Do not read S04/S19-style numbers taken immediately after Play.
+- **Known caveat — vendor typing.** Unchanged Trove and SignalPlus report upstream analyzer warnings in Studio and luau-lsp. Those vendor files are not modified to silence them; matching the original copy's diagnostic count is the acceptance criterion (S16/S17).
+
 ## Priority checks
 
 ### S01 — `read` modifier: accepted and enforced by Studio's analyzer? (decides `useReadModifier`)
@@ -17,7 +57,8 @@ These items require Roblox Studio or a human. They do not block implementation. 
   ```
   Inspect Script Analysis both for this external assignment and the generated `Combatant.ApplyDamage`, which writes Health internally. Expect the external write to be rejected and the internal one accepted. The old standalone solver rejects `read` entirely; report Studio's behavior separately.
 - Report: Studio version, solver behavior, output/errors, and whether enforcement matched. luau-lsp 1.70.1 new solver passes/enforces it; old solver rejects `read`.
-- Status: Not run (owner required).
+- **Result (Studio 0.745.0.7451137): FAILED in Studio — `read keyword is illegal here`.** Studio's solver rejects the modifier outright, so `useReadModifier = true` produces code Studio cannot analyze. Decision D048: the option is permanently **off by default** and documented as unsupported for Roblox; emitted code keeps plain properties for read-only-from-outside members. No further Studio run is needed for this item.
+- Status: **Passed (question answered: do not use `read`).**
 
 ### S02 — Strict analysis of generated modules in Studio (private fields hidden in exported types)
 
@@ -33,7 +74,7 @@ These items require Roblox Studio or a human. They do not block implementation. 
   ```
   Compare Studio's diagnostics for the public and private accesses; remove the deliberate error after the test.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Strict analysis of generated modules is clean in Studio: private fields stay hidden in the exported type and internal writes are accepted.
 
 ### S03 — RunService event sides and parameter signatures (all 7 exposed events on server and client; also try `Misprediction`/`Rollback` to decide whether to expose)
 
@@ -61,21 +102,43 @@ These items require Roblox Studio or a human. They do not block implementation. 
   ```
   Some prediction events may not fire without specific server-authority conditions; silence does not prove unavailability. Stop Play to disconnect.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- **Result (Studio 0.745.0.7451137):**
+  - `Misprediction` **cannot be connected at all**: the connect fails with capability `PluginOrOpenCloud`. It must never be exposed; a user calling `on Misprediction()` would get a runtime error. It stays out of `data/events.json` exposure and the docs.
+  - `Rollback` connects on **both** server and client, but was never observed firing (including under ordinary Play with movement). Not exposed: an event that never fires is indistinguishable from a bug and would mislead users. Revisit only if a reproduction shows it firing.
+  - `RenderStepped` and `PreRender` connect **only on the client**, as documented. Connecting them from a server script errors.
+  - Heartbeat, PreAnimation, PreSimulation, PostSimulation and Stepped connect on both sides with the documented parameter arity.
+  - `RobloxGuiFocusedChanged` was not attempted (Roblox-internal security), and remains unexposed.
+  - Decision: keep the current seven exposed events, keep Misprediction/Rollback unexposed, and record the capability detail in `docs/roblox-runservice-events.md`.
+- Status: **Passed** (sides and exposure confirmed; both gated events stay gated).
 
 ### S04 — Scheduler: ordering, per-frame cost for 1k/10k/50k instances; debug vs release pcall strategy numbers (Script Profiler `<native>` check)
 
 - Goal: Scheduler: ordering, per-frame cost for 1k/10k/50k instances; debug vs release pcall strategy numbers (Script Profiler `<native>` check)
-- Steps: In a separate Studio test place, build/sync `examples/combat/default.project.json`; Services is in `ReplicatedStorage.SharedContent.Mint` and Scheduler is in `ServerScriptService.ServerCode.Mint`. Paste `bench/studio/scheduler.server.luau` into a Script and run Play. It temporarily replaces Services' RunService override, so do not run this in a production place. Record all six CSV rows; each should show one connection and finite median ns/call. Repeat in interpreter and with `--!native` at the start of the benchmark and generated Scheduler modules; inspect Script Profiler for `<native>`. Compare ordering and cleanup separately using `tests/fixtures/schedule`; check the D023 Lune numbers only as a baseline, not a target.
-- Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Steps: In a separate Studio test place, build/sync `examples/combat/default.project.json`, then paste `bench/studio/scheduler.server.luau` into a **server** Script and run Play. It temporarily replaces Services' RunService override, so do not run this in a production place.
+- **Correct paths** — the Scheduler is *shared* code, so neither module is under `ServerCode` (an earlier version of these steps said `ServerScriptService.ServerCode.Mint`, which does not exist and made the script hang on `WaitForChild`):
+  - `ReplicatedStorage.SharedContent.Mint.Services`
+  - `ReplicatedStorage.SharedContent.Mint.Scheduler`
+  - `ServerScriptService.ServerCode` contains only `Classes.luau`, `MintSchedule.luau` and `MintBootstrap.server.luau`; there is no `Mint` folder there.
+  The script resolves every hop through a bounded `WaitForChild` (10 s) that errors with the **exact missing path** instead of yielding forever, and it waits 5 s after Play starts before measuring — the first ~3 s of a Play session have 1–2 s Heartbeat gaps, so a measurement taken there is meaningless (see S19).
+- Record all six CSV rows; each should show one connection and a finite median ns/call. Repeat in interpreter and with `--!native` at the start of the benchmark and generated Scheduler modules; inspect Script Profiler for `<native>`. Compare ordering and cleanup separately using `tests/fixtures/schedule`; check the D023 Lune numbers only as a baseline, not a target.
+- Report: Studio version, role, output/errors, and whether behavior matched the stated expectation. Paste the six rows and say whether `<native>` appeared.
+- Status: **Passed** (Studio 0.745.0.7451137), server, after the 5 s settle, one RunService connection on every row. Median ns/instance/call:
+
+  | Instances | interpreter (rel/dbg) | native on bench only | native on bench + Scheduler |
+  | ---: | ---: | ---: | ---: |
+  | 1,000 | 87.0 / 172.2 | 96.5 / 161.3 | 64.0 / 148.2 |
+  | 10,000 | 92.4 / 178.1 | 98.1 / 170.2 | 69.0 / 155.3 |
+  | 50,000 | 88.8 / 184.0 | 101.5 / 177.8 | 73.9 / 160.1 |
+
+  `<native>` confirmed in the Script Profiler. **Conclusions:** per-instance cost is flat from 1k to 50k (no size-dependent overhead, so 50k is viable); release is ~2× faster than debug in Studio (validating the two pcall strategies); `--!native` on the **generated Scheduler** gives ~17–26% in release and ~13% in debug, while native on the bench script alone gives nothing (release actually regresses) because the time is in the dispatch loop. Full table, Lune comparison and the caveat that Lune overstates debug cost by ~3× are in D023. Note `Scheduler.remove` is the public drain API used by the bench (D023 area).
+- Diagnosis of the round-1 failure ("Infinite yield possible" at Script line 8): the script waited on `ServerScriptService.ServerCode:WaitForChild("Mint")`, and `ServerCode` has no `Mint` child — only the server classes, schedule table and bootstrap. Nothing was wrong with the Scheduler; the bench never got to run it. Fixed, and `scripts/check-bench-paths.sh` now fails if any Studio bench script names a path the built tree does not produce.
 
 ### S05 — Benchmarks: constructor styles, inheritance flatten vs chain, private local functions (re-run the Lune benchmark scripts in Studio, interpreter and `--!native`)
 
 - Goal: Benchmarks: constructor styles, inheritance flatten vs chain, private local functions (re-run the Lune benchmark scripts in Studio, interpreter and `--!native`)
 - Steps: In a separate Studio test place, paste `bench/studio/features.server.luau` into a server Script and run Play. Record the eight median ns/op values for constructor literal/assign, chained/flattened lookup, private local, plain/guarded writes and tag lookup. Repeat after adding `--!native` as the first line and check Script Profiler for `<native>`; compare with `tools/lune run bench/features.luau` on the same machine. The guarded write and tag cases are microbenchmarks, not full signal-dispatch or gameplay measurements.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Eight medians collected in both interpreter and `--!native`, with `<native>` confirmed present in the Script Profiler. ns/op, interpreter / native / Lune: constructor literal 110.7/85.0/102.4; constructor assign 161.6/126.4/174.0; inheritance chained 81.8/72.2/96.4; flattened 47.6/37.5/41.9; private local 13.2/6.6/25.5; reactive plain write 8.9/7.3/6.5; reactive guarded write 24.3/8.6/8.6; HasTag lookup 6.9/2.9/3.1. Full table and what it supports recorded in D023. `--!native` is faster than the interpreter in every case; flattened inheritance beats chained in all three environments; literal construction beats assign. Lune is **not** a substitute for either Studio mode (faster in 5 of 8 cases, slower in 3).
 
 ### S06 — Client shared-module replication and `WaitForChild`
 
@@ -104,14 +167,45 @@ The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resol
    print("wait", marker ~= nil, marker and require(marker).value)
    ```
 4. Expect the deliberately delayed direct lookup to fail and the wait lookup to print `42`. Also test your real Rojo-mapped shared folders without the artificial delay; record whether direct requires ever race and the Studio/client versions. If waiting is required, set `clientWaitForChild = true` and expect the documented analyzer limitation until a typed solution is available.
-- Status: Not run (owner required).
+- **Result (Studio 0.745.0.7451137):** direct requires of the Rojo-mapped shared modules did not race in normal Play, so **`clientWaitForChild` stays `false`** (its default, and what every fixture and example uses). The generated client bootstrap still waits for the shared root itself (bounded, D046), which covers the startup ordering without changing module require paths. No further Studio run needed unless a real project shows a race.
+- Status: **Passed** (`clientWaitForChild = false` confirmed).
 
-### S07 — Bootstrap scripts: startup phases, `game:IsLoaded()` waiting, `ReplicatedFirst` implications
+### S07 — Bootstrap scripts: startup phases, game-load waiting, `ReplicatedFirst` implications
 
-- Goal: Bootstrap scripts: startup phases, `game:IsLoaded()` waiting, `ReplicatedFirst` implications
-- Steps: Build `tests/fixtures/startup` as a Roblox target (`mint build tests/fixtures/startup`), sync its `default.project.json` with Rojo, and open it in Studio. In both server and client Play output expect startup handlers to run once, `PreStartup` before `Startup` and `PostStartup` after all yielding Startup handlers finish. Set `startupWarnSeconds = 0.001` to observe a single warning during the deliberately yielding handler. Inspect `Mint.started` and subscribe via `Mint.onStarted` before and after startup. Place a separate diagnostic LocalScript in ReplicatedFirst to print `game:IsLoaded()` before/after `game.Loaded:Wait()` and compare its timing against `MintBootstrap.client` in StarterPlayerScripts; bootstrap does not block ReplicatedFirst scripts. Confirm repeated manual `Mint.runPhases` after completion does not rerun handlers.
-- Report: Studio version, role, output/errors, ordering, game-load observations, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Goal: confirm startup phases run to completion on a real server and client, that nothing blocks forever, and that the debug trace locates a stall.
+- Build and sync `tests/fixtures/startup` in **debug** mode (`mint build tests/fixtures/startup`), Rojo-sync `default.project.json`, enter Play (server + one client), and read the server Output. Each handler now prints a `[startup]` marker and debug builds print a `[mint startup]` trace.
+- **Expected server output, in exactly this order** (timestamps/`0.000s` vary):
+  ```
+  [mint startup] startup begin
+  [mint startup] PreStartup begin (1 handler)
+  [mint startup] PreStartup handler start Alpha
+  [startup] alpha-pre
+  [mint startup] PreStartup handler end Alpha
+  [mint startup] PreStartup end (0.000s)
+  [mint startup] Startup begin (2 handlers)
+  [mint startup] Startup handler start Beta
+  [startup] beta-start
+  [mint startup] Startup handler start Alpha
+  [startup] alpha-startup
+  [mint startup] Startup handler end Alpha
+  [startup] beta-end
+  [mint startup] Startup handler end Beta
+  [mint startup] Startup end (0.020s)
+  [mint startup] PostStartup begin (1 handler)
+  [mint startup] PostStartup handler start Alpha
+  [startup] alpha-post
+  [mint startup] PostStartup handler end Alpha
+  [mint startup] PostStartup end (0.000s)
+  [mint startup] startup complete
+  WARN Mint startup phase Startup is still running after 0.02s (waiting on: Beta)
+  ```
+  Ordering facts to confirm: `PreStartup` fully completes before `Startup` begins; `Beta` starts before `Alpha` (the `after Beta` clause); `Alpha`'s Startup handler **finishes while `Beta` is still yielding**, and `PostStartup` still waits for `beta-end`; the warning fires once because `startupWarnSeconds = 0.001` and `Beta` yields 0.02 s, and it **names the handler still blocking the phase** (`waiting on: Beta`) — that line is the fastest way to identify a stalled startup.
+- The **server must never print or wait on `game.Loaded`**: a server started before any client joins must reach `startup complete`. The generated server bootstrap has no `game:IsLoaded()`/`game.Loaded` reference at all now; if startup stalls, the last `[mint startup]` line names the phase and handler.
+- Client: the bootstrap checks `ReplicatedStorage.SharedContent` immediately and, only if it is absent, waits at most **5 s** before warning `Mint bootstrap: ReplicatedStorage.SharedContent missing after 5s; client modules will fail to load` instead of hanging. In a normal Play session the check succeeds with no output at all. Compare against a ReplicatedFirst diagnostic LocalScript that prints `game:IsLoaded()` before and after `game.Loaded:Wait()`; the Mint bootstrap no longer participates in that wait.
+- Then build the same fixture in **release** mode and repeat: the `[startup]` handler markers must appear in the same order and there must be **no** `[mint startup]` trace lines (the trace is debug-only).
+- Also confirm repeated manual `Mint.runPhases` after completion never reruns handlers, and that with `bootstrap = false` a manual `Mint.runPhases(5)` from a Script produces the same markers.
+- Report: Studio version, role (Play solo vs server+client), the full server and client Output, whether the order matched the block above, and any warning text that differs.
+- Status: **Passed** (Studio 0.745.0.7451137). Startup phases run to completion on server and client with the documented order and the debug `[mint startup]` trace; nothing waits on `game.Loaded`. Sandbox verification: Lune asserts the same order, the trace lines and absence of any game-load wait (`tests/fixtures/startup/run.luau`), and the Rust CLI test `bootstrap_startup_contract` pins the generated bootstrap text. **Re-run after the S07/S19 round confirmed it again:** the phases still complete in order with the debug trace, and the server still never waits on `game.Loaded`.
 
 ### S08 — `task.spawn`-based ready phase behavior with yielding `_ready`
 
@@ -131,21 +225,21 @@ The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resol
   ```
   Expect immediate `false`, later `true`, and no post-destroy ready completion/error. Also run pooled cancellation in S20; report actual scheduling if it differs.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). A yielding `_ready` does not block `Class.new`; the ready phase completes later and the instance is usable immediately.
 
 ### S09 — `.luaurc` in `out/` and Rojo: no stray Instances
 
 - Goal: `.luaurc` in `out/` and Rojo: no stray Instances
 - Steps: Run `mint build examples/combat`, then `rojo build examples/combat/default.project.json -o combat.rbxlx`. Open the place in Studio and inspect Explorer under `ReplicatedStorage.SharedContent`, `ServerScriptService.ServerCode`, and `StarterPlayer.StarterPlayerScripts.ClientCode`. No `.luaurc` or other configuration file should become a Roblox Instance. Inspect Script Analysis for the intended Luau strict diagnostics. Report any unexpected Instance paths or missing modules.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). `.luaurc` in `out/` does not appear as an Instance and does not break the Rojo build.
 
 ### S10 — `Input` plugin on desktop/mobile/gamepad; `Component` plugin with tagged Instances (add/remove at runtime, destroy)
 
 - Goal: `Input` plugin on desktop/mobile/gamepad; `Component` plugin with tagged Instances (add/remove at runtime, destroy)
 - Steps: Run the exact desktop/mobile/gamepad Input procedure in S21 and the CollectionService add/remove/destroy procedure in S22. Report each device and behavior separately.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed (= S21 + S22).** Closed as covered rather than re-run as its own session: the Input half passed on desktop, gamepad and the mobile emulator under S21, and the Component-with-tagged-instances half passed all three cases under S22, including removal while `_init` yields. No behaviour was left unverified by merging the two.
 
 ### S11 — Trove/SignalPlus behavior in Studio once vendor files are in
 
@@ -164,32 +258,35 @@ The compiler defaults `clientWaitForChild = false`: luau-lsp 1.70.1 cannot resol
   ```
   Expect `2` both times; check actual module API if Studio reports a typing mismatch and report errors. Originals and licenses must remain unchanged.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Trove/SignalPlus behave correctly in Studio with the bundled vendor files.
 
 ### S12 — Stack traces: confirm Studio error lines match `.mint` lines for a deliberately failing method in each side; test `mint map` on a real traceback
 
 - Goal: Stack traces: confirm Studio error lines match `.mint` lines for a deliberately failing method in each side; test `mint map` on a real traceback
 - Steps: In a disposable copy of `examples/combat`, add `func TraceProbe() error("Mint trace probe") end` on three separate lines to both `Combatant.mint` and `CombatInput.mint`, and add the same method to `CombatService.mint`. Build and sync the copy. In a server Script call `require(game.ReplicatedStorage.SharedContent.shared.Combatant).new():TraceProbe()` and, in a separate server Script, call `require(game.ServerScriptService.ServerCode.server.CombatService).new():TraceProbe()`. In a LocalScript call `require(game.Players.LocalPlayer.PlayerScripts.ClientCode.client.CombatInput).new():TraceProbe()`. For each uncaught traceback, compare the Studio source line to its original `.mint` line, then run `mint map <copy>/out/<side>/<path>.luau:<line>` on the reported generated file/line. Report the exact traces and mapping results. Use separate scripts so one error does not stop the others.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Studio tracebacks point at the right `.mint` line and `mint map` resolves a real Roblox traceback.
 
 ### S13 — Unverified side-table entries in `data/sides.json`
 
 - Goal: Unverified side-table entries in `data/sides.json`
 - Steps: Compare entries marked `"verified": false` in `data/sides.json` with Studio. In a server Script and a StarterPlayerScripts LocalScript run `for _, name in {"RunService", "Players", "UserInputService", "ContextActionService", "ServerStorage", "ReplicatedStorage"} do local ok, service = pcall(game.GetService, game, name); print(name, ok, service) end`. Record each result separately and compare service *use*, not just successful `GetService`, with Roblox documentation and `docs/roblox-runservice-events.md`. For other entries, select a safe representative API and test it in the intended role; avoid privileged operations. Report Studio version, event/member, security failures and observations; a successful lookup alone does not verify an API's side.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed, with a scope caveat** (Studio 0.745.0.7451137). `game:GetService(name)` succeeded on **both** a server Script and a client LocalScript for `RunService`, `Players`, `UserInputService`, `ContextActionService`, `ServerStorage` and `ReplicatedStorage`. On the client, `ServerStorage` exists but **its children are not replicated**.
+- **What this does and does not verify.** It verifies *lookup* on both sides and confirms the six asserted `sides` entries. It does **not** verify *usability* on a side: a client can fetch `ServerStorage` and still be unable to use it, which is exactly what the non-replicated children show. The record was therefore updated conservatively — `verified: true` is set **only** for those six, each carrying a note stating precisely what was shown, and `ServerStorage`'s note says lookup only. The remaining **338** service entries stay `verified: false`.
+- All of this is generator-owned: the flags and notes live in `scripts/gen-data.py` and `data/sides.json` is regenerated, never hand-edited (deterministic; re-running produces no further diff). `verified` is documentation-only — the compiler reads only `sides` — so no behaviour changed.
+- **Still unverified:** 338 of 344 service entries, i.e. everything except those six. Any of them that Mint later auto-imports or annotates would need its own evidence before being marked, and nothing here establishes script *security* (D007), only side availability for these six.
 
 ### S14 — VS Code extension manual checklist (install VSIX, highlighting, diagnostics, snippets, semantic tokens)
 
 - Goal: VS Code extension manual checklist (install VSIX, highlighting, diagnostics, snippets, semantic tokens)
 - Steps: Follow the complete VS Code owner-machine procedure in S23, including install, syntax, tasks, diagnostics, completion, semantic tokens, definitions and mapping.
 - Report: Studio version, role, output/errors, and whether behavior matched the stated expectation.
-- Status: Not run (owner required).
+- Status: **Passed (= S23).** Verified through the S23 owner procedure on VS Code 1.144.1: install, highlighting, snippets, tasks, diagnostics (including clearing), completion, semantic tokens, definitions and mapping all behaved as specified, and stayed correct with the Luau Language Server enabled (D053).
 
-## Owner: verify pinned versions locally
+## OPEN (optional, owner-only): verify pinned versions locally
 
-The owner accepted sandbox fallback versions; this does not block implementation. On an unrestricted local machine, install Rust/cargo 1.99.1, luau-lsp 1.70.1, Lune 0.11.1 and Rojo 7.7.1. Run:
+**This is the only other open item besides S25.** The owner accepted the sandbox fallback versions (Rust 1.97.0, Lune 0.10.5, Rojo 7.7.0); this does not block implementation or any shipped behaviour. On an unrestricted local machine, install Rust/cargo 1.99.1, luau-lsp 1.70.1, Lune 0.11.1 and Rojo 7.7.1. Run:
 
 ```sh
 rustc --version
@@ -200,7 +297,9 @@ rojo --version
 scripts/check-all.sh
 ```
 
-Report the versions and failures, if any. Do not copy the sandbox's generated `.cargo/config.toml` or Git-source vendor tree into the local checkout.
+Report any version that differs from the pinned set and any failure it causes. Pinned versions live in `README.md` (root) and in `docs/GETTING_STARTED.md`.
+
+Report the versions and failures, if any. Do not copy the sandbox's generated `.cargo/config.toml` or Git-source vendor tree into the local checkout. If `.cargo/` exists locally (or `check-all.sh` warns that the sandbox vendor override is active), delete `.cargo/` — the committed `Cargo.lock` resolves from crates.io. Generating that override now requires explicit `MINT_SANDBOX_OFFLINE=1` (D045).
 
 ### S15 — Lazy registry can require on first `__index`
 1. In `ReplicatedStorage`, create a ModuleScript named `LazyProbeTarget` with:
@@ -228,19 +327,21 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
    print("again", registry.Target.value)
    ```
 4. Expect `before nil`, one `LazyProbeTarget loaded`, and two `42` values without a yield-boundary error. Repeat from a LocalScript. Report Studio version, output and errors. Lune 0.10.5 currently requires preloading before a registry lookup; also retry the pinned Lune 0.11.1 locally.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Lazy registry requires on first `__index` without errors in Studio.
 
 ### S16 — Trove typing and generated Maid cleanup
 
 - Build the lifecycle/combat example with Maid usage and open the generated modules in Studio's current analyzer. Check whether unchanged Trove `Once` reports an error and whether the protected Maid API typechecks at use sites.
 - Destroy a derived object whose parent registered cleanup; confirm child then parent hooks run before Trove cleanup and a second Destroy does nothing. Report Studio version, solver behavior and exact diagnostics/output.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Unchanged Trove shows **no errors** in Studio's analyzer, and the generated Maid cleanup works: child then parent hooks run before Trove cleanup and a second `Destroy` does nothing. No vendor changes; the bundled Trove source stays as shipped.
+- Note: this closes the Studio half of D018's open question for Trove. The luau-lsp workaround for SignalPlus (D018/D021) is still needed for the sandbox analyzer, which reports the upstream generic errors that Studio's analyzer does not.
 
 ### S17 — SignalPlus typing and scheduling
 
 - In Studio, analyze the unchanged bundled SignalPlus and a typed `Signal<number>` Connect/Fire use; compare diagnostics at vendor lines 69, 73, 97 and 107 with D018.
 - Confirm Connect, Once, Fire and Destroy behavior and whether Deferred ModuleScript attribute changes callback timing as expected. Report Studio version, output and diagnostics.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Unchanged SignalPlus shows **no errors** in Studio and **16 warnings**, identical to the original Packages copy of the library. Connect, Once, Fire and Destroy behave correctly. The 16 warnings come from vendor code, not from Mint output.
+- This matches D018's expectation: the upstream generic/return typing is the library's own, so the counts must equal what the untouched Packages copy reports — and they do. **Do not modify the vendor files** to silence them; the line-specific downgrade in `mint check` (D018/D021) exists precisely so unchanged vendor source can stay unmodified.
 
 ### S18 — Static, dynamic and tracked Mint tags
 
@@ -264,28 +365,45 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   ```
   Expect `initial true true 2 1`, `changed true true 1 2`, `snapshot 2`, and `after destroy 0 0`, plus one added/removed event per actual tracked membership transition; callback print order can be asynchronous. Repeat in a separate client context. `tracked tags` selects which already-present tags are tracked; it does not assign them (D027).
 - Report: Studio version, role, counts/events, errors, and whether the expected values matched.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Static, dynamic and tracked tags behave as specified in Studio.
 ### S19 — Built-in timer, spring and tween helpers
 
-- Build `tests/fixtures/builtins` with `mint build tests/fixtures/builtins`, sync its Rojo project, then paste into a server Script:
-  ```luau
-  local root = game:GetService("ReplicatedStorage"):WaitForChild("SharedContent")
-  local Helpers = require(root.Helpers)
-  local instance = Helpers.new()
-  local handle = instance:Schedule(function() print("timer fired") end)
-  local spring = instance:MakeSpring()
-  spring.Target = 1
-  for _ = 1, 120 do spring:Step(1 / 120) end
-  print("spring", spring.Position)
-  local part = Instance.new("Part")
-  part.Parent = workspace
-  local tween = instance:TweenPart(part, TweenInfo.new(0.2))
-  task.wait(1)
-  print("transparency", part.Transparency)
-  handle:Cancel(); tween:Cancel(); instance:Destroy(); part:Destroy()
-  ```
-- Expect `timer fired` once, spring near 1, and transparency 1. Inspect the generated module in Studio for type errors. Also test multiple handles and cancellation from inside a callback. Report version, output and diagnostics.
-- Status: Not run (owner required).
+**Status: PASSED** (Studio 0.745.0.7451137). Spring and TweenHelper passed immediately; the Timer's apparent failure turned out to be the measurement environment, not the timer (details below). The Timer rewrite (D049) stands and needs no further change.
+
+> **Measurement note:** timing in the first ~3 s after Play starts is unreliable in Studio, including `task.delay`; wait before measuring. A short-delay measurement taken during startup says nothing about the timer: let Play settle ~3 s, *then* create the timer. This applies to S19 and to any future timing item.
+
+What happened: round 1 measured `Timer.after(0.5, …)` at `0.417, 2.306, 2.244, 2.149 and 2.107 s` over five Play runs and the Timer was opened as a bug. A **control test** then settled it — a plain `task.delay(0.5, …)` fired at **1.95–2.34 s** in the same first seconds of Play, on the same machine. Studio's **Heartbeat gaps run 1–2 s while the session is starting**, so every frame-driven and callback-scheduled timing suffers, including Roblox's own `task.delay`. Once the engine settles, the Mint Timer fires at **`0.503`–`0.549 s`, never below `0.500`** — lateness of 3–49 ms, one to three 60 Hz frames, exactly the residual frame pacing and nothing more.
+
+The rewrite was still worth making and is kept: the old timer subtracted frame `dt` from a running total and fired when that total reached zero, trusting a delta that can disagree with real elapsed time, and its original `0.417 s` run fired *early* — impossible for a timer that compares against a monotonic clock. It now stores an absolute due time on one clock (`os.clock`) and fires on the first frame at or after it.
+
+**Re-run this exact check, five times, in a debug build:**
+
+1. `mint build tests/fixtures/builtins` (debug is the fixture's config), Rojo-sync `tests/fixtures/builtins/default.project.json`.
+2. Paste into a server Script and press Play:
+   ```luau
+   local root = game:GetService("ReplicatedStorage"):WaitForChild("SharedContent")
+   local Helpers = require(root.Helpers)
+   local instance = Helpers.new()
+   local t0 = os.clock()
+   local handle = instance:Schedule(function()
+       print(string.format("timer fired %.3f", os.clock() - t0))
+   end)
+   task.wait(3)
+   handle:Cancel(); instance:Destroy()
+   ```
+3. **Expected: `timer fired` exactly once per run, never below `0.500`, and within a frame or two above it (~`0.500`–`0.550` once Play has settled).** Repeat five times. Measured inside the first ~3 s of Play you may instead see 1–2 s delays from Heartbeat starvation — `task.delay` shows the same thing, so that is the environment, not the timer; let the engine settle and measure again. A value below `0.500` at any point is still a hard failure — report it with the trace below.
+4. Debug builds print a `[mint timer]` trace the first time any debug class imports Timer (release prints none):
+   ```
+   [mint timer] create  requested=0.500s  due=12345.678  current=12345.178
+   [mint timer] fire    requested=0.500s  elapsed=0.517s  late=0.017s
+   [mint timer] cancel  requested=0.500s  current=12678.001
+   ```
+   `late = elapsed - requested` is how far past the deadline the first eligible frame was; once Play has settled it is a few frames at most (3–49 ms measured at 60 Hz; a dropped frame shows up directly). A large `late` means frames were not ticking (see S04/S07) rather than a timer bug.
+5. Also confirm the rest of the helper behaviour is unchanged: `Timer.every(0.5, …)` fires once per 0.5 s (at most once per frame, no burst after a hitch), `handle:Cancel()` before it fires prints a `[mint timer] cancel` line and never runs the callback, a timer created *inside* a callback starts its own countdown, and a nested `Timer.after(0, …)` runs on the next frame.
+6. Spring and TweenHelper: `spring.Position` near 1 after 120 steps of `1/120`, and `part.Transparency` 1 after `TweenInfo.new(0.2)`; both already passed and should be unchanged.
+7. Inspect the generated module for analyzer errors; both solvers pass in CI.
+
+- Status: **Passed** (Studio 0.745.0.7451137). Settled-state delays `0.503`–`0.549 s`, never below `0.500`; spring `Position` ≈ 1 and `TweenHelper` transparency 1 unchanged; both analyzer solvers clean. The first-seconds discrepancies were reproduced with plain `task.delay(0.5)` at 1.95–2.34 s, so they were Studio scheduling during startup, not the Mint Timer. Headless coverage stays `tests/runtime/timer_clock.test.luau` (9 fake-clock cases, the ninth modelling exactly this starved-Heartbeat startup: frames 1.95 s apart must still fire the callback once, never early, and the timer must behave normally once the scheduler settles) and `tests/runtime/timer_fidelity.test.luau` (engine-like jitter, a 0.4 s hitch, and a frame `dt` scaled independently of the clock); both fail on the previous `Timer`. No further action.
 
 ### S20 — Pooled lifecycle and reuse
 
@@ -304,29 +422,43 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   b:Destroy()
   ```
 - Expect `before 20 1`, `untracked 0`, `reused true 30 1 1`. With `--mode debug`, call `a:Destroy()` twice **before** a subsequent `new` and expect one double-destroy warning. Repeat with a yielded `_ready` (see `Queued.mint`) and verify a prior generation does not resume after Destroy. Never use stale references after reuse (D035). Report Studio version, output and diagnostics.
-- Status: Not run (owner required).
+- Status: **Passed** (Studio 0.745.0.7451137). Pooled lifecycle: reuse, prewarm, cleanup and destroy warnings behave as specified in Studio.
 
 ### S21 — Input actions across desktop, touch and gamepad
 
-- Build `tests/fixtures/input` with `mint build tests/fixtures/input`, sync its Rojo project, then paste in a **LocalScript** under StarterPlayerScripts:
-  ```luau
-  local root = game:GetService("Players").LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("ClientCode")
-  local Input = require(root.Mint.Input)
-  local Controller = require(root.Controller)
-  local controller = Controller.new()
-  task.wait() -- allow the generated on-handler to connect
-  controller:Configure()
-  Input.Jump:Connect(function(pressed, input) print("Jump", pressed, input and input.UserInputType) end)
-  print("bindings", #Input.getBindings("Jump"), "touch button", Input.touchButton("Jump"))
-  task.wait(15) -- press Space, mouse button 1, gamepad A, and the touch button
-  print("counts", controller.Presses, controller.Releases)
-  controller:Reconfigure() -- W, preserving touch-button setting
-  print("rebound", #Input.getBindings("Jump"))
-  task.wait(10) -- press W and the touch button
-  controller:Destroy(); Input.unbind("Jump"); Input.clear()
-  ```
-- Expect three initial bindings, one after rebind, matching press/release events and cleanup. Run desktop, mobile emulator and gamepad; record Studio version, button behavior, counts and diagnostics. Roblox enum arrays spanning different enum categories need an explicit `{EnumItem}` annotation (as in the fixture).
-- Status: Not run (owner required).
+**Round 1 (0.745.0.7451137) failed — phantom releases.** Binding worked (3 bindings, then 1 after rebind; touch button nil on desktop/gamepad and `ContextActionButton` on the mobile emulator; W worked after rebind), but immediately after `Configure`, before any input, `Jump` fired `false` many times with `input = Enum.UserInputType.None` (16 on desktop and gamepad, 8 on the mobile emulator), plus one on each rebind and unbind/clear. Presses/Releases ended at 14/29 desktop, 9/17 mobile, 8/24 gamepad. Cause and fix in D050.
+
+
+**Fix (D050).** Each action tracks whether it is pressed and emits a release only for a press it actually observed; a `Cancel` with no press behind it (unbind, focus loss, a `None` input) emits nothing, `Cancel` while pressed emits exactly one release, rebind/unbind/clear while pressed emit at most one release, a second `Begin` while held closes the first press, and duplicate `End`/`Cancel` cannot emit twice. Debug builds print `[mint input] handler|release|ignore …`; release builds print nothing.
+
+
+**Steps as re-run (kept for future regressions):**
+
+1. `mint build tests/fixtures/input --mode debug` and Rojo-sync `tests/fixtures/input/default.project.json`.
+2. Paste this **LocalScript** under StarterPlayerScripts:
+   ```luau
+   local root = game:GetService("Players").LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("ClientCode")
+   local Input = require(root.Mint.Input)
+   local Controller = require(root.Controller)
+   local controller = Controller.new()
+   task.wait() -- allow the generated on-handler to connect
+   controller:Configure()
+   Input.Jump:Connect(function(pressed, input) print("Jump", pressed, input and input.UserInputType) end)
+   print("bindings", #Input.getBindings("Jump"), "touch button", Input.touchButton("Jump"))
+   task.wait(15) -- press Space, mouse button 1, gamepad A, and the touch button
+   print("counts", controller.Presses, controller.Releases)
+   controller:Reconfigure() -- W, preserving touch-button setting
+   print("rebound", #Input.getBindings("Jump"))
+   task.wait(10) -- press W and the touch button
+   print("final", controller.Presses, controller.Releases)
+   controller:Destroy(); Input.unbind("Jump"); Input.clear()
+   ```
+3. **Expect:** no `Jump false` line at all before the first real press. `bindings 3` and `touch button` nil on desktop/gamepad, `ContextActionButton` on the mobile emulator; `rebound 1`. **`counts` and `final` must have `Presses == Releases` on every device** (round 1 was 14/29, 9/17, 8/24). No line may print `input` as `None`. If a device reports an off-by-one, copy the `[mint input]` lines — each `release`/`ignore` names its reason (`rebind`, `unbind`, `clear`, `rebegin`, `not-pressed`).
+4. Run desktop, gamepad and the mobile emulator. Report the Studio version, the three `counts`/`final` pairs, and any `[mint input]` line whose reason is not `not-pressed`.
+
+**Headless verification:** `tests/runtime/input_actions.test.luau` mocks ContextActionService (including its habit of delivering `Cancel` with a `None` input on unbind) and asserts binding emits nothing, unpressed `Cancel` is silent, pressed `Cancel` emits one pair, rebind/unbind/clear while pressed emit at most one release, duplicate releases are ignored, two held keys stay paired, and the trace gate is off by default. It fails on the previous plugin at its first release-without-press assertion. `tests/fixtures/input/run.luau` drives the generated controller through 16 spurious cancels and asserts `Presses == Releases` throughout; `scripts/check-input.sh` runs it in both modes, both solvers, and against the golden file.
+- Status: **Passed** (Studio 0.745.0.7451137) on **desktop, gamepad and the mobile emulator**. **Presses == Releases everywhere** — desktop `6/6` then `10/10`, mobile `5/5` then `8/8`, gamepad `3/3` — with the spurious `Cancel(UserInputType.None)` events suppressed, `bindings` `3` then `1` after the rebind, and the touch button nil on desktop/gamepad and `ContextActionButton` on the mobile emulator. Round 1 had ended at 14/29, 9/17 and 8/24.
+- The fix (D050): an action emits a release only for a press it actually observed, so unbind, focus change and `None`-input engine cancels can no longer invent one. Headless regression coverage: `tests/runtime/input_actions.test.luau`, `tests/fixtures/input/run.luau` and the `s21_sim.luau` replay — all three fail on the previous plugin.
 
 ### S22 — CollectionService components
 
@@ -351,8 +483,22 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   print("destroying", Components.get(Enemy, part) == nil)
   Components.stop()
   ```
-- Expect `attached true true`, `removed true true`, `readded true`, and `destroying true`. Repeat with a tagged instance present before startup, one added afterwards, and removal while an `_init` is yielding (the fixture intentionally warns MINT0420 for this race test). Report Studio version, output, diagnostics, and observed replication behavior on server/client.
-- Status: Not run (owner required).
+- Expect `attached true true`, `removed true true`, `readded true`, and `destroying true`. Report Studio version, output, diagnostics, and observed replication behavior on server/client.
+- **Where MINT0420 actually comes from (answered after the owner's round-1 probe).** MINT0420 is a **build-time static warning about the `.mint` source**, not a runtime signal and not a tag-removal detector. It fires when the compiler's token scan of `_init` finds a literal `task.wait(...)` or `:<Something>Wait(...)` in its body, whether or not that line ever executes. In this fixture that line is `if instance:GetAttribute("DelayInit") then task.wait(0.03) end`, so **every** `mint build` and `mint check` of `tests/fixtures/component` prints it — the owner's build output already contained it. Nothing about `AddTag`/`RemoveTag` can add or suppress it.
+  - The owner's probe (`AddTag`, `task.wait(0.015)`, `RemoveTag`, `task.wait(2)`) therefore could not have produced a warning in the Output window: the warning was emitted by the build, before Play, not by the running game. The result being correct is the expected outcome — the runtime already handles the race, and the fixture asserts it headlessly (`tests/fixtures/component/run.luau`, the `delayed` case: `RemoveTag` fires while `_init` is suspended, and the component must end up destroyed and cleaned).
+  - **To see the runtime race in Studio**, the `DelayInit` attribute must be set on the instance *before* the tag is added, because the fixture's `_init` only yields when that attribute is present:
+    ```luau
+    local part = Instance.new("Part"); part.Name = "RaceProbe"; part.Parent = workspace
+    part:SetAttribute("DelayInit", true)
+    CollectionService:AddTag(part, "Enemy")
+    task.wait(0.005) -- shorter than the 0.03 s _init yield
+    CollectionService:RemoveTag(part, "Enemy")
+    task.wait(0.2)
+    print("raced", Components.get(Enemy, part) == nil, part:GetAttribute("Cleaned"))
+    ```
+    Expect `raced true true`: no live component, and the instance is marked cleaned. An `raced false …` means the yielding `_init` resumed and adopted an instance whose tag had already gone.
+  - `scripts/check-component.sh` now pins the warning (`grep -q MINT0420` on the check log) so a silent regression cannot make this expectation unreproducible, and fails if the fixture's `task.wait` is removed.
+- Status: **Passed** (Studio 0.745.0.7451137), all three cases: a tagged instance present before startup, one added afterwards, and removal while an `_init` is yielding. `attached true true`, `removed true true`, `readded true` and `destroying true` all matched, and the race case reported `raced true true` — no live component and the instance marked `Cleaned`. The MINT0420 question is settled above and was never a runtime signal: the warning is emitted by `mint build`/`mint check` at compile time.
 
 ### S23 — VS Code extension (owner machine)
 
@@ -362,7 +508,25 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
 - In a class with `signal Damaged(amount: number)`, type `Damaged:Con` inside a function and accept **Connect → _onDamaged**. Confirm it inserts a callback and appends `private func _onDamaged(amount: number)` with a blank body line, then save/build it. Verify fields use semantic property colors while locals do not; ctrl/cmd-click a named class, enum and struct reference.
 - Build `tests/fixtures/input`, then invoke **Mint: Map Roblox Error** with `StarterPlayer.StarterPlayerScripts.ClientCode.Controller:7` and confirm the editor opens the corresponding `.mint` source; also try a generated file path with a column and an ambiguous Roblox path. Save schema changes and verify suggestions/navigation refresh. Test Windows paths if available.
 - Report VS Code and OS versions, installed VSIX size, each result, exact error messages and whether the external Luau grammar was installed.
-- Status: Not run (owner required).
+- **Round 6 (owner-reported, VS Code 1.144.1 on WSL).** Verified on the owner's machine and now **Passed**: syntax highlighting, snippets, commands, diagnostics including clearing, go-to-definition, semantic colors for fields, **Mint: Map Roblox Error**, and schema refresh. Two defects remained and are **fixed in this round; re-verify with the steps below**:
+  - **BUG E — field colors vanished after a `signal`.** Reported shape: `var State: …`, then `signal Hit(amount: number)`, then `var Elapsed: …` leaves `Elapsed` (and every later line) uncolored. The compiler was never at fault: `mint schema` reports every member for all 5040 orderings of the seven member kinds, and the strict parser has always accepted members in any order, contrary to the "signals must be last" assumption. The cause was in the extension's own token walker: while scanning a parameter list it only stopped at a closing `)` that never came while the file was being typed, so the scan ran to the end of the buffer and registered every following name as a shadowed local — which suppresses its color. Any half-typed `func` line, or an unterminated string, hid the rest of the file the same way. The scan now ends at the end of the declaration line, and unterminated strings stop at the newline. Member order is free and is covered by tests for every member kind (`var`, inferred `var`, `private var`, `reactive var`, `static var`, `signal`, `func`, `private func`, `static func`, `on`) in exhaustive and seeded-shuffled orders.
+  - **BUG F — `Damaged:Con` completion was inconsistent.** Not a position problem either. The extension analyzed the **file on disk**, so a brand-new unsaved file had no schema at all, and every other case depended on whether the last save had compiled: the completion is typed into a line that is by definition incomplete, so `mint schema <file>` failed, the provider received no schema and returned an empty list. Completion is now driven by the live buffer: `mint schema <file> --stdin --tolerant` (new flags, see `extension/README.md`) reads the text over stdin and, when the strict parser rejects the half-written line, still returns the members it can index. The `provideCompletionItems` guard that refused to answer at the last line of the file was also removed, and the item's filter text now matches the typed `Con` prefix. Covered by tests for all reported positions: bottom of the class, after an `on ...()` handler, brand-new unsaved file, signal declared after the function that uses it, bare `:`, full `:Connect`, and `self.` form.
+  - **External Luau grammar dependency:** it is a *recommendation*, not a requirement — `extensionRecommendations` lists `JohnnyMorganz.luau-lsp`, and `extensionDependencies`/`extensionPack` stay empty on purpose so a missing Luau extension can never block activation. Without it VS Code silently ignores `"include": "source.luau"` and highlighting falls back to the bundled `#luau-minimal` grammar (comments, strings, Mint keywords, numbers, core Luau types); diagnostics, completion, definitions and semantic colors are unaffected because they come from `mint schema`. Documented in `extension/README.md`.
+- **Re-run in VS Code (exact steps):**
+  1. `cd extension && npm ci && npm test && npm run package`, then **Extensions: Install from VSIX** for `extension/mint-language-0.1.0.vsix` and **Developer: Reload Window**.
+  2. **BUG E:** in a class body, write a `var`, then a `signal`, then another `var`, e.g. `var State: number = 1`, `signal Hit(amount: number)`, `var Elapsed: number = 0`. All three members must be property-colored, including the ones after the signal. Repeat with the signal first and last, and with a `func`/`on` handler in between.
+  3. **BUG F:** with `signal Damaged(amount: number)` declared, type `Damaged:Con` and accept **Connect → _onDamaged** in each of these places: the middle of a function, the very bottom of the class, directly after an `on Heartbeat(dt) … end` handler, and in a brand-new file you have never saved. Each must offer and insert the callback plus `private func _onDamaged(amount: number)`.
+  4. Confirm nothing regressed for the items already passed above, then report VS Code version, which of steps 2–3 passed, and whether `JohnnyMorganz.luau-lsp` is installed.
+  5. Optional but useful if completion ever goes quiet across a whole project: break `mint.config` on purpose (e.g. `defaultSide = nonsense`) and confirm `Damaged:Con` still completes and fields still colour. `mint check` must still report the config error — only the editor degrades.
+- **Round 7 (owner-reported, VS Code 1.144.1 on WSL, new VSIX, `JohnnyMorganz.luau-lsp` installed).** BUG F's completion now appears in every position. Two further defects were reported and are fixed:
+  - **BUG F2 — accepting the completion on the last line spliced the document.** With `Damaged:Con` typed on the final line of the file, the handler stub landed in the middle of the callback (`private func _onDamaged…` followed by `nect(function(amount)…`). Both edits were applied against the same document and, at end of file, the handler's append point and the replaced `Con` were the same offset — VS Code validates a position past the last line by clamping it onto the last line, so the two edits collided. `planConnect` now folds them into one replacement in exactly that case; everywhere else they stay separate edits. Covered for a trailing newline, no trailing newline, CRLF, a cursor inside the last member, and mid-file, each asserting the resulting document compiles (`mint schema`), the callback is formatted at the cursor, and the private func is the last member.
+  - **BUG E root cause — the Luau Language Server was not the culprit; our embedded Luau grammar was.** luau-lsp's `documentSelector` is `{language: luau}`/`{language: lua}` only and it declares no file associations, so it never attaches to a `.mint` document; it still checks `out/*.luau`. What the owner saw was `source.luau` (embedded by Mint's own grammar, and supplied by the Luau extension) opening a `type_annotation` region on a bare `:` in `signal Damaged(amount: number)`, which never closed, so every following declaration tokenized as `variable.other.readwrite.luau`. Member declarations are now whole-line regions that close the pending annotation at the newline. **No setting is required and the Luau extension must not be disabled.** See D053.
+- **Re-run in VS Code (round 7):**
+  1. Rebuild and reinstall: `cd extension && npm ci && npm test && npm run package`, then **Extensions: Install from VSIX** and **Developer: Reload Window**.
+  2. **BUG F2:** put the cursor on the very last line of the file (no newline after it) inside a `func`, type `Damaged:Con`, and accept the item. The result must be one `Damaged:Connect(function(amount) … end)` at the cursor and `private func _onDamaged(amount: number)` after the last member — nothing spliced in between. Repeat with a trailing newline and with CRLF line endings, and save + `mint check` the result.
+  3. **BUG E:** leave `luau-lsp` **enabled**. In `CombatInput.mint`, confirm `var`, `func` and `on` are the Mint keyword colour and that the members *after* `signal Damaged(amount: number)` are coloured normally. Run **Developer: Inspect Editor Tokens and Scopes** on `var` and confirm the scope stack contains `keyword.control.mint` (and `meta.declaration.mint`) with no `variable.other.readwrite.luau`.
+  4. If any token still looks wrong, send the Inspect panel contents using the format in `extension/README.md` under "Reporting a colouring problem".
+- Status: **Passed** (VS Code 1.144.1, Windows 10 22H2 and WSL Ubuntu). Round 6 verified highlighting, snippets, commands, diagnostics including clearing, go-to-definition, semantic field colors, Map Roblox Error and schema refresh. Round 7 re-ran BUG E and BUG F2 on a rebuilt VSIX **with `JohnnyMorganz.luau-lsp` installed and enabled** and both passed: field colours no longer stop after a `signal`, and accepting `Damaged:Con` on the last line of the file produces a correctly nested callback with the private handler after the last member. The earlier failures were Mint's own embedded-grammar and completion-edit bugs, not the Luau server (D053).
 
 ### S24 — Complete combat example
 
@@ -398,4 +562,956 @@ Report the versions and failures, if any. Do not copy the sandbox's generated `.
   require(client.Mint.Input).clear()
   ```
 - Expect one increment for each press, none for release. Repeat desktop, gamepad and mobile emulator and both debug and release builds. Report Studio version, output, analyzer diagnostics and cleanup results.
-- Status: Not run (owner required).
+- **Re-run after round 1 (D046/D047).** Round 1 found `Combat is ready` never printed (S07 fixed the bootstrap) and, in **release only**, `unit.Elapsed > 0` printing `false` while debug printed `true`. Repeat the whole script in **both** `mint build examples/combat --mode debug` and `--mode release`, and report both outputs:
+  - Expect `Combat is ready` exactly once per server session in both modes. If it is missing, debug mode now prints which phase and handler stalled; copy those `[mint startup]` lines verbatim.
+  - Expect `unit 75 fighting true 1` in both modes specifically the third value (`Elapsed > 0`). It must be `true` in release as well; a `false` there means a scheduled Heartbeat did not reach the instance, and the release scheduler now keeps healthy instances running even if one instance errors (it warns once per bad instance instead of aborting the class batch).
+  - Then create and destroy a few units and repeat the tick check on a **reused** pooled instance (`local again = Combatant.new(); again:Enrage(); task.wait(0.2); print("reused", again.Elapsed > 0)`) in release; expect `true`.
+  - Expect `cleaned 0` and `reset 100 waiting`, as before.
+- The same two checks are automated headlessly: `examples/combat/run.luau` (run by `scripts/check-examples.sh` for both modes) now asserts `Elapsed` advances over simulated Heartbeat frames and after pooled reuse.
+- Status: **Passed** (Studio 0.745.0.7451137), and **confirmed again in the S24 re-run**: both `--mode debug` and `--mode release` print `Combat is ready` once, `unit 75 fighting true 1` has `Elapsed > 0` true in **both** modes (the round-1 release-only failure is fixed), the reused pooled instance ticks (`reused true`), and `cleaned 0` / `reset 100 waiting` match. Combat example runs end to end: server/client startup, pooled lifecycle, signals, scheduler, tracked tags and Input plugin.
+
+### S25 — `if local` runtime support (D045)
+
+- Goal: the published full-moon 3.0.0 and luau-lsp 1.70.1 accept `if local`, and Mint resolves its bindings, but executing the generated code needs a Luau runtime with the feature. The sandbox's fallback Lune 0.10.5 rejects it ("Expected identifier when parsing expression, got 'local'"); pinned Lune 0.11.1 and Studio are unverified.
+- Build a tiny class locally (class `Probe`, `var hp := 100`, a `func Describe(candidate: number?): string` using `if local value = candidate then hp += value ... elseif const fallback = hp then ... end`, and a `func Pick(candidate: number?): number` returning `if local value = candidate then value else hp`). Confirm the generated `.luau` rewrites `hp` to `self.hp` everywhere except through the bound locals, `mint check` is clean, and then:
+  - Lune 0.11.1: run a script that requires the built class and prints `Describe(5)`, `Describe(nil)`, `Pick(nil)`, `Pick(7)`; expected values follow the bindings (`hp` becomes 105).
+  - Studio: sync the output with Rojo, require it in a server Script, and print the same four results in Play mode.
+- Report Lune/Studio versions and exact output. If Lune 0.11.1 still rejects the syntax, record the version that adds it and treat if-local bodies as Roblox-only until then (compile/analyzer behavior is unaffected).
+- Status: **OPEN — optional, owner-only.** Compile and both-solver analysis are verified in the sandbox; the runtime half has not been run. It unblocks nothing shipped (compile and analyzer behaviour are unaffected) and is only needed before relying on `if local` bodies at runtime.
+
+---
+
+---
+
+## Replication round (R7)
+
+These cover `plugins = replication` and `@remote`. Everything except the steps
+marked **Studio** is already automated: `scripts/check-replication.sh` builds
+`examples/shop`, analyzes every generated file under both solvers and runs the
+Lune harness, and `cargo test -p mint-core` covers the rules and goldens. What
+is left is the parts only a real engine can answer: replication actually
+reaching a second client, Studio's own analyzer on generated code, and the
+editor experience.
+
+Prepare once, from the repository root:
+
+```sh
+source tools/env.sh
+cargo build -p mint-cli
+export PATH="$CARGO_TARGET_DIR/debug:$PATH"
+mint doctor examples/shop
+mint build examples/shop
+mint check examples/shop
+rojo build examples/shop/default.project.json -o shop.rbxlx
+```
+
+`examples/shop` has a `@server` `Shop` (`Buy` event, `GetPrice` request,
+`Greet`) and a `@client` `Hud` (`ShowMessage` to one player, `Announce` to all,
+`AnnounceExcept` to all but one), plus shared `Purchase`/`Receipt` structs and
+an `ItemSlot` enum.
+
+> **Never read runtime state from the Command Bar.** The Command Bar runs in its
+> own Lua VM with its own `require` cache, so `require(...Mint.Net).isDebug()`
+> there answers for a *different* `Net` than the one the bootstrap configured —
+> it printed `false` in a confirmed debug build (round 3), and a Command Bar
+> `require` of `Shop` printed revenue `0` in round 1 (BUG H). Every step that
+> inspects state — `isDebug()`, `Net.dump()`, a class's statics, `Violation` —
+> must run from a **`Script`** on the server or a **`LocalScript`** on the
+> client. Listing instances is safe from the Command Bar; asking a module what it
+> currently thinks is not.
+
+### S26 — Studio loads the generated remotes
+
+- **Status: PASSED** (Studio 0.745.0.7451137, debug build). All six remotes were
+  present on both sides, including the three `Hud.*` declared on the server.
+
+- Goal: `MintRemotes.load()` runs on both sides and every remote exists.
+- Open `shop.rbxlx` and press Play. **Listing instances is the one thing that is
+  safe from the Command Bar** — it reads the DataModel, not a module's state, so
+  the Command Bar's separate VM does not matter here. (Asking a module a question
+  from the Command Bar *is* unsafe; see the note above S26.) From the server
+  Command Bar:
+
+  ```lua
+  local folder = game:GetService("ReplicatedStorage"):FindFirstChild("MintRemotes")
+  print(folder, folder and #folder:GetChildren())
+  for _, child in folder:GetChildren() do print(child.Name, child.ClassName) end
+  ```
+
+  For the client half, use a **LocalScript** under `StarterPlayerScripts` — the
+  client Command Bar works for listing too, but a LocalScript also proves the
+  tree is there for real client code:
+
+  ```lua
+  local folder = game:GetService("ReplicatedStorage"):WaitForChild("MintRemotes", 5)
+  print("client sees", folder and #folder:GetChildren())
+  for _, child in folder:GetChildren() do print(child.Name, child.ClassName) end
+  ```
+- Expect the folder on **both** the server and the client, with six children:
+  `Shop.Buy`, `Shop.Greet` (RemoteEvents), `Shop.GetPrice` (RemoteFunction),
+  `Hud.ShowMessage`, `Hud.Announce` and `Hud.AnnounceExcept` (RemoteEvents).
+  The three `Shop.*` are client-to-server and are created by `Net.handle` on the
+  server. The three `Hud.*` are server-to-client, so their handlers live on the
+  client; they exist on the **server** only because the client facade declares
+  them (`Net.declare`) and the server loader requires that facade.
+- Report the printed list and whether the client sees the same names. A missing
+  `Hud.*` on the server means `Net.declare` did not run; a client missing any of
+  them means replication had not caught up when you looked (re-check after
+  `task.wait(2)`).
+
+### S27 — client to server event
+
+- **Status: PASSED** (Studio 0.745.0.7451137). The handler ran exactly once with
+  the engine-supplied player, and revenue read `25` from a server `Script`. The
+  earlier `0` was the Command Bar's separate VM (BUG H), not the handler.
+- Goal: `Shop.Buy` arrives with the player the engine supplied.
+- In a **LocalScript** under `StarterPlayerScripts` (**not** the client Command
+  Bar — a `require` there resolves in a different VM, and the shared fixture
+  between the two cases is exactly what BUG H was):
+
+  ```lua
+  local rs = game:GetService("ReplicatedStorage")
+  local Shop = require(rs.SharedContent.server.ShopRemotes)
+  local Purchase = require(rs.SharedContent.shared.Purchase)
+  local ItemSlot = require(rs.SharedContent.shared.ItemSlot)
+  local order = Purchase.new()
+  order.slot = ItemSlot.Weapon
+  order.id = "sword"
+  order.count = 2
+  Shop.Buy(order)
+  ```
+- Expect the server output `[shop] <YourName> bought sword x2`, exactly once.
+- **Read revenue from a server `Script`, not the Command Bar** (BUG H). The
+  handler definitely adds to the class's static state: the Lune harness drives the
+  same stub→handler path and asserts `Revenue() == 25` after a sword x2, and that
+  a second `require` of the module observes the same table. A Command Bar `require`
+  is the unreliable part — it runs in a different Lua VM from the one the
+  bootstrap loaded `Shop` in, so it can hand back a fresh module whose `revenue`
+  is still `0` even though the handler ran on the server. That looks exactly like
+  "the handler did not update revenue" and is not.
+  - Put this in a **server `Script`** under `ServerScriptService` and read the
+    output:
+
+    ```lua
+    task.wait(5) -- let the client's Buy arrive
+    local Shop = require(game:GetService("ServerScriptService").ServerCode.server.Shop)
+    print("revenue", Shop.Revenue(), "lastBuyer", Shop.LastBuyer())
+    ```
+
+  - Expect `revenue 25 lastBuyer <YourName>`.
+  - If the Command Bar disagrees with a `Script`, that is the VM difference and
+    expected; report both so the doc can say which to trust.
+- `PriceOf` prices any `Weapon` at a flat `25`, so a sword **x2** yields 25, not
+  50. The count is carried and printed but does not multiply the price.
+- A second call from the *same* client within the rate window is fine (the
+  default is 30 per second); a loop of 100 calls should print at most 30
+  handler lines and then report violations (S30).
+
+### S28 — request and response
+
+- **Status: PASSED** (Studio 0.745.0.7451137, **three runs**). `GetPrice`
+  answered and the client logged no `task.spawn` error in any run (BUG G,
+  fixed). Slow first calls are engine settling, not Mint: the first call after
+  Play start took ~2.2 s, and one issued after 10 s took 19 ms — the same
+  warm-up seen in S19, so nothing to chase.
+- Goal: `GetPrice` returns a value, and the timeout path returns `nil`.
+- Client:
+
+  ```lua
+  local rs = game:GetService("ReplicatedStorage")
+  local Shop = require(rs.SharedContent.server.ShopRemotes)
+  local receipt = Shop.GetPrice("shield")
+  print("price", receipt and receipt.paid, receipt and receipt.id)
+  ```
+- Expect `price 40 shield`, and the server output `[shop] <YourName> asked the
+  price of shield`.
+- **Do not declare `Shop` in the same LocalScript twice.** `require` caches per
+  path, so reusing the name is fine, but a second `local Shop = require(...)` in
+  the same scope is a redeclaration; use distinct names when testing S27 and S28
+  in one script.
+- Timing: the remote has `timeout = 5`, which is the *client* wait. The handler
+  returns immediately, so this should be prompt.
+- **BUG G (re-verify).** A debug run used to log, about 3 s after the call and
+  just before the return, `Cannot call task.spawn on a thread that is already
+  'waiting' in the task library` at `Net:366`. The old `invokeServer` polled in
+  `task.wait` and then resumed the caller from a watcher thread, which is exactly
+  what that message forbids; the timeout was also built from `os.clock`, which is
+  CPU time on Roblox and need not advance while a thread yields. It now waits in
+  slices, never resumes the caller, and settles through a single flag.
+  - Re-run this step and watch the **client** output for the whole 5 s after the
+    call. Expect `price 40 shield` and **no** error, warning or stack trace.
+  - Worth repeating three times: the failure was a race, so one clean run is
+    weak evidence.
+- To see the timeout path, make a test handler yield longer than its timeout
+  (e.g. `task.wait(7)` in `GetPrice`) and confirm the client gets `nil` rather
+  than an error or a hang. The Lune suite covers both directions and now fails on
+  the old code (it asserts the mock recorded no illegal `task.spawn`).
+
+### S29 — server to client, all three targets
+
+- **Status: PASSED** (Studio 0.745.0.7451137, two players). `player`, `all` and
+  `except` each reached exactly the clients named, and `Hud.Announce` remained
+  reliable.
+- Goal: `to = player`, `to = all` and `to = except` reach the right clients.
+- Start a 2-player local server (**Test → Clients and Servers → 2 players**).
+  From a **server** Script:
+
+  ```lua
+  local rs = game:GetService("ReplicatedStorage")
+  local Hud = require(rs.SharedContent.client.HudRemotes)
+  local players = game:GetService("Players"):GetPlayers()
+  Hud.ShowMessage(players[1], "only player one")
+  Hud.Announce("everyone")
+  Hud.AnnounceExcept(players[1], "everyone but player one")
+  ```
+- Expect player one's output to contain `[hud] only player one`,
+  `[hud] (all) everyone` and **not** the except line; player two's output to
+  contain `[hud] (all) everyone` and `[hud] (all except the caller) everyone but
+  player one`, and not the one-player line. This is the check Lune cannot do.
+- Report each client's full output. A message reaching the wrong client is a
+  blocking defect; a missing message is S26 (the instance was not created).
+- **Status: PASSED** (Studio 0.745.0.7451137, two players). `player`, `all` and
+  `except` each reached exactly the intended clients and no others.
+
+### S30 — validation, rate limit and the violation signal
+
+- **Status: PASSED** (Studio 0.745.0.7451137, round 3). Debug: the bad payload
+  raised at the call site — `invalid arguments for Shop.Buy`, stack naming the
+  LocalScript line — and the server logged **no** violation, because nothing was
+  sent. Release: three `invalid arguments` reports, at most 30 handler lines,
+  then `rate limit`, and no kick. BUG I is fixed and confirmed.
+- Goal: a malformed or flooding client is rejected without reaching user code,
+  and `Net.Violation` reports it.
+
+#### Setup
+
+1. **Add the listener on the server.** Insert a **`Script`** directly under
+   `ServerScriptService` (not a LocalScript, not the Command Bar) with:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local Net = require(rs.SharedContent.Mint.Net)
+   Net.Violation:Connect(function(player, remote, reason)
+       print("violation", player.Name, remote, reason)
+   end)
+   ```
+
+2. **Add the driver on the client.** Insert a **`LocalScript`** under
+   `StarterPlayerScripts` with the driver below. Each call is spaced so the
+   throttle cannot merge the reports.
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local Shop = require(rs.SharedContent.server.ShopRemotes)
+   local ItemSlot = require(rs.SharedContent.shared.ItemSlot)
+
+   -- A "valid order" for the flood below: three declared fields, correct types.
+   local function validOrder()
+       return { slot = ItemSlot.Weapon, id = "sword", count = 1 }
+   end
+
+   task.wait(2) -- let the server's remotes load
+
+   -- 1. A wrong enum value.
+   Shop.Buy({ slot = "NotASlot", id = "sword", count = 1 })
+   task.wait(1.1)
+   -- 2. An extra field: the validator checks the exact field set.
+   Shop.Buy({ slot = ItemSlot.Weapon, id = "sword", count = 1, bonus = 99 })
+   task.wait(1.1)
+   -- 3. An id longer than `maxLen = 200`.
+   Shop.Buy({ slot = ItemSlot.Weapon, id = string.rep("x", 300), count = 1 })
+   task.wait(1.1)
+   -- 4. Flood with valid orders, to hit the rate limit.
+   for _ = 1, 100 do Shop.Buy(validOrder()) end
+   ```
+
+#### Release build (the part that passed)
+
+3. `mint build examples/shop --mode release`, sync, press Play.
+4. **Expected server output**, in order:
+
+   ```
+   violation <You> Shop.Buy invalid arguments
+   violation <You> Shop.Buy invalid arguments
+   violation <You> Shop.Buy invalid arguments
+   [shop] <You> bought sword x1     <- up to 30 of these, then:
+   violation <You> Shop.Buy rate limit
+   ```
+
+   - Exactly three `invalid arguments` reports, one per bad payload — the
+     `task.wait(1.1)` spacing is what makes all three appear; unsliced they
+     collapse to one, because the signal is throttled per player+remote to one
+     per second.
+   - **No** `[shop]` line for calls 1–3. That is the security property.
+   - At most **30** handler lines from the flood in the first second, then a
+     `rate limit` report.
+   - **Nothing kicks or bans.** Mint never does; the game decides.
+
+#### Debug build (this is what BUG I broke)
+
+5. `mint build examples/shop --mode debug`, sync, press Play, run only call 1.
+6. **Expected:** the LocalScript raises at its own call site with
+   `invalid arguments for Shop.Buy`, and the server logs **no** violation,
+   because nothing was sent. The traceback names your LocalScript line, not
+   `Net`.
+
+#### Two things that will mislead you
+
+- **Do not include a metatable payload in the server-side list.** Roblox drops
+  metatables when it serializes a remote argument ("if a table has a metatable,
+  all of the metatable information is lost in the transfer"), so a metatable
+  table arrives at the server **plain** and passes every check. That is not a
+  hole — the metatable never arrives — but it means the metatable rejection is a
+  *sending-side* check only: it fires in a debug client before serialization,
+  and can never fire on the server. Test it in the debug build as call 1b, not
+  here.
+- **A debug build that behaves exactly like release** is BUG I's symptom, not a
+  passing test. If step 6 produces a violation report instead of a call-site
+  error, the debug flag is off. Check it with `isDebug()` in a **server
+  `Script`** and a **client `LocalScript`** — both should print `true`. Do not
+  check it from the Command Bar: that answers for a different module instance
+  and will print `false` even when the build is fine (round 3).
+
+#### What to report
+
+The full server output for the release run, whether step 6 raised at the call
+site, and the value of `require(rs.SharedContent.Mint.Net).isDebug()` from a
+**server `Script`** and a **client `LocalScript`** in the debug build (expect
+`true` twice). A `false` from either of those is a real failure; a `false` from
+the Command Bar means nothing at all, because it reads a different module
+instance.
+
+### S31 — handler errors stay on the server
+
+- **Status: PASSED** (Studio 0.745.0.7451137, round 3). The throw was contained:
+  the client call returned normally, a `GetPrice` after the failed `Buy` still
+  answered `40`, and a throwing `GetPrice` returned `nil` at the call site. The
+  server printed the `[mint net]` warning with the traceback. BUG J is fixed and
+  confirmed; the only change since is that the message is no longer duplicated
+  (see step 5).
+- Goal: a remote handler that throws is contained, reported on the server in
+  debug, and silent in release.
+
+> Studio's analyzer will underline the code after `error(...)` as
+> `UnreachableCode`. That is correct and expected — `error` never returns, so
+> nothing after it can run. Do not "fix" it.
+
+#### Setup
+
+1. **Open** `examples/shop/src/server/Shop.mint` and find the `Buy` handler.
+   Its first body line is `revenue += PriceOf(order)`.
+2. **Insert the throw** as the new first line of the body:
+
+   ```mint
+   static func Buy(player: Player, order: Purchase)
+       error("boom")
+       revenue += PriceOf(order)
+   ```
+
+3. **Rebuild in debug:** `mint build examples/shop --mode debug`, sync, Play.
+4. **Call it from a client** — a **LocalScript** under `StarterPlayerScripts`:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local Shop = require(rs.SharedContent.server.ShopRemotes)
+   task.wait(2)
+   Shop.Buy({ slot = "Weapon", id = "sword", count = 1 })
+   print("the client call returned normally")
+   ```
+
+#### What you should see
+
+5. **Server output** in a debug build — one warning, with the handler's own
+   message and a traceback naming the `.mint` line:
+
+   ```
+   [mint net] Shop.Buy handler error: ServerScriptService.ServerCode.server.Shop:15: boom
+   ServerScriptService.ServerCode.server.Shop:15 function Buy
+   ReplicatedStorage.SharedContent.Mint.Net:242
+   ```
+
+   The first line is the summary the runtime builds: `[mint net]`, the remote's
+   qualified name, `handler error:`, then the error object — which on Roblox
+   already carries the script path and line. Everything after it is the
+   traceback, frames only: the throw site first, then the `Net` wrapper.
+
+   - The error text appears **once**. It used to appear twice, because the
+     traceback was built with `debug.traceback(message)`, which puts the message
+     in front of the first frame; the frames are now built with
+     `debug.traceback(nil, 2)`. A doubled line here is a regression.
+   - There is **no `Stack Begin` / `Stack End`** wrapper — that is `debug.info`
+     formatting, not `debug.traceback`. The frames are plain `path:line` lines,
+     the same form the debugger prints.
+   - `15` is the generated line for your inserted `error("boom")`; check it with
+     `grep -n 'error("boom")' examples/shop/out/server/server/Shop.luau`.
+
+   Feed `ServerScriptService.ServerCode.server.Shop:15` to **Mint: Map Roblox
+   Error** and it must open `Shop.mint` at the `Buy` handler — that is the S33
+   part B check. (The dotted path is a DataModel path; the command resolves it
+   through the Rojo sourcemap before calling `mint map`, so paste it with the
+   line and without the error text.)
+6. **Client output:** `the client call returned normally`. An event has no
+   return value to receive; the error never reaches the caller.
+7. **The session survives.** Call a *different* remote afterwards
+   (`Shop.GetPrice("shield")`) and confirm it still answers `price 40 shield`.
+8. **Repeat for a request.** Move the `error("boom")` into `GetPrice` instead,
+   rebuild, and call `Shop.GetPrice("shield")` from the client. Expect **`nil`**
+   at the call site plus the same `[mint net]` warning on the server.
+9. **Release build.** `mint build examples/shop --mode release`, rebuild, repeat
+   step 4 with the `Buy` throw restored. Expect **no** warning at all — release
+   contains the error silently, and `Net.dump()`'s `errors` count is the signal
+   that is left. This is a deliberate split, not an oversight (D067).
+10. **Revert:** `git checkout examples/shop/src/server/Shop.mint`, then
+    `mint build examples/shop` to put `out/` back in step.
+
+#### What to report
+
+The server output block for step 5 verbatim (it is what S33 part B needs), what
+the client printed in steps 6 and 8, and whether step 9 was silent.
+
+### S32 — `mint check` blames your line, not the generated file
+
+- **Status: PASSED** (Studio 0.745.0.7451137). Both breakages were blamed on
+  `src/server/Shop.mint` lines 29:5 and 28:5 — the owner's own observed lines,
+  each with the breaks applied separately — never on anything under `out/`.
+- Goal: an error in a facade points at the `.mint` line that caused it, not at
+  the generated file.
+- Do this from a clean tree, so the revert at the end is unambiguous.
+
+1. **Confirm you are clean.** `git status --short examples/shop` prints nothing.
+   If it does, stop — a revert below would throw away real work.
+2. **Break 1 — the declared type contradicts the value.** In
+   `examples/shop/src/server/Shop.mint`, find the `GetPrice` signature and
+   change its return type from `Receipt` to `ItemSlot`:
+
+   ```mint
+   -- before
+   static func GetPrice(player: Player, id: string): Receipt
+   -- after
+   static func GetPrice(player: Player, id: string): ItemSlot
+   ```
+
+   The body still returns a `Receipt`, so the type is now a lie.
+3. **Break 2 — assign a field that does not exist.** In the same function body,
+   after `receipt.paid = PriceFor(id)`, add one line:
+
+   ```mint
+   receipt.quantity = 2
+   ```
+
+   `Receipt` has no `quantity` field.
+4. **Run** `mint check examples/shop` (from the repo root) and capture the whole
+   output. Expected shape — path, line, column, severity, code, then the
+   analyzer's own sentence:
+
+   ```
+   /…/examples/shop/src/server/Shop.mint:29:5: error: Luau.TypeError: Cannot add property 'quantity' to table 'Receipt'
+         receipt.quantity = 2
+         ^
+   fix: 'Receipt' has no field 'quantity': add it to the struct definition if it belongs there, or remove the assignment (a struct's type has a fixed field set)
+   /…/examples/shop/src/server/Shop.mint:30:5: error: Luau.TypeError: Expected this to be '"Armour" | "Consumable" | "Weapon"', but got 'Receipt'; none of the union options are compatible
+         return receipt
+         ^
+   fix: the value is 'Receipt' but the position expects '"Armour" | "Consumable" | "Weapon"': change the declared type if 'Receipt' is right, or the value if '"Armour" | "Consumable" | "Weapon"' is
+   ```
+
+   Note that with **both** breaks applied the type error sits one line lower
+   than with break 1 alone, because the added assignment shifts `return receipt`
+   down; the numbers above assume both are in place. Run them one at a time and
+   expect `29:5` for each.
+
+5. **Check what matters, in this order.**
+   - Every `error:` line names `examples/shop/src/server/Shop.mint`. **No line
+     names a path under `examples/shop/out/`.**
+   - The line numbers are the `.mint` file's own, not the generated file's.
+   - Each error appears **exactly once**. luau-lsp reports a diagnostic several
+     times over (the repeat count tracks how many other files it analyzed, so a
+     full build gave three identical lines for one error); `mint check` collapses
+     byte-identical file:line:column:code:message entries, so a repeat here is a
+     regression worth reporting.
+   - The `out/shared/Mint/vendor/SignalPlus.luau` warnings are expected and are
+     not your breaks — they are marked as unchanged vendor source with a D018 /
+     D021 reference.
+6. **Revert.** `git checkout examples/shop/src/server/Shop.mint`, then
+   `mint check examples/shop` again and confirm your two errors are gone. Re-run
+   `mint build examples/shop` if you want `out/` back in step with `src/`.
+7. Report the exact code, file and line for both breaks.
+
+### S33 — `mint map` on a generated facade
+
+- **Status: PASSED** (Studio 0.745.0.7451137, round 3). Part A: `mint map`
+  resolved a generated facade line to `Shop.mint:14:1`. Part B:
+  **Mint: Map Roblox Error** opened `Shop.mint` at the `error("boom")` line.
+- Goal: error mapping works for replication output, both from the CLI and from a
+  real Studio traceback.
+
+#### Part A — the CLI, no Studio needed
+
+1. **Find a stub** in the generated facade:
+
+   ```sh
+   grep -n "function Remotes.Buy" examples/shop/out/shared/server/ShopRemotes.luau
+   ```
+
+   Note the line number it prints; the body starts two lines below.
+2. **Map a line inside the body** (substitute the number you saw + 2):
+
+   ```sh
+   mint map examples/shop/out/shared/server/ShopRemotes.luau:<line + 2>:5
+   ```
+
+3. **Expect** `examples/shop/src/server/Shop.mint:14:1` — the handler's first
+   body line. Verified in the sandbox. Do **not** hardcode the generated line:
+   it moves whenever a remote is added, which is the kind of stale instruction
+   that makes a passing step look broken.
+
+#### Part B — a real Studio traceback
+
+4. **Produce a real error** from a remote handler in a debug build. S31 steps 1–5
+   are the cheapest way; any handler that throws works.
+5. **Copy the summary line** from the server's `[mint net]` warning. With
+   S31's `error("boom")` as `Buy`'s first statement it looks like this:
+
+   ```
+   [mint net] Shop.Buy handler error: ServerScriptService.ServerCode.server.Shop:15: boom
+   ServerScriptService.ServerCode.server.Shop:15 function Buy
+   ReplicatedStorage.SharedContent.Mint.Net:242
+   ```
+
+   What matters for this step is the first line's
+   `ServerScriptService.ServerCode.server.Shop:15` — a dotted DataModel path,
+   a line, then the error text after `: `. The following lines are the traceback
+   frames, also in `path:line` form.
+6. **Run `Mint: Map Roblox Error`** from the command palette (VS Code) and paste
+   `ServerScriptService.ServerCode.server.Shop:15`. Drop everything after the
+   line number: the command parses `path:line[:column]`, and text after a third
+   colon is ignored but confusing. A `Script '…', Line N` paste also works.
+7. **Expect** the editor to open `examples/shop/src/server/Shop.mint` at the
+   `Buy` handler — not the generated `Shop.luau`. The command resolves the dotted
+   path through the Rojo sourcemap first, so a path that is not in the sourcemap
+   fails with "Roblox path was not found uniquely"; paste a generated `.luau`
+   path instead in that case.
+
+#### What to report
+
+The exact `mint map` output for part A, and for part B the full server warning
+block plus whether the editor opened the `.mint` file at the right handler.
+
+### S34 — editor support for `@remote`
+
+- **Status: PASSED** (VS Code 1.144.1 on Windows, native Windows tools,
+  round 5). All eight checks hold: `@remote` highlights, the argument names and
+  `to` values complete as listed, and — after BUG K was fixed — typing `Shop.`
+  inside `Hud.mint` lists `Buy`, `GetPrice`, `Greet`, **with or without
+  `Shop.mint` open in another tab**. Error mapping still opens the `.mint` file
+  at the failing handler (S33 part B). Checks 1–3 were already green (S23).
+- **History:** round 4 recorded this as partial — check 7 returned the current
+  file's remotes instead of the typed class's. See BUG K below for the cause and
+  the fix.
+- Goal: the VSIX handles the `@remote` annotation as well as the language does.
+- **BUG K (fixed and re-verified in round 5): `Shop.` inside `Hud.mint` offered
+  `Announce`, `AnnounceExcept`, `ShowMessage` first** — the remotes of the
+  *current* file's class, `Hud`,
+  instead of `Shop`'s. It stayed that way with `Shop.mint` open in another tab,
+  and `mint schema` was correct for both files, so the CLI data was right and
+  the extension was resolving the wrong class. The provider passed the current
+  document's schema to the completion and never looked up the identifier before
+  the dot (`extension/src/extension.ts`), so the typed name was parsed and then
+  discarded. It only *looked* right in the case the tests covered, where the
+  schema handed in happened to be the class being called.
+  - **Fixed:** the name before the dot is now resolved against the project index
+    (`extension/src/core/remoteClass.ts`), which is built from `.mint` files on
+    disk — so an unopened `Shop.mint` resolves, and so does one open in another
+    tab. Paths are normalised without `node:path` — drive letters, UNC prefixes
+    and both separators are handled directly, then case is folded — because the
+    compiler reports the file the way it saw it (`.\` prefixed on Windows,
+    unprefixed on POSIX) while the editor holds `C:/…/Shop.mint`, and
+    `path.resolve` on a non-Windows host reads a drive letter as a relative name.
+    A test pins all five spellings seen so far to one string.
+  - **Also fixed by the same change:** facade visibility and direction were
+    never filtered for the caller. `visible()` from `schema.ts` answers "may I
+    inherit from it", where a client never sees a server class — the opposite of
+    what a facade allows, so reusing it would have hidden every remote. The
+    filter now follows the *calling* file's side: a client file is offered
+    client-to-server remotes, a server file server-to-client ones.
+  - **Diagnosis:** the `Mint` output channel now logs one `[completion]` line per
+    keystroke-after-dot — the parsed identifier, the file's own side and class,
+    how many files were indexed, which class was resolved and how, and the names
+    the project does know when it resolves to none.
+  - **Tests:** thirteen Node tests in `extension/src/test/core.test.ts` cover
+    the Hud/Shop flow with Windows path spellings, an unopened opposite-side
+    file, real `mint schema` JSON captured from the compiler, an unknown class,
+    an underscore-prefixed local, same-side rejection, a stale duplicate class
+    in a second project, every path spelling seen so far, and the direction
+    filter for all three caller sides.
+  - **To re-check it:** `cd extension && npm run compile`, then
+    **Developer: Reload Window**, open `examples/shop/src/client/Hud.mint`, and
+    type `Shop.` inside the class body. Expect `Buy`, `GetPrice`, `Greet`. The
+    `Mint` output channel states what was resolved and from how many files;
+    `extension/README.md` has a table for reading that line when it is still
+    wrong.
+- **Already verified here** (the completion engine called directly against the
+  compiled bundle): `@remote(` offers `to, timeout, reliable`; `@remote(ti`
+  narrows to `timeout`; `@remote(to = ` offers `player, all, except`;
+  `@remote(to = al` narrows to `all`. If a check below comes up empty in VS Code,
+  check the `Mint` output channel before suspecting the logic — it states which
+  class was resolved and from how many files.
+
+#### Setup
+
+1. **Build and install the extension.** From the repo root:
+
+   ```sh
+   cd extension
+   npm ci          # first time only
+   npm test        # expect: # fail 0
+   npm run package # writes mint-language-<version>.vsix
+   ```
+
+2. **Install the VSIX:** in VS Code, *Extensions → ⋯ → Install from VSIX…*,
+   choose the file, then **reload the window** (Command Palette →
+   *Developer: Reload Window*). Reloading matters: the grammar and providers are
+   registered at activation.
+3. **Open a `.mint` file that declares a remote**, e.g.
+   `examples/shop/src/server/Shop.mint`. Make sure the status bar says the
+   language is **Mint**, not Luau or Plain Text — a wrong language mode makes
+   every check below fail for the wrong reason.
+
+#### Checks
+
+4. **Highlighting.** `@remote` should be painted as an annotation, the same as
+   `@shared` / `@server`. The grammar matches any `@name(` generically
+   (`meta.annotation.mint`), so if `@shared` highlights but `@remote` does not,
+   the bug is in rendering, not in the grammar.
+5. **Argument names.** Place the cursor inside the parentheses of `@remote(`
+   and trigger completion (Ctrl+Space). Expect exactly `to`, `timeout`,
+   `reliable`. Type `ti` first and expect it narrowed to `timeout` alone.
+6. **Target values.** In `@remote(to = `, expect exactly `player`, `all`,
+   `except`. Type `al` and expect only `all`.
+7. **Remote names on the opposite side.** Open
+   `examples/shop/src/client/Hud.mint` and type `Shop.` on a new line inside the
+   class body. Expect only Shop's client-to-server remotes — `Buy`, `GetPrice`,
+   `Greet` — and **not** `Announce`, `AnnounceExcept` or `ShowMessage`, which
+   belong to Hud, the file you are in, and not class members like `new` or
+   `Revenue`. `Shop.mint` does not need to be open. Then open the **Mint** output
+   channel and read the `[completion]` line: it should name the identifier
+   `Shop`, the file you are in (`Hud`, `client`), the number of files indexed,
+   and `resolved Shop (server) via index`, followed by a second line listing the
+   three remote names.
+8. **Error mapping.** Command Palette → **Mint: Map Roblox Error**, paste a
+   script path and line from S33 part B. Expect the editor to open the `.mint`
+   file at the handler.
+
+#### What to report
+
+VS Code version, the exact completion lists you saw for steps 5–7, the two
+`[completion]` lines from the Mint output channel for step 7, whether step 4
+held, and anything that looked wrong. If a completion is missing, say whether
+`npm test` passed — the Node tests pin the offered items exactly, so a green
+suite plus an empty popup points at the editor, not at the provider.
+
+### S35 — Lune end-to-end, both modes
+
+- **Status: PASSED** (debug and release, both `e2e ok: 1 violation(s), revenue
+  55`, exit 0).
+- Goal: the harness every change is gated on also runs on your machine.
+- From `examples/shop`: `lune run run.luau`. Expect the final line
+  `e2e ok: 1 violation(s), revenue 55` and exit code 0. It prints one handler
+  line per delivered call along the way (two `[shop] ... bought` lines, one
+  `asked the price of`, one `[hud]`). Revenue is 55, not a round number: the
+  calls add 25 (sword), 5 (plate) and 25 again (the S27 sword-x2 step).
+- Run it once after `mint build examples/shop --mode release` and once after
+  `--mode debug`; the assertions differ only in client-side validation. The
+  harness reads the built `out/`, so rebuild before each run or you are testing
+  the previous mode.
+- The whole run takes under a second and must exit on its own. A run that hangs
+  is a leaked timer in the runtime and worth reporting — `invokeServer` was
+  rewritten partly because a cancelled `task.delay` kept Lune alive (D064).
+- Report the tail of the output and the exit code for both modes.
+
+### S36 — debug bootstrap and `bootstrap = false`
+
+- **Status: PASSED** (Studio 0.745.0.7451137, debug build). With no generated
+  bootstrap the game raised until each side called the loader itself; with the
+  two calls in place the remotes came up on both sides, `load()` twice was
+  harmless, and the client saw the three `Hud.*` remotes declared by the server.
+- Goal: the documented manual loading path works, and replaces the bootstrap
+  completely.
+
+#### Setup
+
+1. **Turn the bootstrap off.** In `examples/shop/mint.config` change the existing
+   line (there is only one; adding a second `bootstrap` key is `MINT0001`
+   duplicate-key):
+
+   ```
+   bootstrap = false
+   ```
+
+2. **Rebuild in debug:** `mint build examples/shop --mode debug`. Confirm the
+   bootstrap files are gone:
+
+   ```sh
+   ls examples/shop/out/server/ examples/shop/out/client/ | grep -i bootstrap
+   ```
+
+   Expect **no output**. The build still writes 15 files (21 minus the two
+   bootstraps and their four maps).
+
+3. **Add the server loader.** A **`Script`** under `ServerScriptService`:
+
+   ```lua
+   local MintRemotes = require(game:GetService("ServerScriptService").ServerCode.MintRemotes)
+   MintRemotes.load()
+   print("server remotes", require(game:GetService("ReplicatedStorage").SharedContent.Mint.Net).isDebug())
+   ```
+
+4. **Add the client loader.** A **`LocalScript`** under `StarterPlayerScripts`:
+
+   ```lua
+   local MintRemotes = require(game:GetService("StarterPlayerScripts").ClientCode.MintRemotes)
+   MintRemotes.load()
+   MintRemotes.load() -- deliberately twice: idempotent
+   print("client remotes loaded")
+   ```
+
+5. **Without step 3 or 4**, Play should raise on the first remote call with a
+   missing-instance error. That is the expected "no bootstrap" state and worth
+   seeing once; add the loaders back afterwards.
+
+#### What you should see
+
+6. **Server:** eight remotes under `ReplicatedStorage.MintRemotes` — three
+   `Shop.*`, three `Hud.*`, and the two the loader creates itself. The client
+   sees the same set once replication catches up (`task.wait(2)` before
+   counting).
+7. **The `Hud.*` remotes on the server prove the manual path.** Their handlers
+   live on the client, so the *facade* declares them; if they are missing on the
+   server, `Net.declare` did not run and every `Hud.Announce` will be silently
+   dropped.
+8. **`isDebug()` must print `true`** in a debug build. This is the one thing the
+   manual path must not lose: `Net.setDebug(true)` is emitted by the bootstrap,
+   so without a bootstrap **nothing sets the flag**. (Print it from the
+   `Script`/`LocalScript` you added in steps 3–4, **not** the Command Bar, which
+   would answer `false` regardless — see the note above S26.) Add the line
+   yourself:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   require(rs.SharedContent.Mint.Net).setDebug(true)
+   ```
+
+   `MintRemotes.load()` does not do it (it is the loader, not the bootstrap).
+   If S30 or S31 fail after this step while passing normally, a missing
+   `setDebug` is the first thing to check.
+9. **Re-run S26** (the remote listing) to confirm both sides are still complete.
+
+#### Revert
+
+10. `bootstrap = true` in `mint.config`, `mint build examples/shop`, and delete
+    the two loader scripts.
+
+#### What to report
+
+The remote listing from step 6 on both sides, whether step 5 raised as expected,
+and the `isDebug()` value from step 8.
+
+### S37 — `reliable = false`
+
+- **Status: PASSED** (Studio 0.745.0.7451137). `Hud.Announce` appeared as an
+  `UnreliableRemoteEvent` and every other remote stayed `RemoteEvent`/
+  `RemoteFunction`, and the client printed `[hud] (all) x` from the class's own
+  handler. The sandbox half had already covered both creation paths: `Net.handle`
+  and `Net.declare` each produce an `UnreliableRemoteEvent`, with a reliable
+  neighbour staying a `RemoteEvent`.
+- **Fixed after the round:** step 4 used to tell you to connect
+  `Hud.Announce:Connect(...)` from a client `LocalScript`. That is a facade stub,
+  not a signal, so it raised `attempt to index function with 'Connect'` — the
+  check that matters (the handler printing) was already happening without it.
+  The step now expects the handler's own output.
+- Goal: an unreliable remote still works end to end, and the class is right.
+
+#### Setup
+
+1. **Mark the remote.** In `examples/shop/src/client/Hud.mint`, find the
+   `Announce` declaration and add `reliable = false`:
+
+   ```mint
+   @remote(to = all, text = { maxLen = 200 }, reliable = false)
+   static func Announce(text: string)
+   ```
+
+2. **Rebuild in debug:** `mint build examples/shop --mode debug`, sync, Play.
+
+#### Checks
+
+3. **The class.** From a **server** `Script`, list the folder:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local folder = rs:WaitForChild("MintRemotes")
+   for _, remote in folder:GetChildren() do
+       print(remote.Name, remote.ClassName)
+   end
+   ```
+
+   Expect `Hud.Announce  UnreliableRemoteEvent` and every other remote
+   `RemoteEvent` (or `RemoteFunction` for `Shop.GetPrice`).
+4. **Delivery.** From the same server Script:
+
+   ```lua
+   local Hud = require(rs.SharedContent.client.HudRemotes)
+   task.wait(2) -- let clients connect
+   Hud.Announce("x")
+   ```
+
+   Expect `[hud] (all) x` in the client's Output — the `@client` class's own
+   `Announce` handler prints it (`examples/shop/src/client/Hud.mint`), so there
+   is nothing to write on the client:
+
+   ```mint
+   @remote(to = all, text = { maxLen = 200 })
+   static func Announce(text: string)
+       print(string.format("[hud] (all) %s", text))
+   end
+   ```
+
+   **Do not** try to listen from a client `LocalScript`. On the client
+   `Hud.Announce` is the facade *stub* — a plain function that calls
+   `Net.fireAllClients` — so `Hud.Announce:Connect(...)` raises
+   `attempt to index function with 'Connect'`. Receiving is the class's job, and
+   the class is already doing it. (If you want proof it arrived on a specific
+   client, watch that client's Output rather than adding a listener.)
+
+   Through the local loopback nothing is dropped, so this proves the class and
+   the delivery, not loss behaviour — loss is Roblox's, not ours.
+5. **Revert** `reliable = false` and rebuild if you want the example back to its
+   shipping shape.
+
+#### What to report
+
+The full `Name ClassName` listing from step 3 (that answers S26's class question
+for the unreliable case too), and whether every client printed `[hud] (all) x`.
+
+---
+
+### S38 — `Net.dump()`
+
+- **Status: PASSED** (Studio 0.745.0.7451137). The shape and the counts were
+  right: `Shop.Buy` `calls 5` with `rejected 0`, `Shop.GetPrice` `calls 1` and
+  `timeout 5s`, everything else `timeout 10s`. The one correction is that the
+  bad payload is rejected on the *client* in a debug build, so the server's
+  `rejected` stays 0 — see step 1 and the expected output below.
+- Goal: the report is useful on a real server.
+
+#### Setup
+
+1. **Generate some traffic first.** With the example running (debug build), use
+   a client LocalScript to make a handful of good calls:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   local Shop = require(rs.SharedContent.server.ShopRemotes)
+   task.wait(2)
+   for _ = 1, 5 do
+       Shop.Buy({ slot = "Weapon", id = "sword", count = 1 })
+   end
+   Shop.Buy({ slot = "NotASlot", id = "sword", count = 1 }) -- rejected: see below
+   print("price", Shop.GetPrice("shield") and Shop.GetPrice("shield").paid)
+   ```
+
+   Join with **two players** if you can, so `Hud.AnnounceExcept` has a real
+   exclusion to report.
+
+   **A bad payload does not reach the server in a debug build.** The client
+   validates before sending, so that last `Buy` raises at the call site in your
+   LocalScript and the server never sees it — the server's `rejected` therefore
+   stays **0**, and `Buy` counts only the five good calls. The client shows an
+   `invalid arguments` error with a stack pointing at your line; that is the
+   intended debug behaviour (release trusts the server, which validates anyway),
+   not a fault. To see `rejected 1` on the *server* you need a **release**
+   build, where the client sends and the server turns it away. Either is a
+   valid run; just match the counts to the mode you built.
+
+#### Checks
+
+2. **Print from the server** — a **`Script`** under `ServerScriptService`, not
+   the Command Bar. `dump()` reads the counters held by *the* `Net` the
+   bootstrap configured; a Command Bar `require` gets a different module
+   instance with its own empty counters, so it reports `calls 0` for everything
+   no matter what happened (the same separate-VM problem as BUG H, and the reason
+   `isDebug()` reads `false` there in a confirmed debug build):
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   print(require(rs.SharedContent.Mint.Net).dump())
+   ```
+
+3. **Print from a client** — a `LocalScript`:
+
+   ```lua
+   local rs = game:GetService("ReplicatedStorage")
+   print(require(rs.SharedContent.Mint.Net).dump())
+   ```
+
+4. **Expect** one header line, then one line per remote sorted by name:
+
+   ```
+   [mint net] server
+     Hud.Announce  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+     Hud.AnnounceExcept  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+     Hud.ShowMessage  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+     Shop.Buy  event  rate 30/1s  timeout 10s  calls 5 rejected 0 errors 0
+     Shop.GetPrice  request  rate 30/1s  timeout 5s  calls 1 rejected 0 errors 0
+     Shop.Greet  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+   ```
+
+   (Shapes from the harness and the round-4 run; your counts will differ but
+   the shape will not. In **debug** `Shop.Buy` reads `calls 5 rejected 0`: the
+   sixth call was rejected by the client before sending. In **release** it reads
+   `calls 6 rejected 1`.)
+
+   - The **server** lists all six, because the loader declares the `Hud.*` ones
+     too — a `Hud.*` line with `calls 0` is correct, since its handler lives on
+     the client. All six show `event` except `Shop.GetPrice`, which is a
+     `request`. What the server *records* is the client-to-server traffic.
+   - The **client** lists **only the three it handles**, not all six — a module
+     only knows about remotes it has a spec for, and the client never handles
+     `Shop.*`. Real client output from the harness:
+
+     ```
+     [mint net] client
+       Hud.Announce  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+       Hud.AnnounceExcept  event  rate 30/1s  timeout 10s  calls 0 rejected 0 errors 0
+       Hud.ShowMessage  event  rate 30/1s  timeout 10s  calls 1 rejected 0 errors 0
+     ```
+
+     A client list containing `Shop.*` would mean the client is registering
+     handlers for remotes it should only be calling — worth reporting.
+   - `calls` counts every arrival including ones later rejected; `rejected`
+     counts those turned away before the handler. In debug the bad `Buy` never
+     arrives, so `5 calls, 0 rejected` is five good and nothing else; in release
+     it is `6 calls, 1 rejected` — five good plus the one the server refused.
+   - `Shop.GetPrice` shows `timeout 5s`; everything else shows the default
+     `10s`, because only `GetPrice` sets `timeout`.
+   - With S31's temporary `error("boom")` in place, `errors` becomes non-zero —
+     that count is the release-safe signal for a contained handler error.
+5. **A remote missing from the server's list** means `Net.declare` did not run
+   (S26's failure mode). Counts that disagree with what the session actually did
+   are worth reporting as a bug.
+
+#### What to report
+
+Both outputs verbatim — the whole block, not a summary — plus what you actually
+did in step 1 so the counts can be checked against it.
+
+**Status of this file: both rounds are closed.**
+
+- **Studio round 1** — 23 of 25 sections passed. The only open entries are the two optional, owner-only items: S25 and the pinned-version check at the end of this file.
+- **Replication round 1** — **S26–S38 all passed.** The summary at the top of this file lists the versions, the eight bugs the round found, and how each was fixed.
+
+**Nothing is waiting on the owner.** The steps are kept as written because they are the reproduction instructions that found the bugs above; re-running them is how a future change gets checked, not a pending task.
+
+The round took five passes. Four of them found code bugs and one found a doc bug that would have hidden a code bug: S37 told the owner to `Hud.Announce:Connect(...)` from a client `LocalScript`, where that name is a facade stub, so the step raised instead of demonstrating delivery. The check that mattered was already happening — the class's own handler printing `[hud] (all) x`.
+
+Two other findings were about the docs rather than the code, and both would have cost a round: S30 and S31 described behaviour that could not happen, and several steps invited a Command Bar read of module state, which always answers for a different instance. The steps are now explicit about `Script` vs `LocalScript` vs Command Bar, and the rule is stated once, above S26, instead of being rediscovered per step.

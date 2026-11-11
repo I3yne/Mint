@@ -38,8 +38,8 @@
   {
     "package": "full_moon-3.0.0",
     "repository": "Kampfkarren/full-moon",
-    "revision": "60f02d5dc2236b57355557e4c306046081fc2fdd",
-    "archive_sha256": "3ca8392f1704fea9ca3f1187096ba7a66b3604b4c72e48f63da6afe44e388650"
+    "revision": "83b6f2957ed63132abcb270dd6f75e685273c02b",
+    "archive_sha256": "94874c9ede98bc56d76792769990a97c93ab7e2984a5d1d263e142ec04a6d54e"
   },
   {
     "package": "full_moon_derive-0.11.0",

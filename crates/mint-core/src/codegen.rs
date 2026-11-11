@@ -605,6 +605,10 @@ pub fn compile_mapped(
 pub struct Import<'a> {
     pub name: &'a str,
     pub require: &'a str,
+    /// True when `require` names a facade because the class itself lives on the
+    /// opposite side. A facade exports stubs, not a class, so no type alias is
+    /// emitted for it.
+    pub facade: bool,
 }
 
 pub struct Parent<'a> {
@@ -2068,11 +2072,15 @@ pub fn compile_project(
     let import_prologue = imports
         .iter()
         .map(|import| {
-            let alias = if local_type_aliases.iter().any(|name| name == import.name) {
-                String::new()
-            } else {
-                format!("type {} = {}.{}; ", import.name, import.name, import.name)
-            };
+            // A facade has no class type to alias: it exports stubs, not a
+            // class, and `Shop` used as a type from the opposite side is
+            // MINT1011 rather than an alias to nothing.
+            let alias =
+                if import.facade || local_type_aliases.iter().any(|name| name == import.name) {
+                    String::new()
+                } else {
+                    format!("type {} = {}.{}; ", import.name, import.name, import.name)
+                };
             format!("local {} = {}; {alias}", import.name, import.require)
         })
         .collect::<String>();
@@ -2308,6 +2316,17 @@ pub fn compile_project(
     out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
     if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
         out.push_str(&format!("-- [mint:debug]\n{name}.__debug = true\n"));
+        // Timer and Input tracing are per-build, not per-class: enable them from
+        // the first debug class that imports the helper (S19, S21). Guarded by
+        // the import so a project that never uses them emits nothing extra.
+        for helper in ["Timer", "Input"] {
+            if runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.builtins.iter().any(|import| import.name == helper))
+            {
+                out.push_str(&format!("{helper}.setTrace(true)\n"));
+            }
+        }
     }
     let init = class
         .functions

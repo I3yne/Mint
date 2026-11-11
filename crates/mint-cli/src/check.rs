@@ -17,6 +17,69 @@ fn mint_diagnostic(d: &Diagnostic) -> Value {
         "line": d.span.line, "column": d.span.column, "fix": d.fix, "related": d.related, "generated": false})
 }
 
+/// A concrete next step for the Luau messages whose text already says what is
+/// wrong. `None` means the message is one this does not recognise, and the
+/// caller keeps the generic line -- a wrong specific hint is worse than a vague
+/// honest one, so nothing here guesses.
+fn luau_fix(code: &str, message: &str) -> Option<String> {
+    // "Expected this to be 'string', but got 'number'"
+    if let Some(rest) = message.strip_prefix("Expected this to be '")
+        && let Some((expected, rest)) = rest.split_once("', but got '")
+    {
+        let actual = rest.split('\'').next().unwrap_or(rest);
+        return Some(format!(
+            "the value is '{actual}' but the position expects '{expected}': change the \
+             declared type if '{actual}' is right, or the value if '{expected}' is"
+        ));
+    }
+    // "Key 'missing' not found in table 'tbl'"
+    if let Some(rest) = message.strip_prefix("Key '")
+        && let Some((key, rest)) = rest.split_once("' not found in table '")
+    {
+        let table = rest.trim_end_matches('\'');
+        return Some(format!(
+            "the table has no field '{key}': check the spelling, and that '{table}' is \
+             typed as the struct you meant (a plain table has no known fields)"
+        ));
+    }
+    // "Cannot add property 'quantity' to table 'Receipt'"
+    if let Some(rest) = message.strip_prefix("Cannot add property '")
+        && let Some((field, rest)) = rest.split_once("' to table '")
+    {
+        let table = rest.trim_end_matches('\'');
+        return Some(format!(
+            "'{table}' has no field '{field}': add it to the struct definition if it \
+             belongs there, or remove the assignment (a struct's type has a fixed field set)"
+        ));
+    }
+    // "Unknown global 'x'; consider assigning to it first"
+    if let Some(rest) = message.strip_prefix("Unknown global '") {
+        let name = rest.split('\'').next().unwrap_or(rest);
+        return Some(format!(
+            "'{name}' is not defined here: assign it before use, add the missing import, or \
+             fix the spelling (a global the engine provides needs a definition file)"
+        ));
+    }
+    // "Unknown type 'x'"
+    if let Some(rest) = message.strip_prefix("Unknown type '") {
+        let name = rest.split('\'').next().unwrap_or(rest);
+        return Some(format!(
+            "the type '{name}' is not in scope: declare it in a shared file and import it, or \
+             fix the spelling (a Mint @shared struct must be @shared to cross a side)"
+        ));
+    }
+    // "Argument count mismatch. Function 'g' expects 0 arguments, but 2 are specified"
+    if message.starts_with("Argument count mismatch") {
+        return Some(
+            "the call passes a different number of arguments than the function declares: \
+             compare the signature with the call site"
+                .to_string(),
+        );
+    }
+    let _ = code;
+    None
+}
+
 fn parse_analyzer(
     line: &str,
     root: &Path,
@@ -61,11 +124,14 @@ fn parse_analyzer(
             source_column = mapped_column;
         }
     }
-    Some(
-        json!({"code": format!("Luau.{code}"), "severity": if failed && matches!(code, "TypeError" | "SyntaxError" | "ParseError") { "error" } else { "warning" },
+    let code = format!("Luau.{code}");
+    let mut diagnostic = json!({"code": code, "severity": if failed && matches!(code.as_str(), "Luau.TypeError" | "Luau.SyntaxError" | "Luau.ParseError") { "error" } else { "warning" },
         "message": message, "file": source.display().to_string(), "line": source_line,
-        "column": source_column, "generated": generated}),
-    )
+        "column": source_column, "generated": generated});
+    if let Some(fix) = luau_fix(&code, message) {
+        diagnostic["fix"] = json!(fix);
+    }
+    Some(diagnostic)
 }
 
 fn render(diagnostics: &[Value], json_format: bool) {
@@ -124,6 +190,25 @@ impl Drop for Temporary {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
+}
+
+/// Removes byte-identical diagnostics, keeping the first of each.
+///
+/// luau-lsp reports one diagnostic more than once for a single file, and how
+/// many times tracks how many other files it analysed -- a full build produced
+/// three identical lines for one error. The repeats carry no information, and
+/// leaving them in makes a one-error build look like a three-error one.
+fn drop_duplicates(diagnostics: &mut Vec<Value>) {
+    let mut seen = std::collections::HashSet::new();
+    diagnostics.retain(|d| {
+        seen.insert((
+            d["file"].as_str().unwrap_or("").to_owned(),
+            d["line"].as_u64().unwrap_or(0),
+            d["column"].as_u64().unwrap_or(0),
+            d["code"].as_str().unwrap_or("").to_owned(),
+            d["message"].as_str().unwrap_or("").to_owned(),
+        ))
+    });
 }
 
 pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), String> {
@@ -242,6 +327,7 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
             }
         }
     }
+    drop_duplicates(&mut diagnostics);
     render(&diagnostics, json_format);
     if deny_warnings
         && diagnostics
@@ -270,4 +356,87 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
         return Err(String::new());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_type_mismatch_says_which_way_to_change_it() {
+        // The exact wording luau-lsp produces; both halves are quoted back so the
+        // reader can tell the declared type from the value without re-reading the
+        // message above.
+        let fix = luau_fix(
+            "Luau.TypeError",
+            "Expected this to be '\"Armour\" | \"Consumable\" | \"Weapon\"', but got 'Receipt'; none of the union options are compatible",
+        )
+        .expect("a type mismatch gets a specific fix");
+        assert!(fix.contains("'Receipt'"), "{fix}");
+        assert!(fix.contains("declared type"), "{fix}");
+    }
+
+    #[test]
+    fn a_missing_key_names_the_key_and_the_table() {
+        let fix = luau_fix("Luau.TypeError", "Key 'missing' not found in table 'tbl'")
+            .expect("a missing key gets a specific fix");
+        assert!(fix.contains("'missing'"), "{fix}");
+        assert!(fix.contains("'tbl'"), "{fix}");
+    }
+
+    #[test]
+    fn adding_an_undeclared_property_names_the_struct_and_the_field() {
+        // The wording Luau uses when you assign a field a struct does not
+        // declare. Confirmed against a real build rather than guessed: this is
+        // the second break S32 asks the owner to make.
+        let fix = luau_fix(
+            "Luau.TypeError",
+            "Cannot add property 'quantity' to table 'Receipt'",
+        )
+        .expect("an undeclared property gets a specific fix");
+        // Both halves of the message are named: which field, and which struct.
+        assert!(fix.contains("'quantity'"), "{fix}");
+        assert!(fix.contains("'Receipt'"), "{fix}");
+        assert!(fix.contains("struct definition"), "{fix}");
+    }
+
+    #[test]
+    fn an_unknown_global_and_type_are_told_apart() {
+        let global = luau_fix(
+            "Luau.TypeError",
+            "Unknown global 'foo'; consider assigning to it first",
+        )
+        .expect("unknown global");
+        assert!(global.contains("'foo'"), "{global}");
+        let ty = luau_fix("Luau.TypeError", "Unknown type 'Foo'").expect("unknown type");
+        assert!(ty.contains("'Foo'"), "{ty}");
+        // Each names its own cause: assigning for a value, importing for a type.
+        assert!(global.contains("assign"), "{global}");
+        assert!(ty.contains("import"), "{ty}");
+    }
+
+    #[test]
+    fn an_unrecognised_message_gets_no_fix_rather_than_a_guess() {
+        // The vendor warnings are rewritten to a sentence this cannot parse, and
+        // that is fine: the generic line is honest, a fabricated hint is not.
+        assert!(luau_fix("Luau.TypeError", "upstream SignalPlus type error (unchanged vendor source); see decisions D018 and D021").is_none());
+        assert!(luau_fix("Luau.LocalUnused", "Variable 'x' is never used").is_none());
+    }
+
+    #[test]
+    fn identical_diagnostics_collapse_but_distinct_ones_do_not() {
+        // luau-lsp repeats a diagnostic once per other file it analyzed; those
+        // repeats are byte-identical after mapping, so the message is part of the
+        // identity and a same-line diagnostic with different text survives.
+        let diagnostics = vec![
+            json!({"file": "a.mint", "line": 1, "column": 2, "code": "Luau.TypeError", "message": "x"}),
+            json!({"file": "a.mint", "line": 1, "column": 2, "code": "Luau.TypeError", "message": "x"}),
+            json!({"file": "a.mint", "line": 1, "column": 2, "code": "Luau.TypeError", "message": "y"}),
+            json!({"file": "b.mint", "line": 1, "column": 2, "code": "Luau.TypeError", "message": "x"}),
+        ];
+        let mut kept = diagnostics.clone();
+        drop_duplicates(&mut kept);
+        assert_eq!(kept.len(), 3, "one duplicate removed, three distinct kept");
+        assert_eq!(kept[0]["message"], json!("x"), "the first of a run is kept");
+    }
 }

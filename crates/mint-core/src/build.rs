@@ -82,6 +82,10 @@ pub enum BuildTarget {
 }
 
 /// Parse and validate every input before writing any generated class.
+/// Upper bound on how long the generated client bootstrap waits for its
+/// ReplicatedStorage root before warning and continuing.
+const CLIENT_WAIT_SECONDS: f64 = 5.0;
+
 pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
     build_target(root, BuildTarget::Roblox)
 }
@@ -222,8 +226,112 @@ pub fn build_report_with_mode(
     }
     // Index the complete project first so forward references, duplicate names,
     // side violations and inheritance cycles are detected before emitting files.
-    let (index, parsed) =
-        project_loader::index_sources_with_plugins(&inputs, config.default_side.clone(), &plugins)?;
+    let (mut index, parsed) =
+        project_loader::index_sources_with_plugins(&inputs, config.default_side, &plugins)?;
+    // Replication: build the transport-independent IR before emitting anything,
+    // so a bad `@remote` fails the build without half-written output.
+    let remote_enabled = config.plugins.iter().any(|name| name == "replication");
+    let mut data_shapes: Vec<crate::remote::DataShape> = Vec::new();
+    for (path, source) in &inputs {
+        if let Ok(crate::skeleton::ParsedFile::Data(file)) =
+            crate::skeleton::parse_file(path, source, config.default_side)
+        {
+            let side = crate::parser::parse_header(path, source, config.default_side)
+                .map(|header| header.schema.side)
+                .unwrap_or(crate::config::Side::Shared);
+            // Both enums and structs can be a remote parameter: an enum by its
+            // member list, a struct by its field types.
+            let is_enum = file.kind == crate::data_file::DataKind::Enum;
+            data_shapes.push(crate::remote::DataShape {
+                name: file.name.clone(),
+                side,
+                members: file.members.iter().map(|m| m.name.clone()).collect(),
+                fields: file
+                    .members
+                    .iter()
+                    .map(|m| (m.name.clone(), m.type_name.clone()))
+                    .collect(),
+                is_enum,
+                // Data modules keep their source folder in the output, which is
+                // where a facade must import them from.
+                dir: Path::new(path)
+                    .strip_prefix(&src)
+                    .ok()
+                    .and_then(|relative| relative.parent())
+                    .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default()
+                    .trim_matches('/')
+                    .to_string(),
+            });
+        }
+    }
+    let remote_config = crate::remote::RemoteConfig::from_config(&config);
+    let mut remotes = crate::remote::collect(&index, &data_shapes, &remote_config, remote_enabled)?;
+    warnings.extend(crate::remote::limit_warnings(&remotes, &remote_config));
+    // Facade placement mirrors the class's folder below `src`, so both sides and
+    // the loader agree on one path without any generated Luau knowing about it.
+    for remote in &mut remotes.remotes {
+        let path = Path::new(&remote.file);
+        let relative = path.strip_prefix(&src).ok().unwrap_or(path);
+        if let Some(parent) = relative.parent() {
+            let dir = parent.to_string_lossy().replace('\\', "/");
+            remote.dir = dir.trim_matches('/').to_string();
+        }
+    }
+    crate::remote::annotate_schemas(&mut index, &remotes);
+    // (server, client) loaders that exist for this build.
+    let mut remote_sides = (false, false);
+    if !remotes.is_empty() {
+        // Facades and the per-side loader are wholly generated, so they are
+        // written like pass-through files rather than compiled artifacts.
+        use crate::remote_backend::{Backend, RemoteEventBackend};
+        let backend = RemoteEventBackend::default();
+        // Generated code names the project's actual shared tree, because a side
+        // module cannot reach it through relative parents.
+        let shared = crate::rojo::RojoMap::load(&root.join(&config.project))?
+            .replicated_storage_child_for(&out.join("shared"))
+            .unwrap_or_else(|| "Shared".into());
+        for generated in backend
+            .facades(&remotes, &shared)
+            .into_iter()
+            .chain(backend.loaders(&remotes, &shared, &remote_config.folder))
+        {
+            // Remember which sides got a loader: the bootstrap below must call
+            // `load()` before any phase, and `outputs` is not on disk yet.
+            if generated.path == "server/MintRemotes.luau" {
+                remote_sides.0 = true;
+            }
+            if generated.path == "client/MintRemotes.luau" {
+                remote_sides.1 = true;
+            }
+            // A generated file gets a map too, so `mint map` on a trace through
+            // a facade lands on the `.mint` line that declared the remote.
+            if let Some((file, line)) = &generated.origin {
+                let target = out.join(&generated.path);
+                let mut map_path = cache
+                    .join("maps")
+                    .join(target.strip_prefix(&out).expect("output under root"));
+                map_path.set_extension("mintmap");
+                if let Some(parent) = map_path.parent() {
+                    fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
+                }
+                let source = inputs
+                    .iter()
+                    .find(|(path, _)| path.to_string_lossy() == file.as_str())
+                    .map(|(_, text)| text.as_str())
+                    .unwrap_or("");
+                let map =
+                    crate::remote_backend::generated_map(file, source, &generated.source, *line);
+                let encoded = serde_json::to_vec_pretty(&map).expect("map serializes");
+                fs::write(&map_path, encoded).map_err(|e| io_error(&map_path, e))?;
+            }
+            outputs.push((out.join(&generated.path), generated.source.into_bytes()));
+        }
+    }
+    if !remotes.is_empty() {
+        crate::remote::write_ir(&root, &config.cache, &remotes)
+            .map_err(|e| io_error(&root.join(&config.cache), e))?;
+    }
     if config.tags_strict {
         for (id, class) in parsed.iter().enumerate() {
             for tag in class
@@ -292,6 +400,29 @@ pub fn build_report_with_mode(
         let mut target = out.join(parsed[id].header.schema.side.as_str()).join(rel);
         target.set_extension("luau");
         target
+    };
+    // Where a class's facade lives in `out`. Mirrors the class's folder below
+    // `src`, exactly as the backend places it.
+    let facade_output_path = |out: &Path, schema: &crate::schema::ClassSchema| -> PathBuf {
+        let class = schema
+            .class_name
+            .clone()
+            .unwrap_or_else(|| schema.name.clone());
+        let relative = Path::new(&schema.file);
+        let below = relative
+            .strip_prefix(&src)
+            .ok()
+            .and_then(|path| path.parent())
+            .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let below = below.trim_matches('/');
+        if below.is_empty() {
+            out.join("shared").join(format!("{class}Remotes.luau"))
+        } else {
+            out.join("shared")
+                .join(below)
+                .join(format!("{class}Remotes.luau"))
+        }
     };
     // Every Mint class derives from Object, even when it has no hooks.
     let uses_runtime: Vec<bool> = parsed
@@ -462,6 +593,14 @@ pub fn build_report_with_mode(
             modules.push("Pool");
         }
         modules.extend(plugin_dependencies.iter().copied());
+        // `@remote` facades require `Mint/Net` directly, so it joins the
+        // closure whenever one is emitted. A project that enables the plugin but
+        // declares no remotes pays nothing for it.
+        let facades_emitted = index.has_remotes_at_least_one();
+        if remote_enabled && facades_emitted && !modules.contains(&"Net") {
+            modules.push("Net");
+        }
+
         for names in &builtin_uses {
             for name in names {
                 if plugins.module(name).is_none() {
@@ -469,9 +608,11 @@ pub fn build_report_with_mode(
                 }
             }
         }
-        for (name, contents) in
-            crate::runtime_assets::collect(&modules, target_kind == BuildTarget::Lune)?
-        {
+        for (name, contents) in crate::runtime_assets::collect_with(
+            &modules,
+            target_kind == BuildTarget::Lune,
+            config.native_scheduler,
+        )? {
             outputs.push((out.join("shared/Mint").join(name), contents));
         }
     }
@@ -532,16 +673,34 @@ pub fn build_report_with_mode(
             None
         };
         let require_for = |other: usize| -> Result<String> {
+            // A reference that crossed sides resolved through a facade, so the
+            // require must name the facade, not the (invisible) class module.
+            let behind_facade = index.has_remotes(other)
+                && !class
+                    .header
+                    .schema
+                    .side
+                    .sees(&parsed[other].header.schema.side);
             if let Some(rojo) = &rojo {
+                let target = if behind_facade {
+                    facade_output_path(&out, &parsed[other].header.schema)
+                } else {
+                    output_path(other)
+                };
                 rojo.module_require(
                     &output_path(id),
-                    &output_path(other),
+                    &target,
                     &class.header.schema.side,
-                    &parsed[other].header.schema.side,
+                    &crate::config::Side::Shared,
                     config.client_wait_for_child,
                 )
             } else {
-                Ok(lune_require(&output_path(id), &output_path(other)))
+                let target = if behind_facade {
+                    facade_output_path(&out, &parsed[other].header.schema)
+                } else {
+                    output_path(other)
+                };
+                Ok(lune_require(&output_path(id), &target))
             }
         };
         let require = parents[id].map(require_for).transpose()?;
@@ -564,6 +723,12 @@ pub fn build_report_with_mode(
                     .as_deref()
                     .expect("named class reference"),
                 require,
+                facade: index.has_remotes(*other)
+                    && !class
+                        .header
+                        .schema
+                        .side
+                        .sees(&parsed[*other].header.schema.side),
             })
             .collect();
         let builtin_requires: Vec<String> = builtin_uses[id]
@@ -571,7 +736,7 @@ pub fn build_report_with_mode(
             .map(|name| {
                 let side = plugins
                     .module(name)
-                    .map_or(crate::config::Side::Shared, |module| module.side.clone());
+                    .map_or(crate::config::Side::Shared, |module| module.side);
                 let target = out
                     .join(side.as_str())
                     .join("Mint")
@@ -592,7 +757,11 @@ pub fn build_report_with_mode(
         let builtin_imports: Vec<codegen::Import<'_>> = builtin_uses[id]
             .iter()
             .zip(&builtin_requires)
-            .map(|(name, require)| codegen::Import { name, require })
+            .map(|(name, require)| codegen::Import {
+                name,
+                require,
+                facade: false,
+            })
             .collect();
         let object_require = if uses_runtime[id] {
             let object_path = out.join("shared/Mint/Object.luau");
@@ -774,7 +943,7 @@ pub fn build_report_with_mode(
                 let (output, _compiled, offsets) = codegen::compile_project(
                     path,
                     source,
-                    config.default_side.clone(),
+                    config.default_side,
                     parent,
                     parents.contains(&Some(id)),
                     &imports,
@@ -897,6 +1066,12 @@ pub fn build_report_with_mode(
         outputs.push((registry_path, contents.into_bytes()));
     }
     if config.bootstrap {
+        // Whether any class declares a remote, i.e. whether the replication
+        // facades (and the `Net` they need) exist in this build. The bootstrap
+        // uses it to decide whether it may touch `Net` at all.
+        let has_remotes = index.has_remotes_at_least_one();
+        let shared_root = crate::rojo::RojoMap::load(&root.join(&config.project))?
+            .replicated_storage_child_for(&out.join("shared"));
         for side in [crate::config::Side::Server, crate::config::Side::Client] {
             let suffix = if side == crate::config::Side::Server {
                 "server"
@@ -934,9 +1109,67 @@ pub fn build_report_with_mode(
                     .join(format!("{}.luau", config.registry_name)),
                 &side,
             )?;
-            let mut contents = format!(
-                "--!strict\n-- [mint] generated bootstrap\nif not game:IsLoaded() then game.Loaded:Wait() end\nlocal Mint = {mint}\nlocal _ = {registry}\n"
-            );
+            let mut contents = String::from("--!strict\n-- [mint] generated bootstrap\n");
+            // The server never blocks on `game.Loaded`: server phase handlers
+            // create the world, and a server started before any client joins
+            // must not stall waiting for a load event (S07/D046).
+            // The client may run before ReplicatedStorage content exists
+            // (ReplicatedFirst, early StarterPlayerScripts), so it waits for the
+            // mapped shared root first. The wait is generated inline, not through
+            // the runtime, because the runtime itself lives under that root. It is
+            // bounded: a missing root warns and then fails loudly on the first
+            // require instead of suspending the bootstrap forever.
+            if side == crate::config::Side::Client
+                && let Some(root_name) = shared_root.clone()
+            {
+                let root = serde_json::to_string(&root_name).unwrap();
+                contents.push_str(&format!(
+                    "local __mint_replicated = game:GetService(\"ReplicatedStorage\")\n\
+                     if not __mint_replicated:FindFirstChild({root}) then\n\
+                     \x20   warn(\"Mint bootstrap: waiting up to {wait}s for ReplicatedStorage.\" .. {root})\n\
+                     \x20   if not __mint_replicated:WaitForChild({root}, {wait}) then warn(\"Mint bootstrap: ReplicatedStorage.\" .. {root} .. \" missing after {wait}s; client modules will fail to load\") end\n\
+                     end\n",
+                    wait = CLIENT_WAIT_SECONDS,
+                ));
+            }
+            contents.push_str(&format!("local Mint = {mint}\n"));
+            // Net's debug flag gates everything a developer needs in Studio and
+            // nothing a player should pay for: client-side validation that raises
+            // at the call site (so the traceback names the .mint line), the
+            // `[mint net]` handler-error warning with its traceback, and the
+            // violation warn. It defaults to false, and until this line existed
+            // nothing in generated code ever turned it on -- so a debug build
+            // behaved exactly like release no matter what `mode` said (BUG I, J).
+            // It must be set before the remotes load, so the very first call is
+            // already covered.
+            // Only when `Net` is actually in the build. It joins the runtime
+            // closure when a facade needs it, and a project with no remotes must
+            // not pay for it -- so requiring it here unconditionally would write a
+            // require for a file that was never emitted, and the project would
+            // fail at start-up. `has_remotes` is the same condition that put it in
+            // the closure.
+            if config.mode == crate::config::Mode::Debug && has_remotes {
+                let net = require_for(
+                    &out.join("shared/Mint/Net.luau"),
+                    &crate::config::Side::Shared,
+                )?;
+                contents.push_str(&format!("{net}.setDebug(true)\n"));
+            }
+            // Remote handlers must exist before any phase runs, because a phase
+            // handler may fire one immediately. `load()` is idempotent.
+            let has_loader = if side == crate::config::Side::Server {
+                remote_sides.0
+            } else {
+                remote_sides.1
+            };
+            if has_loader {
+                let loads = out.join(side.as_str()).join("MintRemotes.luau");
+                let require = require_for(&loads, &side)?;
+                contents.push_str(&format!(
+                    "local MintRemotes = {require}\nMintRemotes.load()\n"
+                ));
+            }
+            contents.push_str(&format!("local _ = {registry}\n"));
             for (id, class) in parsed
                 .iter()
                 .enumerate()
@@ -945,10 +1178,16 @@ pub fn build_report_with_mode(
                 let require = require_for(&output_path(id), &class.header.schema.side)?;
                 contents.push_str(&format!("local _ = {require}\n"));
             }
+            // Debug builds trace every phase/handler so a Studio startup stall
+            // is visible in Output without a debugger (S07). Release stays quiet.
+            if config.mode == crate::config::Mode::Debug {
+                contents.push_str("Mint.setStartupTrace(true)\n");
+            }
             contents.push_str(&format!(
                 "Mint.runPhases({})\n",
                 config.startup_warn_seconds
             ));
+
             outputs.push((bootstrap, contents.into_bytes()));
         }
     }

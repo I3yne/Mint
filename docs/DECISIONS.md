@@ -92,11 +92,13 @@ The supplied Trove 1.8.0 source triggers luau-lsp 1.70.1's new solver on its `On
 
 ### D018 — SignalPlus generic typing
 
-The unchanged SignalPlus 3.7.2 source reports generic/return errors at lines 69, 73, 97 and 107 in luau-lsp 1.70.1 (varying by solver). The adapter wraps the real constructor in a generic `new` with an internal cast, so a typed `Signal<number>` connect/fire probe is clean in both solvers; vendor diagnostics are narrowly downgraded to warnings by `mint check` while all others stay fatal. Studio must verify its analyzer and runtime (S17).
+The unchanged SignalPlus 3.7.2 source reports generic/return errors at lines 69, 73, 97 and 107 in luau-lsp 1.70.1 (varying by solver). The adapter wraps the real constructor in a generic `new` with an internal cast, so a typed `Signal<number>` connect/fire probe is clean in both solvers; vendor diagnostics are narrowly downgraded to warnings by `mint check` while all others stay fatal.
+
+**Studio result (0.745.0.7451137, S16/S17):** Studio's analyzer reports **no errors** for the unchanged Trove or SignalPlus, and SignalPlus shows **16 warnings — identical to the untouched Packages copy of the library**. Connect/Once/Fire/Destroy behave correctly and generated Maid cleanup runs child-then-parent before Trove cleanup. So the upstream typing issue is real but benign in Studio; the line-specific downgrade exists for the sandbox analyzer (luau-lsp), not for Studio. **Vendor files must not be modified to silence these** — matching the original copy's diagnostic count is the acceptance criterion, and it is met.
 
 ### D019 — Reactive instrumentation limits and `read`
 
-Reactive writes use line-preserving AST insertions; statically named `self["field"]` is supported, while dynamic `self[key]` writes in reactive classes report MINT0722 because they could silently bypass notifications. Writes from outside a class are not instrumented. `useReadModifier = true` emits read-only public reactive properties plus mutable internal fields: luau-lsp 1.70.1's new solver accepts and enforces this, while the old solver rejects `read`, so the default stays false pending Studio S01. Enum reactive types remain for M7.
+Reactive writes use line-preserving AST insertions; statically named `self["field"]` is supported, while dynamic `self[key]` writes in reactive classes report MINT0722 because they could silently bypass notifications. Writes from outside a class are not instrumented. `useReadModifier = true` emits read-only public reactive properties plus mutable internal fields: luau-lsp 1.70.1's new solver accepts and enforces this, while the old solver rejects `read`. Studio's analyzer also rejects it (S01, D048), so the option is permanently off by default and documented as unsupported in Roblox. Enum reactive types remain for M7.
 
 ### D020 — Side-aware schedule selection
 
@@ -119,6 +121,38 @@ A shared class module executes in both server and client VMs, but ordering can d
 **Question:** What is the measured cost of the planned debug per-instance isolation versus release batch isolation?
 
 **Choice and result:** Keep debug per-instance `pcall` and release per-class batch `pcall`: debug continues after each failing instance, while release continues at the next class. On this sandbox with Lune 0.10.5, `tools/lune run bench/scheduler.luau` (real scheduler, mocked event, 5 samples of 100 frames, median, trivial callback) measured ns/instance/call: 1,000 release 47.6 / debug 183.6; 10,000 release 47.3 / debug 184.8; 50,000 release 43.9 / debug 189.8. Each event made one connection. These include the callback and dispatch, not just pcall, and are not Roblox performance claims. Re-run the companion Studio script and compare interpreter/native there (S04); pinned Lune remains owner verification.
+
+**Studio results (0.745.0.7451137, S05).** `bench/studio/features.server.luau` medians in ns/op, interpreter / `--!native` / Lune on the same machine, with `<native>` confirmed present in the Script Profiler:
+
+| Case | Interpreter | `--!native` | Lune |
+| --- | ---: | ---: | ---: |
+| Constructor literal | 110.7 | 85.0 | 102.4 |
+| Constructor assign | 161.6 | 126.4 | 174.0 |
+| Inheritance chained | 81.8 | 72.2 | 96.4 |
+| Inheritance flattened | 47.6 | 37.5 | 41.9 |
+| Private local | 13.2 | 6.6 | 25.5 |
+| Reactive plain write | 8.9 | 7.3 | 6.5 |
+| Reactive guarded write | 24.3 | 8.6 | 8.6 |
+| HasTag lookup | 6.9 | 2.9 | 3.1 |
+
+What the numbers support: `--!native` is faster than the interpreter in **every** case, and the local/table-lookup cases gain the most (private local 13.2 → 6.6, guarded write 24.3 → 8.6, HasTag 6.9 → 2.9), which is the expected shape for `--!native`. Flattened inheritance is decisively cheaper than the chained form in Studio (47.6 vs 81.8 interpreter, 37.5 vs 72.2 native) and Lune agrees (41.9 vs 96.4), so the generated flattened-style constructor is the right default. Literal construction beats assign-then-set everywhere (110.7 vs 161.6 interpreter). Lune is **not** a reliable stand-in for either Studio mode: it is faster than Studio's interpreter in 5 of the 8 cases (guarded write 8.6 vs 24.3, literal 102.4 vs 110.7) and slower in 3 (private local 25.5 vs 13.2, chained call 96.4 vs 81.8, assign 174.0 vs 161.6), so it errs in both directions and must not be used to predict Roblox performance. It does reproduce the qualitative ordering that matters for code generation — literal beats assign, flattened beats chained, plain write beats guarded write — which is what the sandbox bench is for. These remain microbenchmarks on one machine with a trivial workload, not gameplay predictions.
+
+Superseded in part by D047: a release batch that fails no longer abandons its healthy instances, so the Lune table describes only the healthy path (which still pays exactly one `pcall` per class).
+
+**Studio results (0.745.0.7451137, S04) — these supersede the sandbox Lune table as the reference.** `bench/studio/scheduler.server.luau`, server Script, measured after the 5 s settle, median ns/instance/call, **one RunService connection on every row**:
+
+| Instances | Interpreter release / debug | `--!native` on bench script only | `--!native` on bench **and** generated Scheduler |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 87.0 / 172.2 | 96.5 / 161.3 | **64.0 / 148.2** |
+| 10,000 | 92.4 / 178.1 | 98.1 / 170.2 | **69.0 / 155.3** |
+| 50,000 | 88.8 / 184.0 | 101.5 / 177.8 | **73.9 / 160.1** |
+
+`<native>` was confirmed present in the Script Profiler. What the numbers establish:
+
+- **Per-instance cost is flat from 1k to 50k** — release moves 87.0 → 92.4 → 88.8 and debug 172.2 → 178.1 → 184.0, a spread of about 5 ns within run-to-run noise. Dispatch is a linear walk of one sorted batch list, so no per-instance overhead grows with batch size and 50k instances remain viable.
+- **Release is ~2× faster than debug** (1.93–2.07×), the cost of per-instance `pcall` + `debug.traceback`. This validates keeping both strategies rather than standardizing on one.
+- **`--!native` helps only on the Scheduler module.** Native on the *bench script alone* does nothing useful: release gets **worse** (87.0 → 96.5, 92.4 → 98.1, 88.8 → 101.5) and debug improves only 3–6%, because the time is spent in the Scheduler's dispatch loop, not in the driver. Native on the **Scheduler** gives 26.4% / 25.3% / 16.8% in release and 13.9% / 12.8% / 13.0% in debug. The gain shrinks at 50k in release, so quote it as "~17–26% in release, ~13% in debug", not a flat 25%.
+- **Lune is not a proxy for Studio here.** On the owner's machine `bench/scheduler.luau` measured release 79.8 / 91.3 / 93.9 and debug 534.7 / 536.0 / 525.5. The release column is close to Studio's interpreter (within 8%), but the debug column is **~3× slower than Studio's debug** (535 vs 178 at 10k), so Lune badly overstates debug cost. This is not a regression: the debug path is unchanged since this table was first written (still one `pcall` + `debug.traceback` per instance) and the release healthy path still pays exactly one `pcall` per batch — the difference is the host runtime. Treat Lune as ordering evidence only (release is cheaper than debug, dispatch is flat), never as magnitudes for either Studio mode.
 
 ## D024 — Debug scheduler leak reports
 
@@ -160,7 +194,7 @@ Known visible enum cases compare singleton strings, reject unknown members (MINT
 
 ## D033 — Timer, Spring and TweenHelper runtime foundations
 
-Timer uses one lazy shared Heartbeat connection, disconnects when empty, and creates tasks only to run due callbacks rather than one waiting thread per timer. A repeating timer fires at most once per frame and carries its remainder; timers created during dispatch begin on a later tick. Handles support `Cancel` and `Destroy` for Trove cleanup. Spring uses bounded semi-implicit integration for number/Vector2/Vector3, with `Spring.critical` setting critical damping; very large time steps are capped at 4096 substeps and should not be treated as physically exact. TweenHelper plays a TweenService tween and adds a cancellation closure to the supplied maid. Both-solver and mock Lune tests exist; auto-import/copy integration is the next step.
+Timer uses one lazy shared Heartbeat connection, disconnects when empty, and creates tasks only to run due callbacks rather than one waiting thread per timer. A repeating timer fires at most once per frame and re-anchors its next deadline to the next whole interval after the current clock reading (no catch-up burst). Timers created during dispatch begin on the next frame, so a chain of zero-delay timers advances one link per frame. Handles support `Cancel` and `Destroy` for Trove cleanup. **Timing changed in D049:** deadlines are absolute and compared against one monotonic clock; frame `dt` no longer affects when a timer fires. Spring uses bounded semi-implicit integration for number/Vector2/Vector3, with `Spring.critical` setting critical damping; very large time steps are capped at 4096 substeps and should not be treated as physically exact. TweenHelper plays a TweenService tween and adds a cancellation closure to the supplied maid. Both-solver and mock Lune tests exist; auto-import/copy integration is the next step.
 
 ## D034 — Scoped auto-import of built-in helpers
 
@@ -198,7 +232,7 @@ In addition to `hook.epilogue`, plugin `templates` entries are emitted as schema
 
 ## D042 — VS Code extension architecture
 
-The extension uses a pure TypeScript core and a thin VS Code adapter. Grammar keywords regenerate from `data/keywords.json`; missing external `source.luau` falls back to a bundled minimal Luau grammar. Build/watch launch process tasks without a shell; check consumes JSON into a diagnostic collection, converts Unicode columns to UTF-16 and debounces save checks. Schema-driven Connect completion emits a bare private handler call and a blank handler body, avoiding member/parameter collisions; definitions and field semantic tokens use saved schemas. Semantic shadowing is intentionally conservative and suppresses bare field coloring when any same-name local/parameter is found in the file. Roblox trace mapping uses Rojo's sourcemap and refuses ambiguous suffixes. `mint schema` now supports enum/struct names. CLI/schema providers use the last saved content, and VS Code UI testing remains owner-only S23. TypeScript 7.0.2 and vsce 4.1.0 are pinned; dev-only minimatch is overridden to 11.0.1 to address its advisory and `npm audit` reports zero vulnerabilities.
+The extension uses a pure TypeScript core and a thin VS Code adapter. Grammar keywords regenerate from `data/keywords.json`; missing external `source.luau` falls back to a bundled minimal Luau grammar. Build/watch launch process tasks without a shell; check consumes JSON into a diagnostic collection, converts Unicode columns to UTF-16 and debounces save checks. Schema-driven Connect completion emits a bare private handler call and a blank handler body, avoiding member/parameter collisions; definitions and field semantic tokens use saved schemas. Semantic shadowing is intentionally conservative and suppresses bare field coloring when any same-name local/parameter is found in the file. Roblox trace mapping uses Rojo's sourcemap and refuses ambiguous suffixes. `mint schema` now supports enum/struct names. **Superseded by D052:** schema providers no longer use the last saved content — they analyze the live buffer (the `mint schema` core still defaults to the saved file). VS Code UI testing remains owner-only S23. TypeScript 7.0.2 and vsce 4.1.0 are pinned; dev-only minimatch is overridden to 11.0.1 to address its advisory and `npm audit` reports zero vulnerabilities.
 
 ## D043 — Pooled default helper return types and dual-solver vendor diagnostics
 
@@ -207,3 +241,369 @@ Pooled fields are assigned individually, so Luau can widen the result of an unan
 ## D044 — M12 performance measurements and documentation audit
 
 On the sandbox fallback Lune 0.10.5, `bench/features.luau` (median of five, 1M operations/sample) measured constructor literal 57.5 ns/op, empty+assign 99.1, chained lookup 56.3, flattened lookup 23.8, private local 13.3, plain write 6.1, guarded write 9.9, and tag-table lookup 4.1. These are simplified microbenchmarks, not the full reactive Signal or tag registry cost. The actual Scheduler benchmark measured release/debug ns per instance: 1k 44.9/176.4; 10k 43.7/181.0; 50k 42.5/182.1, one mocked connection per event. Results vary with hardware, runtime and noise; do not treat them as Studio results or guarantees. Studio companion scripts and interpreter/native instructions are S04/S05. The 100-file cold `mint check` on this sandbox took 2.799 s (includes build and analyzer); `scripts/measure-analyzer.sh` reproduces it without a performance threshold. D001–D043 were reviewed; the stated owner-verification items, tooling fallbacks, upstream exceptions and optional narrowing remain open, not silently promoted to verified.
+
+## D045 — Published full-moon 3.0.0 is the only baseline; known-gap tests are tolerant
+
+The owner's machine reproduced a failure the sandbox never saw: with full-moon 3.0.0 from crates.io, `known_gap_if_local` failed because the parse succeeds. Root cause: full-moon has no Git tags, and the D003 sandbox reconstruction pinned commit `60f02d5` (where the version string first became 3.0.0). The crates.io archive was published two commits later, from `83b6f2957ed63132abcb270dd6f75e685273c02b`, after the "If local const" parser change. The complete diff between the two trees is that one feature (new `IfConditionBinding` AST nodes), so no goldens, corpus expectations, or other tests change: the integer-literal gap, the `goto` gate, and all tokenizer behavior are identical.
+
+Choices: (1) `known_gap_*` tests no longer assert rejection; while the linked parser rejects a fixture they assert the MINT0301 gate, and once it accepts the fixture they print "gap closed on this parser" and pass. (2) Closing a gap must actually work, not just parse: the resolver now registers `if local`/`if const` bindings (statement, `elseif`, and if-expression forms) as branch-scoped locals, including the usual MINT0311 member-shadow error. This references publish-tree APIs, so the code intentionally no longer builds against pre-publish "3.0.0" revisions. (3) The D003 vendor fallback is strictly opt-in (`MINT_SANDBOX_OFFLINE=1` in both `setup-tools.sh` and `bootstrap-offline.py`), fails with instructions instead of silently replacing the registry when crates.io is unreachable, and now reconstructs full-moon from the publish commit so the sandbox approximation matches the locked crates.io archive (`Cargo.lock` checksum verified against the crates.io index). `check-all.sh` warns when a leftover `.cargo/config.toml` override is active.
+
+How to flip: on any future parser upgrade, keep the tolerant known-gap tests; re-audit newly accepted syntax for resolver support before claiming it works. To return a sandbox checkout to the normal path, delete `.cargo/` and let Cargo use the committed `Cargo.lock`.
+
+## D046 — Bootstrap never waits for game load on the server; the client wait is bounded
+
+**Question:** Studio round 1 (S07/S24) showed neither the server nor the client running any startup phase handler: the last thing that executed was the generated bootstrap's `if not game:IsLoaded() then game.Loaded:Wait() end`, and the only output was `Mint startup phase Startup is still running`.
+
+**Choice:** Remove the game-load wait entirely from the **server** bootstrap. Server startup phases create the world; a server started before any client joins must not block on a client-load event, and `game.Loaded` has no place in world construction. On the **client**, keep a wait but make it bounded and targeted: the bootstrap checks `FindFirstChild("<mapped shared root>")` (no yield in the normal case) and otherwise calls `WaitForChild(root, 5)`; if that expires it warns `ReplicatedStorage.<root> missing after 5s; client modules will fail to load` and continues, so the next `require` fails loudly instead of the whole bootstrap suspending. The wait is generated **inline** rather than through the runtime, because the runtime module itself lives under the root being awaited; `Mint.waitForRoot(service, name, timeout)` still exists for user scripts that want the same bounded helper. Neither side references `game:IsLoaded()` or `game.Loaded` any more.
+
+**Reason:** A silent infinite suspension is the worst failure mode for an owner debugging in Studio: no error, no output, no phase. A bounded wait plus an explicit warning converts it into a signal. The trace below makes any remaining stall point to a phase and handler by name.
+
+**Debug trace:** Debug builds also emit `Mint.setStartupTrace(true)` after the requires. With it, `runPhases` prints `[mint startup]` lines for startup begin, each phase begin/end with handler counts and elapsed seconds, each handler start/end with its class name, handler errors, and startup complete. The `startupWarnSeconds` warning fires in both modes and names the handlers still pending, so even a release build says `... is still running after 12.00s (waiting on: Beta)`. Release builds do not contain the call and pay one boolean check per phase event. This is the primary diagnostic in S07.
+
+**How to flip:** If a future Studio test shows the client genuinely needs to wait for replication, raise the bound (or make it a config key) rather than removing the timeout. Never reintroduce an unbounded wait on the server.
+
+## D047 — Release scheduler batches self-isolate after a failure
+
+**Question:** In release mode only, `unit.Elapsed` stayed 0 after `Enemy:Enrage()` and `task.wait(0.2)`, while debug worked. What can make a scheduled handler stop ticking in release but not debug?
+
+**Choice:** Keep one `pcall` per class batch on the healthy path (D023's fast path is unchanged), but when the batch call fails, switch that batch to per-instance isolation until a complete pass succeeds. While isolated, each instance is called individually; instances that fail are remembered in a weak-keyed map and reported once, not once per frame, and healthy instances keep ticking. Isolation starts on the frame **after** the failure: the failing frame is not re-walked, because the failure point is unknown and re-running instances that already executed would double-apply effects. Debug keeps its per-instance `pcall` with a traceback and never enters this mode.
+
+**Reason:** In release, one failing instance aborted the entire class batch on **every** frame, so a single bad object silently froze the state of all its siblings — exactly "the update does not tick, in release only". The likely Studio trigger is a pooled instance whose table was cleared while a stale batch slot survived (or any user handler that errors). Debug isolates per instance, which is why the same scene looked healthy there. Verified by `tests/runtime/scheduler_isolation.test.luau`, which fails on the previous scheduler (`healthy.Elapsed` stays 0) and passes now, and by the release-mode combat harness in `examples/combat/run.luau` asserting `Elapsed` advances over simulated Heartbeat frames and after pooled reuse.
+
+**Cost:** A healthy frame still pays exactly one `pcall` per class. Only frames where a batch already failed pay per-instance calls, and no handler ever runs twice in a frame.
+
+**How to flip:** If per-frame log volume is a concern, keep the once-per-instance report and drop the isolation; do not return to "abort the whole batch", which hides every sibling's work. Studio S24 is the owner confirmation for the actual engine behaviour.
+
+## D048 — `read` stays off permanently: Studio's analyzer rejects the modifier
+
+**Question:** Does Studio's Luau analyzer accept and enforce the `read` property modifier that `useReadModifier = true` emits?
+
+**Answer from Studio round 1 (0.745.0.7451137):** no. Studio reports `read keyword is illegal here`, so a project built with `useReadModifier = true` does not analyze cleanly in Studio. Only luau-lsp's new solver (`--flag:LuauSolverV2=true`) accepts it; the old solver rejects it too.
+
+**Choice:** `useReadModifier` keeps defaulting to **false** and is documented as unsupported in Roblox. The compiler still implements the emission (it is small, tested, and correct for luau-lsp's new solver), but nothing defaults to it, every fixture and example sets `useReadModifier = false`, and docs state plainly that turning it on produces code Studio rejects. Read-only-from-outside members stay plain properties in the exported type, which is the shape Studio accepts.
+
+**Reason:** Mint's contract is that generated code analyzes clean in Studio (Section 3.2/6.3 of the plan, and the analyzer is the type checker). Emitting syntax the engine's analyzer rejects would break that contract for every user who flipped the switch. A config option nobody can safely use is worse than an honest default.
+
+**How to flip:** Only if a future Studio release accepts `read` *and* enforces it. Until then do not enable it in examples, tests or the `mint init` template. If Roblox adds the syntax, re-run the S01 steps and update this entry with the Studio version that changed it.
+
+## D049 — Timers use one absolute monotonic deadline, never accumulated frame dt
+
+**Question:** In Studio, `Timer.after(0.5, cb)` fired at 0.417 s, 2.306 s, 2.244 s, 2.149 s and 2.107 s on five Play runs. What makes a timer miss its deadline by up to 1.8 s and sometimes fire early?
+
+**Diagnosis:** the old `Timer` kept `remaining` and did `remaining -= dt` on every Heartbeat, firing when the running total reached zero. That design has two independent faults. (1) It never reads a clock, so latency is whatever the sum of `dt` happens to be; a frame whose `dt` is not real elapsed time (Startup's first Heartbeat, a hitch, an engine `dt` clamped to the step, coalesced frames) makes the total drift by exactly that much, and the drift is permanent for that timer. The ~2 s runs are consistent with a first Heartbeat that delivered much less than a second of dt while ~2 s of wall time passed. (2) `remaining <= 0` plus floating-point summation can fire strictly early: 0.417 s is below the requested 0.5 s, which no correct timer may do. There is no way to fix this by trusting `dt` more carefully; the delta is simply not a clock.
+
+**Outcome (Studio 0.745.0.7451137 control test):** the rewrite was kept, and the environment turned out to be the larger share of the original readings. A plain `task.delay(0.5, …)` fired at **1.95–2.34 s** in the same first seconds of Play on the same machine — Studio's Heartbeat gaps are 1–2 s while a session starts, so *every* frame-driven and callback-scheduled timing suffers there, including Roblox's own `task.delay`. Once Play settles, the Mint Timer fires at `0.503`–`0.549 s`, never below `0.500` — lateness of 3–49 ms, i.e. one to three 60 Hz frames (a 0.549 s fire means a frame was dropped or the engine stepped at ~30 Hz for that interval, not that the deadline drifted). So the ~2.1–2.3 s readings were mostly starved Heartbeat, while the `0.417 s` early fire could only have come from the timer's own delta arithmetic. Both symptoms are gone: the clock comparison cannot fire early, and the settled-state lateness is bounded by frame pacing. **Measurement rule adopted: timing in the first ~3 s after Play starts is unreliable in Studio, including `task.delay`; wait before measuring.** This is recorded in `docs/STUDIO_TODO.md` S19 so future timing items are not diagnosed against a starving scheduler.
+
+**Choice:** one monotonic clock is the source of truth for both scheduling and comparison. `schedule` reads `os.clock()` once, stores `due = created + seconds` and `created`, and `tick` compares `now() >= due`. Frame `dt` is ignored for timing. A timer therefore fires on the **first frame at or after** its deadline and can never fire before it. Repeating timers advance their deadline by whole intervals from the previous due time (not from "now"), which keeps the rate stable; a long hitch still yields at most one callback per frame and no catch-up storm. `os.clock` is the chosen clock because it is monotonic in both the server and client process, and because it is the same clock the S19 measurement uses (`t0 = os.clock()`), so "0.5 s" means the same thing to the timer and to the test that checks it. `workspace.DistributedGameTime` / `workspace:GetServerTimeNow()` are deliberately **not** used: they are resynchronized and can move backwards, which would let a timer fire early. If Studio ever shows the deadline drifting relative to wall time, the fix is to change the single `now()` function (for example to the engine's `time()`), **never** to mix two clocks or to reintroduce `dt` — that is precisely the class of bug this replaced.
+
+**Debug trace:** debug builds call `Timer.setTrace(true)` from the first debug class that imports Timer, and then print `[mint timer] create` (requested, due, current), `fire` (requested, elapsed, late) and `cancel` lines. Release builds contain no trace call and pay one boolean check per timer event.
+
+**Tests:** `tests/runtime/timer_fidelity.test.luau` reproduces the Studio shape — engine-like jitter, a 0.4 s hitch, and a frame `dt` that is scaled and jittered *independently of how far the clock moved* — and asserts every timer fires once, never early, and never later than the largest single frame. It fails on the previous `Timer` (3 of 4 cases) and passes now. `tests/runtime/timer_clock.test.luau` drives a fake clock and fake Heartbeat through nine cases: irregular dt summing past the deadline, a clock that jumps while `dt` stays tiny (the old design's failure), `dt` summing past while the clock has not moved (it must **not** fire), startup finished or running, `Timer.every` rate and no-burst behaviour, cancel-before-due and a zero delay, nested timers created inside a callback, a chain of zero-delay timers advancing one link per frame, and Studio's starved-Heartbeat startup (frames 1.95 s apart) where the callback must still run exactly once at the first frame at or after its deadline, with the timer behaving normally once the scheduler settles. The suite fails on the previous `Timer` at the "clock jumps, dt tiny" case and passes now; `tests/runtime/builtins.test.luau` was moved onto the same fake clock, and the builtins fixture asserts that a 0.4 s frame does not fire a 0.5 s timer.
+
+**How to flip:** keep `now()` as the single clock. If Roblox later exposes a strictly monotonic game-time clock that is also continuous across resync, it can replace `os.clock` inside `now()` only — never at individual call sites, and never mixing two sources for scheduling and comparison.
+
+## D050 — Input emits a release only for a press it actually saw
+
+**Context:** Studio 0.745.0.7451137 (S21) reported `Releases > Presses` on every device — 14/29 desktop, 9/17 mobile, 8/24 gamepad — produced by a burst of `Jump false` events with `input = Enum.UserInputType.None` immediately after `Configure`, before the player touched anything: 16 on desktop and gamepad, 8 on the mobile emulator, plus one on each rebind and unbind/clear.
+
+**Cause:** the plugin treated every `Enum.UserInputState.End` *and* every `Enum.UserInputState.Cancel` as a release. `ContextActionService` invokes a bound handler for reasons that are not a player release: unbinding an action, a focus change, and engine cancels whose input is `Enum.UserInputType.None` (or absent). Each of those became a `Fire(false, input)` with no matching press. The plugin registers exactly one handler per action, so the 16-vs-8 split is not duplicated listeners; the most likely reading is that the engine cancels once per bound input context it tears down, and the desktop/gamepad sets resolve more of those than the mobile emulator does. The fix does not depend on that count being explained: it suppresses *every* release that has no press behind it, so any number of spurious cancels — 8, 16 or 200 — now emits nothing.
+
+**Choice:** per-action pressed state is authoritative. `Begin` sets it and fires `true`; `End`/`Cancel` fire `false` **only** if the action is currently pressed, and clear the state in the same step. Consequences, all deliberate:
+- `Cancel` on an unpressed action emits **nothing**. This is what removes the Studio burst and it costs nothing: an action that was never pressed has no press to release.
+- `Cancel` while pressed emits exactly one release — a lost focus must not leave a consumer believing a key is still held.
+- Rebind, unbind and clear while pressed emit **at most one** release each, before the binding goes away, so no consumer is left with a stuck press.
+- A second `Begin` while held closes the first press before opening the second, so presses and releases stay paired when two bound keys overlap.
+- Duplicate `End`/`Cancel` cannot emit twice.
+- A release whose own input is absent or `None` reports the input of the press it ends, so consumers never see a bare/None release following a real press.
+- The action's pressed state is per action, not per key: it is independent of any listener, so a listener connected mid-press still observes the release.
+- Re-entrancy is safe: releasing fires a signal, so a listener can call `bind`, `unbind` or `clear` from inside it. `unbind` and `clear` capture the action's `version` (bumped by every `bind`) before firing, and skip their teardown when it changed, so a rebind made from inside a release is not immediately undone. `clear` iterates a snapshot of the names and detaches each entry before firing, so no traversal ever runs over a table being mutated.
+
+**Rejected alternatives:** filtering only on `input.UserInputType ~= None` would have hidden this fixture's case but still emitted a release for a `None`-free `Cancel` with no press behind it (unbind and focus loss both produce those). Deduplicating in time would have guessed at frame boundaries and could suppress a genuine fast tap. Tracking pressed state is the only rule that pairs events by construction.
+
+**Debug trace:** debug builds call `Input.setTrace(true)` from the first debug class that imports Input, and print `[mint input] handler` (action, pressed state, `UserInputState`, input type) for every handler call, `release` with a reason (`rebind`, `unbind`, `clear`, `rebegin`) for each emitted release, and `ignore … reason=not-pressed` for each suppressed one. Release builds contain no trace call and pay one boolean check per handler call.
+
+**Tests:** `tests/runtime/input_actions.test.luau` mocks ContextActionService — reproducing its habit of delivering `Cancel` with a `None` input on unbind — and covers binding emitting nothing, unpressed `Cancel`, pressed `Cancel`, rebind/unbind/clear while pressed, duplicate release, two held keys, the release input type, and the trace gate. It fails on the previous plugin at its first release-without-press assertion. `tests/fixtures/input/run.luau` drives the generated controller through 16 spurious cancels and asserts `Presses == Releases` throughout.
+
+## D051 — `--!native` on the generated Scheduler is opt-in, not a default
+
+**Question:** S04 measured `--!native` on the generated Scheduler module at ~17–26% faster in release and ~13% in debug. Should Mint emit it by default?
+
+**Choice:** No. It is available as `nativeScheduler = true` in `mint.config`, **off by default**. When enabled, the build inserts `--!native` as the first directive of `out/shared/Mint/Scheduler.luau` only — before the module's own `--!strict` — and touches nothing else in the runtime. Off, the output is byte-identical to a build that never knew the option.
+
+**Why not the default:**
+- **The gain is real but modest and workload-dependent.** ~13% in debug matters less than it looks, because debug is already ~2× the cost of release and that is deliberate (per-instance `pcall` + traceback for diagnosis). The release gain shrinks with batch size in the same table (26.4% at 1k, 25.3% at 10k, **16.8% at 50k**), so quoting "25%" would overstate it for the largest case Mint claims to support.
+- **It is one machine, one Studio build, one workload.** A trivial callback isolates dispatch cost, which is the right thing to measure for dispatch, but it is not representative of real handlers. A default should not rest on a single benchmark on one host.
+- **Native code has a cost outside the measured window.** It is compiled per platform, lengthens first-run/load time, and interacts with platform availability; none of that appears in a steady-state median. Switching a default makes every Mint project pay it.
+- **The evidence points at dispatch, not the driver.** Native on the *bench script alone* gave nothing (release regressed 6–14%). So the win is specific to the module that walks the batch list, which is exactly the kind of local optimization a project should adopt when profiling says its dispatch is hot — not something the compiler should assume.
+
+**How to flip:** set `nativeScheduler = true`. If later Studio measurements across representative projects show a consistent win at 10k–50k instances, make it the default in a release-mode-only emission and record that here; the machinery (`runtime_assets::collect_with`) already isolates the change to one module.
+
+**Tests:** `native_scheduler_is_opt_in_and_parsed` (default false, true/false parse, misspellings still rejected) and `native_scheduler_option_emits_native_only_on_the_scheduler` (off by default, exactly one line added when on, `--!native` precedes `--!strict`, `Object.luau` byte-identical either way). Both analyzer solvers accept the emitted module.
+
+## D052 — Editors index the live buffer; the compiler keeps its veto
+
+**Question:** S23 reported that semantic field colors disappeared when a `signal` came before a `var`, and that Connect completion was inconsistent — sometimes absent at the bottom of a class, after an `on` handler, or in a new file. Which layer owns the defect, and how should editor analysis relate to the compiler?
+
+**Findings (reproduced, not assumed):**
+- **The compiler was never wrong about member order.** `mint schema` reports every member for all **5040** orderings of the seven member kinds, and the strict parser accepts all of them. "Signals must be last" was a coincidence, not a rule.
+- **BUG E was in the extension's token walker.** Its parameter scan looked for a closing `)` that does not exist while a `func` line is being typed, ran to the end of the buffer, and registered every following name as a shadowed local — which suppresses exactly the property color that vanished. An unterminated string walked the same way.
+- **BUG F was the provider analyzing the file on disk.** A brand-new unsaved file had no schema at all, and in every other case the answer depended on whether the last save had compiled. The completion is requested on a line that is by definition incomplete, so `mint schema <file>` failed, the provider got `undefined`, and returned an empty list. That single mechanism explains all four reported positions.
+
+**Choice:** Editor features analyze **the buffer the user is editing**, never a saved snapshot, through two opt-in CLI flags on `mint schema`:
+- `--stdin` reads the source from standard input. The path argument is still required and still selects `mint.config`, side and plugins.
+- `--tolerant` never fails. When the strict parse rejects the buffer, a new `mint_core::salvage` module returns the members it can index, line by line, so one half-typed line cannot hide its neighbours. It also survives a project-level failure: if `mint.config` or a plugin fails to load, indexing falls back to shared-side defaults rather than disabling completion, colors and navigation for every file in the project.
+
+**Why a separate salvage path instead of loosening the parser:**
+- **The compiler keeps its veto.** Default `mint schema`, `mint check` and `mint build` are byte-for-byte unchanged in behaviour: incomplete code is still an error where an error is useful. Tolerant mode is opt-in and named, so no script silently loses a diagnostic.
+- **A strict parser cannot serve an editor.** Editors must answer while the text is invalid; that is the state in which completion is requested. Making the parser accept junk would blunt the diagnostics that S23 already passed.
+- **Line-scoped recovery cannot invent cross-line structure.** Salvage claims only what one line can prove (`var`, `const`, `signal`, `func`, `on`, modifiers, parameters) and never rewrites, infers or type-checks. Anything it reports, the strict parser reports for the same line once finished.
+- **The alternative — a language server in Rust — is far larger.** This keeps the contract to one JSON producer with two flags, which the VSIX can call today.
+
+**Consequences:**
+- The extension re-analyzes per document **version**, so the index tracks typing without an explicit refresh command.
+- Member order is explicitly free and is covered by tests for every member kind in exhaustive and seeded-shuffled orders.
+- Field coloring no longer depends on unrelated later text: the shadow scan is bounded by the declaration line, and unterminated strings stop at the newline.
+- The Luau grammar stays a **recommendation**, not a dependency: `extensionRecommendations` names `JohnnyMorganz.luau-lsp` while `extensionDependencies` stays empty, so a missing Luau extension cannot block activation. Without it, `"include": "source.luau"` is silently skipped and the bundled `#luau-minimal` grammar covers comments, strings, Mint keywords, numbers and core Luau types; schema-driven features are unaffected.
+
+**Tests:** `salvage` (7 tests: every member kind in one shuffled order, half-typed lines, an unterminated call, headers/side, nested `end`s, nested parameter types, a missing `)`); `schema_tolerant_stdin_indexes_incomplete_buffers` (CLI: strict rejects the half-typed buffer, tolerant returns every member, an open call still yields its signal and enclosing method); `schema_tolerant_survives_a_broken_config` (strict reports the config error, tolerant still indexes); extension `semantic colours survive every member order…`, `a half-typed line cannot shadow the rest of the file`, `Connect completion works in every position the owner reported`, `declaration offset lands inside the class body`. Reverting the shadow-scan fix makes the half-typed-line test fail, which is how it was confirmed to be the actual cause.
+
+**How to flip:** none — `--stdin`/`--tolerant` are additive. If a future editor wants a different contract, add a third flag rather than changing the default output.
+
+## D053 — Mint owns its declaration lines; the embedded Luau grammar may not
+
+**Question:** S23 reported that field colours disappeared once a `signal` came before a `var`, and the owner later isolated it: the Luau Language Server (`JohnnyMorganz.luau-lsp`) being enabled caused it, and **Developer: Inspect Editor Tokens and Scopes** showed `var` carrying `variable.other.readwrite.luau`. How does the Luau extension reach a `.mint` file, and how should Mint keep its own colouring?
+
+**Findings (read from the shipped manifests and reproduced with the real grammars):**
+- **The Luau server never attaches to `.mint`.** `luau-lsp` 1.70.1 declares `documentSelector: [{language:'luau',scheme:'file'|'untitled'}, {language:'lua',…}]` (`editors/code/src/extension.ts`) and contributes no `files.associations`; of its 91 settings, none associates extensions or language ids. Because Mint registers `.mint` as language id `mint`, the server, its diagnostics and its semantic tokens cannot reach a Mint document. It keeps analyzing `out/**/*.luau` unchanged.
+- **The override came from our own grammar.** `syntaxes/mint.tmLanguage.json` embeds Luau with `"include": "source.luau"`, and a dependency grammar's rules apply inside the host language. Luau's `type_annotation` opens at a bare `:` and closes only at `)`, `=`, `;`, end-of-line, `return` or `end`. `signal Hit(amount: number)` and `func Go(a: number)` leave that region open — Luau has no declaration of that shape — so **every later line** tokenized as Luau. That is why the symptom looked positional, and why enabling/disabling the Luau extension flipped it: the extension supplies `source.luau`.
+- **The tools reject the obvious alternatives.** A `begin` rule consumes its own match, which hides the member keyword from every later rule, and `beginCaptures` is ignored on this tokenizer path, so neither can scope a declaration. Reordering the generic keyword rule above `source.luau` is necessary but not sufficient — the region still leaks past the line.
+
+**Choice:** Each member declaration is claimed as a whole-line region whose `begin` is a **zero-width lookahead** (`^(?=…)`) and whose `end` is the newline. The region's own patterns scope the modifier, keyword, name, types and numbers, so a declaration keeps every scope it had while the enclosing Luau annotation is forced shut at the end of the line. Patterns cover `var`, `func`, `signal`, `on`, `enum`, `struct` and the header words, with modifiers optional (a plain `var x = 1` is a declaration too), and they are emitted by `scripts/gen-extension-grammar.py` from `data/keywords.json` rather than hand-edited.
+
+**Consequences:**
+- Member order is irrelevant to colouring, with or without the Luau extension installed; no user setting and no disabling of `luau-lsp` is required.
+- Body statements still carry genuine Luau scopes, because only declaration lines are shielded.
+- Semantic field colours use a contributed type `mintProperty` mapped by `semanticTokenScopes` to `variable.other.property.mint` first, so a co-installed grammar or theme cannot claim it; `[mint]` defaults keep semantic highlighting enabled.
+
+**Tests:** `extension/src/test/grammar.test.ts` tokenizes the exact `CombatInput.mint` and `Combatant.mint` from the report with `vscode-textmate` and the **real** `source.luau` fixture (`src/test/fixtures/Luau.tmLanguage.json`, taken from `luau-lsp` 1.70.1), asserting every declaration keeps `keyword.control.mint` and none carries `variable.other.readwrite.luau`, plus a typed-annotation case proving body statements stay Luau. Removing the declaration patterns makes all three fail, which is how the cause and the fix were confirmed rather than assumed.
+
+**How to flip:** none. This is a correctness fix to the shipped grammar, not an option.
+
+## D054 — README and license state only what the code verifies
+
+The root `README.md` is written against the CLI's own argument parsing rather than its usage string, because `build` and `check` accept flags (`--target`, `--mode`, `--watch`, `--deny-warnings`, `--message-format`) that the one-line usage text does not list. Every command, config key and setting it names is checked against `crates/mint-cli/src/main.rs`, `crates/mint-core/src/config.rs` and `extension/package.json`; the opt-in settings it recommends carry the decision that justifies each default (`useReadModifier` D048, `nativeScheduler` D051, `clientWaitForChild` D008).
+
+Mint is MIT, matching the already-declared `license` in the workspace `Cargo.toml`. Vendored Trove and SignalPlus keep their own MIT licenses untouched, and `THIRD_PARTY_NOTICES.md` records them together with the two luau-lsp 1.70.1 test artifacts (the TextMate grammar fixture and the Roblox definitions that `mint init` copies). Replacing either vendor directory means carrying its license with it.
+
+## D055 — Location assertions are generated into the diagnostic reference
+
+`docs/ERRORS.md` is rendered by `scripts/gen-errors.py` and verified with `--check`, so a hand-written coverage section would have made the generator's output stale. The reference therefore gains a generated **Location fixtures** section: the generator scans every test function that both names a `MINT` code and asserts a span position, and lists the codes that have such a test and the codes that do not.
+
+The fixtures themselves live in `crates/mint-core/tests/front_end.rs`. A fixture may name the offending source text instead of a line number, and the harness resolves that text to its line while asserting it occurs on exactly one line — a fixture that drifts then fails loudly instead of pinning the wrong line. Two behaviours are worth recording because they surprised the author and are now asserted:
+- `Span::new` derives the line and column from the text *before* `start`, and never lets `end` fall below `start + 1`. An empty span at offset 0 is therefore line 1, column 1 — not column 2.
+- A dangling annotation with nothing after it is reported at end of file (`Span::new(source, len, len)`), which is one line past the annotation's own line when the file ends in a newline.
+
+## D056 — Replication round 1: the plan is implemented as written
+
+`docs/MINT_REPLICATION_PLAN.md` is the specification for `@remote`; this entry records only where implementation forced a choice, each reversible.
+
+- **Annotation arguments are Luau table entries.** `annotation_args` already parses the parenthesised list as `{ ... }` and validates it with full_moon, so `@remote(to = all, rate = 30, count.min = 1, count.max = 99)` works with **Luau named-argument syntax** and dotted keys, without extending the parser. Chosen over the plan's fallback of repeated `@limit` lines because the fallback would have needed new syntax and a second annotation target. To flip: parse the argument string into repeated `name=value` pairs instead.
+- **Facade export shape.** The facade returns `facade :: Facade` where `Facade` is an explicit `export type` listing only the stubs. The R0 spike showed this is what makes a non-remote access a hard error rather than a lint warning, in both solvers (`docs/REPLICATION.md` §10). To flip: return the bare table and rely on lint diagnostics, which the plan rules out.
+- **Facade path.** `out/shared/<relative dir>/<Class>Remotes.luau`, matching the plan. Because a facade must be importable from either side, it is always emitted under the shared output root even for a `@server` class.
+- **Side of the "…Remotes" import.** The opposite-side auto-import binds the identifier to the facade and is recorded as a *shared* dependency, so the existing side checks continue to reject every other use of the class. This keeps MINT0901–0903 untouched for classes without remotes.
+- **IR id is never emitted.** `id` is the sorted index of `qualifiedName`, written only to `.mint/remotes.ir.json` and the schema, so adding a remote does not rewrite unrelated generated files.
+- **`UnreliableRemoteEvent` is available**, so `reliable = false` is a real option in R8 rather than an error; the definitions snapshot lists it.
+
+## D057 — R0 spike: requires need a sourcemap, facades do not need a fallback
+
+The R0 spike (`spikes/replication/`) proved the facade design on both luau-lsp solvers. Two operational facts that affect tests: a facade `require` resolves only with `--sourcemap` (without one, luau-lsp reports `Unknown require: unsupported path` and then cascades into `Key 'X' not found in external type 'Instance'`), and the old and new solvers agree exactly on the three negative cases. Consequence: every future test that analyzes generated facades must build a Rojo sourcemap first, exactly as `scripts/check-*.sh` already do. No alternative design is needed.
+
+## D058 — R2: facades are one module per class, with only the helpers they use
+
+The backend lives behind a `Backend` trait (`facades`, `loaders`) so a buffer backend can slot in without touching syntax, per plan §5. Three choices were forced by the two-solver requirement:
+
+- **`SPEC_<Name>: Net.Spec` is annotated at the definition site.** A table literal's `kind` widens to `string` on the old solver, which then rejects the literal against `Net.Spec`. Annotating the local fixes it on both and costs one token per spec.
+- **Only the used validators' helpers are emitted.** A facade for a class whose remotes take only strings would otherwise carry five unused local functions, and the old solver's `FunctionUnused` lint fails a strict analysis. Each helper is emitted on demand, in a stable order.
+- **`pcall` results are packed.** `local ok, message = pcall(fn, ...)` is a type error on the old solver when `fn` is a dynamic value, because it cannot infer the second return. `table.pack(pcall(...))` keeps it one value and works on both.
+- **Request stubs assert the return type.** `Node.invokeServer` is `any` at the runtime boundary (a handler may return anything), so a `-> number?` stub needs `:: number?`. The validator and timeout paths both produce nil, which `T?` admits, so this is a narrowing to the declared contract, not a lie.
+
+## D059 — R3: registration lives in `MintRemotes`, not in the class module
+
+A class module is generated from its own source, so it has no stable way to name its facade's Rojo path: the facade sits in `shared` while the class sits under a side, and the relative walk differs per project layout. Two consequences:
+
+- **`MintRemotes.load()` does the registration.** It requires the class (so the handler functions exist), requires the facade by a *literal* path, and calls `facade(classTable)`. Literal paths matter: luau-lsp only resolves a `require` it can read statically, and resolving it is what makes `Net.Spec` and every stub signature type-check. A dynamically walked `require(node)` reports `Unknown require: unsupported path` on both solvers and loses all facade typing.
+- **`Net.handle` takes the arity explicitly.** The runtime must reject extra arguments (plan §3.1) without reflecting on the handler, so the facade passes `remote.params.len()`.
+
+The facade therefore gains `register` as part of its exported type. It is a closure (`MintRemotes.load()`), not a method, because the plan's bootstrap calls it with no receiver.
+
+## D060 — R4: an opposite-side reference resolves to the facade, and the side rules stay
+
+- **The decision needs a flag, not the IR.** Side resolution runs during indexing, before `remote::collect` exists, so `ProjectIndex` records which classes declare a `@remote` (`mark_remote`) during the same pass that inserts them. `resolve` and `add_import` treat exactly those classes as reachable through their facade; every other cross-side reference keeps MINT0901–0903. A class with no remotes is unchanged, which is what several existing side tests depend on.
+- **MINT1010 runs as one pass at the end.** The three reference loops each have a different span source (a function body, a synthesized `return <expr>`, a passthrough range), and the member name only survives in the written text. Instead of threading a range through three sites, one final pass walks the passthrough regions and function bodies of every file that imported a facade. That also keeps comments out of the search, which a whole-file scan would not.
+- **MINT1011 lives in the type-reference loop.** A *value* reference resolves through the facade and is correct; a *type* reference cannot, because the facade exports stubs. Checking it where type references already resolve keeps the two cases distinct without a second scan.
+- **`Net` joins the runtime closure only when a facade is emitted.** A project that enables the plugin but declares no remotes pays nothing.
+- **The bootstrap calls `MintRemotes.load()` before `Mint.runPhases`.** The build tracks which sides got a loader in a flag rather than testing the filesystem, because `outputs` is not written until later in the same function.
+
+## D061 — R6: the server declares the remotes it can only fire
+
+- **The bug the example found.** A server-to-client `@remote` has its *handler* in the client class, so no server class ever calls `Net.handle` for it. `Net.fireClient` looks the instance up by name and drops the message when it is missing, so every `to = player|all|except` remote was silently dead — the unit tests did not catch it because they hand-built the remote instance.
+- **`Net.declare(spec)` creates without connecting.** It is idempotent, skips when a spec is already registered (a client-to-server remote of the same class created it), and no-ops off the server so a client requiring the same facade creates nothing.
+- **The facade declares, the loader requires.** `render_facade` emits `Net.declare(SPEC_X)` for each `ServerToClient` remote at module scope; `render_loader` requires the facades of classes whose remotes all point away from the server. Putting the call in the facade keeps it next to the spec it uses; putting the require in the loader means `bootstrap = false` still gets it, because the loader is the one thing a user is told to call.
+- **`data_shapes` carries the folder.** R6 also finished struct/enum parameters end-to-end, which required a third thing in the IR beyond name and side: the source folder, so a facade imports `Shared.Purchase` from `Shared.Purchase` rather than from the shared root.
+
+## D062 — R7: `MINT1101` needs a flag in the IR, and the docs are checked against the code
+
+- **The warning could not be derived from the resolved type.** `remoteMaxString` is the fallback for an unset string, so `max_len: 200` reads identically whether the author wrote `text = { maxLen = 200 }` or wrote nothing. `RemoteParam.limited` records which it was; it is also genuinely useful IR, because a consumer of `remotes.ir.json` can tell a documented bound from a default. The alternative — resolving with a sentinel and stripping it — would have made the IR depend on a phase distinction it should not know about.
+- **The example's limits were written in a syntax that does not parse.** `@remote(text.maxLen = 200)` is a Luau named argument with a dot, which `MINT0120` rejects; the accepted spelling is `@remote(text = { maxLen = 200 })` (D058). The example is the place a user copies from, so it now uses the real one, and `LANGUAGE.md` names the wrong one explicitly with the reason.
+- **Docs were verified against the binary, not written from the plan.** `mint map` on `ShopRemotes.luau:82:5` really does report `src/server/Shop.mint:14:1`; a broken struct field really does report the `.mint` line rather than the `out/` one; `bootstrap = false` really does still create every server-to-client remote. Each of those became a Studio section with the expected output recorded, and the two that could be automated (`bootstrap = false`, and the whole e2e) are now in `check-replication.sh` so they cannot silently regress.
+
+## D063 — R8: `remoteFolder` is a loader call, not a generated constant
+
+- **It was dead config.** `remoteFolder` was parsed, defaulted and validated — an invalid instance name was a hard error — and then never read by anything. Setting it produced a warning-free build that still used `MintRemotes`. The end-to-end harness only passed because it hardcoded the default name too, which is exactly how a silent config bug survives a green suite.
+- **The loader is the only place that can run early enough on both sides.** `Net.setFolderName` already existed and was unused; the generated loader now calls it before requiring any facade, and only when the value differs from `MintRemotes`, so the common build gains no line. A facade cannot do it: the client requires a facade before the server has necessarily created the folder, and the order is not something a generated module can know.
+- **`RemoteConfig` lost `Copy`.** It carries the folder name now, so it is `Clone` only. That is the honest fallout of the field being real; the alternative was a separate argument threaded to the same place.
+
+## D064 — BUG G: the caller owns its own resume, and the timeout counts slices
+
+- **The shipped bug was one line.** `invokeServer` polled `task.wait(0.05)` in the caller and had a watcher thread do `task.spawn(thread)` when the reply arrived. The caller was, by construction, parked inside `task.wait`, and Roblox refuses exactly that: *"Cannot call task.spawn on a thread that is already 'waiting' in the task library"*. The `coroutine.status(thread) == "suspended"` guard did not help, because a thread parked in the task library *is* suspended — the guard tested the wrong thing. It also fired ~3.1 s into a 5 s timeout because the watcher only resumed after `InvokeServer` returned, which the mock never modelled.
+- **The fix removes the resume entirely.** Nothing resumes the caller. A watcher publishes `settled`/`value`; the caller observes them on its own wake-up. With no cross-thread resume there is no illegal one, and the `settled` flag makes the first of {reply, timeout} the only writer, so a late reply cannot overwrite a result already returned.
+- **The timeout had to stop depending on `os.clock`.** Roblox documents `os.clock` as CPU time; it need not advance while a thread yields, so `os.clock() < deadline` can be true forever when a handler never replies — a hung client with no timeout at all. It now counts slices of `task.wait`, which is the scheduler advancing, not a clock.
+- **A single long `task.delay` was tried and rejected.** It is correct on Roblox and closer to the plan's wording, but Lune keeps the process alive for the full delay even after `task.cancel`, so one `timeout = 5` request turned the offline runner from 0.9 s into a 60 s hang. Slices satisfy both.
+- **The test mock was the reason this shipped.** The suite never called `invokeServer` at all — the fake remote had no `InvokeServer`, so the whole client request path was untested, and `instance.invoked` existed without a caller. The mock now implements it with a controlled reply time, and `strictTask` records illegal resumes in a table the tests assert on. A plain `pcall` was not enough: the illegal `task.spawn` raises inside a *background* thread, where no test could see it. Verified in both directions — the shipped code fails three tests with the reported message, the fixed code passes all 24.
+
+## D065 — Struct validation really is an exact field set now
+
+- **The doc was ahead of the code.** REPLICATION.md's validator table said a struct is checked against "table, exact field set", and only the declared fields were checked. A client could add `bonus = 999` to a `Purchase` and the validator passed it; if the handler later read `order.bonus`, it read an attacker's value. Found while writing S30's step, which had confidently listed "an extra field" among the rejected payloads and would have failed in Studio.
+- **`hasExactFields` counts keys.** Missing fields are already caught by the per-field checks, so the only new job is rejecting an unknown key — which means walking the table and comparing the count, not checking for the fields it expects.
+- **Only emitted when a struct is used**, like every other helper, so a project without struct parameters pays nothing.
+
+## D066 — `mint check` collapses identical diagnostics, and names a fix where it can
+
+- **luau-lsp reports one diagnostic several times.** S32 showed a single `Shop.mint` error printed twice; a direct run of the analyzer over the same file list prints it **three** times. Bisecting the file list showed the count tracks how many other files are analyzed — four files give one copy, eight give three. The repeats are byte-identical once mapped back to the `.mint` source. So this was never Mint looping, and it is not a luau-lsp bug we can fix: it is the analyzer's reporting granularity. `mint check` now drops entries whose file, line, column, code and message all match, keeping the first. Message is part of the key because two genuinely different diagnostics can share a position (SignalPlus has `107:2` and `107:14`), and dropping those would hide a real one.
+- **The generic fix line was doing no work.** `fix: correct the reported Luau issue` appeared on every diagnostic, including the vendor warnings it could never help with. For the messages whose own text already states both sides, `mint check` now says what to compare: a type mismatch quotes the expected and actual types and says which of the two to change; an undeclared property names both the struct and the field; a missing key names the key and the table; unknown global vs unknown type are told apart, because one wants an assignment and the other an import.
+
+The wording of every message was taken from a real analyzer run over a probe file, not from memory, and that paid twice: assigning an undeclared field says `Cannot add property 'quantity' to table 'Receipt'`, not the `Key ... not found` shape assumed from the similar-sounding message. The first draft of this function also dropped the table name from its own output — the compiler flagged the unused binding, and the fix line now names both.
+- **Only where the message is parseable.** `luau_fix` matches the exact wording Luau emits — collected by running the analyzer over a probe file, not recalled from memory — and returns `None` otherwise, leaving the generic line. A wrong specific hint is worse than an honest vague one, and the vendor warnings (rewritten to "upstream SignalPlus type error…") correctly keep the generic text. Six unit tests pin both directions, including that an unrecognised message gets no fix.
+
+## D067 — The bootstrap owns `Net.setDebug`, and handler errors carry a traceback
+
+- **Every debug-only behaviour in `Net` was dead code in a real build.** `debugMode` defaults to `false`; only `Net.setDebug` sets it; and nothing in generated code ever called it. `run.luau` and the runtime tests set it by hand, which is exactly why the offline suite passed while Studio failed — the harness reproduced the *intent* of the bootstrap instead of running it. Consequences: client-side validation never raised at the call site (BUG I), `reportViolation`'s `warn` never printed, and `handlerError` stayed silent so a throwing handler produced no output at all (BUG J). The generated bootstrap now emits `require(...Mint.Net).setDebug(true)` in debug, after the runtime is required and **before** `MintRemotes.load()`, so the first forwarded call is covered. Release emits nothing.
+- **The first version of the fix broke projects with no remotes.** The bootstrap line required `Mint/Net` unconditionally, but `Net` joins the runtime closure only when a replication facade needs it — a project with no remotes deliberately pays nothing for it. So a debug build of such a project emitted a require for a file that was never written and failed at start-up with "No such file or directory" from inside the bootstrap. `check-startup.sh` caught it, and its fixture needed real fake services (`Players`, `script.Parent.Services`) before it could run a `Net` at all. The line is now gated on the same `has_remotes` condition that puts `Net` in the closure, and three tests pin the matrix: with remotes the flag is set before `MintRemotes.load()` and after the runtime require, without remotes the bootstrap never mentions `Net`, and release never carries the line.
+- **The fix is asserted where it can be, not where it is convenient.** Executing a real bootstrap under Lune means mocking every instance API the start-up phases touch, which is a large fake to prove one line; `bootstrap_startup_contract` asserts the generated *text* instead — flag present in debug, absent in release, positioned between the runtime require and the remote load. Reverting the line makes that test fail with a message that names the cause.
+- **`pcall` loses the stack, so the traceback is captured inside it.** `handlerError` used to print `tostring(trace)` — the error message with no frames, so `Mint: Map Roblox Error` had nothing to map and S33 part B could not be judged. All three handler sites now use `xpcall` with a handler that does `debug.traceback(tostring(err), 2)`, and the message is that stack. A `debug.traceback()` called later, inside `handlerError`, would describe `handlerError`.
+- **Debug diagnoses, release stays silent.** A release server that warned on every contained error would be noise in production, and the plan says the split explicitly. The release-safe signal is `Net.dump()`'s `errors` count. Asserted in both directions.
+
+## D068 — A metatable cannot cross a remote, so the check belongs on the sender
+
+- **The S30/round-2 report of "3 violations from 4 bad payloads" is not a throttle bug.** The throttle was modelled directly: four violations 1.1 s apart report four times, so no off-by-one and no first-event suppression. The missing report is the metatable payload, and the reason is Roblox's: "if a table has a metatable, all of the metatable information is lost in the transfer". It arrives at the server as a plain table, passes `isPlainTable`, and reaches the handler. Nothing dangerous arrives — the metatable is gone — but the harness had been handing the metatable straight to `onServerEvent`, modelling something the engine never delivers.
+- **So the Lune harness was certifying a property that does not exist.** The e2e asserted that a metatable payload is rejected server-side and that it therefore proves a security claim. It now asserts the opposite where it is true: the metatable case is a *sending-side* check, exercised through `Net.fireServer` on a debug client (where it fires before serialization) and removed from the server-side list with the reason written next to it.
+- **The validator keeps the metatable check.** It is not useless: on a debug client it turns a confused payload into an error at the author's own line. It is only useless as a server-side defence, and the docs now say so instead of implying otherwise.
+
+## D069 — The handler-error warning prints the message once, then frames only
+
+- **`debug.traceback(message)` duplicates the message.** Studio round 3 showed the real warning:
+
+  ```
+  [mint net] Shop.Buy handler error: ServerScriptService.ServerCode.server.Shop:15: boom
+  ServerScriptService.ServerCode.server.Shop:15: boom
+  ServerScriptService.ServerCode.server.Shop:15 function Buy
+  ReplicatedStorage.SharedContent.Mint.Net:242
+  ```
+
+  The first line is the summary; the second is the traceback's own copy of the message, because passing a message to `debug.traceback` puts it in front of the first frame. The frames are now built with `debug.traceback(nil, 2)`, which yields exactly the throw site (`…:15 function Buy`) and the caller, with no message and no header. The `2` drops the capture function itself.
+- **There is no `Stack Begin` / `Stack End` block, and there never was one from `debug.traceback`.** That framing is Roblox's own formatting for a *thrown* error printed by the engine, not something `debug.traceback` returns. The docs had invented it; they now quote the real shape, and the Node test pins the exact string a developer will paste into **Mint: Map Roblox Error**, including the trailing `: boom` that must not become part of the path.
+- **The assertion is on the count, not the formatting.** The warn must contain the error text exactly once — `string.gsub(message, "boom", "")` returning 2 is the regression. Formatting is allowed to differ between Lune and Roblox; duplication is not, because it is ours.
+
+## D070 — The Command Bar answers for a different module instance
+
+- **Same class of problem as BUG H, now confirmed twice.** A Command Bar `require(...Mint.Net).isDebug()` returned `false` in a build whose bootstrap had just called `setDebug(true)`, and a Command Bar `require` of `Shop` returned revenue `0` after a handler provably incremented it. The Command Bar is a separate Lua VM with its own `require` cache: it can load a second copy of a module, so it observes that copy's defaults rather than the running game's state.
+- **So the docs now state one rule instead of rediscovering it per step.** Reading module state — `isDebug()`, `dump()`, a class's statics, connected signals — must happen in a `Script` or `LocalScript`. Listing instances is safe, because it reads the DataModel rather than a module, and S26 says so explicitly so the rule does not read as "never touch the Command Bar for anything".
+- **The failure mode is silent and confident**, which is why it cost two rounds: `false` and `0` are perfectly plausible answers, so the tool reports a bug that is not there rather than an error. Anything in these steps whose expected value is a default (`false`, `0`, empty) is now explicit about which VM must produce it.
+
+## D071 — A `ClassName.` completion resolves the name, it does not assume the file
+
+- **BUG K: the identifier before the dot was parsed and then discarded.** In
+  `Hud.mint`, `Shop.` offered `Announce`, `AnnounceExcept` and `ShowMessage` —
+  Hud's remotes — and it did the same with `Shop.mint` open in another tab. The
+  provider took the current document's schema and handed it to
+  `remoteCompletion`, so the match `([A-Za-z_][A-Za-z0-9_]*)\.` captured `Shop`,
+  filtered the *current* class's methods, and produced an answer about the wrong
+  class. The tests did not catch it because they passed the target schema in as
+  the argument — the one thing the provider never had. `mint schema` was correct
+  throughout, which is what pointed the round-4 report at the extension rather
+  than the CLI.
+- **The fix is a lookup, so the index has to be real.** The class is now resolved
+  against the project index: every `.mint` on disk under the compiled root, each
+  with its schema. On disk rather than open documents, because "works when the
+  other file is open" is not a rule anyone can hold in their head, and because
+  the index is already built for `withParent` and go-to-definition.
+- **Windows paths cannot be compared as strings, and `node:path` is the wrong
+  tool.** `mint schema` reports `file` as `.\\examples\\shop\\src\\server\\Shop.mint`
+  while the editor holds `C:/…/Shop.mint`. `path.resolve` fixes one platform and
+  breaks the other: run under Linux, it treats `C:\\proj` as a *relative* name and
+  prefixes the working directory. The normaliser therefore handles drive
+  letters, UNC prefixes and both separators itself, and folds case — Windows
+  treats `C:` and `c:` as the same drive, and over-matching a case-only
+  difference is cheaper than missing every file. The bug was found by the test
+  written for it: the first version of the normaliser used `path.resolve` and
+  failed with `/home/user/mint-extension/extension/c:/proj/./examples/…`.
+- **The side filter for a facade is not the side filter for inheritance.**
+  `visible('client','server')` is `false`, correctly: a client may not see a
+  server class. A facade is the deliberate exception, so **reusing `visible`
+  here would hide exactly the class being asked for**. `facadeVisible` is the
+  inverse rule — a class is reachable through its facade from the other side, or
+  from either side when shared — and the two functions are kept apart with tests
+  that assert they disagree.
+- **The direction filter follows the caller, not the class.** A facade stub for
+  a client-to-server remote runs `Net.fireServer`; for a server-to-client remote
+  it runs `Net.fireClient`/`fireAllClients`. So a client file reaching `Shop.*`
+  can call only client-to-server remotes and a server file reaching `Hud.*` only
+  server-to-client ones. Filtering by the *declaring* class's own side would
+  show the one direction the caller cannot invoke.
+- **Diagnosis lives in the output channel, not in a reinstall.** One
+  `[completion]` line per trigger records the parsed identifier, the file's side
+  and class, how many files were indexed, which class resolved and how, and the
+  known class names when it resolves to none. That distinguishes the four ways
+  this can fail — wrong identifier, class not indexed, class indexed but
+  filtered by side, and no remotes surviving the direction filter — without
+  another round trip.
+- **Items are sorted ahead of word-based suggestions, and `filterText` is the
+  remote name.** VS Code filters by the text before the cursor and may hide a
+  provider's items behind its own word matches; `sortText` prefixed `0_` and an
+  explicit `filterText` keep the real class's remotes visible and first.
+
+## D072 — Replication round 1 is closed, and Round 2 has not started
+
+- **S26–S38 all pass, and the sections are kept rather than deleted.** A check
+  that found a bug is the reproduction for that bug; deleting it makes the fix
+  impossible to re-verify, and the next change to the bootstrap or the runtime
+  would have nothing to fail against. They now read as regression recipes, not
+  as pending work.
+- **The bugs this round found share one cause, and it is worth naming.** The
+  offline suite passed throughout because the harness reproduced what the
+  bootstrap was *supposed* to do instead of running it: `run.luau` called
+  `setDebug` by hand (BUG I/J), handed a metatable straight to
+  `onServerEvent` (D068), and looked the remote folder up under the default name
+  with a fallback (D063) — so the dead `remoteFolder` config still had something
+  to match. Three separate bugs survived a green suite for that single reason.
+  The rule that came out of it: if a test asserts bootstrap behaviour, it must
+  observe *generated* code, or it is testing the harness.
+- **The limitations are written down as decisions, not left implicit.** No
+  replay protection, no cross-remote ordering, one `nil` for three failure modes,
+  a late request is not cancelled, rate limits are per (remote, player) and
+  in-process. Each is in `REPLICATION.md` §9a with its consequence for a handler,
+  because a limitation nobody wrote down reads as a bug the first time it bites.
+- **Round 2 stays unstarted, and its four hooks are documented as hooks.** The
+  IR `scope` field, stable network ids, a real `@replicated` annotation and a
+  buffer transport are named in §9a with what exists today — `Remote.id` is
+  build-local and never emitted; `@replicated` is reserved and produces
+  `MINT0121`; `trait Backend` has exactly one implementation and `BackendKind`
+  documents `buffer` as reserved, which config rejects. None is reachable from a
+  `.mint` file. Writing them up as "planned" without that boundary would make
+  the shipped feature look larger than it is.
+- **The buffer hook is a seam, not a promise.** Generated facades call
+  `Net.fireServer` / `Net.invokeServer` and never construct an instance, so a
+  second transport replaces the runtime and the backend without touching call
+  sites or the facades' shapes. That is verified against the generator
+  (`remote_backend.rs` emits only `Net.*` calls), and it is the only reason the
+  hook is worth naming.

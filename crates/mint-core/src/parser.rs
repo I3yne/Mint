@@ -59,7 +59,7 @@ pub fn parse_header_with_plugins(
     let mut schema = ClassSchema::new(
         file_name,
         path.display().to_string(),
-        default_side.clone().unwrap_or(Side::Shared),
+        default_side.unwrap_or(Side::Shared),
     );
     let mut header = Header {
         schema: schema.clone(),
@@ -270,6 +270,9 @@ pub fn parse_header_with_plugins(
         ));
     }
     errors.finish()?;
+    // `schema` is the one the loop mutated; `header.schema` was a stale clone
+    // until this point, so anything derived during the loop must be set here.
+    schema.explicit_side = explicit_side;
     header.schema = schema;
     Ok(header)
 }

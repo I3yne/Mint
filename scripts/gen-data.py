@@ -39,7 +39,40 @@ def main():
     write("services.json", {"provenance":provenance,"services":services,"note":"API Service-tagged classes; security and side availability are not verified by this list."})
     server = {"ServerStorage","ServerScriptService","DataStoreService","MemoryStoreService","MessagingService"}
     client = {"UserInputService","ContextActionService","GuiService","StarterGui"}
-    write("sides.json", {"provenance":provenance,"status":"initial, revisit","services":{s:{"sides":["server"] if s in server else ["client"] if s in client else ["server","client"],"verified":False} for s in services}})
+    # Side facts only ServerStorage/ServerScriptService/etc. are asserted here;
+    # everything else is the documented "initial, revisit" default. Studio round 1
+    # (0.745.0.7451137) confirmed the RunService event sides used by Mint and the
+    # two gated prediction events; see docs/roblox-runservice-events.md.
+    #
+    # S13 (Studio 0.745.0.7451137): `game:GetService(name)` succeeded for these six
+    # on a server Script and a client LocalScript, and on the client ServerStorage
+    # exists but its children are not replicated. That establishes *lookup*, not
+    # *usability*: a service can be fetchable on a side and still be unusable there.
+    # So `verified` is only set for services whose lookup result matches the sides
+    # we already assert, and the note records exactly what was and was not shown.
+    lookup_verified = {
+        "RunService": "GetService succeeded on server and client; sides match.",
+        "Players": "GetService succeeded on server and client; sides match.",
+        "UserInputService": "GetService succeeded on client; sides match (client-only).",
+        "ContextActionService": "GetService succeeded on client; sides match (client-only).",
+        "ReplicatedStorage": "GetService succeeded on server and client; sides match.",
+        "ServerStorage": "GetService succeeded on server, and on the client the service exists but its children are not replicated. Lookup only: server-side usability is asserted, client usability is not.",
+    }
+    write("sides.json", {
+        "provenance": provenance,
+        "status": "initial, revisit",
+        "notes": {
+            "runserviceEvents": "Studio 0.745.0.7451137: Heartbeat/PreAnimation/PreSimulation/PostSimulation/Stepped connect on both sides; RenderStepped/PreRender are client-only (a server connect errors); Misprediction cannot connect (capability PluginOrOpenCloud); Rollback connects on both sides but was never observed firing.",
+            "gated": "Misprediction (unconnectable) and Rollback (never observed firing) stay unexposed; RobloxGuiFocusedChanged was not attempted (Roblox internal).",
+            "registry": "clientWaitForChild = false is the Studio-verified default: direct shared requires did not race in normal Play.",
+            "services": "Studio 0.745.0.7451137 (S13): GetService succeeded for RunService, Players, UserInputService, ContextActionService, ServerStorage and ReplicatedStorage on both a server Script and a client LocalScript, and on the client ServerStorage exists but its children are not replicated. That verifies lookup and the asserted sides for those six; it does NOT verify usability on a side, and the other 338 entries remain unverified."
+        },
+        "services": {s: {
+            "sides": ["server"] if s in server else ["client"] if s in client else ["server", "client"],
+            "verified": s in lookup_verified,
+            **({"note": lookup_verified[s]} if s in lookup_verified else {}),
+        } for s in services}
+    })
     ancestors = {}
     def creatable(name):
         if name in ancestors: return ancestors[name]

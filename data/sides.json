@@ -7,6 +7,12 @@
     "engineVersion": null
   },
   "status": "initial, revisit",
+  "notes": {
+    "runserviceEvents": "Studio 0.745.0.7451137: Heartbeat/PreAnimation/PreSimulation/PostSimulation/Stepped connect on both sides; RenderStepped/PreRender are client-only (a server connect errors); Misprediction cannot connect (capability PluginOrOpenCloud); Rollback connects on both sides but was never observed firing.",
+    "gated": "Misprediction (unconnectable) and Rollback (never observed firing) stay unexposed; RobloxGuiFocusedChanged was not attempted (Roblox internal).",
+    "registry": "clientWaitForChild = false is the Studio-verified default: direct shared requires did not race in normal Play.",
+    "services": "Studio 0.745.0.7451137 (S13): GetService succeeded for RunService, Players, UserInputService, ContextActionService, ServerStorage and ReplicatedStorage on both a server Script and a client LocalScript, and on the client ServerStorage exists but its children are not replicated. That verifies lookup and the asserted sides for those six; it does NOT verify usability on a side, and the other 338 entries remain unverified."
+  },
   "services": {
     "AccountService": {
       "sides": [
@@ -390,7 +396,8 @@
       "sides": [
         "client"
       ],
-      "verified": false
+      "verified": true,
+      "note": "GetService succeeded on client; sides match (client-only)."
     },
     "ControllerService": {
       "sides": [
@@ -1408,7 +1415,8 @@
         "server",
         "client"
       ],
-      "verified": false
+      "verified": true,
+      "note": "GetService succeeded on server and client; sides match."
     },
     "PluginConnectionService": {
       "sides": [
@@ -1576,7 +1584,8 @@
         "server",
         "client"
       ],
-      "verified": false
+      "verified": true,
+      "note": "GetService succeeded on server and client; sides match."
     },
     "RequestOrchestratorService": {
       "sides": [
@@ -1646,7 +1655,8 @@
         "server",
         "client"
       ],
-      "verified": false
+      "verified": true,
+      "note": "GetService succeeded on server and client; sides match."
     },
     "RuntimeContentService": {
       "sides": [
@@ -1784,7 +1794,8 @@
       "sides": [
         "server"
       ],
-      "verified": false
+      "verified": true,
+      "note": "GetService succeeded on server, and on the client the service exists but its children are not replicated. Lookup only: server-side usability is asserted, client usability is not."
     },
     "ServiceVisibilityService": {
       "sides": [
@@ -2258,7 +2269,8 @@
       "sides": [
         "client"
       ],
-      "verified": false
+      "verified": true,
+      "note": "GetService succeeded on client; sides match (client-only)."
     },
     "UserService": {
       "sides": [

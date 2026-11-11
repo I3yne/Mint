@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Restricted-egress bootstrap using only PyPI and GitHub source archives.
+"""Restricted-egress sandbox bootstrap using only PyPI and GitHub source archives.
 
 This is an explicit fallback, not a claim that substituted tool versions are the
 plan's pins. setup-tools.sh first tries the pinned rustup/GitHub release route.
 All wheels are SHA-256 verified; source archives are immutable commit checkouts.
+
+The `crates` component replaces crates.io with a Git-source vendor tree
+(.cargo/vendor + .cargo/config.toml, both gitignored) and is strictly opt-in:
+it refuses to run unless MINT_SANDBOX_OFFLINE=1 is set. Normal machines never
+need it: the committed Cargo.lock resolves every dependency from crates.io.
 """
 from __future__ import annotations
 import argparse, concurrent.futures, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, tempfile, time, urllib.error, urllib.request, zipfile
@@ -138,7 +143,12 @@ def revision(repo, name, version):
     if repo == "zesterer/ariadne" and version == "0.6.0":
         return "afeff531d1571316cbe23cf41cc23be0a117be8e"
     if repo == "Kampfkarren/full-moon" and version == "3.0.0":
-        return "60f02d5dc2236b57355557e4c306046081fc2fdd"
+        # full-moon publishes no Git tags. This is the commit whose tree
+        # crates.io 3.0.0 was published from ("3.0.0 CHANGELOG", after the
+        # "If local const" commit). An earlier revision that merely bumped
+        # the version string to 3.0.0 predates it and parses differently
+        # (it rejects `if local`); do not use it. See docs/parser-gaps.md.
+        return "83b6f2957ed63132abcb270dd6f75e685273c02b"
     if repo == "Kampfkarren/full-moon" and version == "0.11.0":
         return "71fb6acfb265ba8239669d764658fd5bfcd29a6c"
     # Some upstreams publish crates from release commits without a Git tag.
@@ -301,6 +311,17 @@ def satisfies(v, req):
     return got[:len(want)] == want
 
 def crates():
+    # Sandbox-only override of the crates.io source. Never run it by default:
+    # the committed Cargo.lock must resolve from crates.io on a normal machine.
+    if os.environ.get("MINT_SANDBOX_OFFLINE") != "1":
+        raise SystemExit(
+            "Refusing to vendor crates from Git sources without explicit opt-in.\n"
+            "This fallback generates .cargo/vendor + .cargo/config.toml (both\n"
+            "gitignored) and is only for restricted-egress sandboxes where\n"
+            "crates.io is unreachable (D003 in docs/DECISIONS.md). On a machine\n"
+            "with internet, just run cargo with the committed Cargo.lock.\n"
+            "To opt in: MINT_SANDBOX_OFFLINE=1 python3 scripts/bootstrap-offline.py crates"
+        )
     # Preserve the exact feasible dependency graph, resolving only new crates.
     import tomllib
     seed = {}
@@ -358,7 +379,7 @@ def crates():
             pending.append((dn, dv))
     config = ROOT / ".cargo/config.toml"
     config.write_text('[source.crates-io]\nreplace-with = "mint-vendored"\n\n[source.mint-vendored]\ndirectory = ".cargo/vendor"\n\n[net]\noffline = true\n')
-    print("Source replacement configured. Git-archive vendor copies are not represented as byte-identical crate archives.", flush=True)
+    print("Sandbox source replacement configured (.cargo/vendor + .cargo/config.toml, both gitignored). Git-archive vendor copies are not represented as byte-identical crate archives. Delete .cargo/ to return to the committed Cargo.lock from crates.io.", flush=True)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(); parser.add_argument("component", choices=["rust", "crates", "all"])

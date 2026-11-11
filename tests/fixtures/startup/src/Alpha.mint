@@ -1,11 +1,11 @@
 --!strict
 className Alpha
 on PreStartup()
-    Recorder.Record("pre")
+    Recorder.Record("alpha-pre")
 end
 on Startup() after Beta
-    Recorder.Record("alpha")
+    Recorder.Record("alpha-startup")
 end
 on PostStartup()
-    Recorder.Record("post")
+    Recorder.Record("alpha-post")
 end

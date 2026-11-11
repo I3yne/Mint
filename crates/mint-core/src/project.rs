@@ -22,6 +22,9 @@ pub struct ProjectIndex {
     imports: BTreeMap<usize, BTreeSet<usize>>,
     value_imports: BTreeMap<usize, BTreeSet<usize>>,
     services: BTreeMap<usize, BTreeSet<String>>,
+    /// Classes with at least one `@remote` member, by index. Their facade is the
+    /// only thing the opposite side may see.
+    remotes: BTreeSet<usize>,
 }
 impl ProjectIndex {
     pub fn insert(&mut self, class: ProjectClass) -> std::result::Result<usize, Diagnostics> {
@@ -64,26 +67,44 @@ impl ProjectIndex {
         self.classes.push(class);
         Ok(id)
     }
+    pub fn classes_mut(&mut self) -> &mut [ProjectClass] {
+        &mut self.classes
+    }
     pub fn classes(&self) -> &[ProjectClass] {
         &self.classes
     }
     pub fn resolve(&self, name: &str, from: &Side) -> Option<usize> {
-        self.named
-            .get(name)?
-            .iter()
-            .copied()
-            .find(|i| from.sees(&self.classes[*i].schema.side))
+        self.named.get(name)?.iter().copied().find(|i| {
+            from.sees(&self.classes[*i].schema.side)
+                    // A facade is a shared module, so a class that declares
+                    // remotes resolves through it from either side and from
+                    // shared code (replication §2.4). The stub itself fails
+                    // loudly at runtime if it is called where it cannot work.
+                    || self.remotes.contains(i)
+        })
+    }
+    /// Records that `index`'s class declares at least one `@remote`.
+    pub fn mark_remote(&mut self, index: usize) {
+        self.remotes.insert(index);
+    }
+    /// Whether the class at `index` declares at least one `@remote`.
+    pub fn has_remotes(&self, index: usize) -> bool {
+        self.remotes.contains(&index)
+    }
+    /// Whether any class in the project declares a `@remote`.
+    pub fn has_remotes_at_least_one(&self) -> bool {
+        !self.remotes.is_empty()
     }
     /// Caller supplies indices previously returned by `insert`.
     pub fn add_import(&mut self, from: usize, to: usize) -> std::result::Result<(), &'static str> {
         if from >= self.classes.len() || to >= self.classes.len() {
             return Err("unknown project class index");
         }
-        if !self.classes[from]
-            .schema
-            .side
-            .sees(&self.classes[to].schema.side)
-        {
+        let from_side = self.classes[from].schema.side;
+        // A class that declares remotes is reachable from the opposite side
+        // through its facade; every other cross-side import stays an error.
+        let through_facade = self.remotes.contains(&to);
+        if !from_side.sees(&self.classes[to].schema.side) && !through_facade {
             return Err("side-incompatible import");
         }
         self.imports.entry(from).or_default().insert(to);
