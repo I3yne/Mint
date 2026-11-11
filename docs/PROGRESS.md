@@ -880,3 +880,44 @@ still unverified, as is everything else compiler-side.
 - The editor side (`extension/src/core/schema.ts`, completion) does not know about
   `@replicated` or the replica facade; that surface was in the plan's P8 scope only as
   docs, so it is recorded here rather than silently skipped.
+
+---
+
+## Replication Round 2 — summary and resume point
+
+**Done (P0–P8 written, P0–P6 verified at some point):**
+
+| | State |
+|---|---|
+| P0 parser/annotations | done, was green |
+| P1 IR + field/class gates | done, was green |
+| P2 codegen instrumentation | done, **plus the facade gap closed in this branch** (`<Class>Replica.luau`); unverified since |
+| P3 runtime | done, **green at HEAD** (59 checks) |
+| P4 client half + signals | done, green at HEAD |
+| P5 config + batch splitting | done; runtime green, compiler side not re-run |
+| P6 remap + completion contract | done; ditto |
+| P7 example | **written, audited, NOT executed** |
+| P8 docs + Studio pack | done except the `check-all.sh` acceptance run |
+
+**Exact resume point.** The next action is to get a Rust toolchain onto a machine and
+run, in this order, stopping at the first failure:
+
+1. `cargo check --all` — expect fallout, if any, only in the two files this branch
+   touched last: `crates/mint-core/src/build.rs` (`opposite_module`,
+   `replica_facade_output_path`, the facade-emission block before `output_paths`) and
+   `crates/mint-core/src/replication.rs` (`render_replica_facade`).
+2. `cargo test --all` — the new tests to expect: the P3/P4 replication suites and the
+   two location fixtures (MINT1207, MINT1208) that `gen-errors.py` already counts.
+3. `scripts/check-all.sh` — the P8 acceptance gate.
+4. `scripts/check-examples.sh` — covers P7 end to end (`mint check`, Rojo build, both
+   luau-lsp solvers, `lune run run.luau`).
+5. Then Studio S39–S41 (happy path, late join, client-write enforcement).
+
+**Known-expected outcome of step 4:** `examples/combat/src/client/EnemyView.mint` now
+has a real target (`out/shared/client/EnemyReplica.luau`), so `Enemy.onEach`,
+`.count`, `.getAll`, `.getById` should resolve. If luau-lsp rejects them, the first
+thing to check is that the facade's emitted path matches what `require_for` computed —
+that is the one place the two halves could disagree.
+
+**Do not** treat `docs/REPLICATION_R2.md` §2/§4/§7 as verified at HEAD; the note at the
+top of that file says so.
