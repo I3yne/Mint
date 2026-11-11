@@ -323,12 +323,13 @@ fn known_globals_for(replicated: bool) -> std::borrow::Cow<'static, [String]> {
     }
     static WITH_REPLICATE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     std::borrow::Cow::Borrowed(
-        WITH_REPLICATE.get_or_init(|| {
-            let mut names = known_globals().clone();
-            names.push("replicate".to_owned());
-            names
-        })
-        .as_slice(),
+        WITH_REPLICATE
+            .get_or_init(|| {
+                let mut names = known_globals().clone();
+                names.push("replicate".to_owned());
+                names
+            })
+            .as_slice(),
     )
 }
 
@@ -2000,7 +2001,7 @@ pub fn compile_project(
                     let old = format!("__rold{unique}");
                     inserts.push(crate::body::reactive::Insertion {
                         offset: write.start,
-                        text: format!("do local {} = self.{}; ", &old, write.field),
+                        text: format!("do local {} = self.{}; ", old, write.field),
                         replace_end: None,
                     });
                     inserts.push(crate::body::reactive::Insertion {

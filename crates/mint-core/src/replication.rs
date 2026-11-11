@@ -26,7 +26,12 @@ use std::path::Path;
 pub const MAX_FIELDS: usize = 32;
 
 /// Field names that the replica API reserves for itself.
-const RESERVED_NAMES: [&str; 7] = [
+///
+/// Every name here is exported by the generated `<Class>Replica` facade or by the
+/// replica value itself, so a field with the same name would shadow it and a
+/// caller would silently get the wrong thing. `count` was missing until the
+/// facade landed and made the collision real (D077).
+const RESERVED_NAMES: [&str; 8] = [
     "Id",
     "Destroyed",
     "Added",
@@ -34,6 +39,7 @@ const RESERVED_NAMES: [&str; 7] = [
     "getAll",
     "getById",
     "onEach",
+    "count",
 ];
 
 /// The reserved prefix for runtime bookkeeping on a replicated object.
@@ -120,7 +126,14 @@ pub fn class_key(qualified_name: &str) -> u32 {
     hash
 }
 
-fn err(path: &Path, source: &str, span: Span, code: &'static str, message: impl Into<String>, fix: impl Into<String>) -> Diagnostics {
+fn err(
+    path: &Path,
+    source: &str,
+    span: Span,
+    code: &'static str,
+    message: impl Into<String>,
+    fix: impl Into<String>,
+) -> Diagnostics {
     Diagnostic::error(code, path, source, span, message, fix).into()
 }
 
@@ -178,7 +191,7 @@ fn class_options(
                     } else {
                         "use a whole number of objects, at least 1"
                     },
-                ))
+                ));
             }
             other => {
                 return Err(err(
@@ -188,7 +201,7 @@ fn class_options(
                     "MINT1211",
                     format!("unknown `@replicated` option `{other}`"),
                     "the options are `rate` (Hz) and `chunk` (objects per snapshot message)",
-                ))
+                ));
             }
         }
     }
@@ -264,7 +277,7 @@ fn field_rules(
             span,
             "MINT1210",
             format!("`{}` is reserved by the replica API", field.name),
-            "rename the field; the replica exposes `Id`, `Destroyed` and the `Added`/`Removed` signals",
+            "rename the field; the replica API owns `Id`, `Destroyed`, `Added`, `Removed`, `getAll`, `getById`, `onEach` and `count`",
         ));
     }
     if field.name.ends_with("Changed") {
@@ -273,7 +286,10 @@ fn field_rules(
             source,
             span,
             "MINT1210",
-            format!("`{}` would collide with the `<Field>Changed` signal naming", field.name),
+            format!(
+                "`{}` would collide with the `<Field>Changed` signal naming",
+                field.name
+            ),
             "a replicated field named `...Changed` cannot also have a change signal; rename it",
         ));
     }
@@ -283,7 +299,10 @@ fn field_rules(
             source,
             span,
             "MINT1212",
-            format!("`{}` uses the reserved `{HIDDEN_PREFIX}` prefix", field.name),
+            format!(
+                "`{}` uses the reserved `{HIDDEN_PREFIX}` prefix",
+                field.name
+            ),
             "the runtime keeps replication bookkeeping in `__r` fields; rename your field",
         ));
     }
@@ -306,18 +325,17 @@ fn field_rules(
     };
     // The same type set as a remote parameter, so a project has one answer to
     // "what can cross the wire".
-    crate::remote::resolve_type(path, source, span.clone(), &type_text, config, shapes, 0).map_err(
-        |mut diagnostics| {
+    crate::remote::resolve_type(path, source, span.clone(), &type_text, config, shapes, 0)
+        .map_err(|mut diagnostics| {
             // Reuse the resolver's message, but name the replication code so a
             // reader searching for MINT1203 finds this case.
             for diagnostic in diagnostics.0.iter_mut() {
                 if diagnostic.code == "MINT1004" {
-                    diagnostic.code = "MINT1203".into();
+                    diagnostic.code = "MINT1203";
                 }
             }
             diagnostics
-        },
-    )?;
+        })?;
     Ok(ReplicatedField {
         index: 0,
         name: field.name.clone(),
@@ -381,7 +399,13 @@ pub fn collect(
         }
 
         let (rate, chunk) = match schema.annotation_args.get("replicated") {
-            Some(text) => class_options(path, source, annotation_span.clone(), text, (default_rate, 50))?,
+            Some(text) => class_options(
+                path,
+                source,
+                annotation_span.clone(),
+                text,
+                (default_rate, 50),
+            )?,
             None => (default_rate, 50),
         };
 
@@ -395,14 +419,23 @@ pub fn collect(
             if ancestors.contains(&parent_name) {
                 break;
             }
-            let Some(parent) = index.classes().iter().find(|c| {
-                qualified(&c.schema) == parent_name || c.schema.name == parent_name
-            }) else {
+            let Some(parent) = index
+                .classes()
+                .iter()
+                .find(|c| qualified(&c.schema) == parent_name || c.schema.name == parent_name)
+            else {
                 break;
             };
             ancestors.push(parent_name.clone());
             for field in parent.schema.fields.iter().filter(|f| replicated(f)) {
-                fields.push(field_rules(path, source, &parent.schema, field, config, shapes)?);
+                fields.push(field_rules(
+                    path,
+                    source,
+                    &parent.schema,
+                    field,
+                    config,
+                    shapes,
+                )?);
             }
             cursor = Some(parent.schema.parent.clone());
         }
@@ -464,7 +497,11 @@ pub fn collect(
             id,
             qualified_name: name,
             file: schema.file.clone(),
-            line: schema.fields.iter().find(|f| replicated(f)).map_or(1, |f| f.line),
+            line: schema
+                .fields
+                .iter()
+                .find(|f| replicated(f))
+                .map_or(1, |f| f.line),
             parent: Some(schema.parent.clone()).filter(|p| p != "Instance" && !p.is_empty()),
             visibility: Visibility::All,
             rate,
@@ -514,6 +551,60 @@ pub fn write_ir(root: &Path, cache: &Path, manifest: &ReplicationManifest) -> st
     Ok(())
 }
 
+/// The client-facing module for a replicated class: the replica API, and nothing
+/// else. Mirrors `<Class>Remotes.luau`, and for the same reason — a `@server`
+/// class compiles into `out/server`, which a client cannot require, so the
+/// client's view has to be a separate shared module (D077).
+///
+/// `shared` is the ReplicatedStorage folder that holds the generated tree.
+pub fn render_replica_facade(class: &str, replicated: &ReplicatedClass, shared: &str) -> String {
+    let mut out = String::new();
+    out.push_str("--!strict\n");
+    out.push_str("-- Generated by Mint from @replicated fields. Do not edit.\n");
+    out.push_str(&format!(
+        "-- A client's view of {class}: read-only replicas, no constructor and no server methods.\n"
+    ));
+    out.push_str(&format!(
+        "local Replication = require(game:GetService(\"ReplicatedStorage\").{shared}.Mint.Replication)\n\n"
+    ));
+    out.push_str(&format!(
+        "export type {class}Replica = {{\n\
+         \x20   Id: number,\n"
+    ));
+    for field in &replicated.fields {
+        out.push_str(&format!("    {}: {},\n", field.name, field.type_name));
+    }
+    out.push_str("}\n\n");
+    // Every entry point takes the class key from the descriptor the server
+    // publishes, so the client never has to hard-code a hash.
+    out.push_str(&format!("local CLASS = {}\n\n", replicated.id));
+    out.push_str(&format!(
+        r#"local {class}: any = {{}}
+
+function {class}.onEach(fn: ({class}Replica) -> ()): any
+    return Replication.onEach(CLASS, fn)
+end
+
+function {class}.getAll(): {{ {class}Replica }}
+    return Replication.getAll(CLASS)
+end
+
+-- Keyed by replica id alone: the runtime keeps one counter for every class, so
+-- an id is unique across all of them.
+function {class}.getById(id: number): {class}Replica?
+    return Replication.getById(id)
+end
+
+function {class}.count(): number
+    return Replication.count(CLASS)
+end
+
+return {class}
+"#
+    ));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,65 +632,10 @@ mod tests {
             class_options(path, source, span.clone(), "chunk = 5", (20.0, 50)).unwrap(),
             (20.0, 5)
         );
-        let unknown = class_options(path, source, span.clone(), "bogus = 1", (20.0, 50)).unwrap_err();
+        let unknown =
+            class_options(path, source, span.clone(), "bogus = 1", (20.0, 50)).unwrap_err();
         assert_eq!(unknown.0[0].code, "MINT1211");
         let range = class_options(path, source, span, "rate = 0", (20.0, 50)).unwrap_err();
         assert_eq!(range.0[0].code, "MINT1211");
     }
-}
-
-/// The client-facing module for a replicated class: the replica API, and nothing
-/// else. Mirrors `<Class>Remotes.luau`, and for the same reason — a `@server`
-/// class compiles into `out/server`, which a client cannot require, so the
-/// client's view has to be a separate shared module (D077).
-///
-/// `shared` is the ReplicatedStorage folder that holds the generated tree.
-pub fn render_replica_facade(class: &str, replicated: &ReplicatedClass, shared: &str) -> String {
-    let mut out = String::new();
-    out.push_str("--!strict\n");
-    out.push_str("-- Generated by Mint from @replicated fields. Do not edit.\n");
-    out.push_str(&format!(
-        "-- A client's view of {class}: read-only replicas, no constructor and no server methods.\n"
-    ));
-    out.push_str(&format!(
-        "local Replication = require(game:GetService(\"ReplicatedStorage\").{shared}.Mint.Replication)\n\n"
-    ));
-    out.push_str(&format!(
-        "export type {class}Replica = {{\n\
-         \x20   Id: number,\n"
-    ));
-    for field in &replicated.fields {
-        out.push_str(&format!("    {}: {},\n", field.name, field.type_name));
-    }
-    out.push_str("}\n\n");
-    // Every entry point takes the class key from the descriptor the server
-    // publishes, so the client never has to hard-code a hash.
-    out.push_str(&format!(
-        "local CLASS = {}\n\n", replicated.id
-    ));
-    out.push_str(&format!(
-        r#"local {class}: any = {{}}
-
-function {class}.onEach(fn: ({class}Replica) -> ()): any
-    return Replication.onEach(CLASS, fn)
-end
-
-function {class}.getAll(): {{ {class}Replica }}
-    return Replication.getAll(CLASS)
-end
-
--- Keyed by replica id alone: the runtime keeps one counter for every class, so
--- an id is unique across all of them.
-function {class}.getById(id: number): {class}Replica?
-    return Replication.getById(id)
-end
-
-function {class}.count(): number
-    return Replication.count(CLASS)
-end
-
-return {class}
-"#
-    ));
-    out
 }

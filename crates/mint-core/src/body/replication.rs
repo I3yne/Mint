@@ -111,19 +111,18 @@ fn first_argument(args: &FunctionArgs) -> Option<&Var> {
 ///
 /// A statement call is parsed as a [`VarExpression`], not a [`FunctionCall`], so
 /// the scan lives here rather than on `visit_function_call`.
-fn mutating_call(
-    prefix: &Prefix,
-    suffixes: &[&Suffix],
-    fields: &[String],
-) -> Option<String> {
+fn mutating_call(prefix: &Prefix, suffixes: &[&Suffix], fields: &[String]) -> Option<String> {
     let Prefix::Name(root) = prefix else {
         return None;
     };
     if root.token().to_string() != "table" {
         return None;
     }
-    let [Suffix::Index(Index::Dot { name, .. }), Suffix::Call(full_moon::ast::Call::AnonymousCall(args)), ..] =
-        suffixes
+    let [
+        Suffix::Index(Index::Dot { name, .. }),
+        Suffix::Call(full_moon::ast::Call::AnonymousCall(args)),
+        ..,
+    ] = suffixes
     else {
         return None;
     };
@@ -141,7 +140,14 @@ struct Collector<'a> {
 }
 
 impl Collector<'_> {
-    fn push(&mut self, start: full_moon::tokenizer::Position, end: full_moon::tokenizer::Position, field: &str, form: WriteForm, multiple: bool) {
+    fn push(
+        &mut self,
+        start: full_moon::tokenizer::Position,
+        end: full_moon::tokenizer::Position,
+        field: &str,
+        form: WriteForm,
+        multiple: bool,
+    ) {
         self.writes.push(Write {
             start: start.bytes(),
             end: end.bytes(),
@@ -214,10 +220,13 @@ impl Visitor for Collector<'_> {
 /// Returns the field name and the byte range of the whole statement, or an
 /// error position when the form is malformed and the caller must report
 /// MINT1208.
-pub fn explicit_marks(body: &str, fields: &[String]) -> (Vec<(String, usize, usize)>, Option<usize>) {
+pub fn explicit_marks(
+    body: &str,
+    fields: &[String],
+) -> (Vec<(String, usize, usize)>, Option<usize>) {
     let ast = full_moon::parse(body).expect("resolved body already parsed");
-    let mut found: Vec<(String, usize, usize)> = Vec::new();
-    let mut misuse: Option<usize> = None;
+    // The results live on `Scan`, which is what walks the AST; declaring them
+    // here as well was dead weight that read like the scan was unwired.
     struct Scan<'a> {
         fields: &'a [String],
         found: Vec<(String, usize, usize)>,
@@ -270,20 +279,31 @@ pub fn explicit_marks(body: &str, fields: &[String]) -> (Vec<(String, usize, usi
         /// `replicate(...)` in expression position, and as a bare statement,
         /// which full_moon represents as a function call.
         fn visit_function_call(&mut self, call: &FunctionCall) {
-            let Some((start, end)) = call.range() else { return };
+            let Some((start, end)) = call.range() else {
+                return;
+            };
             let suffixes = call.suffixes().collect::<Vec<_>>();
             let args = match suffixes.first() {
-                Some(Suffix::Call(full_moon::ast::Call::AnonymousCall(args))) => Some(args.as_ref()),
+                Some(Suffix::Call(full_moon::ast::Call::AnonymousCall(args))) => {
+                    Some(args.as_ref())
+                }
                 _ => None,
             };
             // A method-style `replicate:x()` is not the intrinsic.
-            if matches!(suffixes.first(), Some(Suffix::Call(full_moon::ast::Call::MethodCall(_)))) {
+            if matches!(
+                suffixes.first(),
+                Some(Suffix::Call(full_moon::ast::Call::MethodCall(_)))
+            ) {
                 return;
             }
             self.record(call.prefix(), args, start.bytes(), end.bytes());
         }
     }
-    let mut scan = Scan { fields, found: Vec::new(), misuse: None };
+    let mut scan = Scan {
+        fields,
+        found: Vec::new(),
+        misuse: None,
+    };
     scan.visit_ast(&ast);
     (scan.found, scan.misuse)
 }
@@ -309,10 +329,7 @@ mod tests {
     use super::*;
 
     fn seen(writes: &[Write]) -> Vec<(&str, &WriteForm)> {
-        writes
-            .iter()
-            .map(|w| (w.field.as_str(), &w.form))
-            .collect()
+        writes.iter().map(|w| (w.field.as_str(), &w.form)).collect()
     }
 
     #[test]
@@ -356,7 +373,11 @@ mod tests {
             "task.delay(1, function() self.hp = 9 end)\n",
         );
         let writes = collect(body, &fields);
-        assert_eq!(writes.len(), 4, "nested, callback and loop writes are found");
+        assert_eq!(
+            writes.len(),
+            4,
+            "nested, callback and loop writes are found"
+        );
         assert!(writes.iter().all(|w| w.form == WriteForm::Direct));
     }
 
@@ -386,7 +407,10 @@ mod tests {
 
         let (marks, misuse) = explicit_marks("replicate(self.other)", &fields);
         assert!(marks.is_empty());
-        assert!(misuse.is_some(), "a field that does not replicate is a misuse");
+        assert!(
+            misuse.is_some(),
+            "a field that does not replicate is a misuse"
+        );
 
         let (marks, misuse) = explicit_marks("replicate(self.loot, 1)", &fields);
         assert!(marks.is_empty());

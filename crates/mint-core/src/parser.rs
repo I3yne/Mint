@@ -77,18 +77,19 @@ pub fn parse_header_with_plugins(
         let first = line[0].text;
         if first == "@"
             && line.len() >= 2
-            && plugins
-                .annotation(line[1].text)
-                .is_some_and(|annotation| {
-                    // A `class_header` annotation only claims the header when the
-                    // line carries no declaration after it; `@replicated var hp`
-                    // is a field annotation and belongs to the member parser.
-                    annotation.target == "class"
-                        || (annotation.class_header
-                            && !line.get(2).is_some_and(|token| {
-                                matches!(token.text, "var" | "func" | "private" | "static" | "reactive")
-                            }))
-                })
+            && plugins.annotation(line[1].text).is_some_and(|annotation| {
+                // A `class_header` annotation only claims the header when the
+                // line carries no declaration after it; `@replicated var hp`
+                // is a field annotation and belongs to the member parser.
+                annotation.target == "class"
+                    || (annotation.class_header
+                        && !line.get(2).is_some_and(|token| {
+                            matches!(
+                                token.text,
+                                "var" | "func" | "private" | "static" | "reactive"
+                            )
+                        }))
+            })
         {
             let name = line[1].text;
             if schema

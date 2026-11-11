@@ -334,12 +334,8 @@ pub fn build_report_with_mode(
     }
     // `@replicated` is a separate manifest because it has a separate reader:
     // the client bootstrap and the runtime load it without touching remotes.
-    let replicated = crate::replication::collect(
-        &index,
-        &remote_config,
-        &data_shapes,
-        remote_enabled,
-    )?;
+    let replicated =
+        crate::replication::collect(&index, &remote_config, &data_shapes, remote_enabled)?;
     crate::replication::annotate_schemas(&mut index, &replicated);
     crate::replication::write_ir(&root, &config.cache, &replicated)
         .map_err(|e| io_error(&root.join(&config.cache), e))?;
@@ -437,27 +433,26 @@ pub fn build_report_with_mode(
     };
     // `<Folder>/<Class>Replica.luau`, mirroring the source layout the way
     // `facade_output_path` does for remotes.
-    let replica_facade_output_path =
-        |out: &Path, schema: &crate::schema::ClassSchema| -> PathBuf {
-            let class = schema
-                .class_name
-                .clone()
-                .unwrap_or_else(|| schema.name.clone());
-            let below = Path::new(&schema.file)
-                .strip_prefix(&src)
-                .ok()
-                .and_then(|path| path.parent())
-                .map(|parent| parent.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_default();
-            let below = below.trim_matches('/');
-            if below.is_empty() {
-                out.join("shared").join(format!("{class}Replica.luau"))
-            } else {
-                out.join("shared")
-                    .join(below)
-                    .join(format!("{class}Replica.luau"))
-            }
-        };
+    let replica_facade_output_path = |out: &Path, schema: &crate::schema::ClassSchema| -> PathBuf {
+        let class = schema
+            .class_name
+            .clone()
+            .unwrap_or_else(|| schema.name.clone());
+        let below = Path::new(&schema.file)
+            .strip_prefix(&src)
+            .ok()
+            .and_then(|path| path.parent())
+            .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let below = below.trim_matches('/');
+        if below.is_empty() {
+            out.join("shared").join(format!("{class}Replica.luau"))
+        } else {
+            out.join("shared")
+                .join(below)
+                .join(format!("{class}Replica.luau"))
+        }
+    };
     // A class on the opposite side is reachable only through a generated module:
     // `<Class>Remotes.luau` if it owns remotes, else `<Class>Replica.luau` if it
     // replicates. `None` means the class module itself is the right target.
@@ -1360,8 +1355,7 @@ pub fn build_report_with_mode(
                     .join(&below)
                     .join(format!("{name}Replica.luau"))
             };
-            let contents =
-                crate::replication::render_replica_facade(&name, class, &shared);
+            let contents = crate::replication::render_replica_facade(&name, class, &shared);
             outputs.push((target, contents.into_bytes()));
         }
     }

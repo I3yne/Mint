@@ -181,7 +181,8 @@ impl SourceMap {
         // edits and the generated-range fallback: whoever assigned it knew which
         // declaration produced it, and neither of those can see an insertion
         // that sits inside the file.
-        if let Some(&(_, source_line)) = self.remap.iter().find(|(generated, _)| *generated == line) {
+        if let Some(&(_, source_line)) = self.remap.iter().find(|(generated, _)| *generated == line)
+        {
             return Some((source_line, 1));
         }
         if line > self.line_count {
@@ -257,10 +258,15 @@ mod tests {
         let source = "--!strict\n@server\nclassName Enemy\n\nvar hp: number = 100\n";
         let (out, class, offsets) =
             codegen::compile_mapped(Path::new("Enemy.mint"), source, Some(Side::Server)).unwrap();
-        let mut map = SourceMap::from_offsets("src/Enemy.mint".into(), source, &out, &offsets, &class);
-        // `--!strict` keeps line 1; the spliced prologue is line 2.
+        let mut map =
+            SourceMap::from_offsets("src/Enemy.mint".into(), source, &out, &offsets, &class);
+        // `--!strict` keeps line 1; the spliced prologue is line 2. The prologue
+        // anchors to its insert point, which is the start of line 2 (`@server`),
+        // not to the top of the file: the directive above it is a separate line
+        // and must keep pointing at itself.
         assert_eq!(out.lines().next(), Some("--!strict"));
-        assert_eq!(map.lookup(2, 1), Some((1, 1)));
+        assert_eq!(map.lookup(2, 1), Some((2, 1)));
+        assert!(out.lines().nth(1).unwrap().starts_with("local Enemy = {}"));
         map.remap_line(2, 5);
         assert_eq!(map.lookup(2, 1), Some((5, 1)));
         // A column inside the remapped line resolves to the start of the source
@@ -270,7 +276,8 @@ mod tests {
         assert_eq!(map.lookup(1, 1), Some((1, 1)));
         // An empty remap must not change the serialized map, so a project that
         // does not replicate keeps byte-identical artifacts.
-        let empty = SourceMap::from_offsets("src/Enemy.mint".into(), source, &out, &offsets, &class);
+        let empty =
+            SourceMap::from_offsets("src/Enemy.mint".into(), source, &out, &offsets, &class);
         assert!(!serde_json::to_string(&empty).unwrap().contains("remap"));
     }
 }

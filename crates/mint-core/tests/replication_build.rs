@@ -564,3 +564,265 @@ fn a_replicated_descriptor_maps_to_the_first_field_line() {
     // The directive is untouched: the remap applies to one line, not to the file.
     assert_eq!(parsed.lookup(1, 1), Some((1, 1)));
 }
+
+// ---------------------------------------------------------------------------
+// `replicate(...)`: the MINT1208 misuse rule and the MINT1207 write-form rule
+// ---------------------------------------------------------------------------
+//
+// Both are *build-level* rules: the field list only exists once the class has
+// been collected, so the check lives in codegen rather than in the per-field
+// rule pass. The comments that introduced these tests say so, and a unit test on
+// `explicit_marks` alone would not prove the diagnostic is reachable.
+
+/// A replicated server class whose body is `body`, with `loot` as the one
+/// replicated table field.
+fn replicated_with_body(body: &str) -> String {
+    format!(
+        r#"--!strict
+@server
+@replicated
+className Enemy
+
+@replicated var hp: number = 100
+@replicated var loot: {{ string }} = {{}}
+
+{body}
+"#
+    )
+}
+
+/// Run a build and return the rendered first diagnostic, or panic if it succeeds.
+fn expect_build_error(project: &Project) -> String {
+    match project.build() {
+        Ok(()) => panic!("expected the build to fail"),
+        Err(error) => error,
+    }
+}
+
+#[test]
+fn replicate_of_an_unknown_field_is_mint1208_at_the_statement_line() {
+    // `replicate(mana)` names a field this class does not replicate. The rule is
+    // "one replicated field of this class", so this is a misuse, not a no-op:
+    // silently ignoring it would leave the table dirty forever.
+    let project = Project::new(
+        "rep1208",
+        &[(
+            "Enemy.mint",
+            &replicated_with_body(
+                // `capacity` is a real member (static below), so the body
+                // resolves and the *replication* rule is what fires. A name that
+                // does not resolve at all would stop at MINT0320 first, which is
+                // correct but tests the wrong rule.
+                r#"static var capacity: number = 4
+
+func AddLoot(item: string)
+    table.insert(loot, item)
+    replicate(capacity)
+end"#,
+            ),
+        )],
+    );
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1208"),
+        "expected MINT1208, got: {error}"
+    );
+    // `replicate(capacity)` starts at column 5 of line 13.
+    assert!(
+        error.contains("line: 13, column: 5"),
+        "MINT1208 must point at the `replicate` statement, got: {error}"
+    );
+}
+
+#[test]
+fn replicate_with_two_arguments_is_mint1208() {
+    let project = Project::new(
+        "rep1208-arity",
+        &[(
+            "Enemy.mint",
+            &replicated_with_body(
+                r#"func AddLoot(item: string)
+    table.insert(loot, item)
+    replicate(loot, item)
+end"#,
+            ),
+        )],
+    );
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1208"),
+        "two arguments must be MINT1208, got: {error}"
+    );
+    assert!(
+        error.contains("line: 11, column: 5"),
+        "and at the statement, got: {error}"
+    );
+}
+
+#[test]
+fn replicate_of_a_replicated_field_builds_and_emits_a_mark() {
+    // The positive control: the same shape, correct argument. Without this the
+    // two negative tests above could pass on a rule that rejects everything.
+    let project = Project::new(
+        "rep1208-ok",
+        &[(
+            "Enemy.mint",
+            &replicated_with_body(
+                r#"func AddLoot(item: string)
+    table.insert(loot, item)
+    replicate(loot)
+end"#,
+            ),
+        )],
+    );
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("`replicate(loot)` must build: {error}"));
+    let output = project.read("out/server/Enemy.luau");
+    assert!(
+        output.contains("__rmark"),
+        "the intrinsic must lower to a mark, got:\n{output}"
+    );
+    assert!(
+        !output.contains("replicate("),
+        "no `replicate(` call may survive into the output, got:\n{output}"
+    );
+}
+
+#[test]
+fn an_unsupported_write_form_is_mint1207_at_the_field_line() {
+    // Multiple assignment involving a replicated field is one of the documented
+    // unsupported forms: the marker would be ambiguous, so it is an error rather
+    // than a silent miss.
+    let project = Project::new(
+        "rep1207",
+        &[(
+            "Enemy.mint",
+            &replicated_with_body(
+                r#"func Damage(amount: number)
+    hp, loot = amount, {}
+end"#,
+            ),
+        )],
+    );
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1207"),
+        "expected MINT1207, got: {error}"
+    );
+    // `hp, loot = ...` starts at column 5 of line 10: the header is eight lines
+    // (`--!strict`, `@server`, `@replicated`, `className`, blank, two fields,
+    // blank) and `func Damage` is line 9.
+    assert!(
+        error.contains("line: 10, column: 5"),
+        "MINT1207 must point at the write, got: {error}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// MINT1210: the replica API's names are reserved
+// ---------------------------------------------------------------------------
+//
+// These matter because the generated `<Class>Replica` facade exports them: a
+// field called `count` on the replica would shadow `Enemy.count()`, and a caller
+// would get a value where it expected a function. Each fixture pins the code and
+// the exact line, so a rule that stops firing is a test failure.
+
+/// A replicated class with one field named `name`.
+fn replicated_with_field(name: &str, ty: &str) -> String {
+    format!(
+        r#"--!strict
+@server
+@replicated
+className Enemy
+
+@replicated var {name}: {ty} = 1
+"#
+    )
+}
+
+#[test]
+fn count_is_reserved_because_the_facade_exports_it() {
+    let project = Project::new(
+        "rep1210-count",
+        &[("Enemy.mint", &replicated_with_field("count", "number"))],
+    );
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1210"),
+        "expected MINT1210, got: {error}"
+    );
+    assert!(
+        error.contains("`count` is reserved by the replica API"),
+        "the message must name the field, got: {error}"
+    );
+    // Line 6 is `@replicated var count: number = 1`.
+    assert!(
+        error.contains("line: 6"),
+        "MINT1210 must point at the field, got: {error}"
+    );
+    // The fix is derivable from the diagnostic: it must list the whole surface.
+    assert!(
+        error.contains("onEach") && error.contains("getById"),
+        "the fix should name the reserved surface, got: {error}"
+    );
+}
+
+#[test]
+fn every_facade_member_is_reserved() {
+    // One test per name would be noise; the point is that the whole set is
+    // covered, so a name dropped from RESERVED_NAMES fails here.
+    for name in [
+        "Id",
+        "Destroyed",
+        "Added",
+        "Removed",
+        "getAll",
+        "getById",
+        "onEach",
+        "count",
+    ] {
+        let project = Project::new(
+            &format!("rep1210-{name}"),
+            &[("Enemy.mint", &replicated_with_field(name, "number"))],
+        );
+        let error = expect_build_error(&project);
+        assert!(
+            error.contains("MINT1210"),
+            "`{name}` must be reserved, got: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_changed_suffix_is_rejected_separately() {
+    // `hpChanged` would collide with the signal generated for `hp`, so it is the
+    // same code with a different message -- worth pinning, because the two
+    // branches are adjacent and easy to merge by accident.
+    let project = Project::new(
+        "rep1210-changed",
+        &[("Enemy.mint", &replicated_with_field("hpChanged", "number"))],
+    );
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1210"),
+        "expected MINT1210, got: {error}"
+    );
+    assert!(
+        error.contains("`<Field>Changed` signal naming"),
+        "the Changed-suffix branch must explain the collision, got: {error}"
+    );
+}
+
+#[test]
+fn a_normal_field_still_builds() {
+    // Negative control for the whole file: if the reserved set accidentally
+    // matched everything, the fixtures above would all "pass".
+    let project = Project::new(
+        "rep1210-ok",
+        &[("Enemy.mint", &replicated_with_field("hp", "number"))],
+    );
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("a plain replicated field must build: {error}"));
+}

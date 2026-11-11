@@ -1,0 +1,23 @@
+# Mint's generated output is LF, always, on every platform: the codegen joins
+# lines with `\n` and the goldens in tests/fixtures are LF in the index. Without
+# this, a Windows checkout with `core.autocrlf=true` (the Git for Windows default)
+# rewrites the goldens and the test fixtures to CRLF, and any test that compares
+# generated output to a golden -- or edits a config with a literal "\n" -- fails
+# for a reason that has nothing to do with the code.
+#
+# `text=auto eol=lf` normalises on checkout for every text file, so a clone on
+# Windows behaves exactly like a clone on Linux.
+* text=auto eol=lf
+
+# Byte-exact fixtures: a golden is compared to generated output with `assert_eq!`,
+# so it must never be rewritten by Git in either direction.
+*.golden.luau text eol=lf
+*.mint text eol=lf
+*.luau text eol=lf
+*.mintmap text eol=lf
+
+# Binaries: never touch these.
+*.png binary
+*.jpg binary
+*.zip binary
+*.vsix binary
