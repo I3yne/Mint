@@ -524,3 +524,43 @@ end
         );
     }
 }
+
+/// A generated replication descriptor must be blamed on its field, not line 1.
+///
+/// The descriptor is spliced into the prologue, which is above every source
+/// line, so `SourceMap::from_offsets` maps it to the start of the file. A
+/// traceback through `__mint_Rep.describe` would name `--!strict`, which is not
+/// a line an author can act on; the first `@replicated` field is.
+#[test]
+fn a_replicated_descriptor_maps_to_the_first_field_line() {
+    let project = Project::new(
+        "rep-map",
+        &[(
+            "Enemy.mint",
+            "--!strict\n@server\nclassName Enemy\n\n@replicated var hp: number = 100\n\nfunc Hurt(n: number)\n    hp -= n\nend\n",
+        )],
+    );
+    project.build().expect("builds");
+    let output = project.read("out/server/Enemy.luau");
+    let line = output
+        .lines()
+        .position(|text| text.contains("__mint_Rep.describe("))
+        .map(|index| index + 1)
+        .expect("the descriptor is in the prologue");
+    let map = project.read(".mint/maps/server/Enemy.mintmap");
+    let map: serde_json::Value = serde_json::from_str(&map).expect("map is JSON");
+    // `@replicated var hp` is line 5. Before the fix this lookup answered 1.
+    let remap = map["remap"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no remap entry: {map}"));
+    assert!(
+        remap.contains(&serde_json::json!([line, 5])),
+        "the descriptor on generated line {line} must map to line 5: {map}"
+    );
+    // The point of the entry: `mint map` on that line resolves to the field.
+    let parsed: mint_core::sourcemap::SourceMap =
+        serde_json::from_str(&project.read(".mint/maps/server/Enemy.mintmap")).expect("map parses");
+    assert_eq!(parsed.lookup(line, 1), Some((5, 1)));
+    // The directive is untouched: the remap applies to one line, not to the file.
+    assert_eq!(parsed.lookup(1, 1), Some((1, 1)));
+}

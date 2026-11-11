@@ -578,6 +578,7 @@ pub fn generated_map(
             reference: "generated".into(),
             map_to: line,
         }],
+        remap: vec![],
     }
 }
 

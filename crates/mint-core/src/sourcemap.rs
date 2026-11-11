@@ -12,6 +12,17 @@ pub struct SourceMap {
     /// Entries are [line, output-column, source-minus-output column].
     pub edits: Vec<[i64; 3]>,
     pub generated: Vec<GeneratedRange>,
+    /// Whole generated lines that belong to one source line, overriding both
+    /// `edits` and `generated`.
+    ///
+    /// `edits` cannot express this: a line whose text was inserted wholesale
+    /// (the generated replication descriptor, which is spliced into the
+    /// prologue above every source line) has no source span to anchor to, and
+    /// `generated` only covers lines past the end of the source. Both would
+    /// blame such a line on line 1. Skipped when empty so existing maps are
+    /// byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remap: Vec<(usize, usize)>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -119,6 +130,7 @@ impl SourceMap {
             line_count,
             edits,
             generated,
+            remap: Vec::new(),
         }
     }
     /// Assign one generated line to its source declaration without overlapping ranges.
@@ -154,9 +166,23 @@ impl SourceMap {
         }
         self.generated = result;
     }
+    /// Point one generated line at a source declaration, overriding everything
+    /// else the map would say about it. Unlike [`Self::map_generated_line`] this
+    /// works for a line inside the file rather than only past its end, which is
+    /// what a line inserted *above* the body needs.
+    pub fn remap_line(&mut self, line: usize, source_line: usize) {
+        self.remap.push((line, source_line));
+    }
     pub fn lookup(&self, line: usize, column: usize) -> Option<(usize, usize)> {
         if line == 0 || column == 0 {
             return None;
+        }
+        // A line explicitly assigned to a source line beats both the column
+        // edits and the generated-range fallback: whoever assigned it knew which
+        // declaration produced it, and neither of those can see an insertion
+        // that sits inside the file.
+        if let Some(&(_, source_line)) = self.remap.iter().find(|(generated, _)| *generated == line) {
+            return Some((source_line, 1));
         }
         if line > self.line_count {
             return self
@@ -216,5 +242,35 @@ mod tests {
             .count()
             + 1;
         assert_eq!(map.lookup(3, out_col), Some((3, source_col)));
+    }
+    #[test]
+    fn a_remapped_line_wins_over_the_column_edits() {
+        // The prologue carries the replication descriptor, and every byte of it
+        // anchors to the top of the source. A remap is how the build replaces
+        // that with the declaration that produced the text. `edits` alone cannot
+        // express it: its delta is a *column* correction, so `lookup(1, 1)`
+        // would answer 1 no matter what was inserted there.
+        // A plain class: this is about where a generated line points, which is
+        // independent of what produced it. `@replicated` would need the plugin
+        // here, and the build-level test covers the wiring from the descriptor
+        // to the field line.
+        let source = "--!strict\n@server\nclassName Enemy\n\nvar hp: number = 100\n";
+        let (out, class, offsets) =
+            codegen::compile_mapped(Path::new("Enemy.mint"), source, Some(Side::Server)).unwrap();
+        let mut map = SourceMap::from_offsets("src/Enemy.mint".into(), source, &out, &offsets, &class);
+        // `--!strict` keeps line 1; the spliced prologue is line 2.
+        assert_eq!(out.lines().next(), Some("--!strict"));
+        assert_eq!(map.lookup(2, 1), Some((1, 1)));
+        map.remap_line(2, 5);
+        assert_eq!(map.lookup(2, 1), Some((5, 1)));
+        // A column inside the remapped line resolves to the start of the source
+        // line: the whole line belongs to that declaration.
+        assert_eq!(map.lookup(2, 40), Some((5, 1)));
+        // The directive itself is not swallowed by the remap.
+        assert_eq!(map.lookup(1, 1), Some((1, 1)));
+        // An empty remap must not change the serialized map, so a project that
+        // does not replicate keeps byte-identical artifacts.
+        let empty = SourceMap::from_offsets("src/Enemy.mint".into(), source, &out, &offsets, &class);
+        assert!(!serde_json::to_string(&empty).unwrap().contains("remap"));
     }
 }

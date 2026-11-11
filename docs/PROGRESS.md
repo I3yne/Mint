@@ -656,9 +656,10 @@ read-only client replicas. Plan: `docs/MINT_REPLICATION_R2_PLAN.md`. Design as
 implemented: `docs/REPLICATION_R2.md`. Milestones P0 to P8; Studio checks are S39 and
 up in `STUDIO_TODO.md` and are the owner's, run once at the end.
 
-**Resume point: P0 complete, starting P1.** If this session is interrupted, read this
-line first: the next milestone is the first one below still marked in progress, and
-`docs/REPLICATION_R2.md` §7 lists the diagnostics that milestone must produce.
+**Resume point: P6 complete, starting P7 (the example).** P0, P1, P2, P3/P4, P5 and
+P6 are done and green. If this session is interrupted, read this line first: the next
+milestone is the first one below still marked in progress, and `docs/REPLICATION_R2.md`
+§7 lists the diagnostics that milestone must produce.
 
 ### P0 — study, spike, design doc (done)
 
@@ -685,7 +686,7 @@ Design doc `docs/REPLICATION_R2.md` written: security statement, captured and
 uncaptured write forms, lifecycle, wire format, join protocol, client API, the
 thirteen diagnostics, limits and the later-round hooks.
 
-### P3/P4 — runtime, client half (in progress)
+### P3/P4 — runtime, client half (done)
 
 `runtime/Replication.luau` now carries both halves and the debug tooling, with 36
 assertions passing in `tests/runtime/replication.test.luau` against the fake service
@@ -714,3 +715,73 @@ nothing rather than failing loudly:
 
 The auditor also converges now: after warning about a desync it adopts the divergent
 value as the new baseline, so the next pass is quiet instead of shouting forever.
+
+### P5 — config surface (done)
+
+Four keys, all optional and all defaulted to the values the plan chose:
+`replicationRate` (1 to 120, default 20), `replicationSnapshotChunk` (default 50),
+`replicationMaxBatchValues` (default 2000), `replicationAudit` (seconds, default 5,
+`0` disables). `mint.config` parses and range-checks them; the generated bootstrap
+passes all four to `Replication.start`, which is where the runtime reads them into
+module state. The audit ticker runs on `RunService.Heartbeat` behind a wall-clock
+accumulator rather than a frame counter, so a 20 Hz game and a 60 Hz game audit at the
+same frequency, and it is connected only in debug with `replicationAudit > 0`.
+
+`send` now splits a batch above `replicationMaxBatchValues` **on op boundaries**,
+measuring each op from its own mask minus nilMask. Ops are never split: half a Create
+is not a Create. So a single op larger than the limit still goes whole, which a test
+asserts rather than leaving as folklore.
+
+Two runtime bugs found while writing the tests, both pre-existing in P3/P4:
+
+- **`chunkConfig` was declared below `chunkSize()`.** The local declared *after* the
+  function was a different upvalue, so `start({ chunk = n })` assigned a variable that
+  `chunkSize()` never read. Every project got the default 50 no matter what it
+  configured. Replaced with one module-level `chunkSizeConfig` declared above its
+  users — the same trap as the function-ordering one recorded for `Replication.luau`.
+- **`filterFor`'s CREATE branch was off by one.** It read the id from `+3` (the mask)
+  instead of `+2`, then read the mask from `+4` (the nilMask) and the nilMask from `+5`
+  (the first value), and copied `1 .. 4 + popcount(garbage)`. A player who joined while
+  the world was live therefore received a Create under the wrong id with its values
+  missing, and the mis-advance truncated the rest of the batch: measured on a two
+  object batch, 5 values were sent instead of 14 and the second object was dropped
+  entirely, with `Mint: unknown replication op` on the far side. `apply` always read
+  the layout correctly, so the two ends disagreed only for a syncing player — the one
+  path the P3/P4 tests never drove. Fixed to `+2`/`+3`/`+4` and a copy from offset 0.
+
+Both are covered by tests that fail on the old code (10 failing checks on the previous
+`Replication.luau`, 0 now).
+
+### P6 — tooling (done)
+
+- **`replicate(...)`** is a contextual intrinsic: added to `keywords.json` and
+  `scripts/gen-data.py` as a `body` keyword, recognized in codegen only when the class
+  replicates, and rewritten to `do __rmark(self, i) end`. The scan is on
+  `visit_function_call`, not `visit_var_expression` — a statement call is a
+  `FunctionCall`, and the resolver rewrites `replicate(f)` to `replicate(self.f)`
+  before codegen, so both spellings are accepted. Misuse is `MINT1208`.
+- **Insertion ordering.** The reactive and replication passes both add insertions at
+  interleaved offsets, and the reverse-apply loop silently corrupts text unless they
+  are sorted (with a replacement ahead of anything else at the same offset). This
+  produced garbled output (`edo __rmark(self, 1) end; do nd`) until `Insertion` gained
+  `replace_end` and the sort was added.
+- **Source maps blame the field, not line 1.** A replicated class gains a descriptor in
+  the spliced prologue, whose every byte `from_offsets` maps to the top of the source —
+  so a traceback through `__mint_Rep.describe` would name `--!strict`. Neither `edits`
+  (a column delta) nor `generated` (lines past the end of the source) can express
+  "this generated line belongs to that source line", so `SourceMap` gained a `remap`
+  list consulted first by `lookup`, and `build.rs` points the `describe` line at the
+  first `@replicated` field *declared in this file* (an inherited field's line belongs
+  to the parent's source, which this map does not name). `skip_serializing_if` keeps
+  every non-replicating map byte-identical.
+- **Editor.** Grammar regenerated for `@replicated(...)` and `replicate(...)`; three
+  snippets (`replicated-class`, `replicated-var`, `replicate`); `@replicated(` offers
+  its two options `rate` and `chunk`, which have no other discoverable spelling.
+  `ClassName.` on a client offers the replica API — `getAll`, `getById`, `count`,
+  `onEach`, `Added`, `Removed`, then the replicated fields — keyed off the field
+  annotations rather than `replicationId`, because `mint schema` answers for one file
+  and never builds the IR (verified against real `mint schema` output). A server file
+  is offered nothing: the facade does not exist there.
+- **Node tests 36/36**, VSIX packages (15 files, 29.22 KB). `Mint: Map Roblox error`
+  is unchanged and still resolves facade traces; the new `remap` entry is read by the
+  same `lookup` the command already used.

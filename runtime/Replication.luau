@@ -31,6 +31,12 @@ local SNAPSHOT_DONE = 4
 local DEFAULT_RATE = 20
 local DEFAULT_CHUNK = 50
 local DEFAULT_MAX_VALUES = 2000
+-- Overridable through `start`, which the generated bootstrap fills from
+-- mint.config, so these are project settings rather than constants.
+local defaultRate = DEFAULT_RATE
+local chunkSizeConfig = DEFAULT_CHUNK
+local maxBatchValues = DEFAULT_MAX_VALUES
+local auditSeconds = 5
 local READY_INTERVAL = 3
 local READY_ATTEMPTS = 10
 
@@ -151,11 +157,51 @@ local function ensureFlush()
     end)
 end
 
---- Send one batch of ops to a player, splitting above the value limit.
+--- Send one batch of ops to a player, splitting above `replicationMaxBatchValues`.
+---
+--- Splitting happens on op boundaries, never mid-op, so the receiver's parse
+--- stays a straight walk. Order is preserved across the pieces.
 local function send(player: any, ops: { any })
     if #ops == 0 then return end
-    stats.batches += 1
-    remote:FireClient(player, ops)
+    if #ops <= maxBatchValues then
+        stats.batches += 1
+        remote:FireClient(player, ops)
+        return
+    end
+    -- Walk the ops, accumulating whole ops into a piece.
+    local piece = {}
+    local index = 1
+    while index <= #ops do
+        local op = ops[index]
+        local length
+        if op == CREATE then
+            local mask, nilMask = ops[index + 3], ops[index + 4]
+            length = 5 + popcount(bit32.band(mask, bit32.bnot(nilMask)))
+        elseif op == UPDATE then
+            local mask, nilMask = ops[index + 1], ops[index + 2]
+            length = 4 + popcount(bit32.band(mask, bit32.bnot(nilMask)))
+        elseif op == DESTROY then
+            length = 2
+        else
+            length = 1
+        end
+        -- An op is never split: a piece that would exceed the limit is sent
+        -- first. When a *single* op is larger than the limit (a Create with many
+        -- fields), it still goes whole, because half a Create is not a Create.
+        if #piece > 0 and #piece + length > maxBatchValues then
+            stats.batches += 1
+            remote:FireClient(player, piece)
+            piece = {}
+        end
+        for offset = 0, length - 1 do
+            piece[#piece + 1] = ops[index + offset]
+        end
+        index += length
+    end
+    if #piece > 0 then
+        stats.batches += 1
+        remote:FireClient(player, piece)
+    end
 end
 
 local function broadcastDestroy(record: ServerObject)
@@ -344,13 +390,15 @@ local function filterFor(state: PlayerState, ops: { any }): { any }
     while index <= #ops do
         local op = ops[index]
         if op == CREATE then
-            local id = ops[index + 3]
-            out[#out + 1] = op
-            -- A Create carries `2 + popcount(mask & ~nilMask)` trailing values;
-            -- the mask is at +4 and nilMask at +5 relative to the op.
-            local mask, nilMask = ops[index + 4], ops[index + 5]
+            -- The op is at +0, so classKey is +1, id +2, mask +3, nilMask +4,
+            -- and the values start at +5. Reading the id from +3 (as this once
+            -- did) copied the mask into the id slot and started the copy at the
+            -- mask, so a syncing player got a Create with no id and one value
+            -- short. `apply` reads the same layout at +1..+4; the two must agree.
+            local id = ops[index + 2]
+            local mask, nilMask = ops[index + 3], ops[index + 4]
             local count = popcount(bit32.band(mask, bit32.bnot(nilMask)))
-            for offset = 1, 4 + count do
+            for offset = 0, 4 + count do
                 out[#out + 1] = ops[index + offset]
             end
             if state.synced[id] then
@@ -428,7 +476,7 @@ local function sendSnapshotChunk(player: any, state: PlayerState)
     if not state.pending then return end
     local ops = {}
     local sent = 0
-    while state.chunkCursor <= #state.pending and sent < chunkSize() do
+    while state.chunkCursor <= #state.pending and sent < chunkSizeConfig do
         local id = state.pending[state.chunkCursor]
         state.chunkCursor += 1
         local record = nil
@@ -489,12 +537,6 @@ local function sendSnapshotChunk(player: any, state: PlayerState)
     end
 end
 
-function chunkSize(): number
-    local config = chunkConfig
-    return config or DEFAULT_CHUNK
-end
-local chunkConfig: number? = nil
-
 local function onReady(player: any)
     local state = players[player]
     if state and (state.syncing or state.pending == nil) and state.synced[1] ~= nil then
@@ -546,13 +588,31 @@ local function ensureRemote()
     return remote
 end
 
+--- Run `audit` on a wall clock, in debug only.
+---
+--- The cost of a pass is proportional to the number of live objects, so the
+--- ticker measures elapsed time instead of counting frames: a 20 Hz game and a
+--- 60 Hz game get the same audit frequency.
+local function auditTicker()
+    local elapsed = 0
+    return function(dt: number)
+        elapsed += dt or 0
+        if elapsed < auditSeconds then return end
+        elapsed = 0
+        Replication.audit()
+    end
+end
+
 --- Called once, after `Mint.started`, by the generated bootstrap.
 function Replication.start(options: any?)
     if started then return end
     started = true
     if options then
         if options.folder then folderName = options.folder end
-        if options.chunk then chunkConfig = options.chunk end
+        if options.chunk then chunkSizeConfig = options.chunk end
+        if options.rate then defaultRate = options.rate end
+        if options.maxBatchValues then maxBatchValues = options.maxBatchValues end
+        if options.audit ~= nil then auditSeconds = options.audit end
         if options.debug ~= nil then debug = options.debug end
     end
     local instance = ensureRemote()
@@ -566,6 +626,9 @@ function Replication.start(options: any?)
             end)
         end
         ensureFlush()
+        if debug and auditSeconds > 0 then
+            connections[#connections + 1] = RunService.Heartbeat:Connect(auditTicker())
+        end
     else
         connections[#connections + 1] = instance.OnClientEvent:Connect(function(ops)
             Replication.apply(ops)

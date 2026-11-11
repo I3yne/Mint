@@ -663,3 +663,50 @@ different ones. Writes through aliases (`local e = self; e.hp = 1`) and writes f
 other classes are invisible to a source scan by construction; they are the reason
 §3.6's debug desync auditor exists, and they are documented as a limit rather than
 promised away.
+
+## D074 — A batch is split on op boundaries, and a lone oversized op goes whole
+
+`replicationMaxBatchValues` is a ceiling on a *message*, not on an op. `send` walks the
+ops, measures each from its own mask minus nilMask, and starts a new message when
+adding the next op would exceed the limit. It never splits an op: `apply` parses the
+batch with a single forward walk that derives each op's length from its own header, so
+half a Create would be unreadable, and a receiver has no way to ask for the rest. One
+consequence is stated rather than hidden: an op larger than the limit (a Create with
+many fields, or a replicated table value near the remote's per-argument ceiling) still
+goes whole, because the alternative is a message that cannot be parsed at all. The
+test asserts this shape directly — two Creates over a limit of 8 become several
+messages, and each Create is still complete in exactly one of them.
+
+## D075 — The replication descriptor is mapped to the field, by a per-line remap
+
+A traceback through generated code must land on the line an author can edit. The
+replicated descriptor (`__mint_Rep.describe(id, "Enemy", { "hp" }, 20)`) is spliced
+into the prologue, which sits above every source line, and both existing mechanisms
+are blind to that position: `edits` records a *column* delta anchored to a source span
+(it cannot say "this whole generated line came from source line 12"), and `generated`
+covers only lines past the end of the source. So `SourceMap` gained `remap`, a list of
+`(generated line, source line)` consulted first by `lookup`, and the build points the
+descriptor's line at the first `@replicated` field *declared in this file*. An
+inherited field is deliberately not used: its `line` belongs to the parent's file while
+the map names this one, so blaming it would produce a correct-looking line number in
+the wrong file. The field is skipped when the map is empty, so a project that does not
+replicate keeps byte-identical map artifacts and no cache invalidation.
+
+## D076 — The client's `ClassName.` completion is driven by annotations, not the IR
+
+The plan asks for "schema-driven completion of replica API after `ClassName.` on the
+client". The one-file `mint schema` answer is the only schema the editor has while a
+buffer is being typed, and it cannot contain `replicationId`/`replicationIndex`: those
+are assigned by `replication::annotate_schemas` during a project build, and `mint
+schema` deliberately indexes one file and never builds the IR. Keying the completion
+off the key would therefore have offered nothing, in every real use, while every test
+that constructed a schema by hand would have passed. It keys off the same test the
+compiler uses — a `replicated` header annotation or a `replicated` field annotation —
+which the one-file schema does carry, and this was verified against real `mint schema`
+output on a replicated class rather than assumed.
+
+The completion is client-only and requires the declaring class to be `@server`,
+because the facade is what a client sees and a server file still has the class itself.
+That also makes it disjoint from the existing remote completion: a replicated class is
+`@server`, so it cannot be `@client` and declare server-to-client remotes, and the two
+lists can never both apply to one identifier.

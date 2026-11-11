@@ -11,6 +11,10 @@ use std::collections::BTreeSet;
 pub struct Insertion {
     pub offset: usize,
     pub text: String,
+    /// When set, the insertion *replaces* `offset..replace_end` rather than
+    /// being inserted at `offset`. Only the replication intrinsic needs this,
+    /// because it rewrites a whole call rather than adding around one.
+    pub replace_end: Option<usize>,
 }
 
 struct Write {
@@ -169,12 +173,13 @@ pub fn instrument(
         result.push(Insertion {
             offset: write.start,
             text: format!("do local {name} = self.{}; ", write.field),
+            replace_end: None,
         });
         let old_value = enum_fields
             .iter()
             .find(|(field, _)| field == &write.field)
             .map_or_else(|| name.clone(), |(_, ty)| format!("{name} :: {ty}"));
-        result.push(Insertion { offset: write.end, text: format!("; if self.{field} ~= {name} then if rawget(self :: any, \"{guard}\") then {warning} else self.{signal}:Fire(self.{field}, {old_value}) end end end", field = write.field) });
+        result.push(Insertion { offset: write.end, text: format!("; if self.{field} ~= {name} then if rawget(self :: any, \"{guard}\") then {warning} else self.{signal}:Fire(self.{field}, {old_value}) end end end", field = write.field), replace_end: None });
     }
     result.sort_by_key(|insert| insert.offset);
     Ok(result)

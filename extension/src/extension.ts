@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
-import { annotationCompletion, connectCompletion, parseRemoteIdentifier, planConnect, remoteCompletion } from './core/completion';
+import { annotationCompletion, connectCompletion, parseRemoteIdentifier, planConnect, remoteCompletion, replicaCompletion } from './core/completion';
 import { resolveRemoteClass } from './core/remoteClass';
 import { diagnosticMessage, parseDiagnostics, utf16Column, type MintDiagnostic } from './core/diagnostics';
 import { outputPath, parseTrace, resolveRojoPath, type RojoNode } from './core/navigation';
@@ -242,6 +242,26 @@ export function activate(context: vscode.ExtensionContext): void {
         `files indexed ${entries.length}; resolved ${resolved.schema ? `${resolved.schema.className} (${resolved.schema.side}) via ${resolved.via}` : `no class (${resolved.via})`}; ` +
         `known: ${resolved.known.join(', ') || 'none'}`);
       if (!resolved.schema) return [];
+      // On a client, the class the identifier names is reached through its
+      // generated facade, whose surface is the replica API rather than the
+      // class's own members. Offered before the remote list because the two
+      // never overlap: a replicated class is `@server`, so it cannot be
+      // `@client` and declare server-to-client remotes.
+      const replica = replicaCompletion(line, position.character, resolved.schema, own.side);
+      if (replica) {
+        output.appendLine(`[completion] ${replica.className}: ${replica.items.length} replica member(s) ${replica.items.map((item) => item.name).join(', ')}`);
+        const replicaRange = new vscode.Range(position.line, replica.replaceStart, position.line, replica.replaceEnd);
+        return replica.items.map((entry) => {
+          const item = new vscode.CompletionItem(entry.name, vscode.CompletionItemKind.Property);
+          item.detail = `${replica.className}.${entry.name}${entry.detail}`;
+          item.documentation = new vscode.MarkdownString(
+            `The replica facade for \`${replica.className}\`, as a client sees it. Fields are read-only here; reach a replica through \`getById\` or \`onEach\`.`);
+          item.range = replicaRange;
+          item.filterText = entry.name;
+          item.sortText = `0_${entry.name}`;
+          return item;
+        });
+      }
       const plan = remoteCompletion(line, position.character, resolved.schema, own.side);
       if (!plan) {
         // The class was found but nothing can be offered: either the name is

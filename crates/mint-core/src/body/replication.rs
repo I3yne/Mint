@@ -207,6 +207,87 @@ impl Visitor for Collector<'_> {
     }
 }
 
+/// `replicate(<field>)` written as a statement, which the parser represents as a
+/// variable expression rather than a call node (the same reason the `table.*`
+/// scan lives on `visit_var_expression`).
+///
+/// Returns the field name and the byte range of the whole statement, or an
+/// error position when the form is malformed and the caller must report
+/// MINT1208.
+pub fn explicit_marks(body: &str, fields: &[String]) -> (Vec<(String, usize, usize)>, Option<usize>) {
+    let ast = full_moon::parse(body).expect("resolved body already parsed");
+    let mut found: Vec<(String, usize, usize)> = Vec::new();
+    let mut misuse: Option<usize> = None;
+    struct Scan<'a> {
+        fields: &'a [String],
+        found: Vec<(String, usize, usize)>,
+        misuse: Option<usize>,
+    }
+    impl Scan<'_> {
+        /// Classify one `replicate(...)` occurrence. `args` is None when the
+        /// call shape itself is wrong (no parentheses, not a call at all).
+        fn record(
+            &mut self,
+            prefix: &Prefix,
+            args: Option<&FunctionArgs>,
+            start: usize,
+            end: usize,
+        ) {
+            let Prefix::Name(root) = prefix else { return };
+            if root.token().to_string() != "replicate" {
+                return;
+            }
+            let Some(args) = args else {
+                self.misuse = self.misuse.or(Some(start));
+                return;
+            };
+            let FunctionArgs::Parentheses { arguments, .. } = args else {
+                self.misuse = self.misuse.or(Some(start));
+                return;
+            };
+            // Exactly one argument, and it must be a replicated field of this
+            // class. Anything else is a diagnostic rather than a silent no-op.
+            let names = arguments.iter().collect::<Vec<_>>();
+            let [Expression::Var(var)] = names.as_slice() else {
+                self.misuse = self.misuse.or(Some(start));
+                return;
+            };
+            let field = match var {
+                Var::Name(name) => {
+                    let bare = name.token().to_string();
+                    self.fields.iter().find(|f| **f == bare).cloned()
+                }
+                // `self.loot` has exactly one suffix: the direct form.
+                _ => direct_field(var, self.fields),
+            };
+            match field {
+                Some(field) => self.found.push((field, start, end)),
+                None => self.misuse = self.misuse.or(Some(start)),
+            }
+        }
+    }
+    impl Visitor for Scan<'_> {
+        /// `replicate(...)` in expression position, and as a bare statement,
+        /// which full_moon represents as a function call.
+        fn visit_function_call(&mut self, call: &FunctionCall) {
+            let Some((start, end)) = call.range() else { return };
+            let suffixes = call.suffixes().collect::<Vec<_>>();
+            let args = match suffixes.first() {
+                Some(Suffix::Call(full_moon::ast::Call::AnonymousCall(args))) => Some(args.as_ref()),
+                _ => None,
+            };
+            // A method-style `replicate:x()` is not the intrinsic.
+            if matches!(suffixes.first(), Some(Suffix::Call(full_moon::ast::Call::MethodCall(_)))) {
+                return;
+            }
+            self.record(call.prefix(), args, start.bytes(), end.bytes());
+        }
+    }
+    let mut scan = Scan { fields, found: Vec::new(), misuse: None };
+    scan.visit_ast(&ast);
+    (scan.found, scan.misuse)
+}
+
 /// Every write to `fields` in `body`, in source order.
 pub fn collect(body: &str, fields: &[String]) -> Vec<Write> {
     if fields.is_empty() {
@@ -284,6 +365,32 @@ mod tests {
         let fields = vec!["hp".to_owned()];
         let writes = collect("self.hp, x = 1, 2", &fields);
         assert!(writes.iter().any(|w| w.multiple));
+    }
+
+    #[test]
+    fn finds_replicate_on_a_field_and_rejects_misuse() {
+        let fields = vec!["loot".to_owned()];
+        let (marks, misuse) = explicit_marks("replicate(self.loot)", &fields);
+        assert_eq!(marks.len(), 1, "self form is found");
+        assert_eq!(marks[0].0, "loot");
+        assert!(misuse.is_none());
+
+        let (marks, misuse) = explicit_marks("replicate(loot)", &fields);
+        assert_eq!(marks.len(), 1, "bare form is found");
+        assert_eq!(marks[0].0, "loot");
+        assert!(misuse.is_none());
+
+        let (marks, misuse) = explicit_marks("replicate(1)", &fields);
+        assert!(marks.is_empty());
+        assert!(misuse.is_some(), "a non-field argument is a misuse");
+
+        let (marks, misuse) = explicit_marks("replicate(self.other)", &fields);
+        assert!(marks.is_empty());
+        assert!(misuse.is_some(), "a field that does not replicate is a misuse");
+
+        let (marks, misuse) = explicit_marks("replicate(self.loot, 1)", &fields);
+        assert!(marks.is_empty());
+        assert!(misuse.is_some(), "two arguments is a misuse");
     }
 
     #[test]

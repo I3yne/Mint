@@ -365,6 +365,116 @@ do
     equal(Replication.stats().desyncs, 1, "the counter counts the warning once")
 end
 
+print("P5: release allocates no shadow and audits nothing")
+do
+    -- The auditor and the shadow copy are the two pieces of debug-only work on a
+    -- replicated object. A release build must not do either, because a project
+    -- that ships debug instrumentation by accident pays for it forever.
+    local Replication = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    Replication.setDebug(false)
+    local class = { __repId = 7, __repName = "Enemy" }
+    Replication.mark(class)
+    local object = setmetatable({ hp = 1 }, class)
+    Replication.register(object)
+    equal(Replication.audit(), 0, "audit is a no-op in release")
+    equal(Replication.stats().audits, 0, "and does not even count a pass")
+    object.hp = 999 -- an uninstrumented write would be a desync in debug
+    equal(Replication.audit(), 0, "a desync is not detected in release")
+end
+
+print("P5: a batch larger than the limit is split on op boundaries")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    -- A limit of 8 values holds exactly one Create of one field (5 header values
+    -- plus 1), so two Creates must become two messages. An op is never split: a
+    -- half-Create would be unparseable on the far side.
+    Replication.start({ folder = "MintRemotes", chunk = 50, maxBatchValues = 8 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = Replication.mark(class)
+    local remote = env.replicatedStorage.children[1].children[1]
+    remote.onServerEvent({})
+    for index = 1, 2 do
+        local object = setmetatable({ hp = index }, class)
+        Replication.register(object)
+    end
+    Replication.flush()
+    check(#remote.sent > 2, "two Creates over the limit became several messages")
+    local creates = 0
+    for _, message in ipairs(remote.sent) do
+        local ops = message.ops
+        if ops[1] == 1 then creates += 1 end
+        check(#ops <= 8, "no message exceeds the value limit (" .. #ops .. ")")
+    end
+    equal(creates, 2, "each Create is still whole, in its own message")
+end
+
+print("P3: a syncing player's filtered batch keeps every Create intact")
+do
+    -- `filterFor` runs for a player still receiving its snapshot, and its output
+    -- is parsed by `apply`, so a Create must survive it byte for byte. It used to
+    -- read the id from the mask slot (`+3` rather than `+2`), so it stored
+    -- `synced[mask]`, mistook the nilMask for the mask and the first value for the
+    -- nilMask, and advanced 5 + popcount(garbage) values — landing past the Create
+    -- and silently truncating the rest of the batch. Measured on this scenario:
+    -- the old code sent 5 values for two Creates and dropped the second object
+    -- entirely; the correct batch is 14.
+    local Replication, env = loadRuntime(true, true)
+    Replication.reset()
+    Replication.setDebug(true)
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    -- One chunk holds 50 objects, so 60 pending leaves the player syncing after
+    -- the first chunk arrives.
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    for index = 1, 60 do
+        Replication.register(setmetatable({ hp = index, pos = index }, class))
+    end
+    Replication.flush()
+    local remote = env.replicatedStorage.children[1].children[1]
+    local player = {}
+    remote.onServerEvent(player)
+    local afterReady = #remote.sent
+    check(afterReady >= 1, "the snapshot sends at least one chunk")
+
+    -- Two objects created while the player is still syncing: this batch reaches
+    -- them only through the filter.
+    local lateA = setmetatable({ hp = 99, pos = 77 }, class)
+    local lateB = setmetatable({ hp = 55, pos = 66 }, class)
+    Replication.register(lateA)
+    Replication.register(lateB)
+    Replication.flush()
+    check(#remote.sent > afterReady, "the filtered batch is sent")
+    local ops = remote.sent[#remote.sent].ops
+    equal(#ops, 14, "both Creates survive the filter (2 x 5 header + 2 values)")
+    equal(ops[1], 1, "the first op is a CREATE")
+    equal(ops[2], 7, "the class key")
+    equal(ops[3], lateA.__mintReplicated, "the first id, not the mask")
+    check(bit32.band(ops[4], 3) == 3, "both fields are in the mask")
+    equal(ops[5], 0, "no nil fields")
+    equal(ops[6], 99, "the first value")
+    equal(ops[7], 77, "the second value")
+    -- The second Create is what the off-by-one dropped: it never appeared at all.
+    equal(ops[8], 1, "the second op is also a CREATE")
+    equal(ops[10], lateB.__mintReplicated, "with its own id")
+    equal(ops[13], 55, "and its own values")
+    equal(ops[14], 66, "including the last one")
+end
+
+print("P5: config overrides reach the runtime")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "Custom", chunk = 7, rate = 5, maxBatchValues = 99, audit = 0 })
+    local folder = env.replicatedStorage:FindFirstChild("Custom")
+    check(folder ~= nil, "the folder name comes from the config")
+end
+
 print(string.format("%d checks, %d failed", checks, failures))
 if failures > 0 then
     error(string.format("%d replication checks failed", failures))

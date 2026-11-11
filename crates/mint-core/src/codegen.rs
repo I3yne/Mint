@@ -314,6 +314,24 @@ pub(crate) fn file_type_aliases(class: &ParsedClass, source: &str) -> Vec<String
     }
     aliases
 }
+/// Globals for a body being resolved. `replicate` is only defined inside a
+/// class that replicates: elsewhere it stays an ordinary unknown name, so the
+/// intrinsic cannot quietly capture a name a project was already using.
+fn known_globals_for(replicated: bool) -> std::borrow::Cow<'static, [String]> {
+    if !replicated {
+        return std::borrow::Cow::Borrowed(known_globals().as_slice());
+    }
+    static WITH_REPLICATE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    std::borrow::Cow::Borrowed(
+        WITH_REPLICATE.get_or_init(|| {
+            let mut names = known_globals().clone();
+            names.push("replicate".to_owned());
+            names
+        })
+        .as_slice(),
+    )
+}
+
 fn known_globals() -> &'static Vec<String> {
     static GLOBALS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     GLOBALS.get_or_init(|| {
@@ -1401,6 +1419,10 @@ pub fn compile_project(
         .filter(|f| f.is_static)
         .map(|f| f.name.clone())
         .collect::<Vec<_>>();
+    let replicating = runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.replicated.is_some());
+    let globals = known_globals_for(replicating);
     let static_context = ResolveContext {
         fields: &field_names,
         methods: &public_methods,
@@ -1408,7 +1430,7 @@ pub fn compile_project(
         static_fields: &static_fields,
         static_methods: &static_methods,
         file_locals: &file_locals,
-        known_globals: known_globals(),
+        known_globals: &globals,
         class_name: name,
         parent_name: if parent.is_some() {
             "__mint_parent"
@@ -1722,7 +1744,7 @@ pub fn compile_project(
             static_fields: &static_fields,
             static_methods: &static_methods,
             file_locals: &scoped_locals,
-            known_globals: known_globals(),
+            known_globals: &globals,
             class_name: name,
             parent_name: if parent.is_some() {
                 "__mint_parent"
@@ -1915,6 +1937,39 @@ pub fn compile_project(
                 .iter()
                 .map(|field| field.name.clone())
                 .collect();
+            // `replicate(f)` is the escape hatch for writes the compiler cannot
+            // see. It is recognized here, where the field list is known, so a
+            // misuse is a diagnostic rather than a call to a name that happens
+            // to exist (3.2.11).
+            let (marks, misuse) = crate::body::replication::explicit_marks(rewritten_body, &names);
+            if let Some(offset) = misuse {
+                let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, mapped, mapped + 1),
+                    "MINT1208",
+                    "`replicate(...)` takes one replicated field of this class",
+                    "write `replicate(loot)` with a field declared `@replicated` in this class",
+                ));
+            }
+            for (field, start, end) in marks {
+                let Some(known) = replicated.fields.iter().find(|f| f.name == field) else {
+                    continue;
+                };
+                // Replace the intrinsic with the mark it stands for. The ranges
+                // come from the same rewritten body, so an insertion at `start`
+                // and `end` keeps every later line number intact.
+                // Replace the whole call. The span is exact, so the statement
+                // becomes the mark with no wrapper and no stray `end`.
+                inserts.push(crate::body::reactive::Insertion {
+                    offset: start,
+                    text: format!("do __rmark(self, {}) end", known.index),
+                    // The replaced range is consumed, which no other insertion
+                    // does; `end` carries it so the loop can skip the original.
+                    replace_end: Some(end),
+                });
+            }
             let writes = crate::body::replication::collect(rewritten_body, &names);
             if let Some(write) = writes.iter().find(|write| write.multiple) {
                 let mapped = body_map.get(write.start).copied().unwrap_or(f.body.start);
@@ -1946,6 +2001,7 @@ pub fn compile_project(
                     inserts.push(crate::body::reactive::Insertion {
                         offset: write.start,
                         text: format!("do local {} = self.{}; ", &old, write.field),
+                        replace_end: None,
                     });
                     inserts.push(crate::body::reactive::Insertion {
                         offset: write.end,
@@ -1953,6 +2009,7 @@ pub fn compile_project(
                             "; if self.{field} ~= {old} then __rmark(self, {bit}) end end",
                             field = write.field
                         ),
+                        replace_end: None,
                     });
                 } else {
                     // In-place writes and mutating calls cannot be compared by
@@ -1960,18 +2017,39 @@ pub fn compile_project(
                     inserts.push(crate::body::reactive::Insertion {
                         offset: write.start,
                         text: format!("do __rmark(self, {bit}) end; "),
+                        replace_end: None,
                     });
                 }
             }
         }
+        // Insertions come from two passes (reactive and replication), so the
+        // order is not guaranteed. Sorting by offset — with a replacement ahead
+        // of anything else at the same offset — is what makes the reverse walk
+        // below keep earlier offsets valid.
+        inserts.sort_by(|a, b| {
+            a.offset
+                .cmp(&b.offset)
+                .then_with(|| b.replace_end.is_some().cmp(&a.replace_end.is_some()))
+        });
         let mut body_text = rewritten_body.to_owned();
         for insert in inserts.iter().rev() {
             let mapped = body_map.get(insert.offset).copied().unwrap_or(f.body.end);
-            body_text.insert_str(insert.offset, &insert.text);
-            body_map.splice(
-                insert.offset..insert.offset,
-                std::iter::repeat_n(mapped, insert.text.len()),
-            );
+            match insert.replace_end {
+                Some(end) => {
+                    body_text.replace_range(insert.offset..end, &insert.text);
+                    body_map.splice(
+                        insert.offset..end,
+                        std::iter::repeat_n(mapped, insert.text.len()),
+                    );
+                }
+                None => {
+                    body_text.insert_str(insert.offset, &insert.text);
+                    body_map.splice(
+                        insert.offset..insert.offset,
+                        std::iter::repeat_n(mapped, insert.text.len()),
+                    );
+                }
+            }
         }
         edits.push(Edit {
             start: f.body.start,

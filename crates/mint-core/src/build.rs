@@ -1059,6 +1059,37 @@ pub fn build_report_with_mode(
                     }
                 }
             }
+            // A replicated class gains a generated descriptor in the prologue:
+            // `Enemy.__repId = 1234; ... __mint_Rep.describe(1234, "Enemy", { "hp" }, 20);`.
+            // Because the prologue is spliced in above the body, every byte of it
+            // maps to line 1, so a traceback through `describe` would blame
+            // `--!strict`. Point that line at the first `@replicated` field
+            // instead — the line an author edits, and the one whose name is wrong
+            // in the descriptor when the spec is wrong. Only for a class that
+            // actually replicates; everything else is untouched.
+            let class_name = class
+                .header
+                .schema
+                .class_name
+                .clone()
+                .unwrap_or_else(|| class.header.schema.name.clone());
+            if class.header.kind == crate::parser::FileKind::Class
+                && let Some(replicated) = replicated.for_class(&class_name)
+                // Only a field declared *in this file*: an inherited field's
+                // line belongs to the parent's source, and the map names this
+                // file. With no field of its own the descriptor stays on line 1,
+                // which is the header — the next best line to blame.
+                && let Some(field) = replicated.fields.iter().find(|f| f.owner == class_name)
+            {
+                let marker = format!("__mint_Rep.describe({}, ", replicated.id);
+                if let Some((line, _)) = output
+                    .lines()
+                    .enumerate()
+                    .find(|(_, text)| text.contains(&marker))
+                {
+                    map.remap_line(line + 1, field.line);
+                }
+            }
             let map = serde_json::to_string_pretty(&map).expect("source map serializes");
             crate::storage::Artifact {
                 version: 1,
@@ -1249,13 +1280,17 @@ pub fn build_report_with_mode(
                 if config.mode == crate::config::Mode::Debug {
                     contents.push_str("Replication.setDebug(true)\n");
                 }
-                let chunk = replicated
-                    .replicated_classes
-                    .first()
-                    .map_or(50, |class| class.chunk);
+                // The config value is the project-wide default; a class-level
+                // `@replicated(chunk = n)` overrides it per class, which the
+                // runtime applies from each class's own descriptor.
                 contents.push_str(&format!(
-                    "Replication.start({{ folder = \"{folder}\", chunk = {chunk} }})\n",
+                    "Replication.start({{ folder = \"{folder}\", chunk = {chunk}, \
+                     rate = {rate}, maxBatchValues = {max_values}, audit = {audit} }})\n",
                     folder = remote_config.folder,
+                    chunk = config.replication_snapshot_chunk,
+                    rate = config.replication_rate,
+                    max_values = config.replication_max_batch_values,
+                    audit = config.replication_audit,
                 ));
             }
             contents.push_str(&format!(

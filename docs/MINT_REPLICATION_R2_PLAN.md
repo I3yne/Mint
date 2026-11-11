@@ -204,11 +204,11 @@ Unknown keys keep failing with did-you-mean; include these in the cache key.
 **Accept:** e2e green in debug and release; both solvers clean for facades and replicas.
 
 ### P5: Desync auditor, config, polish
-- [ ] Auditor (debug only), config keys, `Replication.audit()`, stats; verify release builds contain no shadow/auditor code (golden/text test).
+- [x] Auditor (debug only), config keys, `Replication.audit()`, stats; verify release builds contain no shadow/auditor code (golden/text test).
 **Accept:** tests that deliberately mutate through an alias trigger exactly one warning.
 
 ### P6: Tooling
-- [ ] `mint check`/source maps blame the `@replicated` field line for generated spec errors; extension grammar for `@replicated(...)` and `replicate(...)`, snippets (`replicated-class`, `replicated-var`), schema-driven completion of replica API after `ClassName.` on the client; `Mint: Map Roblox error` still works for facade traces. Node tests and VSIX packaging stay green.
+- [x] `mint check`/source maps blame the `@replicated` field line for generated spec errors; extension grammar for `@replicated(...)` and `replicate(...)`, snippets (`replicated-class`, `replicated-var`), schema-driven completion of replica API after `ClassName.` on the client; `Mint: Map Roblox error` still works for facade traces. Node tests and VSIX packaging stay green.
 
 ### P7: Example
 - [ ] Extend `examples/combat` (or `examples/shop`): server `Enemy` (hp, state enum, position-like Vector3, loot array), spawner using Pool, client `EnemyView` using `Enemy.onEach`, a second client scenario in the Lune e2e. Rojo build, `mint check` clean, debug/release.

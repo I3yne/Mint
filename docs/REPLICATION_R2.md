@@ -101,7 +101,13 @@ a `nil` inside an array truncates it in Luau. Values follow in field-index order
 an index into a sorted list: a sorted index would change the generated files of
 unrelated classes whenever a class is added, and Round 1 forbids that churn.
 
-Batches larger than `replicationMaxBatchValues` are split, order preserved.
+Batches larger than `replicationMaxBatchValues` are split **on op boundaries**, order
+preserved (D074). Each op's length comes from its own header — `5 + popcount(mask &
+~nilMask)` for a Create, `4 + ...` for an Update, 2 for a Destroy, 1 for
+`SNAPSHOT_DONE` — so a receiver never has to look past one op to size it. An op is
+never split: an Update's values follow a header whose mask is also in the array, so
+half an Update cannot be read. A single op larger than the limit therefore goes whole,
+which is the one case where a message can exceed the configured ceiling.
 
 ## 5. Joining
 

@@ -1,7 +1,14 @@
 /** Public, versioned subset of `mint schema` consumed by editor features. */
 export interface Parameter { name: string; type: string | null; default?: string | null }
 export interface Signal { name: string; params: Parameter[]; line: number }
-export interface Field { name: string; type: string | null; private: boolean; static: boolean; reactive: boolean; line: number }
+export interface Field {
+  name: string; type: string | null; private: boolean; static: boolean; reactive: boolean; line: number;
+  annotations?: string[];
+  /** Bit position in the replication field mask; present only on a replicated field. */
+  replicationIndex?: number;
+  /** Type implied by a `:=` initializer, when it can be inferred. */
+  inferredType?: string;
+}
 /** Present only on a `@remote` method; filled from the annotation, the IR, or both. */
 export interface RemoteInfo {
   qualifiedName: string;
@@ -16,6 +23,10 @@ export interface Method {
 export interface MintSchema {
   schemaVersion: number; name: string; file: string; side: 'shared' | 'server' | 'client';
   className: string | null; parent: string; fields: Field[]; signals: Signal[]; methods: Method[];
+  /** Header annotations (`server`, `replicated`, …), from the one-file schema. */
+  annotations?: string[];
+  /** Wire class key; present only when this class replicates. */
+  replicationId?: number;
 }
 /**
  * Parse the JSON printed by `mint schema`.
