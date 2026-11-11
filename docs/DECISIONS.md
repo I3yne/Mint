@@ -710,3 +710,54 @@ because the facade is what a client sees and a server file still has the class i
 That also makes it disjoint from the existing remote completion: a replicated class is
 `@server`, so it cannot be `@client` and declare server-to-client remotes, and the two
 lists can never both apply to one identifier.
+
+## D077 — the client replica facade is not generated yet; P7 cannot compile
+
+**Found by P7, by inspection, not by a test run** (no toolchain; see PROGRESS.md).
+
+`docs/REPLICATION_R2.md` §5 and `docs/LANGUAGE.md` document the client surface of a
+replicated class as `Enemy.onEach`, `Enemy.getAll`, `Enemy.getById`, `Enemy.count`,
+`Enemy.Added`/`Removed`, and per-replica `<Field>Changed`/`Destroyed`. `EnemyView.mint`
+is written against that surface.
+
+**None of it is emitted.** Every consumer of a class's `ReplicatedClass` in
+`codegen.rs` is server-side:
+
+| Site | What it does |
+|---|---|
+| 1424, 2784 | decide whether to emit `__rregister` / the register call |
+| 1934 | lower `replicate(f)` into a mark |
+| 2330 | stamp `__repId` / `__repName` |
+| 2399, 2419 | emit `__runregister` in `Destroy` |
+
+`build.rs` starts the runtime on both sides but never touches a class. `getById` and
+`onEach` appear in exactly three places in the tree — `replication.rs`'s
+`RESERVED_NAMES`, the runtime's own API, and the runtime test — and never in emitted
+code. So a `.mint` client that writes `Enemy.onEach(...)` compiles to a call on a
+table that has no such member.
+
+**Decision: the facade is required for P7 and is a P2 completion item, not a P7
+polish item.** The shape, so it can be implemented without re-deriving it:
+
+- For a replicated class on a **client** build, emit the class module as a facade:
+  the table gains `onEach(fn)`, `getAll()`, `getById(id)`, `count()`, and the
+  `Added`/`Removed` signals, each a thin forward to the `Replication` module already
+  required by the bootstrap (`Replication.onEach(classKey, fn)`, etc.).
+- `new`, the instance methods, and any `@remote`-less server member stay **absent**,
+  which is what makes a client call a `MINT1010` rather than a runtime nil error.
+- A replica value is a plain table with `Id`, the replicated fields, and the
+  `<Field>Changed`/`Destroyed` signals; the runtime already builds exactly that
+  (`Replication.luau:679`, `:866`).
+- On a **server** build the class is unchanged — a server never gets the facade.
+
+**`count` is missing from `RESERVED_NAMES`** (which is 7 long: `Id`, `Destroyed`,
+`Added`, `Removed`, `getAll`, `getById`, `onEach`). With the facade implemented, a
+replicated field named `count` would shadow `count()` on the replica or the facade.
+Add it — that is a one-word change to the array and a test — but it belongs with the
+facade work, because until the facade exists the collision is not observable.
+
+**Consequence for this branch:** `examples/combat` as written will not pass
+`mint check` / `luau-lsp analyze` until the facade exists, because `EnemyView.mint`
+calls `onEach`, `count`, `getAll`, `getById` and `Added`. P7 is therefore blocked on a
+P2 gap, and the P7 `[~]` in the plan is accurate for that reason as well as for the
+missing toolchain.
