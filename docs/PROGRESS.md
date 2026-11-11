@@ -914,7 +914,8 @@ run, in this order, stopping at the first failure:
 5. Then Studio S39–S41 (happy path, late join, client-write enforcement).
 
 **Known-expected outcome of step 4:** `examples/combat/src/client/EnemyView.mint` now
-has a real target (`out/shared/client/EnemyReplica.luau`), so `Enemy.onEach`,
+has a real target (`out/shared/server/EnemyReplica.luau` — the folder mirrors the
+`.mint` file's location below `src`, not the *consumer's* side), so `Enemy.onEach`,
 `.count`, `.getAll`, `.getById` should resolve. If luau-lsp rejects them, the first
 thing to check is that the facade's emitted path matches what `require_for` computed —
 that is the one place the two halves could disagree.
