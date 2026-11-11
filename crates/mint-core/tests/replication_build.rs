@@ -1068,3 +1068,60 @@ fn a_server_may_still_assign_its_own_replicated_field() {
         .build()
         .unwrap_or_else(|error| panic!("a server assigning its own field must build: {error}"));
 }
+
+// ---------------------------------------------------------------------------
+// Line preservation
+// ---------------------------------------------------------------------------
+//
+// Source maps and `Mint: Map Roblox error` both translate a generated line back
+// to a `.mint` line. The write-capture rewrite injects `__rmark(self, n)` after a
+// write, and if it ever emitted a *newline* doing so, every generated line below
+// the first write would shift and every trace would blame the wrong line. The
+// rewrite is inline (`do ... end` on the same line), so this holds by design --
+// this test is what keeps it from being broken by a future edit.
+
+#[test]
+fn every_generated_line_keeps_its_source_line() {
+    let body =
+        replicated_with_body("func Damage(amount: number)\n    hp -= amount\n    loot = {}\nend");
+    let project = Project::new("line-preserve", &[("Enemy.mint", &body)]);
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("build must succeed: {error}"));
+    let generated = project.read("out/server/Enemy.luau");
+
+    // Each of these appears on exactly one source line, and the rewrite must not
+    // have moved the generated occurrence off it. `line_of` is 1-based.
+    let line_of = |needle: &str| -> usize {
+        generated
+            .lines()
+            .position(|line| line.contains(needle))
+            .map(|index| index + 1)
+            .unwrap_or_else(|| panic!("`{needle}` is not in the generated file"))
+    };
+    let source_line_of = |needle: &str| -> usize {
+        body.lines()
+            .position(|line| line.contains(needle))
+            .map(|index| index + 1)
+            .unwrap_or_else(|| panic!("`{needle}` is not in the source"))
+    };
+
+    for needle in ["hp -= amount", "loot = {}"] {
+        assert_eq!(
+            line_of(needle),
+            source_line_of(needle),
+            "`{needle}` moved: the rewrite must not add newlines"
+        );
+    }
+
+    // The mark call has to be on the same line as the write it follows, or the
+    // error it produces would point at the wrong statement.
+    let marked = generated
+        .lines()
+        .find(|line| line.contains("hp -= amount"))
+        .expect("the damage line");
+    assert!(
+        marked.contains("__rmark"),
+        "the mark for `hp -= amount` belongs on its own line, got: {marked}"
+    );
+}

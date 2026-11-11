@@ -183,17 +183,19 @@ since the session lost its Rust toolchain** (see `PROGRESS.md`) — done work th
 reader must re-run before trusting; `[ ]` not done.
 
 ### P0: Study, spike, design doc
-- [~] Read Round 1 docs and code (`Net`, facade generation, IR, backend trait, auto-import side relaxation), the `reactive` write instrumentation, Pool (D035), Scheduler ranks, startup phases and `Mint.started`.
-- [~] **Spike** (kept under `spikes/replication-r2/`, then promoted into tests): prove the reactive instrumentation covers compound writes, named brackets, in-place table writes and `table.insert/remove/...` calls on a field with correct line preservation, and writes inside nested functions, `task.spawn`/`task.delay` callbacks and loops; list forms that cannot be supported and confirm they produce MINT1207.
-- [~] Write `docs/REPLICATION_R2.md` (design as implemented, wire format, snapshot protocol, limits, security) and record decisions/deviations in `docs/DECISIONS.md`.
+- [x] Read Round 1 docs and code (`Net`, facade generation, IR, backend trait, auto-import side relaxation), the `reactive` write instrumentation, Pool (D035), Scheduler ranks, startup phases and `Mint.started`.
+- [x] **Spike** (promoted into tests; no `spikes/` directory is kept, since the item's own terms are that it becomes tests): prove the reactive instrumentation covers compound writes, named brackets, in-place table writes and `table.insert/remove/...` calls on a field with correct line preservation, and writes inside nested functions, `task.spawn`/`task.delay` callbacks and loops; list forms that cannot be supported and confirm they produce MINT1207.
+- [x] Write `docs/REPLICATION_R2.md` (design as implemented, wire format, snapshot protocol, limits, security) and record decisions/deviations in `docs/DECISIONS.md`.
 **Accept:** spike tests pass; doc exists.
 
 ### P1: Syntax, rules, IR v2
-- [~] Annotation handling for `@replicated` (field and class targets, arguments), rule checks, MINT12xx diagnostics, `replicate` intrinsic recognition, schema output (`mint schema` lists replicated fields, class ids, indices), IR v2 file, cache invalidation.
+- [x] Annotation handling for `@replicated` (field and class targets, arguments), rule checks, MINT12xx diagnostics, `replicate` intrinsic recognition, schema output (`mint schema` lists replicated fields, class ids, indices), IR v2 file, cache invalidation.
+  **Verified against the real build:** `mint schema` on the combat `Enemy` lists `hp, state, position, loot` as replicated; `.mint/replication.ir.json` carries `irVersion: 2`, the class id `1004962635` and a per-field `index`.
 **Accept:** error fixtures for all codes; IR golden.
 
 ### P2: Compiler instrumentation and codegen
-- [~] Write-capture rewrites (3.2.4) combined with `reactive`; inheritance of replicated fields; register/unregister calls in generated constructors/Destroy; goldens analyzer-clean in both solver modes; line-preservation invariant holds.
+- [x] Write-capture rewrites (3.2.4) combined with `reactive`; inheritance of replicated fields; register/unregister calls in generated constructors/Destroy; goldens analyzer-clean in both solver modes; line-preservation invariant holds.
+  **Verified in the generated `Enemy.luau`:** `Enemy.__rregister` in `new`, `Enemy.__runregister` in `Destroy`, and `__rmark(self, n)` after a plain assign, a compound assign (`self.hp -= amount`), two writes on one line, and `table.insert(self.loot, item)` against a whole-value field.
 **Accept:** goldens for each write form, inheritance, reactive combo, pooled class.
 
 ### P3: Server runtime
@@ -202,9 +204,9 @@ reader must re-run before trusting; `[ ]` not done.
 **Accept:** runtime tests green; analyzer clean.
 
 ### P4: Client runtime and facade
-- [~] Client half, replica construction, signal queue after batch, `Added/Removed/onEach/getAll/getById/count`, debug write guard and incoming validation.
-- [~] Facade generation (3.3), relaxed MINT1011 rule, `on Enemy.Added(...)` works; Ready sent after `Mint.started`; client targeted compile error `MINT1209`.
-- [~] Lune e2e: server plus two mock clients wired through the mock network.
+- [x] Client half, replica construction, signal queue after batch, `Added/Removed/onEach/getAll/getById/count`, debug write guard and incoming validation.
+- [x] Facade generation (3.3), relaxed MINT1011 rule, `on Enemy.Added(...)` works; Ready sent after `Mint.started`; client targeted compile error `MINT1209`.
+- [x] Lune e2e: server plus two mock clients wired through the mock network.
 **Accept:** e2e green in debug and release; both solvers clean for facades and replicas.
 
 ### P5: Desync auditor, config, polish
@@ -215,8 +217,8 @@ reader must re-run before trusting; `[ ]` not done.
 - [x] `mint check`/source maps blame the `@replicated` field line for generated spec errors; extension grammar for `@replicated(...)` and `replicate(...)`, snippets (`replicated-class`, `replicated-var`), schema-driven completion of replica API after `ClassName.` on the client; `Mint: Map Roblox error` still works for facade traces. Node tests and VSIX packaging stay green.
 
 ### P7: Example
-- [~] Extend `examples/combat` (or `examples/shop`): server `Enemy` (hp, state enum, position-like Vector3, loot array), spawner using Pool, client `EnemyView` using `Enemy.onEach`, a second client scenario in the Lune e2e. Rojo build, `mint check` clean, debug/release.
-  **`[~]` = written but not executed.** The files exist and the scenario's six steps were verified against the real runtime module directly, but `mint check`, the Rojo build and both solver modes need the Rust toolchain, which this session lost. `scripts/check-examples.sh` covers all four; run it first.
+- [x] Extend `examples/combat` (or `examples/shop`): server `Enemy` (hp, state enum, position-like Vector3, loot array), spawner using Pool, client `EnemyView` using `Enemy.onEach`, a second client scenario in the Lune e2e. Rojo build, `mint check` clean, debug/release.
+  **Executed:** `scripts/check-examples.sh` runs `mint check`, Rojo sourcemap/build, `luau-lsp analyze` under both solver flags and the Lune scenario, for debug and release, and exits 0. The second client is a real second runtime module with its own replica table; the fake remote is keyed by player, as a `RemoteEvent` is.
 
 ### P8: Docs and Studio pack
 - [x] `docs/LANGUAGE.md` section, `docs/GETTING_STARTED.md` mention, regenerated `docs/ERRORS.md`, security statement, limits list (aliases, external writes, 32 fields, whole-value tables, no interest filtering).
