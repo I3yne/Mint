@@ -1550,7 +1550,12 @@ print("server objects:", stats.objects, "ops:", stats.ops, "batches:", stats.bat
 
 ```lua
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Enemy = require(ReplicatedStorage.SharedContent.Shared.Enemy)
+-- The facade, not the class: a `@server` class compiles into the server half,
+-- which a client cannot require. `mint build` writes the replica facade to
+-- `shared/<the .mint file's folder below src>/<Class>Replica.luau`, and Rojo maps
+-- `out/shared` to `ReplicatedStorage.SharedContent`. Measured from the generated
+-- `EnemyView.luau`, which requires exactly this path.
+local Enemy = require(ReplicatedStorage.SharedContent.server.EnemyReplica)
 local seen = 0
 Enemy.onEach(function(e)
     seen += 1

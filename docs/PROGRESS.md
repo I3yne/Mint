@@ -656,10 +656,17 @@ read-only client replicas. Plan: `docs/MINT_REPLICATION_R2_PLAN.md`. Design as
 implemented: `docs/REPLICATION_R2.md`. Milestones P0 to P8; Studio checks are S39 and
 up in `STUDIO_TODO.md` and are the owner's, run once at the end.
 
-**Resume point: P6 complete, starting P7 (the example).** P0, P1, P2, P3/P4, P5 and
-P6 are done and green. If this session is interrupted, read this line first: the next
-milestone is the first one below still marked in progress, and `docs/REPLICATION_R2.md`
-§7 lists the diagnostics that milestone must produce.
+**Resume point: P0-P8 complete and green on this host; the Studio checks (S39-S41)
+are the owner's and have never run.** `scripts/check-all.sh` reports "All enabled
+checks passed", which covers fmt, clippy at `-D warnings`, 244 Rust tests, the 36
+extension tests, the VSIX package, both examples in debug and release under both
+luau-lsp solver flags, and the 100-file cold `mint check` (2.4 s). If this session is
+interrupted, read this line first; the plan is `docs/MINT_REPLICATION_R2_PLAN.md`, and
+`docs/REPLICATION_R2.md` §2/§4/§7 remain design notes, not verified runs.
+
+**Nothing has executed in Roblox or Studio.** Everything above is Rust tests, a Lune
+harness against faked Roblox services, and static analysis. The three things only a
+real engine can settle are listed at the end of this section.
 
 ### P0 — study, spike, design doc (done)
 
@@ -885,40 +892,51 @@ still unverified, as is everything else compiler-side.
 
 ## Replication Round 2 — summary and resume point
 
-**Done (P0–P8 written, P0–P6 verified at some point):**
+**Done and green at HEAD.** `scripts/check-all.sh` exits 0: fmt, clippy at
+`-D warnings`, 244 Rust tests, 36 extension tests, VSIX packaging, both examples under
+`mint check` + Rojo + both luau-lsp solver flags + the Lune scenario (debug and
+release), and the 100-file cold check in 2.4 s.
 
 | | State |
 |---|---|
-| P0 parser/annotations | done, was green |
-| P1 IR + field/class gates | done, was green |
-| P2 codegen instrumentation | done, **plus the facade gap closed in this branch** (`<Class>Replica.luau`); unverified since |
-| P3 runtime | done, **green at HEAD** (59 checks) |
-| P4 client half + signals | done, green at HEAD |
-| P5 config + batch splitting | done; runtime green, compiler side not re-run |
-| P6 remap + completion contract | done; ditto |
-| P7 example | **written, audited, NOT executed** |
-| P8 docs + Studio pack | done except the `check-all.sh` acceptance run |
+| P0 parser/annotations | done, green |
+| P1 IR + field/class gates | done, green — `irVersion: 2` and per-field indices read out of a real build |
+| P2 codegen instrumentation | done, green — `__rregister`/`__runregister`/`__rmark` seen in generated `Enemy.luau` |
+| P3 runtime | done, green (78 checks) |
+| P4 client half + signals + facade | done, green |
+| P5 config + batch splitting | done, green |
+| P6 remap + completion contract | done, green |
+| P7 example, two clients | done, executed via `check-examples.sh` |
+| P8 docs + Studio pack | done; `check-all.sh` acceptance run green |
 
-**Exact resume point.** The next action is to get a Rust toolchain onto a machine and
-run, in this order, stopping at the first failure:
+**What the last sessions fixed, in the order the failures appeared.** The client half
+was written but had never been compiled, and it did not compile: `has_facade` was not
+set at index time (so a client importing a replicated class died as an
+incompatible import), the facade did not import the shared types its fields use, the
+client had no type for the replica, `on Startup()` needed to be static, and
+`Replication.luau` carried ten analyzer errors. Then the Lune scenario failed twice on
+its own bugs rather than the runtime's: a fake `FireServer` took the player from the
+caller (so the runtime's identity-keyed per-player table never matched), and the
+scenario joined before flushing (so `onReady`, which snapshots only sent records, had
+nothing to send).
 
-1. `cargo check --all` — expect fallout, if any, only in the two files this branch
-   touched last: `crates/mint-core/src/build.rs` (`opposite_module`,
-   `replica_facade_output_path`, the facade-emission block before `output_paths`) and
-   `crates/mint-core/src/replication.rs` (`render_replica_facade`).
-2. `cargo test --all` — the new tests to expect: the P3/P4 replication suites and the
-   two location fixtures (MINT1207, MINT1208) that `gen-errors.py` already counts.
-3. `scripts/check-all.sh` — the P8 acceptance gate.
-4. `scripts/check-examples.sh` — covers P7 end to end (`mint check`, Rojo build, both
-   luau-lsp solvers, `lune run run.luau`).
-5. Then Studio S39–S41 (happy path, late join, client-write enforcement).
+After that, the plan's own `[x]` marks were audited against the tree instead of
+trusted, and four were false. MINT1209 did not exist, there was no two-client e2e, and
+there was no line-preservation test; all three are now implemented, each with a
+negative control that was run to confirm it fails when the behaviour is removed. The
+fourth, the spike directory, is genuinely gone — its tests were promoted, which the
+item itself specifies.
 
-**Known-expected outcome of step 4:** `examples/combat/src/client/EnemyView.mint` now
-has a real target (`out/shared/server/EnemyReplica.luau` — the folder mirrors the
-`.mint` file's location below `src`, not the *consumer's* side), so `Enemy.onEach`,
-`.count`, `.getAll`, `.getById` should resolve. If luau-lsp rejects them, the first
-thing to check is that the facade's emitted path matches what `require_for` computed —
-that is the one place the two halves could disagree.
+**Resume point.** Nothing in R2 is waiting on code. The remaining work is S39–S41 in
+`docs/STUDIO_TODO.md`, which are the owner's and require Roblox Studio.
 
-**Do not** treat `docs/REPLICATION_R2.md` §2/§4/§7 as verified at HEAD; the note at the
-top of that file says so.
+**What only Studio can settle.** (1) That `ReplicatedStorage.SharedContent` really is
+where Rojo places `out/shared` in the shipped tree — the S39 script requires the facade
+through that path, and every Lune run fakes the folder. (2) That a client `LocalScript`
+can require the facade before the server has replicated it, i.e. the `WaitForChild`
+behaviour around startup ordering. (3) That a debug write to a replica raises at the
+caller's line in a real debug build, where `__rmark` and the write guard are both
+present, rather than only in the faked harness.
+
+**Do not** treat `docs/REPLICATION_R2.md` §2/§4/§7 as verified runs; the note at the top
+of that file says so.

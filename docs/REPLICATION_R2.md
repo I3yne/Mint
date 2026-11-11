@@ -9,13 +9,23 @@ bug. Each section says what is covered by a test, so a reader can tell a claim f
 measurement.
 
 **Verification status.** The runtime (`runtime/Replication.luau`) is covered by
-`tests/runtime/replication.test.luau`, 59 checks over 13 groups; the whole suite was
-last run green in this state. The compiler side has unit tests in
-`crates/mint-core/src/replication.rs` and `crates/mint-core/src/body/replication.rs`,
-and integration tests in `crates/mint-core/tests/replication*.rs`; those were green at
-P3/P4 and **were not re-run after the P5/P6 changes**, because the session that made
-them lost its Rust toolchain (see `PROGRESS.md`). Treat the compiler-side claims in
-§2, §4 and §7 as verified-at-P4 plus reviewed-since, not as verified-at-HEAD.
+`tests/runtime/replication.test.luau`, 78 checks, including one that wires a real server
+runtime to two real client runtimes over a player-addressed transport. The compiler side
+has unit tests in `crates/mint-core/src/replication.rs` and
+`crates/mint-core/src/body/replication.rs`, and integration tests in
+`crates/mint-core/tests/replication*.rs` (32 in `replication_build.rs` alone).
+
+Everything here was re-run at HEAD: `scripts/check-all.sh` exits 0 — 244 Rust tests,
+fmt, clippy at `-D warnings`, both examples under `mint check`, Rojo, both luau-lsp
+solver flags and the Lune scenario, in debug and release.
+
+**What that does not cover:** no Mint output has ever run in Roblox or Roblox Studio.
+Every runtime assertion above runs in Lune against faked `RunService`, `Players` and
+`RemoteEvent`s. The §7 diagnostic table is covered by error fixtures (each code has one
+that asserts both the code and the span), but the *engine* behaviour — replication
+ordering of the RemoteEvent itself, `WaitForChild` at startup, and whether a debug write
+raises at the caller's line inside Studio rather than only in the harness — is S39–S41
+and is the owner's.
 
 ## Security statement
 

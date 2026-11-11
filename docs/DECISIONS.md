@@ -792,8 +792,74 @@ tree by hand (`ReplicationManifest::replicated_classes`, `ReplicatedClass::id`/
 taking `&Self`, `annotate_schemas(&mut index, ..)` running at line 343 before the
 closure at 464). That is not the same as `cargo check`.
 
-**`count` is still missing from `RESERVED_NAMES`.** It now matters: the facade defines
-`<Class>.count()`, and a replicated field named `count` would shadow it. Whether to fix
-it here is recorded as open, not done, because changing the reserved set is a
-compatibility decision (it turns previously-valid code into `MINT1210`) that deserves
-its own test.
+**`count` is reserved (was open here, now closed).** The facade defines
+`<Class>.count()`, so a replicated field named `count` would shadow it.
+`RESERVED_NAMES` now holds all eight names and `a_replicated_field_cannot_take_a_replica_api_name`
+holds the line. The compatibility cost is real — previously-valid code becomes
+`MINT1210` — and it is accepted because the name is unusable anyway: the generated
+facade would call `count()` the runtime method, and the field would silently never
+be read.
+
+## D078 — `has_facade` decides where a replicated class is visible, and it must be set at index time
+
+`Project` gained `replicas: BTreeSet<usize>` alongside the existing `remotes` set, and
+`resolve`, `add_import` and the codegen alias all gate on `has_facade()` (replicas or
+remotes) rather than on `has_remotes()` alone.
+
+**The failure this fixes.** A client importing a `@server @replicated` class used to
+fail with `side-incompatible import`: the loader saw the class as server-side and the
+importer as a client, and nothing told it a facade would exist. Marking the class at
+*index* time (`project_loader.rs`, mirroring `mark_remote` two lines above) is what
+makes the later `resolve` agree with the build. Fixing only `resolve` is not enough —
+that was tried, and it panics in the index pass before `resolve` runs.
+
+**`has_facade`, not `has_replicas`.** A remote-only class needs the same treatment: the
+side relaxation, the alias and the facade require are one behaviour with two triggers.
+Splitting them left remote-only classes taking the old path.
+
+## D079 — A client's type alias names the replica, and it is emitted per import
+
+For `import Enemy` from a side-invisible replicated class, codegen emits
+`type Enemy = Enemy.EnemyReplica`, using the module's own name as the namespace.
+
+**Measured, not assumed.** Three forms were compiled in a scratch project: the alias
+above resolves cleanly under both solver flags; `export type Enemy = ...` in the facade
+plus a bare `Enemy?` in the consumer does not (`Unknown type 'Enemy'`). Luau has no
+re-export that a consumer can import by name, so the alias belongs in the consumer.
+
+**Side-aware.** `replica_facade_target(other, caller)` returns false when
+`caller.sees(...)` the target's side. A server importing its own visible replicated
+class keeps the class type — the replica type would be a *narrower* view of an object
+the caller can construct. `a_server_importing_a_visible_replicated_class_keeps_the_class_type`
+is the negative control; without it a blanket alias would pass every other test.
+
+## D080 — `MINT1209` is a separate code from `MINT1010`, and it is about assignment
+
+Both fire when a caller uses a facade member it may not use, so they were nearly one
+rule. They are separate because the target and the fix differ: `MINT1010` is a remotes
+facade and the fix is "call a remote, or move the member"; `MINT1209` is a replica and
+the fix is "the server owns it, send a request". Merging them would make one message
+describe two situations.
+
+**The rule is about the assignment operator, not the name.** A read, an equality test
+and a replica-API call all stay legal, and a server assigning its own field is
+untouched. Weakening the check to a bare field-name match fails exactly the read and
+comparison tests — which is why they exist as tests rather than as prose.
+
+**Why it is worth a compile error at all.** The runtime raises in debug and *ignores*
+the write in release. Debug is the environment where it is already loud; release is
+where the failure is silent and the state quietly disagrees with the server. The
+compile error is the only check that reaches release.
+
+## D081 — `onReady` snapshots only what has already been sent, so scenarios must flush before joining
+
+`onReady` builds its snapshot from records with `createSent == true`. An object
+registered but not yet flushed reaches a joining client through the normal broadcast
+Create instead, and snapshotting it as well would deliver it twice.
+
+This is deliberate and was **not** changed when a scenario failed on it. The scenario
+registered objects and joined without a flush, so it saw an empty snapshot and the
+subsequent assert failed. The fix belonged in the scenario (`ReplicationServer.flush()`
+before the join), and it is what a running server does anyway — Heartbeat has already
+flushed by the time a real client's Ready arrives. Documented here because the next
+person to write a scenario will hit it, and the wrong fix is tempting.
