@@ -465,6 +465,52 @@ do
     equal(ops[14], 66, "including the last one")
 end
 
+print("P4: Destroyed and per-field Changed reach their handlers")
+do
+    -- Both of these were documented and both were silently dead: `Destroyed`
+    -- returned a handle and dropped the callback, and the `<Field>Changed` list was
+    -- never created, so `applyValues` looked up nil and fired nothing. A probe built
+    -- on them would have reported PASS for reasons unrelated to replication.
+    local Replication = loadRuntime(false, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    Replication.apply({ 1, 7, 1, 3, 0, 100, 5 })
+    local replica = Replication.getById(1)
+    check(replica ~= nil, "the replica exists")
+
+    local destroyed = 0
+    replica.Destroyed:Connect(function(value)
+        destroyed += 1
+        check(value ~= nil, "Destroyed passes the replica")
+    end)
+
+    local changes = {}
+    replica.HpChanged:Connect(function(new, old)
+        table.insert(changes, { new = new, old = old })
+    end)
+
+    -- An Update is {UPDATE, id, mask, nilMask, values...} -- the id comes second.
+    -- With hp in the mask (bit 0), the Changed signal fires with both values after
+    -- the batch is applied.
+    Replication.apply({ 2, 1, 1, 0, 90 })
+    equal(#changes, 1, "HpChanged fired once")
+    equal(changes[1].new, 90, "with the new value")
+    equal(changes[1].old, 100, "and the old one")
+
+    -- A field not in the mask must not fire: mask bit 1 is `pos`, so hp is untouched.
+    Replication.apply({ 2, 1, 2, 0, 77 })
+    equal(#changes, 1, "an untouched field fires nothing")
+
+    -- Destroy fires both the replica's own handler and the class Removed list.
+    local removed = 0
+    Replication.removed(7, function() removed += 1 end)
+    Replication.apply({ 3, 1 })
+    equal(destroyed, 1, "Destroyed fired")
+    equal(removed, 1, "and Removed fired too")
+    check(Replication.getById(1) == nil, "the replica is gone")
+end
+
 print("P5: config overrides reach the runtime")
 do
     local Replication, env = loadRuntime(true, false)

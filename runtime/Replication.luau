@@ -685,9 +685,46 @@ end
 
 local function makeReplica(spec: ClassSpec, id: number): Replica
     local replica: any = { Id = id }
-    replica.Destroyed = { Connect = function(_, fn) return { Disconnect = function() end, callback = fn } end, _handlers = {} }
+    -- `Destroyed:Connect(fn)` has to keep `fn`. It used to return a handle and drop
+    -- the callback, so a handler registered for a destroy was never called: the API
+    -- looked connected and did nothing.
+    local destroyedHandlers: { (any) -> () } = {}
+    replica.Destroyed = {
+        Connect = function(_, fn: (any) -> ())
+            local holder: { fn: ((any) -> ())? } = { fn = fn }
+            table.insert(destroyedHandlers, function(value: any)
+                if holder.fn then holder.fn(value) end
+            end)
+            return {
+                Disconnect = function()
+                    holder.fn = nil
+                end,
+            }
+        end,
+        -- `apply` fires these on Destroy; private to the replica.
+        _handlers = destroyedHandlers,
+    }
+    -- `<Field>Changed:Connect(fn)` for every replicated field. `applyValues` looks
+    -- these up by name; without the table it found nil and fired nothing, so the
+    -- per-field signals were documented but non-functional.
     for _, field in ipairs(spec.fields) do
         replica[field] = nil
+        local name = field:sub(1, 1):upper() .. field:sub(2) .. "Changed"
+        local handlers: { (any, any) -> () } = {}
+        replica[name] = {
+            Connect = function(_, fn: (any, any) -> ())
+                local holder: { fn: (((any, any) -> ()))? } = { fn = fn }
+                table.insert(handlers, function(new: any, old: any)
+                    if holder.fn then holder.fn(new, old) end
+                end)
+                return {
+                    Disconnect = function()
+                        holder.fn = nil
+                    end,
+                }
+            end,
+            _handlers = handlers,
+        }
     end
     if debug then
         -- A debug-only write guard. `__newindex` on the replica table itself
@@ -838,6 +875,16 @@ function Replication.apply(ops: { any })
                 if bucket then bucket[id] = nil end
                 local replica = entry.replica
                 fireLater(function()
+                    -- The replica's own `Destroyed` fires first, then the class's
+                    -- `Removed`: a handler on one object wants that object, a handler
+                    -- on the class wants the whole list.
+                    local own = rawget(replica, "Destroyed")
+                    local ownHandlers = own and own._handlers
+                    if ownHandlers then
+                        for _, listener in ipairs(ownHandlers) do
+                            listener(replica)
+                        end
+                    end
                     for _, listener in ipairs(clientSignals.Removed) do
                         listener(replica, entry.spec)
                     end
@@ -873,7 +920,12 @@ function applyValues(replica: any, spec: ClassSpec, values: { [number]: any }, m
             writeField(replica, field, new)
             if signal then
                 local name = field:sub(1, 1):upper() .. field:sub(2) .. "Changed"
-                local handlers: { (any, any) -> () }? = readField(replica, name)
+                -- Raw, not `readField`: the signal tables live on the replica itself
+                -- while `readField` resolves *values* through `__fields` (the debug
+                -- proxy's store). Reading the signal through `readField` found nil in
+                -- a debug build and fired nothing.
+                local signal = rawget(replica, name)
+                local handlers: { (any, any) -> () }? = signal and signal._handlers
                 if handlers then
                     fireLater(function()
                         for _, listener in ipairs(handlers) do
