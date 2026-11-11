@@ -628,6 +628,11 @@ pub struct Import<'a> {
     /// opposite side. A facade exports stubs, not a class, so no type alias is
     /// emitted for it.
     pub facade: bool,
+    /// True when that facade is a `<Class>Replica.luau`. It differs from a
+    /// remotes facade in one way that matters to the analyzer: it exports
+    /// `{Class}Replica`, so the *name* still has to exist as a type alias in this
+    /// module, pointing at the replica type rather than at the class.
+    pub replica: bool,
 }
 
 pub struct Parent<'a> {
@@ -2220,12 +2225,19 @@ pub fn compile_project(
             // A facade has no class type to alias: it exports stubs, not a
             // class, and `Shop` used as a type from the opposite side is
             // MINT1011 rather than an alias to nothing.
-            let alias =
-                if import.facade || local_type_aliases.iter().any(|name| name == import.name) {
-                    String::new()
-                } else {
-                    format!("type {} = {}.{}; ", import.name, import.name, import.name)
-                };
+            let alias = if import.replica {
+                // `Enemy?` in client code must mean "a replica". Luau does not
+                // re-export the facade's own `export type Enemy`, so the alias has
+                // to be spelled against the required module.
+                format!(
+                    "type {} = {}.{}Replica; ",
+                    import.name, import.name, import.name
+                )
+            } else if import.facade || local_type_aliases.iter().any(|name| name == import.name) {
+                String::new()
+            } else {
+                format!("type {} = {}.{}; ", import.name, import.name, import.name)
+            };
             format!("local {} = {}; {alias}", import.name, import.require)
         })
         .collect::<String>();

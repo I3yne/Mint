@@ -225,8 +225,13 @@ end
 function Replication.mark(class: any)
     local spec = specById[class.__repId]
     if not spec then
-        local fields = class.__repFields or {}
-        spec = { id = class.__repId, name = class.__repFields and class.__repName or "?", fields = fields }
+        local fields: { string } = class.__repFields or {}
+        local built: ClassSpec = {
+            id = class.__repId,
+            name = class.__repFields and class.__repName or "?",
+            fields = fields,
+        }
+        spec = built
         specById[class.__repId] = spec
         specs[class.__repId] = spec
     end
@@ -272,9 +277,10 @@ function Replication.register(object: any)
     }
     rawset(object, "__mintReplicated", nextId)
     if debug then
-        record.shadow = {}
+        local shadow: { [number]: any } = {}
+        record.shadow = shadow
         for index, field in record.class.fields do
-            record.shadow[index] = snapshot(object[field])
+            shadow[index] = snapshot(object[field])
         end
     end
     byObject[object] = record
@@ -630,7 +636,7 @@ function Replication.start(options: any?)
             connections[#connections + 1] = RunService.Heartbeat:Connect(auditTicker())
         end
     else
-        connections[#connections + 1] = instance.OnClientEvent:Connect(function(ops)
+        connections[#connections + 1] = instance.OnClientEvent:Connect(function(ops: { number })
             Replication.apply(ops)
         end)
         Replication.sendReady()
@@ -651,9 +657,11 @@ local replicaById: { [number]: any } = {}
 -- a facade can disconnect without touching the other kind.
 local listeners: { [number]: { (replica: any) -> () } } = {}
 local removedListeners: { [number]: { (replica: any) -> () } } = {}
+-- Fired with `(replica, spec)`: a facade forwards the replica and ignores the
+-- descriptor, while an internal subscriber (the per-class lists below) uses it.
 local clientSignals: {
-    Added: { (replica: any) -> () },
-    Removed: { (replica: any) -> () },
+    Added: { (replica: any, spec: ClassSpec) -> () },
+    Removed: { (replica: any, spec: ClassSpec) -> () },
 } = { Added = {}, Removed = {} }
 -- Signals are fired after the whole batch has been applied, so a handler sees a
 -- consistent world (3.3).
@@ -687,18 +695,20 @@ local function makeReplica(spec: ClassSpec, id: number): Replica
         -- current values in: assigning an existing field would slip through.
         -- Storing state in a separate table and proxying every write is what
         -- makes the guard cover `enemy.hp = 1` as well as a new key (3.3, S43).
-        local fields = {}
+        local fields: { [string]: any } = {}
         for _, field in ipairs(spec.fields) do
             fields[field] = nil
         end
-        local proxy = setmetatable({}, {
-            __index = function(_, key)
+        -- `proxy` is a catch-all table on purpose: it answers for `Id`, the
+        -- signals, and every replicated field, so it cannot have a precise type.
+        local proxy: any = setmetatable({}, {
+            __index = function(_: any, key: any): any
                 if key == "Id" then return id end
                 if key == "Destroyed" then return replica.Destroyed end
                 if key == "__fields" then return fields end
                 return fields[key]
             end,
-            __newindex = function(_, key, _)
+            __newindex = function(_: any, key: any, _: any)
                 error(
                     string.format(
                         "replica fields are read-only (server authoritative): cannot assign %s on %s #%d",
@@ -711,7 +721,7 @@ local function makeReplica(spec: ClassSpec, id: number): Replica
             end,
         })
         rawset(proxy, "__fields", fields)
-        return proxy
+        return proxy :: Replica
     end
     return replica
 end
@@ -792,12 +802,12 @@ function Replication.apply(ops: { any })
                     local perClass = listeners[classKey]
                     if perClass then
                         for _, listener in ipairs(perClass) do
-                            listener(replica)
+                            (listener :: any)(replica)
                         end
                     end
                 end)
             end
-            _ = cursor
+            local _cursor = cursor
         elseif op == UPDATE then
             local id, mask, nilMask = ops[index + 1], ops[index + 2], ops[index + 3]
             local entry = replicaById[id]
@@ -815,7 +825,6 @@ function Replication.apply(ops: { any })
                             offset += 1
                         end
                     end
-                    _ = field
                 end
                 applyValues(entry.replica, entry.spec, values, mask, true)
             end
@@ -835,7 +844,7 @@ function Replication.apply(ops: { any })
                     local perClass = removedListeners[entry.spec.id]
                     if perClass then
                         for _, listener in ipairs(perClass) do
-                            listener(replica)
+                            (listener :: any)(replica)
                         end
                     end
                 end)
@@ -864,7 +873,7 @@ function applyValues(replica: any, spec: ClassSpec, values: { [number]: any }, m
             writeField(replica, field, new)
             if signal then
                 local name = field:sub(1, 1):upper() .. field:sub(2) .. "Changed"
-                local handlers = readField(replica, name)
+                local handlers: { (any, any) -> () }? = readField(replica, name)
                 if handlers then
                     fireLater(function()
                         for _, listener in ipairs(handlers) do
@@ -877,11 +886,10 @@ function applyValues(replica: any, spec: ClassSpec, values: { [number]: any }, m
     end
 end
 
-local readyThread: any = nil
 function Replication.sendReady()
     if server then return end
     local attempts = 0
-    readyThread = task.spawn(function()
+    task.spawn(function()
         while attempts < READY_ATTEMPTS do
             attempts += 1
             local instance = ensureRemote()
@@ -950,7 +958,8 @@ end
 --- Subscribe to a class's `Added`.
 function Replication.added(classKey: number, fn: (replica: any) -> ()): any
     listeners[classKey] = listeners[classKey] or {}
-    local holder = { fn = fn, kind = "added" }
+    -- `fn` is cleared on Disconnect, so it is explicitly optional.
+    local holder: { fn: ((any) -> ())?, kind: string } = { fn = fn, kind = "added" }
     table.insert(listeners[classKey], function(replica)
         if holder.fn then holder.fn(replica) end
     end)
@@ -964,7 +973,7 @@ end
 --- Subscribe to a class's `Removed`.
 function Replication.removed(classKey: number, fn: (replica: any) -> ()): any
     removedListeners[classKey] = removedListeners[classKey] or {}
-    local holder = { fn = fn }
+    local holder: { fn: ((any) -> ())? } = { fn = fn }
     table.insert(removedListeners[classKey], function(replica)
         if holder.fn then holder.fn(replica) end
     end)

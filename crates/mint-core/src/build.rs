@@ -473,6 +473,29 @@ pub fn build_report_with_mode(
             .for_class(&qualified)
             .map(|_| replica_facade_output_path(&out, &parsed[other].header.schema))
     };
+    // Whether a cross-side import of `other` lands on `<Class>Replica.luau`, which
+    // is what decides if the emitted module needs a `type X = X.XReplica` alias.
+    // A remotes facade exports stubs and gets no alias; a replica facade needs one
+    // or `Enemy?` is an unknown type in client code.
+    //
+    // This must agree with `opposite_module`: a class visible to the caller is
+    // imported directly, so it keeps its own class type and must NOT be aliased to
+    // a replica (a server importing its own replicated class is the common case).
+    let replica_facade_target = |other: usize, caller: crate::config::Side| -> bool {
+        if caller.sees(&parsed[other].header.schema.side) {
+            return false;
+        }
+        if index.has_remotes(other) {
+            return false;
+        }
+        let qualified = parsed[other]
+            .header
+            .schema
+            .class_name
+            .clone()
+            .unwrap_or_else(|| parsed[other].header.schema.name.clone());
+        replicated.for_class(&qualified).is_some()
+    };
     // Every Mint class derives from Object, even when it has no hooks.
     let uses_runtime: Vec<bool> = parsed
         .iter()
@@ -769,6 +792,7 @@ pub fn build_report_with_mode(
                 // `<Class>Replica` when it replicates (D077). Either way it exports
                 // a facade, not a class, so no type alias is emitted.
                 facade: opposite_module(*other, class.header.schema.side).is_some(),
+                replica: replica_facade_target(*other, class.header.schema.side),
             })
             .collect();
         let builtin_requires: Vec<String> = builtin_uses[id]
@@ -801,6 +825,7 @@ pub fn build_report_with_mode(
                 name,
                 require,
                 facade: false,
+                replica: false,
             })
             .collect();
         // A class that replicates needs the replication runtime; every other

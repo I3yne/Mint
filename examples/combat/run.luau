@@ -108,8 +108,12 @@ do
             table.insert(self.sent, { player = player, ops = copy })
             for _, callback in ipairs(self.listeners.client) do callback(copy) end
         end
-        function remote:FireServer(player, ...)
-            for _, callback in ipairs(self.listeners.server) do callback(player, ...) end
+        -- A client calls `FireServer(...)` and Roblox supplies the player. The
+        -- fake must do the same rather than take the player from the caller: a
+        -- caller-supplied table is a different value on every call, and the
+        -- runtime keys per-player state by identity.
+        function remote:FireServer(...)
+            for _, callback in ipairs(self.listeners.server) do callback(self.player, ...) end
         end
         return remote
     end
@@ -129,6 +133,7 @@ do
         return node
     end
     local remote = makeRemote("MintRemotes_Replication")
+    remote.player = { Name = "TestPlayer", UserId = 1 }
     local storage = makeNode("ReplicatedStorage")
     local folder = makeNode("MintRemotes")
     table.insert(folder.children, remote)
@@ -175,6 +180,12 @@ do
     local enemy = setmetatable({ hp = 100, state = "Idle", position = 0, loot = {} }, EnemyClass)
     ReplicationServer.register(enemy)
     assert(enemy.__mintReplicated ~= nil, "the server registered the enemy")
+    -- Flush before the client joins. `onReady` snapshots only objects whose
+    -- Create has already gone out (`record.createSent`); an unflushed create is
+    -- deliberately left to the normal broadcast, so a client that joins first
+    -- would see nothing in the snapshot. On a running server the previous
+    -- heartbeat has already flushed.
+    ReplicationServer.flush()
 
     -- A client that connects after the enemy exists: Ready, snapshot, then live
     -- updates. This is the "second client scenario" the plan asks for — the

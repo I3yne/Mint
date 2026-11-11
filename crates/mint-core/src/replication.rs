@@ -59,6 +59,11 @@ pub struct ReplicatedField {
     pub line: usize,
     /// The class that actually declares the field, which may be a parent.
     pub owner: String,
+    /// Shared enums/structs this field's type names, as `(name, output folder)`.
+    /// The replica facade has to import them: a Luau type annotation is in scope
+    /// only if the module that declares it is required in the same file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_types: Vec<(String, String)>,
 }
 
 /// A class whose instance fields replicate.
@@ -336,6 +341,34 @@ fn field_rules(
             }
             diagnostics
         })?;
+    // Which shared enums/structs the annotation names. Walked through optionals
+    // and arrays, because `{Loot}` and `State?` are both valid field types and
+    // both put the name in a type position in the facade.
+    fn shared_types(
+        ty: &crate::remote::RemoteType,
+        shapes: &[crate::remote::DataShape],
+        out: &mut Vec<(String, String)>,
+    ) {
+        match ty {
+            crate::remote::RemoteType::Enum { name, dir, .. }
+            | crate::remote::RemoteType::Struct { name, dir, .. } => {
+                if !out.iter().any(|(seen, _)| seen == name) {
+                    out.push((name.clone(), dir.clone()));
+                }
+            }
+            crate::remote::RemoteType::Optional { value } => shared_types(value, shapes, out),
+            crate::remote::RemoteType::Array { value, .. } => shared_types(value, shapes, out),
+            _ => {
+                let _ = shapes;
+            }
+        }
+    }
+    let mut data_types = Vec::new();
+    if let Ok(resolved) =
+        crate::remote::resolve_type(path, source, span.clone(), &type_text, config, shapes, 0)
+    {
+        shared_types(&resolved, shapes, &mut data_types);
+    }
     Ok(ReplicatedField {
         index: 0,
         name: field.name.clone(),
@@ -343,6 +376,7 @@ fn field_rules(
         reactive: field.reactive,
         line: field.line,
         owner: qualified(schema),
+        data_types,
     })
 }
 
@@ -565,14 +599,42 @@ pub fn render_replica_facade(class: &str, replicated: &ReplicatedClass, shared: 
         "-- A client's view of {class}: read-only replicas, no constructor and no server methods.\n"
     ));
     out.push_str(&format!(
-        "local Replication = require(game:GetService(\"ReplicatedStorage\").{shared}.Mint.Replication)\n\n"
+        "local Replication = require(game:GetService(\"ReplicatedStorage\").{shared}.Mint.Replication)\n"
     ));
+    // A Luau type annotation is in scope only if the module declaring it is
+    // required in this file, so every shared enum/struct a field names is
+    // imported here. Without these the replica type does not resolve and the
+    // whole facade fails to type-check.
+    let mut imported: Vec<&str> = Vec::new();
+    for field in &replicated.fields {
+        for (name, dir) in &field.data_types {
+            if imported.contains(&name.as_str()) {
+                continue;
+            }
+            imported.push(name);
+            let path = if dir.is_empty() {
+                format!("{shared}.{name}")
+            } else {
+                format!("{shared}.{}.{name}", dir.replace('/', "."))
+            };
+            out.push_str(&format!(
+                "local {name} = require(game:GetService(\"ReplicatedStorage\").{path})\n"
+            ));
+        }
+    }
+    out.push('\n');
     out.push_str(&format!(
         "export type {class}Replica = {{\n\
          \x20   Id: number,\n"
     ));
     for field in &replicated.fields {
-        out.push_str(&format!("    {}: {},\n", field.name, field.type_name));
+        let mut ty = field.type_name.clone();
+        for (name, _) in &field.data_types {
+            // `CombatState` (the module) exports `type CombatState`, so the
+            // annotation has to name it through the module.
+            ty = replace_word(&ty, name, &format!("{name}.{name}"));
+        }
+        out.push_str(&format!("    {}: {},\n", field.name, ty));
     }
     out.push_str("}\n\n");
     // Every entry point takes the class key from the descriptor the server
@@ -638,4 +700,32 @@ mod tests {
         let range = class_options(path, source, span, "rate = 0", (20.0, 50)).unwrap_err();
         assert_eq!(range.0[0].code, "MINT1211");
     }
+}
+
+/// Replace whole-word occurrences of `word` in `text`. Used to qualify a shared
+/// data type in an annotation without touching a longer identifier that happens
+/// to contain it (`CombatState` inside `CombatStates`, say).
+fn replace_word(text: &str, word: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        let starts_here = text[index..].starts_with(word);
+        let boundary_before =
+            index == 0 || !bytes[index - 1].is_ascii_alphanumeric() && bytes[index - 1] != b'_';
+        if starts_here && boundary_before {
+            let after = index + word.len();
+            let boundary_after = after == bytes.len()
+                || !bytes[after].is_ascii_alphanumeric() && bytes[after] != b'_';
+            if boundary_after {
+                out.push_str(replacement);
+                index = after;
+                continue;
+            }
+        }
+        let ch = text[index..].chars().next().expect("valid utf-8");
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
 }

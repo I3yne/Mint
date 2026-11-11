@@ -25,6 +25,7 @@ pub struct ProjectIndex {
     /// Classes with at least one `@remote` member, by index. Their facade is the
     /// only thing the opposite side may see.
     remotes: BTreeSet<usize>,
+    replicas: BTreeSet<usize>,
 }
 impl ProjectIndex {
     pub fn insert(&mut self, class: ProjectClass) -> std::result::Result<usize, Diagnostics> {
@@ -80,8 +81,23 @@ impl ProjectIndex {
                     // remotes resolves through it from either side and from
                     // shared code (replication §2.4). The stub itself fails
                     // loudly at runtime if it is called where it cannot work.
-                    || self.remotes.contains(i)
+                    // `@replicated` produces a facade for the same reason and
+                    // of the same shape: `<Class>Replica.luau`. Without it a
+                    // client cannot name the class at all, so `Enemy.onEach(...)`
+                    // was MINT0901 long before it could resolve (D077).
+                    || self.has_facade(*i)
         })
+    }
+
+    /// Records that `index`'s class has replicated fields, and therefore gets a
+    /// `<Class>Replica.luau` facade reachable from every side.
+    pub fn mark_replica(&mut self, index: usize) {
+        self.replicas.insert(index);
+    }
+
+    /// Whether the class at `index` has replicated fields.
+    pub fn has_replicas(&self, index: usize) -> bool {
+        self.replicas.contains(&index)
     }
     /// Records that `index`'s class declares at least one `@remote`.
     pub fn mark_remote(&mut self, index: usize) {
@@ -95,16 +111,22 @@ impl ProjectIndex {
     pub fn has_remotes_at_least_one(&self) -> bool {
         !self.remotes.is_empty()
     }
+    /// Whether a class generates a facade module that the opposite side can
+    /// require: `<Class>Remotes.luau` for `@remote`, `<Class>Replica.luau` for
+    /// `@replicated`. Both are shared modules exporting a reduced surface, which
+    /// is what makes a cross-side reference legal instead of an error.
+    pub fn has_facade(&self, index: usize) -> bool {
+        self.remotes.contains(&index) || self.replicas.contains(&index)
+    }
     /// Caller supplies indices previously returned by `insert`.
     pub fn add_import(&mut self, from: usize, to: usize) -> std::result::Result<(), &'static str> {
         if from >= self.classes.len() || to >= self.classes.len() {
             return Err("unknown project class index");
         }
         let from_side = self.classes[from].schema.side;
-        // A class that declares remotes is reachable from the opposite side
-        // through its facade; every other cross-side import stays an error.
-        let through_facade = self.remotes.contains(&to);
-        if !from_side.sees(&self.classes[to].schema.side) && !through_facade {
+        // A class that generates a facade is reachable from the opposite side
+        // through it; every other cross-side import stays an error.
+        if !from_side.sees(&self.classes[to].schema.side) && !self.has_facade(to) {
             return Err("side-incompatible import");
         }
         self.imports.entry(from).or_default().insert(to);

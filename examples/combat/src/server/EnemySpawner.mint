@@ -1,27 +1,32 @@
 --!strict
 -- Spawns enemies on a timer and keeps a small roster. `Enemy` is pooled, so a
--- defeated enemy is recycled rather than garbage collected; because replication
--- treats a recycled instance as a brand-new object (new id, new Create), nothing
--- a client held for the old one is ever updated again.
+-- defeated enemy is recycled rather than collected; because replication treats a
+-- recycled instance as a brand-new object (new id, new Create), nothing a client
+-- held for the old one is ever updated again.
+--
+-- The roster and the accumulator are `static var`: `on Startup` and
+-- `on Heartbeat` are *static* handlers, so they cannot touch instance fields
+-- (MINT0313). A static roster is also the honest model here — there is one
+-- spawner for the whole server, not one per instance.
 @server
 className EnemySpawner
 
-private var roster: { Enemy } = {}
-private var elapsed: number = 0
+static var roster: { Enemy } = {}
+static var elapsed: number = 0
 
 on Startup()
-    -- One enemy is enough to demonstrate the API; the tick adds more so a
-    -- client that connects late receives several objects in one snapshot.
-    self:Spawn()
+    -- One enemy is enough to demonstrate the API; the tick adds none, so a
+    -- client that connects late receives whatever is live in one snapshot.
+    EnemySpawner.Spawn()
 end
 
-func Spawn(): Enemy
+static func Spawn(): Enemy
     local enemy = Enemy.new()
     roster[#roster + 1] = enemy
     return enemy
 end
 
-func Worst(): Enemy?
+static func Worst(): Enemy?
     -- A replica has no methods, so anything a client needs must be a field.
     -- This returns a real server instance, for server-side callers only.
     local worst: Enemy? = nil
@@ -31,6 +36,10 @@ func Worst(): Enemy?
         end
     end
     return worst
+end
+
+static func Count(): number
+    return #roster
 end
 
 on Heartbeat(dt)

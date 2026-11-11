@@ -78,6 +78,19 @@ pub fn index_sources_with_plugins(
             // opposite-side reference is a facade import or a side error.
             index.mark_remote(index_of);
         }
+        // Same rule for `@replicated`: the class generates `<Class>Replica.luau`
+        // for every side, so a client naming it must resolve through the facade
+        // rather than fail as an invisible class. Recorded at index time for the
+        // same reason as above.
+        let declares_replicated = class
+            .header
+            .schema
+            .fields
+            .iter()
+            .any(|field| field.annotations.iter().any(|name| name == "replicated"));
+        if declares_replicated {
+            index.mark_replica(index_of);
+        }
         parsed.push(class);
     }
     for (id, class) in parsed.iter().enumerate() {
