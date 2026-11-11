@@ -633,6 +633,12 @@ pub struct Runtime<'a> {
     pub builtins: &'a [Import<'a>],
     pub read_modifier: bool,
     pub debug: bool,
+    /// `require` for the replication runtime, present only for classes that
+    /// replicate. Its absence is what makes replication cost nothing elsewhere.
+    pub replication_require: Option<&'a str>,
+    /// The replicated fields of this class, inherited first, in mask order.
+    /// `None` means the class does not replicate.
+    pub replicated: Option<&'a crate::replication::ReplicatedClass>,
 }
 
 #[allow(
@@ -1898,6 +1904,66 @@ pub fn compile_project(
                 )
             }
         })?;
+        // Replicated writes: a scalar compares old against new and marks dirty
+        // only when the value changed; a table or an in-place write marks
+        // unconditionally, because the whole value is sent either way and
+        // comparing a table would cost more than sending it (3.2.5).
+        let mut inserts = inserts;
+        if let Some(replicated) = runtime.as_ref().and_then(|runtime| runtime.replicated) {
+            let names: Vec<String> = replicated
+                .fields
+                .iter()
+                .map(|field| field.name.clone())
+                .collect();
+            let writes = crate::body::replication::collect(rewritten_body, &names);
+            if let Some(write) = writes.iter().find(|write| write.multiple) {
+                let mapped = body_map.get(write.start).copied().unwrap_or(f.body.start);
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, mapped, mapped + 1),
+                    "MINT1207",
+                    "multiple assignment to a replicated field is unsupported",
+                    "split it into separate assignments so the client can be told which field changed",
+                ));
+            }
+            let mut unique = 0usize;
+            for write in writes {
+                let Some(field) = replicated
+                    .fields
+                    .iter()
+                    .find(|field| field.name == write.field)
+                else {
+                    continue;
+                };
+                let bit = field.index;
+                if write.form == crate::body::replication::WriteForm::Direct {
+                    // `do local __rold = self.f; <stmt>; if self.f ~= __rold
+                    // then __rmark(self, bit) end end` — the same shape the
+                    // reactive insertion uses, so both stay line-preserving.
+                    unique += 1;
+                    let old = format!("__rold{unique}");
+                    inserts.push(crate::body::reactive::Insertion {
+                        offset: write.start,
+                        text: format!("do local {} = self.{}; ", &old, write.field),
+                    });
+                    inserts.push(crate::body::reactive::Insertion {
+                        offset: write.end,
+                        text: format!(
+                            "; if self.{field} ~= {old} then __rmark(self, {bit}) end end",
+                            field = write.field
+                        ),
+                    });
+                } else {
+                    // In-place writes and mutating calls cannot be compared by
+                    // value: the field is still the same table.
+                    inserts.push(crate::body::reactive::Insertion {
+                        offset: write.start,
+                        text: format!("do __rmark(self, {bit}) end; "),
+                    });
+                }
+            }
+        }
         let mut body_text = rewritten_body.to_owned();
         for insert in inserts.iter().rev() {
             let mapped = body_map.get(insert.offset).copied().unwrap_or(f.body.end);
@@ -2139,6 +2205,13 @@ pub fn compile_project(
         .as_ref()
         .map(|runtime| format!("local __mint_Object = {}; {}", runtime.object_require, if uses_object_name { "local Object = __mint_Object; local _ = Object; type Object = __mint_Object.Object; " } else { "" }))
         .unwrap_or_default();
+    // Only a replicating class requires the replication runtime, so a project
+    // without `@replicated` gains no require and no startup cost.
+    let replication_prologue = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.replication_require)
+        .map(|require| format!("local __mint_Rep = {require}; "))
+        .unwrap_or_default();
     let tags = if !schema.tags.is_empty() {
         let mut code = if parent.is_some() {
             format!("{name}.__tags = table.clone((__mint_parent :: any).__tags or {{}}); ")
@@ -2171,6 +2244,27 @@ pub fn compile_project(
     } else {
         String::new()
     };
+    // The mark function and the class descriptor are emitted once per class.
+    // `__rmark` does a rawget and an `or`, then a single table store: it is the
+    // whole hot path of a replicated write.
+    let replication_class = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.replicated)
+        .map(|replicated| {
+            let fields: Vec<String> = replicated
+                .fields
+                .iter()
+                .map(|field| format!("\"{}\"", field.name))
+                .collect();
+            format!(
+                "{name}.__repId = {id}; {name}.__repFields = {{ {fields} }}; \
+                 local __rmark = __mint_Rep.mark({name}); \
+                 {name}.__rregister = __mint_Rep.register; {name}.__runregister = __mint_Rep.unregister; ",
+                id = replicated.id,
+                fields = fields.join(", "),
+            )
+        })
+        .unwrap_or_default();
     let dynamic_tag_methods = if dynamic_tags {
         format!(
             "{name}.AddTag = __mint_Object.AddTag; {name}.RemoveTag = __mint_Object.RemoveTag; "
@@ -2183,7 +2277,7 @@ pub fn compile_project(
         .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {dynamic_tag_methods}{tags}{tracked}"))
         .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
+        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -2219,6 +2313,14 @@ pub fn compile_project(
             out.push_str("end\n");
         }
     }
+    let unregister = if runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.replicated.is_some())
+    {
+        format!("    if rawget(self, \"__mintReplicated\") then {name}.__runregister(self) end\n")
+    } else {
+        String::new()
+    };
     if class.header.pooled {
         let capacity = class.header.pool_capacity.unwrap_or(0);
         let plugin_destroy = if destroy_hooks.is_empty() {
@@ -2228,9 +2330,17 @@ pub fn compile_project(
                 "    if rawget(self, \"__mintPluginDestroying\") then return end\n    rawset(self, \"__mintPluginDestroying\", true)\n    {name}.__plugin_destroy(self)\n    rawset(self, \"__mintPluginDestroying\", nil)\n"
             )
         };
-        out.push_str(&format!("\n{name}.__pool = __mint_Pool.new({capacity})\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") then\n        if {name}.__debug then warn(\"double Destroy on pooled {name}\") end\n        return\n    end\n    local __thread = rawget(self, \"__mintReadyThread\")\n    if type(__thread) == \"thread\" and __thread ~= coroutine.running() and coroutine.status(__thread) == \"suspended\" then task.cancel(__thread) end\n{plugin_destroy}    __mint_Object.Destroy(self)\n    if rawget(self, \"__destroyed\") then {name}.__pool:Put(self) end\nend\n"));
+        out.push_str(&format!("\n{name}.__pool = __mint_Pool.new({capacity})\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") then\n        if {name}.__debug then warn(\"double Destroy on pooled {name}\") end\n        return\n    end\n    local __thread = rawget(self, \"__mintReadyThread\")\n    if type(__thread) == \"thread\" and __thread ~= coroutine.running() and coroutine.status(__thread) == \"suspended\" then task.cancel(__thread) end\n{plugin_destroy}{unregister}    __mint_Object.Destroy(self)\n    if rawget(self, \"__destroyed\") then {name}.__pool:Put(self) end\nend\n"));
     } else if !destroy_hooks.is_empty() {
-        out.push_str(&format!("\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") or rawget(self, \"__destroying\") or rawget(self, \"__mintPluginDestroying\") then return end\n    rawset(self, \"__mintPluginDestroying\", true)\n    {name}.__plugin_destroy(self)\n    rawset(self, \"__mintPluginDestroying\", nil)\n    __mint_Object.Destroy(self)\nend\n"));
+        out.push_str(&format!("\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") or rawget(self, \"__destroying\") or rawget(self, \"__mintPluginDestroying\") then return end\n    rawset(self, \"__mintPluginDestroying\", true)\n    {name}.__plugin_destroy(self)\n    rawset(self, \"__mintPluginDestroying\", nil)\n{unregister}    __mint_Object.Destroy(self)\nend\n"));
+    } else if runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.replicated.is_some())
+    {
+        // A replicating class must tell the runtime when an object goes away,
+        // even when it has no destroy hook of its own: without this, a Destroy
+        // would leave a live replica on every client.
+        out.push_str(&format!("\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") then return end\n{unregister}    __mint_Object.Destroy(self)\nend\n"));
     }
     let mut public = properties(
         &schema.fields,
@@ -2585,6 +2695,14 @@ pub fn compile_project(
         out.push_str(
             "    -- [mint:debug]\n    (self :: any).__creationTrace = debug.traceback(\"Mint instance created\", 2)\n",
         );
+    }
+    // Registration happens before `_init`, so values assigned there are carried
+    // by the Create op rather than racing it (3.2.6, 3.4).
+    if runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.replicated.is_some())
+    {
+        out.push_str(&format!("    {name}.__rregister(self)\n"));
     }
     if !init_hooks.is_empty() {
         out.push_str(&format!("    {name}.__plugin_init(self)\n"));

@@ -774,6 +774,34 @@ pub fn build_report_with_mode(
                 facade: false,
             })
             .collect();
+        // A class that replicates needs the replication runtime; every other
+        // class must not pay for it, so the require is computed only here.
+        let replication_require = if replicated
+            .for_class(
+                &class
+                    .header
+                    .schema
+                    .class_name
+                    .clone()
+                    .unwrap_or_else(|| class.header.schema.name.clone()),
+            )
+            .is_some()
+        {
+            let target = out.join("shared/Mint/Replication.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &target,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &target)
+            })
+        } else {
+            None
+        };
         let object_require = if uses_runtime[id] {
             let object_path = out.join("shared/Mint/Object.luau");
             Some(if let Some(rojo) = &rojo {
@@ -977,6 +1005,15 @@ pub fn build_report_with_mode(
                             builtins: &builtin_imports,
                             read_modifier: config.use_read_modifier,
                             debug: config.mode == crate::config::Mode::Debug,
+                            replication_require: replication_require.as_deref(),
+                            replicated: replicated.for_class(
+                                &parsed[id]
+                                    .header
+                                    .schema
+                                    .class_name
+                                    .clone()
+                                    .unwrap_or_else(|| parsed[id].header.schema.name.clone()),
+                            ),
                         }),
                 )?;
                 (output, offsets)
