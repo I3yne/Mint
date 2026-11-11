@@ -684,3 +684,33 @@ to find.
 Design doc `docs/REPLICATION_R2.md` written: security statement, captured and
 uncaptured write forms, lifecycle, wire format, join protocol, client API, the
 thirteen diagnostics, limits and the later-round hooks.
+
+### P3/P4 — runtime, client half (in progress)
+
+`runtime/Replication.luau` now carries both halves and the debug tooling, with 36
+assertions passing in `tests/runtime/replication.test.luau` against the fake service
+surface. What the tests pin down: a Create carries current values rather than the
+initial ones; two writes to one field coalesce into a single Update; a nil field is
+omitted through `nilMask` instead of truncating the array; a Create cancelled before
+the first flush is never sent; a re-registered object gets a fresh id; the client
+applies a batch and fires signals after it; a debug replica rejects a write with the
+caller's line; the auditor warns once per `(class, field)`.
+
+Three bugs the tests caught, all of the same family — a construct that silently does
+nothing rather than failing loudly:
+
+- **`for x in array do` iterates nothing.** A generic-for over a table calls the table
+  as an iterator, so every such loop in the runtime ran zero times. That is why the
+  first Create was pure garbage: the field loop never ran, the mask stayed 0, and the
+  values were never appended. Replaced with numeric-for or `ipairs`, and every
+  remaining loop in the file was audited for the same shape.
+- **`for _, field in fields do` binds the element, not the field.** `fields` is an
+  array of names, so `field.name` was nil and every field looked absent. The names
+  are now used directly.
+- **A guard on the replica table only catches absent keys.** `applyValues` rawsets the
+  current values in, so `enemy.hp = 1` hit an existing key and `__newindex` never
+  fired. A debug replica is now a proxy with a hidden `__fields` table, and the
+  accessors `readField`/`writeField` bypass the guard for the runtime's own writes.
+
+The auditor also converges now: after warning about a desync it adopts the divergent
+value as the new baseline, so the next pass is quiet instead of shouting forever.

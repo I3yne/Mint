@@ -611,6 +611,12 @@ pub fn build_report_with_mode(
         if remote_enabled && facades_emitted && !modules.contains(&"Net") {
             modules.push("Net");
         }
+        // Same rule for replication: only a project that actually replicates
+        // gets the runtime. A class that does not replicate pays neither the
+        // file nor the require.
+        if !replicated.is_empty() && !modules.contains(&"Replication") {
+            modules.push("Replication");
+        }
 
         for names in &builtin_uses {
             for name in names {
@@ -1230,6 +1236,27 @@ pub fn build_report_with_mode(
             // is visible in Output without a debugger (S07). Release stays quiet.
             if config.mode == crate::config::Mode::Debug {
                 contents.push_str("Mint.setStartupTrace(true)\n");
+            }
+            // Replication starts after the phases, so a client's `onEach` and
+            // `Added` connections made in a Startup handler are in place before
+            // the first snapshot chunk arrives (3.7.1).
+            if !replicated.is_empty() {
+                let replication = require_for(
+                    &out.join("shared/Mint/Replication.luau"),
+                    &crate::config::Side::Shared,
+                )?;
+                contents.push_str(&format!("local Replication = {replication}\n"));
+                if config.mode == crate::config::Mode::Debug {
+                    contents.push_str("Replication.setDebug(true)\n");
+                }
+                let chunk = replicated
+                    .replicated_classes
+                    .first()
+                    .map_or(50, |class| class.chunk);
+                contents.push_str(&format!(
+                    "Replication.start({{ folder = \"{folder}\", chunk = {chunk} }})\n",
+                    folder = remote_config.folder,
+                ));
             }
             contents.push_str(&format!(
                 "Mint.runPhases({})\n",

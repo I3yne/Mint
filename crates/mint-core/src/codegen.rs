@@ -2257,11 +2257,14 @@ pub fn compile_project(
                 .map(|field| format!("\"{}\"", field.name))
                 .collect();
             format!(
-                "{name}.__repId = {id}; {name}.__repFields = {{ {fields} }}; \
+                "{name}.__repId = {id}; {name}.__repName = \"{qualified}\"; \
+                 __mint_Rep.describe({id}, \"{qualified}\", {{ {fields} }}, {rate}); \
                  local __rmark = __mint_Rep.mark({name}); \
                  {name}.__rregister = __mint_Rep.register; {name}.__runregister = __mint_Rep.unregister; ",
                 id = replicated.id,
+                qualified = replicated.qualified_name,
                 fields = fields.join(", "),
+                rate = replicated.rate,
             )
         })
         .unwrap_or_default();

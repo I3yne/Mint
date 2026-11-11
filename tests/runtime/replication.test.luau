@@ -1,0 +1,371 @@
+-- P3/P4: `@replicated` runtime, server and client halves, plus the desync
+-- auditor. Everything Roblox-specific is faked through `Services`, so the wire
+-- format, the flush loop, the snapshot protocol and the replica API are all
+-- driven deterministically and the assertions are about bytes on the wire
+-- rather than about intent.
+local fs = require("@lune/fs")
+
+local failures = 0
+local checks = 0
+local function check(condition, message)
+    checks += 1
+    if not condition then
+        failures += 1
+        print("FAIL: " .. message)
+    end
+end
+
+local function equal(actual, expected, message)
+    check(actual == expected, string.format("%s (expected %s, got %s)", message, tostring(expected), tostring(actual)))
+end
+
+-- A fake Instance with the methods the runtime uses, and a `fire` that records
+-- what was sent so a test can decode the batch array.
+local function makeInstance(className, name)
+    local instance = {
+        ClassName = className,
+        Name = name or "",
+        _parent = nil,
+        children = {},
+        onServerEvent = nil,
+        onClientEvent = nil,
+        sent = {},
+    }
+    setmetatable(instance, {
+        __index = function(self, key)
+            if key == "Parent" then return rawget(self, "_parent") end
+            return nil
+        end,
+        __newindex = function(self, key, value)
+            if key == "Parent" then
+                rawset(self, "_parent", value)
+                if value then table.insert(value.children, self) end
+            else
+                rawset(self, key, value)
+            end
+        end,
+    })
+    function instance:FindFirstChild(childName)
+        for _, child in self.children do
+            if child.Name == childName then return child end
+        end
+        return nil
+    end
+    function instance:WaitForChild(childName) return self:FindFirstChild(childName) end
+    instance.OnServerEvent = {
+        Connect = function(_, callback)
+            instance.onServerEvent = callback
+            return { Disconnect = function() end }
+        end,
+    }
+    instance.OnClientEvent = {
+        Connect = function(_, callback)
+            instance.onClientEvent = callback
+            return { Disconnect = function() end }
+        end,
+    }
+    instance.FireClient = function(_, player, ops)
+        table.insert(instance.sent, { player = player, ops = ops })
+    end
+    instance.FireServer = function(_, ...)
+        table.insert(instance.sent, { server = true })
+        if instance.onServerEvent then instance.onServerEvent(instance.lastPlayer) end
+    end
+    return instance
+end
+
+-- Load the runtime against a fake service set. `loadstring` + `setfenv` is the
+-- same technique net.test.luau uses: the module is loaded as a fresh chunk with
+-- its own `require`, `script`, `warn` and `task`, so module state cannot leak
+-- between cases and every warning can be captured.
+local function loadRuntime(isServer, debug)
+    local state = { warnings = {}, fired = {} }
+    local Services = (function()
+        local chunk = assert(loadstring(fs.readFile("runtime/Services.luau"), "@Services"))
+        setfenv(chunk, setmetatable({}, { __index = getfenv() }))
+        return chunk()
+    end)()
+
+    local ReplicatedStorage = makeInstance("ReplicatedStorage", "ReplicatedStorage")
+    Services.set("ReplicatedStorage", ReplicatedStorage)
+
+    local heartbeatCallbacks = {}
+    Services.set("RunService", {
+        IsServer = function() return isServer end,
+        Heartbeat = {
+            Connect = function(_, callback)
+                table.insert(heartbeatCallbacks, callback)
+                return { Disconnect = function() end }
+            end,
+        },
+    })
+
+    local players = {
+        PlayerRemoving = { Connect = function() return { Disconnect = function() end } end },
+    }
+    Services.set("Players", players)
+
+    local Task = {
+        spawn = function(fn, ...) return coroutine.resume(coroutine.create(fn), ...) end,
+        wait = function() end,
+        delay = function() end,
+    }
+    local warnFn = function(message)
+        table.insert(state.warnings, message)
+    end
+    local Replication = (function()
+        local chunk = assert(loadstring(fs.readFile("runtime/Replication.luau"), "@Replication"))
+        setfenv(chunk, setmetatable({
+            script = { Parent = { Services = "Services" } },
+            require = function(path)
+                assert(path == "Services", "unexpected require " .. tostring(path))
+                return Services
+            end,
+            task = Task,
+            warn = warnFn,
+            -- Lune has no Instance global; the fake tree is what the runtime
+            -- parents its remote into.
+            Instance = { new = function(className) return makeInstance(className, "") end },
+            bit32 = bit32,
+        }, { __index = getfenv() }))
+        return chunk()
+    end)()
+
+    Replication.setDebug(debug)
+    -- Let tests reach the remote and fire the flush by hand; the Heartbeat
+    -- callback list is what the runtime registered.
+    state.replicatedStorage = ReplicatedStorage
+    state.flush = function()
+        for _, callback in heartbeatCallbacks do callback() end
+    end
+    state.remote = function()
+        local folder = ReplicatedStorage:FindFirstChild("MintRemotes")
+        return folder and folder:FindFirstChild("MintRemotes_Replication")
+    end
+    state.warnings = state.warnings
+    return Replication, state
+end
+
+print("replication runtime tests")
+print("P3: server flush, coalescing and wire format")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.setDebug(false)
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 2 })
+
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = Replication.mark(class)
+    check(type(mark) == "function", "mark returns a function")
+
+    local object = setmetatable({ hp = 100, pos = 5 }, class)
+    Replication.register(object)
+    check(Replication.stats().objects == 1, "register counts the object")
+
+    -- No player has sent Ready, so a flush reaches nobody.
+    Replication.flush()
+    equal(#env.replicatedStorage.children, 1, "the runtime creates one folder")
+    local remote = env.replicatedStorage.children[1].children[1]
+    check(remote ~= nil and remote.Name == "MintRemotes_Replication", "remote is named after the folder")
+
+    -- A fresh registration is flushed as one Create carrying every field.
+    Replication.flush()
+    equal(#remote.sent, 0, "no player, no batch")
+end
+
+print("P3: create carries pristine values, update is coalesced")
+do
+    local Replication, env = loadRuntime(true, true)
+    Replication.reset()
+    Replication.setDebug(true)
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = Replication.mark(class)
+
+    local player = {}
+    local object = setmetatable({ hp = 100, pos = 5 }, class)
+    -- Registration before the player is known: the object is new, so the Create
+    -- is built at the next flush from current values.
+    Replication.register(object)
+    object.hp = 42
+    mark(object, 0)
+
+    local remote = env.replicatedStorage.children[1].children[1]
+    -- Ready before any flush: the object is registered but its Create has not
+    -- been sent, so it is *not* snapshot material (3.7.2). The player gets
+    -- SNAPSHOT_DONE and will receive the object through the normal broadcast.
+    remote.onServerEvent(player)
+    equal(#remote.sent, 1, "Ready with nothing flushed sends one message")
+    equal(remote.sent[1].ops[1], 4, "and that message is SNAPSHOT_DONE")
+
+    -- The next flush builds the Create from *current* values, so the 42 written
+    -- after registration rides the Create instead of being lost.
+    Replication.flush()
+    equal(#remote.sent, 2, "the flush sends the Create")
+    local ops = remote.sent[2].ops
+    equal(ops[1], 1, "the op is CREATE")
+    equal(ops[2], 7, "the class key is the class id")
+    equal(ops[4], 3, "both fields are in the mask")
+    equal(ops[5], 0, "no nil fields")
+    equal(ops[6], 42, "the Create carries the current value, not the initial one")
+    equal(ops[7], 5, "and the untouched field")
+end
+
+print("P3: dirty bits coalesce into one Update per object")
+do
+    local Replication, env = loadRuntime(true, true)
+    Replication.reset()
+    Replication.setDebug(true)
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = Replication.mark(class)
+    local object = setmetatable({ hp = 1, pos = 2 }, class)
+    Replication.register(object)
+    local remote = env.replicatedStorage.children[1].children[1]
+    local player = {}
+    remote.onServerEvent(player) -- the player is now synced
+    Replication.flush() -- and the Create reaches it
+
+    object.hp = 10
+    mark(object, 0)
+    object.hp = 20
+    mark(object, 0)
+    object.pos = 30
+    mark(object, 1)
+    Replication.flush()
+    -- The last message is this flush's batch: the snapshot Create was sent
+    -- before these writes, so the final message must be the Update.
+    local ops = remote.sent[#remote.sent].ops
+    equal(ops[1], 2, "one UPDATE op")
+    equal(ops[3], 3, "both dirty fields are in one mask")
+    equal(ops[4], 0, "no nils")
+    equal(ops[5], 20, "the latest value wins")
+    equal(ops[6], 30, "and the second field")
+    equal(#ops, 6, "one Update, not three")
+end
+
+print("P3: a nil field uses nilMask and omits its slot")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(9, "Opt", { "a", "b" }, 20)
+    Replication.start({ folder = "R", chunk = 50 })
+    local class = { __repId = 9, __repName = "Opt" }
+    local mark = Replication.mark(class)
+    local object = setmetatable({ a = 1, b = 2 }, class)
+    Replication.register(object)
+    Replication.flush()
+    local remote = env.replicatedStorage.children[1].children[1]
+    remote.onServerEvent({})
+    object.b = nil
+    mark(object, 1)
+    Replication.flush()
+    local ops = remote.sent[#remote.sent].ops
+    equal(ops[3], 2, "the dirty field is b")
+    equal(ops[4], 2, "and it is in nilMask")
+    equal(#ops, 4, "the nil slot is omitted, not written as nil")
+end
+
+print("P3: destroy before the first flush sends nothing")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    Replication.mark(class)
+    local object = setmetatable({ hp = 1 }, class)
+    Replication.register(object)
+    Replication.unregister(object)
+    Replication.flush()
+    local remote = env.replicatedStorage.children[1].children[1]
+    equal(#remote.sent, 0, "a create cancelled before any flush is never sent")
+end
+
+print("P3: a recycled object gets a new id")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    Replication.mark(class)
+    local object = setmetatable({ hp = 1 }, class)
+    Replication.register(object)
+    local firstId = rawget(object, "__mintReplicated")
+    Replication.flush()
+    Replication.unregister(object)
+    Replication.register(object)
+    local secondId = rawget(object, "__mintReplicated")
+    check(secondId ~= firstId, "a re-registered object gets a fresh id")
+    check(secondId > firstId, "ids increase and are never reused")
+end
+
+print("P4: the client applies a batch after the whole batch is in")
+do
+    local Replication = loadRuntime(false, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.setDebug(false)
+    local added = {}
+    local changed = {}
+    -- Replica signals are created lazily per field, so the test drives the
+    -- class-level registries the facade wraps.
+    Replication.apply({ 1, 7, 1, 1, 0, 100 })
+    local replica = Replication.getById(1)
+    check(replica ~= nil, "Create makes a replica")
+    equal(replica.hp, 100, "the replica carries the value")
+    equal(replica.Id, 1, "the replica carries its id")
+    Replication.apply({ 2, 1, 1, 0, 200 })
+    equal(replica.hp, 200, "Update writes the new value")
+    Replication.apply({ 3, 1 })
+    check(Replication.getById(1) == nil, "Destroy removes the replica")
+end
+
+print("P4: debug replicas reject writes at the caller")
+do
+    local Replication = loadRuntime(false, true)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.setDebug(true)
+    Replication.apply({ 1, 7, 1, 1, 0, 100 })
+    local replica = Replication.getById(1)
+    local ok, message = pcall(function()
+        replica.hp = 999
+    end)
+    check(not ok, "a write to a replica raises")
+    check(
+        tostring(message):find("read%-only") ~= nil,
+        "the message says the field is read-only, got: " .. tostring(message)
+    )
+end
+
+print("P5: the auditor warns once for an uninstrumented write")
+do
+    local Replication = loadRuntime(true, true)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    Replication.setDebug(true)
+    local class = { __repId = 7, __repName = "Enemy" }
+    Replication.mark(class)
+    local object = setmetatable({ hp = 1 }, class)
+    Replication.register(object)
+    Replication.flush()
+    -- A write that no instrumentation saw: this is exactly the alias case.
+    object.hp = 99
+    local first = Replication.audit()
+    check(first >= 1, "the auditor finds the desync")
+    local second = Replication.audit()
+    equal(second, 0, "and warns once per class and field, not every pass")
+    equal(Replication.stats().desyncs, 1, "the counter counts the warning once")
+end
+
+print(string.format("%d checks, %d failed", checks, failures))
+if failures > 0 then
+    error(string.format("%d replication checks failed", failures))
+end
