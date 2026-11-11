@@ -153,7 +153,10 @@ pub fn build_report_with_mode(
             .warning(),
         );
     }
-    let root = fs::canonicalize(root).map_err(|e| io_error(root, e))?;
+    // `paths::canonical`, not `fs::canonicalize`: on Windows the latter returns a
+    // `\\?\` verbatim path, and `src`/`out`/`cache` below all derive from this one,
+    // so the prefix would reach every diagnostic, source map, IR and schema path.
+    let root = crate::paths::canonical(root).map_err(|e| io_error(root, e))?;
     let src = root.join(&config.src);
     let out = root.join(&config.out);
     let cache = root.join(&config.cache);
@@ -167,7 +170,7 @@ pub fn build_report_with_mode(
             "cache, source and output directories must not overlap",
         ));
     }
-    let canonical_src = fs::canonicalize(&src).map_err(|e| io_error(&src, e))?;
+    let canonical_src = crate::paths::canonical(&src).map_err(|e| io_error(&src, e))?;
     if !canonical_src.starts_with(&root) {
         return Err(io_error(
             &src,
@@ -194,7 +197,7 @@ pub fn build_report_with_mode(
             Err(e) => return Err(io_error(&checked, e)),
         }
     }
-    let canonical_out = fs::canonicalize(&out).map_err(|e| io_error(&out, e))?;
+    let canonical_out = crate::paths::canonical(&out).map_err(|e| io_error(&out, e))?;
     if canonical_out.starts_with(&canonical_src) || canonical_src.starts_with(&canonical_out) {
         return Err(io_error(
             &out,
@@ -315,9 +318,15 @@ pub fn build_report_with_mode(
                 if let Some(parent) = map_path.parent() {
                     fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
                 }
+                // Compared through `display_path` on both sides rather than as raw
+                // `to_string_lossy` against the schema's string: those agree today
+                // only because both derive from the same stripped root, and a
+                // future change to either side would silently blank the source map
+                // (the empty string below is the failure mode, and it produces a
+                // map that points at line 1 of nothing).
                 let source = inputs
                     .iter()
-                    .find(|(path, _)| path.to_string_lossy() == file.as_str())
+                    .find(|(path, _)| crate::paths::display_path(path) == file.as_str())
                     .map(|(_, text)| text.as_str())
                     .unwrap_or("");
                 let map =

@@ -19,8 +19,8 @@ fn watch_paths(root: &Path) -> Paths {
     let source = root.join(config.src);
     let project = root.join(config.project);
     Paths {
-        source: std::fs::canonicalize(&source).unwrap_or(source),
-        project: std::fs::canonicalize(&project).unwrap_or(project),
+        source: mint_core::paths::canonical(&source).unwrap_or(source),
+        project: mint_core::paths::canonical(&project).unwrap_or(project),
         config: root.join("mint.config"),
         plugins: root.join("plugins"),
     }
@@ -83,11 +83,14 @@ pub fn run(
     deny_warnings: bool,
     mode: Option<mint_core::config::Mode>,
 ) -> Result<(), String> {
-    let root = std::fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let root = mint_core::paths::canonical(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let (tx, rx) = mpsc::channel();
     let mut paths = watch_paths(&root);
     let mut watcher = subscribe(&root, &paths, tx.clone())?;
-    println!("Watching {} (Ctrl-C to stop).", root.display());
+    println!(
+        "Watching {} (Ctrl-C to stop).",
+        mint_core::paths::display_path(&root)
+    );
     if let Err(e) = crate::build_once(&root, target, deny_warnings, mode) {
         eprintln!("{e}");
     }

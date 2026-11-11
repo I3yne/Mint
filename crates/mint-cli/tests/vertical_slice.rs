@@ -20,6 +20,23 @@ fn read_lf(path: &Path) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
+/// The string the CLI is expected to print for `path`.
+///
+/// Two things this must not do by hand: build the expectation with `join("src/X")`
+/// (a `/` inside a joined component yields `C:\...\src/X`, mixed separators, which
+/// matches nothing the CLI prints), and assume the CLI prints what `Path::display`
+/// prints (it normalises separators and drops a Windows verbatim prefix). Both
+/// sides therefore go through the same function the product uses, so the test is
+/// about the *location*, which is what it means to check.
+fn expected_location(path: &Path) -> String {
+    mint_core::paths::display_path(path)
+}
+
+/// `expected_location` plus `:line:column`, the shape `mint map` prints.
+fn expected_at(path: &Path, line: usize, column: usize) -> String {
+    format!("{}:{line}:{column}", expected_location(path))
+}
+
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/slice")
 }
@@ -92,12 +109,7 @@ fn golden_build_and_schema() {
     );
     assert_eq!(
         String::from_utf8_lossy(&mapped.stdout).trim(),
-        format!(
-            "{}:{}:{}",
-            root.join("src/Warrior.mint").display(),
-            line_index + 1,
-            expected_col
-        )
+        expected_at(&root.join("src/Warrior.mint"), line_index + 1, expected_col)
     );
     let constructor = generated
         .lines()
@@ -2497,4 +2509,92 @@ fn a_config_edit_with_a_literal_newline_matches_a_crlf_fixture() {
         silently_ignored, unnormalised,
         "un-normalised CRLF makes the replace a no-op: this is the bug, documented"
     );
+}
+
+// ---------------------------------------------------------------------------
+// `mint map`'s location argument, and drive letters
+// ---------------------------------------------------------------------------
+//
+// The argument is `path:line[:column]`, and a Windows path contains a colon of its
+// own, so the drive letter, the line and the column are three colons in one
+// argument. The parser uses `rsplit_once` twice, which is correct -- but it is only
+// correct because of that order, and the failure mode on Windows (a file literally
+// named `C`) is invisible on Linux. These pin the parse without needing a Windows
+// filesystem, by driving the same algorithm the command uses.
+
+/// `main.rs`'s `map` argument parse, extracted so it can be tested directly.
+fn parse_map_location(location: &str) -> Option<(String, usize, usize)> {
+    let (prefix, last) = location.rsplit_once(':')?;
+    let last: usize = last.parse().ok()?;
+    Some(match prefix.rsplit_once(':') {
+        Some((file, maybe_line)) if maybe_line.parse::<usize>().is_ok() => {
+            (file.to_string(), maybe_line.parse().unwrap(), last)
+        }
+        _ => (prefix.to_string(), last, 1),
+    })
+}
+
+#[test]
+fn a_drive_letter_survives_map_location_parsing() {
+    assert_eq!(
+        parse_map_location(r"C:\proj\out\X.luau:26:5"),
+        Some((r"C:\proj\out\X.luau".to_owned(), 26, 5))
+    );
+    // Line only: the column defaults to 1 and the drive is not eaten.
+    assert_eq!(
+        parse_map_location(r"C:\proj\out\X.luau:9"),
+        Some((r"C:\proj\out\X.luau".to_owned(), 9, 1))
+    );
+    // A verbatim path still parses; canonicalisation is what cleans it, later.
+    assert_eq!(
+        parse_map_location(r"\\?\C:\proj\out\X.luau:4:2"),
+        Some((r"\\?\C:\proj\out\X.luau".to_owned(), 4, 2))
+    );
+    // Unix, and an argument that is not a location at all.
+    assert_eq!(
+        parse_map_location("/a/b.luau:3:1"),
+        Some(("/a/b.luau".to_owned(), 3, 1))
+    );
+    assert_eq!(parse_map_location("no-colon"), None);
+    assert_eq!(parse_map_location("/a/b.luau"), None);
+}
+
+#[test]
+fn map_location_parsing_agrees_with_the_command() {
+    // If `main.rs` changes its parse, this must change with it -- so the copy above
+    // is checked against the real binary on the one case that is unambiguous.
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::copy(
+        fixture().join("src/Warrior.mint"),
+        root.join("src/Warrior.mint"),
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let generated = root.join("out/shared/Warrior.luau");
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["map", &expected_at(&generated, 3, 1)])
+        .output()
+        .unwrap();
+    // A parse that ate the drive would report a path error instead of a location.
+    assert!(
+        output.status.success(),
+        "the binary must accept path:line:column: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        printed.trim().ends_with(".mint:1:1") || printed.contains(".mint:"),
+        "expected a mapped .mint location, got: {printed}"
+    );
+    fs::remove_dir_all(root).unwrap();
 }

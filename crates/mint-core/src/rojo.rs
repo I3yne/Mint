@@ -99,7 +99,10 @@ impl RojoMap {
         else {
             return Err(invalid(
                 &self.project,
-                format!("{} is not mapped by the Rojo project", output.display()),
+                format!(
+                    "{} is not mapped by the Rojo project",
+                    crate::paths::display_path(&output)
+                ),
             ));
         };
         let nearest: Vec<_> = candidates
@@ -109,7 +112,10 @@ impl RojoMap {
         if nearest.len() != 1 {
             return Err(invalid(
                 &self.project,
-                format!("{} has ambiguous Rojo mappings", output.display()),
+                format!(
+                    "{} has ambiguous Rojo mappings",
+                    crate::paths::display_path(&output)
+                ),
             ));
         }
         let (mapping, relative) = nearest[0];

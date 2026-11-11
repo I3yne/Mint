@@ -1,0 +1,203 @@
+//! How a filesystem path becomes text a human can read.
+//!
+//! Two things a displayed path must not have, and one it must:
+//!
+//! * **No Windows verbatim prefix.** `std::fs::canonicalize` on Windows returns a
+//!   `\\?\C:\...` (or `\\?\UNC\server\share\...`) path. That prefix is a
+//!   machine-facing escape: it disables `..` interpretation and the `MAX_PATH`
+//!   limit, and it is not something to show a user, put in a diagnostic, or write
+//!   into a source map. `\\?\C:\a\b` and `C:\a\b` name the same file, so dropping
+//!   it changes no lookup -- but it does change every string comparison against a
+//!   path the user typed, which is how it reached a test failure and a broken
+//!   `Mint: Map Roblox error` target.
+//! * **No mixed separators.** `Path::join` with a multi-component literal
+//!   (`root.join("src/Warrior.mint")`) yields `C:\...\src/Warrior.mint`. That is a
+//!   valid path and a useless string: it matches neither a user's typing nor a
+//!   path produced anywhere else, so an equality test on it fails on Windows only.
+//! * **Native separators elsewhere.** On Windows that means `\` everywhere; on
+//!   Unix the separator is already `/` and a literal `\` is a legal filename
+//!   character, so nothing is rewritten there.
+//!
+//! Decision recorded as D082 in `docs/DECISIONS.md`.
+
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+
+/// The Windows verbatim prefix, and its UNC form. The UNC form is longer and must
+/// be tested first, because `\\?\UNC\a` also starts with `\\?\`.
+const VERBATIM: &str = r"\\?\";
+const VERBATIM_UNC: &str = r"\\?\UNC\";
+
+/// Remove a Windows verbatim prefix from path text.
+///
+/// `\\?\C:\a\b` becomes `C:\a\b`, and `\\?\UNC\server\share\x` becomes
+/// `\\server\share\x` -- the latter because `\\?\UNC\` is the verbatim spelling of
+/// the `\\server` form, not a prefix that can simply be dropped.
+///
+/// A string without the prefix is returned borrowed and unchanged, so this is
+/// idempotent and free on Unix. Input that is *only* a prefix is left alone
+/// rather than turned into the empty path.
+pub fn strip_verbatim(text: &str) -> Cow<'_, str> {
+    if let Some(rest) = text.strip_prefix(VERBATIM_UNC) {
+        return if rest.is_empty() {
+            Cow::Borrowed(text)
+        } else {
+            Cow::Owned(format!(r"\\{rest}"))
+        };
+    }
+    if let Some(rest) = text.strip_prefix(VERBATIM) {
+        // `\\?\` alone, or `\\?\C:` with nothing after the drive, is not a path we
+        // can meaningfully rewrite; leave it as it came in.
+        return if rest.is_empty() {
+            Cow::Borrowed(text)
+        } else {
+            Cow::Owned(rest.to_owned())
+        };
+    }
+    Cow::Borrowed(text)
+}
+
+/// `strip_verbatim` for a `PathBuf`, used on the result of every `canonicalize`.
+///
+/// A path that is not valid UTF-8 is returned unchanged: the prefix can only be
+/// inspected once it is text, and a non-UTF-8 Windows path is already unshowable.
+pub fn strip_verbatim_path(path: PathBuf) -> PathBuf {
+    match path.to_str() {
+        Some(text) => match strip_verbatim(text) {
+            Cow::Borrowed(_) => path,
+            Cow::Owned(clean) => PathBuf::from(clean),
+        },
+        None => path,
+    }
+}
+
+/// `fs::canonicalize`, minus the Windows verbatim prefix.
+///
+/// Use this instead of `std::fs::canonicalize` anywhere the result may be shown,
+/// stored in a diagnostic, a source map, the IR, the schema or a cache path. The
+/// two agree on which file they name; they disagree on how it reads.
+pub fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(strip_verbatim_path)
+}
+
+/// Rewrite `/` to `\` when `windows`, so a path assembled from a config literal
+/// and a native root does not mix separators.
+fn to_native(text: &str, windows: bool) -> Cow<'_, str> {
+    // On Windows `/` is always a separator, so rewriting it is lossless. On Unix
+    // it is never touched, and `\` is left alone because there it is a legal
+    // filename character rather than a separator.
+    if windows && text.contains('/') {
+        Cow::Owned(text.replace('/', r"\"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// The one place that decides what a path looks like in output.
+///
+/// The convention: no verbatim prefix, native separators, never mixed.
+pub fn display_path_str(text: &str, windows: bool) -> String {
+    to_native(&strip_verbatim(text), windows).into_owned()
+}
+
+/// `display_path_str` for the host platform.
+pub fn display_path(path: &Path) -> String {
+    display_path_str(&path.to_string_lossy(), cfg!(windows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // These are pure-string tests on purpose: they run on Linux and so guard the
+    // Windows-only rewriting from a machine that has no Windows.
+
+    #[test]
+    fn a_verbatim_drive_path_loses_its_prefix() {
+        assert_eq!(strip_verbatim(r"\\?\C:\a\b"), r"C:\a\b");
+        assert_eq!(strip_verbatim(r"\\?\C:\a\b\X.mint"), r"C:\a\b\X.mint");
+    }
+
+    #[test]
+    fn a_verbatim_unc_path_becomes_an_ordinary_unc_path() {
+        // `\\?\UNC\server\share\x` is the verbatim spelling of
+        // `\\server\share\x`; dropping the prefix alone would yield
+        // `UNC\server\share\x`, a relative path naming nothing.
+        assert_eq!(
+            strip_verbatim(r"\\?\UNC\server\share\x"),
+            r"\\server\share\x"
+        );
+    }
+
+    #[test]
+    fn ordinary_paths_are_untouched() {
+        // The three shapes that must survive every path through the codebase.
+        for path in [r"C:\a", r"C:\a\b\c.mint", "/usr/x", "/home/u/p/q.luau"] {
+            assert_eq!(strip_verbatim(path), path, "unchanged: {path}");
+        }
+        // A UNC path that was never verbatim must not be rewritten either.
+        assert_eq!(strip_verbatim(r"\\server\share\x"), r"\\server\share\x");
+    }
+
+    #[test]
+    fn stripping_is_idempotent() {
+        let once = strip_verbatim(r"\\?\C:\a\b").into_owned();
+        let twice = strip_verbatim(&once).into_owned();
+        assert_eq!(once, twice);
+        assert_eq!(twice, r"C:\a\b");
+    }
+
+    #[test]
+    fn a_bare_prefix_is_not_turned_into_nothing() {
+        // Degenerate input should come back as it went in rather than as "".
+        assert_eq!(strip_verbatim(r"\\?\"), r"\\?\");
+        assert_eq!(strip_verbatim(r"\\?\UNC\"), r"\\?\UNC\");
+    }
+
+    #[test]
+    fn a_drive_path_with_a_slash_gets_native_separators_on_windows() {
+        // The shape that broke the golden test: a config literal `src/Warrior.mint`
+        // joined onto a native `C:\...` root.
+        assert_eq!(
+            display_path_str(r"C:\Users\w\Temp\mint-test-1\src/Warrior.mint", true),
+            r"C:\Users\w\Temp\mint-test-1\src\Warrior.mint"
+        );
+    }
+
+    #[test]
+    fn unix_paths_are_never_rewritten() {
+        // `\` is a legal filename character on Unix, so it must survive verbatim;
+        // the separator is already `/`.
+        assert_eq!(display_path_str("/usr/a/b", false), "/usr/a/b");
+        assert_eq!(display_path_str(r"/usr/a\b", false), r"/usr/a\b");
+        // And the drive rewrite is gated, not unconditional.
+        assert_eq!(display_path_str("C:/a/b", false), "C:/a/b");
+    }
+
+    #[test]
+    fn display_strips_and_normalises_together() {
+        assert_eq!(display_path_str(r"\\?\C:\a\b", true), r"C:\a\b");
+        assert_eq!(display_path_str(r"\\?\C:\a/b", true), r"C:\a\b");
+        assert_eq!(
+            display_path_str(r"\\?\UNC\srv\share/a", true),
+            r"\\srv\share\a"
+        );
+    }
+
+    #[test]
+    fn a_path_that_is_already_clean_is_borrowed() {
+        // No allocation on the common case; this is called for every diagnostic.
+        assert!(matches!(strip_verbatim("/usr/x"), Cow::Borrowed(_)));
+        assert!(matches!(strip_verbatim(r"\?\C:\a"), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn strip_verbatim_path_only_allocates_when_it_changes() {
+        let clean = PathBuf::from("C:/a/b");
+        assert_eq!(strip_verbatim_path(clean.clone()), clean);
+        assert_eq!(
+            strip_verbatim_path(PathBuf::from(r"\\?\C:\a\b")),
+            PathBuf::from(r"C:\a\b")
+        );
+    }
+}

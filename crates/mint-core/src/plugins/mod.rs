@@ -80,8 +80,8 @@ fn read_plugin_file(
         ));
     }
     let base =
-        std::fs::canonicalize(root).map_err(|e| error(config, source, line, e.to_string()))?;
-    let path = std::fs::canonicalize(root.join(relative))
+        crate::paths::canonical(root).map_err(|e| error(config, source, line, e.to_string()))?;
+    let path = crate::paths::canonical(&root.join(relative))
         .map_err(|e| error(config, source, line, format!("plugin file '{name}': {e}")))?;
     if !path.starts_with(&base) {
         return Err(error(

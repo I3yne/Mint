@@ -614,3 +614,52 @@ test('every spelling `mint schema` has produced normalises to one path', () => {
   // A different file must not collide, or the index would pick the wrong class.
   assert.notEqual(normalisePath('.\\examples\\shop\\src\\client\\Hud.mint', root), expected);
 });
+
+test('a drive-letter path with a colon parses as file, line and column', () => {
+  // The colon in `C:` is a separator candidate for any naive `split(':')`, so the
+  // drive letter, the line and the column are three colons in one line. VS Code
+  // opened a file literally named `C` before this was pinned down.
+  assert.deepEqual(
+    parseTrace('C:\\Users\\w\\proj\\src\\Enemy.mint:26:5'),
+    { path: 'C:\\Users\\w\\proj\\src\\Enemy.mint', line: 26, column: 5 },
+  );
+  // Line only, no column: the column defaults to 1 and must not eat the drive.
+  assert.deepEqual(
+    parseTrace('C:\\Users\\w\\proj\\src\\Enemy.mint:26'),
+    { path: 'C:\\Users\\w\\proj\\src\\Enemy.mint', line: 26, column: 1 },
+  );
+  // The gnu-format line `mint check` prints, with trailing error text.
+  assert.deepEqual(
+    parseTrace('C:\\Users\\w\\proj\\src\\Enemy.mint:26:5: error: bad'),
+    { path: 'C:\\Users\\w\\proj\\src\\Enemy.mint', line: 26, column: 5 },
+  );
+  // A bare UNC path with a colon-free file name still splits on its coordinates.
+  assert.deepEqual(
+    parseTrace('\\\\server\\share\\src\\Enemy.mint:7:2'),
+    { path: '\\\\server\\share\\src\\Enemy.mint', line: 7, column: 2 },
+  );
+  // A path with no coordinates at all is not a location.
+  assert.equal(parseTrace('C:\\Users\\w\\proj\\src\\Enemy.mint'), undefined);
+});
+
+test('a verbatim path normalises to the same file as its plain spelling', () => {
+  // `fs.realpathSync` returns `\\?\C:\...` on Windows. Treating that as a UNC
+  // path made it normalise to `//?/c:/...`, which matched no other spelling of
+  // the same file -- so a diagnostic's path never equalled a workspace path.
+  assert.equal(normalisePath('\\\\?\\C:\\proj\\src\\Enemy.mint'), 'c:/proj/src/enemy.mint');
+  assert.equal(normalisePath('\\\\?\\C:\\proj\\src\\Enemy.mint'), normalisePath('C:\\proj\\src\\Enemy.mint'));
+  // The verbatim spelling of a UNC path is `\\?\UNC\srv\share\x`, not `\\?\srv...`.
+  assert.equal(normalisePath('\\\\?\\UNC\\srv\\share\\x.mint'), normalisePath('\\\\srv\\share\\x.mint'));
+  assert.equal(normalisePath('\\\\?\\UNC\\srv\\share\\x.mint'), '//srv/share/x.mint');
+  // Mixed separators in the same string, which is what a `join("src/X")` produces.
+  assert.equal(normalisePath('C:\\proj\\src/Enemy.mint'), normalisePath('C:/proj/src/Enemy.mint'));
+});
+
+test('the file a diagnostic names is the file the workspace has open', () => {
+  // The whole point of the two fixes above: a diagnostic whose path came from a
+  // canonicalised Windows path must compare equal to the editor's fsPath.
+  const diagnosticPath = '\\\\?\\C:\\Users\\w\\proj\\examples\\combat\\src\\server\\Enemy.mint';
+  const editorPath = 'C:/Users/w/proj/examples/combat/src/server/Enemy.mint';
+  assert.ok(sameFile(diagnosticPath, editorPath));
+  assert.equal(normalisePath(diagnosticPath), normalisePath(editorPath));
+});

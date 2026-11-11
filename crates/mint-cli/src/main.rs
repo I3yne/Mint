@@ -89,7 +89,7 @@ fn build_once(
         eprintln!("{}", format_diagnostic(&warning));
     }
     for file in &report.files {
-        println!("{}", file.display());
+        println!("{}", mint_core::paths::display_path(file));
     }
     println!("Built {} file(s).", report.files.len());
     if deny_warnings && has_warnings {
@@ -154,17 +154,17 @@ fn run() -> std::result::Result<(), CliError> {
                 Some((file, maybe_line)) if maybe_line.parse::<usize>().is_ok() => (file, maybe_line.parse::<usize>().unwrap(), last),
                 _ => (prefix, last, 1),
             };
-            let output = std::fs::canonicalize(file).map_err(|e| format!("{file}: {e}"))?;
+            let output = mint_core::paths::canonical(Path::new(file)).map_err(|e| format!("{file}: {e}"))?;
             let root = output.ancestors().find(|p| p.join("mint.config").is_file()).ok_or("cannot find mint.config above output file")?;
             let (config, _) = mint_core::config::Config::load(root).map_err(|e| e.to_string())?;
-            let out = std::fs::canonicalize(root.join(&config.out)).map_err(|e| e.to_string())?;
+            let out = mint_core::paths::canonical(&root.join(&config.out)).map_err(|e| e.to_string())?;
             let relative = output.strip_prefix(&out).map_err(|_| "output file is outside configured out directory")?;
             let mut map_path = root.join(&config.cache).join("maps").join(relative);
             map_path.set_extension("mintmap");
             let map: mint_core::sourcemap::SourceMap = serde_json::from_slice(&std::fs::read(&map_path).map_err(|e| format!("{}: {e}", map_path.display()))?).map_err(|e| format!("{}: {e}", map_path.display()))?;
             if map.version != 1 { return Err(format!("unsupported source map version {}", map.version).into()); }
             let (mapped_line, mapped_column) = map.lookup(line, column).ok_or("location is outside the generated file")?;
-            println!("{}:{mapped_line}:{mapped_column}", root.join(map.source).display());
+            println!("{}:{mapped_line}:{mapped_column}", mint_core::paths::display_path(&root.join(map.source)));
             Ok(())
         }
         Some("schema") => {
@@ -193,10 +193,10 @@ fn run() -> std::result::Result<(), CliError> {
             };
             // An unsaved buffer may have no file on disk yet; resolve its parent instead so
             // config lookup still works (a relative path against the current directory).
-            let absolute = std::fs::canonicalize(path).or_else(|_| {
+            let absolute = mint_core::paths::canonical(path).or_else(|_| {
                 let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
                 let name = path.file_name().ok_or("schema path has no file name".to_string())?;
-                std::fs::canonicalize(parent)
+                mint_core::paths::canonical(parent)
                     .map(|dir| dir.join(name))
                     .map_err(|e| format!("{}: {e}", path.display()))
             })?;

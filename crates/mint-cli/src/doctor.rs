@@ -12,7 +12,7 @@ pub fn analyzer_path(root: &Path, configured: &Path) -> PathBuf {
 }
 
 pub fn run(root: &Path) -> Result<(), String> {
-    let root = std::fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let root = mint_core::paths::canonical(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let (config, warnings) = mint_core::config::Config::load(&root).map_err(|e| e.to_string())?;
     for warning in warnings.0 {
         eprintln!("{warning}");
@@ -21,7 +21,7 @@ pub fn run(root: &Path) -> Result<(), String> {
     if !root.join(&config.src).is_dir() {
         errors.push(format!(
             "source directory does not exist: {}",
-            root.join(&config.src).display()
+            mint_core::paths::display_path(&root.join(&config.src))
         ));
     }
     if let Err(e) = mint_core::rojo::RojoMap::load(&root.join(&config.project)) {
@@ -30,7 +30,7 @@ pub fn run(root: &Path) -> Result<(), String> {
     if !root.join(&config.definitions).is_file() {
         errors.push(format!(
             "definitions file does not exist: {}",
-            root.join(&config.definitions).display()
+            mint_core::paths::display_path(&root.join(&config.definitions))
         ));
     }
     for (name, executable, expected) in [

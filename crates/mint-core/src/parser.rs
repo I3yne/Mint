@@ -58,7 +58,11 @@ pub fn parse_header_with_plugins(
     let file_name = path.file_stem().and_then(|x| x.to_str()).unwrap_or("");
     let mut schema = ClassSchema::new(
         file_name,
-        path.display().to_string(),
+        // This string becomes `schema.file`, which reaches the IR, `mint schema`,
+        // source maps and every diagnostic about this class -- so it is a display
+        // path, not a raw one. `paths::display` drops a Windows verbatim prefix
+        // and normalises separators (D082).
+        crate::paths::display_path(path),
         default_side.unwrap_or(Side::Shared),
     );
     let mut header = Header {

@@ -909,6 +909,34 @@ release), and the 100-file cold check in 2.4 s.
 | P7 example, two clients | done, executed via `check-examples.sh` |
 | P8 docs + Studio pack | done; `check-all.sh` acceptance run green |
 
+### Windows path display (D082)
+
+The owner's first Windows run failed one test: `golden_build_and_schema` compared
+`\\?\C:\...\src\Warrior.mint:26:5` against `C:\...\src/Warrior.mint:26:5`. Two
+independent bugs.
+
+**Product.** `std::fs::canonicalize` returns a verbatim `\\?\` path on Windows, and
+`build.rs` canonicalized the project root that `src`, `out` and `cache` all derive
+from — so the prefix reached every diagnostic, the `mint map` target, the source-map
+lookup and the schema. `mint_core::paths` now owns the rule (strip `\\?\` and
+`\\?\UNC\`, native separators, never mixed), every `canonicalize` goes through
+`paths::canonical`, and `Diagnostic::file` and `schema.file` are both born through
+`paths::display_path`. `crates/mint-core/tests/paths_convention.rs` fails on any new
+direct `fs::canonicalize`, which is the only check that can run on Linux for a bug
+that only appears on Windows.
+
+**Test.** The expectation was built as `root.join("src/Warrior.mint")`, whose literal
+`/` produces mixed separators on Windows. It now goes through the same
+`display_path` the product uses, so both sides are computed by one function.
+
+**Extension.** `normalisePath` treated `\\?\C:\proj` as a UNC path and produced
+`//?/c:/proj`, which matches no other spelling of the file; a diagnostic could never
+equal the open document. Fixed and tested, along with `parseTrace` on a drive-letter
+`path:line:column`.
+
+Still unverified here: the Windows run itself, and the `cfg!(windows)` assertions
+that only compile there. 260 Rust tests, 39 extension tests, `check-all.sh` green.
+
 **What the last sessions fixed, in the order the failures appeared.** The client half
 was written but had never been compiled, and it did not compile: `has_facade` was not
 set at index time (so a client importing a replicated class died as an

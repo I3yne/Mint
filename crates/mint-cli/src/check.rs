@@ -105,7 +105,7 @@ fn parse_analyzer(
         file
     };
     let path = root.join(file);
-    let path = fs::canonicalize(&path).unwrap_or(path);
+    let path = mint_core::paths::canonical(&path).unwrap_or(path);
     let mut source = path.clone();
     let mut source_line = line;
     let mut source_column = column;
@@ -126,7 +126,7 @@ fn parse_analyzer(
     }
     let code = format!("Luau.{code}");
     let mut diagnostic = json!({"code": code, "severity": if failed && matches!(code.as_str(), "Luau.TypeError" | "Luau.SyntaxError" | "Luau.ParseError") { "error" } else { "warning" },
-        "message": message, "file": source.display().to_string(), "line": source_line,
+        "message": message, "file": mint_core::paths::display_path(&source), "line": source_line,
         "column": source_column, "generated": generated});
     if let Some(fix) = luau_fix(&code, message) {
         diagnostic["fix"] = json!(fix);
@@ -212,7 +212,7 @@ fn drop_duplicates(diagnostics: &mut Vec<Value>) {
 }
 
 pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), String> {
-    let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let root = mint_core::paths::canonical(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let report = match build::build_report(&root, BuildTarget::Roblox) {
         Ok(report) => report,
         Err(errors) => {
@@ -256,7 +256,7 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
         .arg("--platform=roblox")
         .arg(format!(
             "--defs={}",
-            root.join(&config.definitions).display()
+            mint_core::paths::display_path(&root.join(&config.definitions))
         ))
         .arg("--sourcemap")
         .arg(&temp.0)

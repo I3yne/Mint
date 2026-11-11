@@ -863,3 +863,61 @@ subsequent assert failed. The fix belonged in the scenario (`ReplicationServer.f
 before the join), and it is what a running server does anyway — Heartbeat has already
 flushed by the time a real client's Ready arrives. Documented here because the next
 person to write a scenario will hit it, and the wrong fix is tempting.
+
+## D082 — One convention for paths in output: no verbatim prefix, native separators, never mixed
+
+`std::fs::canonicalize` on Windows returns a verbatim path, `\\?\C:\...`. That
+prefix is machine-facing: it opts out of `..` interpretation and `MAX_PATH`. It is
+not for humans, and it reached a diagnostic, a printed `mint map` target, the
+source-map lookup and a test expectation.
+
+**The rule, in one place.** `mint_core::paths` owns it:
+
+| function | job |
+|---|---|
+| `strip_verbatim(&str)` | `\\?\C:\a` → `C:\a`; `\\?\UNC\srv\share` → `\\srv\share` |
+| `strip_verbatim_path(PathBuf)` | the same for the result of a canonicalize |
+| `canonical(&Path)` | `fs::canonicalize`, stripped — the only canonicalize in the tree |
+| `display_path(&Path)` / `display_path_str` | strip, then native separators |
+
+The convention: **no verbatim prefix, native separators, never mixed.** On Windows
+that means `\` throughout; on Unix the separator is already `/` and `\` is a legal
+filename character, so nothing is rewritten there. `\\?\UNC\` is handled before
+`\\?\` and rewritten to `\\`, because dropping the prefix alone would leave
+`UNC\srv\...`, a relative path naming nothing.
+
+**Where it is applied, and why each one matters.**
+
+- `build.rs` canonicalizes the project root, and `src`/`out`/`cache` derive from it —
+  so this one call site was the origin of the prefix in every diagnostic, source map,
+  IR and schema path. It is now `paths::canonical`.
+- `parser.rs` is where `schema.file` is born. That string is not only displayed: it
+  is written to the IR and schema JSON, and `strip_prefix(&src)` is computed from it
+  to place facades. Stripping the root is what makes both work, because the `src`
+  being stripped against is already stripped.
+- `diagnostics.rs` is the single place `Diagnostic::file` becomes text.
+- `mint map` prints a path a VS Code command jumps to, so a prefix there broke the
+  jump target, not just the display.
+- `check.rs` builds the JSON the extension parses for its gutter diagnostics.
+
+**Why the helper and not the `dunce` crate.** `dunce` is not in `Cargo.lock`, crates.io
+is not reachable from the sandbox this was fixed in, and the transformation is four
+lines. If `dunce` is added later its `simplified` is the same operation; the test
+`nothing_calls_canonicalize_directly` is the part that must survive either way.
+
+**The guard.** `crates/mint-core/tests/paths_convention.rs` fails on any direct
+`fs::canonicalize` outside `paths.rs`, and on `Diagnostic::file` or `schema.file`
+being built without `display_path`. It is a source-level test because the bug is
+invisible on Linux: a new call site added on a Linux machine looks correct and ships
+a regression only the owner's Windows machine can see.
+
+**One comparison hardened while fixing this.** `build.rs` looked up a source file for
+a source map by comparing `path.to_string_lossy() == file.as_str()`. Both sides now
+derive from the same stripped root, so it worked — but a mismatch would have compiled
+and produced a source map whose `source` is `""`, which is a silent map pointing at
+line 1 of nothing. It compares through `display_path` on both sides now.
+
+**The extension had the same bug from the other end.** `normalisePath` treated
+`\\?\C:\proj` as a UNC path and produced `//?/c:/proj`, which equals no other spelling
+of the file — so a diagnostic could never match the open document. It now strips the
+prefix the same way, and `sameFile` on the two spellings is a test.

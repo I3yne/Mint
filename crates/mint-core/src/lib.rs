@@ -7,6 +7,7 @@ pub mod data_file;
 pub mod diagnostics;
 pub mod lexer;
 pub mod parser;
+pub mod paths;
 pub mod plugins;
 pub mod project;
 pub mod project_loader;
