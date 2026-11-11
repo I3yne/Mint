@@ -667,6 +667,34 @@ return {class}
     out
 }
 
+/// Replace whole-word occurrences of `word` in `text`. Used to qualify a shared
+/// data type in an annotation without touching a longer identifier that happens
+/// to contain it (`CombatState` inside `CombatStates`, say).
+fn replace_word(text: &str, word: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        let starts_here = text[index..].starts_with(word);
+        let boundary_before =
+            index == 0 || !bytes[index - 1].is_ascii_alphanumeric() && bytes[index - 1] != b'_';
+        if starts_here && boundary_before {
+            let after = index + word.len();
+            let boundary_after = after == bytes.len()
+                || !bytes[after].is_ascii_alphanumeric() && bytes[after] != b'_';
+            if boundary_after {
+                out.push_str(replacement);
+                index = after;
+                continue;
+            }
+        }
+        let ch = text[index..].chars().next().expect("valid utf-8");
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,32 +728,4 @@ mod tests {
         let range = class_options(path, source, span, "rate = 0", (20.0, 50)).unwrap_err();
         assert_eq!(range.0[0].code, "MINT1211");
     }
-}
-
-/// Replace whole-word occurrences of `word` in `text`. Used to qualify a shared
-/// data type in an annotation without touching a longer identifier that happens
-/// to contain it (`CombatState` inside `CombatStates`, say).
-fn replace_word(text: &str, word: &str, replacement: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        let starts_here = text[index..].starts_with(word);
-        let boundary_before =
-            index == 0 || !bytes[index - 1].is_ascii_alphanumeric() && bytes[index - 1] != b'_';
-        if starts_here && boundary_before {
-            let after = index + word.len();
-            let boundary_after = after == bytes.len()
-                || !bytes[after].is_ascii_alphanumeric() && bytes[after] != b'_';
-            if boundary_after {
-                out.push_str(replacement);
-                index = after;
-                continue;
-            }
-        }
-        let ch = text[index..].chars().next().expect("valid utf-8");
-        out.push(ch);
-        index += ch.len_utf8();
-    }
-    out
 }

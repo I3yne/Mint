@@ -826,3 +826,140 @@ fn a_normal_field_still_builds() {
         .build()
         .unwrap_or_else(|error| panic!("a plain replicated field must build: {error}"));
 }
+
+// ---------------------------------------------------------------------------
+// The facade path agreement: what `require_for` emits vs where the file lands
+// ---------------------------------------------------------------------------
+//
+// These are two independent computations of the same thing -- `opposite_module`
+// decides the require target, and the emission loop decides the write path -- so
+// they can drift apart silently. When they do, the generated client requires a
+// module that does not exist, and nothing type-checks the require until Studio.
+
+/// A replicated server class plus a client that uses its facade.
+fn replicated_and_client() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "server/Enemy.mint",
+            replicated_with_body("func Damage(amount: number)\n    hp -= amount\nend"),
+        ),
+        (
+            "client/EnemyView.mint",
+            r#"--!strict
+@client
+className EnemyView
+
+static func Count(): number
+    return Enemy.count()
+end
+"#
+            .to_owned(),
+        ),
+    ]
+}
+
+#[test]
+fn the_client_requires_the_facade_the_build_wrote() {
+    let body = replicated_and_client();
+    let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let project = Project::new("facade-path", &files);
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("build must succeed: {error}"));
+
+    // Where the build wrote it. `src/server/Enemy.mint` keeps its folder below
+    // `src`, so the facade lands in `shared/server/`.
+    assert!(
+        project.exists("out/shared/server/EnemyReplica.luau"),
+        "the facade must be written to out/shared/server/EnemyReplica.luau"
+    );
+
+    // What the generated client requires.
+    let client = project.read("out/client/client/EnemyView.luau");
+    assert!(
+        client.contains("EnemyReplica"),
+        "the client must require the replica facade, got:\n{client}"
+    );
+    // The two must agree. The fixture project maps `out/shared` to `Shared`, so
+    // the require is `Shared.server.EnemyReplica`; the point is that the folder
+    // segment comes from the source layout and the name from the class.
+    let expected = ".server.EnemyReplica";
+    assert!(
+        client.contains(expected),
+        "the require must name {expected}, got:\n{client}"
+    );
+    // And the path the require names must exist, which is the whole point. A
+    // require reads `game:GetService("ReplicatedStorage").<a>.<b>.<c>`, so take
+    // the dotted chain after the GetService call and stop at the first character
+    // that cannot be part of a module path.
+    let marker = "game:GetService(\"ReplicatedStorage\")";
+    let required = client
+        .split(marker)
+        .nth(1)
+        .map(|chain| {
+            chain
+                .trim_start_matches('.')
+                .split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '_'))
+                .next()
+                .unwrap_or_default()
+                .replace('.', "/")
+        })
+        .unwrap_or_default();
+    assert!(
+        !required.is_empty(),
+        "could not find a facade require in:\n{client}"
+    );
+    // The require names the *Rojo* folder (`Shared`), while the build writes
+    // under `out/shared`, so the first segment is remapped before the existence
+    // check. This mapping is exactly what `replica_facade_output_path` and the
+    // Rojo module require have to agree on.
+    let on_disk = required.replacen("Shared/", "shared/", 1);
+    assert!(
+        project.exists(&format!("out/{on_disk}.luau")),
+        "the require names {required}, which must exist at out/{on_disk}.luau"
+    );
+}
+
+#[test]
+fn the_client_type_alias_points_at_the_replica() {
+    // `Enemy?` in client code has to mean "a replica". Luau does not re-export a
+    // module's own `export type`, so the alias must be spelled against the
+    // required module rather than left to the facade.
+    let body = replicated_and_client();
+    let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let project = Project::new("facade-alias", &files);
+    project.build().unwrap_or_else(|error| panic!("{error}"));
+    let client = project.read("out/client/client/EnemyView.luau");
+    assert!(
+        client.contains("type Enemy = Enemy.EnemyReplica"),
+        "the client needs the replica type alias, got:\n{client}"
+    );
+}
+
+#[test]
+fn a_server_importing_a_visible_replicated_class_keeps_the_class_type() {
+    // The negative control for the alias: only a cross-side import gets it. A
+    // server importing its own replicated class must keep `Enemy` meaning the
+    // class, or every server-side annotation breaks.
+    let files: Vec<(&str, &str)> = vec![
+        (
+            "server/Enemy.mint",
+            "--!strict\n@server\n@replicated\nclassName Enemy\n\n@replicated var hp: number = 100\n\nfunc Hit(): number\n    return hp\nend\n",
+        ),
+        (
+            "server/Spawner.mint",
+            "--!strict\n@server\nclassName Spawner\n\nstatic var roster: { Enemy } = {}\n",
+        ),
+    ];
+    let project = Project::new("facade-server", &files);
+    project.build().unwrap_or_else(|error| panic!("{error}"));
+    let spawner = project.read("out/server/server/Spawner.luau");
+    assert!(
+        !spawner.contains("EnemyReplica"),
+        "a visible class must not be aliased to its replica, got:\n{spawner}"
+    );
+    assert!(
+        spawner.contains("script.Parent.Enemy"),
+        "and must require the class module itself, got:\n{spawner}"
+    );
+}
