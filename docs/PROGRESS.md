@@ -861,3 +861,22 @@ Everything else checked out, and how:
 | `Vector3.zero` initializer | `inline_default` (`codegen.rs:173`) special-cases `Vector3.zero` |
 | `Vector3` as a replicated type | `remote.rs:632` maps it; the field gate shares the remote type set |
 | `CombatState` shared enum | `examples/combat/src/shared/CombatState.mint`, a plain `enum`, so it is in the allowed set |
+
+### Facade verification (the part that could be run)
+
+`render_replica_facade`'s **generated Luau** was executed against stub forwarders in
+the embedded Luau, and behaves: `onEach` fires once per existing replica, `count()`
+agrees, `getAll()` returns the array, `getById(id)` resolves by the id alone and
+returns nil for a miss. That validates the emitted text — the *Rust that emits it* is
+still unverified, as is everything else compiler-side.
+
+### What is left, and what it is waiting on
+
+- **`count` in `RESERVED_NAMES`** — open, deliberately. Changing it turns code that
+  compiles today into `MINT1210`, so it needs a test and a decision, not a one-word
+  edit. Recorded in D077.
+- **`examples/combat` files** — written and audited; blocked on a build to check them.
+- **P8 acceptance (`scripts/check-all.sh` green)** — cannot run here.
+- The editor side (`extension/src/core/schema.ts`, completion) does not know about
+  `@replicated` or the replica facade; that surface was in the plan's P8 scope only as
+  docs, so it is recorded here rather than silently skipped.
