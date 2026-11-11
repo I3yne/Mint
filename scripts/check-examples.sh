@@ -25,6 +25,13 @@ PY
       unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/Trove.luau .*:489\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:|/Mint/vendor/SignalPlus.luau .*:(69|73|97|107|174|185|191|206|223|237|242|244|245|254|270|284|288|306|309|323|326|335)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
       if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze.log" >&2; exit 1; fi
     done
+    # The Studio probe, driven headlessly, must run before the lune-target build:
+    # `--target lune` flattens `out/` (no `out/shared`), and the probe's requires are
+    # the Rojo-shaped ones the owner's Studio actually gets. Running it after would
+    # test a directory layout no Studio client ever sees.
+    if [[ -f "$tmp/studio/probe.test.luau" ]]; then
+      (cd "$tmp" && "$ROOT/tools/lune" run studio/probe.test.luau) >/dev/null
+    fi
     "$mint" build "$tmp" --target lune --mode "$mode" >/dev/null
     (cd "$tmp" && "$ROOT/tools/lune" run run.luau)
   done

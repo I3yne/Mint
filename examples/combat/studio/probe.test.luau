@@ -415,6 +415,11 @@ local seen = {}
 ClientReplication.onEach(1004962635, function(replica)
     table.insert(seen, replica)
 end)
+-- `start` itself calls `sendReady`, so the player identity has to exist *before*
+-- this line. Setting it afterwards leaves the first handshake with a nil player,
+-- which the server indexes `players[...]` with -- a table-index error rather than a
+-- quiet drop.
+remote.firingPlayer = { Name = "ProbeClient", UserId = 1 }
 ClientReplication.start({ folder = "MintRemotes" })
 -- The snapshot only carries what the server has already created, so put some enemies
 -- back after the last `Clear()`. Without this the client gets a batch of StudioProbe
@@ -424,7 +429,6 @@ Replication.flush()
 -- The client sends Ready; the fake delivers it to the server's own event, which is
 -- how the snapshot travels in one process. `firingPlayer` stands in for the player
 -- Roblox would pass.
-remote.firingPlayer = { Name = "ProbeClient", UserId = 1 }
 -- The server keeps its own OnServerEvent connection (installed by `start`); the
 -- client's FireServer now reaches it with a real player, and the server answers with
 -- FireClient, which this node feeds back into the client's OnClientEvent.

@@ -885,11 +885,15 @@ function Replication.apply(ops: { any })
                     -- The replica's own `Destroyed` fires first, then the class's
                     -- `Removed`: a handler on one object wants that object, a handler
                     -- on the class wants the whole list.
-                    local own = rawget(replica, "Destroyed")
+                    -- `rawget` on a `Replica`-typed value: the type does not know
+                    -- about the private `_handlers` list, so it is read through an
+                    -- `any` rather than widening the public type with a field no
+                    -- caller should touch.
+                    local own: any = rawget(replica, "Destroyed")
                     local ownHandlers = own and own._handlers
                     if ownHandlers then
                         for _, listener in ipairs(ownHandlers) do
-                            listener(replica)
+                            (listener :: any)(replica)
                         end
                     end
                     for _, listener in ipairs(clientSignals.Removed) do

@@ -1518,197 +1518,368 @@ Two other findings were about the docs rather than the code, and both would have
 
 ---
 
-# Replication round 2 — `@replicated` (S39+)
 
-Annotate: these are the owner's checks, run **once at the end**, in Studio, with the
-`examples/combat` project built by `mint build` (debug for S39–S41, release where
-stated). Nothing here has been run yet.
+# Replication round 2 — `@replicated` (S39–S48)
 
-The same rule as round 1 applies throughout: **read runtime state from the side that
-owns it, never from the Command Bar.** `Replication.stats()` and the replica registry
-answer for the module instance the *calling* script loaded. The Command Bar is a
-different instance with its own state, so a request there returns zeros that look like
-a failure. Every read below names its script.
+These are the owner's checks. They are written as **three sessions**: run each one,
+copy the whole Output window, paste it back. Session A is a debug build, B and C are
+release builds. Nothing here needs the Command Bar, and nothing needs a script pasted
+into Studio — the probe is a real Rojo-synced project.
 
-## S39 — one enemy reaches one client, and stays read-only
+The probe reports on itself. Every check prints one line:
 
-**Setup.** Build `examples/combat` in debug. Press Play (F5), one test player.
-
-**Server `Script`** (in `ServerScriptService`), added after `Mint.started`. Read the
-count from the server *Script*, never the Command Bar: `Replication` is a module
-instance and each script loads its own.
-
-```lua
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Replication = require(ReplicatedStorage.SharedContent.Mint.Replication)
-task.wait(1)
-local stats = Replication.stats()
-print("server objects:", stats.objects, "ops:", stats.ops, "batches:", stats.batches)
+```
+RESULT S39: PASS client_count=3 seen=3 distinct_seen=3 removed=0 live=3 server_live=3 phase=S39
+RESULT S46: PARTIAL objects=1000 passes=61 writes=61000 frames=241 mean_ms=16.68 worst_ms=38.10
+SKIP S43: release keeps no shadow, so there is nothing to audit
+MANUAL S48: leave this session running for 10 minutes and watch the Developer Console memory
 ```
 
-**Client `LocalScript`** (in `StarterPlayerScripts`):
+`PASS`/`FAIL` are machine-checked. `PARTIAL` means the check ran and something was
+off — the numbers after it say what. `SKIP` is a check that cannot run in that build
+mode; it is **not** a failure. `MANUAL` is a step only a human can do, and it says
+exactly what to press and what to look at.
 
-```lua
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
--- The facade, not the class: a `@server` class compiles into the server half,
--- which a client cannot require. `mint build` writes the replica facade to
--- `shared/<the .mint file's folder below src>/<Class>Replica.luau`, and Rojo maps
--- `out/shared` to `ReplicatedStorage.SharedContent`. Measured from the generated
--- `EnemyView.luau`, which requires exactly this path.
-local Enemy = require(ReplicatedStorage.SharedContent.server.EnemyReplica)
-local seen = 0
-Enemy.onEach(function(e)
-    seen += 1
-    print("replica", e.Id, "hp", e.hp, "state", e.state, "pos", e.position)
-end)
-task.delay(2, function() print("client saw", seen, "of", Enemy.count()) end)
+## Why the probe lives in a Rojo project
+
+Earlier rounds asked for scripts pasted into the Command Bar. That answers for a
+different module instance — `Replication.stats()` in the Command Bar reports the
+Command Bar's own registry, which is empty, so every count reads 0 and looks like a
+broken snapshot. Reading from a `Script` in `ServerScriptService` or a `LocalScript` in
+`StarterPlayerScripts` reads the instance that actually received the batches.
+
+`examples/combat/studio.project.json` maps the normal combat tree plus one probe folder,
+so `rojo serve` syncs both scripts and there is nothing to paste and nothing Rojo wipes:
+
+```
+examples/combat/
+  studio.project.json          <- serve this, not default.project.json
+  studio/ServerScriptService/StudioProbe.server.luau
+  studio/StarterPlayerScripts/StudioProbe.client.luau
+  studio/probe.test.luau       <- headless check, no Studio needed
+  src/server/StudioProbe.mint  <- the class both scripts drive
 ```
 
-**What to look for.**
-1. The client prints one line per enemy, and `seen` equals `Enemy.count()` — `onEach`
-   fires for replicas that already existed as well as for later ones.
-2. `hp`, `state`, `position` print as the *current* server values (numbers, the enum
-   name, a Vector3), not the initializers.
-3. Add `Enemy.getAll()[1].hp = 999` to the client script and press Play in **debug**:
-   it must raise `replica fields are read-only (server authoritative)` with a
-   traceback pointing at *your* line, not at `Replication.luau`. In **release** the
-   same write must be silently ignored, and the printed `hp` must stay the server's.
+### The paths, as emitted
 
-## S40 — a late join gets a complete world, and a destroy removes it
+Every path below is copied from a real `mint build`, not from memory. A `@server` class
+does not exist for a client to require, so the client reaches it through a generated
+**facade**, and the folder in that path is the `.mint` file's folder under `src/` — not
+the word `ReplicatedStorage` and not `Shared`.
 
-**Setup.** Same build. Play, then in the server script spawn enemies over ~10 s:
+| what | exact require |
+|---|---|
+| client reads `Enemy` | `require(game:GetService("ReplicatedStorage").SharedContent.server.EnemyReplica)` |
+| client reads `StudioProbe` | `require(game:GetService("ReplicatedStorage").SharedContent.server.StudioProbeReplica)` |
+| client reads the runtime | `require(game:GetService("ReplicatedStorage").SharedContent.Mint.Replication)` |
+| server requires the class | `require(game:GetService("ServerScriptService").ServerCode.server.Enemy)` |
+| server requires the probe | `require(game:GetService("ServerScriptService").ServerCode.server.StudioProbe)` |
+| server requires the runtime | `require(game:GetService("ReplicatedStorage").SharedContent.Mint.Replication)` |
 
-```lua
-for i = 1, 5 do
-    local e = Enemy.new()
-    e.hp = 100 - i * 10
-    task.wait(1)
-end
+Two things to notice. The **facade** replaces the class on the client: `EnemyReplica`
+has `onEach`, `getAll`, `getById` and `count`, and no `new` and no server methods. And
+the server's `ServerCode.server` segment is Rojo's mapping of `out/server`, so a rename
+in `default.project.json` moves it.
+
+The class id the probe uses for `Replication.removed` — **1004962635** for `Enemy`,
+3723433255 for `StudioProbe` — is copied from the `describe(...)` call in the generated
+file. Do not guess it; ids are derived from the class name and change if it is renamed:
+
+```powershell
+Select-String -Path examples/combat/out/server/server/Enemy.luau -Pattern 'describe\(' |
+    Select-Object -First 1
 ```
 
-**What to look for.**
-1. Join a **second** player (or start the client after 5 s). The new client's first
-   `onEach` burst contains every *live* enemy with correct values — this is the
-   snapshot path, and it is the one the `filterFor` bug broke.
-2. While that second client is still receiving its snapshot, keep spawning: it must
-   not miss any enemy created during the snapshot, and no error is printed on either
-   side. Before the fix this produced `Mint: unknown replication op` on the client and
-   silently dropped objects.
-3. Destroy an enemy on the server (`e:Destroy()`). Every client's `Destroyed` fires
-   once and `Enemy.getById(id)` becomes nil. `getAll()` must never contain a destroyed
-   replica.
+**One rule about writes.** The compiler instruments `self.<field>`, and nothing else. A
+write through a loop local (`enemy.hp = 100`) is *aliased*: the collector cannot see it,
+so the auditor reports a desync — correctly, but not what a load test wants to measure.
+Every write in the probe that must replicate, or must stay silent, therefore goes
+through `StudioProbe.mint` and `Enemy.mint`. The plain Luau is left with exactly one
+write, the deliberate alias in S41.
 
-## S41 — writes through an alias are caught in debug only
+---
 
-**Setup.** Debug build. Server script:
+## Before session A
 
-```lua
-local e = Enemy.new()
-task.wait(1)
-local alias = e          -- the compiler cannot see writes through this
-alias.hp = 5             -- no marker is emitted
+```powershell
+# from the repository root
+cargo build --release -p mint-cli          # or use your existing binary
+./target/release/mint build examples/combat
+cd examples/combat
+rojo serve studio.project.json             # leave this running
 ```
 
-**What to look for.**
-1. Within `replicationAudit` seconds (default 5) the **server** output prints one
-   warning naming the class, the field, the sent value and the actual value. Exactly
-   one per `(class, field)`, not one per pass: the auditor adopts the divergent value
-   as its new baseline and goes quiet.
-2. It does **not** fire for instrumented writes. `e.hp = 5` (the direct form) must
-   produce no warning at all, because the marker told the runtime about it.
-3. Rebuild in **release** and repeat: no warning, and no shadow table or auditor code
-   in the generated output (this is the release-cost check from P5).
+In Studio: **File > Open from Roblox Studio / connect**, then **Rojo > Connect**. The
+Explorer must show `ServerScriptService.ServerCode` (the built project) and
+`ServerScriptService.StudioProbe` (the probe). If `StudioProbe` is missing, you served
+`default.project.json` instead of `studio.project.json`.
 
-## S42 — pooled recycle never cross-talks
-
-**Setup.** Debug build. Server script:
-
-```lua
-local first = Enemy.new()
-first.hp = 1
-task.wait(1)
-first:Destroy()
-local reused = Enemy.new()
-task.wait(1)
--- `Id` is a *replica* field: it exists on the client's read-only copy, not on the
--- server object, so the ids are compared from the client script below.
-print("recycled same table:", rawequal(first, reused))
+```powershell
+# optional: prove the probe logic before touching Studio at all
+cd examples/combat
+lune run studio/probe.test.luau
+# expect: probe harness: 0 failed
 ```
 
-Client `LocalScript`:
-```lua
-local Enemy = require(game:GetService("ReplicatedStorage").SharedContent.Shared.Enemy)
-local ids = {}
-Enemy.Added:Connect(function(e) table.insert(ids, e.Id) end)
-task.wait(6)
-print("ids seen:", table.concat(ids, ","), "live:", Enemy.count())
+That harness is not a substitute for Studio — one Lune state cannot be two machines, so
+it says nothing about latency or a second client. What it does prove is the arithmetic
+the probe asserts on: counts, ids, pooling, and the auditor's warning count. It exits
+non-zero on failure, so it is safe to run in CI.
+
+---
+
+# Session A — debug, two players
+
+**Build mode:** debug (the default in `mint.config`).
+**Studio:** `Test > Clients and Servers`, **2 players**, then **Start**.
+
+This session covers S39, S40, S41, S42, S43 (debug half), S45, and S47's Ready spam.
+
+The probe switches the combat spawner off through an attribute, so counts are
+deterministic; each check prints the baseline it measured before doing anything. If a
+`baseline=` in your output is not 0, the spawner is still running and the counts will
+drift — check the attribute rather than the numbers.
+
+### What to press
+
+1. `Test > Clients and Servers`, players = **2**, **Start**.
+2. Wait for three lines: one `PROBE build=debug` from the server, two from the clients.
+3. Let it run. The whole session takes about a minute; the probe paces itself.
+4. When you see `PROBE done`, copy the **whole** Output window (all three panes).
+
+### Expected output
+
+```
+PROBE build=debug debug=true only=all
+RESULT S39: PASS baseline=0 spawned=3 server_objects=4 ...
+RESULT S40: PASS baseline=0 spawned=5 destroyed=2 live=3
+RESULT S41: PASS desyncs_before=0 after_instrumented=0 after_alias=1 instrumented_silent=true alias_warned=true
+RESULT S44: PASS warnings_for_one_alias=1
+RESULT S42: PASS same_table=true ...
+RESULT S43: PARTIAL audits=0 build=debug
+RESULT S45: PASS server_spawned=20 live=20
+RESULT S47: PASS baseline=0 spawned=520 ...
+PROBE done; paste this whole Output window back
 ```
 
-**What to look for.**
-1. `rawequal(first, reused)` is **true** — the Pool handed the same table back (D035)
-   — and the client saw two *different* ids, one Create each. A recycled instance is a
-   new object on the wire.
-2. On the client, the old replica's `Destroyed` fired and `getById(oldId)` is nil; the
-   new one arrived as a **Create**, not an Update, so no handler ever saw the old id
-   receive the new object's values.
-3. `Enemy.count()` returns to 1, not 2, for every client.
-
-## S43 — a client write is caught at the caller's line (debug) and ignored (release)
-
-Covered in S39 step 3; run it again here with a **release** build and both clients
-watching. Expected: debug raises `replica fields are read-only (server authoritative)`
-with a traceback whose top frame is the client script's own line; release does not
-raise and the value on screen keeps tracking the server.
-
-## S44 — the desync auditor warns exactly once
-
-Covered in S41. The part worth recording is the count: over a 30-second session with
-one aliased write, the warning appears **once**, not once per audit pass.
-
-## S45 — startup ordering: every object is seen exactly once
-
-**Setup.** Debug build. In `EnemyView.mint` (already written) the `onEach` runs in a
-Startup handler. Start Play with a server script that creates 20 enemies *before* any
-client can connect.
-
-**What to look for.** The client's first `onEach` burst is exactly 20 entries, no id
-appears twice, and `Enemy.count()` agrees. This is the check that catches a snapshot
-being delivered after the gate opened: a second delivery shows up as duplicate ids.
-
-## S46 — 1,000 objects at 20 Hz
-
-**Setup.**
-```lua
-local list = {}
-for i = 1, 1000 do
-    local e = Enemy.new()
-    e.hp = 100
-    list[i] = e
-end
-task.spawn(function()
-    while true do
-        for _, e in list do e.hp -= 1 end
-        task.wait(1 / 20)
-    end
-end)
+plus, on each client:
 ```
-**Record:** server frame time (MicroProfiler or `RunService.Heartbeat:Wait()` deltas)
-and client frame time, with and without `--!native` on the generated runtime. Values
-in the hundreds of microseconds per frame are expected; a millisecond-plus jump
-indicates the split path is rebuilding batches per player.
+PROBE client build=debug debug=true player=Player1
+RESULT S39: PASS client_count=3 seen=3 ...
+RESULT S42: PASS ids_seen=2 distinct=true live=1
+RESULT S47: PASS ready_sends=~100 client_count=520 ...
+```
 
-## S47 — leave mid-snapshot, rejoin, and Ready spam
+and one warning, exactly once, on the server:
 
-1. Join with a large world, disconnect during the snapshot, reconnect: the second join
-   must complete normally and end with the correct `count()`.
-2. From a client script, fire the Ready remote in a `while` loop for 5 s. The server
-   must rate-limit it (internal spec, 1 per 2 s per player) and stay responsive;
-   `stats().droppedForSyncing` may rise, but no error appears and no duplicate
-   replicas are created.
+```
+desync: Enemy.hp changed without instrumentation (write via alias or another class?)
+```
 
-## S48 — memory over 10 minutes of churn
+### The checks, and what each is really asking
 
-Create and destroy ~10 enemies/second on the server for 10 minutes. Watch server and
-client memory in the Developer Console. Expect a plateau; a steady climb means a
-destroyed record or replica is still referenced (the registries are arrays plus weak
-tables, so a leak here would be a real bug, not GC pressure).
+| Check | Question | Fails as |
+|---|---|---|
+| S39 | Do 3 enemies reach both clients, with the server's values? | `client_count=0` = the snapshot never arrived; `distinct_seen < seen` = a duplicate id |
+| S39.3 | Is a client write refused in debug? | `raised=false` means the guard is missing |
+| S40 | Does a destroy remove the replica *and* clear `getById`? | `dangling_in_getById > 0` = a stale entry |
+| S41 | Do instrumented writes stay silent while an alias warns? | `after_instrumented > before` = an instrumented write warned, which is a compiler bug |
+| S42 | Does a recycled pool table arrive as two different ids? | `ids_seen=1` = the second Create was coalesced away |
+| S43 | Is a client write caught at the caller's line? | `audits=0` with a raise = the guard fired outside the runtime |
+| S45 | Is every object seen exactly once? | `duplicate_ids > 0` = the snapshot was delivered twice |
+| S47 | Does the world survive Ready spam? | `client_count < 520` = a chunk was dropped |
+
+### `MANUAL` steps in this session
+
+- **S39.3** — expand the raised error. The top frame must be **your client script's
+  line**, not `Replication.luau`. A guard that reports its own file tells you nothing
+  about where the write came from.
+- **S47.1** — a mid-snapshot disconnect **cannot be produced in a local Play session**:
+  `Test > Clients and Servers` gives you a server and clients that all start together,
+  and there is no "disconnect exactly one client while its snapshot is in flight"
+  button. The 520-object world above spans ≥10 chunks (50 objects each), so the client
+  is observably mid-snapshot for many frames — that is the reproducible stand-in. **S47
+  cannot cover** a real rejoin, a client that dies mid-batch, or a server that GCs a
+  player's state between chunks. Record it as covered-by-proxy, not as passed.
+
+---
+
+# Session B — release, and the grep
+
+**Build mode:** release. Change one line and rebuild:
+
+```powershell
+# examples/combat/mint.config
+mode = release
+
+./target/release/mint build examples/combat
+```
+
+Restart `rojo serve` only if it complains; the file tree did not move.
+
+**Studio:** `Test > Start` (one player is enough — this session is about what the
+compiled code contains, not about multiplayer).
+
+Covers S39 step 3 in release, S43 in release, and S41's release behaviour.
+
+### Expected output
+
+```
+PROBE build=release debug=false only=all
+SKIP S41: the auditor and the shadow table exist only in a debug build
+SKIP S44: same check, same reason
+SKIP S43: release keeps no shadow, so there is nothing to audit
+RESULT S39: PASS ...
+RESULT S39.3: PASS raised=false hp_before=60 hp_after=60 (release must ignore the write)
+PROBE done; paste this whole Output window back
+```
+
+`SKIP` here is the point: those checks are *inapplicable*, not skipped-because-broken.
+A `FAIL` in a release build for S41 would mean the auditor is still costing time.
+
+### The grep — what a release build must not contain
+
+This is the check that does not need Studio at all. Run it from the repo root.
+
+It is scoped to the **compiled class files**, not the runtime. The runtime
+(`out/shared/Mint/Replication.luau`) contains the auditor's code on every build — it is
+behind `if debug`, not stripped — so grepping the whole tree reports `desync: ` in a
+release build and looks like a leak. The question is whether the *classes* carry the
+guarded blocks.
+
+```powershell
+$classes = @(
+    "examples/combat/out/server/server",
+    "examples/combat/out/client/client"
+)
+$hits = Get-ChildItem -Path $classes -Recurse -Filter *.luau |
+    Select-String -Pattern 'mint:debug','__creationTrace','shadow','dirty = '
+$hits | Format-Table Path, LineNumber, Line -AutoSize
+if ($hits) { "LEAK: debug-only code shipped in release" } else { "clean: no shadow, no auditor state, no creation trace" }
+```
+
+Expected in a **release** build: `clean: no shadow, no auditor state, no creation trace`.
+
+Expected in a **debug** build: six or more hits across `Enemy`, `CombatService`,
+`StudioProbe`, `CombatInput` and friends. Run it once before switching mode — if it
+prints `clean` in *both*, the patterns are wrong and the check proves nothing.
+
+The four patterns are not arbitrary. `mint:debug` is the marker the compiler writes
+around debug-only blocks; `__creationTrace` is the stack capture taken at construction;
+`shadow` and `dirty` are the per-object bookkeeping the auditor compares against. A
+release build has none of them, and if it does, S46's numbers are measuring the debug
+path.
+
+A narrower version, if you want to see the instrumentation that must **survive** release:
+
+```powershell
+Select-String -Path examples/combat/out/server/server/StudioProbe.luau -Pattern '__rmark\(self' |
+    Measure-Object | Select-Object -ExpandProperty Count
+# expect 3: one per replicated write in Publish (phase, live, ticks)
+# note the `\(self` -- the file also declares the `local __rmark = ...` helper, so a
+# bare `__rmark` count is 4 and the extra one is not a write
+```
+
+Those markers are how the compiler tells the runtime a field changed. They are not debug
+code and must be present in both modes — if this prints 0 in release, replication of the
+probe's own state is broken. Verified: 3 in both debug and release.
+
+### `MANUAL` steps in this session
+
+- **S39.3 (release)** — the client sets `hp = 999` and nothing happens: no error, and
+  the printed `hp` keeps tracking the server. A release build has no guard, so the
+  write is silently ignored rather than refused. Both are correct; they are different
+  contracts.
+- **S43 (release)** — confirm the write is ignored **and** the value on screen stays
+  correct over the next few seconds. A write that is ignored but *sticks* locally
+  would mean the proxy is bypassed.
+
+---
+
+# Session C — release performance
+
+**Build mode:** release, twice: once as built, once with `--!native` on the generated
+runtime.
+
+```powershell
+# pass 1 -- as shipped
+./target/release/mint build examples/combat
+cd examples/combat && rojo serve studio.project.json
+
+# pass 2 -- native runtime
+cd examples/combat
+python - <<'PY'
+import pathlib
+for path in pathlib.Path("out").rglob("*.luau"):
+    text = path.read_text()
+    if not text.startswith("--!native"):
+        path.write_text("--!native\n" + text)
+PY
+```
+
+(Or add `--!native` to `runtime/Replication.luau` and rebuild, which is the honest
+version — editing `out/` proves the engine's behaviour but not that the build keeps it.
+Do the second if you want the number to mean something for users.)
+
+**Studio:** `Test > Start`, one player.
+
+Covers S46 (1,000 objects at 20 Hz) and S48 (10 minutes of churn).
+
+### Expected output
+
+```
+RESULT S46: PASS baseline=0 objects=1000 passes=80 writes=80000 frames=241 mean_ms=16.68 worst_ms=38.10 objects=1000 ops=... desyncs=0
+```
+
+and, from the client half, a second frame-time line to compare against. Record both
+`mean_ms` and `worst_ms` for both passes in a table:
+
+| pass | server mean | server worst | client mean | client worst |
+|---|---|---|---|---|
+| as shipped | | | | |
+| `--!native` | | | | |
+
+**What a bad result looks like.** A mean near 16.7 ms is 60 fps and means the load is
+not the bottleneck. A mean that climbs with player count means batches are being
+rebuilt per player rather than once per flush. A `worst_ms` above ~50 ms at 1,000
+objects is a frame the server spent building ops; if `--!native` does not move it, the
+cost is allocation, not interpretation.
+
+### S48 — the 10-minute memory check
+
+```
+MANUAL S48: leave this session running for 10 minutes and watch the Developer Console
+memory; the probe churns 10 objects/second in the meantime. Expect a plateau, not a climb.
+```
+
+Open **View > Developer Console > Memory** (or the Performance stats), note the number
+at t=1 min and at t=10 min, and paste both. `Churn` creates and destroys through the
+pool, so a climb means a destroyed record or replica is still referenced: the registries
+are arrays plus weak tables, so this would be a real leak rather than GC pressure.
+
+Do not run this in a debug build — the shadow table doubles the per-object cost and the
+auditor walks every object every few seconds, so the memory profile is not the one users
+get.
+
+---
+
+# What to paste back
+
+For each session, the **whole Output window** (server and every client pane), plus:
+
+- Session B: the output of the PowerShell grep, and the `--rmark` count.
+- Session C: the two frame-time tables and the two memory readings.
+
+If a check prints `FAIL`, the numbers on the same line are the report — do not summarise
+them, paste the line. `RESULT` lines are designed to be diffable between runs.
+
+## Known gaps, stated so they are not mistaken for passes
+
+- **Per-class replication rate is not implemented.** `@replicated(rate=N)` is parsed and
+  recorded, but every class flushes at the server's Heartbeat (D084). S46 therefore
+  measures the un-throttled path. Do not read its numbers as a rate-limit test.
+- **`Replication.stats().batches` counts messages, not ticks.** A "batches per second"
+  figure derived from it is a message count.
+- **Ready is limited client-side, not server-side** (`READY_INTERVAL = 3`). S47's spam
+  shows the server stays responsive; it does not show a per-player quota, because there
+  is none.

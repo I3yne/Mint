@@ -1011,3 +1011,55 @@ present, rather than only in the faked harness.
 
 **Do not** treat `docs/REPLICATION_R2.md` §2/§4/§7 as verified runs; the note at the top
 of that file says so.
+
+## Session 2026-11-04 — the Studio pack is a shipped harness, not a paste list
+
+The round-2 pack asked the owner to paste one-off scripts into the Command Bar. That is
+wrong twice over: it is tedious, and the Command Bar loads its own copy of
+`Replication`, so `stats()` there reports an empty registry and every count reads 0 —
+which looks like a broken snapshot. The pack is now three sessions against a Rojo-synced
+probe (`examples/combat/studio.project.json`), and it reports on itself.
+
+**Three real bugs, found because the probe was the first client code to use them.** All
+three were documented API that silently did nothing:
+
+- `Destroyed:Connect(fn)` returned a handle and never stored `fn`, so no handler for a
+  destroy ever ran.
+- `<Field>Changed` was never created, and was looked up through `readField` — which
+  answers *values* from the debug proxy's `__fields` store, not signals off the replica.
+  It failed only in debug builds, where a developer first tries it.
+- `Destroyed` never fired at all; `apply` fired the class-wide `Removed` list and stopped.
+
+Nine checks in `tests/runtime/replication.test.luau` (87 now). Reverting the `rawget` fix
+fails exactly the `HpChanged` check, which is what distinguishes a signal test from one
+that asserts nothing.
+
+**Everything the probe asserts on is now measured.** `studio/probe.test.luau` drives
+`StudioProbe.mint` against a real build under Lune — counts, ids, pooling, the
+1,000-object loop, and the auditor's warning count. Removing the S41 alias write makes it
+fail, so it is not a test that passes on nothing. It runs inside `check-examples.sh`,
+before the `--target lune` build (which flattens `out/` into a layout no Studio client
+sees), so a broken probe fails the gate instead of failing on the owner's machine.
+
+**Claims in the pack that were wrong, and are now checked rather than believed:**
+
+- `READY_INTERVAL` is 3, not the "1 per 2 s" the old pack stated, and it is a client-side
+  send interval — not a server-side limiter, so there is no per-player quota to test.
+- The desync counter moves in `audit()`, not `flush()`. Reading it after a flush reports
+  the last scheduled audit, which on a quiet server is the value from before the check.
+- The release grep had to be scoped to compiled *classes*: the runtime keeps the
+  auditor's code in every build behind `if debug`, so a whole-tree grep reports `desync: `
+  in release and looks like a leak. Scoped, debug = 6 hits and release = 0, so the check
+  has teeth.
+- Server and client paths are copied from a real `mint build`, not memory. The client
+  reaches a `@server` class through a facade: `SharedContent.server.EnemyReplica`, not the
+  `SharedContent.Shared.Enemy` the old S42 printed. The class id `1004962635` comes from
+  the generated `describe(...)` call.
+
+**Per-class replication rate is still not implemented** and now says so instead of
+pretending: `classRate` was written and never read, `defaultRate` was dead code that made
+the setting look wired up. The variable is gone and D084 records the gap, so S46's
+numbers are not mistaken for a rate-limit test.
+
+Full gate: `check-all.sh` EXIT=0, 273 Rust tests, 87 Lune checks, 39 extension tests,
+zero non-vendor Luau diagnostics.
