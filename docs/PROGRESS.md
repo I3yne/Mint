@@ -641,9 +641,46 @@ collapsing to `nil`, a timed-out request still running on the server, rate
 limits per (remote, player) and in-process. The same section names the four
 Round 2 hooks (`scope`, network ids, `@replicated`, a buffer backend) and states
 what exists today for each: a build-local id never emitted, an annotation that
-is reserved and rejected, and one `Backend` implementation. Round 2 is not
+is accepted and inert (measured: it builds and changes nothing), and one
+`Backend` implementation. Round 2 is not
 started.
 
 What is left in the whole queue is S25, `if local` runtime support, which needs
 a Luau runtime newer than the sandbox's fallback — optional and owner-only, the
 same as it was before this round.
+
+## Replication R2
+
+Round 2 adds `@replicated`: server-authoritative replication of instance fields to
+read-only client replicas. Plan: `docs/MINT_REPLICATION_R2_PLAN.md`. Design as
+implemented: `docs/REPLICATION_R2.md`. Milestones P0 to P8; Studio checks are S39 and
+up in `STUDIO_TODO.md` and are the owner's, run once at the end.
+
+**Resume point: P0 complete, starting P1.** If this session is interrupted, read this
+line first: the next milestone is the first one below still marked in progress, and
+`docs/REPLICATION_R2.md` §7 lists the diagnostics that milestone must produce.
+
+### P0 — study, spike, design doc (done)
+
+Read Round 1 end to end: `Net` and its registry, facade generation through the
+`Backend` trait, the IR and `RemoteEventBackend`, the `reactive` write
+instrumentation, Pool (D035), Scheduler ranks, startup phases and `Mint.started`.
+
+Resolved the two naming questions the plan left open, by reading the code rather than
+recalling it (D073): the replica signal is spelled by the **same function** that names
+a server-side reactive signal, `reactive_signal_name` → `hp` becomes `HpChanged`, so
+the plan's `HpChanged` is correct and a field that is both replicated and reactive has
+one signal name on both sides. `replicate` stays a lowercase contextual intrinsic,
+which is safe because it is not a reserved word: misuse is an ordinary unknown-name
+error (`MINT0320`), not a silent capture.
+
+The spike is `crates/mint-core/src/body/replication.rs`, five tests green. It proves
+the write forms before any of them reaches codegen, and it found one AST fact worth
+knowing: a bare statement call like `table.insert(self.loot, "gem")` is parsed as a
+`VarExpression`, not a `FunctionCall`, so the mutating-call scan has to live on the
+former or it silently matches nothing. That is exactly the kind of gap a spike exists
+to find.
+
+Design doc `docs/REPLICATION_R2.md` written: security statement, captured and
+uncaptured write forms, lifecycle, wire format, join protocol, client API, the
+thirteen diagnostics, limits and the later-round hooks.

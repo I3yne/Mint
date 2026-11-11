@@ -607,3 +607,59 @@ The wording of every message was taken from a real analyzer run over a probe fil
   sites or the facades' shapes. That is verified against the generator
   (`remote_backend.rs` emits only `Net.*` calls), and it is the only reason the
   hook is worth naming.
+
+## D073 — Replication R2 P0: the naming convention is measured, not assumed
+
+P0 asked whether the `replicate` intrinsic and the `<Field>Changed` signal match the
+existing `reactive var` conventions. Both were read out of the tree rather than
+recalled.
+
+**Signal name.** `codegen::reactive_signal_name` (codegen.rs:234) formats a field as
+`{UpperCamelFirstChar}{rest}Changed`: the field's first character is upper-cased and
+`Changed` is appended. So `hp` becomes `HpChanged`, and the same function is used by
+the signal declaration (codegen.rs:1069), the reentrancy lookup (1799) and the
+dispatch-parameter inference (1862). The plan's `enemy.HpChanged:Connect(...)` in
+§3.3 and `@replicated reactive var state` in §3.1 are therefore **consistent with the
+existing convention** — the replica signal is spelled by the same rule as the
+server-side reactive signal, so a field that is both replicated and reactive has one
+name for its signal on both sides. No deviation, no new naming rule.
+
+**Intrinsic name.** `replicate` is a free-standing lowercase call, matching how the
+existing runtime intrinsics are spelled (`print`, `warn`, `task.spawn`) and, more
+importantly, matching nothing in the current tree — there is no intrinsic precedent to
+copy. The plan keeps it lowercase and contextual (recognized only as a statement call
+whose single argument is a replicated field, §3.2.11, MINT1208 otherwise). That is
+the right shape precisely because it is *not* a reserved word: an unqualified
+`replicate` whose argument is not a replicated field is an ordinary unresolved name
+(`MINT0320` "Unknown name"), so the intrinsic cannot quietly capture a name the
+program was using for something else.
+
+**Measured, for the record.** With `plugins = replication`, `@replicated var Count:
+number = 0` builds clean and the generated class differs from the same file without the
+annotation by one blank line; `Count` stays an ordinary field. The annotation is
+registered and inert today, which is the starting point R2 turns into a feature.
+
+**Spike result.** `crates/mint-core/src/body/replication.rs` proves the write forms
+before any of them is wired into codegen. It reuses the `reactive` collector's
+approach (byte-offset insertions, no text reprinting, so line numbers survive) and
+adds the two scans `reactive` does not have: in-place member/index writes
+(`self.loot[i] = v`, `self.pos.x = v`) and mutating `table.*` calls. Five tests pass:
+
+- every supported form in one body (`=`, compound, in-place array, in-place member,
+  `table.insert`, `table.remove`);
+- other fields and other receivers are ignored;
+- writes inside nested functions, `task.spawn`/`task.delay` callbacks and loops are
+  found (4 of 4);
+- multi-assignment is reported as unsupported (→ MINT1207), matching `reactive`'s
+  MINT0720/0722 behaviour;
+- a mutating call whose first argument is not a replicated field is ignored.
+
+**Form that cannot be supported, and why it is rejected rather than limped along.**
+`self.hp, x = 1, 2` — a multi-assignment where one target is a replicated field. The
+marker would have to be inserted between the targets, and `reactive` already rejects
+this shape (its `multiple` flag). R2 rejects it with **MINT1207** and the same
+limits, so a reader gets one rule for both annotations instead of two subtly
+different ones. Writes through aliases (`local e = self; e.hp = 1`) and writes from
+other classes are invisible to a source scan by construction; they are the reason
+§3.6's debug desync auditor exists, and they are documented as a limit rather than
+promised away.
