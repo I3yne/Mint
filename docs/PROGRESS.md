@@ -785,3 +785,46 @@ Both are covered by tests that fail on the old code (10 failing checks on the pr
 - **Node tests 36/36**, VSIX packages (15 files, 29.22 KB). `Mint: Map Roblox error`
   is unchanged and still resolves facade traces; the new `remap` entry is read by the
   same `lookup` the command already used.
+
+### P7 — example (in progress, NOT verified)
+
+Written, but **not verified**, because this session lost the Rust toolchain (see below):
+
+- `examples/combat/src/server/Enemy.mint` — `@server @replicated`, pooled, with
+  `hp`/`state`/`position`/`loot` (number, shared enum, Vector3, `{string}`), a
+  comparison-form write (`hp -= amount`), a plain write, and a mutating
+  `table.insert` + `replicate(loot)`.
+- `examples/combat/src/server/EnemySpawner.mint` — spawns through `Enemy.new()`,
+  damages on Heartbeat, destroys a defeated enemy.
+- `examples/combat/src/client/EnemyView.mint` — `Enemy.onEach`, `Added`,
+  `<Field>Changed`, `Destroyed`, `count`, `getById`, `getAll`.
+- `examples/combat/mint.config` — `plugins = input, replication`.
+- `examples/combat/run.luau` — a second client scenario appended: a fake
+  ReplicatedStorage holding one RemoteEvent, two independently loaded runtime
+  halves, then join → snapshot → update → create → destroy → recycle.
+
+The scenario's *semantics* were verified against the real runtime module by driving
+those six steps directly (create → replica hp 100; update → 60; second object →
+`getById` finds it, count 2; destroy → count 1, `getById` nil; recycle → new id ≠ old
+id, arrives as an addition). What is **not** verified is the shipped file itself: it
+needs `mint build` to produce `out/`, which needs the Rust toolchain.
+
+**Blocked, and why.** The sandbox was reset mid-session and lost `/tmp` (the pinned
+Rust toolchain and the Lune binary) and the gitignored `/tools` directory. Neither can
+be restored from inside the sandbox: `static.rust-lang.org` (the toolchain CDN) and
+GitHub *release assets* (`release-assets.githubusercontent.com`) are both unreachable,
+and there is no Rust compiler on npm or PyPI that ships a usable `rustc` for this
+platform. `codeload.github.com`, `api.github.com`, `registry.npmjs.org` and
+`pypi.org` do work, which is enough to build sources but not to compile them.
+
+So the following were **not** re-run after the P5/P6 changes and must be run before
+this branch is trusted:
+`cargo test` (mint-core lib 104 + all integration suites, including the new
+`a_replicated_descriptor_maps_to_the_first_field_line` and
+`a_remapped_line_wins_over_the_column_edits`), `scripts/check-all.sh`,
+`scripts/check-examples.sh` (which runs `mint check`, Rojo build and both luau-lsp
+solver modes for `examples/combat`, so it covers P7), and the P7 example end to end.
+
+What *was* re-verified in this session: the replication runtime suite (59 checks, 0
+failed, run under an embedded Luau with the real module source), and the extension's
+Node tests (36/36) plus VSIX packaging.

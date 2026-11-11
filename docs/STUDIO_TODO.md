@@ -1515,3 +1515,101 @@ did in step 1 so the counts can be checked against it.
 The round took five passes. Four of them found code bugs and one found a doc bug that would have hidden a code bug: S37 told the owner to `Hud.Announce:Connect(...)` from a client `LocalScript`, where that name is a facade stub, so the step raised instead of demonstrating delivery. The check that mattered was already happening — the class's own handler printing `[hud] (all) x`.
 
 Two other findings were about the docs rather than the code, and both would have cost a round: S30 and S31 described behaviour that could not happen, and several steps invited a Command Bar read of module state, which always answers for a different instance. The steps are now explicit about `Script` vs `LocalScript` vs Command Bar, and the rule is stated once, above S26, instead of being rediscovered per step.
+
+---
+
+# Replication round 2 — `@replicated` (S39+)
+
+Annotate: these are the owner's checks, run **once at the end**, in Studio, with the
+`examples/combat` project built by `mint build` (debug for S39–S41, release where
+stated). Nothing here has been run yet.
+
+The same rule as round 1 applies throughout: **read runtime state from the side that
+owns it, never from the Command Bar.** `Replication.stats()` and the replica registry
+answer for the module instance the *calling* script loaded. The Command Bar is a
+different instance with its own state, so a request there returns zeros that look like
+a failure. Every read below names its script.
+
+## S39 — one enemy reaches one client, and stays read-only
+
+**Setup.** Build `examples/combat` in debug. Press Play (F5), one test player.
+
+**Server `Script`** (in `ServerScriptService`), added after `Mint.started`. Read the
+count from the server *Script*, never the Command Bar: `Replication` is a module
+instance and each script loads its own.
+
+```lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Replication = require(ReplicatedStorage.SharedContent.Mint.Replication)
+task.wait(1)
+local stats = Replication.stats()
+print("server objects:", stats.objects, "ops:", stats.ops, "batches:", stats.batches)
+```
+
+**Client `LocalScript`** (in `StarterPlayerScripts`):
+
+```lua
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Enemy = require(ReplicatedStorage.SharedContent.Shared.Enemy)
+local seen = 0
+Enemy.onEach(function(e)
+    seen += 1
+    print("replica", e.Id, "hp", e.hp, "state", e.state, "pos", e.position)
+end)
+task.delay(2, function() print("client saw", seen, "of", Enemy.count()) end)
+```
+
+**What to look for.**
+1. The client prints one line per enemy, and `seen` equals `Enemy.count()` — `onEach`
+   fires for replicas that already existed as well as for later ones.
+2. `hp`, `state`, `position` print as the *current* server values (numbers, the enum
+   name, a Vector3), not the initializers.
+3. Add `Enemy.getAll()[1].hp = 999` to the client script and press Play in **debug**:
+   it must raise `replica fields are read-only (server authoritative)` with a
+   traceback pointing at *your* line, not at `Replication.luau`. In **release** the
+   same write must be silently ignored, and the printed `hp` must stay the server's.
+
+## S40 — a late join gets a complete world, and a destroy removes it
+
+**Setup.** Same build. Play, then in the server script spawn enemies over ~10 s:
+
+```lua
+for i = 1, 5 do
+    local e = Enemy.new()
+    e.hp = 100 - i * 10
+    task.wait(1)
+end
+```
+
+**What to look for.**
+1. Join a **second** player (or start the client after 5 s). The new client's first
+   `onEach` burst contains every *live* enemy with correct values — this is the
+   snapshot path, and it is the one the `filterFor` bug broke.
+2. While that second client is still receiving its snapshot, keep spawning: it must
+   not miss any enemy created during the snapshot, and no error is printed on either
+   side. Before the fix this produced `Mint: unknown replication op` on the client and
+   silently dropped objects.
+3. Destroy an enemy on the server (`e:Destroy()`). Every client's `Destroyed` fires
+   once and `Enemy.getById(id)` becomes nil. `getAll()` must never contain a destroyed
+   replica.
+
+## S41 — writes through an alias are caught in debug only
+
+**Setup.** Debug build. Server script:
+
+```lua
+local e = Enemy.new()
+task.wait(1)
+local alias = e          -- the compiler cannot see writes through this
+alias.hp = 5             -- no marker is emitted
+```
+
+**What to look for.**
+1. Within `replicationAudit` seconds (default 5) the **server** output prints one
+   warning naming the class, the field, the sent value and the actual value. Exactly
+   one per `(class, field)`, not one per pass: the auditor adopts the divergent value
+   as its new baseline and goes quiet.
+2. It does **not** fire for instrumented writes. `e.hp = 5` (the direct form) must
+   produce no warning at all, because the marker told the runtime about it.
+3. Rebuild in **release** and repeat: no warning, and no shadow table or auditor code
+   in the generated output (this is the release-cost check from P5).
