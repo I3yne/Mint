@@ -828,3 +828,36 @@ solver modes for `examples/combat`, so it covers P7), and the P7 example end to 
 What *was* re-verified in this session: the replication runtime suite (59 checks, 0
 failed, run under an embedded Luau with the real module source), and the extension's
 Node tests (36/36) plus VSIX packaging.
+
+### P7 surface audit (replaces guesswork with inspection)
+
+I audited every construct the three new `.mint` files use that no existing example
+already used. Two were wrong and are now fixed:
+
+- **`on Destroy()` was invented.** `on <Event>` connects a *signal*, and the accepted
+  names come from `data/events.json`; `Destroy` is not there (it has `Heartbeat`,
+  `PostSimulation`, `PreSimulation`, and the `Startup` phase). Destruction is a
+  lifecycle **hook**: `func _destroy()`, checked at `codegen.rs:955` alongside `_init`
+  and `_ready`, with the error text "use an instance func; `_ready` and `_destroy` take
+  no parameters". `EnemyView.mint` now uses `_destroy`.
+- **`on Heartbeat(dt)` was right** — confirmed against `data/events.json`
+  (`kind: runservice`, `sides: [server, client]`, `params: [deltaTime: number]`) and
+  already used by `Combatant.mint`.
+
+Everything else checked out, and how:
+
+| Construct | Evidence |
+|---|---|
+| `private var` | `parser.rs:89` accepts `private` in member position |
+| `{ Enemy }`, `{ any }`, `{ number }` | `any` is the codegen default type (`codegen.rs:201`) |
+| `Enemy?` return | `Player?` is already used in `examples/shop/src/server/Shop.mint:9` |
+| `HpChanged` | `Replication.luau:866` builds `field:sub(1,1):upper() .. field:sub(2) .. "Changed"`, so `hp` → `HpChanged` |
+| `Enemy.new()` on a pooled class | `codegen.rs:2710` takes from `__pool:Take()` and re-assigns initializers |
+| `enemy:Destroy()` | `codegen.rs:2414` emits `Destroy` → `__runregister` (for replicated) → `__pool:Put` |
+| `@replicated` + `pooled` together | `__rregister` is emitted before `_init` and is independent of `pooled` (`codegen.rs:2786`) |
+| `_init` writes arrive as initial values | same site: registration precedes `_init` by design |
+| `hp -= amount`, `state = ...`, `position = position + delta` | all three are on the marked-write list in plan §4.4 |
+| `table.insert(loot, item)` + `replicate(loot)` | first arg of `table.insert` is a marked form; `replicate(f)` is the documented intrinsic |
+| `Vector3.zero` initializer | `inline_default` (`codegen.rs:173`) special-cases `Vector3.zero` |
+| `Vector3` as a replicated type | `remote.rs:632` maps it; the field gate shares the remote type set |
+| `CombatState` shared enum | `examples/combat/src/shared/CombatState.mint`, a plain `enum`, so it is in the allowed set |

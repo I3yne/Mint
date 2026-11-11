@@ -59,7 +59,10 @@ func Find(id: number): Enemy?
     return Enemy.getById(id)
 end
 
-on Destroy()
+func _destroy()
+    -- The lifecycle hook, not `on Destroy`: `on <Event>` connects a signal named
+    -- in `data/events.json`, and destruction is a hook the generated object
+    -- calls, not a service event.
     for _, connection in ipairs(connections) do
         connection:Disconnect()
     end
