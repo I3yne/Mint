@@ -1,0 +1,22 @@
+{
+  "name": "MintCombatStudioProbe",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "SharedContent": { "$path": "out/shared" }
+    },
+    "ServerScriptService": {
+      "ServerCode": { "$path": "out/server" },
+      "StudioProbe": { "$path": "studio/ServerScriptService" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "ClientCode": { "$path": "out/client" },
+        "StudioProbe": { "$path": "studio/StarterPlayerScripts" }
+      }
+    },
+    "Workspace": {
+      "$properties": { "FilteringEnabled": true }
+    }
+  }
+}

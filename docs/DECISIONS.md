@@ -976,3 +976,39 @@ goldens and `binary` for images/zips) so a fresh clone is correct. A clone made
 *before* it existed keeps CRLF in its working tree, which is why the fixture fix and
 the read-time normalisation both matter and neither alone is sufficient. The
 renormalisation commands are in `PROGRESS.md`.
+
+## D084: Three client signals were documented and dead; per-class rate stays unimplemented
+
+Found while building the Studio probe, which is the first client code to actually use
+them. All three are the same failure mode: an API that exists, is documented, and
+silently does nothing — which is worse than an absent one, because the probe built on
+it reports PASS for reasons unrelated to replication.
+
+**`Destroyed:Connect(fn)` dropped `fn`.** It returned a handle with a `Disconnect` and
+never stored the callback, so a handler registered for a destroy was never called.
+
+**`<Field>Changed` was never created, and was looked up in the wrong place.** No signal
+table was installed on the replica, and `applyValues` resolved it through `readField` —
+which answers *values* out of the debug proxy's `__fields` store, not signals off the
+replica. Even after creating the table the lookup found nil, so `hp` updates fired
+nothing. It failed only in debug builds, which is exactly where a developer first tries
+it. Now looked up with `rawget` on the replica.
+
+**`Destroyed` never fired.** `apply` fired the class-wide `Removed` list and stopped.
+
+P4 in `tests/runtime/replication.test.luau` covers all three (nine checks). Reverting the
+`rawget` fix fails the `HpChanged` check, which is the only way to tell a signal test
+apart from one that asserts nothing.
+
+**Per-class replication rate is still unimplemented, and now says so.** `describe`
+records `@replicated(rate=N)` into `classRate`, and nothing ever read it; `defaultRate`
+was a module-level variable assigned in `start` and never consulted. Keeping the variable
+made the setting look wired up, so it is removed and the gap is stated here: every class
+flushes at the server's Heartbeat. Implementing it needs a due-ness check that avoids
+`os.clock` (CPU time — `Net.luau:386`) and preserves the coalescing semantics the Lune
+suite asserts on; a first attempt gating inside `flush()` broke 20 checks and was
+reverted rather than shipped half-working.
+
+`READY_INTERVAL` is **3**, not the "1 per 2 s" the pack claimed. It is also a
+client-side send interval, not a server-side limiter, so it does not bound how often a
+client may ask.

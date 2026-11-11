@@ -33,7 +33,15 @@ local DEFAULT_CHUNK = 50
 local DEFAULT_MAX_VALUES = 2000
 -- Overridable through `start`, which the generated bootstrap fills from
 -- mint.config, so these are project settings rather than constants.
-local defaultRate = DEFAULT_RATE
+--
+-- There is deliberately no `defaultRate` here. `@replicated(rate=N)` is accepted by
+-- the compiler, passed to `describe`, and recorded in `classRate` -- and then never
+-- read by `flush`: every class currently flushes at the server's Heartbeat. Keeping a
+-- variable that nothing consults made the setting look implemented. The gap is
+-- recorded in docs/DECISIONS.md (D084) and the pack tells the owner to expect
+-- per-tick flushes. Implementing it properly needs a due-ness check that does not
+-- use `os.clock` (CPU time, see Net.luau) and that preserves the coalescing the
+-- Lune suite asserts on.
 local chunkSizeConfig = DEFAULT_CHUNK
 local maxBatchValues = DEFAULT_MAX_VALUES
 local auditSeconds = 5
@@ -616,7 +624,6 @@ function Replication.start(options: any?)
     if options then
         if options.folder then folderName = options.folder end
         if options.chunk then chunkSizeConfig = options.chunk end
-        if options.rate then defaultRate = options.rate end
         if options.maxBatchValues then maxBatchValues = options.maxBatchValues end
         if options.audit ~= nil then auditSeconds = options.audit end
         if options.debug ~= nil then debug = options.debug end
@@ -924,8 +931,8 @@ function applyValues(replica: any, spec: ClassSpec, values: { [number]: any }, m
                 -- while `readField` resolves *values* through `__fields` (the debug
                 -- proxy's store). Reading the signal through `readField` found nil in
                 -- a debug build and fired nothing.
-                local signal = rawget(replica, name)
-                local handlers: { (any, any) -> () }? = signal and signal._handlers
+                local fieldSignal = rawget(replica, name)
+                local handlers: { (any, any) -> () }? = fieldSignal and fieldSignal._handlers
                 if handlers then
                     fireLater(function()
                         for _, listener in ipairs(handlers) do

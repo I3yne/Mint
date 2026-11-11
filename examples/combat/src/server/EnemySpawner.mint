@@ -14,7 +14,28 @@ className EnemySpawner
 static var roster: { Enemy } = {}
 static var elapsed: number = 0
 
+-- The Studio probe sets this attribute before it needs a deterministic count.
+-- Read once at Startup: `on Heartbeat` cannot touch an instance to re-read it, and
+-- a spawner that changed its mind halfway through a check would make every count
+-- assertion in the probe racy.
+static var enabled: boolean = true
+
 on Startup()
+    -- `script` is the generated class module, not the probe's Script, so the
+    -- attribute is read from the DataModel. Guarded because the headless Lune
+    -- harness mocks `game` with only the services the combat scenario needs, and
+    -- a missing service must mean "spawn normally", not a crash.
+    local probe = nil
+    local ok, services = pcall(function()
+        return game:GetService("ServerScriptService")
+    end)
+    if ok and services then
+        probe = services:FindFirstChild("StudioProbe")
+    end
+    if probe ~= nil and probe:GetAttribute("DisableSpawner") == true then
+        EnemySpawner.enabled = false
+        return
+    end
     -- One enemy is enough to demonstrate the API; the tick adds none, so a
     -- client that connects late receives whatever is live in one snapshot.
     EnemySpawner.Spawn()
@@ -43,6 +64,9 @@ static func Count(): number
 end
 
 on Heartbeat(dt)
+    if not EnemySpawner.enabled then
+        return
+    end
     elapsed += dt
     if elapsed < 2 then
         return

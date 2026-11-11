@@ -40,6 +40,21 @@ func Move(delta: Vector3)
     position = position + delta
 end
 
+func ResetHealth(value: number)
+    -- Used when an object is created or recycled. A `enemy.hp = 100` at the call
+    -- site is the aliased form and emits no marker; through `self` it does.
+    self.hp = value
+end
+
+func Tick()
+    -- The per-frame unit of work the Studio probe drives at 20 Hz over 1,000
+    -- objects. It is a method rather than `enemy.hp -= 1` at the call site because
+    -- the collector only instruments `self.<field>` writes: a write through a loop
+    -- local (`local e = list[i]; e.hp -= 1`) is the aliased form, emits no marker,
+    -- and would show up in the auditor as a desync of the probe's own making.
+    self.hp -= 1
+end
+
 func AddLoot(item: string)
     -- `table.insert` is a mutating call: the field is a table, so it is still
     -- the same value and the write cannot be detected by comparison. The
