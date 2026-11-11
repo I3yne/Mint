@@ -909,6 +909,49 @@ release), and the 100-file cold check in 2.4 s.
 | P7 example, two clients | done, executed via `check-examples.sh` |
 | P8 docs + Studio pack | done; `check-all.sh` acceptance run green |
 
+### Windows line endings (D083)
+
+The owner's next Windows run got past `vertical_slice` and hit `replication_build`:
+30 of 32 tests failed with `MINT0121 unsupported annotation '@remote'`. Two bugs.
+
+**Fixture.** `replication_build.rs` edited `data/default.config` with a literal
+`replace("\nplugins =\n", ...)`. On a CRLF checkout that matches nothing, so the
+replication plugin is never enabled and every test in the binary reports the plugin
+diagnostic. Reproduced on Linux by converting the template to CRLF — same code, same
+message, same 30 failures. Fixed with `read_lf` (the helper `vertical_slice.rs`
+already had for this exact bug) plus an assertion that the substitution changed the
+string.
+
+**Product.** A UTF-8 BOM broke user files outright: `unknown config key '\u{feff}src'`
+and `MINT0102 unexpected character` on a `.mint` source. `paths::read_text` now strips
+a BOM and normalises CRLF at every site that reads text for a parser, and the same
+applies to `--stdin` buffers and the re-read `mint check` does for carets (a CRLF file
+read raw shifts every span by one per line, putting the caret on the wrong character).
+
+**Generators.** `Path.write_text` on Windows rewrites `\n` as `\r\n`, so
+`gen-data.py`, `gen-errors.py` and `gen-extension-grammar.py` would have produced
+files that fail `check-data.sh`'s byte comparison. All three pass `newline=""`;
+regenerating produces byte-identical output.
+
+**Coverage.** `crates/mint-core/tests/line_endings.rs` (8 tests) feeds LF, CRLF and
+BOM+CRLF through the config, source and Rojo parsers and requires identical results
+and byte-identical generated output with no CR; checks the assets the suite reads have
+no CR or BOM and that `.gitattributes` still carries the catch-all; and builds in a
+directory containing `(`, the `ThreadId(5)` shape from the report.
+
+**`.gitattributes` already existed** (`* text=auto eol=lf`), and every tracked file is
+`i/lf w/lf`. A clone made before that file was added keeps CRLF in its working tree,
+so the owner should renormalise once:
+
+```sh
+git add --renormalize .
+git status                      # expect only line-ending changes, or nothing
+git commit -m "Renormalise line endings"
+```
+
+If `git status` is empty the clone was already correct. To check a single file:
+`git ls-files --eol data/default.config` must print `i/lf w/lf`.
+
 ### Windows path display (D082)
 
 The owner's first Windows run failed one test: `golden_build_and_schema` compared

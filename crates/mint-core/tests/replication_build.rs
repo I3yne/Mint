@@ -7,6 +7,21 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Read a text file with line endings normalised to LF.
+///
+/// The config template is edited with a literal `"\nplugins =\n"`, and a
+/// checkout that gave it CRLF lines would make that replace a no-op -- the plugin
+/// would never be enabled and 30 of these tests would fail with `MINT0121`
+/// ("unsupported annotation"), which looks like a compiler bug rather than a
+/// fixture one. `.gitattributes` pins the file to LF, but a clone made before it
+/// existed keeps CRLF in its working tree, and `cargo test` must not depend on how
+/// the repository was checked out. Every file this module reads from the repo goes
+/// through here.
+fn read_lf(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// A throwaway project with the replication plugin enabled.
 struct Project {
     root: PathBuf,
@@ -23,15 +38,17 @@ impl Project {
         fs::create_dir_all(root.join("src")).expect("create src");
         // The default config is the template projects start from, so a test that
         // passes here passes for `mint init`.
-        let config = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/default.config"),
-        )
-        .expect("default config");
-        fs::write(
-            root.join("mint.config"),
-            config.replace("\nplugins =\n", "\nplugins = replication\n"),
-        )
-        .expect("write config");
+        let config =
+            read_lf(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/default.config"));
+        // Assert the substitution landed. Without this, a template whose `plugins =`
+        // line is spelled differently turns every test into a confusing `MINT0121`.
+        let enabled = config.replace("\nplugins =\n", "\nplugins = replication\n");
+        assert!(
+            enabled != config,
+            "the config template must have an empty `plugins =` line for the \
+             replication plugin to be enabled; the tests cannot run without it"
+        );
+        fs::write(root.join("mint.config"), enabled).expect("write config");
         fs::write(
             root.join("default.project.json"),
             r#"{"name":"R4","tree":{"$className":"DataModel",

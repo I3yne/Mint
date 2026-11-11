@@ -201,3 +201,107 @@ mod tests {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Reading text that a person wrote
+// ---------------------------------------------------------------------------
+
+/// The UTF-8 byte-order mark. `EF BB BF`.
+///
+/// Editors on Windows add it silently, and it is not whitespace: it becomes
+/// U+FEFF, which the lexer rejects as an unexpected character and which makes the
+/// first key of a config file `\u{feff}src`. A file the user can open and read
+/// must not be rejected for a byte their editor added.
+const BOM: &str = "\u{feff}";
+
+/// Read a text file that is about to be parsed, with the BOM and CRLF removed.
+///
+/// Everything Mint parses -- `.mint` sources, `mint.config`, Rojo project files --
+/// goes through here, so a Windows editor or a `core.autocrlf=true` checkout
+/// cannot change what the parser sees. The two normalisations are deliberate and
+/// they are the *only* ones: no whitespace trimming, no case folding, because
+/// those would change meaning rather than spelling.
+pub fn read_text(path: &Path) -> std::io::Result<String> {
+    std::fs::read_to_string(path).map(|text| normalise_text(&text))
+}
+
+/// `read_text`'s normalisation, for text that arrived some other way (stdin).
+pub fn normalise_text(text: &str) -> String {
+    let text = text.strip_prefix(BOM).unwrap_or(text);
+    if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// `normalise_text` without allocating, for callers that only need a `&str`.
+///
+/// Returns the original slice when there is nothing to strip, which is the common
+/// case: a BOM-free file cannot be normalised any further without a copy.
+pub fn normalise_text_ref(text: &str) -> Cow<'_, str> {
+    let text = match text.strip_prefix(BOM) {
+        Some(rest) => rest,
+        None => text,
+    };
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        // Nothing to do; borrowing keeps the common path allocation-free.
+        Cow::Borrowed(text)
+    }
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    // A Windows editor writes a BOM; a `core.autocrlf=true` checkout writes CRLF.
+    // Both must be invisible to every parser in the tree, and these run on Linux.
+
+    #[test]
+    fn a_bom_is_removed() {
+        assert_eq!(normalise_text("\u{feff}src = src\n"), "src = src\n");
+        // A BOM alone becomes empty, not a stray character.
+        assert_eq!(normalise_text("\u{feff}"), "");
+    }
+
+    #[test]
+    fn crlf_and_lone_cr_become_lf() {
+        assert_eq!(normalise_text("a\r\nb\r\n"), "a\nb\n");
+        assert_eq!(normalise_text("a\rb\n"), "a\nb\n");
+        // Already-LF text is returned unchanged.
+        assert_eq!(normalise_text("a\nb\n"), "a\nb\n");
+    }
+
+    #[test]
+    fn a_bom_and_crlf_together_are_both_handled() {
+        // The combination a Windows editor produces on a CRLF checkout.
+        assert_eq!(normalise_text("\u{feff}a\r\nb\r\n"), "a\nb\n");
+    }
+
+    #[test]
+    fn normalisation_does_not_trim_or_change_content() {
+        // Whitespace is meaningful to the parser (indentation is block structure),
+        // so the helper must not touch it.
+        assert_eq!(
+            normalise_text("  indented  \n\n\ttabbed\n"),
+            "  indented  \n\n\ttabbed\n"
+        );
+        // A BOM in the *middle* of a file is a real character, not a prefix.
+        assert_eq!(normalise_text("a\u{feff}b"), "a\u{feff}b");
+    }
+
+    #[test]
+    fn the_borrowing_form_agrees_with_the_owning_one() {
+        for text in ["\u{feff}a\r\nb", "a\r\nb", "a\nb", "", "\u{feff}"] {
+            assert_eq!(
+                normalise_text_ref(text).as_ref(),
+                normalise_text(text),
+                "{text:?}"
+            );
+        }
+        // And it borrows when there is nothing to do.
+        assert!(matches!(normalise_text_ref("a\nb"), Cow::Borrowed(_)));
+    }
+}

@@ -42,7 +42,12 @@ fn format_diagnostic_with(
 ) -> String {
     let mut output = match memory {
         Some(source) => diagnostic.render(source),
-        None => match std::fs::read_to_string(&diagnostic.file) {
+        // The caret spans are byte offsets into the source, so the file has to be
+        // read through the same normalisation the parser used -- a CRLF file read
+        // raw would shift every offset by one per line and point the caret at the
+        // wrong character. `diagnostic.file` is a display path (D082), which names
+        // the same file, so reading it is still correct.
+        None => match mint_core::paths::read_text(std::path::Path::new(&diagnostic.file)) {
             Ok(source) => diagnostic.render(&source),
             Err(_) => diagnostic.to_string(),
         },
@@ -187,9 +192,11 @@ fn run() -> std::result::Result<(), CliError> {
                 let mut text = String::new();
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
                     .map_err(|e| format!("stdin: {e}"))?;
-                text
+                // An editor may hand us a buffer with CRLF, or with a BOM pasted in
+                // at the front; the parser must see what it would see on disk.
+                mint_core::paths::normalise_text(&text)
             } else {
-                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?
+                mint_core::paths::read_text(path).map_err(|e| format!("{}: {e}", path.display()))?
             };
             // An unsaved buffer may have no file on disk yet; resolve its parent instead so
             // config lookup still works (a relative path against the current directory).

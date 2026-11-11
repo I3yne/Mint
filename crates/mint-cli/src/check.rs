@@ -158,7 +158,7 @@ fn render(diagnostics: &[Value], json_format: bool) {
             );
             if let (Some(file), Some(line), Some(column)) =
                 (d["file"].as_str(), d["line"].as_u64(), d["column"].as_u64())
-                && let Ok(source) = fs::read_to_string(file)
+                && let Ok(source) = mint_core::paths::read_text(Path::new(file))
                 && let Some(text) = source.lines().nth(line.saturating_sub(1) as usize)
             {
                 let indent: String = text

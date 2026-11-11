@@ -921,3 +921,58 @@ line 1 of nothing. It compares through `display_path` on both sides now.
 `\\?\C:\proj` as a UNC path and produced `//?/c:/proj`, which equals no other spelling
 of the file — so a diagnostic could never match the open document. It now strips the
 prefix the same way, and `sameFile` on the two spellings is a test.
+
+## D083 — Every parsed text file is normalised at read time: BOM and CRLF removed, nothing else
+
+Thirty tests failed on the owner's Windows machine with `MINT0121 unsupported
+annotation '@remote'`. There were two bugs, and only one of them was in a test.
+
+**The test bug.** `replication_build.rs` built its fixture with
+`config.replace("\nplugins =\n", "\nplugins = replication\n")` on the contents of
+`data/default.config`. On a CRLF checkout that replace matches nothing, so the plugin
+was never enabled and every test in the binary failed with a diagnostic that looks
+like a compiler problem. `vertical_slice.rs` had already been fixed for exactly this
+(`read_lf` plus `.gitattributes`, D0xx-effective-since-`ef6f4de`); this binary never
+got the same treatment. It now reads through `read_lf` **and asserts the
+substitution changed the string**, so a template whose `plugins =` line is spelled
+differently fails one test with an honest message instead of thirty with a
+misleading one.
+
+**The product bug.** A UTF-8 BOM broke real files: `mint.config` reported
+`unknown config key '﻿src'` (the BOM is part of the key), and a `.mint` source
+reported `MINT0102 unexpected character`. Both are files a user can open and read,
+rejected for a byte their editor added.
+
+**The rule.** `paths::read_text` / `paths::normalise_text` strip a leading BOM and
+convert CRLF (and a lone CR) to LF. Nothing else: no trimming, no case folding,
+because whitespace is block structure in this language and changing it would change
+meaning rather than spelling. Every site that reads text for a parser goes through it:
+`.mint` sources, `mint.config`, Rojo projects, `mint schema --stdin` buffers, and the
+re-read `mint check` does to render a caret.
+
+**Why the caret re-read specifically.** `Diagnostic` spans are byte offsets into the
+source. A CRLF file read raw shifts every offset by one per line, so the caret lands
+one column left of the real error on every line but the first. That is worse than a
+wrong path: it points at the wrong character with full confidence.
+
+**Deliberately *not* done: making the parsers tolerate a BOM mid-file.** U+FEFF
+inside a file is a real character. Stripping it would be data loss, and the lexer
+should keep rejecting it.
+
+**Generators pinned to LF.** `Path.write_text` opens in text mode, so on Windows every
+`\n` became `\r\n` in `data/*.json`, `docs/ERRORS.md` and the extension grammar —
+files `check-data.sh` compares with `cmp`. All three generators now pass
+`newline=""`, and regenerating them produces byte-identical output.
+
+**Coverage that runs on Linux.** `crates/mint-core/tests/line_endings.rs` feeds each
+parsed input three ways (LF, CRLF, BOM+CRLF) and requires the same parse result,
+byte-identical generated output, and no CR anywhere in it. It also asserts the assets
+the suite reads contain no CR and no BOM, that `.gitattributes` still carries the
+catch-all, and that a project directory containing `(` (the `ThreadId(5)` shape from
+the failure report) builds normally.
+
+**`.gitattributes` already existed** (`* text=auto eol=lf`, plus explicit `eol=lf` for
+goldens and `binary` for images/zips) so a fresh clone is correct. A clone made
+*before* it existed keeps CRLF in its working tree, which is why the fixture fix and
+the read-time normalisation both matter and neither alone is sufficient. The
+renormalisation commands are in `PROGRESS.md`.

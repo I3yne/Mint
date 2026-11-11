@@ -97,4 +97,5 @@ if args.check:
     if not output.is_file() or output.read_text() != text:
         print(f'{output} is stale; run scripts/gen-extension-grammar.py', file=sys.stderr); sys.exit(1)
 else:
-    output.parent.mkdir(parents=True, exist_ok=True); output.write_text(text)
+    # newline="" keeps LF on Windows; the grammar is compared byte-for-byte.
+    output.parent.mkdir(parents=True, exist_ok=True); output.write_text(text, newline="")

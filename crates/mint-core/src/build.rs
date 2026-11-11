@@ -223,7 +223,9 @@ pub fn build_report_with_mode(
             let side = passthrough_side(&path, &bytes);
             outputs.push((out.join(side.as_str()).join(&rel), bytes));
         } else {
-            let source = fs::read_to_string(&path).map_err(|e| io_error(&path, e))?;
+            // `paths::read_text` strips a BOM and CRLF: both are things an editor
+            // or a checkout adds, and neither is something the parser should see.
+            let source = crate::paths::read_text(&path).map_err(|e| io_error(&path, e))?;
             inputs.push((path, source));
         }
     }

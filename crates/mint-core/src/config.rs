@@ -125,7 +125,7 @@ pub const DEFAULT_CONFIG: &str = include_str!("../../../data/default.config");
 impl Config {
     pub fn load(root: &Path) -> Result<(Self, Diagnostics)> {
         let path = root.join("mint.config");
-        let text = std::fs::read_to_string(&path).map_err(|e| {
+        let text = crate::paths::read_text(&path).map_err(|e| {
             Diagnostics::from(Diagnostic::error(
                 "MINT0002",
                 &path,

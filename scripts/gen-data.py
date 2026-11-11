@@ -6,7 +6,9 @@ DUMP = ROOT / "spikes/roblox/API-Dump.json"
 OUT = ROOT / "data"
 
 def write(name, value):
-    (OUT / name).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+    # newline="" so Windows does not turn every LF into CRLF: `check-data.sh`
+    # compares these files byte-for-byte, and they are LF in the index.
+    (OUT / name).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", newline="")
 
 def main():
     OUT.mkdir(exist_ok=True)

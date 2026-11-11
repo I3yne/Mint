@@ -75,7 +75,16 @@ pub fn collect_with(
         for dep in dependencies {
             pending.push(dep.as_str().ok_or_else(|| error(&name))?.to_owned());
         }
-        let mut content = source(&name).ok_or_else(|| error(&name))?.to_owned();
+        // `include_str!` bakes in whatever the checkout had. `.gitattributes`
+        // pins the runtime sources to LF, but a clone made before that existed
+        // keeps CRLF in its working tree -- and then every generated project gets
+        // runtime modules with CRLF, and the `require` rewrites below stop
+        // matching (they are literal substrings of one line, so a trailing `\r`
+        // is harmless for them, but a file whose every line ends in CR would ship
+        // a `\r` into Studio). Normalise once, here, so output never depends on
+        // how the compiler checkout looked.
+        let raw = source(&name).ok_or_else(|| error(&name))?;
+        let mut content = crate::paths::normalise_text(raw);
         if lune && name == "Mint" {
             content = content.replace("require(script.Parent.Signal)", "require(\"./Signal\")");
         }
