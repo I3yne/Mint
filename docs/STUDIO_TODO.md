@@ -1530,7 +1530,7 @@ The probe reports on itself. Every check prints one line:
 
 ```
 RESULT S39: PASS client_count=3 seen=3 distinct_seen=3 removed=0 live=3 server_live=3 phase=S39
-RESULT S46: PARTIAL objects=1000 passes=61 writes=61000 frames=241 mean_ms=16.68 worst_ms=38.10
+RESULT S46: PARTIAL baseline=0 objects=1000 passes=61 writes=61000 frames=241 mean_ms=16.68 worst_ms=38.10 objects=1000 ops=... desyncs=0
 SKIP S43: release keeps no shadow, so there is nothing to audit
 MANUAL S48: leave this session running for 10 minutes and watch the Developer Console memory
 ```
@@ -1828,7 +1828,7 @@ Covers S46 (1,000 objects at 20 Hz) and S48 (10 minutes of churn).
 ### Expected output
 
 ```
-RESULT S46: PASS baseline=0 objects=1000 passes=80 writes=80000 frames=241 mean_ms=16.68 worst_ms=38.10 objects=1000 ops=... desyncs=0
+RESULT S46: PASS baseline=0 objects=1000 passes=80 writes=80000 frames=241 mean_ms=16.68 worst_ms=38.10 objects=1000 ops=80000 batches=... values=... desyncs=0 audits=... droppedForSyncing=0
 ```
 
 and, from the client half, a second frame-time line to compare against. Record both
