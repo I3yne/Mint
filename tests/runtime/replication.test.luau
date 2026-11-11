@@ -475,6 +475,98 @@ do
     check(folder ~= nil, "the folder name comes from the config")
 end
 
+print("P4: two clients see the same world through one transport")
+do
+    -- The other cases drive one side at a time. This wires a real server runtime
+    -- to two real client runtimes over a transport that records what each player
+    -- received, so the assertions are about two independent replica sets built
+    -- from the same wire bytes -- which is the only way a per-player bug (leaking
+    -- one player's filter, one player's snapshot position, one player's ids) can
+    -- show up. `FireClient` was already player-addressed in the fake.
+    local server, serverEnv = loadRuntime(true, true)
+    server.reset()
+    server.describe(7, "Enemy", { "hp", "pos" }, 20)
+    server.start({ folder = "MintRemotes", chunk = 50 })
+    local remote = serverEnv.replicatedStorage.children[1].children[1]
+
+    local alice = { Name = "Alice", UserId = 1 }
+    local bob = { Name = "Bob", UserId = 2 }
+
+    -- Two independent client runtimes, each with its own replica table and its
+    -- own remote instance. `start()` is what connects OnClientEvent, so a client
+    -- that only calls `apply` by hand is not exercising the delivery path at all.
+    local clients, clientRemotes = {}, {}
+    for _, player in { alice, bob } do
+        local client, clientEnv = loadRuntime(false, true)
+        client.reset()
+        client.describe(7, "Enemy", { "hp", "pos" }, 20)
+        client.start({ folder = "MintRemotes", chunk = 50 })
+        clients[player.Name] = client
+        -- The client created its own remote under its own fake ReplicatedStorage;
+        -- that instance is the one its OnClientEvent is connected to.
+        clientRemotes[player.Name] = clientEnv.replicatedStorage.children[1].children[1]
+        check(clientRemotes[player.Name].onClientEvent ~= nil, player.Name .. " connected OnClientEvent")
+    end
+
+    -- The transport: a batch addressed to one player reaches that player's
+    -- OnClientEvent, exactly as FireClient would. `sendReady` already fired
+    -- during each client's start, so it must be swallowed here.
+    local delivered = { Alice = {}, Bob = {} }
+    remote.FireClient = function(_, player, ops)
+        local target = clientRemotes[player.Name]
+        check(target ~= nil, "a batch was directed at a known player")
+        table.insert(delivered[player.Name], ops)
+        target.onClientEvent(ops)
+    end
+
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = server.mark(class)
+    local a = setmetatable({ hp = 10, pos = 1 }, class)
+    local b = setmetatable({ hp = 20, pos = 2 }, class)
+    server.register(a)
+    server.register(b)
+    server.flush()
+
+    -- Both join before anything is broadcast, so both get the snapshot. The
+    -- clients already sent Ready during their own start(); join them now that the
+    -- transport is wired.
+    remote.onServerEvent(alice)
+    remote.onServerEvent(bob)
+    -- The runtime only snapshots flushed objects; the pending broadcast from
+    -- register+flush above has already been sent, so nothing is left pending.
+    server.flush()
+
+    for _, name in { "Alice", "Bob" } do
+        local replica = clients[name].getById(a.__mintReplicated)
+        check(replica ~= nil, name .. " received the first object")
+        check(replica.hp == 10, name .. " has the first object's value")
+        check(clients[name].getById(b.__mintReplicated) ~= nil, name .. " received the second")
+    end
+
+    -- A broadcast after both are ready reaches both, and each applies it once.
+    -- The marker is the one the `reactive` rewrite calls after a write, so this is
+    -- the same path generated code takes; a bare table write is invisible here.
+    a.hp = 77
+    mark(a, 0)
+    server.flush()
+    for _, name in { "Alice", "Bob" } do
+        check(clients[name].getById(a.__mintReplicated).hp == 77, name .. " saw the update")
+    end
+    -- No double delivery: the update arrived in exactly one batch per client.
+    local updatesForAlice = 0
+    for _, ops in delivered.Alice do
+        if ops[1] == 2 then updatesForAlice += 1 end
+    end
+    equal(updatesForAlice, 1, "Alice applied the update exactly once")
+
+    -- Destroying reaches both; the replica is gone for each independently.
+    server.unregister(b)
+    server.flush()
+    for _, name in { "Alice", "Bob" } do
+        check(clients[name].getById(b.__mintReplicated) == nil, name .. " saw the destroy")
+    end
+end
+
 print(string.format("%d checks, %d failed", checks, failures))
 if failures > 0 then
     error(string.format("%d replication checks failed", failures))

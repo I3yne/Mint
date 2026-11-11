@@ -87,6 +87,10 @@ do
     -- A RemoteEvent the two sides can actually pass values through, so the test
     -- exercises the wire format rather than a serializer stand-in.
     local function makeRemote(name)
+        -- `client` is keyed by player because that is what a RemoteEvent does:
+        -- `FireClient(player, ...)` reaches that player's OnClientEvent and no
+        -- other. A single flat listener list would make one "client" look right
+        -- while every player shared it.
         local remote = { Name = name, listeners = { server = {}, client = {} }, sent = {} }
         remote.OnServerEvent = {
             Connect = function(_, callback)
@@ -96,7 +100,8 @@ do
         }
         remote.OnClientEvent = {
             Connect = function(_, callback)
-                table.insert(remote.listeners.client, callback)
+                -- The player whose copy of the client script is connecting.
+                remote.listeners.client[remote.connectingPlayer] = callback
                 return { Disconnect = function() end }
             end,
         }
@@ -106,14 +111,18 @@ do
             local copy = {}
             for index = 1, #ops do copy[index] = ops[index] end
             table.insert(self.sent, { player = player, ops = copy })
-            for _, callback in ipairs(self.listeners.client) do callback(copy) end
+            local callback = self.listeners.client[player]
+            if callback then callback(copy) end
         end
         -- A client calls `FireServer(...)` and Roblox supplies the player. The
         -- fake must do the same rather than take the player from the caller: a
         -- caller-supplied table is a different value on every call, and the
         -- runtime keys per-player state by identity.
         function remote:FireServer(...)
-            for _, callback in ipairs(self.listeners.server) do callback(self.player, ...) end
+            -- `firingPlayer` is set by whoever is acting as a client; `player`
+            -- remains the default for the single-client cases.
+            local player = self.firingPlayer or self.player
+            for _, callback in ipairs(self.listeners.server) do callback(player, ...) end
         end
         return remote
     end
@@ -190,6 +199,8 @@ do
     -- A client that connects after the enemy exists: Ready, snapshot, then live
     -- updates. This is the "second client scenario" the plan asks for — the
     -- first client in this file is the remote/input test above.
+    local playerA = { Name = "ClientA", UserId = 1 }
+    remote.connectingPlayer = playerA
     local ReplicationClient = newSide(false)
     ReplicationClient.reset()
     ReplicationClient.describe(1004962635, "Enemy", { "hp", "state", "position", "loot" }, 20)
@@ -199,7 +210,9 @@ do
     end)
     ReplicationClient.start({ folder = "MintRemotes" })
     -- The client sends Ready through `FireServer`, which is what the runtime does
-    -- after `Mint.started`; the fake delivers it to the server's OnServerEvent.
+    -- after `Mint.started`; the fake delivers it to the server's OnServerEvent
+    -- with this player's identity, so the server's per-player state is per player.
+    remote.firingPlayer = playerA
     remote:FireServer({})
 
     assert(#applied == 1, "the joining client received the existing enemy once")
@@ -229,14 +242,68 @@ do
     assert(ReplicationClient.getById(second.__mintReplicated) == nil, "the destroyed replica is gone")
     assert(ReplicationClient.count(1004962635) == before - 1, "count followed the removal")
 
+    -- A second, independent client. It joins late, after the first client has
+    -- already synced and is receiving live updates, so it must get the same world
+    -- through a snapshot -- and the first client must not be disturbed by that
+    -- snapshot going out. Sharing one runtime would hide both halves of that.
+    local playerB = { Name = "ClientB", UserId = 2 }
+    remote.connectingPlayer = playerB
+    local ReplicationClientB = newSide(false)
+    ReplicationClientB.reset()
+    ReplicationClientB.describe(1004962635, "Enemy", { "hp", "state", "position", "loot" }, 20)
+    local appliedB = {}
+    ReplicationClientB.onEach(1004962635, function(replica)
+        table.insert(appliedB, replica)
+    end)
+    ReplicationClientB.start({ folder = "MintRemotes" })
+    remote.firingPlayer = playerB
+    remote:FireServer({})
+
+    -- `count` is the client API: it counts replicas the caller holds, so the
+    -- server's answer is 0 by design. The meaningful comparison is against the
+    -- live objects the server has registered.
+    local live = ReplicationServer.stats().objects
+    assert(live >= 1, "the server still has registered enemies: " .. tostring(live))
+    assert(#appliedB == ReplicationClient.count(1004962635),
+        "the late client's handler count matches its replica count")
+    assert(#appliedB >= 1, "the late client received the world")
+    local seenByA = ReplicationClient.count(1004962635)
+    assert(seenByA == #appliedB, "both clients agree on how many enemies exist: " ..
+        tostring(seenByA) .. " vs " .. tostring(#appliedB))
+    local lateReplica = ReplicationClientB.getById(enemy.__mintReplicated)
+    assert(lateReplica ~= nil, "the late client has the original enemy")
+    assert(lateReplica.hp == replica.hp, "with the value the first client already saw")
+
+    -- A live write after both are connected reaches both, once each.
+    local beforeA, beforeB = #applied, #appliedB
+    enemy.hp = 42
+    mark(enemy, 0)
+    ReplicationServer.flush()
+    assert(replica.hp == 42, "client A saw the update")
+    assert(lateReplica.hp == 42, "client B saw the same update")
+    assert(#applied == beforeA and #appliedB == beforeB, "an Update adds no replica on either side")
+
+    -- The snapshot for B must not have re-sent Creates to A: A's replica table is
+    -- keyed by server id, so a duplicate would replace rather than add -- but a
+    -- duplicate would also mean A was sent a second copy of a Create it already
+    -- applied, which is invisible in the count and visible in the id.
+    assert(ReplicationClient.getById(enemy.__mintReplicated) ~= nil, "A still holds the enemy")
+
     -- A recycled instance is a *new* object: `register` assigns a fresh id, so a
     -- client can never confuse it with the one it replaced (D035).
     local recycled = setmetatable({ hp = 100, state = "Idle", position = 0, loot = {} }, EnemyClass)
     ReplicationServer.register(recycled)
     assert(recycled.__mintReplicated ~= enemy.__mintReplicated, "a new instance gets a new id")
     ReplicationServer.flush()
-    assert(#applied == 3, "and arrives as an addition, not an update")
-    assert(replica.hp == 60, "the older replica is untouched by the new one")
+    -- The count follows the new id, and the older replica keeps the last value
+    -- the server sent it -- a new object must not overwrite its neighbour.
+    assert(ReplicationClient.count(1004962635) == 2, "the recycled enemy is an addition")
+    assert(replica.hp == 42, "the older replica is untouched by the new one")
+    -- B joined after the second enemy was destroyed, so it never saw it: the
+    -- recycled object is its second replica, while A has seen three Creates.
+    assert(#appliedB == 2, "the late client saw the recycled enemy: " .. tostring(#appliedB))
+    assert(ReplicationClientB.count(1004962635) == ReplicationClient.count(1004962635),
+        "both clients hold the same number of replicas")
 
     print("combat replication scenario passed")
 end

@@ -963,3 +963,108 @@ fn a_server_importing_a_visible_replicated_class_keeps_the_class_type() {
         "and must require the class module itself, got:\n{spawner}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// MINT1209: a client cannot assign to a replicated field
+// ---------------------------------------------------------------------------
+//
+// The runtime ignores the write in release and raises in debug, so without this
+// the failure only appears in Studio -- and in release shows up as state that
+// silently disagrees with the server.
+
+/// A client whose body is `body`, importing a replicated `Enemy` facade.
+fn client_writing(body: &str) -> Project {
+    let server = replicated_with_body("func Damage(amount: number)\n    hp -= amount\nend");
+    let client = format!(
+        r#"--!strict
+@client
+className EnemyView
+
+{body}
+"#
+    );
+    Project::new(
+        "rep1209",
+        &[
+            ("server/Enemy.mint", server.as_str()),
+            ("client/EnemyView.mint", client.as_str()),
+        ],
+    )
+}
+
+#[test]
+fn a_client_assigning_a_replicated_field_is_rejected() {
+    let project = client_writing("func Cheat()\n    Enemy.hp = 9999\nend");
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1209"),
+        "expected MINT1209, got: {error}"
+    );
+    assert!(
+        error.contains("hp"),
+        "MINT1209 must name the field, got: {error}"
+    );
+    assert!(
+        error.contains("EnemyView.mint"),
+        "MINT1209 must blame the client, got: {error}"
+    );
+}
+
+#[test]
+fn every_compound_assignment_form_is_rejected() {
+    // `+=` is the shape the damage loop would use if it were moved client-side,
+    // so it is the one most likely to be written by accident.
+    for form in ["Enemy.hp += 1", "Enemy.hp *= 2", "Enemy.hp -= 1"] {
+        let project = client_writing(&format!("func Cheat()\n    {form}\nend"));
+        let error = expect_build_error(&project);
+        assert!(
+            error.contains("MINT1209"),
+            "expected MINT1209 for `{form}`, got: {error}"
+        );
+    }
+}
+
+#[test]
+fn reading_a_replicated_field_is_allowed() {
+    // The whole point of the facade is reading. If the check were a substring
+    // match on the field name, this would fail -- so it guards the shape of the
+    // rule, not just its presence.
+    let project = client_writing("func Read(): number\n    return Enemy.hp\nend");
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("reading a replica field must build: {error}"));
+}
+
+#[test]
+fn calling_a_replica_api_method_is_allowed() {
+    // `count` is a method on the replica API and also a replicated-looking name;
+    // a call is a read.
+    let project = client_writing("func HowMany(): number\n    return Enemy.count()\nend");
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("calling a replica API method must build: {error}"));
+}
+
+#[test]
+fn comparing_a_replicated_field_is_allowed() {
+    // `==` starts with `=`, so a naive check would reject the commonest read.
+    let project = client_writing("func Dead(): boolean\n    return Enemy.hp == 0\nend");
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("an equality test must build: {error}"));
+}
+
+#[test]
+fn a_server_may_still_assign_its_own_replicated_field() {
+    // The same text, server-side, is the normal case and must stay legal.
+    let project = Project::new(
+        "rep1209-server-ok",
+        &[(
+            "Enemy.mint",
+            &replicated_with_body("func Damage(amount: number)\n    hp -= amount\nend"),
+        )],
+    );
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("a server assigning its own field must build: {error}"));
+}
