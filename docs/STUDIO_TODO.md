@@ -1613,3 +1613,97 @@ alias.hp = 5             -- no marker is emitted
    produce no warning at all, because the marker told the runtime about it.
 3. Rebuild in **release** and repeat: no warning, and no shadow table or auditor code
    in the generated output (this is the release-cost check from P5).
+
+## S42 — pooled recycle never cross-talks
+
+**Setup.** Debug build. Server script:
+
+```lua
+local first = Enemy.new()
+first.hp = 1
+task.wait(1)
+first:Destroy()
+local reused = Enemy.new()
+task.wait(1)
+-- `Id` is a *replica* field: it exists on the client's read-only copy, not on the
+-- server object, so the ids are compared from the client script below.
+print("recycled same table:", rawequal(first, reused))
+```
+
+Client `LocalScript`:
+```lua
+local Enemy = require(game:GetService("ReplicatedStorage").SharedContent.Shared.Enemy)
+local ids = {}
+Enemy.Added:Connect(function(e) table.insert(ids, e.Id) end)
+task.wait(6)
+print("ids seen:", table.concat(ids, ","), "live:", Enemy.count())
+```
+
+**What to look for.**
+1. `rawequal(first, reused)` is **true** — the Pool handed the same table back (D035)
+   — and the client saw two *different* ids, one Create each. A recycled instance is a
+   new object on the wire.
+2. On the client, the old replica's `Destroyed` fired and `getById(oldId)` is nil; the
+   new one arrived as a **Create**, not an Update, so no handler ever saw the old id
+   receive the new object's values.
+3. `Enemy.count()` returns to 1, not 2, for every client.
+
+## S43 — a client write is caught at the caller's line (debug) and ignored (release)
+
+Covered in S39 step 3; run it again here with a **release** build and both clients
+watching. Expected: debug raises `replica fields are read-only (server authoritative)`
+with a traceback whose top frame is the client script's own line; release does not
+raise and the value on screen keeps tracking the server.
+
+## S44 — the desync auditor warns exactly once
+
+Covered in S41. The part worth recording is the count: over a 30-second session with
+one aliased write, the warning appears **once**, not once per audit pass.
+
+## S45 — startup ordering: every object is seen exactly once
+
+**Setup.** Debug build. In `EnemyView.mint` (already written) the `onEach` runs in a
+Startup handler. Start Play with a server script that creates 20 enemies *before* any
+client can connect.
+
+**What to look for.** The client's first `onEach` burst is exactly 20 entries, no id
+appears twice, and `Enemy.count()` agrees. This is the check that catches a snapshot
+being delivered after the gate opened: a second delivery shows up as duplicate ids.
+
+## S46 — 1,000 objects at 20 Hz
+
+**Setup.**
+```lua
+local list = {}
+for i = 1, 1000 do
+    local e = Enemy.new()
+    e.hp = 100
+    list[i] = e
+end
+task.spawn(function()
+    while true do
+        for _, e in list do e.hp -= 1 end
+        task.wait(1 / 20)
+    end
+end)
+```
+**Record:** server frame time (MicroProfiler or `RunService.Heartbeat:Wait()` deltas)
+and client frame time, with and without `--!native` on the generated runtime. Values
+in the hundreds of microseconds per frame are expected; a millisecond-plus jump
+indicates the split path is rebuilding batches per player.
+
+## S47 — leave mid-snapshot, rejoin, and Ready spam
+
+1. Join with a large world, disconnect during the snapshot, reconnect: the second join
+   must complete normally and end with the correct `count()`.
+2. From a client script, fire the Ready remote in a `while` loop for 5 s. The server
+   must rate-limit it (internal spec, 1 per 2 s per player) and stay responsive;
+   `stats().droppedForSyncing` may rise, but no error appears and no duplicate
+   replicas are created.
+
+## S48 — memory over 10 minutes of churn
+
+Create and destroy ~10 enemies/second on the server for 10 minutes. Watch server and
+client memory in the Developer Console. Expect a plateau; a steady climb means a
+destroyed record or replica is still referenced (the registries are arrays plus weak
+tables, so a leak here would be a real bug, not GC pressure).

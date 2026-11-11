@@ -162,6 +162,73 @@ Two optional extras. `reliable = false` on a `@remote` puts it on an `Unreliable
 
 Configuration: `remoteBackend = remoteevent` (the only backend; `buffer` reports that it is not implemented yet), `remoteFolder = MintRemotes`, `remoteRate = 30`, `remoteWindow = 1`, `remoteMaxString = 200`, `remoteMaxArray = 64`, `remoteTimeout = 10`. See [REPLICATION.md](REPLICATION.md) for the design, the IR and the security checklist, and `examples/shop` for a worked two-class game.
 
+## Replicated fields
+
+With `plugins = replication`, annotate a field in a `@server` class with `@replicated`
+and every client receives a read-only copy of it. The class must be explicitly
+`@server` (`MINT1202`), the field must not be `private`, `static` or `@ready`
+(`MINT1201`, `MINT1205`), and its type must be one a remote could carry
+(`MINT1203`) — the same set, so a project has one answer to "what can cross the wire".
+
+```
+@server
+@replicated
+className Enemy
+pooled 16
+
+@replicated var hp: number = 100
+@replicated var state: CombatState = CombatState.Idle
+@replicated var position: Vector3 = Vector3.zero
+@replicated var loot: { string } = {}
+
+func Damage(amount: number)
+    hp -= amount                    -- marked: sends only when the value changed
+end
+
+func AddLoot(item: string)
+    table.insert(loot, item)        -- the table is the same value...
+    replicate(loot)                 -- ...so name it explicitly
+end
+```
+
+Every assignment the compiler can see is marked for you: `=`, compound assignments,
+in-place member and index writes, and `table.insert`/`table.remove` on a replicated
+field. A plain assignment is compared before sending, so writing the same value twice
+costs one message. A table is mutated in place, so it cannot be compared — that is
+what `replicate(field)` is for, and it is accepted only as a statement call naming one
+replicated field of this class (`MINT1208`).
+
+Two write forms cannot be seen by a source scan: a write through an alias
+(`local e = self; e.hp = 1`) and a write from outside the class. In debug the
+`replicationAudit` pass finds them and warns once per class and field, naming the
+sent and actual values; in release nothing detects them (D067). An unsupported
+write form *is* a compile error (`MINT1207`), so the silent cases are only the ones
+no scan can reach.
+
+On a client, `Enemy` is the generated facade and its surface is the replica type:
+`Enemy.onEach(fn)`, `Enemy.getAll()`, `Enemy.getById(id)`, `Enemy.count()`, the
+`Enemy.Added`/`Enemy.Removed` signals, and on each replica `Id`, the replicated fields
+(read-only), one `<Field>Changed(new, old)` per field, and `Destroyed`. There is no
+`Enemy.new()` and no server method: those are `MINT1010`. A replica's fields are set
+before `Added` fires, and every signal from a batch fires after the whole batch has
+been applied, so a handler never sees a half-updated world. A write to a replica
+raises at the caller's line in debug and is ignored in release.
+
+Ids are positive integers assigned by the server. A recycled pooled instance gets a
+new id, so a client never sees the old object's updates arrive on the new one.
+Annotation options: `@replicated(rate = 20, chunk = 50)` per class; project-wide
+`replicationRate = 20`, `replicationSnapshotChunk = 50`, `replicationMaxBatchValues =
+2000`, `replicationAudit = 5` (see `REPLICATION_R2.md` §10). Batches larger than the
+value limit are split on op boundaries, so a message can exceed it only when a single
+op does.
+
+Limits, in full: replicated fields are public to every client; there is no interest
+filtering; alias and external writes are undetectable in release; a replicated table
+is sent whole; at most 32 replicated fields per class including inherited ones
+(`MINT1204`); transport is one reliable ordered `RemoteEvent` with no prediction or
+rollback; ids are server-session local. See [REPLICATION_R2.md](REPLICATION_R2.md) and
+`examples/combat` for a worked enemy.
+
 ## Configuration and diagnostics
 
 `mint.config` uses `key = value`, comma-separated lists and `--` comments. Paths (`src`, `out`, `project`, `cache`), mode, default side, registry behavior, bootstrap, tag policy, analyzer, definitions and plugins are configured there; `mint init` writes defaults. `clientWaitForChild`, `useReadModifier` and `nativeScheduler` are opt-in. **Leave `useReadModifier = false`:** it emits Luau's `read` property modifier, which Studio's analyzer rejects with `read keyword is illegal here` (only luau-lsp's new solver accepts it). `clientWaitForChild = false` is the Studio-verified default; turning it on makes client requires use `:WaitForChild` chains. `nativeScheduler = true` emits `--!native` on the generated Scheduler module only (D051): Studio measured ~17–26% faster release dispatch and ~13% in debug, but it is off by default because the gain is modest, shrinks at 50k instances, and native code costs extra compile time per platform. Turn it on when profiling shows scheduler dispatch is hot. Warnings normally do not fail; use `--deny-warnings` to make them errors. See [ERRORS.md](ERRORS.md) and `mint explain CODE` for fixes. See [DECISIONS.md](DECISIONS.md) for supported limits and upstream vendor warnings.

@@ -8,6 +8,15 @@ Where this document and the code disagree, the code is right and this document i
 bug. Each section says what is covered by a test, so a reader can tell a claim from a
 measurement.
 
+**Verification status.** The runtime (`runtime/Replication.luau`) is covered by
+`tests/runtime/replication.test.luau`, 59 checks over 13 groups; the whole suite was
+last run green in this state. The compiler side has unit tests in
+`crates/mint-core/src/replication.rs` and `crates/mint-core/src/body/replication.rs`,
+and integration tests in `crates/mint-core/tests/replication*.rs`; those were green at
+P3/P4 and **were not re-run after the P5/P6 changes**, because the session that made
+them lost its Rust toolchain (see `PROGRESS.md`). Treat the compiler-side claims in
+§2, §4 and §7 as verified-at-P4 plus reviewed-since, not as verified-at-HEAD.
+
 ## Security statement
 
 **Every replicated field is visible to every client. Never replicate secrets.**

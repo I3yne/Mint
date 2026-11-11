@@ -211,11 +211,12 @@ Unknown keys keep failing with did-you-mean; include these in the cache key.
 - [x] `mint check`/source maps blame the `@replicated` field line for generated spec errors; extension grammar for `@replicated(...)` and `replicate(...)`, snippets (`replicated-class`, `replicated-var`), schema-driven completion of replica API after `ClassName.` on the client; `Mint: Map Roblox error` still works for facade traces. Node tests and VSIX packaging stay green.
 
 ### P7: Example
-- [ ] Extend `examples/combat` (or `examples/shop`): server `Enemy` (hp, state enum, position-like Vector3, loot array), spawner using Pool, client `EnemyView` using `Enemy.onEach`, a second client scenario in the Lune e2e. Rojo build, `mint check` clean, debug/release.
+- [~] Extend `examples/combat` (or `examples/shop`): server `Enemy` (hp, state enum, position-like Vector3, loot array), spawner using Pool, client `EnemyView` using `Enemy.onEach`, a second client scenario in the Lune e2e. Rojo build, `mint check` clean, debug/release.
+  **`[~]` = written but not executed.** The files exist and the scenario's six steps were verified against the real runtime module directly, but `mint check`, the Rojo build and both solver modes need the Rust toolchain, which this session lost. `scripts/check-examples.sh` covers all four; run it first.
 
 ### P8: Docs and Studio pack
-- [ ] `docs/LANGUAGE.md` section, `docs/GETTING_STARTED.md` mention, regenerated `docs/ERRORS.md`, security statement, limits list (aliases, external writes, 32 fields, whole-value tables, no interest filtering).
-- [ ] `docs/STUDIO_TODO.md` entries **S39 and up** with paste-ready scripts and expected output, tiered:
+- [x] `docs/LANGUAGE.md` section, `docs/GETTING_STARTED.md` mention, regenerated `docs/ERRORS.md`, security statement, limits list (aliases, external writes, 32 fields, whole-value tables, no interest filtering).
+- [x] `docs/STUDIO_TODO.md` entries **S39 and up** with paste-ready scripts and expected output, tiered:
   - S39 create/update/destroy to one client (happy path), signals order;
   - S40 two clients (Studio Start with 2 players), both see the same state;
   - S41 late join with 500 live objects (chunked snapshot, no frame spike; record frame time), updates during snapshot not lost;
