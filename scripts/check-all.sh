@@ -44,5 +44,14 @@ if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
 # wait cannot pass the slow-client scenario. Cheap (Lune, fake clock) and the only
 # thing standing between the pack and a set of sleeps that look like a protocol.
 if [[ -f scripts/check-probe-protocol.sh ]]; then bash scripts/check-probe-protocol.sh; fi
+# The other two session-A controls. `check-replica-facade` rebuilds the example with
+# each emission the generated replica facade was missing and requires the harness to
+# fail on the specific assertion, so "the client knows every replicated class" and
+# "a Startup handler can connect a signal" are claims about the generator rather than
+# about a hand-written spec. `check-probe-settle` does the same for the settle policy:
+# it restores the 0.1 s threshold and the script-start clock and requires the
+# session-A frame trajectory to fail.
+if [[ -f scripts/check-replica-facade.sh ]]; then bash scripts/check-replica-facade.sh; fi
+if [[ -f scripts/check-probe-settle.sh ]]; then bash scripts/check-probe-settle.sh; fi
 bash scripts/measure-analyzer.sh
 echo 'All enabled checks passed.'

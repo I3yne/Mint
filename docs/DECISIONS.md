@@ -1078,3 +1078,112 @@ Two related fixes came out of the same pass: `RemoteEvent?` from a `FindFirstChi
 needed one cast to stay non-optional through the file, and `Options.waitFor or
 fallback` kept the optional in the union for the legacy solver, which then refused to
 call it — both are now bound as concrete locals.
+
+## D087: The settle policy is a module, because a threshold in a LocalScript cannot be tested
+
+Session A's clients printed `worst_frame_ms=31882` and `62092` and then never sent
+`Ready`. The rule that decided "settled" lived inline in
+`StudioProbe.client.luau` — a `LocalScript` only Studio can run — so the only way to
+exercise it was to open Studio with two clients on four cores and wait. It shipped
+with a threshold that could never be satisfied in exactly that configuration.
+
+The rule is now `studio/shared/ProbeSettle.luau`, with the clock, the frame feed and
+the four observations injected by the caller. Three things changed in it:
+
+- **0.5 s is a hitch, not 0.1 s.** 100 ms is the right budget for a focused window at
+  60 fps. It is the wrong budget for two throttled Studio windows: that configuration
+  produces honest multi-second stalls, so the healthy streak reset forever.
+- **The minimum starts at (snapshot done).** Measured from script start, a client that
+  spent 30 s receiving a 520-object world was judged slow for a reason that had
+  already resolved.
+- **The blocking criterion is named.** `loaded`, `mint.started`, `snapshot`,
+  `settle 4s/15s`, `healthy 2.1s/10s (worst_frame_ms=500)` — the string the client
+  prints *and* the one it sends to the server as `Progress`.
+
+`studio/settle.test.luau` drives the session's real trajectory: two freezes plus
+eight seconds of 60 fps with a 300 ms stall every second. That shape is the point — an
+earlier version of the test used only clean frames after the freezes, and the negative
+control showed both thresholds tolerate it, so the test proved nothing.
+`check-probe-settle.sh` puts the 0.1 s threshold and the script-start clock back and
+requires the specific assertions to fail.
+
+`Progress` is the sixth bus kind: client to server, sent every 10 s while blocked,
+carrying the criterion. The server's job is still to wait forever for a client that
+never becomes ready — turning that into a timeout would test the timeout — but after
+60 s it now prints a line naming the criterion and a `summary()` of every client at
+`Remove`.
+
+## D088: A replica facade is a client's only class registration, so it must be complete
+
+Two Studio failures with one root: the generated `<Class>Replica` facade wrapped
+`onEach`/`getAll`/`getById`/`count` and did nothing else.
+
+1. **It never called `describe`.** `describe` is the only thing that fills the
+   runtime's `specs` table. The server describes each class in its compiled class
+   body, so the server always worked; on a client the facade is the only thing that
+   knows the key. With no `describe`, `specs` was empty and the *first Create of any
+   class* was `unknown replication class key 1004962635` — which is `Enemy`, the main
+   class, not an edge case.
+2. **It never created the class signals.** `Enemy.Added` was nil, so
+   `EnemyView:37` (`Enemy.Added:Connect`) raised `attempt to index nil with 'Connect'`
+   in a Startup handler at 0.000 s of the phase — before `Replication.start`.
+
+The facade now emits `Replication.describe(CLASS, "<Class>", { fields }, rate)` with
+fields in mask order, `Replication.signals(CLASS)` at load time, `Added`/`Removed`,
+and one `<Field>Changed` per field. Signals are created lazily by `Replication.signals`
+rather than in `start`, so requiring the facade is enough and a Startup handler has a
+real signal to connect. `Replication` now depends on `Signal` in
+`runtime/manifest.json`, which also means the Lune target has to rewrite that require
+(`script.Parent.Signal` → `./Signal`) like the other modules.
+
+Three follow-on fixes, all found by the same tests:
+
+- **An unknown class key is skipped, not fatal.** CREATE is length-tagged by
+  `mask`/`nilMask`, so the op can be stepped over and the rest of the batch applies.
+  Dropping the batch is what turned one unregistered class into "snapshot never
+  completes". The warning names the key *and* every class the client knows
+  (`Known classes: Enemy (1004962635), …`) and appears **once per key**; it used to
+  repeat at 60 Hz and bury every other line in Output.
+- **The debug proxy's `__index` fell through to nil for signals.** In a debug build a
+  replica is a proxy whose `__index` answered `Id`, `Destroyed`, `__fields` and then
+  looked in the field store, so `replica.HpChanged` was nil even though the signal
+  existed — a bug that only appeared in debug. It now checks the replica's own keys
+  first.
+- **The client bootstrap loads every replicated class's facade**, generated from the
+  IR, before `Replication.start`. A class no client `.mint` file references used to be
+  unresolvable; now the client's known keys are the *project's*, not a property of
+  which files import which.
+
+`tests/runtime/replication_facade.test.luau` drives the generated files through a fake
+Roblox tree (`require` by path, as Rojo does) rather than calling `describe` by hand,
+which is why the existing e2e passed while Studio failed. Its last case goes further
+and calls the **generated** `EnemyView.__on_Startup_0()` before `Replication.start`,
+the order `Mint.runPhases` uses, so the test caller is the real compiled handler and
+not a hand-written stand-in. `check-replica-facade.sh` mutates the generator to drop
+each emission and requires the specific assertion to fail — including that handler,
+which must raise `attempt to index nil with 'Connect'`, the session's exact symptom.
+
+## D089: `mint build` writes a build stamp, because `out/` had no way to answer "which mode is this"
+
+Session A printed `PROBE build=release debug=true` and then
+`RESULT S41: SKIP … only in a debug build`, after `mint build --mode debug`. Both
+values on that line came from `Replication.isDebug()`, so they could never disagree —
+the line documented the mismatch instead of catching it.
+
+`--mode` does win over `mint.config`'s `mode` (verified for both values), so the
+contradiction was a stale `out/`: Rojo was serving a tree from an earlier release
+build. Nothing in `out/`, the Rojo project or the probe could tell.
+
+`mint build` now writes `out/shared/MintBuildInfo.luau` on every run: `mode`, `debug`,
+`mintVersion`, `startupWarnSeconds`. The probe requires it and compares it against
+`Replication.isDebug()` — one fact about the files Rojo synced, one about the module
+that executed. `ProbeSettle.buildMismatch` produces the line:
+
+```
+BUILD MISMATCH: out/ says mode=release but the loaded runtime has debug=true.
+Studio is serving a stale or mixed build; rebuild and let Rojo resync.
+```
+
+S41's SKIP message now carries both values and that advice. `PROBE build=` prints the
+stamp's mode, the runtime's debug flag and the compiler version, so the line has two
+independent halves instead of one fact printed twice.

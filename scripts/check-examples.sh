@@ -32,6 +32,13 @@ PY
     if [[ -f "$tmp/studio/protocol.test.luau" ]]; then
       (cd "$tmp" && "$ROOT/tools/lune" run studio/protocol.test.luau) >/dev/null
     fi
+    # The settle policy and the build-identity check, against the numbers session A
+    # printed. Separate from the protocol harness because it tests a different
+    # claim: the protocol is about *talking* to clients, this is about deciding a
+    # client is ready at all.
+    if [[ -f "$tmp/studio/settle.test.luau" ]]; then
+      (cd "$tmp" && "$ROOT/tools/lune" run studio/settle.test.luau) >/dev/null
+    fi
     # The probe's own Studio-synced scripts get the same treatment as the generated
     # classes: any diagnostic that is not vendor is a failure. This is the check that
     # catches a `.`/`:` mistake in the probe, which luau-lsp reports as "Argument

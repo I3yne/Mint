@@ -116,10 +116,54 @@ local function loadRuntime(isServer, debug)
     local Replication = (function()
         local chunk = assert(loadstring(fs.readFile("runtime/Replication.luau"), "@Replication"))
         setfenv(chunk, setmetatable({
-            script = { Parent = { Services = "Services" } },
+            script = { Parent = { Services = "Services", Signal = "Signal" } },
+            -- `Replication` requires `Services` and `Signal` (the replica facade's
+            -- class signals are created when the facade loads, D088).
             require = function(path)
-                assert(path == "Services", "unexpected require " .. tostring(path))
-                return Services
+                -- The harness's `script` is a table whose `Services`/`Signal` children
+                -- are stand-in *values*, so a require can arrive as either the name the
+                -- fake parent holds (`"Services"`) or that fake module table.
+                local name = if type(path) == "table" then tostring(path.__name) else tostring(path)
+                if name == "Services" or path == Services then
+                    return Services
+                end
+                if name == "Signal" then
+                    if not state.signal then
+                        local signalChunk = assert(loadstring(fs.readFile("runtime/Signal.luau"), "@Signal"))
+                        setfenv(signalChunk, setmetatable({
+                            script = { Parent = { vendor = { SignalPlus = "vendor" } } },
+                            require = function()
+                                local plusChunk =
+                                    assert(loadstring(fs.readFile("vendor/signalplus/source/init.luau"), "@SignalPlus"))
+                                setfenv(plusChunk, setmetatable({
+                                    script = { GetAttribute = function() return false end },
+                                    -- SignalPlus hands `task.spawn` a *thread*, so the
+                                    -- real one is required; the harness's Task stub
+                                    -- above is for the runtime's scheduling calls.
+                                    task = {
+                                        spawn = function(fn, ...)
+                                            if type(fn) == "thread" then
+                                                return coroutine.resume(fn, ...)
+                                            end
+                                            return coroutine.resume(coroutine.create(fn), ...)
+                                        end,
+                                        defer = function(fn, ...)
+                                            if type(fn) == "thread" then
+                                                return coroutine.resume(fn, ...)
+                                            end
+                                            return coroutine.resume(coroutine.create(fn), ...)
+                                        end,
+                                    },
+                                }, { __index = getfenv() }))
+                                return plusChunk()
+                            end,
+                            task = task,
+                        }, { __index = getfenv() }))
+                        state.signal = signalChunk()
+                    end
+                    return state.signal
+                end
+                assert(false, "unexpected require " .. name)
             end,
             task = Task,
             warn = warnFn,

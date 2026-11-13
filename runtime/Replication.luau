@@ -17,6 +17,7 @@
 -- validation, the replica write guard) is behind `setDebug` and is absent in
 -- release behaviour as well as cost.
 local Services = require(script.Parent.Services)
+local Signal = require(script.Parent.Signal)
 
 local RunService = Services.get("RunService")
 local Players = Services.get("Players")
@@ -49,6 +50,21 @@ local READY_INTERVAL = 3
 local READY_ATTEMPTS = 10
 
 local Replication = {}
+
+--- Per-class signals, created the first time anyone asks for them -- from the
+--- generated facade, at *require* time -- so a Startup handler that connects
+--- `Enemy.Added` before the runtime has started still has something to connect
+--- to (D088). `changed` is keyed by field name and fires `(replica, new, old)`.
+type ClassSignals = {
+    added: any,
+    removed: any,
+    changed: { [string]: any },
+}
+local classSignals: { [number]: ClassSignals } = {}
+-- Class keys already reported as unknown, so a permanently unregistered class
+-- warns once instead of once per batch (the session-A symptom: the same warning
+-- repeating buried every other line in Output).
+local warnedUnknownClass: { [number]: boolean } = {}
 
 export type ClassSpec = {
     id: number,
@@ -256,10 +272,47 @@ function Replication.mark(class: any)
 end
 
 --- Describe a class's replicated fields, once, from generated code.
+---
+--- This is the *only* thing that fills `specs`, so the generated replica facade
+--- has to call it at require time. It used to be called by hand from tests and
+--- from the server's class registration, which is why a real client -- where the
+--- facade is the only thing that knows the key -- resolved no class at all
+--- (D088).
 function Replication.describe(id: number, name: string, fields: { string }, rate: number?)
     specs[id] = { id = id, name = name, fields = fields }
     specById[id] = specs[id]
     classRate[id] = rate or DEFAULT_RATE
+end
+
+--- The per-class signals for `id`, created on first use.
+---
+--- Generated code calls this from the facade's top level, so `Enemy.Added` is a
+--- real signal the moment the module is required -- before `start`, before the
+--- phases, before any batch. Creating them lazily here (rather than in `start`)
+--- is what makes a Startup handler able to connect (D088).
+function Replication.signals(id: number): ClassSignals
+    local existing = classSignals[id]
+    if existing then
+        return existing
+    end
+    local created: ClassSignals = {
+        added = Signal.new(),
+        removed = Signal.new(),
+        changed = {},
+    }
+    classSignals[id] = created
+    return created
+end
+
+--- The `<Field>Changed` signal for one replicated field of one class.
+function Replication.changed(id: number, field: string): any
+    local signals = Replication.signals(id)
+    local signal = signals.changed[field]
+    if not signal then
+        signal = Signal.new()
+        signals.changed[field] = signal
+    end
+    return signal
 end
 
 function Replication.register(object: any)
@@ -660,10 +713,6 @@ type Replica = {
 }
 local replicas: { [number]: { [number]: Replica } } = {}
 local replicaById: { [number]: any } = {}
--- Per-class subscriber lists: `onEach`/`Added` share one, `Removed` its own, so
--- a facade can disconnect without touching the other kind.
-local listeners: { [number]: { (replica: any) -> () } } = {}
-local removedListeners: { [number]: { (replica: any) -> () } } = {}
 -- Fired with `(replica, spec)`: a facade forwards the replica and ignores the
 -- descriptor, while an internal subscriber (the per-class lists below) uses it.
 local clientSignals: {
@@ -676,6 +725,21 @@ local pendingSignals: { () -> () } = {}
 
 local function replicaClass(classKey: number): ClassSpec?
     return specById[classKey]
+end
+
+--- `Enemy (1004962635), StudioProbe (3723433255)`: what the client does know, for
+--- the unknown-key warning. Without it the message names a number and nothing
+--- else, which is what made session A take a manual FNV lookup to diagnose.
+local function knownClassList(): string
+    local names = {}
+    for _, spec in pairs(specById) do
+        names[#names + 1] = string.format("%s (%d)", spec.name, spec.id)
+    end
+    if #names == 0 then
+        return "none -- no replica facade has been required yet"
+    end
+    table.sort(names)
+    return table.concat(names, ", ")
 end
 
 local function fireLater(call: () -> ())
@@ -748,8 +812,15 @@ local function makeReplica(spec: ClassSpec, id: number): Replica
         local proxy: any = setmetatable({}, {
             __index = function(_: any, key: any): any
                 if key == "Id" then return id end
-                if key == "Destroyed" then return replica.Destroyed end
                 if key == "__fields" then return fields end
+                -- Everything that is not a replicated *value* lives on the
+                -- replica table itself: `Destroyed` and every `<Field>Changed`
+                -- signal. Falling through to `fields[key]` returned nil for
+                -- them, so in a debug build `replica.HpChanged:Connect(...)`
+                -- indexed nil even though the signal existed -- silently, and
+                -- only in debug (D088).
+                local own = rawget(replica, key)
+                if own ~= nil then return own end
                 return fields[key]
             end,
             __newindex = function(_: any, key: any, _: any)
@@ -798,16 +869,21 @@ function Replication.apply(ops: { any })
             local mask, nilMask = ops[index + 3], ops[index + 4]
             local spec = replicaClass(classKey)
             if not spec then
-                -- A client cannot skip an op of a class it does not know, so this
-                -- is loud and drops the rest of the batch (3.5).
-                if debug then
+                -- An unknown class is skipped, not fatal: CREATE is length-tagged
+                -- by `mask`/`nilMask`, so the op can be stepped over and every
+                -- later op in the batch still applies. Dropping the rest of the
+                -- batch is what turned one unregistered class into "snapshot
+                -- never completes" in Studio session A (D088).
+                index = index + 5 + popcount(bit32.band(mask, bit32.bnot(nilMask)))
+                if debug and not warnedUnknownClass[classKey] then
+                    warnedUnknownClass[classKey] = true
                     warn(
                         "Mint: unknown replication class key "
                             .. tostring(classKey)
-                            .. "; dropping the rest of the batch"
+                            .. "; skipping it. Known classes: " .. knownClassList()
                     )
                 end
-                return
+                continue
             end
             local values = {}
             local offset = index + 5
@@ -843,11 +919,9 @@ function Replication.apply(ops: { any })
                     for _, listener in ipairs(clientSignals.Added) do
                         listener(replica, spec)
                     end
-                    local perClass = listeners[classKey]
-                    if perClass then
-                        for _, listener in ipairs(perClass) do
-                            (listener :: any)(replica)
-                        end
+                    local signals = classSignals[classKey]
+                    if signals then
+                        (signals.added :: any):Fire(replica)
                     end
                 end)
             end
@@ -899,11 +973,9 @@ function Replication.apply(ops: { any })
                     for _, listener in ipairs(clientSignals.Removed) do
                         listener(replica, entry.spec)
                     end
-                    local perClass = removedListeners[entry.spec.id]
-                    if perClass then
-                        for _, listener in ipairs(perClass) do
-                            (listener :: any)(replica)
-                        end
+                    local signals = classSignals[entry.spec.id]
+                    if signals then
+                        (signals.removed :: any):Fire(replica)
                     end
                 end)
             end
@@ -937,10 +1009,20 @@ function applyValues(replica: any, spec: ClassSpec, values: { [number]: any }, m
                 -- a debug build and fired nothing.
                 local fieldSignal = rawget(replica, name)
                 local handlers: { (any, any) -> () }? = fieldSignal and fieldSignal._handlers
-                if handlers then
+                -- The class-level `<Field>Changed` (from `Replication.changed`)
+                -- fires alongside the per-replica one, so a class handler sees
+                -- every replica's changes without holding each replica.
+                local classChanged = classSignals[spec.id]
+                local classSignal = classChanged and classChanged.changed[field]
+                if handlers or classSignal then
                     fireLater(function()
-                        for _, listener in ipairs(handlers) do
-                            listener(new, old)
+                        if handlers then
+                            for _, listener in ipairs(handlers) do
+                                listener(new, old)
+                            end
+                        end
+                        if classSignal then
+                            (classSignal :: any):Fire(replica, new, old)
                         end
                     end)
                 end
@@ -999,52 +1081,22 @@ function Replication.onEach(classKey: number, fn: (replica: any, spec: ClassSpec
     for _, replica in ipairs(Replication.getAll(classKey)) do
         fn(replica, specs[classKey])
     end
-    local active = true
-    local listener = function()
-        return nil
-    end
-    local entry = {
-        Disconnect = function()
-            active = false
-        end,
-        callback = listener,
-    }
-    -- The class facade registers the listener itself; this returns a handle with
-    -- the same `Disconnect` shape as the generated signals.
-    listeners[classKey] = listeners[classKey] or {}
-    table.insert(listeners[classKey], function(replica)
-        if active then fn(replica, specs[classKey]) end
+    -- The class `Added` signal fires `(replica)`; `onEach`'s callback takes
+    -- `(replica, spec)` and has already been given the spec for existing replicas,
+    -- so the future half adapts the arity here rather than widening the signal.
+    return Replication.added(classKey, function(replica: any)
+        fn(replica, specs[classKey])
     end)
-    return entry
 end
 
 --- Subscribe to a class's `Added`.
 function Replication.added(classKey: number, fn: (replica: any) -> ()): any
-    listeners[classKey] = listeners[classKey] or {}
-    -- `fn` is cleared on Disconnect, so it is explicitly optional.
-    local holder: { fn: ((any) -> ())?, kind: string } = { fn = fn, kind = "added" }
-    table.insert(listeners[classKey], function(replica)
-        if holder.fn then holder.fn(replica) end
-    end)
-    return {
-        Disconnect = function()
-            holder.fn = nil
-        end,
-    }
+    return (Replication.signals(classKey).added :: any):Connect(fn)
 end
 
 --- Subscribe to a class's `Removed`.
 function Replication.removed(classKey: number, fn: (replica: any) -> ()): any
-    removedListeners[classKey] = removedListeners[classKey] or {}
-    local holder: { fn: ((any) -> ())? } = { fn = fn }
-    table.insert(removedListeners[classKey], function(replica)
-        if holder.fn then holder.fn(replica) end
-    end)
-    return {
-        Disconnect = function()
-            holder.fn = nil
-        end,
-    }
+    return (Replication.signals(classKey).removed :: any):Connect(fn)
 end
 
 ---------------------------------------------------------------------------
@@ -1063,10 +1115,10 @@ function Replication.reset()
     replicas = {}
     replicaById = {}
     clientSignals = { Added = {}, Removed = {} }
-    listeners = {}
-    removedListeners = {}
+    classSignals = {}
     pendingSignals = {}
     warned = {}
+    warnedUnknownClass = {}
     specs = {}
     specById = {}
     classRate = {}

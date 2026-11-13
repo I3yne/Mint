@@ -640,9 +640,59 @@ pub fn render_replica_facade(class: &str, replicated: &ReplicatedClass, shared: 
     // Every entry point takes the class key from the descriptor the server
     // publishes, so the client never has to hard-code a hash.
     out.push_str(&format!("local CLASS = {}\n\n", replicated.id));
+    // The spec has to be registered here, at *require* time, and nowhere else.
+    // `describe` is the only thing that fills the runtime's `specs` table, so a
+    // client that never called it resolved no class at all: the first Create of
+    // any class was "unknown replication class key" and the rest of the batch was
+    // dropped, which left `snapshot=false` forever and `Ready` never firing. The
+    // server side has always described its classes in the compiled class body;
+    // the client had no equivalent, so this line is that equivalent (D088).
+    //
+    // Field order is `index` order, i.e. mask bit order, and inherited fields come
+    // first -- the same order `flush` builds values in.
+    let mut fields: Vec<&ReplicatedField> = replicated.fields.iter().collect();
+    fields.sort_by_key(|field| field.index);
+    let field_names: Vec<String> = fields
+        .iter()
+        .map(|field| format!("\"{}\"", field.name))
+        .collect();
     out.push_str(&format!(
-        r#"local {class}: any = {{}}
+        "Replication.describe(CLASS, \"{class}\", {{ {} }}, {})\n",
+        field_names.join(", "),
+        replicated.rate
+    ));
+    // The class signals, created when the facade is required rather than when the
+    // runtime starts. A `[startup]` handler runs before `Replication.start`, and
+    // `Enemy.Added:Connect(...)` there used to index nil at 0.000s of the phase
+    // (the session-A `EnemyView:37` error). Signals are inert until they fire, so
+    // creating them early costs a table each and nothing else.
+    out.push_str(&format!(
+        r#"
+local __signals = Replication.signals(CLASS)
 
+local {class}: any = {{}}
+-- Arrival only: a handler connected after the snapshot does not see the objects
+-- that already exist. `onEach` is the recommended API for that reason.
+{class}.Added = __signals.added
+-- Class-granularity removal, the mirror of `Destroyed` on a replica.
+{class}.Removed = __signals.removed
+"#
+    ));
+    for field in &fields {
+        let mut signal_name = field.name.clone();
+        if let Some(first) = signal_name.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        out.push_str(&format!(
+            "-- Fires `(new, old, replica)` for every replica of this class.\n\
+             {class}.{signal_name}Changed = Replication.changed(CLASS, \"{field}\")\n",
+            class = class,
+            signal_name = signal_name,
+            field = field.name,
+        ));
+    }
+    out.push_str(&format!(
+        r#"
 function {class}.onEach(fn: ({class}Replica) -> ()): any
     return Replication.onEach(CLASS, fn)
 end

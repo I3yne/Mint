@@ -56,7 +56,16 @@ local CHECK_LIMIT: number = (script:GetAttribute("CheckLimit") :: number?) or 60
 --- How often the "still waiting" line repeats.
 local WAIT_REPORT: number = (script:GetAttribute("WaitReport") :: number?) or 10
 
-local BUILD: string = if Replication.isDebug() then "debug" else "release"
+-- Which build these *files* are, from a module `mint build` regenerates on every
+-- run. This is the independent fact; `Replication.isDebug()` is the runtime's own
+-- flag. Session A printed `build=release debug=true`, which is impossible from a
+-- single coherent build -- the pair only disagrees when Studio is serving an
+-- `out/` from a different build than the one the owner thinks they ran.
+local BuildInfo = require(
+    ReplicatedStorage:WaitForChild("SharedContent"):WaitForChild("MintBuildInfo")
+)
+local BUILD: string = BuildInfo.mode
+local RUNTIME_DEBUG: boolean = Replication.isDebug()
 
 local function wanted(id: string): boolean
     if ONLY == "" then
@@ -90,6 +99,111 @@ local protocol = ProbeProtocol.new({
     end,
 })
 
+-- ---------------------------------------------------------------------------
+-- Readiness: who is connected, who has sent Ready, and what the rest are blocked on
+-- ---------------------------------------------------------------------------
+-- The server's job is to wait for a client that never becomes ready -- that is the
+-- product behaviour under test, and turning it into a timeout would only test the
+-- timeout. What it must not do is wait *silently*: session A spent several minutes
+-- on "the check has not started" with two clients that were both stuck on a
+-- replication bug the server could have named.
+---
+--- `CONNECTED_NOT_READY` is how long a joined client may take before the server
+--- says which criterion it last reported. Generous (a real 520-object snapshot on a
+--- throttled window is slow) but far below "the owner gives up".
+local CONNECTED_NOT_READY = 60
+local readiness = (function()
+    --- name -> { joinedAt, readyAt, lastProgressAt, blockedOn, progress }
+    local state: { [string]: any } = {}
+    local reporter: thread? = nil
+
+    local function describe(name: string): string
+        local entry = state[name]
+        if entry == nil then
+            return "?"
+        end
+        return string.format(
+            "blocked_on=%s t=%ss loaded=%s mint=%s snapshot=%s reported=%.0fs_ago",
+            tostring(entry.blockedOn),
+            tostring(entry.progress and entry.progress.t or "?"),
+            tostring(entry.progress and entry.progress.loaded or "?"),
+            tostring(entry.progress and entry.progress.mint or "?"),
+            tostring(entry.progress and entry.progress.snapshot or "?"),
+            os.clock() - entry.lastProgressAt
+        )
+    end
+
+    local function report(): ()
+        local nowClock = os.clock()
+        for name, entry in pairs(state) do
+            if entry.readyAt == nil and nowClock - entry.joinedAt >= CONNECTED_NOT_READY then
+                -- Once per client per interval: the point is a line a person can
+                -- find, not a stream that buries the rest of Output.
+                if nowClock - entry.lastReportedAt >= CONNECTED_NOT_READY then
+                    entry.lastReportedAt = nowClock
+                    warn(
+                        string.format(
+                            "PROBE: client %s connected %.0fs ago and has not sent Ready; %s",
+                            name,
+                            nowClock - entry.joinedAt,
+                            describe(name)
+                        )
+                    )
+                end
+            end
+        end
+    end
+
+    return {
+        joined = function(name: string)
+            state[name] = {
+                joinedAt = os.clock(),
+                readyAt = nil,
+                lastProgressAt = os.clock(),
+                lastReportedAt = 0,
+                blockedOn = "not yet reported",
+                progress = nil,
+            }
+            if reporter == nil then
+                reporter = task.spawn(function()
+                    while true do
+                        task.wait(5)
+                        report()
+                    end
+                end)
+            end
+        end,
+        ready = function(name: string)
+            local entry = state[name]
+            if entry then
+                entry.readyAt = os.clock()
+            end
+        end,
+        progress = function(name: string, payload: ProbeBus.Payload?)
+            local entry = state[name]
+            if entry == nil or payload == nil then
+                return
+            end
+            entry.lastProgressAt = os.clock()
+            entry.blockedOn = payload.blocked_on
+            entry.progress = payload
+        end,
+        --- What `Remove` reported, for the check that reads it.
+        summary = function(): string
+            local parts = {}
+            for name, entry in pairs(state) do
+                parts[#parts + 1] = string.format(
+                    "%s:%s",
+                    name,
+                    if entry.readyAt then "ready" else "blocked(" .. tostring(entry.blockedOn) .. ")"
+                )
+            end
+            table.sort(parts)
+            return table.concat(parts, " ")
+        end,
+    }
+end)()
+
 --- Register a player with both the engine (by name, for the log and the wire) and
 --- the bus send path (by name, for the address). The engine is deliberately
 --- Player-free so the Lune harness can run it.
@@ -98,13 +212,8 @@ local function attach(player: Player)
     playerByName[player.Name] = player
     local entry = protocol.add(player.Name)
     ;(entry :: any).player = player
+    readiness.joined(player.Name)
 end
-
-Players.PlayerAdded:Connect(attach)
-Players.PlayerRemoving:Connect(function(player: Player)
-    playerByName[player.Name] = nil
-    protocol.remove(player.Name)
-end)
 
 bus.OnServerEvent:Connect(function(player: Player, raw: any)
     local message = ProbeBus.accept(raw)
@@ -119,11 +228,23 @@ bus.OnServerEvent:Connect(function(player: Player, raw: any)
     end
     local kind: ProbeBus.Kind = message.kind
     if kind == "Ready" then
+        readiness.ready(player.Name)
         protocol.ready(player.Name, message.payload)
     elseif kind == "Armed" or kind == "Result" then
         protocol.ack(player.Name, kind, message.check, message.step, message.payload)
+    elseif kind == "Progress" then
+        -- A client that is still settling. It names its blocking criterion so the
+        -- readiness reporter below can print a cause instead of "not ready".
+        readiness.progress(player.Name, message.payload)
     end
 end)
+
+Players.PlayerAdded:Connect(attach)
+Players.PlayerRemoving:Connect(function(player: Player)
+    playerByName[player.Name] = nil
+    protocol.remove(player.Name)
+end)
+
 
 -- ---------------------------------------------------------------------------
 -- Server-side state helpers
@@ -281,7 +402,14 @@ local function defineChecks(): { ProbeProtocol.Check }
                 needsClients = false,
                 act = function() end,
                 judge = function(_replies, _missed, _extra): (string, string)
-                    return "SKIP", "the auditor and the shadow table exist only in a debug build"
+                    return "SKIP", string.format(
+                        "the auditor and the shadow table exist only in a debug build; "
+                            .. "out/ says mode=%s and the runtime says debug=%s "
+                            .. "(if this surprises you, either rebuild with --mode debug "
+                            .. "or Rojo is serving a stale out/)",
+                        BuildInfo.mode,
+                        tostring(RUNTIME_DEBUG)
+                    )
                 end,
             })
         else
@@ -526,11 +654,31 @@ if DISABLE_SPAWNER then
     StudioProbe.Clear()
 end
 
+-- One "which build is this" line, plus a hard statement when the two independent
+-- facts disagree.
+--
+-- `BuildInfo.mode` is what `mint build` wrote. `RUNTIME_DEBUG` is what the loaded
+-- `Replication` module believes. They come from different places on purpose: a
+-- stale `out/` (Rojo synced yesterday's tree) or a mixed pair (a debug build whose
+-- `shared/` was not overwritten) makes them disagree, and nothing else does.
+if RUNTIME_DEBUG ~= BuildInfo.debug then
+    warn(
+        string.format(
+            "BUILD MISMATCH: out/ says mode=%s (mint %s) but the loaded runtime has " ..
+            "debug=%s. Studio is serving a stale or mixed build; rebuild and let Rojo " ..
+            "resync before running a session.",
+            BuildInfo.mode,
+            BuildInfo.mintVersion,
+            tostring(RUNTIME_DEBUG)
+        )
+    )
+end
 print(
     string.format(
-        "PROBE build=%s debug=%s expected_clients=%d only=%s",
-        BUILD,
-        tostring(Replication.isDebug()),
+        "PROBE build=%s debug=%s mint=%s expected_clients=%d only=%s",
+        BuildInfo.mode,
+        tostring(RUNTIME_DEBUG),
+        BuildInfo.mintVersion,
         EXPECTED_CLIENTS,
         if ONLY == "" then "all" else ONLY
     )

@@ -165,10 +165,39 @@ do
         ServicesModule.set("Players", {
             PlayerRemoving = { Connect = function() return { Disconnect = function() end } end },
         })
+        local selfSignal = nil
         local chunk = assert(loadstring(fs.readFile("out/shared/Mint/Replication.luau"), "@Replication"))
         setfenv(chunk, setmetatable({
             script = { Parent = { Services = "Services" } },
-            require = function() return ServicesModule end,
+            -- `Replication` requires `Services` and, since the facades create
+            -- their class signals at load time, `Signal`. Serving both from this
+            -- side's own module table keeps the two halves isolated as before.
+            require = function(dependency)
+                local target = tostring(dependency)
+                if target:find("Signal", 1, true) then
+                    if not selfSignal then
+                        local signalChunk = assert(loadstring(fs.readFile("out/shared/Mint/Signal.luau"), "@Signal"))
+                        setfenv(signalChunk, setmetatable({
+                            script = { Parent = { vendor = { SignalPlus = "vendor/SignalPlus" } } },
+                            require = function()
+                                local plusChunk = assert(
+                                    loadstring(fs.readFile("out/shared/Mint/vendor/SignalPlus.luau"), "@SignalPlus")
+                                )
+                                setfenv(plusChunk, setmetatable({
+                                -- SignalPlus reads this to choose deferred vs immediate dispatch.
+                                script = { GetAttribute = function() return false end },
+                                task = task,
+                            }, { __index = getfenv() }))
+                                return plusChunk()
+                            end,
+                            task = task,
+                        }, { __index = getfenv() }))
+                        selfSignal = signalChunk()
+                    end
+                    return selfSignal
+                end
+                return ServicesModule
+            end,
             task = task, warn = print, bit32 = bit32,
             -- `Instance.new` is only used for the remote's folder, and only when
             -- the tree above does not already provide it.

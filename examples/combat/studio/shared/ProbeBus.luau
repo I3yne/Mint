@@ -27,6 +27,12 @@ local REMOTE_NAME = "ProbeBus"
 --- Ready carries everything the server needs to know. There is no goodbye either:
 --- `Players.PlayerRemoving` is the authoritative signal, and a client that crashes
 --- cannot send one anyway, so the server must not depend on a courtesy message.
+---
+--- `Progress` client->server is the "still settling, blocked on X" heartbeat, sent
+--- only while a client is slow to settle. It exists because the server's job is to
+--- wait forever for a client that never becomes ready -- but a person watching
+--- Output needs to know *which* criterion is stuck. Without it the server can only
+--- say "a client has not reported", which names no cause.
 export type Kind =
     "Ready"
     | "Prepare"
@@ -34,6 +40,7 @@ export type Kind =
     | "Collect"
     | "Result"
     | "Abort"
+    | "Progress"
 
 --- What a client sends when it reports: the numbers, already formatted.
 export type Payload = { [string]: any }

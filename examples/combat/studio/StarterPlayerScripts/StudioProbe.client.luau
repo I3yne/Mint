@@ -38,21 +38,33 @@ local StudioProbe = require(Shared.server.StudioProbeReplica)
 local Replication = require(Shared.Mint.Replication)
 local Mint = require(Shared.Mint.Mint)
 local ProbeBus = require(ReplicatedStorage:WaitForChild("StudioProbeShared").ProbeBus)
+local ProbeSettle = require(ReplicatedStorage:WaitForChild("StudioProbeShared").ProbeSettle)
 
 local player = Players.LocalPlayer
-local Build: string = if Replication.isDebug() then "debug" else "release"
+-- Which build these *files* are, from the module `mint build` regenerates every
+-- run, versus what the loaded runtime believes. The pair is the whole point: one
+-- of them is a fact about the files Rojo synced, the other about the module that
+-- executed, and a stale or mixed `out/` makes them disagree (D089).
+local BuildInfo = require(
+    ReplicatedStorage:WaitForChild("SharedContent"):WaitForChild("MintBuildInfo")
+)
+local Build: string = BuildInfo.mode
+local runtimeDebug: boolean = Replication.isDebug()
+local mismatch = ProbeSettle.buildMismatch(BuildInfo.mode, runtimeDebug)
+if mismatch then
+    warn(mismatch .. " (client " .. player.Name .. ")")
+end
 
 -- ---------------------------------------------------------------------------
 -- Settle criteria -- all four are reported, so a slow client is legible
 -- ---------------------------------------------------------------------------
---- Hard minimum from the moment this script runs, whatever the frame health says.
-local SETTLE_MINIMUM = 15
---- Consecutive healthy seconds required. A hitch restarts this count.
-local HEALTHY_STREAK = 10
---- A frame this long is a hitch. 100 ms is six dropped frames at 60 fps.
-local HITCH = 0.1
+-- The settle policy lives in `ProbeSettle` so it can be tested on Lune: the
+-- session-A bug was a policy threshold in a LocalScript, which no test could reach.
+local HEALTHY_STREAK = ProbeSettle.STREAK
 --- How often to print progress while settling.
 local SETTLE_REPORT = 5
+--- How often to tell the server what is blocking, while blocked.
+local PROGRESS_REPORT = 10
 
 -- ---------------------------------------------------------------------------
 -- Observation
@@ -145,19 +157,20 @@ end
 -- ---------------------------------------------------------------------------
 -- Settle: the server does not start until this has passed
 -- ---------------------------------------------------------------------------
-local startedAt = os.clock()
-local healthyFor = 0
-local worstFrame = 0
+--- Wall clock, not the frame delta. `dt` is the frame budget the engine measured;
+--- `os.clock` is what a person experienced, and a stalled window reports a large
+--- `dt` for a *single* frame however long the process was actually frozen.
+local lastFrameAt = os.clock()
+
+local frameState = { healthyFor = 0, worstFrame = 0 }
 
 local heartbeat = RunService.Heartbeat:Connect(function(dt: number)
-    if dt > worstFrame then
-        worstFrame = dt
-    end
-    if dt > HITCH then
-        healthyFor = 0
-    else
-        healthyFor += dt
-    end
+    local nowClock = os.clock()
+    local gap = nowClock - lastFrameAt
+    lastFrameAt = nowClock
+    -- The worse of the two. `dt` is the engine's own frame budget; the wall-clock
+    -- delta catches a suspended process that the engine resumed with a normal dt.
+    ProbeSettle.frame(frameState, math.max(dt, gap))
 end)
 
 --- `Mint.started` flips once the client's Mint runtime has run its startup phases.
@@ -180,45 +193,90 @@ local function awaitedSnapshot(): boolean
 end
 
 local announced = 0
+local progression = 0
+local snapshotAt: number? = nil
+local lastBlocking: string? = nil
+local settleStartedAt = os.clock()
+
 while true do
-    local elapsed = os.clock() - startedAt
+    local nowClock = os.clock()
     local loaded = game:IsLoaded()
     local started = mintStarted()
     local snapshot = awaitedSnapshot()
-    local settled = elapsed >= SETTLE_MINIMUM
-        and healthyFor >= HEALTHY_STREAK
-        and started
-        and snapshot
-        and loaded
-    if settled then
+    if snapshot and snapshotAt == nil then
+        -- The minimum and the streak start at (snapshot done), not at script start:
+        -- a client that spent 30 s receiving a 520-object world has not been idle.
+        snapshotAt = nowClock
+        frameState.healthyFor = 0
+        frameState.worstFrame = 0
+        lastFrameAt = nowClock
+    end
+
+    local verdict = ProbeSettle.evaluate({
+        loaded = loaded,
+        mint = started,
+        snapshot = snapshot,
+        snapshotAt = snapshotAt,
+        now = nowClock,
+        healthyFor = frameState.healthyFor,
+        worstFrame = frameState.worstFrame,
+    })
+    lastBlocking = verdict.blockedOn
+    if verdict.settled then
         break
     end
-    if os.clock() - announced >= SETTLE_REPORT then
-        announced = os.clock()
+
+    if nowClock - announced >= SETTLE_REPORT then
+        announced = nowClock
         print(
             string.format(
-                "PROBE client settling: t=%.1fs loaded=%s mint=%s snapshot=%s healthy=%.1fs/%.0fs "
-                    .. "(a hitch >%.0fms restarts the streak)",
-                elapsed,
+                "PROBE client settling: t=%.1fs loading=%s mint=%s snapshot=%s healthy=%.1fs/%.0fs "
+                    .. "blocked_on=%s worst_frame_ms=%.0f",
+                nowClock - settleStartedAt,
                 tostring(loaded),
                 tostring(started),
                 tostring(snapshot),
-                healthyFor,
+                frameState.healthyFor,
                 HEALTHY_STREAK,
-                HITCH * 1000
-            ) .. string.format(" worst_frame_ms=%.1f", worstFrame * 1000)
+                tostring(lastBlocking),
+                frameState.worstFrame * 1000
+            )
         )
+    end
+    -- While blocked, tell the server which criterion it is. The server prints it
+    -- only if this client stays blocked past its own limit; a client that settles
+    -- normally costs one message every 10 s and nothing else.
+    if nowClock - progression >= PROGRESS_REPORT then
+        progression = nowClock
+        send("Progress", "", 0, {
+            blocked_on = tostring(lastBlocking),
+            t = string.format("%.1f", nowClock - settleStartedAt),
+            loaded = tostring(loaded),
+            mint = tostring(started),
+            snapshot = tostring(snapshot),
+        })
     end
     task.wait(0.25)
 end
 heartbeat:Disconnect()
+print(
+    string.format(
+        "PROBE client settle done: t=%.1fs snapshot_done_at=%.1fs quiet=%.1fs",
+        os.clock() - settleStartedAt,
+        (snapshotAt or settleStartedAt) - settleStartedAt,
+        os.clock() - (snapshotAt or settleStartedAt)
+    )
+)
 
 print(
     string.format(
-        "PROBE client ready: player=%s build=%s settle=%.1fs loaded=%s mint=%s snapshot=%s",
+        "PROBE client ready: player=%s build=%s debug=%s mint=%s settle=%.1fs "
+            .. "loaded=%s started=%s snapshot=%s",
         player.Name,
         Build,
-        os.clock() - startedAt,
+        tostring(runtimeDebug),
+        BuildInfo.mintVersion,
+        os.clock() - settleStartedAt,
         tostring(game:IsLoaded()),
         tostring(mintStarted()),
         tostring(awaitedSnapshot())
@@ -226,7 +284,9 @@ print(
 )
 send("Ready", "", 0, {
     build = Build,
-    settle = string.format("%.1f", os.clock() - startedAt),
+    debug = tostring(runtimeDebug),
+    mint = BuildInfo.mintVersion,
+    settle = string.format("%.1f", os.clock() - settleStartedAt),
 })
 
 -- ---------------------------------------------------------------------------

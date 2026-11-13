@@ -103,6 +103,14 @@ pub fn collect_with(
                 "require(\"./vendor/SignalPlus\")",
             );
         }
+        if lune && name == "Replication" {
+            // `Replication` now creates the generated facades' class signals, so it
+            // joins the closure that needs `Signal` -- and under Lune every
+            // `script.Parent` has to become a relative path. Without this the
+            // module loads and `Signal` is a plain require of a Lua path that does
+            // not exist yet, so `Signal.new()` is a nil call at the first facade.
+            content = content.replace("require(script.Parent.Signal)", "require(\"./Signal\")");
+        }
         if native_scheduler && name == "Scheduler" && !content.contains("--!native") {
             // The module starts with a bundle comment then `--!strict`. Native has
             // to be the first directive, so put it immediately before `--!strict`.

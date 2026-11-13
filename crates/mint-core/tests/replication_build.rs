@@ -1142,3 +1142,139 @@ fn every_generated_line_keeps_its_source_line() {
         "the mark for `hp -= amount` belongs on its own line, got: {marked}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The facade has to be a *complete* client view (D088)
+// ---------------------------------------------------------------------------
+// Studio session A found two gaps that the build tests did not: the generated
+// facade never called `describe`, so the client resolved no class key at all, and
+// never created the class signals, so a `[startup]` handler that connected
+// `Enemy.Added` indexed nil at 0.000 s of the phase. Both are properties of these
+// bytes, so both are asserted here as well as in the Lune harness -- this test
+// catches a generator regression without needing a build of the example.
+
+#[test]
+fn the_facade_registers_its_spec_at_load_time() {
+    let body = replicated_and_client();
+    let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let project = Project::new("facade-describe", &files);
+    project.build().unwrap_or_else(|error| panic!("{error}"));
+    let facade = project.read("out/shared/server/EnemyReplica.luau");
+
+    // `describe` is the only thing that fills the runtime's `specs` table, so a
+    // facade without this line makes every Create for the class unknown.
+    assert!(
+        facade.contains("Replication.describe(CLASS"),
+        "the facade must register its spec; without it every class key is unknown:\n{facade}"
+    );
+    // Field order is mask-bit order, not declaration order in the file: `describe`
+    // builds the wire parse from it. The fixture's Enemy has `hp` then `loot`.
+    let describe = facade
+        .lines()
+        .find(|line| line.contains("Replication.describe(CLASS"))
+        .expect("the describe line");
+    let hp = describe.find("\"hp\"").expect("hp in the field list");
+    let loot = describe.find("\"loot\"").expect("loot in the field list");
+    assert!(
+        hp < loot,
+        "the field list must be in mask order (hp before loot), got: {describe}"
+    );
+}
+
+#[test]
+fn the_facade_creates_the_class_signals_at_load_time() {
+    let body = replicated_and_client();
+    let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let project = Project::new("facade-signals", &files);
+    project.build().unwrap_or_else(|error| panic!("{error}"));
+    let facade = project.read("out/shared/server/EnemyReplica.luau");
+
+    // Created by a top-level call, so requiring the facade is enough and a Startup
+    // handler that runs before `Replication.start` has a real signal to connect.
+    assert!(
+        facade.contains("Replication.signals(CLASS)"),
+        "the facade must create its signals when required:\n{facade}"
+    );
+    for needle in [
+        "Enemy.Added = ",
+        "Enemy.Removed = ",
+        "Enemy.HpChanged = Replication.changed(CLASS, \"hp\")",
+        "Enemy.LootChanged = Replication.changed(CLASS, \"loot\")",
+    ] {
+        assert!(
+            facade.contains(needle),
+            "the facade is missing `{needle}`:\n{facade}"
+        );
+    }
+}
+
+#[test]
+fn the_client_bootstrap_loads_every_replicated_facade() {
+    // A client can only resolve the keys of classes whose facade it required, so
+    // the bootstrap has to load all of them from the IR rather than relying on
+    // which `.mint` files happen to import one. The fixture's Enemy is referenced
+    // by EnemyView; add a second class nothing on the client mentions, which is the
+    // session-A case (a server class no client file references).
+    let mut body = replicated_and_client();
+    body.push((
+        "server/Projectile.mint",
+        r#"--!strict
+@server
+@replicated
+className Projectile
+
+@replicated var speed: number = 10
+"#
+        .to_owned(),
+    ));
+    let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let project = Project::new("facade-eager", &files);
+    project.build().unwrap_or_else(|error| panic!("{error}"));
+    let bootstrap = project.read("out/client/MintBootstrap.client.luau");
+
+    for needle in ["EnemyReplica", "ProjectileReplica"] {
+        assert!(
+            bootstrap.contains(needle),
+            "the client bootstrap must load the {needle} facade even though no \
+             client file references it:\n{bootstrap}"
+        );
+    }
+    // ...and it must do so *before* `Replication.start`, because the server can
+    // send the first batch on the frame the runtime starts listening.
+    let projectile = bootstrap
+        .find("ProjectileReplica")
+        .expect("the Projectile facade require");
+    let start = bootstrap
+        .find("Replication.start(")
+        .expect("the runtime start call");
+    assert!(
+        projectile < start,
+        "every facade must be required before Replication.start:\n{bootstrap}"
+    );
+}
+
+#[test]
+fn the_build_info_module_records_the_mode() {
+    // The independent half of the build-identity pair (D089). `--mode` must win
+    // over `mint.config`'s `mode`, because that is what the owner types.
+    for (mode, expected) in [("debug", "debug"), ("release", "release")] {
+        let body = replicated_and_client();
+        let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        let mut project = Project::new(&format!("build-info-{mode}"), &files);
+        project.mode(mode);
+        project.build().unwrap_or_else(|error| panic!("{error}"));
+        let stamp = project.read("out/shared/MintBuildInfo.luau");
+        assert!(
+            stamp.contains(&format!("mode = \"{expected}\"")),
+            "--mode {mode} must be what the stamp records, got:\n{stamp}"
+        );
+        assert!(
+            stamp.contains(&format!("debug = {}", expected == "debug")),
+            "the debug flag must agree with the mode, got:\n{stamp}"
+        );
+        assert!(
+            stamp.contains("mintVersion"),
+            "the stamp must carry the compiler version, got:\n{stamp}"
+        );
+    }
+}

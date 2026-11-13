@@ -23,6 +23,50 @@ These items require Roblox Studio or a human. They do not block implementation. 
 - **Two doc bugs the round exposed**, both of which would have cost another pass: several steps invited a Command Bar read of module state (always a different instance — the rule is now stated once, above S26), and S37 told the owner to `Hud.Announce:Connect(...)` from a client `LocalScript`, where `Hud.Announce` is a facade *stub*, not a signal. Receiving is the class's own handler.
 - **Known limitation, stated rather than hidden:** `rejected` counts on the server only see payloads the client sent. In a debug build the client validates first, so a bad payload is rejected before it leaves and the server's count stays 0; `rejected 1` requires a release build. Both are correct behaviour, and S38 now says which is which.
 
+## Replication round 2 session A summary (2026-11-04)
+
+- **Studio:** 0.745.0.7451137, Windows, **2 clients + server**, `ExpectedClients=2`.
+- **Passed: 0 of the planned sections.** Every client-side step stalled: both clients
+  reported the same error forever and never sent `Ready`, so the server waited on a
+  check that could not start.
+- **Four bugs, all invisible to the offline suite** because the Lune e2e requires the
+  facades directly and starts the client runtime in an order that hides them. Each is
+  now reproduced headlessly, fixed, and covered by a test with a firing negative
+  control.
+
+  | # | Bug | Symptom | Fix |
+  |---|---|---|---|
+  | 1 | A replica facade never registered its class | `Mint: unknown replication class key 1004962635; dropping the rest of the batch`, repeated every frame. `snapshot=false` forever, `Ready` never fired. **`1004962635` is `Enemy`** — the main class, not an edge case | The facade now calls `Replication.describe` at load; the client bootstrap eagerly requires **every** replicated facade from the IR before `start`; an unknown key is skipped (not fatal), warns once per key, and names the classes the client knows / D088 |
+  | 2 | Class signals did not exist before the runtime started | `[mint startup] Startup handler ERROR EnemyView: …ClientCode.client.EnemyView:37: attempt to index nil with 'Connect'` at 0.000 s of the phase | Signals are created by `Replication.signals` when the facade is *required*: `Added`, `Removed`, one `<Field>Changed` each. Also fixed the debug proxy that returned nil for them / D088 |
+  | 3 | The settle rule could never be satisfied under Studio throttling | `worst_frame_ms=31882` then `62092`; the healthy streak reset forever, the client never reported, the server waited indefinitely | Rule extracted to `ProbeSettle`: **0.5 s** hitch, minimum measured from **(snapshot done)**, criterion named every 10 s; client sends `Progress`, server prints which criterion blocked a client for >60 s / D087 |
+  | 4 | `build=release debug=true` and `S41: SKIP … only in a debug build` | Both values on the `PROBE build=` line came from `Replication.isDebug()`, so the line could not disagree with itself — it documented the mismatch instead of catching it | `mint build` writes `out/shared/MintBuildInfo.luau`; the probe compares it with the runtime flag and prints `BUILD MISMATCH: …`. `--mode` does win over `mint.config` (verified), so the contradiction was a stale `out/` / D089 |
+
+### Updated Session A recipe
+
+1. `mint build examples/combat --mode debug` — **do this in the same shell and do not
+   reuse an `out/` from an earlier session.**
+2. Confirm the stamp before pressing Play:
+   `grep 'mode =' examples/combat/out/shared/MintBuildInfo.luau` must say `debug`.
+3. Set the attributes in Studio: `ExpectedClients=2`, `DisableSpawner=true`, `Only=""`,
+   `CheckLimit=60`, `WaitReport=10`.
+4. Press Play with **two clients**. The server's first line must be
+   `PROBE build=debug debug=true mint=0.1.0 expected_clients=2 only=all`. If it says
+   `release`, or says `debug=…` disagreeing with `mode=`, stop: you are on a stale
+   build and every later line will be about the wrong tree. A `BUILD MISMATCH:` warning
+   is the same problem, stated.
+5. Watch one client's Output while it settles. Every 5 s it prints
+   `PROBE client settling: … blocked_on=<criterion>`; the criterion must advance
+   `snapshot` → `settle Ns/15s` → `healthy Ns/10s` → none. A client stuck on the same
+   criterion for a minute is the thing to report, and the line names it.
+6. **If a client never becomes ready:** the server prints
+   `PROBE: client <name> connected Ns ago and has not sent Ready; blocked_on=… t=…s
+   loaded=… mint=… snapshot=… reported=Ns_ago` after 60 s, once a minute. Copy that
+   line — it names the criterion, which is the whole point. Do not wait longer than
+   one repeat before reporting; the server will keep waiting forever by design.
+7. If the client's log shows `unknown replication class key`, copy the line: it now
+   lists `Known classes: …`, so the missing class is named directly instead of
+   requiring an FNV lookup.
+
 ## Studio round 1 summary
 
 - **Date:** 2026-11-06 (rounds closed across sessions; this file records the final state).

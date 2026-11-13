@@ -1113,3 +1113,70 @@ the pack says to set 1 for B and C; the probe prints it, so a mismatch shows up 
 
 Gate: `check-all.sh` EXIT=0, 273 Rust, 39 extension, protocol control firing 4
 assertions, zero non-vendor Luau diagnostics across `out/` and `studio/`.
+
+## Session 2026-11-04 (later still) — session A found four bugs the offline suite could not
+
+Studio session A ran two clients and a server on 0.745.0.7451137. It got no check
+results at all: both clients looped on one warning and never sent `Ready`, so the
+server waited on a check that could not start. The Lune e2e was green throughout,
+because it requires the facades directly and starts the client runtime in the order
+that hides every one of these.
+
+**A client resolved no class key at all.** The generated replica facade wrapped
+`onEach`/`getAll`/`getById`/`count` and never called `describe` — and `describe` is
+the only thing that fills the runtime's `specs`. On the server the compiled class body
+describes each class, so the server always worked; on a client the facade was the only
+thing that knew the key, and it never said. The first Create of *any* class was
+`unknown replication class key 1004962635`, which is `Enemy` — the main class, not an
+edge case. It also never created the class signals, so `Enemy.Added` was nil and
+`EnemyView:37` died at 0.000 s of the Startup phase, before `Replication.start`.
+
+The facade now emits `describe` with fields in mask order, `Replication.signals(CLASS)`
+at load time, `Added`, `Removed` and one `<Field>Changed` per field; the client
+bootstrap requires every replicated facade from the IR before `start`, so the client's
+known keys are the project's rather than a property of which files import which; an
+unknown key is skipped instead of dropping the batch, names the classes the client
+knows, and warns once per key. Two smaller ones fell out: the debug replica proxy
+returned nil for signals (`rawget` on the replica fixed it), and `Replication` joined
+the `Signal` closure, which the Lune target had to learn to rewrite.
+
+**The settle rule could not be satisfied in the configuration it was tested in.** Two
+throttled Studio windows reported `worst_frame_ms=31882` and `62092`; against a 0.1 s
+hitch threshold the healthy streak reset forever. The rule was inline in a LocalScript,
+so no test could reach it. It is now `studio/shared/ProbeSettle.luau` with the clock
+injected: 0.5 s threshold, minimum measured from **(snapshot done)** rather than
+script start, and the blocking criterion named every 10 s and sent to the server as a
+new `Progress` message. After 60 s the server prints which criterion blocked a client,
+once a minute, and keeps waiting — waiting forever for a client that never settles is
+the product behaviour, not the bug.
+
+**`build=release debug=true` was a stale `out/`, and the line could not have caught
+it.** Both halves came from `Replication.isDebug()`, so the line documented the
+mismatch instead of detecting it. `--mode` does win over `mint.config` (verified both
+ways), and `out/` carried no record of which build wrote it. It does now:
+`out/shared/MintBuildInfo.luau`, regenerated every build, compared against the runtime
+flag, with `BUILD MISMATCH:` when they differ.
+
+**The decisive test runs the generated `EnemyView` itself.** Every other test in that
+file connects signals by hand, which is exactly why the offline suite was green while
+Studio was not. The last case loads `out/client/client/EnemyView.luau` through the fake
+tree, calls `EnemyView.__on_Startup_0()` **before** `Replication.start` — the order
+`Mint.runPhases` uses — and requires it to survive and then see a batch. On the fixed
+build it prints `watching 0 enemies`, then `enemy 1 has 100 hp` and `enemy 1 arrived`.
+With the signals removed it raises `attempt to index nil with 'Connect'`, which is
+session A's `EnemyView:37`.
+
+**Every fix has a control that fails without it.** `check-replica-facade.sh` rebuilds
+the example with the `describe` line removed, then with the signals removed, and
+requires the specific assertion to fail each time — including the generated
+`EnemyView` Startup failure, so the control reproduces the Studio symptom and not
+just the synthetic probe. `check-probe-settle.sh` restores the
+0.1 s threshold and the script-start clock and requires session A's frame trajectory
+to fail — and the first version of that test *didn't*, because its frames were clean
+and both thresholds tolerate clean frames; the trajectory is now two freezes plus
+eight seconds of 60 fps with a 300 ms stall every second. Both controls are in
+`check-all.sh`.
+
+Gate: `check-all.sh` EXIT=0, 277 Rust (four new: facade `describe`, facade signals,
+eager bootstrap, build stamp), 39 extension, the protocol and both new controls
+firing, zero non-vendor diagnostics.
