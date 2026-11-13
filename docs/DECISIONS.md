@@ -1195,3 +1195,86 @@ Studio is serving a stale or mixed build; rebuild and let Rojo resync.
 S41's SKIP message now carries both values and that advice. `PROBE build=` prints the
 stamp's mode, the runtime's debug flag and the compiler version, so the line has two
 independent halves instead of one fact printed twice.
+
+## D090: A debug build's replica is a proxy, so every lookup on it must go through the object the caller holds
+
+**Context.** The per-replica `Destroyed` handlers never ran in a debug build. The DESTROY
+handler found them with `rawget(replica, "Destroyed")`. In debug, `makeReplica` returns
+the write-guard proxy, and the proxy keeps `Destroyed` in its `__index`, not as a raw
+field, so the lookup returned nil and no listener was called. Release builds (where the
+replica is the raw table) were correct, and P4 ran only the release path, so the gate
+could not see it. Session A's clients are debug, so the probe saw class `Removed` fire
+and `destroyed=none` for the same destroy.
+
+**Decision.** The listeners are stored in a weak-keyed table keyed by the object
+`makeReplica` returns (`destroyHandlers[returned] = destroyedHandlers`), and the DESTROY
+handler reads that table. `_handlers` on the replica is unchanged.
+
+**Alternatives rejected.** Reading `_handlers` through `__index` on the proxy: that works,
+but it makes the debug guard's `__index` responsible for a private field and gives the
+next reader the same trap. Making the proxy's `__index` return the raw table: that
+widens the public replica surface in debug only, so debug and release would differ.
+
+**Proof.** P4d (debug build, Destroyed and class Removed both fire once, `getById` is
+nil afterwards) fails on the old lookup and passes on the fix, and
+`scripts/check-session.sh` control C requires that failure.
+
+## D091: Probe state that describes the runtime is read after startup, and the sides are labelled
+
+**Context.** `RUNTIME_DEBUG` on the server and `runtimeDebug` on the client were read
+when their scripts loaded. The bootstrap that calls `Replication.setDebug(true)` and
+`Mint.start` runs on its own schedule, so the server read `isDebug=false` with
+`Mint.started=false`, and the client's read depended on the scheduling. The probe then
+printed a BUILD MISMATCH on a debug build, which was a false mismatch.
+
+**Decision.** Both sides wait for `Mint.started` before reading the flag, and they read
+it again before the first check. A change between the two reads prints
+`BUILD FLAG CHANGED`. Mismatch lines name the side (`side=client`, or `(server)`).
+
+**Alternatives rejected.** Moving the read into the bootstrap: that changes product code
+to make a probe pass, and a bootstrap that reports its own flag cannot show it was read
+after the flag was set. Keeping the read at load and suppressing the warning: that
+hides a real mismatch.
+
+**Proof.** `buildMismatch` is tested in both directions by `settle.test.luau`. The
+session run prints `debug=true` on the server and on each client, with no mismatch line.
+
+## D092: A probe check's window and its precondition are set before the server acts, and the clients report what they saw
+
+**Context.** S40b and S42b opened their observation window at Collect, after the server had
+already destroyed the replicas, so they counted destroys from after the events and
+reported `removed=0`. S43 wrote to a replica that did not exist on the client, so
+`no-replica` was not a finding about the guard.
+
+**Decision.** The protocol gains an optional server `prepare` hook, run before `Prepare`,
+and clients run their own hook before `Armed`. The client takes its counts at Armed.
+S43's replica is created in `prepare`, and the client waits up to 30 s for it before
+arming. A destroy check compares the ids each client saw (per-replica `Destroyed`, class
+`Removed`, and whether `getById` still resolves them) with the ids the server read via
+`Replication.idOf` before destroying them. A `server_ok` that depends on counters uses
+the **delta** over the check, and says so in the output.
+
+**Alternatives rejected.** Widening the wait in the old window: a longer timeout would
+not fix a window that opens after the event. Judging S43 on an absolute desync count:
+S41's desync is carried over, so an absolute count judges the wrong check.
+
+**Proof.** `scripts/check-session.sh` control A moves the window back to Collect and
+requires S40b and S42b to FAIL; control B bypasses the guard with `rawset` and requires
+S43 to FAIL `NOT-REFUSED`.
+
+## D093: A runtime fix is tested by a sweep, not a single case, and the negative control must actually fail
+
+**Context.** The splitter in `send()` read an UPDATE's mask from the id slot. A single-case
+test (P5b with one dirty field) passed on the broken code: with those ids the wrong
+length still covered whole ops, so the control was not discriminating. Only a sweep
+over the limit, the object count and the dirty-field count reached a split that lands
+inside an op.
+
+**Decision.** P5b sweeps `limit` 5–13, object count 2–5 and dirty fields 1–2, and asserts
+each message ends on an op boundary and each UPDATE arrives once. The control is run
+against the mutated runtime and must fail (52 failures on the broken splitter; 0 on
+the fix). Every runtime control in `check-session.sh` is asserted to apply, so a
+mutation that matches nothing cannot pass.
+
+**Alternatives rejected.** Keeping the single case and calling the control "good enough":
+the control passed on the mutated code, so it proved nothing.

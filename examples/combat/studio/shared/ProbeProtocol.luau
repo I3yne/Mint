@@ -36,6 +36,11 @@ export type Check = {
     needsClients: boolean,
     act: () -> (),
     settle: (() -> boolean)?,
+    --- Set-up that must be in place before any client is asked to arm. It runs on the
+    --- server immediately before `Prepare` is broadcast; a client's own `prepare` hook
+    --- runs after that, so a client can wait for state the server created here.
+    --- S43 uses it to put a replica in front of every client before the write.
+    prepare: (() -> ())?,
     --- Start background work that must overlap the clients' measurement windows.
     --- `onStop` is called with the work's description once it is stopped, which is
     --- how S46 gets its pass count to `judge` without a module-level variable.
@@ -278,6 +283,9 @@ function Protocol.new(options: Options): Protocol
             entry.payload = {}
         end
 
+        if check.prepare then
+            check.prepare()
+        end
         broadcast("Prepare", id, step, { expected = #members })
         log(string.format("CHECK %s step=%d: waiting for %d client(s) to arm", id, step, #members))
         local present = awaitFlag(members, "armed", id)

@@ -457,6 +457,71 @@ do
     equal(creates, 2, "each Create is still whole, in its own message")
 end
 
+print("P5b: UPDATE batches over the limit are split on op boundaries, never mid-op")
+do
+    -- The splitter used to read an UPDATE's mask from the id slot, so its op lengths
+    -- were wrong. A wrong length only shows where a split lands inside an op, which
+    -- depends on the limit, the object count and how many fields are dirty, so this
+    -- sweeps all three. Every message must walk cleanly by the wire layout and end on
+    -- an op boundary, and every UPDATE must arrive exactly once.
+    for limit = 5, 13 do
+        for count = 2, 5 do
+            for dirtyFields = 1, 2 do
+                local Replication, env = loadRuntime(true, false)
+                Replication.reset()
+                Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+                Replication.start({ folder = "MintRemotes", chunk = 50, maxBatchValues = limit })
+                local class = { __repId = 7, __repName = "Enemy" }
+                local mark = Replication.mark(class)
+                local remote = env.replicatedStorage.children[1].children[1]
+                remote.onServerEvent({})
+                local objects = {}
+                for index = 1, count do
+                    local object = setmetatable({ hp = index, pos = index }, class)
+                    Replication.register(object)
+                    objects[index] = object
+                end
+                Replication.flush()
+                remote.sent = {}
+                for index, object in ipairs(objects) do
+                    object.hp = 100 + index
+                    mark(object, 0)
+                    if dirtyFields == 2 then
+                        object.pos = 200 + index
+                        mark(object, 1)
+                    end
+                end
+                Replication.flush()
+                local label = string.format("limit=%d count=%d dirty=%d", limit, count, dirtyFields)
+                local updates = 0
+                for _, message in ipairs(remote.sent) do
+                    local ops = message.ops
+                    local index = 1
+                    local walkOk = true
+                    while index <= #ops do
+                        if ops[index] ~= 2 then
+                            walkOk = false
+                            break
+                        end
+                        local effective = bit32.band(ops[index + 2], bit32.bnot(ops[index + 3]))
+                        local bits = 0
+                        for bit = 0, 31 do
+                            if bit32.band(effective, bit32.lshift(1, bit)) ~= 0 then
+                                bits += 1
+                            end
+                        end
+                        index += 4 + bits
+                        updates += 1
+                    end
+                    check(walkOk and index - 1 == #ops, label .. ": a message ends on an op boundary")
+                    check(#ops <= math.max(limit, 4 + dirtyFields * 2), label .. ": no message exceeds the limit")
+                end
+                equal(updates, count, label .. ": each UPDATE arrives exactly once")
+            end
+        end
+    end
+end
+
 print("P3: a syncing player's filtered batch keeps every Create intact")
 do
     -- `filterFor` runs for a player still receiving its snapshot, and its output
@@ -507,6 +572,34 @@ do
     equal(ops[10], lateB.__mintReplicated, "with its own id")
     equal(ops[13], 55, "and its own values")
     equal(ops[14], 66, "including the last one")
+end
+
+print("P4d: Destroyed reaches its handlers in a debug build (the replica is a proxy)")
+do
+    -- P4 runs the release path, where the replica is the raw table. A debug build
+    -- hands out a write-guard proxy, and `rawget(proxy, "Destroyed")` is nil there, so
+    -- the per-replica handlers were never called. Session A's clients are debug, so
+    -- the probe saw `destroyed=none` while `Removed` (class level) fired correctly.
+    local Replication = loadRuntime(false, true)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    Replication.apply({ 1, 7, 1, 3, 0, 100, 5 })
+    local replica = Replication.getById(1)
+    check(replica ~= nil, "debug: the replica exists")
+    local destroyed, removed = 0, 0
+    replica.Destroyed:Connect(function(value)
+        destroyed += 1
+        check(value ~= nil and value.Id == 1, "debug: Destroyed passes the replica")
+    end)
+    Replication.removed(7, function()
+        removed += 1
+    end)
+    Replication.apply({ 3, 1 })
+    Replication.flush()
+    equal(destroyed, 1, "debug: Destroyed fired once")
+    equal(removed, 1, "debug: class Removed fired once")
+    check(Replication.getById(1) == nil, "debug: the replica is gone from getById")
 end
 
 print("P4: Destroyed and per-field Changed reach their handlers")

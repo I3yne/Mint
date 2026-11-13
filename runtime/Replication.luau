@@ -214,7 +214,10 @@ local function send(player: any, ops: { any })
             local mask, nilMask = ops[index + 3], ops[index + 4]
             length = 5 + popcount(bit32.band(mask, bit32.bnot(nilMask)))
         elseif op == UPDATE then
-            local mask, nilMask = ops[index + 1], ops[index + 2]
+            -- Layout: UPDATE, id, mask, nilMask, values. The mask is the third value,
+            -- not the second (that is the id): reading the id here sized every split
+            -- UPDATE wrong and the receiver walked off the end of its batch.
+            local mask, nilMask = ops[index + 2], ops[index + 3]
             length = 4 + popcount(bit32.band(mask, bit32.bnot(nilMask)))
         elseif op == DESTROY then
             length = 2
@@ -768,6 +771,13 @@ local function flushSignals()
     end
 end
 
+-- The per-replica `Destroyed` listeners, keyed by the object `makeReplica` returns to
+-- the caller. In a debug build that is a write-guard proxy, and a raw field read on a
+-- proxy finds nothing: the DESTROY handler looked listeners up with `rawget` and never
+-- called them in debug (session A: `destroyed=none` while class `Removed` fired).
+-- Weak keys, so a dropped replica takes its listeners with it.
+local destroyHandlers: { [any]: { (any) -> () } } = setmetatable({}, { __mode = "k" }) :: any
+
 local function makeReplica(spec: ClassSpec, id: number): Replica
     local replica: any = { Id = id }
     -- `Destroyed:Connect(fn)` has to keep `fn`. It used to return a handle and drop
@@ -850,8 +860,10 @@ local function makeReplica(spec: ClassSpec, id: number): Replica
             end,
         })
         rawset(proxy, "__fields", fields)
+        destroyHandlers[proxy] = destroyedHandlers
         return proxy :: Replica
     end
+    destroyHandlers[replica] = destroyedHandlers
     return replica
 end
 
@@ -977,8 +989,7 @@ function Replication.apply(ops: { any })
                     -- about the private `_handlers` list, so it is read through an
                     -- `any` rather than widening the public type with a field no
                     -- caller should touch.
-                    local own: any = rawget(replica, "Destroyed")
-                    local ownHandlers = own and own._handlers
+                    local ownHandlers = destroyHandlers[replica]
                     if ownHandlers then
                         for _, listener in ipairs(ownHandlers) do
                             (listener :: any)(replica)
@@ -1068,6 +1079,14 @@ end
 function Replication.getById(id: number): any
     local entry = replicaById[id]
     return entry and entry.replica or nil
+end
+
+--- The replica id of a registered server object, or nil. Read it before `Destroy`:
+--- the record is gone afterwards. The probe uses it to say which ids a check
+--- destroyed, so the client's `Destroyed`/`Removed` can be compared against them.
+function Replication.idOf(object: any): number?
+    local record = byObject[object]
+    return record and record.id or nil
 end
 
 --- Every live replica of a class, as an array snapshot.

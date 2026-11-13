@@ -58,5 +58,10 @@ if [[ -f scripts/check-probe-protocol.sh ]]; then bash scripts/check-probe-proto
 # session-A frame trajectory to fail.
 if [[ -f scripts/check-replica-facade.sh ]]; then bash scripts/check-replica-facade.sh; fi
 if [[ -f scripts/check-probe-settle.sh ]]; then bash scripts/check-probe-settle.sh; fi
+# The session-A reproduction, as a gate: the real probes on the real generated `out/`
+# with two mock clients, and a negative control for each root cause found in session
+# A (the window at Collect, the rawset write, the debug-proxy rawget, the splitter's
+# mask slot). Needs the debug build above.
+if [[ -f scripts/check-session.sh ]]; then bash scripts/check-session.sh; fi
 bash scripts/measure-analyzer.sh
 echo 'All enabled checks passed.'

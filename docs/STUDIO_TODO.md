@@ -41,6 +41,75 @@ These items require Roblox Studio or a human. They do not block implementation. 
   | 3 | The settle rule could never be satisfied under Studio throttling | `worst_frame_ms=31882` then `62092`; the healthy streak reset forever, the client never reported, the server waited indefinitely | Rule extracted to `ProbeSettle`: **0.5 s** hitch, minimum measured from **(snapshot done)**, criterion named every 10 s; client sends `Progress`, server prints which criterion blocked a client for >60 s / D087 |
   | 4 | `build=release debug=true` and `S41: SKIP … only in a debug build` | Both values on the `PROBE build=` line came from `Replication.isDebug()`, so the line could not disagree with itself — it documented the mismatch instead of catching it | `mint build` writes `out/shared/MintBuildInfo.luau`; the probe compares it with the runtime flag and prints `BUILD MISMATCH: …`. `--mode` does win over `mint.config` (verified), so the contradiction was a stale `out/` / D089 |
 
+### Session A follow-up (2026-11-04): S40b, S42b, S43, build flag, S46
+
+Reproduced headlessly first, on the real probes and the real generated `out/`, with two
+mock clients and a virtual clock (`examples/combat/studio/session.test.luau`, gated by
+`scripts/check-session.sh`). Every root cause below was reproduced there before it was
+fixed. **This is not a Studio run.** The owner's next Session A is the verification.
+
+**Root causes**
+
+- **S40b and S42b (`removed=0 dangling=0`).** Two causes, both real:
+  1. *Probe window (LocalScript).* The window was opened at Collect, but the server
+     destroys the replicas before Collect. `removed` was counted from *after* the
+     events, so the probe reported 0 for destroys that had happened. The window now
+     opens at Prepare, before the server acts.
+  2. *Runtime, debug builds only (D090).* Per-replica `Destroyed` never fired in a debug
+     build. The DESTROY handler looked listeners up with `rawget` on the write-guard
+     proxy, which has no such raw field. The class-level `Removed` fired correctly,
+     which is why the probe showed `removed` counts with `destroyed=none`.
+- **S43 (`client_readonly=no-replica`).** No replica was on the client when S43 wrote,
+  so the write never reached the guard and the check measured nothing. S43 now creates
+  the replica on the server in a `prepare` hook; each client waits for it before
+  arming, for up to 30 s, and FAILs with the reason if it never arrives.
+- **BUILD MISMATCH.** The probes read `Replication.isDebug()` at script load, which
+  is before the bootstrap calls `setDebug(true)` and `Mint.start`. The server's
+  load-time read was `isDebug=false` with `Mint.started=false`, and the client's read
+  raced the bootstrap. Both sides now read after `Mint.started`, and again before the
+  first check (`BUILD FLAG CHANGED` if it moved). A mismatch names its side
+  (`side=client`, or `BUILD MISMATCH (server)`).
+- **S46 units.** `mean_ms` and `worst_ms` are **wall-clock milliseconds between
+  Heartbeats** (a frame's interval, which includes everything that frame did), not CPU
+  time per frame. The client now measures an **idle baseline before the load starts**
+  (in its Prepare hook), so the RESULT shows idle and loaded side by side. No per-apply
+  timer was added, so the per-apply figure requested is not reported.
+
+**What changed**
+
+- `Replication.idOf(object)` (runtime): the server reads a victim's id before destroying
+  it, so each destroy check has an *expected* id set.
+- `ProbeProtocol` `prepare` hook: runs on the server before `Prepare`, and on each
+  client before `Armed`.
+- S40b, S42b: each client reports the ids it saw through `Destroyed` and `Removed`, and
+  whether `getById` still resolves them. The server compares those with the expected
+  ids. S43 judges `server_ok` on the **desync delta** over the check. Audits are printed
+  as a delta too, but not judged: the auditor runs on a 5 s wall clock and this write is
+  client-side, so an audit count cannot show it either way.
+- S43 raise: the message is prefixed with the probe line (the guard raises at level 2),
+  and the RESULT prints the top frame and the first frame outside `Replication.luau`.
+  **The top frame is always the guard's metamethod** (`Replication.luau:851 __newindex`),
+  because a metamethod is the frame that raises; no traceback level avoids it. The
+  first frame outside the runtime is the probe line, and that is what S43 asserts.
+
+**Expected next Session A (what the owner should see)**
+
+```
+[server] PROBE build=debug debug=true mint=0.1.0 ...
+[PlayerN] PROBE client ready: ... build=debug debug=true ...   (no BUILD MISMATCH line)
+RESULT S40b: PASS ... expected=<a,b> live=3 PlayerN removed=<a,b> destroyed=<a,b> dangling=none
+RESULT S42b: PASS ... expected=<c> live=0 PlayerN removed=<c> destroyed=<c> dangling=none
+RESULT S43:  PASS ... readonly=refused ... first_user_frame=...StudioProbe.client.luau:<line>
+RESULT S46:  PASS ... idle(before load) frames=... mean_ms=... | under load ... (ms between Heartbeats)
+```
+
+No `RED ERROR` lines. If S40b or S42b still reports `destroyed=none` in debug, the
+runtime fix is not in the build: rebuild and resync before reading anything else.
+
+**Not verified here:** the Studio run itself; real frame timings (Lune's virtual clock
+gives every frame 33.33 ms, so the Lune S46 numbers prove the plumbing, not the
+performance); and rejoin behaviour beyond what S47 covers.
+
 ### Updated Session A recipe
 
 1. `mint build examples/combat --mode debug` — **do this in the same shell and do not

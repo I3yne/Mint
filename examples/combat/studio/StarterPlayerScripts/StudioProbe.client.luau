@@ -49,11 +49,10 @@ local BuildInfo = require(
     ReplicatedStorage:WaitForChild("SharedContent"):WaitForChild("MintBuildInfo")
 )
 local Build: string = BuildInfo.mode
-local runtimeDebug: boolean = Replication.isDebug()
-local mismatch = ProbeSettle.buildMismatch(BuildInfo.mode, runtimeDebug)
-if mismatch then
-    warn(mismatch .. " (client " .. player.Name .. ")")
-end
+-- Read after Mint has started (see below), never at load: the bootstrap sets the flag
+-- and this script runs on its own schedule. Reading here gave `debug=false` on a debug
+-- build, which is the session-A BUILD MISMATCH that was not a mismatch.
+local runtimeDebug: boolean = false
 
 -- ---------------------------------------------------------------------------
 -- Settle criteria -- all four are reported, so a slow client is legible
@@ -85,6 +84,16 @@ end)
 -- taken from `Replication.removed` with the id the facade registers under -- copied
 -- from the generated `describe(...)` call, not guessed.
 local ENEMY_CLASS = 1004962635
+
+-- Per-replica `Destroyed`, connected for every replica the class ever holds. `onEach`
+-- covers the replicas that exist now and every later arrival through `Added`, so a
+-- replica created after this script started is observed from its first moment.
+local destroyedLog: { number } = {}
+Enemy.onEach(function(replica)
+    replica.Destroyed:Connect(function(gone)
+        table.insert(destroyedLog, gone.Id)
+    end)
+end)
 Replication.removed(ENEMY_CLASS, function(replica)
     table.insert(removed, replica.Id)
     current[replica.Id] = nil
@@ -278,6 +287,14 @@ print(
     )
 )
 
+-- Startup is complete, so the flag is now real. Read it, compare it with the build
+-- the files say they are, and say which side this is.
+runtimeDebug = Replication.isDebug()
+local mismatch = ProbeSettle.buildMismatch(BuildInfo.mode, runtimeDebug)
+if mismatch then
+    warn(mismatch .. " (client " .. player.Name .. ", side=client)")
+end
+
 print(
     string.format(
         "PROBE client ready: player=%s build=%s debug=%s mint=%s settle=%.1fs "
@@ -308,6 +325,15 @@ send("Ready", "", 0, {
 type Measured = { [string]: any }
 
 local handlers: { [string]: () -> Measured } = {}
+-- What each check needs in place before this client arms. Runs after the server's own
+-- `prepare` and before `Armed`, so the server only acts once every client is ready.
+local prepares: { [string]: () -> () } = {}
+-- Counts taken when a client arms: a check's observations are the ones after these.
+local armedMarks = { removed = 0, destroyed = 0 }
+-- S43 needs a replica before it writes; this records whether one arrived in time.
+local prepareReason = ""
+-- S46's idle baseline, measured before the load starts.
+local idleBaseline: Measured? = nil
 
 -- A small helper so every check measures "did we reach N" the same way: poll the
 -- observable state with a finite limit, and report the observed number either way.
@@ -317,6 +343,116 @@ local function awaitCount(target: number, seconds: number): number
         task.wait(0.05)
     end
     return Enemy.count()
+end
+
+--- Ids in the same format the server uses to compare them: sorted, comma-joined.
+local function idList(ids: { number }): string
+    if #ids == 0 then
+        return "none"
+    end
+    local copy = table.clone(ids)
+    table.sort(copy)
+    return table.concat(copy, ",")
+end
+
+--- Everything after `mark` in a log, as its own list.
+local function since(log: { number }, mark: number): { number }
+    local out = {}
+    for index = mark + 1, #log do
+        table.insert(out, log[index])
+    end
+    return out
+end
+
+--- Frame intervals over `seconds`, in milliseconds between consecutive Heartbeats.
+--- That is wall-clock time: a frame's interval includes everything that frame did, and
+--- under Studio throttling it is the throttle, not the work.
+local function frameIntervals(seconds: number): Measured
+    local samples, total, worst = 0, 0, 0
+    local connection = RunService.Heartbeat:Connect(function(dt: number)
+        samples += 1
+        total += dt
+        if dt > worst then
+            worst = dt
+        end
+    end)
+    task.wait(seconds)
+    connection:Disconnect()
+    return {
+        frames = samples,
+        mean_ms = string.format("%.2f", if samples > 0 then total / samples * 1000 else 0),
+        worst_ms = string.format("%.2f", worst * 1000),
+    }
+end
+
+--- What this client observed of the check's destroys, since it armed. Reported as
+--- sets, so the server can compare them with the ids it destroyed. Nothing here
+--- assumes what should have happened.
+local function destroyReport(): Measured
+    -- One frame of slack so a destroy the server sent just before Collect has landed.
+    task.wait(0.5)
+    local removedIds = since(removed, armedMarks.removed)
+    local destroyedIds = since(destroyedLog, armedMarks.destroyed)
+    local seen: { [number]: boolean } = {}
+    local union: { number } = {}
+    for _, id in ipairs(removedIds) do
+        if not seen[id] then
+            seen[id] = true
+            table.insert(union, id)
+        end
+    end
+    for _, id in ipairs(destroyedIds) do
+        if not seen[id] then
+            seen[id] = true
+            table.insert(union, id)
+        end
+    end
+    local stillResolves: { number } = {}
+    for _, id in ipairs(union) do
+        if Enemy.getById(id) ~= nil then
+            table.insert(stillResolves, id)
+        end
+    end
+    local live = Enemy.count()
+    print(
+        string.format(
+            "PROBE client observed: destroyed(per replica)=%s removed(class)=%s still_resolves(getById)=%s live=%d",
+            idList(destroyedIds),
+            idList(removedIds),
+            idList(stillResolves),
+            live
+        )
+    )
+    return {
+        verdict = if #removedIds > 0 and #stillResolves == 0 and live >= 0 then "PASS" else "FAIL",
+        removed_ids = idList(removedIds),
+        destroyed_ids = idList(destroyedIds),
+        dangling_ids = idList(stillResolves),
+        live = live,
+    }
+end
+
+--- The frames of a traceback, one string each, with indentation removed. The first line
+--- is the message, and Lune and Studio differ on whether a "stack traceback:" header
+--- follows it, so both are handled: the frames start after the header when there is
+--- one, and after the message when there is not.
+local function frames(trace: string): { string }
+    local lines: { string } = {}
+    for line in string.gmatch(trace, "[^\n]+") do
+        table.insert(lines, line)
+    end
+    local first = 2
+    for index, line in ipairs(lines) do
+        if string.find(line, "stack traceback:", 1, true) then
+            first = index + 1
+            break
+        end
+    end
+    local out = {}
+    for index = first, #lines do
+        table.insert(out, (string.gsub(lines[index], "^%s+", "")))
+    end
+    return out
 end
 
 handlers.S39 = function(): Measured
@@ -363,30 +499,25 @@ handlers.S40 = function(): Measured
     return { verdict = if count >= 5 then "PASS" else "FAIL", seen = #seen, client_count = count }
 end
 
-handlers.S40b = function(): Measured
-    local before = #removed
+prepares.S43 = function()
     local deadline = os.clock() + 30
-    while #removed == before and os.clock() < deadline do
+    while Enemy.count() < 1 and os.clock() < deadline do
         task.wait(0.05)
     end
-    local dangling = 0
-    for _, id in ipairs(removed) do
-        if Enemy.getById(id) ~= nil then
-            dangling += 1
-        end
+    if Enemy.count() < 1 then
+        prepareReason = string.format("no replica arrived before Armed (waited 30 s; client count %d)", Enemy.count())
+    else
+        prepareReason = ""
     end
-    local gone = #removed - before
-    local live = Enemy.count()
-    local verdict = if gone >= 2 and dangling == 0 and live == 3
-        then "PASS"
-        elseif gone >= 2 and dangling == 0 then "PARTIAL"
-        else "FAIL"
-    return {
-        verdict = verdict,
-        removed = gone,
-        count_now = live,
-        dangling = dangling,
-    }
+    print(string.format("PROBE client S43 prepare: count=%d reason=%s", Enemy.count(), if prepareReason == "" then "none" else prepareReason))
+end
+
+prepares.S46 = function()
+    idleBaseline = frameIntervals(4)
+end
+
+handlers.S40b = function(): Measured
+    return destroyReport()
 end
 
 handlers.S42 = function(): Measured
@@ -395,12 +526,7 @@ handlers.S42 = function(): Measured
 end
 
 handlers.S42b = function(): Measured
-    local before = #removed
-    local deadline = os.clock() + 30
-    while #removed == before and os.clock() < deadline do
-        task.wait(0.05)
-    end
-    return { verdict = if #removed > before then "PASS" else "FAIL", removed = #removed - before }
+    return destroyReport()
 end
 
 handlers.S42c = function(): Measured
@@ -413,22 +539,65 @@ handlers.S42c = function(): Measured
 end
 
 handlers.S43 = function(): Measured
+    if prepareReason ~= "" then
+        return { verdict = "FAIL", readonly = "no-replica", reason = prepareReason }
+    end
     local first = Enemy.getAll()[1]
     if first == nil then
-        return { verdict = "FAIL", readonly = "no-replica" }
+        return { verdict = "FAIL", readonly = "no-replica", reason = "the replica left between Armed and Collect" }
     end
     local before = tostring(first.hp)
-    local ok = pcall(function()
+    -- The write, inside a message handler so the traceback is taken where it happened.
+    local raised: { message: string, trace: string }? = nil
+    local ok = xpcall(function()
         first.hp = 999
+    end, function(err)
+        raised = { message = tostring(err), trace = debug.traceback(tostring(err), 2) }
     end)
     local after = tostring(first.hp)
-    local readonly: string
     if Build == "debug" then
-        readonly = if ok then "NOT-REFUSED" else "refused"
-        return { verdict = if ok then "FAIL" else "PASS", readonly = readonly, before = before, after = after }
+        if ok or raised == nil then
+            return { verdict = "FAIL", readonly = "NOT-REFUSED", before = before, after = after }
+        end
+        local message = (raised :: { message: string, trace: string }).message
+        local trace = frames((raised :: { message: string, trace: string }).trace)
+        local top = trace[1] or "none"
+        -- The guard is a metamethod, so its own frame is always the top one; the frame
+        -- that matters to the owner is the first one outside the runtime.
+        local userFrame = "none"
+        for _, frame in ipairs(trace) do
+            if not string.find(frame, "Replication", 1, true) then
+                userFrame = frame
+                break
+            end
+        end
+        local hasReadOnly = string.find(message, "read-only", 1, true) ~= nil
+        local fromProbe = string.find(userFrame, "StudioProbe", 1, true) ~= nil
+        print(
+            string.format(
+                "PROBE client S43 raise: message=%s | top_frame=%s | first_user_frame=%s",
+                message,
+                top,
+                userFrame
+            )
+        )
+        return {
+            verdict = if hasReadOnly and fromProbe then "PASS" else "FAIL",
+            readonly = "refused",
+            read_only_in_message = tostring(hasReadOnly),
+            top_frame = top,
+            first_user_frame = userFrame,
+            before = before,
+            after = after,
+        }
     end
-    readonly = if ok and after == before then "ignored" else "LEAKED"
-    return { verdict = if readonly == "ignored" then "PASS" else "FAIL", readonly = readonly, before = before, after = after }
+    local readonly = if ok and after == before then "ignored" else "LEAKED"
+    return {
+        verdict = if readonly == "ignored" then "PASS" else "FAIL",
+        readonly = readonly,
+        before = before,
+        after = after,
+    }
 end
 
 handlers.S45 = function(): Measured
@@ -476,23 +645,29 @@ handlers.S46 = function(): Measured
     local count = awaitCount(1000, 60)
     -- The server is driving 20 Hz of instrumented writes while this measures, which
     -- is the point: the client's frame time is measured under the load it must show.
-    local samples, total, worst = 0, 0, 0
-    local connection = RunService.Heartbeat:Connect(function(dt: number)
-        samples += 1
-        total += dt
-        if dt > worst then
-            worst = dt
-        end
-    end)
-    task.wait(4)
-    connection:Disconnect()
-    local mean = if samples > 0 then total / samples else 0
+    local loaded = frameIntervals(4)
+    local baseline = idleBaseline or { frames = 0, mean_ms = "n/a", worst_ms = "n/a" }
+    print(
+        string.format(
+            "PROBE client S46 units=ms_between_heartbeats: idle(before load) frames=%d mean_ms=%s worst_ms=%s | under load frames=%d mean_ms=%s worst_ms=%s",
+            baseline.frames,
+            tostring(baseline.mean_ms),
+            tostring(baseline.worst_ms),
+            loaded.frames,
+            loaded.mean_ms,
+            loaded.worst_ms
+        )
+    )
     return {
         verdict = if count >= 1000 then "PASS" elseif count > 0 then "PARTIAL" else "FAIL",
         client_count = count,
-        frames = samples,
-        mean_ms = string.format("%.2f", mean * 1000),
-        worst_ms = string.format("%.2f", worst * 1000),
+        frames = loaded.frames,
+        mean_ms = loaded.mean_ms,
+        worst_ms = loaded.worst_ms,
+        idle_frames = baseline.frames,
+        idle_mean_ms = baseline.mean_ms,
+        idle_worst_ms = baseline.worst_ms,
+        units = "ms_between_heartbeats",
     }
 end
 
@@ -504,6 +679,7 @@ end
 -- message cannot double-measure.
 local armedCheck, armedStep = "", 0
 
+
 wire.OnClientEvent:Connect(function(raw: any)
     local message = ProbeBus.accept(raw)
     if message == nil then
@@ -514,6 +690,11 @@ wire.OnClientEvent:Connect(function(raw: any)
     if kind == "Prepare" then
         armedCheck, armedStep = message.check, message.step
         print(string.format("PROBE client: prepare %s step=%d", message.check, message.step))
+        armedMarks = { removed = #removed, destroyed = #destroyedLog }
+        local hook = prepares[message.check]
+        if hook ~= nil then
+            hook()
+        end
         send("Armed", message.check, message.step)
         return
     end

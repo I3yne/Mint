@@ -29,6 +29,7 @@ local Players = game:GetService("Players")
 local ServerCode = ServerScriptService:WaitForChild("ServerCode")
 local StudioProbe = require(ServerCode.server.StudioProbe)
 local Replication = require(ReplicatedStorage.SharedContent.Mint.Replication)
+local Mint = require(ReplicatedStorage.SharedContent.Mint.Mint)
 local Shared = ReplicatedStorage:WaitForChild("StudioProbeShared")
 local ProbeBus = require(Shared.ProbeBus)
 local ProbeProtocol = require(Shared.ProbeProtocol)
@@ -65,7 +66,47 @@ local BuildInfo = require(
     ReplicatedStorage:WaitForChild("SharedContent"):WaitForChild("MintBuildInfo")
 )
 local BUILD: string = BuildInfo.mode
-local RUNTIME_DEBUG: boolean = Replication.isDebug()
+-- Read after Mint has started, never at load. The bootstrap calls `setDebug` and
+-- `start`, and this script runs on its own schedule: reading at load gave
+-- `debug=false` on a debug build (session A). See `awaitMintStarted`.
+local RUNTIME_DEBUG: boolean = false
+
+--- Wait for the bootstrap to finish starting Mint. Printed every 10 s so a stuck
+--- server says what it is waiting for instead of going quiet.
+local function awaitMintStarted()
+    local waited = 0
+    while (Mint :: any).started ~= true do
+        task.wait(0.5)
+        waited += 1
+        if waited % 20 == 0 then
+            print(string.format("PROBE server: waiting for Mint to start (%ds)", waited // 2))
+        end
+    end
+end
+
+--- The ids of the first `count` live enemies, read before they are destroyed: a
+--- destroyed object's record is gone, so the id has to be taken first.
+local function idsOf(count: number): { number }
+    local ids = {}
+    local roster = StudioProbe.Roster()
+    for index = 1, math.min(count, #roster) do
+        local id = Replication.idOf(roster[index])
+        if id ~= nil then
+            table.insert(ids, id)
+        end
+    end
+    return ids
+end
+
+--- The same format the clients report, so the two can be compared as strings.
+local function idList(ids: { number }): string
+    if #ids == 0 then
+        return "none"
+    end
+    local copy = table.clone(ids)
+    table.sort(copy)
+    return table.concat(copy, ",")
+end
 
 local function wanted(id: string): boolean
     if ONLY == "" then
@@ -301,7 +342,7 @@ local function startLoad(onStop: (string) -> ()): () -> ()
         local mean = if samples > 0 then total / samples else 0
         onStop(
             string.format(
-                "passes=%d writes=%d frames=%d mean_ms=%.2f worst_ms=%.2f",
+                "passes=%d writes=%d frames=%d mean_ms=%.2f worst_ms=%.2f (ms between Heartbeats, wall clock)",
                 passes,
                 passes * 1000,
                 samples,
@@ -318,6 +359,40 @@ end
 local function defineChecks(): { ProbeProtocol.Check }
     local checks: { ProbeProtocol.Check } = {}
     local agree = ProbeProtocol.agree
+
+    --- Every client must have seen exactly the ids the server destroyed, through the
+    --- per-replica `Destroyed` and the class `Removed`, and none may still resolve
+    --- through `getById`. The clients report what they observed; the server compares
+    --- that with what it destroyed, which is the only independent expectation.
+    local function judgeDestroy(
+        replies: { ProbeProtocol.Participant },
+        missed: boolean,
+        expected: { number },
+        liveWant: number
+    ): (string, string)
+        local want = idList(expected)
+        local clean = true
+        local lines: { string } = {}
+        for _, entry in ipairs(replies) do
+            local p = entry.payload
+            if p.removed_ids ~= want or p.destroyed_ids ~= want or p.dangling_ids ~= "none" then
+                clean = false
+            end
+            table.insert(
+                lines,
+                string.format(
+                    "%s removed=%s destroyed=%s dangling=%s",
+                    entry.name,
+                    tostring(p.removed_ids),
+                    tostring(p.destroyed_ids),
+                    tostring(p.dangling_ids)
+                )
+            )
+        end
+        local live = StudioProbe.Count()
+        local verdict, detail = agree(replies, clean and live == liveWant and not missed)
+        return verdict, string.format("%s expected=%s live=%d %s", detail, want, live, table.concat(lines, " | "))
+    end
     local perClient = ProbeProtocol.perClient
 
     if wanted("S39") then
@@ -372,10 +447,13 @@ local function defineChecks(): { ProbeProtocol.Check }
                     string.format("%s live=%d seen=%s", detail, StudioProbe.Count(), perClient(replies, "seen"))
             end,
         })
+        local expectedRemoved: { number } = {}
         table.insert(checks, {
             id = "S40b",
             needsClients = true,
             act = function()
+                -- The ids first: a destroyed object's record is gone afterwards.
+                expectedRemoved = idsOf(2)
                 StudioProbe.Despawn(2)
                 StudioProbe.instance():Publish("S40")
             end,
@@ -383,15 +461,7 @@ local function defineChecks(): { ProbeProtocol.Check }
                 return StudioProbe.Count() == 3
             end,
             judge = function(replies, missed): (string, string)
-                local verdict, detail = agree(replies, StudioProbe.Count() == 3 and not missed)
-                return verdict,
-                    string.format(
-                        "%s live=%d removed=%s dangling=%s",
-                        detail,
-                        StudioProbe.Count(),
-                        perClient(replies, "removed"),
-                        perClient(replies, "dangling")
-                    )
+                return judgeDestroy(replies, missed, expectedRemoved, 3)
             end,
             manual = {
                 "a client joining now must get only the 3 live enemies; the two destroyed "
@@ -484,10 +554,12 @@ local function defineChecks(): { ProbeProtocol.Check }
                 return verdict, string.format("%s ids_seen=%s", detail, perClient(replies, "ids_seen"))
             end,
         })
+        local expectedGone: { number } = {}
         table.insert(checks, {
             id = "S42b",
             needsClients = true,
             act = function()
+                expectedGone = idsOf(1)
                 StudioProbe.Despawn(1)
                 StudioProbe.instance():Publish("S42")
             end,
@@ -495,8 +567,7 @@ local function defineChecks(): { ProbeProtocol.Check }
                 return StudioProbe.Count() == 0
             end,
             judge = function(replies, missed): (string, string)
-                local verdict, detail = agree(replies, StudioProbe.Count() == 0 and not missed)
-                return verdict, string.format("%s removed=%s", detail, perClient(replies, "removed"))
+                return judgeDestroy(replies, missed, expectedGone, 0)
             end,
         })
         table.insert(checks, {
@@ -523,31 +594,45 @@ local function defineChecks(): { ProbeProtocol.Check }
     end
 
     if wanted("S43") then
+        local baseline = { audits = 0, desyncs = 0 }
         table.insert(checks, {
             id = "S43",
             needsClients = true,
-            act = function()
+            prepare = function()
+                -- A replica must exist on every client before any of them arms. The
+                -- write is meaningless against an empty class, and the old answer
+                -- "no-replica" came from a Collect that raced the first Create.
                 StudioProbe.Clear()
                 StudioProbe.Spawn(1)
+                local stats = Replication.stats()
+                baseline = { audits = stats.audits, desyncs = stats.desyncs }
+            end,
+            act = function()
                 StudioProbe.instance():Publish("S43")
             end,
             settle = function(): boolean
                 return StudioProbe.Count() == 1
             end,
             judge = function(replies, missed): (string, string)
-                -- Debug refuses locally, so the server records no audit; release
-                -- ignores locally, so the server's value must not move. Either way
-                -- the server's own state is untouched.
+                -- Both counters are DELTAS over this check. The auditor runs on a 5 s
+                -- wall clock in debug, and `server_desyncs=1` in session A was carried
+                -- over from S41, so an absolute value says nothing about this write.
+                -- The criterion is the desync delta: the server's own state and shadow
+                -- must not disagree because of anything this check did. The audit
+                -- delta is printed, not judged: a client-side write never reaches the
+                -- server's auditor, so an audit count cannot evidence it either way.
                 local stats = Replication.stats()
-                local verdict, detail =
-                    agree(replies, StudioProbe.Count() == 1 and stats.audits == 0 and not missed)
+                local audits = stats.audits - baseline.audits
+                local desyncs = stats.desyncs - baseline.desyncs
+                local serverOk = StudioProbe.Count() == 1 and desyncs == 0 and not missed
+                local verdict, detail = agree(replies, serverOk)
                 return verdict,
                     string.format(
-                        "%s build=%s server_audits=%d server_desyncs=%d client_readonly=%s",
+                        "%s build=%s server_ok_basis=desync_delta server_audits_delta=%d server_desyncs_delta=%d client_readonly=%s",
                         detail,
                         BUILD,
-                        stats.audits,
-                        stats.desyncs,
+                        audits,
+                        desyncs,
                         perClient(replies, "readonly")
                     )
             end,
@@ -638,7 +723,7 @@ local function defineChecks(): { ProbeProtocol.Check }
                     agree(replies, StudioProbe.Count() == 1000 and passes >= 60 and not missed)
                 return verdict,
                     string.format(
-                        "%s objects=1000 %s client_mean_ms=%s build=%s",
+                        "%s objects=1000 %s server_units=ms_between_server_heartbeats client_units=ms_between_client_heartbeats client_mean_ms=%s build=%s",
                         detail,
                         extra,
                         perClient(replies, "mean_ms"),
@@ -661,6 +746,9 @@ if DISABLE_SPAWNER then
     StudioProbe.Clear()
 end
 
+awaitMintStarted()
+RUNTIME_DEBUG = Replication.isDebug()
+
 -- One "which build is this" line, plus a hard statement when the two independent
 -- facts disagree.
 --
@@ -671,7 +759,7 @@ end
 if RUNTIME_DEBUG ~= BuildInfo.debug then
     warn(
         string.format(
-            "BUILD MISMATCH: out/ says mode=%s (mint %s) but the loaded runtime has " ..
+            "BUILD MISMATCH (server): out/ says mode=%s (mint %s) but the loaded runtime has " ..
             "debug=%s. Studio is serving a stale or mixed build; rebuild and let Rojo " ..
             "resync before running a session.",
             BuildInfo.mode,
@@ -714,6 +802,13 @@ end
 local checks = defineChecks()
 local early: { ProbeProtocol.Check } = {}
 local lockstep: { ProbeProtocol.Check } = {}
+-- The flag is read a second time, after everything above has run. A change here means
+-- the runtime was still being configured when the first read happened.
+if Replication.isDebug() ~= RUNTIME_DEBUG then
+    warn(string.format("BUILD FLAG CHANGED (server): debug was %s and is now %s", tostring(RUNTIME_DEBUG), tostring(Replication.isDebug())))
+    RUNTIME_DEBUG = Replication.isDebug()
+end
+
 for _, check in ipairs(checks) do
     if check.needsClients then
         table.insert(lockstep, check)

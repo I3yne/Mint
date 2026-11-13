@@ -1180,3 +1180,55 @@ eight seconds of 60 fps with a 300 ms stall every second. Both controls are in
 Gate: `check-all.sh` EXIT=0, 277 Rust (four new: facade `describe`, facade signals,
 eager bootstrap, build stamp), 39 extension, the protocol and both new controls
 firing, zero non-vendor diagnostics.
+
+## Replication round 2 session A follow-up (2026-11-04)
+
+Reproduced headlessly, then fixed, for the five open items from session A. The
+reproduction is `examples/combat/studio/session.test.luau`: the real probes, the real
+generated `out/`, two mock clients on a virtual clock, and a mock network that delivers
+remotes one frame late. It is gated by `scripts/check-session.sh`, which also proves each
+claim can fail (four controls). **Not yet run in Studio.**
+
+**Root causes and fixes**
+
+- **S40b / S42b, `removed=0 dangling=0`.** Two causes. (1) The probe opened its window at
+  Collect, after the server had already destroyed the replicas, so it counted from after
+  the events. The window now opens at Prepare. (2) In a debug build, per-replica
+  `Destroyed` never fired: the DESTROY handler read the listeners with `rawget` on the
+  write-guard proxy. Fixed with listeners keyed by the returned object (D090). Test P4d.
+- **S43, `client_readonly=no-replica`.** No replica was on the client when S43 wrote, so
+  the write never reached the guard. S43 creates its replica in a new `prepare` hook,
+  clients wait for it before arming (30 s, then FAIL with the reason), and the verdict
+  uses the desync delta over the check (D092). The raise is verified: it is refused in
+  debug, the message says `read-only`, and the first frame outside `Replication.luau` is
+  the probe line. The top frame is the guard's metamethod, which no traceback level
+  avoids; the RESULT prints both.
+- **BUILD MISMATCH.** The probes read `isDebug()` at script load, before the bootstrap
+  sets it. The server read `false` with `Mint.started=false`. Both sides now read after
+  startup and again before the first check, and a mismatch names its side (D091). After
+  the fix both sides report `debug=true` and no mismatch line.
+- **S46 units.** `mean_ms` and `worst_ms` are wall-clock milliseconds between Heartbeats,
+  not CPU time per frame. The client now takes an idle baseline before the load starts,
+  so the RESULT shows idle and loaded side by side. No per-apply timer was added, so
+  per-apply time is not reported (stated, not hidden).
+
+**Additional runtime fix found while reproducing.** `runtime/Replication.luau`'s batch
+splitter read an UPDATE's mask from the id slot, so split UPDATEs were mis-sized and the
+receiver walked past its batch (`bnot` on nil at `Replication.luau:946`). Fixed to read
+`+2/+3`. Test P5b sweeps limit, object count and dirty fields, and fails 52 times on the
+broken splitter (D093).
+
+**Runtime additions.** `Replication.idOf(object)` lets the probe name the expected ids
+before it destroys them.
+
+**Gate.** `check-all.sh` EXIT=0: Rust, extension, runtime 596 checks (P4d and P5b new),
+facade 37, the examples, the probe lint with zero non-vendor diagnostics under both
+solvers, protocol and settle controls, and `check-session.sh`: baseline passes, and
+controls A (window at Collect), B (rawset write), C (rawget on the debug proxy) and D
+(splitter mask slot) each fail on the specific assertion. Toolchain is the sandbox
+fallback, not the pinned versions (cargo 1.97.0 vs 1.99.1; lune 0.10.5 vs 0.11.1; Rojo
+7.7.0 vs 7.7.1).
+
+**Open.** The Studio run of Session A itself. Expected output is in
+`docs/STUDIO_TODO.md` under "Session A follow-up". Lune's virtual clock makes every
+frame 33.33 ms, so the Lune S46 numbers prove the plumbing, not performance.
