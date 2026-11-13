@@ -65,6 +65,18 @@ local classSignals: { [number]: ClassSignals } = {}
 -- warns once instead of once per batch (the session-A symptom: the same warning
 -- repeating buried every other line in Output).
 local warnedUnknownClass: { [number]: boolean } = {}
+-- The last few problems this client saw, so a probe can print them when a client
+-- is stuck instead of only saying "blocked on snapshot". A client that cannot
+-- resolve a class is stuck forever and its Output has already scrolled; three
+-- lines is enough to name the cause and short enough to paste in a report.
+local ISSUE_HISTORY = 3
+local issueHistory: { string } = {}
+local function recordIssue(message: string): ()
+    issueHistory[#issueHistory + 1] = message
+    while #issueHistory > ISSUE_HISTORY do
+        table.remove(issueHistory, 1)
+    end
+end
 
 export type ClassSpec = {
     id: number,
@@ -498,7 +510,9 @@ local function filterFor(state: PlayerState, ops: { any }): { any }
         else
             -- Unknown op: drop the rest of the batch rather than guess a length.
             if debug then
-                warn("Mint: unknown replication op " .. tostring(op))
+                local message = "unknown replication op " .. tostring(op)
+                recordIssue(message)
+                warn("Mint: " .. message)
             end
             return out
         end
@@ -877,11 +891,11 @@ function Replication.apply(ops: { any })
                 index = index + 5 + popcount(bit32.band(mask, bit32.bnot(nilMask)))
                 if debug and not warnedUnknownClass[classKey] then
                     warnedUnknownClass[classKey] = true
-                    warn(
-                        "Mint: unknown replication class key "
-                            .. tostring(classKey)
-                            .. "; skipping it. Known classes: " .. knownClassList()
-                    )
+                    local message = "unknown replication class key "
+                        .. tostring(classKey)
+                        .. "; skipping it. Known classes: " .. knownClassList()
+                    recordIssue(message)
+                    warn("Mint: " .. message)
                 end
                 continue
             end
@@ -1119,6 +1133,7 @@ function Replication.reset()
     pendingSignals = {}
     warned = {}
     warnedUnknownClass = {}
+    issueHistory = {}
     specs = {}
     specById = {}
     classRate = {}
@@ -1144,6 +1159,15 @@ end
 
 function Replication.isDebug(): boolean
     return debug
+end
+
+--- The last few problems this side logged, newest last.
+---
+--- Exists so a stuck client can say *why*. The probe prints these when a client is
+--- blocked, because "blocked_on=snapshot" plus three real error lines is a report
+--- someone can act on, and Output has usually scrolled past them by then.
+function Replication.issues(): { string }
+    return table.clone(issueHistory)
 end
 
 function Replication.setFolderName(name: string)

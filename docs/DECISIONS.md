@@ -1108,10 +1108,18 @@ control showed both thresholds tolerate it, so the test proved nothing.
 requires the specific assertions to fail.
 
 `Progress` is the sixth bus kind: client to server, sent every 10 s while blocked,
-carrying the criterion. The server's job is still to wait forever for a client that
-never becomes ready — turning that into a timeout would test the timeout — but after
-60 s it now prints a line naming the criterion and a `summary()` of every client at
-`Remove`.
+carrying the criterion **and the last three lines `Replication.issues()` recorded**.
+The criterion alone is not enough: `blocked_on=snapshot` cannot distinguish a slow
+snapshot from an impossible one, and an unknown class key — which makes the snapshot
+impossible — had already scrolled out of Output. The server's job is still to wait
+forever for a client that never becomes ready — turning that into a timeout would test
+the timeout — but after 60 s it prints a line naming the criterion and the issues, and
+a `summary()` of every client at `Remove`.
+
+`Replication.issues()` is a bounded ring (three entries) of the problems that side
+logged: unknown class keys, unknown ops. It is cheap, it is debug-only in effect (the
+lines it holds are debug-only warnings), and it exists because the alternative is
+asking someone to scroll Output for a warning that repeats at 60 Hz.
 
 ## D088: A replica facade is a client's only class registration, so it must be complete
 

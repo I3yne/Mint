@@ -60,9 +60,10 @@ These items require Roblox Studio or a human. They do not block implementation. 
    criterion for a minute is the thing to report, and the line names it.
 6. **If a client never becomes ready:** the server prints
    `PROBE: client <name> connected Ns ago and has not sent Ready; blocked_on=… t=…s
-   loaded=… mint=… snapshot=… reported=Ns_ago` after 60 s, once a minute. Copy that
-   line — it names the criterion, which is the whole point. Do not wait longer than
-   one repeat before reporting; the server will keep waiting forever by design.
+   loaded=… mint=… snapshot=… reported=Ns_ago issues=[…]` after 60 s, once a minute.
+   Copy that line — it names the criterion **and** the last three problems the client
+   logged, which is usually the whole diagnosis. Do not wait longer than one repeat
+   before reporting; the server will keep waiting forever by design.
 7. If the client's log shows `unknown replication class key`, copy the line: it now
    lists `Known classes: …`, so the missing class is named directly instead of
    requiring an FNV lookup.

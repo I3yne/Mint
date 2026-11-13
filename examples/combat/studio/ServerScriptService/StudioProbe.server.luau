@@ -122,7 +122,7 @@ local readiness = (function()
         if entry == nil then
             return "?"
         end
-        return string.format(
+        local base = string.format(
             "blocked_on=%s t=%ss loaded=%s mint=%s snapshot=%s reported=%.0fs_ago",
             tostring(entry.blockedOn),
             tostring(entry.progress and entry.progress.t or "?"),
@@ -131,6 +131,13 @@ local readiness = (function()
             tostring(entry.progress and entry.progress.snapshot or "?"),
             os.clock() - entry.lastProgressAt
         )
+        -- The client's last few runtime complaints, if it sent any. This is what
+        -- turns "not ready" into "not ready, and here is the unknown class key".
+        local issues = entry.progress and entry.progress.issues
+        if type(issues) == "string" and issues ~= "" then
+            return base .. " issues=[" .. issues .. "]"
+        end
+        return base
     end
 
     local function report(): ()

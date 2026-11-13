@@ -271,6 +271,16 @@ do
     check(message:find("999999", 1, true) ~= nil, "the message names the key: " .. message)
     check(message:find("Enemy", 1, true) ~= nil, "and lists a class it does know: " .. message)
     check(#world.state.warnings == 1, "the same key warns once, got " .. #world.state.warnings .. ": " .. table.concat(world.state.warnings, " | "))
+    -- The runtime keeps the last few problems so a stuck client can report them: a
+    -- probe that only says `blocked_on=snapshot` cannot distinguish "slow" from
+    -- "impossible", and Output has scrolled by the time anyone looks.
+    local issues = Replication.issues()
+    check(#issues >= 1, "the runtime records the issue for reporting, got " .. #issues)
+    check(
+        issues[#issues] ~= nil and issues[#issues]:find("999999", 1, true) ~= nil,
+        "and the recorded line names the key: " .. tostring(issues[#issues])
+    )
+    check(#issues <= 3, "the history is bounded to 3, got " .. #issues)
     check(Enemy.count() == 1, "the known Create after it still lands, got " .. Enemy.count())
 end
 

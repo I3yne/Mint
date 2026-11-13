@@ -248,13 +248,23 @@ while true do
     -- normally costs one message every 10 s and nothing else.
     if nowClock - progression >= PROGRESS_REPORT then
         progression = nowClock
+        -- The last few problems the runtime logged. `blocked_on=snapshot` alone does
+        -- not say whether the snapshot is slow or impossible; an unknown class key
+        -- does, and Output has scrolled past it by the time anyone looks.
+        local issues = Replication.issues()
         send("Progress", "", 0, {
             blocked_on = tostring(lastBlocking),
             t = string.format("%.1f", nowClock - settleStartedAt),
             loaded = tostring(loaded),
             mint = tostring(started),
             snapshot = tostring(snapshot),
+            -- Flat and length-limited: the wire carries values, and the server
+            -- prints at most these three.
+            issues = table.concat(issues, " | "),
         })
+        if #issues > 0 then
+            print(string.format("PROBE client settling: last %d issue(s): %s", #issues, table.concat(issues, " | ")))
+        end
     end
     task.wait(0.25)
 end
