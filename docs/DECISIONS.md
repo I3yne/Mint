@@ -1012,3 +1012,69 @@ reverted rather than shipped half-working.
 `READY_INTERVAL` is **3**, not the "1 per 2 s" the pack claimed. It is also a
 client-side send interval, not a server-side limiter, so it does not bound how often a
 client may ask.
+
+## D085: The Studio probe synchronises with a protocol, and its waits have owners
+
+The round-2 pack used fixed waits to guess when clients were ready. That is unfixable
+by tuning: a client that loads in 2 s and one that loads in 25 s need different
+numbers, and a sleep long enough for the slow one wastes 20 s of every fast run while
+still being a guess. It also fails in the worst direction — the check runs against a
+client that is not listening and reports a failure that has nothing to do with
+replication.
+
+**Two kinds of wait, and the difference is explicit.** Waiting for clients to settle,
+to Arm, and to Report is *unbounded*: those are paced by a human resizing panes and by
+a client's frame budget, and neither is predictable from the server. A timeout there
+would convert "slow" into "failed", which is the bug being removed. Waiting for an
+expected *state* (a count reached, a snapshot finished) is bounded at
+`CHECK_LIMIT` (60 s) and missing it is a `FAIL` that carries the observed state. Those
+are the only two shapes in `ProbeProtocol`, and neither can become a silent pass.
+
+**The engine is a module, not a Script.** `ProbeProtocol` takes an injected clock,
+wait, sender and log sink. A `Script` cannot be required, so anything left inside one
+is only testable by pressing Play — and removing that dependency is the point of the
+exercise. `protocol.test.luau` now runs nine scenarios under a fake clock:
+simultaneous, slow, early-idle, leaving-mid-check, stale-message, server-only,
+settle-limit, load-overlap, summary.
+
+**The tests have negative controls, in the gate.** A test that passes proves little on
+its own: it would also pass if the assertion were vacuous. `check-probe-protocol.sh`
+mutates the protocol back into a single fixed wait and requires the slow-client
+scenario to fail (four assertions, and specifically
+`the server was still waiting at t=25s, clock=2`). If the control passes, the run is a
+failure. A second control covers S46: stopping the load before `Collect` fails the
+overlap assertion, because the clients would otherwise measure an idle server and
+report a healthy frame time that means nothing.
+
+**`Abort` exists because a settle limit is not the end of the conversation.** When a
+settle misses its bound, clients are told the check is over so a handler waiting on a
+state that never arrived stops holding its coroutine. `Collect` still follows: a
+client that reports what it actually saw is more useful than one that was cut off.
+
+**No `Hello`, no `Bye`.** A client's first message is `Ready`, which already carries
+everything the server needs. There is no goodbye because `Players.PlayerRemoving` is
+the authoritative signal and a client that crashes cannot send one anyway — a protocol
+that depends on a courtesy message has a hole exactly where failures happen.
+
+## D086: The `Publish` type error was twelve dot-calls, not the compiler
+
+`StudioProbe.instance().Publish("S39")` reported *"Argument count mismatch. Function
+expects 2 arguments, but only 1 is specified"*. The emitted type is
+`Publish: (self: StudioProbe, phaseName: string) -> ()`, which is the correct Roblox
+convention — `self` is an explicit first parameter, exactly as `Tick: (self: Enemy)
+-> ()` is. So `Publish("S39")` passes the string as `self`.
+
+It was a runtime crash, not only a type complaint: the body's first statement is
+`self.phase = phaseName`, which indexes a string, so the probe would have died at its
+first publish and every later check would have reported against a `phase` that never
+changed. Twelve call sites had it. The compiler is right; the probe was wrong.
+
+`check-examples.sh` now analyses `studio/ServerScriptService`,
+`studio/StarterPlayerScripts` and `studio/shared` in both solver modes and fails on
+any non-vendor diagnostic, so this cannot ship again. Verified by reintroducing one
+dot-call: the gate exits 1 with the exact message from the report.
+
+Two related fixes came out of the same pass: `RemoteEvent?` from a `FindFirstChild`
+needed one cast to stay non-optional through the file, and `Options.waitFor or
+fallback` kept the optional in the union for the legacy solver, which then refused to
+call it — both are now bound as concrete locals.

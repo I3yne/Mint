@@ -40,5 +40,9 @@ if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; 
 if [[ -f scripts/check-replication.sh ]]; then bash scripts/check-replication.sh; fi
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
+# The probe's synchronisation, including the negative control that proves a fixed
+# wait cannot pass the slow-client scenario. Cheap (Lune, fake clock) and the only
+# thing standing between the pack and a set of sleeps that look like a protocol.
+if [[ -f scripts/check-probe-protocol.sh ]]; then bash scripts/check-probe-protocol.sh; fi
 bash scripts/measure-analyzer.sh
 echo 'All enabled checks passed.'

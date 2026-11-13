@@ -1063,3 +1063,53 @@ numbers are not mistaken for a rate-limit test.
 
 Full gate: `check-all.sh` EXIT=0, 273 Rust tests, 87 Lune checks, 39 extension tests,
 zero non-vendor Luau diagnostics.
+
+## Session 2026-11-04 (later) — the probe waits for clients instead of guessing
+
+The pack's fixed waits could not be tuned into working. A client that loads in 2 s and
+one that loads in 25 s need different numbers, so the probe now holds a conversation
+over its own `RemoteEvent`, separate from Mint's remotes and from the Ready handshake
+it is testing: `Ready` (settled) → `Prepare` → `Armed` → server acts → polls its own
+state → `Collect` → `Result` → one aggregated `RESULT` line naming each client's
+numbers.
+
+**Two kinds of wait, stated once.** Clients, `Armed` and `Result` are unbounded —
+paced by a human and a frame budget. Expected *states* are bounded at 60 s and report
+`FAIL` carrying what they saw. No timeout can become a pass. A client that leaves
+mid-check is dropped from the participant set and the check degrades to `PARTIAL` with
+the reason instead of hanging.
+
+**The engine moved out of the Script.** `studio/shared/ProbeProtocol.luau` takes an
+injected clock, wait, sender and log. A `Script` cannot be required, so anything inside
+one is only testable by pressing Play — the thing this rewrite exists to remove.
+`protocol.test.luau` runs nine scenarios under a fake clock, including a client that
+settles 25 s late, one that idles through the wait, one that disconnects mid-check, and
+a straggler message from a previous step.
+
+**Both controls are in the gate.** `check-probe-protocol.sh` mutates the protocol back
+to a single fixed wait and requires the slow-client scenario to fail — it does, with
+four assertions and specifically `clock=2` where 25 was needed. A second control
+catches S46 stopping its load before `Collect`, which would have the clients measuring
+an idle server and reporting a frame time that proves nothing. A passing test with a
+passing control is the only combination that means anything.
+
+**The type error was mine, twelve times.** `Publish` is emitted as
+`(self: StudioProbe, phaseName: string) -> ()`, so a dot-call passes the string as
+`self` and crashes on `self.phase` — a runtime failure at the probe's first publish,
+not just a lint. `check-examples.sh` now fails on any non-vendor diagnostic in
+`studio/` in both solver modes; reintroducing one dot-call reproduces the exact
+reported message and exits 1.
+
+Two races found in the same pass: the settle loop never actually checked
+`Mint.started` (holding the module is not the same as the runtime having run its
+startup phases), and the client called `ProbeBus.remote(false)` once and gave up if
+nil — but a client's LocalScript can run before the server's Script, so it would have
+bailed on frame 1. Both are fixed and both are printed in the progress lines.
+
+`ExpectedClients` cannot ship in the project file: Rojo 7.7 rejects
+`$properties.Attributes`. It is a Studio property with a default of 2 (session A) and
+the pack says to set 1 for B and C; the probe prints it, so a mismatch shows up as
+`WAITING: 1/2` rather than as a mysterious hang.
+
+Gate: `check-all.sh` EXIT=0, 273 Rust, 39 extension, protocol control firing 4
+assertions, zero non-vendor Luau diagnostics across `out/` and `studio/`.
