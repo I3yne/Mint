@@ -1,58 +1,64 @@
 --!strict
 -- Studio probe, client half. Runs in StarterPlayerScripts as a *LocalScript*.
 --
--- Read state from here, never from the Command Bar. `Replication` is a module
--- instance and each script loads its own: the Command Bar has its own registry,
--- its own players table and no remote connection, so `Replication.stats()` there
--- answers zeros and `Enemy.count()` answers 0 -- which reads like a failure and is
--- not one. Everything this file reports is measured in a script that actually
--- received the batches.
+-- Read state from here, never from the Command Bar. `Replication` is a module and
+-- each script loads its own: the Command Bar has its own registry and no remote
+-- connection, so `Replication.stats()` there answers zeros and `Enemy.count()`
+-- answers 0 -- which reads as a failure and is not one.
 --
--- Same output protocol as the server half:
---   RESULT S39: PASS|FAIL|PARTIAL <key=value ...>
---   MANUAL S##: <what a human has to do>
---   SKIP   S##: <why it could not run in this build>
+-- This script takes part in a lockstep conversation rather than sleeping and hoping:
+--
+--   Prepare S## -> connect this check's listeners, reply Armed S##
+--   (the server acts, then watches its own state)
+--   Collect S## -> measure, reply Result S##, print the local view
+--
+-- "Ready" is not "the script started". It means all of: the game loaded, Mint
+-- started, the replication client finished its first snapshot, and 15 s of healthy
+-- frames have passed with no hitch longer than 0.1 s in the last 10. A client that
+-- says Ready early makes every later check flaky in a way that looks like a
+-- replication bug, so the bar is deliberately high and it is reported while waiting.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
 
--- The facade, not the class. A `@server` class compiles into the server half,
--- which a client cannot require at all; `mint build` writes the replica facade to
--- `out/shared/<the .mint file's folder below src>/<Class>Replica.luau` and Rojo
--- maps `out/shared` to `ReplicatedStorage.SharedContent`. Both paths below are
--- copied from a real build, not from memory.
+-- The facade, not the class: a `@server` class compiles into the server half, which
+-- a client cannot require at all. `mint build` writes the replica facade to
+-- `out/shared/<the .mint file's folder under src>/<Class>Replica.luau`, and Rojo maps
+-- `out/shared` to `ReplicatedStorage.SharedContent`. Both paths are copied from a
+-- real build.
 local Shared = ReplicatedStorage:WaitForChild("SharedContent")
-local Enemy = require(Shared.server.EnemyReplica)
+local EnemyModule = require(Shared.server.EnemyReplica)
+local Enemy = EnemyModule
+--- The record shape the facade's `onEach` hands out. The facade exports it; it does
+--- not export a type called `Replica`, so naming it here is what makes the map below
+--- type-check.
+type EnemyReplica = EnemyModule.EnemyReplica
 local StudioProbe = require(Shared.server.StudioProbeReplica)
 local Replication = require(Shared.Mint.Replication)
+local ProbeBus = require(ReplicatedStorage:WaitForChild("StudioProbeShared").ProbeBus)
 
 local player = Players.LocalPlayer
-local Build = if Replication.isDebug() then "debug" else "release"
+local Build: string = if Replication.isDebug() then "debug" else "release"
 
-local function result(id: string, verdict: string, detail: string)
-    print(string.format("RESULT %s: %s %s", id, verdict, detail))
-end
-
-local function manual(id: string, step: string)
-    print(string.format("MANUAL %s: %s", id, step))
-end
-
-local function skip(id: string, why: string)
-    print(string.format("SKIP %s: %s", id, why))
-end
+-- ---------------------------------------------------------------------------
+-- Settle criteria -- all four are reported, so a slow client is legible
+-- ---------------------------------------------------------------------------
+--- Hard minimum from the moment this script runs, whatever the frame health says.
+local SETTLE_MINIMUM = 15
+--- Consecutive healthy seconds required. A hitch restarts this count.
+local HEALTHY_STREAK = 10
+--- A frame this long is a hitch. 100 ms is six dropped frames at 60 fps.
+local HITCH = 0.1
+--- How often to print progress while settling.
+local SETTLE_REPORT = 5
 
 -- ---------------------------------------------------------------------------
 -- Observation
 -- ---------------------------------------------------------------------------
--- `onEach` fires for replicas that already exist as well as for later ones, which
--- makes it the only API that works whether the handler ran before or after the
--- snapshot. Every check below is driven from these two lists rather than from a
--- `task.wait` plus a count, so a slow snapshot shows up as a small count instead
--- of a passing guess.
 local seen: { number } = {}
 local removed: { number } = {}
-local current: { [number]: any } = {}
+local current: { [number]: EnemyReplica } = {}
 
 Enemy.onEach(function(replica)
     if current[replica.Id] == nil then
@@ -63,42 +69,31 @@ end)
 
 -- There is no `Enemy.onRemoved` on the facade: it exposes onEach/getAll/getById/
 -- count and nothing else. Removal is a runtime signal keyed by class id, so it is
--- taken from `Replication.removed` with the class id the facade registers under.
--- From the build's own describe() call for Enemy, not from memory.
+-- taken from `Replication.removed` with the id the facade registers under -- copied
+-- from the generated `describe(...)` call, not guessed.
 local ENEMY_CLASS = 1004962635
 Replication.removed(ENEMY_CLASS, function(replica)
     table.insert(removed, replica.Id)
     current[replica.Id] = nil
 end)
 
--- The probe's own replicated record: the server publishes which check is running
--- and how many objects it believes are live, so the client can compare two
--- independently-produced numbers instead of printing one twice.
+-- The probe's own record: the server publishes the phase and its live count, so the
+-- client can compare two independently produced numbers instead of printing one twice.
 local serverPhase = "?"
 local serverLive = -1
-local serverTicks = 0
 StudioProbe.onEach(function(record)
-    record.TicksChanged:Connect(function(value)
-        serverTicks = value
-    end)
-    record.PhaseChanged:Connect(function(value)
+    record.PhaseChanged:Connect(function(value: string)
         serverPhase = value
     end)
-    record.LiveChanged:Connect(function(value)
+    record.LiveChanged:Connect(function(value: number)
         serverLive = value
     end)
-    -- The first record may already carry values, and a Changed signal only fires on
-    -- later writes.
     serverPhase = record.phase
     serverLive = record.live
-    serverTicks = record.ticks
 end)
 
--- ---------------------------------------------------------------------------
--- Helpers
--- ---------------------------------------------------------------------------
 local function distinct(list: { number }): number
-    local set = {}
+    local set: { [number]: boolean } = {}
     for _, id in ipairs(list) do
         set[id] = true
     end
@@ -109,195 +104,242 @@ local function distinct(list: { number }): number
     return count
 end
 
-local function clientStats(): string
-    local stats = Replication.stats()
-    return string.format(
-        "client_count=%d seen=%d distinct_seen=%d removed=%d live=%d server_live=%d phase=%s",
-        Enemy.count(),
-        #seen,
-        distinct(seen),
-        #removed,
-        Enemy.count(),
-        serverLive,
-        serverPhase
-    )
+-- ---------------------------------------------------------------------------
+-- The bus
+-- ---------------------------------------------------------------------------
+local bus = ProbeBus.remote(false)
+
+if bus == nil then
+    -- The server creates the remote; a client that cannot see it will never be
+    -- asked to do anything. Say so loudly rather than going quiet.
+    warn("PROBE: no ProbeBus remote in ReplicatedStorage -- is Rojo serving studio.project.json?")
+    return
 end
 
---- Wait until `count()` reaches `target`, or give up. Returns the final count.
+--- Send on the probe's own bus. The kind is the `Kind` union, not `string`, so a
+--- typo in a message name is a type error rather than a silently ignored packet.
+local function send(kind: ProbeBus.Kind, check: string, step: number, payload: { [string]: any }?)
+    bus:FireServer(ProbeBus.message(kind, check, step, payload))
+end
+
+-- ---------------------------------------------------------------------------
+-- Settle: the server does not start until this has passed
+-- ---------------------------------------------------------------------------
+local startedAt = os.clock()
+local healthyFor = 0
+local worstFrame = 0
+
+local heartbeat = RunService.Heartbeat:Connect(function(dt: number)
+    if dt > worstFrame then
+        worstFrame = dt
+    end
+    if dt > HITCH then
+        healthyFor = 0
+    else
+        healthyFor += dt
+    end
+end)
+
+local function awaitedSnapshot(): boolean
+    -- "First snapshot finished" is either the explicit SNAPSHOT_DONE (which the
+    -- runtime does not expose as a signal) or the observable consequence: the probe's
+    -- own record arrived and carries a phase, which only happens after the server has
+    -- published one and the client has applied the batch that carried it.
+    if Enemy.count() > 0 then
+        return true
+    end
+    return serverPhase ~= "?" and serverLive >= 0
+end
+
+local announced = 0
+while true do
+    local elapsed = os.clock() - startedAt
+    local loaded = game:IsLoaded()
+    local snapshot = awaitedSnapshot()
+    local settled = elapsed >= SETTLE_MINIMUM and healthyFor >= HEALTHY_STREAK and snapshot and loaded
+    if settled then
+        break
+    end
+    if os.clock() - announced >= SETTLE_REPORT then
+        announced = os.clock()
+        print(
+            string.format(
+                "PROBE client settling: t=%.1fs loaded=%s snapshot=%s healthy=%.1fs/%.0fs "
+                    .. "(a hitch >%.0fms restarts the streak)",
+                elapsed,
+                tostring(loaded),
+                tostring(snapshot),
+                healthyFor,
+                HEALTHY_STREAK,
+                HITCH * 1000
+            ) .. string.format(" worst_frame_ms=%.1f", worstFrame * 1000)
+        )
+    end
+    task.wait(0.25)
+end
+heartbeat:Disconnect()
+
+print(
+    string.format(
+        "PROBE client ready: player=%s build=%s settle=%.1fs loaded=%s snapshot=%s",
+        player.Name,
+        Build,
+        os.clock() - startedAt,
+        tostring(game:IsLoaded()),
+        tostring(awaitedSnapshot())
+    )
+)
+send("Ready", "", 0, {
+    build = Build,
+    settle = string.format("%.1f", os.clock() - startedAt),
+})
+
+-- ---------------------------------------------------------------------------
+-- Per-check handlers
+-- ---------------------------------------------------------------------------
+-- One handler per check id. Each returns the payload to report. A check with no
+-- handler still replies Armed and Result so the server's lockstep cannot hang: a
+-- silent client would look like a slow one forever.
+type Measured = { [string]: any }
+
+local handlers: { [string]: () -> Measured } = {}
+
+-- A small helper so every check measures "did we reach N" the same way: poll the
+-- observable state with a finite limit, and report the observed number either way.
 local function awaitCount(target: number, seconds: number): number
     local deadline = os.clock() + seconds
     while Enemy.count() < target and os.clock() < deadline do
-        task.wait(0.1)
+        task.wait(0.05)
     end
     return Enemy.count()
 end
 
---- Wait until the cycle counter grows, so "the snapshot finished" is a fact
---- rather than an assumption about timing.
-local function awaitTicks(from: number, seconds: number): number
-    local deadline = os.clock() + seconds
-    while serverTicks <= from and os.clock() < deadline do
-        task.wait(0.1)
-    end
-    return serverTicks
-end
-
--- ---------------------------------------------------------------------------
--- S39: one enemy reaches one client, and stays read-only
--- ---------------------------------------------------------------------------
-local function s39()
-    local before = serverTicks
-    awaitTicks(before, 5)
-    local count = awaitCount(3, 10)
-    result(
-        "S39",
-        if count >= 3 and distinct(seen) == #seen then "PASS"
-        elseif count > 0 then "PARTIAL"
-        else "FAIL",
-        clientStats()
-    )
-    -- Step 2: the values are the server's current values, not the initializers.
-    local any = Enemy.getAll()[1]
-    if any ~= nil then
-        print(
-            string.format(
-                "S39 values: hp=%s type_hp=%s state=%s position=%s",
-                tostring(any.hp),
-                type(any.hp),
-                tostring(any.state),
-                tostring(any.position)
-            )
-        )
-    end
-    -- Step 3: the read-only write. Done here, in a script that really received the
-    -- replica, so the traceback names a real line.
+handlers.S39 = function(): Measured
+    local count = awaitCount(3, 30)
+    -- The read-only write is part of S39 and belongs here: it must run in a script
+    -- that really owns a replica, so the traceback names a real line.
     local first = Enemy.getAll()[1]
-    if first == nil then
-        skip("S39.3", "no replica to write to")
-        return
+    local readonly = "no-replica"
+    local hpBefore = "?"
+    local hpAfter = "?"
+    if first ~= nil then
+        hpBefore = tostring(first.hp)
+        local ok = pcall(function()
+            first.hp = 999
+        end)
+        hpAfter = tostring(first.hp)
+        if Build == "debug" then
+            readonly = if ok then "NOT-REFUSED" else "refused"
+        else
+            readonly = if ok and first.hp == hpBefore then "ignored" else "LEAKED"
+        end
     end
-    local before_hp = first.hp
-    local ok, err = pcall(function()
-        first.hp = 999
-    end)
-    if Build == "debug" then
-        result(
-            "S39.3",
-            if ok then "FAIL" else "PASS",
-            string.format(
-                "raised=%s hp_before=%s hp_after=%s message=%s",
-                tostring(not ok),
-                tostring(before_hp),
-                tostring(first.hp),
-                tostring(err)
-            )
-        )
-        manual(
-            "S39.3",
-            "the raise above must have a traceback whose top frame is this script's "
-                .. "line, not Replication.luau -- expand the error in Output to confirm"
-        )
-    else
-        result(
-            "S39.3",
-            if ok and first.hp == before_hp then "PASS" else "FAIL",
-            string.format(
-                "raised=%s hp_before=%s hp_after=%s (release must ignore the write)",
-                tostring(not ok),
-                tostring(before_hp),
-                tostring(first.hp)
-            )
-        )
+    local verdict = if count >= 3 and distinct(seen) == #seen
+        then "PASS"
+        elseif count > 0 then "PARTIAL"
+        else "FAIL"
+    -- A client-side write that leaked is a failure whichever build it is.
+    if readonly == "NOT-REFUSED" or readonly == "LEAKED" then
+        verdict = "FAIL"
     end
+    return {
+        verdict = verdict,
+        client_count = count,
+        seen = #seen,
+        distinct_seen = distinct(seen),
+        readonly = readonly,
+        hp_before = hpBefore,
+        hp_after = hpAfter,
+    }
 end
 
--- ---------------------------------------------------------------------------
--- S40: a destroy removes a replica, and getAll agrees
--- ---------------------------------------------------------------------------
-local function s40()
-    local count = awaitCount(3, 10)
-    local removedBefore = #removed
-    awaitTicks(serverTicks, 5)
-    -- The server destroyed two objects one second in; give the batch time to land.
-    local deadline = os.clock() + 10
-    while #removed == removedBefore and os.clock() < deadline do
-        task.wait(0.1)
+handlers.S40 = function(): Measured
+    local count = awaitCount(5, 30)
+    return { verdict = if count >= 5 then "PASS" else "FAIL", seen = #seen, client_count = count }
+end
+
+handlers.S40b = function(): Measured
+    local before = #removed
+    local deadline = os.clock() + 30
+    while #removed == before and os.clock() < deadline do
+        task.wait(0.05)
     end
-    local gone = #removed - removedBefore
     local dangling = 0
     for _, id in ipairs(removed) do
         if Enemy.getById(id) ~= nil then
             dangling += 1
         end
     end
-    result(
-        "S40",
-        if gone >= 1 and dangling == 0 and Enemy.count() == count - gone then "PASS"
-        elseif gone >= 1 and dangling == 0 then "PARTIAL"
-        else "FAIL",
-        string.format(
-            "removed=%d count_before=%d count_now=%d dangling_in_getById=%d %s",
-            gone,
-            count,
-            Enemy.count(),
-            dangling,
-            clientStats()
-        )
-    )
+    local gone = #removed - before
+    local live = Enemy.count()
+    local verdict = if gone >= 2 and dangling == 0 and live == 3
+        then "PASS"
+        elseif gone >= 2 and dangling == 0 then "PARTIAL"
+        else "FAIL"
+    return {
+        verdict = verdict,
+        removed = gone,
+        count_now = live,
+        dangling = dangling,
+    }
 end
 
--- ---------------------------------------------------------------------------
--- S42: pooled recycle never cross-talks
--- ---------------------------------------------------------------------------
-local function s42()
-    -- The server creates, destroys, then creates again from the pool. From here
-    -- that must look like two Creates with two different ids, whatever table the
-    -- server reused.
-    local deadline = os.clock() + 12
-    while distinct(seen) < 2 and os.clock() < deadline do
-        task.wait(0.1)
+handlers.S42 = function(): Measured
+    local count = awaitCount(1, 30)
+    return { verdict = if count == 1 then "PASS" else "FAIL", ids_seen = distinct(seen), client_count = count }
+end
+
+handlers.S42b = function(): Measured
+    local before = #removed
+    local deadline = os.clock() + 30
+    while #removed == before and os.clock() < deadline do
+        task.wait(0.05)
     end
+    return { verdict = if #removed > before then "PASS" else "FAIL", removed = #removed - before }
+end
+
+handlers.S42c = function(): Measured
+    local count = awaitCount(1, 30)
+    -- The recycle must arrive as a *new* id, so the distinct total grows while the
+    -- live count stays 1: two Creates, one live at a time.
     local ids = distinct(seen)
-    result(
-        "S42",
-        if ids >= 2 and Enemy.count() == 1 then "PASS" elseif ids >= 2 then "PARTIAL" else "FAIL",
-        string.format(
-            "ids_seen=%d distinct=%s live=%d ids=[%s]",
-            ids,
-            tostring(ids == #seen),
-            Enemy.count(),
-            table.concat(seen, ",")
-        )
-    )
+    local verdict = if count == 1 and ids >= 2 then "PASS" elseif count == 1 then "PARTIAL" else "FAIL"
+    return { verdict = verdict, distinct_ids = ids, client_count = count }
 end
 
--- ---------------------------------------------------------------------------
--- S45: startup ordering -- every object seen exactly once
--- ---------------------------------------------------------------------------
-local function s45()
-    local count = awaitCount(20, 15)
-    result(
-        "S45",
-        if count == 20 and distinct(seen) == #seen then "PASS"
+handlers.S43 = function(): Measured
+    local first = Enemy.getAll()[1]
+    if first == nil then
+        return { verdict = "FAIL", readonly = "no-replica" }
+    end
+    local before = tostring(first.hp)
+    local ok = pcall(function()
+        first.hp = 999
+    end)
+    local after = tostring(first.hp)
+    local readonly: string
+    if Build == "debug" then
+        readonly = if ok then "NOT-REFUSED" else "refused"
+        return { verdict = if ok then "FAIL" else "PASS", readonly = readonly, before = before, after = after }
+    end
+    readonly = if ok and after == before then "ignored" else "LEAKED"
+    return { verdict = if readonly == "ignored" then "PASS" else "FAIL", readonly = readonly, before = before, after = after }
+end
+
+handlers.S45 = function(): Measured
+    local count = awaitCount(20, 30)
+    local duplicates = #seen - distinct(seen)
+    local verdict = if count == 20 and duplicates == 0
+        then "PASS"
         elseif count > 0 then "PARTIAL"
-        else "FAIL",
-        string.format(
-            "client_count=%d seen=%d distinct_seen=%d duplicate_ids=%d",
-            count,
-            #seen,
-            distinct(seen),
-            #seen - distinct(seen)
-        )
-    )
+        else "FAIL"
+    return { verdict = verdict, client_count = count, duplicates = duplicates }
 end
 
--- ---------------------------------------------------------------------------
--- S47: Ready spam, and a snapshot that spans many frames
--- ---------------------------------------------------------------------------
-local function s47()
-    -- Ready spam: fire the handshake far more often than the runtime does, for 5
-    -- seconds. The server rate-limits it and the replica count must not move.
-    local before = Enemy.count()
+handlers.S47 = function(): Measured
+    -- Ready spam: fire the handshake far more often than the runtime does, for 5 s,
+    -- while the 520-object snapshot is still arriving. The server must stay
+    -- responsive and create no duplicate replica.
     local fired = 0
     local spamUntil = os.clock() + 5
     task.spawn(function()
@@ -307,93 +349,93 @@ local function s47()
             task.wait(0.05)
         end
     end)
-    -- While the spam runs, the 520-object snapshot from the server should still
-    -- complete: chunks of 50 span at least 10 Heartbeats.
-    local count = awaitCount(520, 45)
+    local count = awaitCount(520, 60)
     while os.clock() < spamUntil do
-        task.wait(0.1)
+        task.wait(0.05)
     end
-    result(
-        "S47",
-        if count >= 520 and distinct(seen) == #seen then "PASS"
+    local duplicates = #seen - distinct(seen)
+    local verdict = if count >= 520 and duplicates == 0
+        then "PASS"
         elseif count > 0 then "PARTIAL"
-        else "FAIL",
-        string.format(
-            "ready_sends=%d client_count=%d distinct_seen=%d duplicate_ids=%d "
-                .. "removed=%d server_live=%d phase=%s",
-            fired,
-            count,
-            distinct(seen),
-            #seen - distinct(seen),
-            #removed,
-            serverLive,
-            serverPhase
-        )
-    )
-    manual(
-        "S47.1",
-        "a mid-snapshot disconnect cannot be produced in a local Play session; the "
-            .. "520-object chunked snapshot above is the closest reproducible case. "
-            .. "Do not record S47.1 as passing"
-    )
+        else "FAIL"
+    return {
+        verdict = verdict,
+        ready_sends = fired,
+        client_count = count,
+        duplicates = duplicates,
+        server_live = serverLive,
+    }
 end
 
--- ---------------------------------------------------------------------------
--- S46: client-side frame time under 1,000 objects
--- ---------------------------------------------------------------------------
-local function s46()
-    local count = awaitCount(1000, 45)
+handlers.S46 = function(): Measured
+    local count = awaitCount(1000, 60)
+    -- The server is driving 20 Hz of instrumented writes while this measures, which
+    -- is the point: the client's frame time is measured under the load it must show.
     local samples, total, worst = 0, 0, 0
-    local deadline = os.clock() + 4
-    local connection
-    connection = RunService.Heartbeat:Connect(function(dt)
+    local connection = RunService.Heartbeat:Connect(function(dt: number)
         samples += 1
         total += dt
         if dt > worst then
             worst = dt
         end
     end)
-    while os.clock() < deadline do
-        task.wait(0.1)
-    end
+    task.wait(4)
     connection:Disconnect()
     local mean = if samples > 0 then total / samples else 0
-    result(
-        "S46",
-        if count >= 1000 then "PASS" elseif count > 0 then "PARTIAL" else "FAIL",
-        string.format(
-            "client_count=%d frames=%d mean_ms=%.2f worst_ms=%.2f build=%s",
-            count,
-            samples,
-            mean * 1000,
-            worst * 1000,
-            Build
-        )
-    )
-    manual(
-        "S46",
-        "compare this client mean against the same session rebuilt with --!native; "
-            .. "record both numbers"
-    )
+    return {
+        verdict = if count >= 1000 then "PASS" elseif count > 0 then "PARTIAL" else "FAIL",
+        client_count = count,
+        frames = samples,
+        mean_ms = string.format("%.2f", mean * 1000),
+        worst_ms = string.format("%.2f", worst * 1000),
+    }
 end
 
 -- ---------------------------------------------------------------------------
--- Main
+-- The lockstep loop
 -- ---------------------------------------------------------------------------
-print(
-    string.format(
-        "PROBE client build=%s debug=%s player=%s",
-        Build,
-        tostring(Replication.isDebug()),
-        player.Name
-    )
-)
+-- Which check this client is currently armed for. A Prepare for a different check
+-- replaces it; a duplicate for the same check+step is ignored, so a retransmitted
+-- message cannot double-measure.
+local armedCheck, armedStep = "", 0
 
-s39()
-s40()
-s42()
-s45()
-s47()
-s46()
+bus.OnClientEvent:Connect(function(raw: any)
+    local message = ProbeBus.accept(raw)
+    if message == nil then
+        return
+    end
 
-print("PROBE client done; paste the whole Output window back")
+    local kind: ProbeBus.Kind = message.kind
+    if kind == "Prepare" then
+        armedCheck, armedStep = message.check, message.step
+        print(string.format("PROBE client: prepare %s step=%d", message.check, message.step))
+        send("Armed", message.check, message.step)
+        return
+    end
+
+    if kind == "Collect" then
+        if message.check ~= armedCheck or message.step ~= armedStep then
+            -- A Collect for a check this client never armed for. Reporting would
+            -- attribute these numbers to the wrong step.
+            print(string.format("PROBE client: ignoring stale collect %s step=%d", message.check, message.step))
+            return
+        end
+        local handler = handlers[message.check]
+        local measured: Measured
+        if handler then
+            measured = handler()
+        else
+            measured = { verdict = "PARTIAL", note = "no-client-handler" }
+        end
+        print(string.format("RESULT %s: %s %s", message.check, measured.verdict, ProbeBus.format(measured)))
+        send("Result", message.check, message.step, measured)
+        return
+    end
+
+    if kind == "Abort" then
+        print(string.format("PROBE client: server aborted %s", message.check))
+        armedCheck, armedStep = "", 0
+    end
+end)
+
+print(string.format("PROBE client start: player=%s build=%s", player.Name, Build))

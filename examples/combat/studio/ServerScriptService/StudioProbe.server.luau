@@ -1,495 +1,603 @@
 --!strict
 -- Studio probe, server half. Runs in ServerScriptService as a *Script*.
 --
--- What this file may and may not do:
+-- This file wires the real Roblox objects to the engine in `ProbeProtocol`, which
+-- is where the synchronisation actually lives. A `Script` cannot be required, so
+-- anything left in here is only testable by pressing Play -- and the protocol
+-- exists precisely to stop the pack depending on that.
 --
---   * It may read the server's own state, because a server Script and the server
---     half of `Replication` are the same module instance -- unlike the Command Bar,
---     which loads its own copies and answers with zeros that look like failures.
---   * It may perform the *aliased* write on purpose (S41), because that check is
---     about a write the compiler cannot see.
---   * It must not perform an ordinary replicated write. A `enemy.hp -= 1` here
---     would be a second aliased write: the collector only instruments
---     `self.<field>`, so the auditor would warn -- correctly -- and the check it
---     was supposed to prove would fail. Every write that must replicate goes
---     through `StudioProbe.mint`.
+-- Synchronisation is a conversation, not a set of sleeps. Two fixed waits cannot
+-- both be right: a client that loads in 2 s and one that loads in 25 s need
+-- different numbers, and a sleep long enough for the slow one wastes 20 s of every
+-- fast run while still being a guess. So the server waits (unbounded) for
+-- `ExpectedClients` clients to settle, then each check is lockstep:
 --
--- Output protocol, one line per statement, greppable and compact:
---   RESULT S39: PASS|FAIL|PARTIAL <key=value ...>
---   MANUAL S46: <the exact thing a human has to do>
---   SKIP   S43: <why a check could not run in this build>
+--   Prepare -> every participant Arms -> server acts -> server polls its own state
+--   (bounded) -> Collect -> participants Report -> aggregate -> one RESULT line.
+--
+-- What this file may write: only reads and the one deliberate alias in S41. Every
+-- replicated write that must replicate, or must stay silent, goes through
+-- StudioProbe.mint, because the collector instruments `self.<field>` and nothing
+-- else -- a write through a loop local here would itself be an alias, and the
+-- auditor would warn (correctly) about the test's own scaffolding.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
 
 local ServerCode = ServerScriptService:WaitForChild("ServerCode")
 local StudioProbe = require(ServerCode.server.StudioProbe)
-local Enemy = require(ServerCode.server.Enemy)
--- Two ways to reach the runtime, both real: the module the generated classes use,
--- and the one `Mint.started` lives behind. They are the same file under
--- SharedContent/Mint, which is what the Rojo tree says.
 local Replication = require(ReplicatedStorage.SharedContent.Mint.Replication)
+local Shared = ReplicatedStorage:WaitForChild("StudioProbeShared")
+local ProbeBus = require(Shared.ProbeBus)
+local ProbeProtocol = require(Shared.ProbeProtocol)
 
 -- ---------------------------------------------------------------------------
--- Configuration
+-- Configuration -- attributes on this Script, so nothing is edited in source
 -- ---------------------------------------------------------------------------
--- The spawner normally spawns one enemy on Startup and damages it on a timer,
--- which makes any count assertion racy. Turning it off here is what makes the
--- probe's counts deterministic: `StudioProbe` is then the only owner of enemies.
-local DISABLE_SPAWNER = script:GetAttribute("DisableSpawner") ~= false
--- Which check to set up. Leave empty to let the probe pick by build mode.
-local ONLY = script:GetAttribute("Only") :: string? or ""
+-- `ExpectedClients` is the one number that must match the session. It is read before
+-- anything else and printed in the first line, so a mismatch is visible immediately
+-- rather than as a mysterious hang.
+--- Set `ExpectedClients` on this Script in Studio's Properties panel: Rojo 7.7
+--- cannot express Attributes in a project file, so it cannot be shipped here.
+--- Sessions A=2, B=1, C=1. The default of 2 is session A, so the common case works
+--- with no setup, and the value is printed either way.
+local EXPECTED_CLIENT_ATTRIBUTE = script:GetAttribute("ExpectedClients")
+local EXPECTED_CLIENTS: number = (EXPECTED_CLIENT_ATTRIBUTE :: number?) or 2
+-- The spawner spawns on Startup and again on a timer, which makes every count
+-- assertion racy. The probe owns the enemies instead.
+local DISABLE_SPAWNER: boolean = script:GetAttribute("DisableSpawner") ~= false
+--- "" runs every check this build can run; "S39,S41" runs just those.
+local ONLY: string = (script:GetAttribute("Only") :: string?) or ""
+--- Per-check limit for waits that watch for an expected state. Generous but finite:
+--- exceeding it is a FAIL carrying the observed state, never a quiet pass.
+local CHECK_LIMIT: number = (script:GetAttribute("CheckLimit") :: number?) or 60
+--- How often the "still waiting" line repeats.
+local WAIT_REPORT: number = (script:GetAttribute("WaitReport") :: number?) or 10
 
-local BUILD = if Replication.isDebug() then "debug" else "release"
+local BUILD: string = if Replication.isDebug() then "debug" else "release"
 
--- ---------------------------------------------------------------------------
--- Reporting
--- ---------------------------------------------------------------------------
-local results: { [string]: string } = {}
-
-local function result(id: string, verdict: string, detail: string)
-    results[id] = verdict
-    print(string.format("RESULT %s: %s %s", id, verdict, detail))
+local function wanted(id: string): boolean
+    if ONLY == "" then
+        return true
+    end
+    for token in ONLY:gmatch("[^,]+") do
+        if token:gsub("%s", "") == id then
+            return true
+        end
+    end
+    return false
 end
 
-local function manual(id: string, step: string)
-    print(string.format("MANUAL %s: %s", id, step))
+-- ---------------------------------------------------------------------------
+-- The bus and the engine
+-- ---------------------------------------------------------------------------
+local bus: RemoteEvent = ProbeBus.remote(true) :: RemoteEvent
+
+local protocol = ProbeProtocol.new({
+    expected = EXPECTED_CLIENTS,
+    build = BUILD,
+    checkLimit = CHECK_LIMIT,
+    waitReport = WAIT_REPORT,
+    send = function(entry: ProbeProtocol.Participant, kind: string, check: string, step: number, payload: any?)
+        -- The participant carries its `Player` on the side; the engine only knows
+        -- names, because a name is all the wire needs and all a log line shows.
+        -- `player` is optional on the type so the Lune harness can pass plain
+        -- tables, so a missing one is a real error here rather than a silent no-op.
+        local player = entry.player :: Player
+        bus:FireClient(player, ProbeBus.message(kind :: ProbeBus.Kind, check, step, payload))
+    end,
+})
+
+--- Register a player with both the engine (by name, for the log and the wire) and
+--- the bus send path (by name, for the address). The engine is deliberately
+--- Player-free so the Lune harness can run it.
+local playerByName: { [string]: Player } = {}
+local function attach(player: Player)
+    playerByName[player.Name] = player
+    local entry = protocol.add(player.Name)
+    ;(entry :: any).player = player
 end
 
-local function skip(id: string, why: string)
-    print(string.format("SKIP %s: %s", id, why))
-end
+Players.PlayerAdded:Connect(attach)
+Players.PlayerRemoving:Connect(function(player: Player)
+    playerByName[player.Name] = nil
+    protocol.remove(player.Name)
+end)
 
-local function want(id: string): boolean
-    return ONLY == "" or ONLY == id
-end
-
-local function wait(n: number)
-    task.wait(n)
-end
+bus.OnServerEvent:Connect(function(player: Player, raw: any)
+    local message = ProbeBus.accept(raw)
+    if message == nil then
+        return
+    end
+    local known: Player? = playerByName[player.Name]
+    if known == nil then
+        -- A message from a player the engine does not know: it arrived before the
+        -- PlayerAdded connection, which is possible on the first frame.
+        attach(player)
+    end
+    local kind: ProbeBus.Kind = message.kind
+    if kind == "Ready" then
+        protocol.ready(player.Name, message.payload)
+    elseif kind == "Armed" or kind == "Result" then
+        protocol.ack(player.Name, kind, message.check, message.step, message.payload)
+    end
+end)
 
 -- ---------------------------------------------------------------------------
--- Helpers
+-- Server-side state helpers
 -- ---------------------------------------------------------------------------
-local function liveStats(): any
+local function liveKeys(): string
     local stats = Replication.stats()
-    return string.format(
-        "objects=%d ops=%d batches=%d values=%d desyncs=%d audits=%d droppedForSyncing=%d",
-        stats.objects,
-        stats.ops,
-        stats.batches,
-        stats.values,
-        stats.desyncs,
-        stats.audits,
-        stats.droppedForSyncing
-    )
+    return ProbeBus.format({
+        objects = stats.objects,
+        ops = stats.ops,
+        batches = stats.batches,
+        values = stats.values,
+        desyncs = stats.desyncs,
+        audits = stats.audits,
+        droppedForSyncing = stats.droppedForSyncing,
+    })
 end
 
-local function frameStats(seconds: number): string
-    -- Heartbeat deltas, which is what the client sees too. `os.clock` is CPU time
-    -- and would report the probe's own arithmetic rather than frame pacing.
-    local samples, total, worst = 0, 0, 0
-    local connection
-    connection = RunService.Heartbeat:Connect(function(dt)
+-- ---------------------------------------------------------------------------
+-- S46's load, kept apart so the check itself is just "did the load run"
+-- ---------------------------------------------------------------------------
+--- Start 20 Hz of instrumented writes and return a function that stops them and
+--- describes what happened.
+---
+--- This returns a starter rather than doing the work, because the load has to be
+--- running *while* the clients measure. A version that ran the load to completion
+--- and then sent Collect would have the clients measuring an idle server, which
+--- reports a healthy frame time and proves nothing.
+local function startLoad(onStop: (string) -> ()): () -> ()
+    local passes, samples, total, worst = 0, 0, 0, 0
+    local since = 0
+    local connection = RunService.Heartbeat:Connect(function(dt: number)
         samples += 1
         total += dt
         if dt > worst then
             worst = dt
         end
-    end)
-    task.wait(seconds)
-    connection:Disconnect()
-    local mean = if samples > 0 then total / samples else 0
-    return string.format(
-        "frames=%d mean_ms=%.2f worst_ms=%.2f",
-        samples,
-        mean * 1000,
-        worst * 1000
-    )
-end
-
--- ---------------------------------------------------------------------------
--- S39: one enemy reaches one client, and stays read-only
--- ---------------------------------------------------------------------------
-local function s39()
-    if not want("S39") then
-        return
-    end
-    StudioProbe.Clear()
-    local baseline = StudioProbe.Count()
-    StudioProbe.Spawn(3)
-    StudioProbe.Damage(1, 40)
-    StudioProbe.instance().Publish("S39")
-    local stats = Replication.stats()
-    result(
-        "S39",
-        if stats.objects >= 4 then "PASS" else "FAIL",
-        string.format(
-            "baseline=%d spawned=3 server_objects=%d expected_at_least=4 build=%s",
-            baseline,
-            stats.objects,
-            BUILD
-        )
-    )
-    manual(
-        "S39",
-        "each client must print RESULT S39: PASS with client_count matching the "
-            .. "server's live count above; client_count=0 means the snapshot never arrived"
-    )
-    -- Step 3 is the read-only write, which a client must attempt. It is reported
-    -- as its own line because it is the check most likely to differ by mode.
-    if BUILD == "debug" then
-        manual(
-            "S39.3",
-            "client sets Enemy.getAll()[1].hp = 999; it must raise "
-                .. "'replica fields are read-only (server authoritative)' with a "
-                .. "traceback whose top frame is the client script line"
-        )
-    else
-        manual(
-            "S39.3",
-            "client sets Enemy.getAll()[1].hp = 999; it must NOT raise, and the "
-                .. "printed hp must keep tracking the server"
-        )
-    end
-end
-
--- ---------------------------------------------------------------------------
--- S40: a late join gets a complete world, and a destroy removes it
--- ---------------------------------------------------------------------------
-local function s40()
-    if not want("S40") then
-        return
-    end
-    StudioProbe.Clear()
-    local baseline = StudioProbe.Count()
-    StudioProbe.Spawn(5)
-    StudioProbe.instance().Publish("S40")
-    task.wait(1)
-    -- Destroy two of the five and report what the wire should carry.
-    StudioProbe.Despawn(2)
-    StudioProbe.instance().Publish("S40")
-    local left = StudioProbe.Count()
-    result(
-        "S40",
-        if left == 3 then "PASS" else "FAIL",
-        string.format("baseline=%d spawned=5 destroyed=2 live=%d", baseline, left)
-    )
-    manual(
-        "S40",
-        "the client that connected before this printed 'RESULT S40: PASS' with "
-            .. "seen=5 then removed=2; a client joining now must print "
-            .. "client_count=3 in its first onEach burst"
-    )
-end
-
--- ---------------------------------------------------------------------------
--- S41/S44: an aliased write warns in debug, once, and never for ordinary writes
--- ---------------------------------------------------------------------------
-local function s41()
-    if not want("S41") then
-        return
-    end
-    if BUILD ~= "debug" then
-        skip("S41", "the auditor and the shadow table exist only in a debug build")
-        skip("S44", "same check, same reason")
-        return
-    end
-    StudioProbe.Clear()
-    StudioProbe.Spawn(1)
-    StudioProbe.instance().Publish("S41")
-    local before = Replication.stats().desyncs
-    -- Ordinary, instrumented writes first. These must produce NO warning, and the
-    -- assertion is that the desync count does not move.
-    StudioProbe.Damage(1, 10)
-    StudioProbe.Loop(1, 5)
-    task.wait(1)
-    -- `flush` only sends; the compare happens in `audit`. Reading `desyncs` after a
-    -- flush alone reports whatever the last scheduled audit found, which on a quiet
-    -- server is the value from before this check ran.
-    Replication.audit()
-    local afterInstrumented = Replication.stats().desyncs
-    -- Now the alias, on purpose, from this plain Luau script.
-    local list = StudioProbe.Roster()
-    local first = list[1]
-    local alias = first
-    alias.hp = 5
-    task.wait(1)
-    -- Explicit audit: do not wait for the ticker, or the count read below is a race
-    -- between this check and the audit interval.
-    Replication.audit()
-    local afterAlias = Replication.stats().desyncs
-    local instrumentedClean = afterInstrumented == before
-    local aliasCaught = afterAlias > afterInstrumented
-    result(
-        "S41",
-        if instrumentedClean and aliasCaught then "PASS"
-        elseif aliasCaught then "PARTIAL"
-        else "FAIL",
-        string.format(
-            "desyncs_before=%d after_instrumented=%d after_alias=%d "
-                .. "instrumented_silent=%s alias_warned=%s",
-            before,
-            afterInstrumented,
-            afterAlias,
-            tostring(instrumentedClean),
-            tostring(aliasCaught)
-        )
-    )
-    result(
-        "S44",
-        if afterAlias - afterInstrumented == 1 then "PASS" else "PARTIAL",
-        string.format(
-            "warnings_for_one_alias=%d (exactly 1 expected: the auditor adopts the "
-                .. "divergent value as its baseline)",
-            afterAlias - afterInstrumented
-        )
-    )
-end
-
--- ---------------------------------------------------------------------------
--- S42: pooled recycle never cross-talks
--- ---------------------------------------------------------------------------
-local function s42()
-    if not want("S42") then
-        return
-    end
-    StudioProbe.Clear()
-    StudioProbe.instance().Publish("S42")
-    StudioProbe.Spawn(1)
-    local roster = StudioProbe.Roster()
-    local first = roster[1]
-    local firstTable = tostring(first)
-    StudioProbe.instance().Publish("S42")
-    task.wait(1)
-    StudioProbe.Despawn(1)
-    task.wait(1)
-    StudioProbe.Spawn(1)
-    local reused = StudioProbe.Roster()[1]
-    StudioProbe.instance().Publish("S42")
-    result(
-        "S42",
-        if rawequal(first, reused) then "PASS" else "PARTIAL",
-        string.format(
-            "same_table=%s first=%s reused=%s live=%d "
-                .. "(same_table=false only means the Pool had another free table)",
-            tostring(rawequal(first, reused)),
-            firstTable,
-            tostring(reused),
-            StudioProbe.Count()
-        )
-    )
-    manual(
-        "S42",
-        "the client must print ids_seen=2 distinct=true live=1: two different ids "
-            .. "for one recycled table, and the old id must be nil in getById"
-    )
-end
-
--- ---------------------------------------------------------------------------
--- S43: a client write is caught at the caller's line (debug) and ignored (release)
--- ---------------------------------------------------------------------------
-local function s43()
-    if not want("S43") then
-        return
-    end
-    StudioProbe.Clear()
-    StudioProbe.Spawn(1)
-    StudioProbe.instance().Publish("S43")
-    local stats = Replication.stats()
-    if BUILD == "debug" then
-        result(
-            "S43",
-            if stats.audits > 0 then "PASS" else "PARTIAL",
-            string.format("audits=%d build=debug", stats.audits)
-        )
-    else
-        skip("S43", "release keeps no shadow, so there is nothing to audit")
-    end
-    manual(
-        "S43",
-        if BUILD == "debug"
-            then "the client write must raise with the client script's own line as "
-                .. "the top frame; the server's audits count must stay 0 for it, "
-                .. "because a debug client refuses before sending"
-            else "the client write must be ignored silently, and the value on "
-                .. "screen must keep tracking the server"
-    )
-end
-
--- ---------------------------------------------------------------------------
--- S45: startup ordering -- every object seen exactly once
--- ---------------------------------------------------------------------------
-local function s45()
-    if not want("S45") then
-        return
-    end
-    StudioProbe.Clear()
-    StudioProbe.Spawn(20)
-    StudioProbe.instance().Publish("S45")
-    result(
-        "S45",
-        if StudioProbe.Count() == 20 then "PASS" else "FAIL",
-        string.format("server_spawned=20 live=%d", StudioProbe.Count())
-    )
-    manual(
-        "S45",
-        "each client's first onEach burst must be exactly 20 entries with no id "
-            .. "repeated; a duplicate id means the snapshot was delivered twice"
-    )
-end
-
--- ---------------------------------------------------------------------------
--- S47: Ready spam, and a large world whose snapshot spans many frames
--- ---------------------------------------------------------------------------
-local function s47()
-    if not want("S47") then
-        return
-    end
-    StudioProbe.Clear()
-    -- 500+ objects with the default chunk of 50 means at least 10 chunks, so the
-    -- snapshot spans at least 10 Heartbeats. That is what makes a "late join" into
-    -- a mid-snapshot observation without needing to disconnect anyone.
-    local baseline = StudioProbe.Count()
-    StudioProbe.Spawn(520)
-    StudioProbe.instance().Publish("S47")
-    local stats = Replication.stats()
-    result(
-        "S47",
-        if StudioProbe.Count() >= 520 then "PASS" else "FAIL",
-        string.format(
-            "baseline=%d spawned=520 live=%d chunks_at_50=%d droppedForSyncing=%d "
-                .. "build=%s",
-            baseline,
-            StudioProbe.Count(),
-            math.ceil(520 / 50),
-            stats.droppedForSyncing,
-            BUILD
-        )
-    )
-    manual(
-        "S47",
-        "press Play now with both clients: each client's onEach must reach "
-            .. "client_count=520 and no client may print 'unknown replication op'. "
-            .. "A local server cannot disconnect one client mid-snapshot, so the "
-            .. "chunked snapshot above stands in for that case"
-    )
-    manual(
-        "S47.1",
-        "a real disconnect-and-rejoin cannot be done in a local Play session; run "
-            .. "this session again and rejoin, but note it is not the same as a "
-            .. "mid-snapshot leave, which is only covered by the chunked snapshot"
-    )
-    manual(
-        "S47.2",
-        "Ready spam: the client script fires the Ready remote in a loop for 5 s; "
-            .. "the server must stay responsive (ticks keeps rising) and no "
-            .. "duplicate replica may appear"
-    )
-end
-
--- ---------------------------------------------------------------------------
--- S46: 1,000 objects at 20 Hz
--- ---------------------------------------------------------------------------
-local function s46()
-    if not want("S46") then
-        return
-    end
-    StudioProbe.Clear()
-    StudioProbe.Spawn(1000)
-    StudioProbe.instance().Publish("S46")
-    local baseline = StudioProbe.Count()
-    -- 20 Hz for 4 s: 80 passes over 1,000 objects = 80,000 instrumented writes.
-    local passes = 0
-    local connection
-    local accumulator = 0
-    connection = RunService.Heartbeat:Connect(function(dt)
-        accumulator += dt
-        if accumulator < 1 / 20 then
-            return
+        since += dt
+        if since >= 1 / 20 then
+            since = 0
+            passes += 1
+            StudioProbe.Loop(1000, 1)
+            StudioProbe.instance():Publish("S46")
         end
-        accumulator = 0
-        passes += 1
-        StudioProbe.Loop(1000, 1)
-        StudioProbe.instance().Publish("S46")
     end)
-    local frames = frameStats(4)
-    connection:Disconnect()
-    local stats = Replication.stats()
-    result(
-        "S46",
-        if passes >= 60 and stats.objects >= 1000 then "PASS" else "PARTIAL",
-        string.format(
-            "baseline=%d objects=%d passes=%d writes=%d %s %s",
-            baseline,
-            stats.objects,
-            passes,
-            passes * 1000,
-            frames,
-            liveStats()
+    return function(): ()
+        connection:Disconnect()
+        local mean = if samples > 0 then total / samples else 0
+        onStop(
+            string.format(
+                "passes=%d writes=%d frames=%d mean_ms=%.2f worst_ms=%.2f",
+                passes,
+                passes * 1000,
+                samples,
+                mean * 1000,
+                worst * 1000
+            )
         )
-    )
-    manual(
-        "S46",
-        "record the server and client frame times above, then rebuild with "
-            .. "--!native on the generated runtime and compare; a millisecond-plus "
-            .. "jump means batches are being rebuilt per player"
-    )
+    end
 end
 
 -- ---------------------------------------------------------------------------
--- S48: memory over 10 minutes of churn
+-- The checks
 -- ---------------------------------------------------------------------------
-local function s48()
-    if not want("S48") then
-        return
+local function defineChecks(): { ProbeProtocol.Check }
+    local checks: { ProbeProtocol.Check } = {}
+    local agree = ProbeProtocol.agree
+    local perClient = ProbeProtocol.perClient
+
+    if wanted("S39") then
+        table.insert(checks, {
+            id = "S39",
+            needsClients = true,
+            act = function()
+                StudioProbe.Clear()
+                StudioProbe.Spawn(3)
+                StudioProbe.Damage(1, 40)
+                StudioProbe.instance():Publish("S39")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 3 and Replication.stats().objects >= 4
+            end,
+            judge = function(replies, missed): (string, string)
+                local stats = Replication.stats()
+                local verdict, detail =
+                    agree(replies, StudioProbe.Count() == 3 and stats.objects >= 4 and not missed)
+                return verdict,
+                    string.format(
+                        "%s server_live=%d server_objects=%d build=%s client_count=%s",
+                        detail,
+                        StudioProbe.Count(),
+                        stats.objects,
+                        BUILD,
+                        perClient(replies, "client_count")
+                    )
+            end,
+            manual = {
+                "expand any raised error: its top frame must be the client script line, "
+                    .. "never Replication.luau",
+            },
+        })
     end
-    StudioProbe.Clear()
-    StudioProbe.Spawn(10)
-    StudioProbe.instance().Publish("S48")
-    result(
-        "S48",
-        "PASS",
-        string.format("prepared live=%d churn_per_second=10 (10 created, 10 destroyed)",
-            StudioProbe.Count())
-    )
-    manual(
-        "S48",
-        "leave this session running for 10 minutes and watch the Developer Console "
-            .. "memory; the probe churns 10 objects/second in the meantime. Expect a "
-            .. "plateau, not a climb"
-    )
+
+    if wanted("S40") then
+        table.insert(checks, {
+            id = "S40",
+            needsClients = true,
+            act = function()
+                StudioProbe.Clear()
+                StudioProbe.Spawn(5)
+                StudioProbe.instance():Publish("S40")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 5
+            end,
+            judge = function(replies, missed): (string, string)
+                local verdict, detail = agree(replies, StudioProbe.Count() == 5 and not missed)
+                return verdict,
+                    string.format("%s live=%d seen=%s", detail, StudioProbe.Count(), perClient(replies, "seen"))
+            end,
+        })
+        table.insert(checks, {
+            id = "S40b",
+            needsClients = true,
+            act = function()
+                StudioProbe.Despawn(2)
+                StudioProbe.instance():Publish("S40")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 3
+            end,
+            judge = function(replies, missed): (string, string)
+                local verdict, detail = agree(replies, StudioProbe.Count() == 3 and not missed)
+                return verdict,
+                    string.format(
+                        "%s live=%d removed=%s dangling=%s",
+                        detail,
+                        StudioProbe.Count(),
+                        perClient(replies, "removed"),
+                        perClient(replies, "dangling")
+                    )
+            end,
+            manual = {
+                "a client joining now must get only the 3 live enemies; the two destroyed "
+                    .. "ids must never appear in its first snapshot",
+            },
+        })
+    end
+
+    -- S41 is wholly server-side and captures its values so `judge` reports the real
+    -- numbers rather than a second, inconsistent line.
+    if wanted("S41") then
+        if BUILD ~= "debug" then
+            table.insert(checks, {
+                id = "S41",
+                needsClients = false,
+                act = function() end,
+                judge = function(_replies, _missed, _extra): (string, string)
+                    return "SKIP", "the auditor and the shadow table exist only in a debug build"
+                end,
+            })
+        else
+            local desyncBefore, desyncInstrumented, desyncAlias = 0, 0, 0
+            table.insert(checks, {
+                id = "S41",
+                needsClients = false,
+                act = function()
+                    StudioProbe.Clear()
+                    StudioProbe.Spawn(1)
+                    StudioProbe.instance():Publish("S41")
+                    desyncBefore = Replication.stats().desyncs
+                    -- Instrumented writes first: these must stay silent.
+                    StudioProbe.Damage(1, 10)
+                    StudioProbe.Loop(1, 5)
+                    Replication.flush()
+                    -- The counter moves in `audit`, not `flush`: reading it after a
+                    -- flush reports whatever the last scheduled audit found.
+                    Replication.audit()
+                    desyncInstrumented = Replication.stats().desyncs
+                    -- Then the deliberate alias, from plain Luau: the only write in
+                    -- this file the collector is supposed to miss.
+                    local alias = StudioProbe.Roster()[1]
+                    alias.hp = 5
+                    Replication.flush()
+                    Replication.audit()
+                    desyncAlias = Replication.stats().desyncs
+                end,
+                judge = function(_replies, _missed, _extra): (string, string)
+                    local silent = desyncInstrumented == desyncBefore
+                    local warned = desyncAlias == desyncInstrumented + 1
+                    local verdict = if silent and warned
+                        then "PASS"
+                        elseif desyncAlias > desyncInstrumented then "PARTIAL"
+                        else "FAIL"
+                    return verdict,
+                        string.format(
+                            "desyncs_before=%d after_instrumented=%d after_alias=%d "
+                                .. "instrumented_silent=%s alias_warned=%s build=debug",
+                            desyncBefore,
+                            desyncInstrumented,
+                            desyncAlias,
+                            tostring(silent),
+                            tostring(warned)
+                        )
+                end,
+            })
+        end
+    end
+
+    if wanted("S42") then
+        table.insert(checks, {
+            id = "S42",
+            needsClients = true,
+            act = function()
+                StudioProbe.Clear()
+                StudioProbe.Spawn(1)
+                StudioProbe.instance():Publish("S42")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 1
+            end,
+            judge = function(replies, missed): (string, string)
+                local verdict, detail = agree(replies, StudioProbe.Count() == 1 and not missed)
+                return verdict, string.format("%s ids_seen=%s", detail, perClient(replies, "ids_seen"))
+            end,
+        })
+        table.insert(checks, {
+            id = "S42b",
+            needsClients = true,
+            act = function()
+                StudioProbe.Despawn(1)
+                StudioProbe.instance():Publish("S42")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 0
+            end,
+            judge = function(replies, missed): (string, string)
+                local verdict, detail = agree(replies, StudioProbe.Count() == 0 and not missed)
+                return verdict, string.format("%s removed=%s", detail, perClient(replies, "removed"))
+            end,
+        })
+        table.insert(checks, {
+            id = "S42c",
+            needsClients = true,
+            act = function()
+                StudioProbe.Spawn(1)
+                StudioProbe.instance():Publish("S42")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 1
+            end,
+            judge = function(replies, missed): (string, string)
+                local verdict, detail = agree(replies, StudioProbe.Count() == 1 and not missed)
+                return verdict,
+                    string.format(
+                        "%s distinct_ids=%s live=%d (a pooled recycle is two ids on the wire)",
+                        detail,
+                        perClient(replies, "distinct_ids"),
+                        StudioProbe.Count()
+                    )
+            end,
+        })
+    end
+
+    if wanted("S43") then
+        table.insert(checks, {
+            id = "S43",
+            needsClients = true,
+            act = function()
+                StudioProbe.Clear()
+                StudioProbe.Spawn(1)
+                StudioProbe.instance():Publish("S43")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 1
+            end,
+            judge = function(replies, missed): (string, string)
+                -- Debug refuses locally, so the server records no audit; release
+                -- ignores locally, so the server's value must not move. Either way
+                -- the server's own state is untouched.
+                local stats = Replication.stats()
+                local verdict, detail =
+                    agree(replies, StudioProbe.Count() == 1 and stats.audits == 0 and not missed)
+                return verdict,
+                    string.format(
+                        "%s build=%s server_audits=%d server_desyncs=%d client_readonly=%s",
+                        detail,
+                        BUILD,
+                        stats.audits,
+                        stats.desyncs,
+                        perClient(replies, "readonly")
+                    )
+            end,
+            manual = {
+                if BUILD == "debug"
+                    then "the raise's top frame must be the client script line, and the server must log no audit for it"
+                    else "the write must be ignored silently and the value on screen must keep tracking the server",
+            },
+        })
+    end
+
+    if wanted("S45") then
+        table.insert(checks, {
+            id = "S45",
+            needsClients = true,
+            act = function()
+                StudioProbe.Clear()
+                StudioProbe.Spawn(20)
+                StudioProbe.instance():Publish("S45")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 20
+            end,
+            judge = function(replies, missed): (string, string)
+                local verdict, detail = agree(replies, StudioProbe.Count() == 20 and not missed)
+                return verdict,
+                    string.format("%s spawned=20 duplicates=%s", detail, perClient(replies, "duplicates"))
+            end,
+        })
+    end
+
+    if wanted("S47") then
+        table.insert(checks, {
+            id = "S47",
+            needsClients = true,
+            act = function()
+                StudioProbe.Clear()
+                -- 520 at the default chunk of 50 is 11 chunks, so the snapshot is
+                -- observably spread over many frames -- the reproducible stand-in for
+                -- a client that arrives mid-snapshot.
+                StudioProbe.Spawn(520)
+                StudioProbe.instance():Publish("S47")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 520
+            end,
+            judge = function(replies, missed): (string, string)
+                local stats = Replication.stats()
+                local verdict, detail = agree(replies, StudioProbe.Count() == 520 and not missed)
+                return verdict,
+                    string.format(
+                        "%s spawned=520 chunks_at_50=11 droppedForSyncing=%d client_count=%s",
+                        detail,
+                        stats.droppedForSyncing,
+                        perClient(replies, "client_count")
+                    )
+            end,
+            manual = {
+                "Ready spam: the client fires the Ready remote in a loop for 5 s during the "
+                    .. "snapshot; the server must stay responsive and create no duplicate replica",
+                "a mid-snapshot disconnect cannot be produced in a local Play session; the "
+                    .. "520-object chunked snapshot is the stand-in -- do not record it as a rejoin test",
+                "wait until the server prints READY (or WAITING) before closing or rejoining a "
+                    .. "client, or the run you are testing never started",
+            },
+        })
+    end
+
+    if wanted("S46") then
+        table.insert(checks, {
+            id = "S46",
+            needsClients = true,
+            act = function()
+                StudioProbe.Clear()
+                StudioProbe.Spawn(1000)
+                StudioProbe.instance():Publish("S46")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 1000
+            end,
+            drive = startLoad,
+            judge = function(replies, missed, extra): (string, string)
+                -- `fast_enough` is parsed out of the stop report so the threshold is
+                -- applied to a measured number rather than to a variable the load
+                -- wrote behind the judge's back.
+                local passes = tonumber(string.match(extra, "passes=(%d+)") or "0") or 0
+                local verdict, detail =
+                    agree(replies, StudioProbe.Count() == 1000 and passes >= 60 and not missed)
+                return verdict,
+                    string.format(
+                        "%s objects=1000 %s client_mean_ms=%s build=%s",
+                        detail,
+                        extra,
+                        perClient(replies, "mean_ms"),
+                        BUILD
+                    )
+            end,
+        })
+    end
+
+    return checks
 end
 
 -- ---------------------------------------------------------------------------
 -- Main
 -- ---------------------------------------------------------------------------
-task.wait(1)
-
+-- The spawner's Startup has already run by the time this Script does, so its enemy
+-- is cleared here; `DisableSpawner` stops the timer that would add more.
+task.wait(0)
 if DISABLE_SPAWNER then
-    -- The spawner's own Startup already ran (Mint.started precedes this script), so
-    -- its single enemy is cleared with the rest.
     StudioProbe.Clear()
 end
 
 print(
     string.format(
-        "PROBE build=%s debug=%s only=%s",
+        "PROBE build=%s debug=%s expected_clients=%d only=%s",
         BUILD,
         tostring(Replication.isDebug()),
+        EXPECTED_CLIENTS,
         if ONLY == "" then "all" else ONLY
     )
 )
+print(
+    string.format(
+        "PROBE attributes: ExpectedClients=%s DisableSpawner=%s Only=%s CheckLimit=%ds WaitReport=%ds",
+        if EXPECTED_CLIENT_ATTRIBUTE == nil
+            then "(unset, defaulting to 2 -- set it in Studio for sessions B and C)"
+            else tostring(EXPECTED_CLIENT_ATTRIBUTE),
+        tostring(DISABLE_SPAWNER),
+        if ONLY == "" then "(unset)" else ONLY,
+        CHECK_LIMIT,
+        WAIT_REPORT
+    )
+)
+if EXPECTED_CLIENTS == 0 then
+    print("PROBE note: ExpectedClients=0, so the run will not wait for any client")
+end
+print("PROBE state: " .. liveKeys())
 
-s39()
-s40()
-s41()
-s42()
-s43()
-s45()
-s47()
-s46()
-s48()
+for _, player in ipairs(Players:GetPlayers()) do
+    attach(player)
+end
 
-print("PROBE done; paste this whole Output window back")
+local checks = defineChecks()
+local early: { ProbeProtocol.Check } = {}
+local lockstep: { ProbeProtocol.Check } = {}
+for _, check in ipairs(checks) do
+    if check.needsClients then
+        table.insert(lockstep, check)
+    else
+        table.insert(early, check)
+    end
+end
+
+-- Server-only checks first: they need no client, so a broken bus shows up as a
+-- broken bus rather than as a check that never begins.
+for _, check in ipairs(early) do
+    protocol.run(check)
+end
+
+if #lockstep > 0 then
+    if EXPECTED_CLIENTS > 0 then
+        protocol.awaitClients()
+    end
+    for _, check in ipairs(lockstep) do
+        protocol.run(check)
+    end
+end
+
+-- S48 is a MANUAL session: it only sets the world up.
+if wanted("S48") then
+    StudioProbe.Clear()
+    StudioProbe.Spawn(10)
+    StudioProbe.instance():Publish("S48")
+    protocol.record("S48", "MANUAL", string.format("prepared live=%d churn=10/s", StudioProbe.Count()))
+    protocol.manual(
+        "MANUAL S48: leave this session running for 10 minutes and watch the Developer "
+            .. "Console memory; the probe churns 10 objects/second. Expect a plateau, not a climb."
+    )
+end
+
+-- ---------------------------------------------------------------------------
+-- The block the owner pastes
+-- ---------------------------------------------------------------------------
+for _, line in ipairs(protocol.summary()) do
+    print(line)
+end
+print("PROBE done; paste the PROBE SUMMARY block, plus any red errors")
