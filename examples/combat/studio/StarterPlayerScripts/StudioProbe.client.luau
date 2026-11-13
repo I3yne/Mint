@@ -36,6 +36,7 @@ local Enemy = EnemyModule
 type EnemyReplica = EnemyModule.EnemyReplica
 local StudioProbe = require(Shared.server.StudioProbeReplica)
 local Replication = require(Shared.Mint.Replication)
+local Mint = require(Shared.Mint.Mint)
 local ProbeBus = require(ReplicatedStorage:WaitForChild("StudioProbeShared").ProbeBus)
 
 local player = Players.LocalPlayer
@@ -107,19 +108,38 @@ end
 -- ---------------------------------------------------------------------------
 -- The bus
 -- ---------------------------------------------------------------------------
+-- The server creates the remote, and a client's LocalScript can run first: the two
+-- halves start in the same frame, and nothing orders them. `remote(false)` does not
+-- create and does not wait, so calling it once would let the client bail on frame 1
+-- and report "no bus" for a bus that appears a frame later. Wait for it, with a
+-- bounded limit and a clear message, because a genuinely missing remote is a
+-- different problem from a slow one.
 local bus = ProbeBus.remote(false)
-
 if bus == nil then
-    -- The server creates the remote; a client that cannot see it will never be
-    -- asked to do anything. Say so loudly rather than going quiet.
-    warn("PROBE: no ProbeBus remote in ReplicatedStorage -- is Rojo serving studio.project.json?")
-    return
+    local folder = ReplicatedStorage:WaitForChild("MintStudioProbe", 30)
+    if folder == nil then
+        warn(
+            "PROBE: no MintStudioProbe folder after 30s -- is Rojo serving studio.project.json? "
+                .. "The client cannot take part without it."
+        )
+        return
+    end
+    local remote = folder:WaitForChild("ProbeBus", 15)
+    if remote == nil then
+        warn("PROBE: MintStudioProbe exists but has no ProbeBus remote; the server half did not run")
+        return
+    end
+    bus = remote
 end
+
+-- Past the guard above, `bus` cannot be nil, but the type still says it can. One
+-- cast here keeps every later `bus:FireServer` clean.
+local wire: RemoteEvent = bus :: RemoteEvent
 
 --- Send on the probe's own bus. The kind is the `Kind` union, not `string`, so a
 --- typo in a message name is a type error rather than a silently ignored packet.
 local function send(kind: ProbeBus.Kind, check: string, step: number, payload: { [string]: any }?)
-    bus:FireServer(ProbeBus.message(kind, check, step, payload))
+    wire:FireServer(ProbeBus.message(kind, check, step, payload))
 end
 
 -- ---------------------------------------------------------------------------
@@ -140,6 +160,14 @@ local heartbeat = RunService.Heartbeat:Connect(function(dt: number)
     end
 end)
 
+--- `Mint.started` flips once the client's Mint runtime has run its startup phases.
+--- Requiring the module is not the same thing: a client can hold the object for
+--- frames before `started` is true, and every scheduled handler is queued until it
+--- is. Mirrors the same check in `Mint.after` (Mint.luau:111).
+local function mintStarted(): boolean
+    return (Mint :: any).started == true
+end
+
 local function awaitedSnapshot(): boolean
     -- "First snapshot finished" is either the explicit SNAPSHOT_DONE (which the
     -- runtime does not expose as a signal) or the observable consequence: the probe's
@@ -155,8 +183,13 @@ local announced = 0
 while true do
     local elapsed = os.clock() - startedAt
     local loaded = game:IsLoaded()
+    local started = mintStarted()
     local snapshot = awaitedSnapshot()
-    local settled = elapsed >= SETTLE_MINIMUM and healthyFor >= HEALTHY_STREAK and snapshot and loaded
+    local settled = elapsed >= SETTLE_MINIMUM
+        and healthyFor >= HEALTHY_STREAK
+        and started
+        and snapshot
+        and loaded
     if settled then
         break
     end
@@ -164,10 +197,11 @@ while true do
         announced = os.clock()
         print(
             string.format(
-                "PROBE client settling: t=%.1fs loaded=%s snapshot=%s healthy=%.1fs/%.0fs "
+                "PROBE client settling: t=%.1fs loaded=%s mint=%s snapshot=%s healthy=%.1fs/%.0fs "
                     .. "(a hitch >%.0fms restarts the streak)",
                 elapsed,
                 tostring(loaded),
+                tostring(started),
                 tostring(snapshot),
                 healthyFor,
                 HEALTHY_STREAK,
@@ -181,11 +215,12 @@ heartbeat:Disconnect()
 
 print(
     string.format(
-        "PROBE client ready: player=%s build=%s settle=%.1fs loaded=%s snapshot=%s",
+        "PROBE client ready: player=%s build=%s settle=%.1fs loaded=%s mint=%s snapshot=%s",
         player.Name,
         Build,
         os.clock() - startedAt,
         tostring(game:IsLoaded()),
+        tostring(mintStarted()),
         tostring(awaitedSnapshot())
     )
 )
@@ -399,7 +434,7 @@ end
 -- message cannot double-measure.
 local armedCheck, armedStep = "", 0
 
-bus.OnClientEvent:Connect(function(raw: any)
+wire.OnClientEvent:Connect(function(raw: any)
     local message = ProbeBus.accept(raw)
     if message == nil then
         return
