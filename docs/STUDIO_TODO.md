@@ -1562,6 +1562,24 @@ the Ready handshake under test).
    Armed and Result is unbounded, because those are paced by a human and a client's
    frame budget.
 
+### The six messages
+
+One `RemoteEvent`, `(kind, check, step, payload)`. `step` is the per-check sequence:
+a straggler from the previous check carries an older number and is dropped.
+
+| message | direction | meaning |
+|---|---|---|
+| `Ready` | client → server | settled: loaded, Mint started, snapshot applied, 15 s with 10 healthy seconds |
+| `Prepare` | server → client | connect this check's listeners; payload carries `expected=N` |
+| `Armed` | client → server | listeners connected, ready for the server's action |
+| `Collect` | server → client | the server has acted and its own state settled; measure now |
+| `Result` | client → server | measured values plus a `verdict` of `PASS`/`FAIL`/`PARTIAL` |
+| `Abort` | server → client | the settle limit was hit; stop waiting (a `Collect` still follows) |
+
+There is no hello and no goodbye. `Ready` carries everything the server needs, and
+`Players.PlayerRemoving` is the authoritative departure signal — a client that crashes
+cannot send a courtesy message, so the protocol must not depend on one.
+
 ### The two attributes you set in Studio
 
 Rojo 7.7 cannot express Script **Attributes** in a project file (it rejects
@@ -1595,6 +1613,10 @@ the folder in that path is the `.mint` file's folder under `src/` — not the wo
 | client reads the runtime | `require(game:GetService("ReplicatedStorage").SharedContent.Mint.Replication)` |
 | server requires the class | `require(game:GetService("ServerScriptService").ServerCode.server.Enemy)` |
 | server requires the probe | `require(game:GetService("ServerScriptService").ServerCode.server.StudioProbe)` |
+
+The probe Script uses exactly the last line (`ServerCode.server.StudioProbe`); the
+generated `StudioProbe` class reaches `Enemy` as `script.Parent.Enemy`, which is the
+same folder from the other side.
 
 The class id the probe uses for `Replication.removed` — **1004962635** for `Enemy` —
 is copied from the generated `describe(...)` call. Do not guess it:
