@@ -212,7 +212,11 @@ On a client, `Enemy` is the generated facade and its surface is the replica type
 `Enemy.new()` and no server method: those are `MINT1010`. A replica's fields are set
 before `Added` fires, and every signal from a batch fires after the whole batch has
 been applied, so a handler never sees a half-updated world. A write to a replica
-raises at the caller's line in debug and is ignored in release.
+raises at the caller's line in debug. In release a replica is a plain table, so a write
+changes only that client's copy: it is not sent to the server, the server never reads
+it, and the local value stays until the server next updates that field (the next
+update overwrites it). Never trust client memory for server state (see
+[REPLICATION_R2.md](REPLICATION_R2.md) §6).
 
 Ids are positive integers assigned by the server. A recycled pooled instance gets a
 new id, so a client never sees the old object's updates arrive on the new one.

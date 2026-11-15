@@ -76,9 +76,9 @@ export type Protocol = {
     --- Run one check through the lockstep. Returns the verdict.
     run: (check: Check) -> (string, string),
     --- Record a line without running a check (SKIP, MANUAL).
-    record: (id: string, verdict: string, detail: string) -> (),
+    record: (id: string, verdict: string, detail: string, lines: { string }?) -> (),
     manual: (line: string) -> (),
-    results: () -> { { id: string, verdict: string, detail: string } },
+    results: () -> { { id: string, verdict: string, detail: string, lines: { string } } },
     manuals: () -> { string },
     summary: () -> { string },
     totals: () -> Stats,
@@ -136,7 +136,9 @@ function Protocol.new(options: Options): Protocol
     local order: { Participant } = {}
     local byName: { [string]: Participant } = {}
     local steps: { [string]: number } = {}
-    local all: { { id: string, verdict: string, detail: string } } = {}
+    -- `lines` holds per-client detail under a check: the failing sub-criterion and
+    -- the observed vs expected values, plus the client's ring buffer on FAIL/PARTIAL.
+    local all: { { id: string, verdict: string, detail: string, lines: { string } } } = {}
     local manualLines: { string } = {}
 
     -- Built as `any` and cast once at the end: the object holds closures that
@@ -181,9 +183,15 @@ function Protocol.new(options: Options): Protocol
         return steps[check]
     end
 
-    local function record(id: string, verdict: string, detail: string)
-        table.insert(all, { id = id, verdict = verdict, detail = detail })
+    local function record(id: string, verdict: string, detail: string, lines: { string }?)
+        -- One typed local, so `lines or {}` is a single `{ string }` and not a union
+        -- the declared `all` element type rejects.
+        local kept: { string } = lines or {}
+        table.insert(all, { id = id, verdict = verdict, detail = detail, lines = kept })
         log(string.format("RESULT %s: %s %s", id, verdict, detail))
+        for _, line in ipairs(lines or {}) do
+            log(line)
+        end
     end
 
     --- Block until every listed participant has `field` true, or has left.
@@ -340,7 +348,7 @@ function Protocol.new(options: Options): Protocol
             end
             detail = string.format("%s; %d client(s) left mid-check", detail, lost)
         end
-        record(id, verdict, detail)
+        record(id, verdict, detail, Protocol.clientLines(reporting, verdict, Protocol.lastServerOk == false))
         for _, line in ipairs(check.manual or {}) do
             table.insert(manualLines, string.format("MANUAL %s: %s", id, line))
         end
@@ -371,6 +379,9 @@ function Protocol.new(options: Options): Protocol
         )
         for _, entry in ipairs(all) do
             table.insert(lines, string.format("RESULT %s: %s %s", entry.id, entry.verdict, entry.detail))
+            for _, line in ipairs(entry.lines) do
+                table.insert(lines, line)
+            end
         end
         for _, line in ipairs(manualLines) do
             table.insert(lines, line)
@@ -518,10 +529,63 @@ function Protocol.new(options: Options): Protocol
     return self :: Protocol
 end
 
+--- Per-client lines for one check. A client that passed gets nothing. A client that
+--- did not pass gets its failing sub-criterion (`reason`), observed and expected
+--- values, and its last lines (`tail`, a list of strings the client sends with a
+--- FAIL or PARTIAL). A FAIL with no reason says so, rather than printing nothing.
+function Protocol.clientLines(replies: { Participant }, verdict: string, serverFailed: boolean?): { string }
+    local lines: { string } = {}
+    if verdict == "PASS" then
+        return lines
+    end
+    -- A FAIL can come from the server's own state, which no client reports on. The
+    -- server states that on its own line so the cause is never blank.
+    if serverFailed then
+        table.insert(lines, "  server FAIL: reason=server-state observed=see detail expected=server_ok=true")
+    end
+    for _, entry in ipairs(replies) do
+        local payload = entry.payload
+        local clientVerdict = tostring(payload.verdict)
+        if clientVerdict ~= "PASS" then
+            local reason = tostring(payload.reason or "")
+            if reason == "" then
+                reason = "MISSING-REASON"
+            end
+            table.insert(
+                lines,
+                string.format(
+                    "  client %s %s: reason=%s observed=%s expected=%s",
+                    entry.name,
+                    clientVerdict,
+                    reason,
+                    tostring(payload.observed or "-"),
+                    tostring(payload.expected or "-")
+                )
+            )
+            if type(payload.tail) == "string" and payload.tail ~= "" then
+                -- Split on the separator the client joined with. Plain gmatch, so this
+                -- runs the same on Lune and Roblox.
+                local parts: { string } = {}
+                for piece in string.gmatch(payload.tail .. " | ", "(.-) | ") do
+                    table.insert(parts, piece)
+                end
+                table.insert(lines, string.format("  client %s last %d lines:", entry.name, #parts))
+                for _, text in ipairs(parts) do
+                    table.insert(lines, "    " .. text)
+                end
+            end
+        end
+    end
+    return lines
+end
+
 --- Aggregate a check's per-client payloads. Passes only if the server's own state
 --- and every client agree: one dissenter is a FAIL, because the point of the round
 --- is agreement, not a majority.
 function Protocol.agree(replies: { Participant }, serverOk: boolean): (string, string)
+    -- One check is judged at a time, so one slot is enough; `new` reads it when it
+    -- builds that check's per-client lines.
+    Protocol.lastServerOk = serverOk
     local failed, partial, passing = 0, 0, 0
     for _, entry in ipairs(replies) do
         local verdict = tostring(entry.payload.verdict)

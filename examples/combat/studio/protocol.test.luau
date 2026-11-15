@@ -502,6 +502,67 @@ do
     check(text:find("TOTALS: PASS=1 SKIP=1", 1, true) ~= nil, "and totals them")
 end
 
+-- Scenario: every FAIL/PARTIAL says why
+-- ---------------------------------------------------------------------------
+do
+    print("[scenario] per-client reasons")
+    local world = newWorld(1)
+    local replies = {
+        { name = "Alpha", payload = { verdict = "PASS" } },
+        { name = "Bravo", payload = {
+            verdict = "FAIL", reason = "arrived", observed = "2", expected = "3",
+            tail = "[EnemyView] enemy 1 arrived | [EnemyView] enemy 2 arrived",
+        } },
+        { name = "Charlie", payload = { verdict = "FAIL" } },
+    }
+    local lines = ProbeProtocol.clientLines(replies, "FAIL", false)
+    local text = table.concat(lines, "\n")
+    check(text:find("client Bravo FAIL: reason=arrived observed=2 expected=3", 1, true) ~= nil,
+        "a failing client's reason, observed and expected values are printed")
+    check(text:find("client Alpha", 1, true) == nil, "a client that passed prints nothing")
+    check(text:find("[EnemyView] enemy 2 arrived", 1, true) ~= nil, "a failing client's last lines are printed")
+    -- Negative control: a FAIL with no reason must say MISSING-REASON, not be silent.
+    check(text:find("client Charlie FAIL: reason=MISSING-REASON", 1, true) ~= nil,
+        "a FAIL with no reason is marked MISSING-REASON, not left blank")
+    -- A PASS check prints no per-client detail at all.
+    check(#ProbeProtocol.clientLines(replies, "PASS", false) == 0, "a PASS check prints no client lines")
+    -- Server-side FAIL gets its own line, so the cause is never blank.
+    local serverLines = ProbeProtocol.clientLines({}, "FAIL", true)
+    check(#serverLines == 1 and serverLines[1]:find("server FAIL", 1, true) ~= nil,
+        "a server-side FAIL gets a server line")
+end
+
+-- Scenario: the client output budget and the ring buffer
+-- ---------------------------------------------------------------------------
+do
+    print("[scenario] client output budget")
+    local ProbeLog = loadModule("studio/shared/ProbeLog.luau", {})
+    local log = ProbeLog.new()
+    -- The ring keeps the last RING_SIZE lines and no more, oldest dropped first.
+    for index = 1, 80 do
+        ProbeLog.line(log, "line " .. index, false)
+    end
+    local tail = ProbeLog.tail(log)
+    check(#tail == ProbeLog.RING_SIZE, "the ring holds exactly RING_SIZE lines")
+    check(tail[1] == "line 31" and tail[#tail] == "line 80", "the ring keeps the newest lines, oldest dropped")
+    check(log.suppressed == 80 and log.emitted == 0, "lines that were not emitted are counted, not printed")
+    -- A per-replica line is allowed up to the limit and no further.
+    check(ProbeLog.perReplicaAllowed(ProbeLog.PER_REPLICA_LIMIT), "per-replica lines print at the limit")
+    check(not ProbeLog.perReplicaAllowed(ProbeLog.PER_REPLICA_LIMIT + 1), "per-replica lines stop above the limit")
+    check(not ProbeLog.perReplicaAllowed(1000), "a 1000-object world prints a count, not 1000 lines")
+    -- A fresh check starts with an empty ring; its counters are kept for the run.
+    ProbeLog.resetRing(log)
+    check(#ProbeLog.tail(log) == 0, "a new check starts with an empty ring")
+    check(log.suppressed == 80, "the run-wide counters survive a ring reset")
+    -- Negative control: the same budget with the cap removed would print 1000 lines.
+    -- Asserted here, so a cap that quietly stopped working would be caught.
+    local unbounded = 0
+    for _ = 1, 1000 do
+        if ProbeLog.perReplicaAllowed(1000) then unbounded += 1 end
+    end
+    check(unbounded == 0, "negative control: 1000 replicas never print per-replica lines")
+end
+
 -- ---------------------------------------------------------------------------
 -- The Mint class the probe drives -- moved here from the deleted probe.test.luau
 -- so the gate keeps proving the arithmetic the checks assert on.

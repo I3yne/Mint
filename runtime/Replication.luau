@@ -106,6 +106,10 @@ local specs: { [number]: ClassSpec } = {}
 local specById: { [number]: ClassSpec } = {}
 local remote: any = nil
 local connections: { any } = {}
+-- CPU cost of `Replication.flush`, accumulated between `takeFlushWindow` calls. It
+-- is the server's own work, measured with os.clock, so it can be told apart from
+-- wall-clock frame time, which includes everything else the server does.
+local flushWindow = { flushes = 0, micros = 0, maxMicros = 0, dirty = 0, values = 0 }
 local stats: Stats = {
     objects = 0,
     batches = 0,
@@ -197,15 +201,18 @@ end
 ---
 --- Splitting happens on op boundaries, never mid-op, so the receiver's parse
 --- stays a straight walk. Order is preserved across the pieces.
-local function send(player: any, ops: { any })
-    if #ops == 0 then return end
+--- Split one ops list into the pieces that go on the wire, without sending them. A
+--- list within the limit is its own single piece. The split is a pure function of the
+--- ops, so a flush does it once and every player receives the same pieces: the per-
+--- player rebuild this replaced cost about a third of a flush at four players (bench).
+local function split(ops: { any }): { { any } }
+    if #ops == 0 then return {} end
     if #ops <= maxBatchValues then
-        stats.batches += 1
-        remote:FireClient(player, ops)
-        return
+        return { ops }
     end
+    local pieces: { { any } } = {}
     -- Walk the ops, accumulating whole ops into a piece.
-    local piece = {}
+    local piece: { any } = {}
     local index = 1
     while index <= #ops do
         local op = ops[index]
@@ -228,8 +235,7 @@ local function send(player: any, ops: { any })
         -- first. When a *single* op is larger than the limit (a Create with many
         -- fields), it still goes whole, because half a Create is not a Create.
         if #piece > 0 and #piece + length > maxBatchValues then
-            stats.batches += 1
-            remote:FireClient(player, piece)
+            table.insert(pieces, piece)
             piece = {}
         end
         for offset = 0, length - 1 do
@@ -238,9 +244,22 @@ local function send(player: any, ops: { any })
         index += length
     end
     if #piece > 0 then
+        table.insert(pieces, piece)
+    end
+    return pieces
+end
+
+--- Fire already-split pieces at one player, in order.
+local function sendPieces(player: any, pieces: { { any } })
+    for _, piece in ipairs(pieces) do
         stats.batches += 1
         remote:FireClient(player, piece)
     end
+end
+
+local function send(player: any, ops: { any })
+    if #ops == 0 then return end
+    sendPieces(player, split(ops))
 end
 
 local function broadcastDestroy(record: ServerObject)
@@ -524,8 +543,9 @@ local function filterFor(state: PlayerState, ops: { any }): { any }
 end
 
 --- Flush every class that is due this tick, as one batch per player.
-function Replication.flush()
-    if not started or #dirtyQueue == 0 then return end
+--- Build and send everything queued since the last flush. Returns the number of
+--- queued records and the number of wire values sent (0 when nothing was sent).
+local function flushQueued(): (number, number)
     local queue = dirtyQueue
     dirtyQueue = {}
     local ops = {}
@@ -539,11 +559,18 @@ function Replication.flush()
             end
         end
     end
-    if #ops == 0 then return end
+    if #ops == 0 then return #queue, 0 end
     stats.ops += #queue
+    -- Split once for every player who gets the whole batch.
+    local shared: { { any } } = {}
+    local splitDone = false
     for player, state in pairs(players) do
         if not state.syncing then
-            send(player, ops)
+            if not splitDone then
+                shared = split(ops)
+                splitDone = true
+            end
+            sendPieces(player, shared)
         else
             local filtered = filterFor(state, ops)
             if #filtered > 0 then
@@ -551,6 +578,35 @@ function Replication.flush()
             end
         end
     end
+    return #queue, #ops
+end
+
+function Replication.flush()
+    if not started or #dirtyQueue == 0 then return end
+    local began = os.clock()
+    local dirty, values = flushQueued()
+    local micros = (os.clock() - began) * 1e6
+    flushWindow.flushes += 1
+    flushWindow.micros += micros
+    if micros > flushWindow.maxMicros then flushWindow.maxMicros = micros end
+    flushWindow.dirty += dirty
+    flushWindow.values += values
+end
+
+--- The flush cost since the last call, then reset. `meanMicros` and `maxMicros` are
+--- per flush; `dirtyPerFlush` is the records queued and `valuesPerFlush` the wire
+--- values sent, both per flush. A window with no flushes reports zeros.
+function Replication.takeFlushWindow(): { [string]: number }
+    local w = flushWindow
+    flushWindow = { flushes = 0, micros = 0, maxMicros = 0, dirty = 0, values = 0 }
+    local n = math.max(w.flushes, 1)
+    return {
+        flushes = w.flushes,
+        meanMicros = w.micros / n,
+        maxMicros = w.maxMicros,
+        dirtyPerFlush = w.dirty / n,
+        valuesPerFlush = w.values / n,
+    }
 end
 
 ---------------------------------------------------------------------------

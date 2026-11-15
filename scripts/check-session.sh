@@ -11,6 +11,17 @@
 #              runtime bug behind destroyed=none) -> tests/runtime P4d must FAIL
 #   control D  the splitter's UPDATE mask read from the id slot again -> tests/runtime
 #              P5b must FAIL on op-boundary alignment
+#   release    the same harness on a release build: S43 and S43b must pass with the
+#              release rules (local write allowed, server value unchanged, overwrite),
+#              S41 must be SKIP. The build is read from out/, not assumed.
+#   control E  a probe check that ignores its own assertion (the verdict is forced to
+#              PASS on a FAIL) -> the gate must catch the FAIL it hides
+#   control F  a FAIL with no reason -> the server must print MISSING-REASON and the
+#              gate must refuse it
+#   control G  a client over the output cap (the per-replica print restored) -> the
+#              ProbeLog cap test must fail
+#   control H  the S46 threshold must be loaded/idle, not absolute: the server's loaded
+#              window is made 10x slower than idle -> S46 must FAIL on the ratio
 #
 # Each mutation is asserted to apply (a no-op replacement would otherwise pass) and the
 # runtime file is restored by a trap.
@@ -132,4 +143,94 @@ grep -q "ends on an op boundary" "$tmpbase/ctlD.log" || { echo "FAIL: control D 
 cp "$backup" "$REPL"
 cmp -s "$REPL" "$backup" || { echo "FAIL: runtime file not restored" >&2; exit 1; }
 
-echo "session gate: baseline passes; controls A-D each fail on the specific assertion"
+echo "[6/9] release: the same harness on a release build passes with release rules"
+rel=$(fresh_copy release)
+MINT_BIN="${MINT_BIN:-$ROOT/../../tmp/mint-target/debug/mint}"
+[[ -x "$MINT_BIN" ]] || MINT_BIN="$(cd "$ROOT" && source tools/env.sh >/dev/null 2>&1 && echo "$CARGO_TARGET_DIR/debug/mint")"
+"$MINT_BIN" build "$rel" --mode release >/dev/null 2>&1 || {
+    echo "FAIL: could not build a release copy with $MINT_BIN" >&2; exit 1; }
+grep -q 'mode = "release"' "$rel/out/shared/MintBuildInfo.luau" || {
+    echo "FAIL: the release copy is not a release build" >&2; exit 1; }
+status=0
+(cd "$rel" && CLIENTS=1 "$LUNE" run studio/session.test.luau > "$tmpbase/release.log" 2>&1) || status=$?
+[[ $status -eq 0 ]] || { echo "FAIL: release harness did not pass" >&2; tail -30 "$tmpbase/release.log" >&2; exit 1; }
+grep -q "HARNESS GATE PASS" "$tmpbase/release.log" || { echo "FAIL: no GATE PASS in release" >&2; exit 1; }
+grep -q "RESULT S41: SKIP" "$tmpbase/release.log" || { echo "FAIL: release did not SKIP S41" >&2; exit 1; }
+grep -q "RESULT S43b: PASS" "$tmpbase/release.log" || { echo "FAIL: release S43b did not pass" >&2; exit 1; }
+grep -q "server_unchanged=true" "$tmpbase/release.log" || { echo "FAIL: release S43 did not prove the server value is unchanged" >&2; exit 1; }
+grep -q "RESULT S43: PASS" "$tmpbase/release.log" || { echo "FAIL: release S43 did not pass" >&2; exit 1; }
+grep -c "" "$tmpbase/release.log" >/dev/null
+lines=$(grep -c "" "$tmpbase/release.log")
+[[ $lines -lt 2000 ]] || { echo "FAIL: release client output is $lines lines (cap is 2000 for a full run)" >&2; exit 1; }
+
+echo "[7/9] control E: the server's own state must decide S40's verdict"
+# S40's judge reads the server's own live count (StudioProbe.Count() == 5). This control
+# leaves the settle alone (so the check does not stall) and breaks only the judge's
+# reading of the server state, reporting 4 where the real count is 5. Every client is
+# correct, so the verdict must still be FAIL; if it passed, the judge would not be
+# reading the server's own state.
+dir=$(fresh_copy serverstatectl)
+write "$tmpbase/old.txt" "                local verdict, detail = agree(replies, StudioProbe.Count() == 5 and not missed)
+                return verdict,
+                    string.format(\"%s live=%d seen=%s\", detail, StudioProbe.Count(), perClient(replies, \"seen\"))"
+write "$tmpbase/new.txt" "                local liveSeen = StudioProbe.Count() - 1
+                local verdict, detail = agree(replies, liveSeen == 5 and not missed)
+                return verdict,
+                    string.format(\"%s live=%d seen=%s\", detail, StudioProbe.Count(), perClient(replies, \"seen\"))"
+mutate "$dir/studio/ServerScriptService/StudioProbe.server.luau" "$tmpbase/old.txt" "$tmpbase/new.txt"
+status=0
+(cd "$dir" && CLIENTS=1 "$LUNE" run studio/session.test.luau > "$tmpbase/ctlE.log" 2>&1) || status=$?
+[[ $status -ne 0 ]] || { echo "FAIL: control E passed; a wrong server count did not fail S40" >&2; exit 1; }
+grep -q "RESULT S40: FAIL" "$tmpbase/ctlE.log" || { echo "FAIL: control E did not fail S40 on its verdict" >&2; exit 1; }
+
+echo "[8/9] control F: a FAIL with no reason must be marked MISSING-REASON and the gate must refuse it"
+dir=$(fresh_copy noreasonctl)
+write "$tmpbase/old.txt" "    local count = awaitCount(5, 30)
+    return { verdict = if count >= 5 then \"PASS\" else \"FAIL\", seen = #seen, client_count = count }"
+write "$tmpbase/new.txt" "    local count = awaitCount(5, 30)
+    return { verdict = \"FAIL\", seen = #seen, client_count = count }"
+mutate "$dir/studio/StarterPlayerScripts/StudioProbe.client.luau" "$tmpbase/old.txt" "$tmpbase/new.txt"
+status=0
+(cd "$dir" && CLIENTS=1 "$LUNE" run studio/session.test.luau > "$tmpbase/ctlF.log" 2>&1) || status=$?
+[[ $status -ne 0 ]] || { echo "FAIL: control F passed; a FAIL with no reason was accepted" >&2; exit 1; }
+grep -q "MISSING-REASON" "$tmpbase/ctlF.log" || { echo "FAIL: control F did not print MISSING-REASON" >&2; exit 1; }
+
+echo "[9/9] control G: a client over the output cap must fail the ProbeLog cap test"
+cp "$ROOT/examples/combat/studio/shared/ProbeLog.luau" "$tmpbase/ProbeLog.bak"
+python3 - "$ROOT/examples/combat/studio/shared/ProbeLog.luau" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+old = "function ProbeLog.perReplicaAllowed(count: number): boolean\n    return count <= ProbeLog.PER_REPLICA_LIMIT\nend"
+new = "function ProbeLog.perReplicaAllowed(count: number): boolean\n    return true\nend"
+if text.count(old) != 1:
+    sys.exit(f"control G did not apply: {text.count(old)} matches")
+path.write_text(text.replace(old, new))
+PY
+status=0
+(cd "$ROOT/examples/combat" && "$LUNE" run studio/protocol.test.luau > "$tmpbase/ctlG.log" 2>&1) || status=$?
+cp "$tmpbase/ProbeLog.bak" "$ROOT/examples/combat/studio/shared/ProbeLog.luau"
+[[ $status -ne 0 ]] || { echo "FAIL: control G passed; the output cap is not tested" >&2; exit 1; }
+grep -q "negative control: 1000 replicas never print per-replica lines" "$tmpbase/ctlG.log" || { echo "FAIL: control G did not fail the cap assertion" >&2; exit 1; }
+
+echo "[10/10] control H: S46 must fail when the loaded frame time is far above idle"
+# S46 judges loaded/idle, not an absolute frame time. This control makes the loaded
+# window's frame reading 10x the idle one (the Heartbeat gap inflated inside the load
+# only), so the ratio exceeds RATIO_LIMIT and S46 must FAIL on the ratio itself.
+dir=$(fresh_copy s46ratioctl)
+write "$tmpbase/old.txt" "                mean * 1000,
+                worst * 1000
+            )
+        )"
+write "$tmpbase/new.txt" "                mean * 1000 * 10,
+                worst * 1000 * 10
+            )
+        )"
+mutate "$dir/studio/ServerScriptService/StudioProbe.server.luau" "$tmpbase/old.txt" "$tmpbase/new.txt"
+status=0
+(cd "$dir" && CLIENTS=1 "$LUNE" run studio/session.test.luau > "$tmpbase/ctlH.log" 2>&1) || status=$?
+[[ $status -ne 0 ]] || { echo "FAIL: control H passed; a 10x loaded frame time did not fail S46" >&2; exit 1; }
+grep -q "RESULT S46: FAIL" "$tmpbase/ctlH.log" || { echo "FAIL: control H did not fail S46" >&2; exit 1; }
+grep -q "loaded_ratio=10" "$tmpbase/ctlH.log" || { echo "FAIL: control H did not report the loaded/idle ratio" >&2; exit 1; }
+
+echo "session gate: baseline passes; controls A-H each fail on the specific assertion; release passes"

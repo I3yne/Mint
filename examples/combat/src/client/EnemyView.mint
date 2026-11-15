@@ -5,8 +5,10 @@
 -- replicated fields plus `<Field>Changed` and `Destroyed`.
 --
 -- There is no `Enemy.new()` here and no `Enemy.Damage`; both are server-only and
--- the analyzer will not offer them. Fields are read-only: a write raises in
--- debug with a traceback to the caller, and is silently ignored in release.
+-- the analyzer will not offer them. Fields are read-only in debug: a write raises
+-- with a traceback to the caller. In release a client replica is a plain table, so
+-- a write there changes only this client's copy and is never sent back; the server
+-- never reads client state (docs/REPLICATION_R2.md).
 --
 -- `on Startup()` is a *static* handler, so it cannot touch instance fields
 -- (MINT0313). Everything it needs lives in locals it owns; the instance methods
@@ -15,34 +17,22 @@
 className EnemyView
 
 on Startup()
-    -- `onEach` is the recommended API: it calls back for every replica that
-    -- already exists *and* for every one that arrives later, so it does not
-    -- matter whether this handler ran before or after the snapshot. `Added`
-    -- alone would miss everything already present, and by design the whole
-    -- snapshot is applied before any of those signals fire.
+    -- This handler prints nothing. Per-replica output was 61,001 lines in a
+    -- 1000-object run and buried the RESULT lines; the probe counts what it needs
+    -- instead (StudioProbe.client.luau, budgeted by studio/shared/ProbeLog.luau).
+    -- It still touches the replica facade at load, which is the access that
+    -- scripts/check-replica-facade.sh control B mutates. Keep it: a Startup that
+    -- reads `Enemy` before Replication.start is the Session A failure, and removing
+    -- the access would silently retire the control.
     Enemy.onEach(function(enemy)
-        print(string.format("enemy %d has %d hp", enemy.Id, enemy.hp))
-        -- Per-field change signals carry (new, old).
-        enemy.HpChanged:Connect(function(new, old)
-            print(string.format("enemy %d: %d -> %d", enemy.Id, old, new))
-        end)
-        -- `Destroyed` fires once, after the Destroy op has been applied.
+        -- Connected for every replica from its first moment. Nothing is printed.
         enemy.Destroyed:Connect(function()
-            print(string.format("enemy %d is gone", enemy.Id))
         end)
     end)
-    -- `Added` is the arrival-only signal. `onEach` already covered the objects
-    -- that existed at join, so this is deliberately a second, narrower view: it
-    -- prints arrivals and nothing else.
-    Enemy.Added:Connect(function(enemy)
-        print(string.format("enemy %d arrived", enemy.Id))
+    Enemy.Added:Connect(function(_enemy)
     end)
-    -- `Removed` mirrors `Destroyed` at class granularity. Both exist because one
-    -- is per replica (you have to hold the object) and one is per class.
-    Enemy.Removed:Connect(function(enemy)
-        print(string.format("enemy %d left", enemy.Id))
+    Enemy.Removed:Connect(function(_enemy)
     end)
-    print(string.format("watching %d enemies", Enemy.count()))
 end
 
 -- `count()` and `getAll()` describe the client's own view; they are how a HUD

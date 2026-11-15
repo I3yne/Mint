@@ -51,6 +51,9 @@ local EXPECTED_CLIENTS: number = (EXPECTED_CLIENT_ATTRIBUTE :: number?) or 2
 local DISABLE_SPAWNER: boolean = script:GetAttribute("DisableSpawner") ~= false
 --- "" runs every check this build can run; "S39,S41" runs just those.
 local ONLY: string = (script:GetAttribute("Only") :: string?) or ""
+-- "virtual" only under the Lune harness, whose os.clock does not advance inside a
+-- flush. Absent in Studio, where os.clock is real CPU time.
+local RUNTIME_LUNE_VIRTUAL: boolean = (script:GetAttribute("ClockKind") :: string?) == "virtual"
 --- Per-check limit for waits that watch for an expected state. Generous but finite:
 --- exceeding it is a FAIL carrying the observed state, never a quiet pass.
 local CHECK_LIMIT: number = (script:GetAttribute("CheckLimit") :: number?) or 60
@@ -313,6 +316,27 @@ end
 -- ---------------------------------------------------------------------------
 -- S46's load, kept apart so the check itself is just "did the load run"
 -- ---------------------------------------------------------------------------
+--- Heartbeat intervals over `seconds`, in ms between Heartbeats (wall clock), the
+--- same method the clients use, so the server's idle and loaded numbers are
+--- comparable with each other and with the clients'.
+local function heartbeatIntervals(seconds: number): { frames: number, mean_ms: number, worst_ms: number }
+    local samples, total, worst = 0, 0, 0
+    local connection = RunService.Heartbeat:Connect(function(dt: number)
+        samples += 1
+        total += dt
+        if dt > worst then
+            worst = dt
+        end
+    end)
+    task.wait(seconds)
+    connection:Disconnect()
+    return {
+        frames = samples,
+        mean_ms = if samples > 0 then total / samples * 1000 else 0,
+        worst_ms = worst * 1000,
+    }
+end
+
 --- Start 20 Hz of instrumented writes and return a function that stops them and
 --- describes what happened.
 ---
@@ -323,6 +347,7 @@ end
 local function startLoad(onStop: (string) -> ()): () -> ()
     local passes, samples, total, worst = 0, 0, 0, 0
     local since = 0
+    local startedAt = os.clock()
     local connection = RunService.Heartbeat:Connect(function(dt: number)
         samples += 1
         total += dt
@@ -342,7 +367,8 @@ local function startLoad(onStop: (string) -> ()): () -> ()
         local mean = if samples > 0 then total / samples else 0
         onStop(
             string.format(
-                "passes=%d writes=%d frames=%d mean_ms=%.2f worst_ms=%.2f (ms between Heartbeats, wall clock)",
+                "window_s=%.2f passes=%d writes=%d frames=%d mean_ms=%.2f worst_ms=%.2f",
+                os.clock() - startedAt,
                 passes,
                 passes * 1000,
                 samples,
@@ -356,6 +382,13 @@ end
 -- ---------------------------------------------------------------------------
 -- The checks
 -- ---------------------------------------------------------------------------
+-- S46 passes when the loaded frame time is within this multiple of the idle frame
+-- time. The margin is generous on purpose: this is a regression tripwire for the
+-- flush cost, not a benchmark, and Studio's own scheduling adds noise.
+local RATIO_LIMIT = 3.0
+local s46Idle: { frames: number, mean_ms: number, worst_ms: number }? = nil
+local s46IdleFlush: { [string]: number }? = nil
+
 local function defineChecks(): { ProbeProtocol.Check }
     local checks: { ProbeProtocol.Check } = {}
     local agree = ProbeProtocol.agree
@@ -594,7 +627,8 @@ local function defineChecks(): { ProbeProtocol.Check }
     end
 
     if wanted("S43") then
-        local baseline = { audits = 0, desyncs = 0 }
+        local baseline = { audits = 0, desyncs = 0, issues = 0 }
+        local serverHpBefore = -1
         table.insert(checks, {
             id = "S43",
             needsClients = true,
@@ -605,7 +639,8 @@ local function defineChecks(): { ProbeProtocol.Check }
                 StudioProbe.Clear()
                 StudioProbe.Spawn(1)
                 local stats = Replication.stats()
-                baseline = { audits = stats.audits, desyncs = stats.desyncs }
+                baseline = { audits = stats.audits, desyncs = stats.desyncs, issues = #Replication.issues() }
+                serverHpBefore = StudioProbe.Roster()[1].hp
             end,
             act = function()
                 StudioProbe.instance():Publish("S43")
@@ -624,22 +659,99 @@ local function defineChecks(): { ProbeProtocol.Check }
                 local stats = Replication.stats()
                 local audits = stats.audits - baseline.audits
                 local desyncs = stats.desyncs - baseline.desyncs
+                local errors = #Replication.issues() - baseline.issues
+                -- Release: the server's own value must be what it was before the
+                -- client wrote. A client write that reached the server would change it.
+                local serverHpAfter = StudioProbe.Roster()[1].hp
+                local serverUnchanged = serverHpAfter == serverHpBefore
                 local serverOk = StudioProbe.Count() == 1 and desyncs == 0 and not missed
+                    and (BUILD == "debug" or (serverUnchanged and audits == 0 and errors == 0))
                 local verdict, detail = agree(replies, serverOk)
+                -- Each reason is named, so a FAIL says which sub-criterion broke.
+                local reason = "ok"
+                if StudioProbe.Count() ~= 1 then
+                    reason = "count"
+                elseif desyncs ~= 0 then
+                    reason = "desync"
+                elseif not serverUnchanged then
+                    reason = "server_value_changed"
+                elseif audits ~= 0 or errors ~= 0 then
+                    reason = "server_logged"
+                end
                 return verdict,
                     string.format(
-                        "%s build=%s server_ok_basis=desync_delta server_audits_delta=%d server_desyncs_delta=%d client_readonly=%s",
+                        "%s build=%s server_ok_basis=%s server_hp_before=%d server_hp_after=%d server_unchanged=%s server_audits_delta=%d server_desyncs_delta=%d server_errors_delta=%d reason=%s client_readonly=%s client_local_after_write=%s client_first_user_frame=%s",
                         detail,
                         BUILD,
+                        if BUILD == "debug" then "desync_delta" else "server_value_and_logs",
+                        serverHpBefore,
+                        serverHpAfter,
+                        tostring(serverUnchanged),
                         audits,
                         desyncs,
-                        perClient(replies, "readonly")
+                        errors,
+                        reason,
+                        perClient(replies, "readonly"),
+                        perClient(replies, "local_after_write"),
+                        perClient(replies, "first_user_frame")
                     )
             end,
             manual = {
                 if BUILD == "debug"
                     then "the raise's top frame must be the client script line, and the server must log no audit for it"
-                    else "the write must be ignored silently and the value on screen must keep tracking the server",
+                    else "RESULT says the client's local value diverges until the next update of that field; the next S43b check shows the server value on the client",
+            },
+        })
+    end
+
+    -- S43b: the server's next update of the same field overwrites the client's local
+    -- write. Only meaningful in release, where the client's replica is writable. In
+    -- debug the write was refused, so there is nothing to overwrite and it is skipped.
+    if wanted("S43b") and BUILD == "release" then
+        local expectedHp = -1
+        table.insert(checks, {
+            id = "S43b",
+            needsClients = true,
+            -- No prepare and no Spawn: S43b must act on the same replica S43 wrote to.
+            -- Clearing or spawning here would give the client a fresh, never-written
+            -- enemy, and the overwrite would be untested. Only the replica S43 left is
+            -- valid for this check; it is the only one whose local write it can
+            -- overwrite.
+            act = function()
+                -- The server changes the field the client wrote to, then publishes.
+                StudioProbe.Damage(1, 7)
+                expectedHp = StudioProbe.Roster()[1].hp
+                StudioProbe.instance():Publish("S43b")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 1
+            end,
+            judge = function(replies: { ProbeProtocol.Participant }, missed: boolean): (string, string)
+                local verdict, detail = agree(replies, StudioProbe.Count() == 1 and not missed)
+                local clientSeen = perClient(replies, "shown_hp")
+                -- The client shows the server's value only if every client reports
+                -- the expected number after the overwrite.
+                local shownOk = true
+                for _, entry in ipairs(replies) do
+                    if tostring(entry.payload.shown_hp) ~= tostring(expectedHp) then
+                        shownOk = false
+                    end
+                end
+                if not shownOk then
+                    verdict = "FAIL"
+                end
+                return verdict,
+                    string.format(
+                        "%s build=%s server_hp=%d client_shown_hp=%s overwrite=%s",
+                        detail,
+                        BUILD,
+                        expectedHp,
+                        clientSeen,
+                        if shownOk then "shown" else "stale"
+                    )
+            end,
+            manual = {
+                "RESULT says the client shows the server value after the overwrite (the local write from S43 is gone)",
             },
         })
     end
@@ -705,6 +817,10 @@ local function defineChecks(): { ProbeProtocol.Check }
         table.insert(checks, {
             id = "S46",
             needsClients = true,
+            -- The idle baseline is measured by the server before the load starts, with
+            -- the same method the loaded window uses. The judge compares loaded with
+            -- idle; an absolute frame time is not the test, since Studio throttling
+            -- varies by machine.
             act = function()
                 StudioProbe.Clear()
                 StudioProbe.Spawn(1000)
@@ -713,19 +829,52 @@ local function defineChecks(): { ProbeProtocol.Check }
             settle = function(): boolean
                 return StudioProbe.Count() == 1000
             end,
-            drive = startLoad,
+            -- Runs after settle and before the load, so the idle window measures the
+            -- settled 1000-object world with nothing else running.
+            drive = function(onStop: (string) -> ()): () -> ()
+                Replication.takeFlushWindow()
+                s46Idle = heartbeatIntervals(4)
+                s46IdleFlush = Replication.takeFlushWindow()
+                return startLoad(onStop)
+            end,
             judge = function(replies, missed, extra): (string, string)
-                -- `fast_enough` is parsed out of the stop report so the threshold is
-                -- applied to a measured number rather than to a variable the load
-                -- wrote behind the judge's back.
+                -- `passes` is parsed out of the stop report so the pass threshold is
+                -- applied to a measured number, not to a variable the load wrote.
                 local passes = tonumber(string.match(extra, "passes=(%d+)") or "0") or 0
+                local loadFlush = Replication.takeFlushWindow()
+                local idle = s46Idle or { frames = 0, mean_ms = 0, worst_ms = 0 }
+                local idleFlush = s46IdleFlush or { flushes = 0, meanMicros = 0, maxMicros = 0, dirtyPerFlush = 0, valuesPerFlush = 0 }
+                -- Ratio of loaded to idle mean frame time. Above RATIO_LIMIT the load
+                -- is slowing the server down by more than the margin allows.
+                local ratio = if idle.mean_ms > 0 then (tonumber(string.match(extra, "mean_ms=([%d%.]+)")) or 0) / idle.mean_ms else 0
+                local slowOk = ratio > 0 and ratio <= RATIO_LIMIT
                 local verdict, detail =
-                    agree(replies, StudioProbe.Count() == 1000 and passes >= 60 and not missed)
+                    agree(replies, StudioProbe.Count() == 1000 and passes >= 60 and slowOk and not missed)
                 return verdict,
                     string.format(
-                        "%s objects=1000 %s server_units=ms_between_server_heartbeats client_units=ms_between_client_heartbeats client_mean_ms=%s build=%s",
+                        "%s objects=1000 idle_vs_loaded: idle_frames=%d idle_mean_ms=%.2f idle_worst_ms=%.2f loaded_mean_ms=%s loaded_ratio=%.2f limit=%.1f | %s | flush_idle: flushes=%d mean_us=%.1f max_us=%.1f dirty=%.0f values=%.0f | flush_loaded: flushes=%d mean_us=%.1f max_us=%.1f dirty=%.0f values=%.0f | flush_cost_clock=%s server_units=ms_between_server_heartbeats client_units=ms_between_client_heartbeats client_mean_ms=%s build=%s",
                         detail,
+                        idle.frames,
+                        idle.mean_ms,
+                        idle.worst_ms,
+                        string.match(extra, "mean_ms=([%d%.]+)") or "?",
+                        ratio,
+                        RATIO_LIMIT,
                         extra,
+                        idleFlush.flushes,
+                        idleFlush.meanMicros,
+                        idleFlush.maxMicros,
+                        idleFlush.dirtyPerFlush,
+                        idleFlush.valuesPerFlush,
+                        loadFlush.flushes,
+                        loadFlush.meanMicros,
+                        loadFlush.maxMicros,
+                        loadFlush.dirtyPerFlush,
+                        loadFlush.valuesPerFlush,
+                        -- Lune's os.clock is the virtual clock, which does not advance
+                        -- inside one flush, so its flush numbers read 0. Studio's
+                        -- os.clock is real CPU time. Say which one this run measured.
+                        if RUNTIME_LUNE_VIRTUAL then "virtual_zero_see_bench" else "os.clock",
                         perClient(replies, "mean_ms"),
                         BUILD
                     )

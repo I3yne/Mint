@@ -158,9 +158,28 @@ The shared module for a class with remotes and/or replicated fields gains:
 Signals fire **after the whole batch has been applied**, so a handler sees a
 consistent world. `Added` fires after the replica's fields are fully set.
 
-Replicas are read-only by design; writing one from client code is a compile error
-(MINT1209) where the compiler can see the type, and a runtime error naming the caller
-in debug builds.
+Replicas are read-only by design, in two layers:
+
+- **The compiler** rejects a client write it can see (MINT1209): a write to a replicated
+  field from `@client` code is a compile error.
+- **The runtime** handles any write the compiler cannot see (through an alias, or a
+  `Replication`-level call). It differs by build:
+  - **Debug:** the write raises at the caller's line, with a traceback that names the
+    `.mint` source. The auditor and the shadow table also run here.
+  - **Release:** client replicas are **plain tables** (no proxy; the R2 decision). A
+    write succeeds and changes only this client's copy. It is **never sent to the
+    server**, and the server never reads client state, so the server's value does not
+    change and no audit or error is logged. The local value diverges from the server
+    until the server next updates that field, and that update overwrites it.
+
+**Rule for client code:** never trust client memory for server state. A value a client
+reads from a replica is the server's value only as of the last update the client
+received. A client that needs the server to change something sends an intent with
+`@remote`, and the server writes the field.
+
+The probe's release checks (S43, S43b) assert this model: the write does not raise, the
+server's value is unchanged, the server logs no audit or error, and after the server
+changes the field again the client shows the server's value.
 
 ## 7. Diagnostics
 

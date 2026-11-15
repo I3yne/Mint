@@ -1895,9 +1895,15 @@ mode = release
 PROBE build=release debug=false expected_clients=1 only=all
 READY: 1/1 clients ready
 RESULT S41: SKIP the auditor and the shadow table exist only in a debug build
-RESULT S39: PASS ... client_readonly=Player1:ignored
-RESULT S43: PASS ... build=release server_audits=0 client_readonly=Player1:ignored
+RESULT S39: PASS ... client_readonly=Player1:local-write
+RESULT S43: PASS ... server_unchanged=true server_audits_delta=0 server_errors_delta=0 client_readonly=Player1:local-write client_local_after_write=Player1:999
+RESULT S43b: PASS ... server_hp=93 client_shown_hp=Player1:93 overwrite=shown
 ```
+
+In release a client write is **local only** (D094): the client's value reads 999 after
+the write, the server's value is unchanged, and the next server update overwrites it.
+`local-write` is the verdict input for "the write did not raise", not "the value is
+right". Never trust client memory for server state.
 
 `SKIP` is the point: those checks are *inapplicable* in release, not skipped because
 broken. A `FAIL` for S41 here would mean the auditor still costs time in release.
@@ -1936,11 +1942,13 @@ state does not replicate.
 
 ### MANUAL in this session
 
-- **S39 (release)** — the client sets `hp = 999`: no error, and the printed `hp` keeps
-  tracking the server. Release has no guard, so the write is *silently ignored* rather
-  than refused. Both are correct; they are different contracts.
-- **S43 (release)** — confirm the value on screen stays correct for a few seconds after
-  the write. Ignored-but-stuck would mean the proxy was bypassed.
+- **S39 (release)** — the client sets `hp = 999`: no error. The local value then reads
+  999 (a plain-table write; release has no guard, D094). It is never sent to the server.
+- **S43 (release)** — the write does not raise; the RESULT line prints the local value
+  after the write (999) and the server's `server_hp_after` is unchanged (100). The client
+  value diverges from the server until the server next changes that field.
+- **S43b (release)** — after the server's update (`Damage(1, 7)`), the client shows the
+  server's value (93). That is the overwrite: the local 999 is gone.
 
 ---
 

@@ -4,6 +4,7 @@
 -- driven deterministically and the assertions are about bytes on the wire
 -- rather than about intent.
 local fs = require("@lune/fs")
+local process = require("@lune/process")
 
 local failures = 0
 local checks = 0
@@ -304,7 +305,8 @@ do
     Replication.register(object)
     Replication.flush()
     local remote = env.replicatedStorage.children[1].children[1]
-    remote.onServerEvent({})
+    local heldPlayer = {}
+    remote.onServerEvent(heldPlayer)
     object.b = nil
     mark(object, 1)
     Replication.flush()
@@ -441,7 +443,8 @@ do
     local class = { __repId = 7, __repName = "Enemy" }
     local mark = Replication.mark(class)
     local remote = env.replicatedStorage.children[1].children[1]
-    remote.onServerEvent({})
+    local heldPlayer = {}
+    remote.onServerEvent(heldPlayer)
     for index = 1, 2 do
         local object = setmetatable({ hp = index }, class)
         Replication.register(object)
@@ -474,7 +477,8 @@ do
                 local class = { __repId = 7, __repName = "Enemy" }
                 local mark = Replication.mark(class)
                 local remote = env.replicatedStorage.children[1].children[1]
-                remote.onServerEvent({})
+                local heldPlayer = {}
+                remote.onServerEvent(heldPlayer)
                 local objects = {}
                 for index = 1, count do
                     local object = setmetatable({ hp = index, pos = index }, class)
@@ -520,6 +524,53 @@ do
             end
         end
     end
+end
+
+print("P6: a flush splits the batch once, and every player receives the same pieces")
+do
+    -- Identity, not content: a per-player rebuild sends equal values in different
+    -- tables, which a content check cannot tell from the shared split. The rebuild
+    -- cost about a third of a flush at four players (bench, PROGRESS.md).
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = Replication.mark(class)
+    local remote = env.replicatedStorage.children[1].children[1]
+    local first, second = {}, {}
+    remote.onServerEvent(first)
+    remote.onServerEvent(second)
+    local objects = {}
+    for index = 1, 1000 do
+        local object = setmetatable({ hp = index, pos = index }, class)
+        Replication.register(object)
+        objects[index] = object
+    end
+    Replication.flush()
+    for _, object in ipairs(objects) do
+        object.hp = 500
+        mark(object, 0)
+        object.pos = 600
+        mark(object, 1)
+    end
+    remote.sent = {}
+    Replication.flush()
+    local toFirst, toSecond = {}, {}
+    for _, message in ipairs(remote.sent) do
+        if message.player == first then
+            table.insert(toFirst, message.ops)
+        elseif message.player == second then
+            table.insert(toSecond, message.ops)
+        end
+    end
+    equal(#toFirst, #toSecond, "both players get the same number of pieces")
+    check(#toFirst > 1, "the 1000-object batch is split into more than one piece")
+    local shared = #toFirst == #toSecond
+    for index = 1, #toFirst do
+        if toFirst[index] ~= toSecond[index] then shared = false end
+    end
+    check(shared, "every piece is one table, shared by both players (split once per flush)")
 end
 
 print("P3: a syncing player's filtered batch keeps every Create intact")
@@ -747,6 +798,65 @@ do
     server.flush()
     for _, name in { "Alice", "Bob" } do
         check(clients[name].getById(b.__mintReplicated) == nil, name .. " saw the destroy")
+    end
+end
+
+-- Opt-in: `MINT_BENCH=1 tools/lune run tests/runtime/replication.test.luau`. Times the
+-- server's `Replication.flush()` alone (os.clock, CPU time) with every object dirty,
+-- which is the case S46 drives: 20 passes a second over 1000 objects. Not a gate:
+-- timings depend on the machine. The numbers are reported in docs/PROGRESS.md.
+if process.env.MINT_BENCH == "1" then
+    for _, case in { { 100, 1 }, { 1000, 1 }, { 1000, 4 } } do
+        local count, players = case[1], case[2]
+        local Replication, env = loadRuntime(true, false)
+        Replication.reset()
+        Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+        Replication.start({ folder = "MintRemotes", chunk = 50 })
+        local class = { __repId = 7, __repName = "Enemy" }
+        local mark = Replication.mark(class)
+        local remote = env.replicatedStorage.children[1].children[1]
+        -- Held for the whole run: the runtime's `players` table is weak-keyed.
+        local heldPlayers = {}
+        for _ = 1, players do
+            local player = {}
+            table.insert(heldPlayers, player)
+            remote.onServerEvent(player)
+        end
+        local objects = {}
+        for index = 1, count do
+            local object = setmetatable({ hp = index, pos = index }, class)
+            Replication.register(object)
+            objects[index] = object
+        end
+        Replication.flush()
+        local samples = {}
+        local values = 0
+        local messages = 0
+        for iteration = 1, 200 do
+            for _, object in ipairs(objects) do
+                object.hp = iteration
+                mark(object, 0)
+                object.pos = iteration
+                mark(object, 1)
+            end
+            remote.sent = {}
+            local started = os.clock()
+            Replication.flush()
+            table.insert(samples, (os.clock() - started) * 1e6)
+            for _, message in ipairs(remote.sent) do
+                messages += 1
+                values += #message.ops
+            end
+        end
+        table.sort(samples)
+        local total = 0
+        for _, sample in ipairs(samples) do
+            total += sample
+        end
+        print(string.format(
+            "BENCH flush objects=%d players=%d dirty_fields=2 flushes=%d mean_us=%.1f p95_us=%.1f max_us=%.1f messages_per_flush=%.1f values_per_flush=%.0f",
+            count, players, #samples, total / #samples, samples[math.floor(#samples * 0.95)], samples[#samples],
+            messages / #samples, values / #samples))
     end
 end
 

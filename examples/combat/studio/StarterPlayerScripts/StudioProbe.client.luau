@@ -39,6 +39,9 @@ local Replication = require(Shared.Mint.Replication)
 local Mint = require(Shared.Mint.Mint)
 local ProbeBus = require(ReplicatedStorage:WaitForChild("StudioProbeShared").ProbeBus)
 local ProbeSettle = require(ReplicatedStorage:WaitForChild("StudioProbeShared").ProbeSettle)
+-- The output budget and the per-check ring (studio/shared/ProbeLog.luau, Lune-tested).
+local ProbeLog = require(ReplicatedStorage:WaitForChild("StudioProbeShared").ProbeLog)
+local clientLog = ProbeLog.new()
 
 local player = Players.LocalPlayer
 -- Which build these *files* are, from the module `mint build` regenerates every
@@ -61,7 +64,8 @@ local runtimeDebug: boolean = false
 -- session-A bug was a policy threshold in a LocalScript, which no test could reach.
 local HEALTHY_STREAK = ProbeSettle.STREAK
 --- How often to print progress while settling.
-local SETTLE_REPORT = 5
+-- One settle line per ProbeLog.SETTLE_EVERY seconds, as the owner asked (10 s).
+local SETTLE_REPORT = ProbeLog.SETTLE_EVERY
 --- How often to tell the server what is blocking, while blocked.
 local PROGRESS_REPORT = 10
 
@@ -469,19 +473,34 @@ handlers.S39 = function(): Measured
             first.hp = 999
         end)
         hpAfter = tostring(first.hp)
+        -- Debug: the guard must refuse. Release: plain tables, so a local write is
+        -- allowed and does not raise (docs/REPLICATION_R2.md). The local value is
+        -- reported but not judged; the server's value is.
         if Build == "debug" then
             readonly = if ok then "NOT-REFUSED" else "refused"
         else
-            readonly = if ok and first.hp == hpBefore then "ignored" else "LEAKED"
+            readonly = if ok then "local-write" else "raised"
         end
     end
     local verdict = if count >= 3 and distinct(seen) == #seen
         then "PASS"
         elseif count > 0 then "PARTIAL"
         else "FAIL"
-    -- A client-side write that leaked is a failure whichever build it is.
-    if readonly == "NOT-REFUSED" or readonly == "LEAKED" then
+    -- In debug a write that was not refused is a failure. In release it is allowed.
+    if readonly == "NOT-REFUSED" or readonly == "raised" then
         verdict = "FAIL"
+    end
+    -- Name the first sub-criterion that broke, so a FAIL says why. Each reason is
+    -- checked in the order the verdict above reads them.
+    local reason, observed, expected = "", "", ""
+    if count < 3 then
+        reason, observed, expected = "arrived", tostring(count), "3"
+    elseif distinct(seen) ~= #seen then
+        reason, observed, expected = "duplicates", tostring(#seen - distinct(seen)), "0"
+    elseif readonly == "NOT-REFUSED" then
+        reason, observed, expected = "readonly", readonly, "refused"
+    elseif readonly == "raised" then
+        reason, observed, expected = "write", readonly, "no error (release tables are writable)"
     end
     return {
         verdict = verdict,
@@ -491,6 +510,9 @@ handlers.S39 = function(): Measured
         readonly = readonly,
         hp_before = hpBefore,
         hp_after = hpAfter,
+        reason = reason,
+        observed = observed,
+        expected = expected,
     }
 end
 
@@ -540,11 +562,17 @@ end
 
 handlers.S43 = function(): Measured
     if prepareReason ~= "" then
-        return { verdict = "FAIL", readonly = "no-replica", reason = prepareReason }
+        return {
+            verdict = "FAIL", readonly = "no-replica", reason = "prepare",
+            observed = prepareReason, expected = "a replica before the write",
+        }
     end
     local first = Enemy.getAll()[1]
     if first == nil then
-        return { verdict = "FAIL", readonly = "no-replica", reason = "the replica left between Armed and Collect" }
+        return {
+            verdict = "FAIL", readonly = "no-replica", reason = "replica",
+            observed = "none", expected = "a replica before the write",
+        }
     end
     local before = tostring(first.hp)
     -- The write, inside a message handler so the traceback is taken where it happened.
@@ -557,7 +585,10 @@ handlers.S43 = function(): Measured
     local after = tostring(first.hp)
     if Build == "debug" then
         if ok or raised == nil then
-            return { verdict = "FAIL", readonly = "NOT-REFUSED", before = before, after = after }
+            return {
+                verdict = "FAIL", readonly = "NOT-REFUSED", before = before, after = after,
+                reason = "readonly", observed = "write accepted", expected = "raised",
+            }
         end
         local message = (raised :: { message: string, trace: string }).message
         local trace = frames((raised :: { message: string, trace: string }).trace)
@@ -581,22 +612,62 @@ handlers.S43 = function(): Measured
                 userFrame
             )
         )
+        local passed = hasReadOnly and fromProbe
         return {
-            verdict = if hasReadOnly and fromProbe then "PASS" else "FAIL",
+            verdict = if passed then "PASS" else "FAIL",
             readonly = "refused",
             read_only_in_message = tostring(hasReadOnly),
             top_frame = top,
             first_user_frame = userFrame,
             before = before,
             after = after,
+            reason = if passed then "" elseif not hasReadOnly then "message" else "frame",
+            observed = if passed then "" elseif not hasReadOnly then message else userFrame,
+            expected = if passed then "" elseif not hasReadOnly then "read-only error" else "a StudioProbe frame",
         }
     end
-    local readonly = if ok and after == before then "ignored" else "LEAKED"
+    -- Release keeps client replicas as plain tables (docs/REPLICATION_R2.md): a write
+    -- from a client is allowed to change the local value and is never sent to the
+    -- server. So the write passes as long as it does not raise. The local value is
+    -- printed and returned, but it is not the criterion: the server's value is, and
+    -- the server checks that itself through the probe channel.
+    local passed = ok
+    print(string.format("PROBE client S43 release write: local after write=%s (server is not told)", after))
     return {
-        verdict = if readonly == "ignored" then "PASS" else "FAIL",
-        readonly = readonly,
+        verdict = if passed then "PASS" else "FAIL",
+        readonly = if ok then "local-write" else "raised",
         before = before,
         after = after,
+        local_after_write = after,
+        -- Release does not raise, so there is no user frame to report. Said, not left nil.
+        first_user_frame = "none (release write does not raise)",
+        reason = if passed then "" else "write",
+        observed = if passed then "" else "raised",
+        expected = if passed then "" else "no error (release tables are writable)",
+    }
+end
+
+-- S43b: after the server overwrote the field, this client reads the value on its own
+-- replica. Release only (the server does not run S43b in debug).
+handlers.S43b = function(): Measured
+    local count = awaitCount(1, 30)
+    local first = Enemy.getAll()[1]
+    -- The server's overwrite is a network update, so it lands after this handler
+    -- starts. Wait until the replica stops showing the local write from S43 (999)
+    -- or the limit passes. Reading once would race the update and report the stale
+    -- value as if it were the answer.
+    local deadline = os.clock() + 10
+    while first ~= nil and tostring(first.hp) == "999" and os.clock() < deadline do
+        task.wait(0.05)
+    end
+    local shown = if first ~= nil then tostring(first.hp) else "none"
+    return {
+        verdict = if count == 1 and first ~= nil then "PASS" else "FAIL",
+        client_count = count,
+        shown_hp = shown,
+        reason = if count == 1 and first ~= nil then "" elseif count == 0 then "arrived" else "replica",
+        observed = if count == 1 and first ~= nil then "" else tostring(count),
+        expected = if count == 1 and first ~= nil then "" else "1",
     }
 end
 
@@ -645,19 +716,10 @@ handlers.S46 = function(): Measured
     local count = awaitCount(1000, 60)
     -- The server is driving 20 Hz of instrumented writes while this measures, which
     -- is the point: the client's frame time is measured under the load it must show.
+    -- Nothing is printed here: the numbers go back in the payload and the server
+    -- prints them side by side with the idle baseline.
     local loaded = frameIntervals(4)
     local baseline = idleBaseline or { frames = 0, mean_ms = "n/a", worst_ms = "n/a" }
-    print(
-        string.format(
-            "PROBE client S46 units=ms_between_heartbeats: idle(before load) frames=%d mean_ms=%s worst_ms=%s | under load frames=%d mean_ms=%s worst_ms=%s",
-            baseline.frames,
-            tostring(baseline.mean_ms),
-            tostring(baseline.worst_ms),
-            loaded.frames,
-            loaded.mean_ms,
-            loaded.worst_ms
-        )
-    )
     return {
         verdict = if count >= 1000 then "PASS" elseif count > 0 then "PARTIAL" else "FAIL",
         client_count = count,
@@ -689,7 +751,10 @@ wire.OnClientEvent:Connect(function(raw: any)
     local kind: ProbeBus.Kind = message.kind
     if kind == "Prepare" then
         armedCheck, armedStep = message.check, message.step
-        print(string.format("PROBE client: prepare %s step=%d", message.check, message.step))
+        ProbeLog.resetRing(clientLog)
+        local startLine = string.format("PROBE client: prepare %s step=%d", message.check, message.step)
+        print(startLine)
+        ProbeLog.line(clientLog, startLine, true)
         armedMarks = { removed = #removed, destroyed = #destroyedLog }
         local hook = prepares[message.check]
         if hook ~= nil then
@@ -713,7 +778,17 @@ wire.OnClientEvent:Connect(function(raw: any)
         else
             measured = { verdict = "PARTIAL", note = "no-client-handler" }
         end
-        print(string.format("RESULT %s: %s %s", message.check, measured.verdict, ProbeBus.format(measured)))
+        local resultLine = string.format("RESULT %s: %s %s", message.check, measured.verdict, ProbeBus.format(measured))
+        print(resultLine)
+        ProbeLog.line(clientLog, resultLine, true)
+        -- A FAIL or PARTIAL carries the last lines this client produced for the check,
+        -- so the server can print the evidence under that check. A PASS carries none:
+        -- the budget is for the failures, not the successes.
+        -- Flat, as the bus requires: one string, lines joined with " | " (the same
+        -- form `issues` uses). The server splits it back into lines to print.
+        if measured.verdict ~= "PASS" then
+            measured.tail = table.concat(ProbeLog.tail(clientLog), " | ")
+        end
         send("Result", message.check, message.step, measured)
         return
     end

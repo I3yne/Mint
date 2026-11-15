@@ -32,6 +32,9 @@
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 
+-- Session A had two clients, Session B one. CLIENTS (default 2) picks the session.
+local CLIENT_COUNT = tonumber(process.env.CLIENTS or "") or 2
+
 local DT = 1 / 30
 local now = 0
 local currentWorld = nil
@@ -339,11 +342,14 @@ local function buildTree()
     local probe = newInstance("Script", "StudioProbe", serverScriptService)
     probe.file = "studio/ServerScriptService/StudioProbe.server.luau"
     probe.source = fs.readFile(probe.file)
-    probe:SetAttribute("ExpectedClients", 2)
+    probe:SetAttribute("ExpectedClients", CLIENT_COUNT)
     probe:SetAttribute("DisableSpawner", true)
     probe:SetAttribute("Only", process.env.ONLY or "")
     probe:SetAttribute("CheckLimit", 60)
     probe:SetAttribute("WaitReport", 10)
+    -- Lune's os.clock is virtual: it does not advance inside one flush, so the flush
+    -- cost reads 0 here. Studio does not set this, so the probe reports real os.clock.
+    probe:SetAttribute("ClockKind", "virtual")
 
     local clientProbe = newInstance("LocalScript", "StudioProbe", starterScripts)
     clientProbe.file = "studio/StarterPlayerScripts/StudioProbe.client.luau"
@@ -503,7 +509,7 @@ end
 -- ---------------------------------------------------------------------------
 local server = newWorld("server", true, nil)
 local clients = {}
-for index = 1, 2 do
+for index = 1, CLIENT_COUNT do
     local player = { Name = "Player" .. index, UserId = index, GetAttribute = function() return nil end }
     player.world = newWorld("Player" .. index, false, player)
     player.world.player = player
@@ -576,7 +582,19 @@ end
 -- The gate. A full run must finish, have no red error, and have every automated check
 -- PASS (S48 is a MANUAL step by design). A focused run (`ONLY` set) skips checks on
 -- purpose, so it is not held to the full list. A failure exits non-zero.
-local EXPECTED_PASS = { "S39", "S40", "S40b", "S41", "S42", "S42b", "S42c", "S43", "S45", "S46", "S47" }
+-- S41 needs a debug build (the auditor and shadow are debug-only), and S43b needs a
+-- release build (the overwrite is only meaningful where a client write is allowed).
+-- Each build expects the one that applies to it, and SKIP for the other.
+-- The build is read from the same generated file the probe reads, so the gate and the
+-- probe cannot disagree about which build ran.
+local buildInfo = fs.readFile("out/shared/MintBuildInfo.luau")
+local BUILD_MODE = string.match(buildInfo, 'mode = "(%a+)"') or "unknown"
+local EXPECTED_PASS = { "S39", "S40", "S40b", "S42", "S42b", "S42c", "S43", "S45", "S46", "S47" }
+if BUILD_MODE == "debug" then
+    table.insert(EXPECTED_PASS, "S41")
+elseif BUILD_MODE == "release" then
+    table.insert(EXPECTED_PASS, "S43b")
+end
 local failures = {}
 if not probeDone then
     table.insert(failures, "probe did not finish")

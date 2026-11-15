@@ -1278,3 +1278,57 @@ mutation that matches nothing cannot pass.
 
 **Alternatives rejected.** Keeping the single case and calling the control "good enough":
 the control passed on the mutated code, so it proved nothing.
+
+## D094: A release client replica is a plain table, and a client write to it is local only
+
+**Context.** A release client replica is a plain table (R2, no proxy). Session B's S39
+and S43 reported a release write as `LEAKED` and failed the check. The write was
+allowed by the design, so the failure was a wrong expectation, not a replication fault.
+The earlier wording "silently ignored in release" was also false: the write changes the
+local value.
+
+**Decision.** In release a client write succeeds and changes only that client's copy.
+It is never sent, the server never reads client state, and the local value diverges
+until the server next updates that field, which overwrites it. Debug is unchanged: the
+write raises at the caller's line. The checks assert this model: the write does not
+raise (S39, S43), the server's value is unchanged and it logs no audit or error (S43),
+and after the server changes the field the client shows the server's value (S43b).
+`docs/REPLICATION_R2.md` §6 and `docs/LANGUAGE.md` state it. The rule for client code:
+never trust client memory for server state.
+
+**Alternatives rejected.** A proxy in release to block writes (adds cost to every replica
+read, against R2). Calling a release write "ignored" (false, and the owner asked for it
+to be removed).
+
+## D095: Every FAIL or PARTIAL names its failing sub-criterion, with observed and expected values
+
+**Context.** S39 read `clients_fail=1` with no reason. `Protocol.agree` counted verdicts
+and never read a client's reason, so a FAIL had nothing to show.
+
+**Decision.** Each client's `Result` payload carries `reason`, `observed` and `expected`.
+`Protocol.clientLines` prints one line per non-passing client, and `MISSING-REASON` if a
+FAIL arrives without one, so an empty reason is visible. A server-side failure gets its
+own `server FAIL` line. A FAIL or PARTIAL also carries the client's last 50 lines (the
+ring in `ProbeLog`), flat as one string because the bus requires a flat payload. A PASS
+prints no client detail.
+
+**Alternatives rejected.** Changing all nine `agree` call sites to take reasons: wide,
+and the server's state is already checked by `serverOk`. Printing every client line on
+PASS: this is the output the owner asked to cap.
+
+## D096: The client's output is budgeted, and the server prints what a failure needs
+
+**Context.** A release client printed 61,001 lines in a 1000-object run (`enemy N: X -> Y`
+from `EnemyView`), which buried the RESULT lines.
+
+**Decision.** `EnemyView` prints nothing per replica. The probe owns the output budget
+(`studio/shared/ProbeLog.luau`, Lune-tested): one start and one end line per check, one
+settle line every 10 s, no per-replica line above 20 objects, and a 50-line ring sent on
+FAIL or PARTIAL. The release run's client output went from 65,336 lines to 124.
+
+**Alternatives rejected.** Keeping the per-replica print behind a flag: it would still
+exist and could be turned on by mistake at 1000 objects.
+
+**Measured, not decided.** S46's loaded/idle ratio gate (`RATIO_LIMIT = 3.0`) is a
+tripwire, not a benchmark. Its threshold is a judgement and has not been tuned on
+Studio data.

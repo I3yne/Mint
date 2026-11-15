@@ -119,7 +119,11 @@ function ProbeBus.format(payload: Payload): string
     table.sort(keys)
     local parts = {}
     for _, key in ipairs(keys) do
-        table.insert(parts, string.format("%s=%s", key, tostring(payload[key])))
+        -- `tail` is the client's last lines for a failed check, sent for the server to
+        -- print under that check. It is long, so it stays out of the one-line RESULT.
+        if key ~= "tail" then
+            table.insert(parts, string.format("%s=%s", key, tostring(payload[key])))
+        end
     end
     return table.concat(parts, " ")
 end

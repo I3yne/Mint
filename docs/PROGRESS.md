@@ -1232,3 +1232,85 @@ fallback, not the pinned versions (cargo 1.97.0 vs 1.99.1; lune 0.10.5 vs 0.11.1
 **Open.** The Studio run of Session A itself. Expected output is in
 `docs/STUDIO_TODO.md` under "Session A follow-up". Lune's virtual clock makes every
 frame 33.33 ms, so the Lune S46 numbers prove the plumbing, not performance.
+
+## Replication round 2 session B follow-up (2026-11-04)
+
+Session B is the release run on one client (Windows Studio, owner Bunnyis01). The owner's
+result was 7 PASS, 3 FAIL (S39, S43, S46), 1 SKIP. This follow-up reproduces each failure
+headlessly under Lune with `CLIENTS=1`, fixes the cause, and gates it. **Not yet run in
+Studio.**
+
+**Root causes and fixes**
+
+- **S39 (release), `clients_fail=1`, no reason.** The client's own line read
+  `readonly=LEAKED verdict=FAIL` with `client_count=3` and `distinct_seen=3`. The
+  replication was correct. The release write changed the local value (`hp_after=999`),
+  which the check counted as a leak, though D094 allows a local write in release. Two
+  fixes: the release rule (a write that does not raise passes; the server's value is the
+  criterion), and every FAIL now names its sub-criterion (D095). Negative control: the
+  real probe with a forced client FAIL prints `reason=arrived observed=5 expected=5` and
+  the tail on the server, and the gate fails.
+- **S43 (release), `readonly=LEAKED`.** The same expectation as S39. S43 now asserts the
+  owner's list: the write does not raise, the server's value is unchanged (`server_hp_before`
+  and `server_hp_after` are both 100), the server logs no audit or error, and the client's
+  local value is printed (999). A new S43b, which runs only in release, has the server
+  change the field and checks that the client shows the server's value (93). The first
+  S43b attempt read a fresh replica and tested nothing; the check now acts on the replica
+  S43 wrote to.
+- **S46, `server_ok=false`, wall-clock gate.** The gate was an absolute pass count and
+  frame time. It is now loaded/idle: the server measures an idle window with the same
+  Heartbeat method before the load, prints both side by side, and judges the loaded mean
+  against idle (`RATIO_LIMIT = 3.0`). The window duration and passes are printed. The
+  client prints nothing during the load. Negative control H makes the loaded window 10x
+  the idle one and requires S46 to FAIL on `loaded_ratio=10`.
+- **Replication flush benchmark reported 0 messages at 1000 objects.** Not a runtime drop.
+  The bench replaced `remote.sent` in its loop, and the runtime's `players` table is
+  weak-keyed, so an unreferenced fake player was collected and sends stopped. Four test
+  sites in `replication.test.luau` passed an unreferenced `{}` as the player; each now
+  holds it in a local. Those four sites did not fail, because they never checked that a
+  send happened after the table was dropped; the bench is what showed it. The bench now
+  counts messages from `FireClient` calls and values, not `remote.sent`.
+- **Flush cost: per-player split rebuild.** `flush()` split the same ops once per player.
+  The split is now computed once per flush and shared (P6 asserts the pieces are the same
+  tables, and fails on the per-player version). Negative control: reverting the sharing
+  fails P6.
+
+**Measured (Lune, real `os.clock`, `tests/runtime/replication.test.luau` with `MINT_BENCH=1`)**
+
+| objects | players | mean per flush | messages | values |
+|---|---|---|---|---|
+| 100 | 1 | 121–130 µs | 1 | 600 |
+| 1000 | 1 | 1.63–1.76 ms | 4 | 6000 |
+| 1000 | 4 | 1.68–1.69 ms (was ~3.1 ms before sharing) | 16 | 24000 |
+
+Three runs each. The 4-player number before sharing was 3,099 µs in one run.
+These are headless Lune numbers on this sandbox, not Studio numbers.
+
+**What the Lune probe run does not measure:** S46's flush cost. The probe's `os.clock` is
+the virtual clock, which does not advance inside one flush, so the S46 line reports
+`flush_cost_clock=virtual_zero_see_bench` and its flush numbers read 0. Studio's `os.clock`
+is real CPU time, so the owner's Studio run will report real flush cost.
+
+**Client output budget (D096).** A release run's client output went from 65,336 lines to
+124. `EnemyView` prints nothing per replica (its 61,001 `enemy N: X -> Y` lines were the
+source). `ProbeLog` owns the budget and is Lune-tested with a negative control.
+
+**Gates.** `scripts/check-session.sh` runs the baseline, controls A–H, and a release run
+with S43, S43b and S46 checked against the release rules. Control E was rewritten twice:
+a client-side forced PASS was not a valid control, because a client's own verdict is one
+input, and the server's own state (the count) is what the judge reads. The control now
+breaks the server's reading and requires S40 to FAIL. `scripts/check-replica-facade.sh`
+control B depends on `EnemyView`'s `Startup` touching `Enemy`; the print was removed but
+the access kept, so the control still reproduces the Session A `Startup` failure.
+`scripts/check-all.sh` passes end to end on the final tree (EXIT=0).
+
+**Known gaps, stated so they are not mistaken for passes**
+
+- A client that lies about what it observed, while the server's state is correct, is not
+  caught by the protocol. The server judges its own state and the clients' verdicts, not
+  the clients' observations. This matches D094 (never trust client memory) but it means a
+  client's `seen` count is evidence, not proof.
+- S46's `RATIO_LIMIT = 3.0` is a judgement, not tuned on Studio data.
+- S47 (rejoin) cannot be produced in a local Play session; the 520-object chunked snapshot
+  is a stand-in, not a rejoin test. Recorded as a MANUAL line.
+- The Studio run is not yet done for this follow-up.
