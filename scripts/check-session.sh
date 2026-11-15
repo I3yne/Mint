@@ -252,4 +252,18 @@ status=0
 grep -q "RESULT S47b: PARTIAL" "$tmpbase/ctlS47b.log" || { echo "FAIL: S47b stay control did not report PARTIAL" >&2; exit 1; }
 grep -q "reason=leaver-did-not-leave" "$tmpbase/ctlS47b.log" || { echo "FAIL: S47b stay control did not name the reason" >&2; exit 1; }
 
-echo "session gate: baseline passes; controls A-H, S47b each fail on the specific assertion; release passes"
+echo "[12/12] S48: the churn runs, and the registry sizes print at start and each minute"
+# S48 is manual in Studio, but its churn and its registry lines are checked here: over a
+# 130 s window the churn must climb by 10 a second, the pool must stay steady, and the
+# client must print its own replica count. A churn that never ran would print churned=0.
+dir=$(fresh_copy s48)
+status=0
+(cd "$dir" && ONLY=S48 CLIENTS=1 S48_WINDOW=130 "$LUNE" run studio/session.test.luau > "$tmpbase/s48.log" 2>&1) || status=$?
+[[ $status -eq 0 ]] || { echo "FAIL: S48 harness did not pass" >&2; tail -30 "$tmpbase/s48.log" >&2; exit 1; }
+grep -q "REGISTRY S48 start server roster=10" "$tmpbase/s48.log" || { echo "FAIL: S48 printed no server start line" >&2; exit 1; }
+grep -q "REGISTRY S48 t=1m server" "$tmpbase/s48.log" || { echo "FAIL: S48 printed no one-minute line" >&2; exit 1; }
+grep -q "churned=1300" "$tmpbase/s48.log" || { echo "FAIL: S48 churn did not climb by 10/s over 130 s (churned=1300 expected)" >&2; exit 1; }
+grep -q "pooled_available=6" "$tmpbase/s48.log" || { echo "FAIL: S48 pool availability was not steady" >&2; exit 1; }
+grep -q "REGISTRY S48 t=1m client replicas=10" "$tmpbase/s48.log" || { echo "FAIL: S48 client did not print its replica count" >&2; exit 1; }
+
+echo "session gate: baseline passes; controls A-H, S47b, S48 each fail on the specific assertion; release passes"

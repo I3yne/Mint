@@ -350,6 +350,8 @@ local function buildTree()
     probe:SetAttribute("ExpectedClients", CLIENT_COUNT)
     probe:SetAttribute("DisableSpawner", true)
     probe:SetAttribute("Only", process.env.ONLY or "")
+    -- S48: how long the churn runs before the probe reports done (0 = Studio behaviour).
+    probe:SetAttribute("S48Window", tonumber(process.env.S48_WINDOW or "") or 0)
     probe:SetAttribute("CheckLimit", 60)
     probe:SetAttribute("WaitReport", 10)
     -- Lune's os.clock is virtual: it does not advance inside one flush, so the flush

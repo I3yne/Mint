@@ -909,6 +909,33 @@ release), and the 100-file cold check in 2.4 s.
 | P7 example, two clients | done, executed via `check-examples.sh` |
 | P8 docs + Studio pack | done; `check-all.sh` acceptance run green |
 
+### R2 closeout — Studio results and resume point
+
+Owner ran the Studio pack on Studio 0.745.0.7451137 (Windows). Results as reported:
+
+- Session A, debug, 2 players: `PASS=11 MANUAL=1`.
+- S47b: `PASS` (left=true tracked=1 syncing=1 dropped_while_syncing=1). The client left itself with `LocalPlayer:Kick()`; the server does not kick.
+- Session B, release, 1 player: `PASS=11 SKIP=1` (S41 skipped by design in release). Release-code grep clean.
+- Session C, release: S46 `loaded_ratio=1.15`, flush mean 1363 µs. S48 memory flat at ~1640–1652 MB at minute 1 and minute 10. This is **process-wide** memory, so it is coarse; it shows no large climb, not that no object leaks.
+
+**Plan items verified in Studio:** the rows above only. Everything else in P0–P8 is green in the
+harness (`check-all.sh`) and is not claimed as Studio-verified.
+
+**S48 registry counts (added after the Studio run, harness-only).** The probe prints
+`REGISTRY S48 … server roster=N live_objects=M tracked_players=… syncing_players=… pooled_available=… churned=…`
+at start, every minute, and at the window end, and each client prints `client replicas=N`.
+`live_objects` is `roster + 1`: the `StudioProbe` singleton is itself a replicated object, so
+`live_objects=11` with `roster=10` is correct. Offline harness (`ONLY=S48 CLIENTS=1 S48_WINDOW=130`):
+roster 10, live 11, tracked 1, pooled_available 6 flat; churned 600/min; client replicas 10.
+`check-session.sh` step 12 gates this. **Not yet run in Studio.**
+
+**Not covered by any R2 check:** server-initiated kick, network timeouts, same-player rejoin
+(S47 is a late-join stand-in), and a `--!native` comparison (not recorded). S48 is process-wide;
+the registry lines are the precise check and are still awaiting a Studio run.
+
+**Resume point: merge PR #3** (`arena/d81e55f3-mint-extension`) into `main`, after the PR's checks
+are green on the owner's side. Nothing else is open in R2.
+
 ### Windows line endings (D083)
 
 The owner's next Windows run got past `vertical_slice` and hit `replication_build`:

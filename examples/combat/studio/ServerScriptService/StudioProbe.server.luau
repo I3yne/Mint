@@ -283,6 +283,9 @@ local function attach(player: Player)
     ;(entry :: any).player = player
     readiness.joined(player.Name)
     joinOrder += 1
+    if wanted("S48") then
+        player:SetAttribute("MintS48Registry", true)
+    end
     if optedIn("S47b") and joinOrder == 2 and s47bLeaver == nil then
         s47bLeaver = player.Name
         player:SetAttribute("MintS47bLeave", true)
@@ -1076,15 +1079,60 @@ if #lockstep > 0 then
     end
 end
 
--- S48 is a MANUAL session: it only sets the world up.
+-- S48 is a MANUAL session. It churns 10 objects a second (destroy 10, create 10) through
+-- the pool, and prints the registry sizes so a leak shows in the Output window without the
+-- Developer Console: the server line here, and a `REGISTRY S48` line in each client's Output.
+-- `S48Window` (seconds, default 0 = run until Stop) exists so the offline harness can run
+-- the churn for a bounded time; Studio leaves it at 0.
 if wanted("S48") then
     StudioProbe.Clear()
     StudioProbe.Spawn(10)
     StudioProbe.instance():Publish("S48")
     protocol.record("S48", "MANUAL", string.format("prepared live=%d churn=10/s", StudioProbe.Count()))
+    local EnemyClass = require(ServerCode.server.Enemy)
+    local churned = 0
+    local function registry(label: string)
+        local stats = Replication.stats()
+        print(
+            string.format(
+                "REGISTRY S48 %s server roster=%d live_objects=%d tracked_players=%d syncing_players=%d pooled_available=%d churned=%d",
+                label,
+                StudioProbe.Count(),
+                stats.objects,
+                stats.trackedPlayers,
+                stats.syncingPlayers,
+                -- __pool is emitted by codegen for pooled classes and is not in the Luau type.
+                (EnemyClass :: any).__pool:Available(),
+                churned
+            )
+        )
+    end
+    registry("start")
+    task.spawn(function()
+        local elapsed = 0
+        while true do
+            task.wait(1)
+            elapsed += 1
+            StudioProbe.Clear()
+            StudioProbe.Spawn(10)
+            churned += 10
+            if elapsed % 60 == 0 then
+                registry(string.format("t=%dm", elapsed // 60))
+            end
+        end
+    end)
+    local window = (script:GetAttribute("S48Window") :: number?) or 0
+    if window > 0 then
+        task.wait(window)
+        registry(string.format("t=%ds (window end)", window))
+    end
     protocol.manual(
-        "MANUAL S48: leave this session running for 10 minutes and watch the Developer "
-            .. "Console memory; the probe churns 10 objects/second. Expect a plateau, not a climb."
+        "MANUAL S48: leave this session running for 10 minutes. The REGISTRY S48 lines print at "
+            .. "start and every minute; the last one before you press Stop is the end. roster is the "
+            .. "Enemy objects the probe holds; live_objects is every replicated object, which is "
+            .. "roster plus 1 (the StudioProbe singleton). roster, live_objects, tracked_players and "
+            .. "pooled_available must stay flat while churned climbs by 10/s. A rising live_objects "
+            .. "or pooled_available is the leak."
     )
 end
 

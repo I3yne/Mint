@@ -233,6 +233,7 @@ reader must re-run before trusting; `[ ]` not done.
   - S46 performance: 1,000 objects changing every tick at 20 Hz, server frame time and client apply time; `--!native` comparison;
   - S47 player leaving mid-snapshot and rejoining; `Ready` spam rejected;
   - S48 memory growth over 10 minutes of create/destroy churn.
+  **Studio-verified (owner, 2026-11-04):** S46 and S47b; Session A and B counts; S48 process-wide memory flat. Not Studio-verified: the S48 REGISTRY counts (harness only), S41 (not reported), server kick, timeouts, same-player rejoin, `--!native` comparison.
 **Accept:** final `scripts/check-all.sh` green on the owner's tool versions.
 
 ---

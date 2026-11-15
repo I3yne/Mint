@@ -69,6 +69,27 @@ task.spawn(function()
     end
     print("S47b: never saw a partial snapshot, so this client did not leave")
 end)
+
+-- S48: this client's own replica count, once a minute, in its Output. A leak on the client
+-- side shows here without the Developer Console. Runs only when the server sets the attribute.
+task.spawn(function()
+    local deadline = os.clock() + 20
+    while not player:GetAttribute("MintS48Registry") and os.clock() < deadline do
+        task.wait(0.5)
+    end
+    if not player:GetAttribute("MintS48Registry") then
+        return
+    end
+    local elapsed = 0
+    print(string.format("REGISTRY S48 start client replicas=%d", Enemy.count()))
+    while true do
+        task.wait(1)
+        elapsed += 1
+        if elapsed % 60 == 0 then
+            print(string.format("REGISTRY S48 t=%dm client replicas=%d", elapsed // 60, Enemy.count()))
+        end
+    end
+end)
 -- Which build these *files* are, from the module `mint build` regenerates every
 -- run, versus what the loaded runtime believes. The pair is the whole point: one
 -- of them is a fact about the files Rojo synced, the other about the module that

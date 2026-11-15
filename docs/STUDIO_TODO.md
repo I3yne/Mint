@@ -2055,6 +2055,16 @@ The probe prepares a 10-object world and records `RESULT S48: MANUAL prepared li
 churn=10/s`. Then leave it running for ten minutes and watch
 **View > Developer Console > Memory**. Note the number at t=1 min and t=10 min.
 
+**Registry counts (use these, not only Developer Console).** The probe also prints, at start,
+every minute, and at the window end, `REGISTRY S48 … server roster=N live_objects=M
+tracked_players=… syncing_players=… pooled_available=… churned=…`. Each client prints
+`REGISTRY S48 … client replicas=N` once a minute. `live_objects` = `roster + 1` (the
+`StudioProbe` singleton is a replicated object). Over the run, roster, live_objects,
+tracked_players and pooled_available must stay flat while `churned` climbs by 10 a second.
+A rising live_objects or pooled_available is a leak. Paste the first and last REGISTRY lines.
+**Status:** the Studio run of 2026-11-04 measured process-wide memory only; these registry
+lines have not been run in Studio yet.
+
 `Churn` creates and destroys through the pool, so a steady climb means a destroyed
 record or replica is still referenced — the registries are arrays plus weak tables, so
 this would be a real leak rather than GC pressure. Do not run this in debug: the shadow
@@ -2086,3 +2096,6 @@ rather than summarising it. `RESULT` lines are designed to be diffable between r
   shows the server stays responsive; it does not show a per-player quota, because there
   is none.
 - **S47's rejoin cannot be automated locally** — see the note in session A.
+- **Not covered by R2 (stated, not passed):** server-initiated kick, network timeouts,
+  same-player rejoin, and a recorded `--!native` comparison for S46. S48's memory check is
+  process-wide; the REGISTRY lines are the precise check and are not yet Studio-verified.
