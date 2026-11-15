@@ -233,4 +233,23 @@ status=0
 grep -q "RESULT S46: FAIL" "$tmpbase/ctlH.log" || { echo "FAIL: control H did not fail S46" >&2; exit 1; }
 grep -q "loaded_ratio=10" "$tmpbase/ctlH.log" || { echo "FAIL: control H did not report the loaded/idle ratio" >&2; exit 1; }
 
-echo "session gate: baseline passes; controls A-H each fail on the specific assertion; release passes"
+echo "[11/11] S47b: a client leaves mid-snapshot; the server drops it and serves the rest"
+# Opt-in (ONLY=S47b, two clients): the server prepares 520 objects, the second client
+# joins, and it kicks itself (LocalPlayer:Kick, allowed from a LocalScript) once its
+# replica count is partly delivered. The server must drop it mid-snapshot, expect it to
+# leave, and keep the remaining client's view correct. Positive must PASS.
+dir=$(fresh_copy s47b)
+status=0
+(cd "$dir" && ONLY=S47b CLIENTS=2 "$LUNE" run studio/session.test.luau > "$tmpbase/s47b.log" 2>&1) || status=$?
+[[ $status -eq 0 ]] || { echo "FAIL: S47b did not pass" >&2; tail -30 "$tmpbase/s47b.log" >&2; exit 1; }
+grep -q "RESULT S47b: PASS server_ok=true clients_pass=1 left=true tracked=1" "$tmpbase/s47b.log" || { echo "FAIL: S47b server verdict is not PASS with left/tracked" >&2; exit 1; }
+grep -q "leaving mid-snapshot at replicas=" "$tmpbase/s47b.log" || { echo "FAIL: S47b leaver did not leave mid-snapshot" >&2; exit 1; }
+# Negative control: the leaver is told to go but stays. S47b must not PASS and must
+# name leaver-did-not-leave, so a check that cannot see a leave cannot pass.
+status=0
+(cd "$dir" && ONLY=S47b CLIENTS=2 S47B_CONTROL=stay "$LUNE" run studio/session.test.luau > "$tmpbase/ctlS47b.log" 2>&1) || status=$?
+[[ $status -eq 0 ]] || { echo "FAIL: S47b stay control did not pass the gate (it should report, not crash)" >&2; exit 1; }
+grep -q "RESULT S47b: PARTIAL" "$tmpbase/ctlS47b.log" || { echo "FAIL: S47b stay control did not report PARTIAL" >&2; exit 1; }
+grep -q "reason=leaver-did-not-leave" "$tmpbase/ctlS47b.log" || { echo "FAIL: S47b stay control did not name the reason" >&2; exit 1; }
+
+echo "session gate: baseline passes; controls A-H, S47b each fail on the specific assertion; release passes"

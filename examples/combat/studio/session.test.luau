@@ -172,14 +172,19 @@ local function step()
     local due = threads
     threads = {}
     for _, th in ipairs(due) do
-        if th.wake <= now + 1e-9 then
+        -- A kicked client's world is gone: its threads stop with it, as its process would.
+        if th.world and th.world.dead then
+            -- dropped
+        elseif th.wake <= now + 1e-9 then
             runThread(th)
         else
             table.insert(threads, th)
         end
     end
     for _, world in ipairs(worlds) do
-        world.heartbeat:Fire(DT)
+        if not world.dead then
+            world.heartbeat:Fire(DT)
+        end
     end
 end
 
@@ -509,8 +514,46 @@ end
 -- ---------------------------------------------------------------------------
 local server = newWorld("server", true, nil)
 local clients = {}
+-- A fake Player: attributes are real (the server sets one, the client reads it), and
+-- `Kick` is the client's own exit. Only the calling client is removed, as Roblox does.
+local function newPlayer(index)
+    local attributes = {}
+    local player = { Name = "Player" .. index, UserId = index, attributes = attributes }
+    function player.GetAttribute(_self, name)
+        return attributes[name]
+    end
+    function player.SetAttribute(_self, name, value)
+        attributes[name] = value
+    end
+    function player.Kick(self, message)
+        if process.env.S47B_CONTROL == "stay" then
+            -- Negative control: the leaver is told to go but does not. S47b must not PASS.
+            say(string.format("[%s] KICK SUPPRESSED (negative control): %s", self.Name, tostring(message)))
+            return
+        end
+        say(string.format("[%s] KICK: %s", self.Name, tostring(message)))
+        self.kicked = message
+        self.world.dead = true
+        for index, candidate in ipairs(players.list) do
+            if candidate == self then
+                table.remove(players.list, index)
+                break
+            end
+        end
+        -- The server learns of it on its own thread, as it would from the engine.
+        table.insert(deliveries, {
+            world = worlds.server,
+            fn = function()
+                players.PlayerRemoving:Fire(self)
+            end,
+            args = table.pack(),
+        })
+    end
+    return player
+end
+
 for index = 1, CLIENT_COUNT do
-    local player = { Name = "Player" .. index, UserId = index, GetAttribute = function() return nil end }
+    local player = newPlayer(index)
     player.world = newWorld("Player" .. index, false, player)
     player.world.player = player
     table.insert(clients, player)
@@ -520,13 +563,13 @@ local bootDelay = tonumber(process.env.BOOT_DELAY or "") or 0.2
 local limit = tonumber(process.env.LIMIT or "") or 900
 
 -- Mint's bootstrap lives in each side's folder; it configures and starts Replication.
-local function bootstrap(world, folder)
+local function bootstrap(world, folder, delay)
     local inst = folder:FindFirstChild("MintBootstrap")
     if inst == nil then
         error("no MintBootstrap in " .. world.name)
     end
     spawnNow(world, function()
-        task.wait(bootDelay)
+        task.wait(delay or bootDelay)
         scriptBody(world, inst)()
     end)
 end
@@ -547,12 +590,19 @@ table.insert(deliveries, {
     args = table.pack(),
 })
 
+-- The client probe starts 1.0 s in, after the runtime. S47b is the exception: its leaver
+-- must watch for the snapshot from the start, as the real probe does, because a 520-object
+-- snapshot (11 chunks, about 0.6 s here) can finish before a late probe begins to look.
+local clientProbeDelay = if process.env.ONLY == "S47b" then 0.0 else 1.0
 for _, player in ipairs(clients) do
     spawnNow(player.world, function()
-        task.wait(1.0)
+        task.wait(clientProbeDelay)
         scriptBody(player.world, tree.clientProbe)()
     end)
-    bootstrap(player.world, tree.starterScripts.ClientCode)
+    -- A client's Ready is sent when its runtime starts. S47b's clients start only after the
+    -- server has prepared its 520 objects and flushed them, as a real join does: a client
+    -- joins a world that already exists. Otherwise its snapshot is the few objects so far.
+    bootstrap(player.world, tree.starterScripts.ClientCode, if process.env.ONLY == "S47b" then 3.0 else nil)
 end
 
 -- The probe ends with "PROBE done". Stop there, or at the virtual limit.
@@ -569,12 +619,16 @@ say(string.format("HARNESS end: %.1f virtual seconds, %d red error(s)", now, red
 -- A check's verdict is the server's; the per-client measured verdicts are kept too.
 local results = {}
 local byWorld = {}
+local s47bLine = ""
 for _, line in ipairs(output) do
     local world, id, verdict = string.match(line, "^%[(%S+)%] RESULT (%S+): (%S+)")
     if id then
         byWorld[world .. " " .. id] = verdict
         if world == "server" then
             results[id] = verdict
+            if id == "S47b" then
+                s47bLine = line
+            end
         end
     end
 end
@@ -610,6 +664,19 @@ if not process.env.ONLY or process.env.ONLY == "" then
     end
     if results.S48 ~= "MANUAL" then
         table.insert(failures, string.format("S48 is %s, expected MANUAL", tostring(results.S48)))
+    end
+end
+-- S47b (opt-in, `ONLY=S47b`, two clients). The normal gate is PASS. The negative control
+-- (`S47B_CONTROL=stay`: the leaver never leaves) must NOT pass, and must say why.
+if process.env.ONLY == "S47b" then
+    if process.env.S47B_CONTROL == "stay" then
+        if results.S47b == "PASS" then
+            table.insert(failures, "S47b PASS under the stay control: the check cannot see a leaver that stayed")
+        elseif not string.find(s47bLine, "leaver%-did%-not%-leave") then
+            table.insert(failures, "S47b control did not name leaver-did-not-leave: " .. s47bLine)
+        end
+    elseif results.S47b ~= "PASS" then
+        table.insert(failures, string.format("S47b is %s, expected PASS: %s", tostring(results.S47b), s47bLine))
     end
 end
 if #failures > 0 then

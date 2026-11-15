@@ -342,6 +342,52 @@ do
 end
 
 -- ---------------------------------------------------------------------------
+-- Scenario: S47b, a declared leaver departs during the wait for clients
+-- ---------------------------------------------------------------------------
+do
+    print("[scenario] S47b: the kicked client is expected to leave; the wait ends")
+    -- Positive: `Leaves` is declared, then leaves before it ever reports Ready. The
+    -- server must finish waiting for the one client that stayed.
+    local world = newWorld(2)
+    world.protocol.add("Stays")
+    world.protocol.ready("Stays", {})
+    world.protocol.add("Leaves")
+    world.protocol.expectLeave("Leaves")
+    world.defer(function()
+        world.protocol.remove("Leaves")
+    end)
+    -- A budget, so a regression that stops the wait fails here instead of hanging.
+    world.limitWaits(200)
+    world.protocol.awaitClients()
+    check(world.protocol.hasLeft("Leaves"), "the declared leaver is recorded as having left")
+    check(
+        table.concat(world.logLines, "\n"):find("READY: 1/2 clients ready (1 left as expected)", 1, true) ~= nil,
+        "the wait finishes and says the leaver left as expected"
+    )
+end
+
+do
+    print("[scenario] S47b negative control: an undeclared departure does not end the wait")
+    -- Same shape with no expectLeave. The departure lowers the ready count and nothing
+    -- else accounts for it, so the wait must still be blocked. The budget turns a hang
+    -- into a visible error instead of a test that never ends.
+    local world = newWorld(2)
+    world.protocol.add("Stays")
+    world.protocol.ready("Stays", {})
+    world.protocol.add("Leaves")
+    world.defer(function()
+        world.protocol.remove("Leaves")
+    end)
+    world.limitWaits(200)
+    local ok, err = pcall(world.protocol.awaitClients)
+    check(not ok, "an undeclared leaver leaves the server waiting (negative control)")
+    check(
+        ok or tostring(err):find("spinning", 1, true) ~= nil,
+        "and the wait is stopped by the budget, not by a different error, got " .. tostring(err)
+    )
+end
+
+-- ---------------------------------------------------------------------------
 -- Scenario: stale and duplicate messages
 -- ---------------------------------------------------------------------------
 do

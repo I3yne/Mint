@@ -1332,3 +1332,29 @@ exist and could be turned on by mistake at 1000 objects.
 **Measured, not decided.** S46's loaded/idle ratio gate (`RATIO_LIMIT = 3.0`) is a
 tripwire, not a benchmark. Its threshold is a judgement and has not been tuned on
 Studio data.
+
+## D097: S47b is a client's own leave, and the wait counts a declared leaver as present
+
+**Context.** S47 covers a 520-object join snapshot but no client leaves during it. A client
+that leaves before its `Ready` is counted in `awaitClients` and then gone, so the wait for
+`expected` clients never ends (`WAITING: 1/2 ... 1 more not yet joined`, forever). Found in
+the Lune harness with a real probe and two mock clients, before any fix.
+
+**Decision.** The leave is the client's own `LocalPlayer:Kick()`, which Roblox allows from a
+LocalScript (it removes only the local client). The server never kicks a client. The server
+names the leaver (the second join, when `Only=S47b`), sets `MintS47bLeave` on it, and calls
+`protocol.expectLeave`. A declared departure counts toward `awaitClients`; an undeclared one
+does not, so the wait still blocks for a client that vanished without being expected.
+`Replication.stats()` gains `trackedPlayers`, `syncingPlayers` and `droppedWhileSyncing`, so
+the server can show the drop happened mid-snapshot.
+
+**Alternatives rejected.** A server-side `Kick`: the spec is the client leaving itself, and
+a server kick would test a different path. Counting every departure as expected: it hides a
+real client drop behind a passing wait. Making S47b run in every session: a full run needs
+both clients to stay, so S47b is opt-in via `Only`.
+
+**Negative controls.** Protocol: `protocol.test.luau` (undeclared leaver blocks the wait, and
+a budget stops it). Runtime: `replication.test.luau` P7 (removing the state drop fails
+three checks). Real path: removing the `departedExpected` term makes the S47b session stall in
+WAITING. Harness: `S47B_CONTROL=stay` (the leaver never leaves) gives PARTIAL with
+`reason=leaver-did-not-leave`, and `check-session.sh` requires it.

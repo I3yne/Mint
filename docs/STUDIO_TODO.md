@@ -1761,8 +1761,9 @@ mismatch. Function expects 2 arguments, but only 1 is specified"*, and
 
 ```powershell
 # from the repository root
-cargo build --release -p mint-cli
-./target/release/mint build examples/combat
+cargo build -p mint-cli
+./target/debug/mint build examples/combat --mode debug      # Session A
+# Session B and C: ./target/debug/mint build examples/combat --mode release
 cd examples/combat
 rojo serve studio.project.json             # leave this running
 ```
@@ -1789,7 +1790,8 @@ protocol regresses. It exits non-zero, so it is safe in CI.
 
 # Session A — debug, two players
 
-**Build:** debug (the default in `mint.config`).
+**Build:** `mint build examples/combat --mode debug`. `--mode` wins over `mint.config`, so the
+file's `mode` line is not what decides this session.
 **Attribute:** `ExpectedClients = 2` (the default).
 **Studio:** `Test > Clients and Servers`, **2 players**, **Start**.
 
@@ -1797,14 +1799,16 @@ Covers S39, S40, S41, S42, S43 (debug half), S45, S47.
 
 ### What you will see while it waits
 
+Server lines, from a real two-client run (`CLIENTS=2`, debug). The client lines between
+them (`PROBE client settling: ...`) show `healthy=` restarting on a hitch.
+
 ```
-PROBE build=debug debug=true expected_clients=2 only=all
-PROBE attributes: ExpectedClients=(unset, defaulting to 2 ...) DisableSpawner=true ...
-PROBE client settling: t=3.1s loaded=true snapshot=true healthy=3.0s/10s (a hitch >100ms restarts the streak)
+PROBE build=debug debug=true mint=0.1.0 expected_clients=2 only=all
+PROBE attributes: ExpectedClients=2 DisableSpawner=true Only=(unset) CheckLimit=60s WaitReport=10s
 WAITING: 0/2 clients ready, missing: Player1, Player2
-READY: 1/2 clients ready
-READY: Player1 settled (build=debug settle=16.4)
-READY: 2/2 clients ready
+READY: Player1 settled (build=debug debug=true mint=0.1.0 settle=15.2)
+READY: Player2 settled (build=debug debug=true mint=0.1.0 settle=15.2)
+READY: 2/2 clients ready (0 left as expected)
 ```
 
 Nothing else starts until that last line. If you see `WAITING: 1/2` for more than a
@@ -1819,30 +1823,82 @@ CHECK S39 step=1: waiting for 2 client(s) to arm
 ARMED: Player1 armed S39
 ARMED: Player2 armed S39
 CHECK S39: server action done, settling
-REPORT: Player1 -> S39: client_count=3 readonly=refused hp_before=60 ...
+REPORT: Player1 -> S39: client_count=3 distinct_seen=4 expected= hp_after=60 hp_before=60 observed= readonly=refused reason= seen=4 verdict=PASS
 RESULT S39: PASS server_ok=true clients_pass=2 server_live=3 server_objects=4 build=debug client_count=Player1:3,Player2:3
 ```
 
 ### Expected inside PROBE SUMMARY
 
+Copied from the real debug run with `CLIENTS=2` (`lune run studio/session.test.luau`,
+`HARNESS GATE PASS`, 0 red errors). The values are per-run; the lines and their order
+are what to compare.
+
 ```
-RESULT S39:  PASS ... client_count=Player1:3,Player2:3
-RESULT S40:  PASS ... live=5 seen=Player1:5,Player2:5
-RESULT S40b: PASS ... live=3 removed=Player1:2,Player2:2
-RESULT S41:  PASS desyncs_before=0 after_instrumented=0 after_alias=1 instrumented_silent=true alias_warned=true
-RESULT S42:  PASS ids_seen=Player1:1,Player2:1
-RESULT S42b: PASS removed=Player1:1,Player2:1
-RESULT S42c: PASS distinct_ids=Player1:2,Player2:2
-RESULT S43:  PASS ... build=debug server_audits=0 client_readonly=Player1:refused,Player2:refused
-RESULT S45:  PASS ... duplicates=Player1:0,Player2:0
-RESULT S47:  PASS ... chunks_at_50=11 client_count=Player1:520,Player2:520
-RESULT S46:  PASS ... passes=80 writes=80000 frames=... mean_ms=16.6 client_mean_ms=Player1:16.7,...
-RESULT S48:  MANUAL prepared live=10 churn=10/s
+build=debug expected_clients=2 checks=12
+RESULT S41: PASS desyncs_before=0 after_instrumented=0 after_alias=1 instrumented_silent=true alias_warned=true build=debug
+RESULT S39: PASS server_ok=true clients_pass=2 server_live=3 server_objects=4 build=debug client_count=Player1:3,Player2:3
+RESULT S40: PASS server_ok=true clients_pass=2 live=5 seen=Player1:9,Player2:9
+RESULT S40b: PASS server_ok=true clients_pass=2 expected=6,7 live=3 Player1 removed=6,7 destroyed=6,7 dangling=none | Player2 removed=6,7 destroyed=6,7 dangling=none
+RESULT S42: PASS server_ok=true clients_pass=2 ids_seen=Player1:10,Player2:10
+RESULT S42b: PASS server_ok=true clients_pass=2 expected=11 live=0 Player1 removed=11 destroyed=11 dangling=none | Player2 removed=11 destroyed=11 dangling=none
+RESULT S42c: PASS server_ok=true clients_pass=2 distinct_ids=Player1:11,Player2:11 live=1 (a pooled recycle is two ids on the wire)
+RESULT S43: PASS server_ok=true clients_pass=2 build=debug server_ok_basis=desync_delta server_hp_before=100 server_hp_after=100 server_unchanged=true server_audits_delta=0 server_desyncs_delta=0 server_errors_delta=0 reason=ok client_readonly=Player1:refused,Player2:refused client_local_after_write=Player1:nil,Player2:nil client_first_user_frame=Player1:studio/StarterPlayerScripts/StudioProbe.client.luau:606,Player2:studio/StarterPlayerScripts/StudioProbe.client.luau:606
+RESULT S45: PASS server_ok=true clients_pass=2 spawned=20 duplicates=Player1:0,Player2:0
+RESULT S47: PASS server_ok=true clients_pass=2 spawned=520 chunks_at_50=11 droppedForSyncing=0 client_count=Player1:520,Player2:520
+RESULT S46: PASS server_ok=true clients_pass=2 objects=1000 idle_vs_loaded: idle_frames=120 idle_mean_ms=33.33 idle_worst_ms=33.33 loaded_mean_ms=33.33 loaded_ratio=1.00 limit=3.0 | window_s=4.10 passes=61 writes=61000 frames=123 mean_ms=33.33 worst_ms=33.33 | flush_idle: flushes=1 mean_us=0.0 max_us=0.0 dirty=1003 values=9007 | flush_loaded: flushes=61 mean_us=0.0 max_us=0.0 dirty=1001 values=5005 | flush_cost_clock=virtual_zero_see_bench server_units=ms_between_server_heartbeats client_units=ms_between_client_heartbeats client_mean_ms=Player1:33.33,Player2:33.33 build=debug
+RESULT S48: MANUAL prepared live=10 churn=10/s
+MANUAL S39: expand any raised error: its top frame must be the client script line, never Replication.luau
+MANUAL S40b: a client joining now must get only the 3 live enemies; the two destroyed ids must never appear in its first snapshot
+MANUAL S43: the raise's top frame must be the client script line, and the server must log no audit for it
+MANUAL S47: Ready spam: the client fires the Ready remote in a loop for 5 s during the snapshot; the server must stay responsive and create no duplicate replica
+MANUAL S47: S47 is not a leave test: a client that leaves mid-snapshot is S47b (opt-in, two clients); the 520-object chunked snapshot here is the stand-in for a late join -- do not record it as a rejoin test
+MANUAL S47: wait until the server prints READY (or WAITING) before closing or rejoining a client, or the run you are testing never started
+MANUAL S48: leave this session running for 10 minutes and watch the Developer Console memory; the probe churns 10 objects/second. Expect a plateau, not a climb.
 TOTALS: PASS=11 MANUAL=1
 ```
 
 and one warning on the server, exactly once:
-`desync: Enemy.hp changed without instrumentation (write via alias or another class?)`
+`WARN desync: Enemy.hp changed without instrumentation (write via alias or another class?)`
+
+### Optional: S47b, a client leaves mid-snapshot (two players, opt-in)
+
+Not part of the default Session A run: a full run needs both clients to stay. To run it,
+set the `Only` attribute on `StudioProbe` to `S47b` and keep `ExpectedClients = 2`. The
+server prepares 520 objects before any client is ready, so each join snapshot spans 11
+chunks. The second client to join is the leaver: it watches its own replica count and,
+once 1 to 519 of 520 have arrived, kicks itself with `LocalPlayer:Kick()`. Roblox allows
+that from a LocalScript; only the local client is removed. The server cannot kick it.
+
+```
+EXPECTED LEAVE: Player2 will leave on purpose; the wait does not count on it
+```
+
+Expected (copied from the real run, `ONLY=S47b CLIENTS=2`, `HARNESS GATE PASS`):
+
+```
+PROBE S47b: prepared 520 objects before any client is ready (11 chunks at 50)
+READY: 1/2 clients ready (1 left as expected)
+CHECK S47b step=1: waiting for 1 client(s) to arm
+ARMED: Player1 armed S47b
+CHECK S47b: server action done, settling
+REPORT: Player1 -> S47b: client_count=3 duplicates=0 expected=count=3 duplicates=0 observed=count=3 duplicates=0 reason=none verdict=PASS
+RESULT S47b: PASS server_ok=true clients_pass=1 left=true tracked=1 syncing=1 dropped_while_syncing=1
+RESULT S47b: PASS server_ok=true clients_pass=1 left=true tracked=1 syncing=1 dropped_while_syncing=1
+MANUAL S47b: S47b leaves the leaver by its own LocalPlayer:Kick after its replica count is between 1 and 519; the server cannot kick it, by design
+```
+
+The leaver's own Output shows `S47b: leaving mid-snapshot at replicas=49 of 520`.
+A failure reads as `PARTIAL` or `FAIL` with `reason=` naming the sub-criterion:
+`leaver-did-not-leave` (the kick did not happen), `leave-not-mid-snapshot`
+(`droppedWhileSyncing` is 0, so the leave came after the snapshot), or `state-not-dropped`
+(`tracked` is not 1).
+
+**What S47b cannot cover.** It is one client leaving on its own during the snapshot. It
+does not cover: a server-initiated kick or a network timeout or disconnect; a rejoin
+of the same player (S47 is a late-join stand-in, not a rejoin test); timing in a real
+Studio join, where the leave can land before the snapshot starts (that run reports
+`leave-not-mid-snapshot` rather than passing); or Ready spam during a leave (S47 covers
+spam, not a leave).
 
 ### What each check is really asking
 

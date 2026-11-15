@@ -101,8 +101,15 @@ local function loadRuntime(isServer, debug)
         },
     })
 
+    -- PlayerRemoving handlers are kept so a test can fire a departure at the runtime.
+    state.removing = {}
     local players = {
-        PlayerRemoving = { Connect = function() return { Disconnect = function() end } end },
+        PlayerRemoving = {
+            Connect = function(_, fn)
+                table.insert(state.removing, fn)
+                return { Disconnect = function() end }
+            end,
+        },
     }
     Services.set("Players", players)
 
@@ -858,6 +865,57 @@ if process.env.MINT_BENCH == "1" then
             count, players, #samples, total / #samples, samples[math.floor(#samples * 0.95)], samples[#samples],
             messages / #samples, values / #samples))
     end
+end
+
+print("P7: a player who leaves mid-snapshot drops its state and gets nothing more")
+do
+    -- S47b's runtime half. A join snapshot is spread over many chunks, so a player can
+    -- leave while it is still in progress. The server must forget that player at once
+    -- (no tracked state, no more sends to it), keep serving the player who stayed, and
+    -- count the drop, so the probe can tell "dropped mid-snapshot" from "never joined".
+    local server, serverState = loadRuntime(true, true)
+    server.reset()
+    server.describe(7, "Enemy", { "hp", "pos" }, 20)
+    server.start({ folder = "MintRemotes", chunk = 50 })
+    local remote = serverState.replicatedStorage.children[1].children[1]
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = server.mark(class)
+    local objects = {}
+    for index = 1, 120 do
+        local object = setmetatable({ hp = index, pos = index }, class)
+        server.register(object)
+        objects[index] = object
+    end
+    server.flush()
+
+    local alice, bob = { Name = "Alice", UserId = 1 }, { Name = "Bob", UserId = 2 }
+    local sentTo = { Alice = 0, Bob = 0 }
+    remote.FireClient = function(_, player)
+        sentTo[player.Name] = sentTo[player.Name] + 1
+    end
+    remote.onServerEvent(alice)
+    remote.onServerEvent(bob)
+
+    local before = server.stats()
+    check(before.trackedPlayers == 2, "two players are tracked after both are ready, got " .. before.trackedPlayers)
+    check(before.syncingPlayers == 2, "both are mid-snapshot (120 objects, chunk 50), got " .. before.syncingPlayers)
+
+    -- Alice leaves while her snapshot is still in progress.
+    for _, fn in serverState.removing do fn(alice) end
+    local after = server.stats()
+    check(after.trackedPlayers == 1, "the leaver's state is dropped; one player remains tracked, got " .. after.trackedPlayers)
+    check(after.droppedWhileSyncing == 1, "the drop is counted as mid-snapshot, got " .. after.droppedWhileSyncing)
+    check(after.syncingPlayers == 1, "only Bob is still syncing, got " .. after.syncingPlayers)
+
+    -- Updates after the leave reach Bob and never Alice.
+    local aliceBefore, bobBefore = sentTo.Alice, sentTo.Bob
+    for _, object in objects do
+        object.hp = object.hp + 1000
+        mark(object, 0)
+    end
+    server.flush()
+    check(sentTo.Alice == aliceBefore, "nothing is sent to the player who left, got " .. (sentTo.Alice - aliceBefore) .. " more")
+    check(sentTo.Bob > bobBefore, "the player who stayed still receives updates after the leave")
 end
 
 print(string.format("%d checks, %d failed", checks, failures))

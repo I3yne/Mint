@@ -32,7 +32,7 @@ path = pathlib.Path(sys.argv[1])
 text = path.read_text()
 old = """        awaitClients = function(report): ()
             local announced = now()
-            while #readyList() < expected do"""
+            while #readyList() + departedExpected < expected do"""
 new = """        awaitClients = function(report): ()
             -- NEGATIVE CONTROL: one fixed wait, the bug this protocol replaces.
             waitFor(2)
@@ -40,7 +40,7 @@ new = """        awaitClients = function(report): ()
                 return
             end
             local announced = now()
-            while #readyList() < expected do"""
+            while #readyList() + departedExpected < expected do"""
 if text.count(old) != 1:
     raise SystemExit("could not find the awaitClients loop to mutate")
 path.write_text(text.replace(old, new))

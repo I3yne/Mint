@@ -94,6 +94,13 @@ export type Stats = {
     droppedForSyncing: number,
     audits: number,
     desyncs: number,
+    -- Server only. Players with sync state now (joined and not yet gone). Computed on
+    -- each `stats()` call, so it is the live count, not a counter that can drift.
+    trackedPlayers: number,
+    syncingPlayers: number,
+    -- Players that left while their join snapshot was still in progress. Each one had
+    -- state dropped mid-snapshot, which is the case S47b exists to exercise.
+    droppedWhileSyncing: number,
 }
 
 local debug = false
@@ -118,6 +125,9 @@ local stats: Stats = {
     droppedForSyncing = 0,
     audits = 0,
     desyncs = 0,
+    trackedPlayers = 0,
+    syncingPlayers = 0,
+    droppedWhileSyncing = 0,
 }
 
 --- Deep copy for the debug shadow, and structural equality for the auditor.
@@ -761,6 +771,10 @@ function Replication.start(options: any?)
         end)
         if Players and Players.PlayerRemoving then
             connections[#connections + 1] = Players.PlayerRemoving:Connect(function(player)
+                local state = players[player]
+                if state and state.syncing then
+                    stats.droppedWhileSyncing += 1
+                end
                 players[player] = nil
             end)
         end
@@ -1192,7 +1206,15 @@ end
 -- Introspection and tests
 ---------------------------------------------------------------------------
 function Replication.stats(): Stats
-    return table.clone(stats)
+    local copy = table.clone(stats)
+    local tracked, syncing = 0, 0
+    for _, state in pairs(players) do
+        tracked += 1
+        if state.syncing then syncing += 1 end
+    end
+    copy.trackedPlayers = tracked
+    copy.syncingPlayers = syncing
+    return copy
 end
 
 function Replication.reset()
@@ -1223,6 +1245,7 @@ function Replication.reset()
     stats = {
         objects = 0, batches = 0, ops = 0, values = 0,
         droppedForSyncing = 0, audits = 0, desyncs = 0,
+        trackedPlayers = 0, syncingPlayers = 0, droppedWhileSyncing = 0,
     }
     started = false
     remote = nil

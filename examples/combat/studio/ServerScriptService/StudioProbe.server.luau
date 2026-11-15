@@ -259,11 +259,35 @@ end)()
 --- the bus send path (by name, for the address). The engine is deliberately
 --- Player-free so the Lune harness can run it.
 local playerByName: { [string]: Player } = {}
+-- S47b is opt-in: it runs only when the session names it in `Only`. A full run has two
+-- clients that must both stay, so the self-kick must never happen by default.
+local function optedIn(id: string): boolean
+    if ONLY == "" then
+        return false
+    end
+    for token in ONLY:gmatch("[^,]+") do
+        if token:gsub("%s", "") == id then
+            return true
+        end
+    end
+    return false
+end
+local joinOrder = 0
+-- The S47b leaver is the second client to join. The server names it here, before the
+-- client reads its attribute, and tells the protocol to expect it to go.
+local s47bLeaver: string? = nil
+local s47bLeft = false
 local function attach(player: Player)
     playerByName[player.Name] = player
     local entry = protocol.add(player.Name)
     ;(entry :: any).player = player
     readiness.joined(player.Name)
+    joinOrder += 1
+    if optedIn("S47b") and joinOrder == 2 and s47bLeaver == nil then
+        s47bLeaver = player.Name
+        player:SetAttribute("MintS47bLeave", true)
+        protocol.expectLeave(player.Name)
+    end
 end
 
 bus.OnServerEvent:Connect(function(player: Player, raw: any)
@@ -805,10 +829,73 @@ local function defineChecks(): { ProbeProtocol.Check }
             manual = {
                 "Ready spam: the client fires the Ready remote in a loop for 5 s during the "
                     .. "snapshot; the server must stay responsive and create no duplicate replica",
-                "a mid-snapshot disconnect cannot be produced in a local Play session; the "
-                    .. "520-object chunked snapshot is the stand-in -- do not record it as a rejoin test",
+                "S47 is not a leave test: a client that leaves mid-snapshot is S47b (opt-in, "
+                    .. "two clients); the 520-object chunked snapshot here is the stand-in for "
+                    .. "a late join -- do not record it as a rejoin test",
                 "wait until the server prints READY (or WAITING) before closing or rejoining a "
                     .. "client, or the run you are testing never started",
+            },
+        })
+    end
+
+    if optedIn("S47b") then
+        table.insert(checks, {
+            id = "S47b",
+            needsClients = true,
+            act = function()
+                -- The leaver goes on its own (LocalPlayer:Kick). Wait for it, with a bound,
+                -- so the post-leave changes are made only after the drop has happened.
+                -- A local copy: the analyzer does not narrow the mutable upvalue across the loop.
+                local leaver = s47bLeaver
+                for _ = 1, 240 do
+                    if leaver == nil or protocol.hasLeft(leaver) then
+                        break
+                    end
+                    task.wait(0.25)
+                end
+                s47bLeft = leaver ~= nil and protocol.hasLeft(leaver)
+                -- After the leave: destroy the 520 snapshot world, create 3, damage 1.
+                StudioProbe.Clear()
+                StudioProbe.Spawn(3)
+                StudioProbe.Damage(1, 40)
+                StudioProbe.instance():Publish("S47b")
+            end,
+            settle = function(): boolean
+                return StudioProbe.Count() == 3
+            end,
+            judge = function(replies, missed): (string, string)
+                local stats = Replication.stats()
+                local agreed, detail = ProbeProtocol.agree(replies, StudioProbe.Count() == 3 and not missed)
+                local reasons: { string } = {}
+                if not s47bLeft then
+                    table.insert(reasons, string.format("leaver-did-not-leave observed=stayed expected=left"))
+                end
+                if stats.droppedWhileSyncing < 1 then
+                    table.insert(reasons, string.format("leave-not-mid-snapshot observed=droppedWhileSyncing=%d expected>=1", stats.droppedWhileSyncing))
+                end
+                if stats.trackedPlayers ~= 1 then
+                    table.insert(reasons, string.format("state-not-dropped observed=tracked=%d expected=1", stats.trackedPlayers))
+                end
+                local verdict = agreed
+                if verdict == "PASS" and #reasons > 0 then
+                    verdict = "PARTIAL"
+                end
+                if #reasons > 0 then
+                    detail = string.format("%s reason=%s", detail, table.concat(reasons, "; "))
+                end
+                return verdict,
+                    string.format(
+                        "%s left=%s tracked=%d syncing=%d dropped_while_syncing=%d",
+                        detail,
+                        tostring(s47bLeft),
+                        stats.trackedPlayers,
+                        stats.syncingPlayers,
+                        stats.droppedWhileSyncing
+                    )
+            end,
+            manual = {
+                "S47b leaves the leaver by its own LocalPlayer:Kick after its replica count "
+                    .. "is between 1 and 519; the server cannot kick it, by design",
             },
         })
     end
@@ -970,6 +1057,14 @@ end
 -- broken bus rather than as a check that never begins.
 for _, check in ipairs(early) do
     protocol.run(check)
+end
+
+-- S47b: the world exists before any client is ready, so the leaver's join snapshot is
+-- 11 chunks at 50 and it can leave while that snapshot is still in progress.
+if optedIn("S47b") then
+    StudioProbe.Clear()
+    StudioProbe.Spawn(520)
+    print("PROBE S47b: prepared 520 objects before any client is ready (11 chunks at 50)")
 end
 
 if #lockstep > 0 then

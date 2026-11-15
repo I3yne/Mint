@@ -44,6 +44,31 @@ local ProbeLog = require(ReplicatedStorage:WaitForChild("StudioProbeShared").Pro
 local clientLog = ProbeLog.new()
 
 local player = Players.LocalPlayer
+
+-- S47b: the designated leaver. The server sets the attribute on the second client to
+-- join; nothing happens on any other client. Once the replica count shows the join
+-- snapshot is partly delivered (1 to 519 of 520), this client kicks itself. Roblox
+-- allows `LocalPlayer:Kick()` from a LocalScript: only the local client is removed.
+task.spawn(function()
+    local deadline = os.clock() + 20
+    while not player:GetAttribute("MintS47bLeave") and os.clock() < deadline do
+        task.wait(0.1)
+    end
+    if not player:GetAttribute("MintS47bLeave") then
+        return
+    end
+    local limit = os.clock() + 60
+    while os.clock() < limit do
+        local count = Enemy.count()
+        if count >= 1 and count < 520 then
+            print(string.format("S47b: leaving mid-snapshot at replicas=%d of 520", count))
+            player:Kick("S47b: probe client left mid-snapshot on purpose")
+            return
+        end
+        task.wait(0.02)
+    end
+    print("S47b: never saw a partial snapshot, so this client did not leave")
+end)
 -- Which build these *files* are, from the module `mint build` regenerates every
 -- run, versus what the loaded runtime believes. The pair is the whole point: one
 -- of them is a fact about the files Rojo synced, the other about the module that
@@ -709,6 +734,29 @@ handlers.S47 = function(): Measured
         client_count = count,
         duplicates = duplicates,
         server_live = serverLive,
+    }
+end
+
+handlers.S47b = function(): Measured
+    -- The remaining client after the other client's self-kick: it must see the snapshot
+    -- world go (520 -> 3) and each new object arrive exactly once.
+    local count = awaitCount(3, 30)
+    local ids: { number } = {}
+    for _, replica in Enemy.getAll() do
+        table.insert(ids, replica.Id)
+    end
+    local duplicates = #ids - distinct(ids)
+    local verdict = if count == 3 and duplicates == 0
+        then "PASS"
+        elseif count > 0 then "PARTIAL"
+        else "FAIL"
+    return {
+        verdict = verdict,
+        client_count = count,
+        duplicates = duplicates,
+        reason = if verdict == "PASS" then "none" else "view",
+        observed = string.format("count=%d duplicates=%d", count, duplicates),
+        expected = "count=3 duplicates=0",
     }
 end
 

@@ -1314,3 +1314,28 @@ the access kept, so the control still reproduces the Session A `Startup` failure
 - S47 (rejoin) cannot be produced in a local Play session; the 520-object chunked snapshot
   is a stand-in, not a rejoin test. Recorded as a MANUAL line.
 - The Studio run is not yet done for this follow-up.
+
+### S47b: a client leaves mid-snapshot (this round)
+
+- **Root cause (2 lines).** `awaitClients` waited for `expected` clients still in `order`, so a
+  client that left before or during the wait lowered the count and the wait never ended.
+  `Replication` also had no count of tracked players to check the drop against.
+- **Fix.** `ProbeProtocol.expectLeave` and `hasLeft`; a declared departure counts toward the
+  wait (D097). `Replication.stats()` adds `trackedPlayers`, `syncingPlayers` and
+  `droppedWhileSyncing`. The client probe's leaver kicks itself with `LocalPlayer:Kick()`
+  once 1 to 519 replicas are present. The server prepares 520 objects before any client
+  joins (`Only=S47b` only).
+- **Checks.** Runtime P7 (3 checks, negative control fails 3). Protocol S47b scenarios
+  (positive ends the wait; negative stalls to the budget). Harness `ONLY=S47b CLIENTS=2`
+  PASS with `left=true tracked=1 dropped_while_syncing=1`; `S47B_CONTROL=stay` gives PARTIAL
+  `leaver-did-not-leave`. Real-path control: removing the wait fix gives WAITING 1/2 forever.
+- **Harness fix found on the way.** The fake clients started before the server had prepared
+  its world, and the snapshot was only 1 object at join. S47b's clients now start after the
+  prep (3 s), and the leaver watches from start. This is a harness timing fix, not a
+  product change.
+- **Known gap.** A real Studio run of S47b is not yet done. In the harness the leave lands
+  mid-snapshot at 49 of 520; in Studio that depends on frame timing and may report
+  `leave-not-mid-snapshot`.
+- **Not covered by S47b.** Server-initiated kicks, network timeouts, a same-player rejoin,
+  and Ready spam during a leave. S47 is still a late-join stand-in, not a rejoin test.
+

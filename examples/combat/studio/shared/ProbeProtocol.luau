@@ -65,6 +65,11 @@ export type Protocol = {
     add: (name: string) -> Participant,
     --- Remove one. A client that leaves mid-check is dropped, not waited for.
     remove: (name: string) -> boolean,
+    --- Declare that `name` will leave on purpose (S47b's self-kick). A departure that
+    --- was declared counts toward `awaitClients`; an undeclared one does not.
+    expectLeave: (name: string) -> (),
+    --- Whether `name` has left (after `remove`), so a check can wait for it.
+    hasLeft: (name: string) -> boolean,
     --- A Ready message: this client has settled and can be given work.
     ready: (name: string, payload: { [string]: any }?) -> (),
     --- An Armed/Result acknowledgement. Returns true if it counted.
@@ -135,6 +140,13 @@ function Protocol.new(options: Options): Protocol
 
     local order: { Participant } = {}
     local byName: { [string]: Participant } = {}
+    -- Names declared to leave on purpose, and the ones that have now left as declared.
+    -- Without `leaving`, a client that leaves during `awaitClients` lowers the ready
+    -- count and the wait never ends. That was the S47b hang.
+    local leaving: { [string]: boolean } = {}
+    local departed: { [string]: boolean } = {}
+    -- `departedExpected` counts declared leavers that have gone; the wait treats them as present.
+    local departedExpected = 0
     local steps: { [string]: number } = {}
     -- `lines` holds per-client detail under a check: the failing sub-criterion and
     -- the observed vs expected values, plus the client's ring buffer on FAIL/PARTIAL.
@@ -439,8 +451,23 @@ function Protocol.new(options: Options): Protocol
                     break
                 end
             end
-            log(string.format("CLIENT: %s left -- %d/%d remain", name, #readyList(), expected))
+            departed[name] = true
+            if leaving[name] then
+                departedExpected += 1
+                log(string.format("CLIENT: %s left as expected -- %d/%d remain", name, #readyList(), expected))
+            else
+                log(string.format("CLIENT: %s left -- %d/%d remain", name, #readyList(), expected))
+            end
             return true
+        end,
+
+        expectLeave = function(name: string)
+            leaving[name] = true
+            log(string.format("EXPECTED LEAVE: %s will leave on purpose; the wait does not count on it", name))
+        end,
+
+        hasLeft = function(name: string): boolean
+            return departed[name] == true
         end,
 
         ready = function(name: string, payload: { [string]: any }?)
@@ -486,7 +513,7 @@ function Protocol.new(options: Options): Protocol
 
         awaitClients = function(report): ()
             local announced = now()
-            while #readyList() < expected do
+            while #readyList() + departedExpected < expected do
                 if now() - announced >= waitReport then
                     announced = now()
                     local waiting: { Participant } = {}
@@ -506,7 +533,7 @@ function Protocol.new(options: Options): Protocol
                 end
                 waitFor(0.5)
             end
-            log(string.format("READY: %d/%d clients ready", #readyList(), expected))
+            log(string.format("READY: %d/%d clients ready (%d left as expected)", #readyList(), expected, departedExpected))
         end,
 
         run = run,
