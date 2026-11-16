@@ -1368,7 +1368,7 @@ and reject the annotation on a mixin. `data/reserved-globals.json` has no exact
 `Component`; the plugin provides `ComponentService`, not `Component`; `component` is
 a reserved plugin annotation in `data/keywords.json`, not the base name. The existing
 CLI test used `className Component`; it was renamed to `TaggedEnemy`. No example or documentation declares a tagged class named `Component`: historical references to the Component plugin refer to `@component`/`ComponentService`, not a user class collision. Reserve `Component` for the mixin; enforcement belongs to T3.
-No plugin rename is needed. `className Component` now reports MINT1301; the actual mixin base and annotation-conflict rule remain to be implemented.
+No plugin rename is needed. `className Component` now reports MINT1301; MINT1302 rejects tagged binding on an `extends Component` declaration; the actual mixin base remains to be implemented.
 
 ## D099: Component replication is host-owned
 

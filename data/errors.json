@@ -532,6 +532,20 @@
     "example": "className Component"
   },
   {
+    "code": "MINT1302",
+    "title": "Tagged binding on a Component mixin",
+    "explanation": "The component annotation binds tagged Roblox instances and is distinct from a compile-time Component mixin.",
+    "fix": "Remove @component from the mixin and use it on a normal host class instead.",
+    "example": "@component(\"Enemy\")\nextends Component"
+  },
+  {
+    "code": "MINT1303",
+    "title": "Replicated field in a Component mixin",
+    "explanation": "Replicated fields use host-specific bit positions; a separately compiled component cannot instrument them safely.",
+    "fix": "Declare the replicated field on the host and mutate it through a requires func implemented by the host.",
+    "example": "extends Component\n@replicated var hp: number = 100"
+  },
+  {
     "code": "MINT9001",
     "title": "Runtime or vendor unavailable",
     "explanation": "A required runtime module or owner-supplied vendor library is missing.",

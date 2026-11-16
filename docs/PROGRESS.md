@@ -1422,3 +1422,10 @@ level and let the startup test yield before its assertions; replaced it with an
 explicit in-job flag, then re-ran both positive and negative controls. Existing startup
 debug/release and analyzer checks pass. `BindToClose`, configuration, System lowering
 and integration are not implemented. Next: compiler System header and lowering.
+
+### T3 — early component safety checks (partial)
+MINT1302 rejects tagged-instance binding on a Component mixin; MINT1303 rejects
+replicated fields there and suggests a host `requires func`. Both have code/line/column
+fixtures and independent negative controls; reactive fields pass these checks but
+advance only to the not-yet-implemented base error. `requires` parsing and replicated
+required-field write checks are still missing. Next: T1 System compiler/lifecycle.

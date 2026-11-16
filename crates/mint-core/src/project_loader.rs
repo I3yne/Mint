@@ -46,6 +46,48 @@ pub fn index_sources_with_plugins(
                 annotation_ranges: vec![],
             }
         };
+        // Validate composition-specific prohibitions before parent resolution:
+        // the mixin base is compiler-owned and must not be mistaken for the
+        // unrelated tagged-instance plugin, nor own host-indexed wire fields.
+        if class.header.schema.parent == "Component" {
+            if class
+                .header
+                .schema
+                .annotations
+                .iter()
+                .any(|a| a == "component")
+            {
+                let tokens = crate::lexer::tokenize(path, source)?;
+                let tokens: Vec<_> = tokens.iter().filter(|token| !token.trivia).collect();
+                let span = tokens
+                    .windows(2)
+                    .find(|pair| pair[0].text == "@" && pair[1].text == "component")
+                    .map(|pair| Span::new(source, pair[0].span.start, pair[1].span.end))
+                    .unwrap_or_default();
+                return Err(Diagnostic::error(
+                    "MINT1302",
+                    path,
+                    source,
+                    span,
+                    "a Component mixin cannot use @component tagged instance binding",
+                    "remove @component from the mixin and apply it to a normal host class instead",
+                )
+                .into());
+            }
+            if let Some(field) = class
+                .header
+                .schema
+                .fields
+                .iter()
+                .find(|field| field.annotations.iter().any(|a| a == "replicated"))
+            {
+                return Err(Diagnostic::error(
+                    "MINT1303", path, source, Span::line(source, field.line),
+                    format!("Component field '{}' cannot be @replicated", field.name),
+                    "put the replicated field on the host and mutate it through a requires func implemented by the host",
+                ).into());
+            }
+        }
         plugins.apply_fields(path, source, &mut class)?;
         let declaration = class
             .header
@@ -1586,6 +1628,42 @@ mod tests {
         ];
         let e = index_sources(&sources, Some(Side::Shared)).unwrap_err();
         assert_eq!(e.0[0].code, "MINT0601");
+    }
+    #[test]
+    fn component_replication_and_tag_annotation_are_rejected_with_locations() {
+        let plugins = crate::plugins::PluginSet::load(
+            Path::new("."),
+            &["component".into(), "replication".into()],
+        )
+        .unwrap();
+        let tagged = vec![input(
+            "Health.mint",
+            "-- @component in a comment\n@component(\"Enemy\")\nextends Component\n",
+        )];
+        let errors = index_sources_with_plugins(&tagged, Some(Side::Shared), &plugins).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1302");
+        assert_eq!(errors.0[0].span.line, 2);
+        assert_eq!(errors.0[0].span.column, 1);
+        assert!(errors.0[0].message.contains("tagged instance"));
+        let replicated = vec![input(
+            "Health.mint",
+            "extends Component\n@replicated var hp: number = 100\n",
+        )];
+        let errors =
+            index_sources_with_plugins(&replicated, Some(Side::Shared), &plugins).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1303");
+        assert_eq!(errors.0[0].span.line, 2);
+        assert_eq!(errors.0[0].span.column, 1);
+        assert!(errors.0[0].fix.contains("requires func"));
+        // A reactive member itself is not forbidden: until T3 implements the
+        // builtin base this advances to the ordinary unknown-parent diagnostic.
+        let reactive = vec![input(
+            "Health.mint",
+            "extends Component\nreactive var hp: number = 100\n",
+        )];
+        let errors =
+            index_sources_with_plugins(&reactive, Some(Side::Shared), &plugins).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT0202");
     }
     #[test]
     fn component_name_is_reserved_at_its_declaration() {

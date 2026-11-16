@@ -807,6 +807,28 @@ Component is reserved as the compile-time composition base and cannot be a proje
 className Component
 ```
 
+## MINT1302 — Tagged binding on a Component mixin
+
+The component annotation binds tagged Roblox instances and is distinct from a compile-time Component mixin.
+
+**Fix:** Remove @component from the mixin and use it on a normal host class instead.
+
+```
+@component("Enemy")
+extends Component
+```
+
+## MINT1303 — Replicated field in a Component mixin
+
+Replicated fields use host-specific bit positions; a separately compiled component cannot instrument them safely.
+
+**Fix:** Declare the replicated field on the host and mutate it through a requires func implemented by the host.
+
+```
+extends Component
+@replicated var hp: number = 100
+```
+
 ## MINT9001 — Runtime or vendor unavailable
 
 A required runtime module or owner-supplied vendor library is missing.
@@ -823,10 +845,10 @@ Coverage of location assertions: whether a test checks *which line* a
 diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
 rebuilds both lists from the test sources, so they cannot drift.
 
-38 of 77 codes have a location fixture:
+40 of 79 codes have a location fixture:
 
 ```
-MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT1301 MINT9001
+MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT1301 MINT1302 MINT1303 MINT9001
 ```
 
 The remaining 39 codes have no location assertion yet. Many
