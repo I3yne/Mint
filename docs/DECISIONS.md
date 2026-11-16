@@ -1367,7 +1367,7 @@ call it tagged instance binding in Round 3 docs. Reserve `Component` as the mixi
 and reject the annotation on a mixin. `data/reserved-globals.json` has no exact
 `Component`; the plugin provides `ComponentService`, not `Component`; `component` is
 a reserved plugin annotation in `data/keywords.json`, not the base name. The existing
-CLI test uses `className Component` and must be migrated when the reservation is added.
+CLI test used `className Component`; it was renamed to `TaggedEnemy`. No example or documentation declares a tagged class named `Component`: historical references to the Component plugin refer to `@component`/`ComponentService`, not a user class collision. Reserve `Component` for the mixin; enforcement belongs to T3.
 No plugin rename is needed. These are design decisions, not implemented functionality.
 
 ## D099: Component replication is host-owned

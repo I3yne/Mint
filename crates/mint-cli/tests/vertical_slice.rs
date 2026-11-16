@@ -1872,7 +1872,7 @@ fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
     let config =
         read_lf(&fixture().join("mint.config")).replace("plugins =", "plugins = component");
     fs::write(root.join("mint.config"), config).unwrap();
-    let source = root.join("src/Component.mint");
+    let source = root.join("src/TaggedEnemy.mint");
     let build = || {
         Command::new(env!("CARGO_BIN_EXE_mint"))
             .arg("build")
@@ -1881,13 +1881,13 @@ fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
             .output()
             .unwrap()
     };
-    fs::write(&source, "@component(\"Enemy\")\nclassName Component\n").unwrap();
+    fs::write(&source, "@component(\"Enemy\")\nclassName TaggedEnemy\n").unwrap();
     let output = build();
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("requires _init(instance: Instance)"));
     fs::write(
         &source,
-        "@component(tag)\nclassName Component\nfunc _init(instance: Instance)\nend\n",
+        "@component(tag)\nclassName TaggedEnemy\nfunc _init(instance: Instance)\nend\n",
     )
     .unwrap();
     let output = build();
@@ -1900,7 +1900,7 @@ fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
     .unwrap();
     fs::write(
         &source,
-        "@component(\"Enemy\")\nclassName Component\nextends Base\n",
+        "@component(\"Enemy\")\nclassName TaggedEnemy\nextends Base\n",
     )
     .unwrap();
     let output = build();
@@ -1916,9 +1916,9 @@ fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
             .contains("ComponentService")
     );
     assert!(
-        fs::read_to_string(root.join("out/shared/Component.luau"))
+        fs::read_to_string(root.join("out/shared/TaggedEnemy.luau"))
             .unwrap()
-            .contains("ComponentService.register(Component, \"Enemy\", \"Component\")")
+            .contains("ComponentService.register(TaggedEnemy, \"Enemy\", \"TaggedEnemy\")")
     );
     fs::remove_dir_all(root).unwrap();
 }

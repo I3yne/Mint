@@ -1370,8 +1370,9 @@ the access kept, so the control still reproduces the Session A `Startup` failure
 
 ## Round 3
 
-### T0 — reconciliation in progress
+### T0 — reconciliation complete
 Remote main at 9343409 contains Round 1 R0–R8 and Round 2 P0–P8 (merged PR #3).
 Recorded owner-reported S41/S44 and S48 results; see D098–D100. The first fresh-checkout gate failed: check-builtins-runtime runs the complete harness before combat is built, so its facade test cannot read generated files. Moved the build before that first invocation. The clean checkout failure is the negative control; rerunning `scripts/check-all.sh` passed, including debug/release probe harness and controls A–H. Toolchain is sandbox fallback: Rust 1.97.0, Lune 0.10.5, Rojo 7.7.0, luau-lsp 1.70.1 and Git-source Cargo vendor override, not the pinned owner toolchain.
+The only tagged class named `Component` was a CLI fixture, now `TaggedEnemy`; plugin remains untouched (D098). Rechecked repo-visible examples and docs. `scripts/check-all.sh` passed with the documented fallback tools. Next: early T3 replication spike, then T1 System compiler.
 ### T1–T9
 Not complete. T1: updated the existing MINT0601 cycle advice and added a code/line/column assertion; System support remains unimplemented. T7: drafted Windows instructions; native Windows and watch behavior remain unverified. T6: drafted `docs/REPLICATION_NEXT.md`; per-class rate and reporting remain unimplemented. T2–T5 and T8–T9 not implemented.
