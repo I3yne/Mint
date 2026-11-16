@@ -607,3 +607,754 @@ The wording of every message was taken from a real analyzer run over a probe fil
   sites or the facades' shapes. That is verified against the generator
   (`remote_backend.rs` emits only `Net.*` calls), and it is the only reason the
   hook is worth naming.
+
+## D073 — Replication R2 P0: the naming convention is measured, not assumed
+
+P0 asked whether the `replicate` intrinsic and the `<Field>Changed` signal match the
+existing `reactive var` conventions. Both were read out of the tree rather than
+recalled.
+
+**Signal name.** `codegen::reactive_signal_name` (codegen.rs:234) formats a field as
+`{UpperCamelFirstChar}{rest}Changed`: the field's first character is upper-cased and
+`Changed` is appended. So `hp` becomes `HpChanged`, and the same function is used by
+the signal declaration (codegen.rs:1069), the reentrancy lookup (1799) and the
+dispatch-parameter inference (1862). The plan's `enemy.HpChanged:Connect(...)` in
+§3.3 and `@replicated reactive var state` in §3.1 are therefore **consistent with the
+existing convention** — the replica signal is spelled by the same rule as the
+server-side reactive signal, so a field that is both replicated and reactive has one
+name for its signal on both sides. No deviation, no new naming rule.
+
+**Intrinsic name.** `replicate` is a free-standing lowercase call, matching how the
+existing runtime intrinsics are spelled (`print`, `warn`, `task.spawn`) and, more
+importantly, matching nothing in the current tree — there is no intrinsic precedent to
+copy. The plan keeps it lowercase and contextual (recognized only as a statement call
+whose single argument is a replicated field, §3.2.11, MINT1208 otherwise). That is
+the right shape precisely because it is *not* a reserved word: an unqualified
+`replicate` whose argument is not a replicated field is an ordinary unresolved name
+(`MINT0320` "Unknown name"), so the intrinsic cannot quietly capture a name the
+program was using for something else.
+
+**Measured, for the record.** With `plugins = replication`, `@replicated var Count:
+number = 0` builds clean and the generated class differs from the same file without the
+annotation by one blank line; `Count` stays an ordinary field. The annotation is
+registered and inert today, which is the starting point R2 turns into a feature.
+
+**Spike result.** `crates/mint-core/src/body/replication.rs` proves the write forms
+before any of them is wired into codegen. It reuses the `reactive` collector's
+approach (byte-offset insertions, no text reprinting, so line numbers survive) and
+adds the two scans `reactive` does not have: in-place member/index writes
+(`self.loot[i] = v`, `self.pos.x = v`) and mutating `table.*` calls. Five tests pass:
+
+- every supported form in one body (`=`, compound, in-place array, in-place member,
+  `table.insert`, `table.remove`);
+- other fields and other receivers are ignored;
+- writes inside nested functions, `task.spawn`/`task.delay` callbacks and loops are
+  found (4 of 4);
+- multi-assignment is reported as unsupported (→ MINT1207), matching `reactive`'s
+  MINT0720/0722 behaviour;
+- a mutating call whose first argument is not a replicated field is ignored.
+
+**Form that cannot be supported, and why it is rejected rather than limped along.**
+`self.hp, x = 1, 2` — a multi-assignment where one target is a replicated field. The
+marker would have to be inserted between the targets, and `reactive` already rejects
+this shape (its `multiple` flag). R2 rejects it with **MINT1207** and the same
+limits, so a reader gets one rule for both annotations instead of two subtly
+different ones. Writes through aliases (`local e = self; e.hp = 1`) and writes from
+other classes are invisible to a source scan by construction; they are the reason
+§3.6's debug desync auditor exists, and they are documented as a limit rather than
+promised away.
+
+## D074 — A batch is split on op boundaries, and a lone oversized op goes whole
+
+`replicationMaxBatchValues` is a ceiling on a *message*, not on an op. `send` walks the
+ops, measures each from its own mask minus nilMask, and starts a new message when
+adding the next op would exceed the limit. It never splits an op: `apply` parses the
+batch with a single forward walk that derives each op's length from its own header, so
+half a Create would be unreadable, and a receiver has no way to ask for the rest. One
+consequence is stated rather than hidden: an op larger than the limit (a Create with
+many fields, or a replicated table value near the remote's per-argument ceiling) still
+goes whole, because the alternative is a message that cannot be parsed at all. The
+test asserts this shape directly — two Creates over a limit of 8 become several
+messages, and each Create is still complete in exactly one of them.
+
+## D075 — The replication descriptor is mapped to the field, by a per-line remap
+
+A traceback through generated code must land on the line an author can edit. The
+replicated descriptor (`__mint_Rep.describe(id, "Enemy", { "hp" }, 20)`) is spliced
+into the prologue, which sits above every source line, and both existing mechanisms
+are blind to that position: `edits` records a *column* delta anchored to a source span
+(it cannot say "this whole generated line came from source line 12"), and `generated`
+covers only lines past the end of the source. So `SourceMap` gained `remap`, a list of
+`(generated line, source line)` consulted first by `lookup`, and the build points the
+descriptor's line at the first `@replicated` field *declared in this file*. An
+inherited field is deliberately not used: its `line` belongs to the parent's file while
+the map names this one, so blaming it would produce a correct-looking line number in
+the wrong file. The field is skipped when the map is empty, so a project that does not
+replicate keeps byte-identical map artifacts and no cache invalidation.
+
+## D076 — The client's `ClassName.` completion is driven by annotations, not the IR
+
+The plan asks for "schema-driven completion of replica API after `ClassName.` on the
+client". The one-file `mint schema` answer is the only schema the editor has while a
+buffer is being typed, and it cannot contain `replicationId`/`replicationIndex`: those
+are assigned by `replication::annotate_schemas` during a project build, and `mint
+schema` deliberately indexes one file and never builds the IR. Keying the completion
+off the key would therefore have offered nothing, in every real use, while every test
+that constructed a schema by hand would have passed. It keys off the same test the
+compiler uses — a `replicated` header annotation or a `replicated` field annotation —
+which the one-file schema does carry, and this was verified against real `mint schema`
+output on a replicated class rather than assumed.
+
+The completion is client-only and requires the declaring class to be `@server`,
+because the facade is what a client sees and a server file still has the class itself.
+That also makes it disjoint from the existing remote completion: a replicated class is
+`@server`, so it cannot be `@client` and declare server-to-client remotes, and the two
+lists can never both apply to one identifier.
+
+## D077 — the client replica facade is not generated yet; P7 cannot compile
+
+**Found by P7, by inspection, not by a test run** (no toolchain; see PROGRESS.md).
+
+`docs/REPLICATION_R2.md` §5 and `docs/LANGUAGE.md` document the client surface of a
+replicated class as `Enemy.onEach`, `Enemy.getAll`, `Enemy.getById`, `Enemy.count`,
+`Enemy.Added`/`Removed`, and per-replica `<Field>Changed`/`Destroyed`. `EnemyView.mint`
+is written against that surface.
+
+**None of it is emitted.** Every consumer of a class's `ReplicatedClass` in
+`codegen.rs` is server-side:
+
+| Site | What it does |
+|---|---|
+| 1424, 2784 | decide whether to emit `__rregister` / the register call |
+| 1934 | lower `replicate(f)` into a mark |
+| 2330 | stamp `__repId` / `__repName` |
+| 2399, 2419 | emit `__runregister` in `Destroy` |
+
+`build.rs` starts the runtime on both sides but never touches a class. `getById` and
+`onEach` appear in exactly three places in the tree — `replication.rs`'s
+`RESERVED_NAMES`, the runtime's own API, and the runtime test — and never in emitted
+code. So a `.mint` client that writes `Enemy.onEach(...)` compiles to a call on a
+table that has no such member.
+
+**Decision: the facade is required for P7 and is a P2 completion item, not a P7
+polish item.** The shape, so it can be implemented without re-deriving it:
+
+- For a replicated class on a **client** build, emit the class module as a facade:
+  the table gains `onEach(fn)`, `getAll()`, `getById(id)`, `count()`, and the
+  `Added`/`Removed` signals, each a thin forward to the `Replication` module already
+  required by the bootstrap (`Replication.onEach(classKey, fn)`, etc.).
+- `new`, the instance methods, and any `@remote`-less server member stay **absent**,
+  which is what makes a client call a `MINT1010` rather than a runtime nil error.
+- A replica value is a plain table with `Id`, the replicated fields, and the
+  `<Field>Changed`/`Destroyed` signals; the runtime already builds exactly that
+  (`Replication.luau:679`, `:866`).
+- On a **server** build the class is unchanged — a server never gets the facade.
+
+**`count` is missing from `RESERVED_NAMES`** (which is 7 long: `Id`, `Destroyed`,
+`Added`, `Removed`, `getAll`, `getById`, `onEach`). With the facade implemented, a
+replicated field named `count` would shadow `count()` on the replica or the facade.
+Add it — that is a one-word change to the array and a test — but it belongs with the
+facade work, because until the facade exists the collision is not observable.
+
+**Consequence for this branch:** `examples/combat` as written will not pass
+`mint check` / `luau-lsp analyze` until the facade exists, because `EnemyView.mint`
+calls `onEach`, `count`, `getAll`, `getById` and `Added`. P7 is therefore blocked on a
+P2 gap, and the P7 `[~]` in the plan is accurate for that reason as well as for the
+missing toolchain.
+
+### D077 addendum — the facade is implemented, as `<Class>Replica.luau`
+
+The gap above is now closed in this branch, in three pieces:
+
+1. `replication::render_replica_facade` emits the module: `export type <Class>Replica`
+   (Id plus every replicated field, typed), then `onEach`, `getAll`, `getById`,
+   `count`, each forwarding to the shared `Replication` runtime with the class key
+   baked in from the descriptor.
+2. `build.rs` writes it to `shared/<below src>/<Class>Replica.luau`, using the same
+   `strip_prefix(&src)` + `replace('\\', "/")` logic as `facade_output_path`, so the
+   two facades place themselves identically.
+3. `opposite_module` decides which generated module a cross-side reference resolves
+   to — `<Class>Remotes.luau` when the class owns remotes, else `<Class>Replica.luau`
+   when it replicates, else the class module itself. Both `require_for` and the
+   `facade:` flag now use it, so a client's require names the real file and the
+   analyzer sees a facade (stubs) rather than a class.
+
+**Why it is a separate file and not code appended to the class module:** a `@server`
+class compiles into `out/server/`, which a client cannot require at all. The client's
+only route to it is a shared module, which is exactly why `@remote` already works this
+way. My first attempt appended the forwarders to the class module and was reverted;
+it would have been unreachable from the side that needs it.
+
+**Still not verified by a compiler** — see the note at the top of this decision. The
+field names, the closure captures and the borrow order were each checked against the
+tree by hand (`ReplicationManifest::replicated_classes`, `ReplicatedClass::id`/
+`qualified_name`/`file`/`fields`, `ReplicatedField::name`/`type_name`, `Side::sees`
+taking `&Self`, `annotate_schemas(&mut index, ..)` running at line 343 before the
+closure at 464). That is not the same as `cargo check`.
+
+**`count` is reserved (was open here, now closed).** The facade defines
+`<Class>.count()`, so a replicated field named `count` would shadow it.
+`RESERVED_NAMES` now holds all eight names and `a_replicated_field_cannot_take_a_replica_api_name`
+holds the line. The compatibility cost is real — previously-valid code becomes
+`MINT1210` — and it is accepted because the name is unusable anyway: the generated
+facade would call `count()` the runtime method, and the field would silently never
+be read.
+
+## D078 — `has_facade` decides where a replicated class is visible, and it must be set at index time
+
+`Project` gained `replicas: BTreeSet<usize>` alongside the existing `remotes` set, and
+`resolve`, `add_import` and the codegen alias all gate on `has_facade()` (replicas or
+remotes) rather than on `has_remotes()` alone.
+
+**The failure this fixes.** A client importing a `@server @replicated` class used to
+fail with `side-incompatible import`: the loader saw the class as server-side and the
+importer as a client, and nothing told it a facade would exist. Marking the class at
+*index* time (`project_loader.rs`, mirroring `mark_remote` two lines above) is what
+makes the later `resolve` agree with the build. Fixing only `resolve` is not enough —
+that was tried, and it panics in the index pass before `resolve` runs.
+
+**`has_facade`, not `has_replicas`.** A remote-only class needs the same treatment: the
+side relaxation, the alias and the facade require are one behaviour with two triggers.
+Splitting them left remote-only classes taking the old path.
+
+## D079 — A client's type alias names the replica, and it is emitted per import
+
+For `import Enemy` from a side-invisible replicated class, codegen emits
+`type Enemy = Enemy.EnemyReplica`, using the module's own name as the namespace.
+
+**Measured, not assumed.** Three forms were compiled in a scratch project: the alias
+above resolves cleanly under both solver flags; `export type Enemy = ...` in the facade
+plus a bare `Enemy?` in the consumer does not (`Unknown type 'Enemy'`). Luau has no
+re-export that a consumer can import by name, so the alias belongs in the consumer.
+
+**Side-aware.** `replica_facade_target(other, caller)` returns false when
+`caller.sees(...)` the target's side. A server importing its own visible replicated
+class keeps the class type — the replica type would be a *narrower* view of an object
+the caller can construct. `a_server_importing_a_visible_replicated_class_keeps_the_class_type`
+is the negative control; without it a blanket alias would pass every other test.
+
+## D080 — `MINT1209` is a separate code from `MINT1010`, and it is about assignment
+
+Both fire when a caller uses a facade member it may not use, so they were nearly one
+rule. They are separate because the target and the fix differ: `MINT1010` is a remotes
+facade and the fix is "call a remote, or move the member"; `MINT1209` is a replica and
+the fix is "the server owns it, send a request". Merging them would make one message
+describe two situations.
+
+**The rule is about the assignment operator, not the name.** A read, an equality test
+and a replica-API call all stay legal, and a server assigning its own field is
+untouched. Weakening the check to a bare field-name match fails exactly the read and
+comparison tests — which is why they exist as tests rather than as prose.
+
+**Why it is worth a compile error at all.** The runtime raises in debug and *ignores*
+the write in release. Debug is the environment where it is already loud; release is
+where the failure is silent and the state quietly disagrees with the server. The
+compile error is the only check that reaches release.
+
+## D081 — `onReady` snapshots only what has already been sent, so scenarios must flush before joining
+
+`onReady` builds its snapshot from records with `createSent == true`. An object
+registered but not yet flushed reaches a joining client through the normal broadcast
+Create instead, and snapshotting it as well would deliver it twice.
+
+This is deliberate and was **not** changed when a scenario failed on it. The scenario
+registered objects and joined without a flush, so it saw an empty snapshot and the
+subsequent assert failed. The fix belonged in the scenario (`ReplicationServer.flush()`
+before the join), and it is what a running server does anyway — Heartbeat has already
+flushed by the time a real client's Ready arrives. Documented here because the next
+person to write a scenario will hit it, and the wrong fix is tempting.
+
+## D082 — One convention for paths in output: no verbatim prefix, native separators, never mixed
+
+`std::fs::canonicalize` on Windows returns a verbatim path, `\\?\C:\...`. That
+prefix is machine-facing: it opts out of `..` interpretation and `MAX_PATH`. It is
+not for humans, and it reached a diagnostic, a printed `mint map` target, the
+source-map lookup and a test expectation.
+
+**The rule, in one place.** `mint_core::paths` owns it:
+
+| function | job |
+|---|---|
+| `strip_verbatim(&str)` | `\\?\C:\a` → `C:\a`; `\\?\UNC\srv\share` → `\\srv\share` |
+| `strip_verbatim_path(PathBuf)` | the same for the result of a canonicalize |
+| `canonical(&Path)` | `fs::canonicalize`, stripped — the only canonicalize in the tree |
+| `display_path(&Path)` / `display_path_str` | strip, then native separators |
+
+The convention: **no verbatim prefix, native separators, never mixed.** On Windows
+that means `\` throughout; on Unix the separator is already `/` and `\` is a legal
+filename character, so nothing is rewritten there. `\\?\UNC\` is handled before
+`\\?\` and rewritten to `\\`, because dropping the prefix alone would leave
+`UNC\srv\...`, a relative path naming nothing.
+
+**Where it is applied, and why each one matters.**
+
+- `build.rs` canonicalizes the project root, and `src`/`out`/`cache` derive from it —
+  so this one call site was the origin of the prefix in every diagnostic, source map,
+  IR and schema path. It is now `paths::canonical`.
+- `parser.rs` is where `schema.file` is born. That string is not only displayed: it
+  is written to the IR and schema JSON, and `strip_prefix(&src)` is computed from it
+  to place facades. Stripping the root is what makes both work, because the `src`
+  being stripped against is already stripped.
+- `diagnostics.rs` is the single place `Diagnostic::file` becomes text.
+- `mint map` prints a path a VS Code command jumps to, so a prefix there broke the
+  jump target, not just the display.
+- `check.rs` builds the JSON the extension parses for its gutter diagnostics.
+
+**Why the helper and not the `dunce` crate.** `dunce` is not in `Cargo.lock`, crates.io
+is not reachable from the sandbox this was fixed in, and the transformation is four
+lines. If `dunce` is added later its `simplified` is the same operation; the test
+`nothing_calls_canonicalize_directly` is the part that must survive either way.
+
+**The guard.** `crates/mint-core/tests/paths_convention.rs` fails on any direct
+`fs::canonicalize` outside `paths.rs`, and on `Diagnostic::file` or `schema.file`
+being built without `display_path`. It is a source-level test because the bug is
+invisible on Linux: a new call site added on a Linux machine looks correct and ships
+a regression only the owner's Windows machine can see.
+
+**One comparison hardened while fixing this.** `build.rs` looked up a source file for
+a source map by comparing `path.to_string_lossy() == file.as_str()`. Both sides now
+derive from the same stripped root, so it worked — but a mismatch would have compiled
+and produced a source map whose `source` is `""`, which is a silent map pointing at
+line 1 of nothing. It compares through `display_path` on both sides now.
+
+**The extension had the same bug from the other end.** `normalisePath` treated
+`\\?\C:\proj` as a UNC path and produced `//?/c:/proj`, which equals no other spelling
+of the file — so a diagnostic could never match the open document. It now strips the
+prefix the same way, and `sameFile` on the two spellings is a test.
+
+## D083 — Every parsed text file is normalised at read time: BOM and CRLF removed, nothing else
+
+Thirty tests failed on the owner's Windows machine with `MINT0121 unsupported
+annotation '@remote'`. There were two bugs, and only one of them was in a test.
+
+**The test bug.** `replication_build.rs` built its fixture with
+`config.replace("\nplugins =\n", "\nplugins = replication\n")` on the contents of
+`data/default.config`. On a CRLF checkout that replace matches nothing, so the plugin
+was never enabled and every test in the binary failed with a diagnostic that looks
+like a compiler problem. `vertical_slice.rs` had already been fixed for exactly this
+(`read_lf` plus `.gitattributes`, D0xx-effective-since-`ef6f4de`); this binary never
+got the same treatment. It now reads through `read_lf` **and asserts the
+substitution changed the string**, so a template whose `plugins =` line is spelled
+differently fails one test with an honest message instead of thirty with a
+misleading one.
+
+**The product bug.** A UTF-8 BOM broke real files: `mint.config` reported
+`unknown config key '﻿src'` (the BOM is part of the key), and a `.mint` source
+reported `MINT0102 unexpected character`. Both are files a user can open and read,
+rejected for a byte their editor added.
+
+**The rule.** `paths::read_text` / `paths::normalise_text` strip a leading BOM and
+convert CRLF (and a lone CR) to LF. Nothing else: no trimming, no case folding,
+because whitespace is block structure in this language and changing it would change
+meaning rather than spelling. Every site that reads text for a parser goes through it:
+`.mint` sources, `mint.config`, Rojo projects, `mint schema --stdin` buffers, and the
+re-read `mint check` does to render a caret.
+
+**Why the caret re-read specifically.** `Diagnostic` spans are byte offsets into the
+source. A CRLF file read raw shifts every offset by one per line, so the caret lands
+one column left of the real error on every line but the first. That is worse than a
+wrong path: it points at the wrong character with full confidence.
+
+**Deliberately *not* done: making the parsers tolerate a BOM mid-file.** U+FEFF
+inside a file is a real character. Stripping it would be data loss, and the lexer
+should keep rejecting it.
+
+**Generators pinned to LF.** `Path.write_text` opens in text mode, so on Windows every
+`\n` became `\r\n` in `data/*.json`, `docs/ERRORS.md` and the extension grammar —
+files `check-data.sh` compares with `cmp`. All three generators now pass
+`newline=""`, and regenerating them produces byte-identical output.
+
+**Coverage that runs on Linux.** `crates/mint-core/tests/line_endings.rs` feeds each
+parsed input three ways (LF, CRLF, BOM+CRLF) and requires the same parse result,
+byte-identical generated output, and no CR anywhere in it. It also asserts the assets
+the suite reads contain no CR and no BOM, that `.gitattributes` still carries the
+catch-all, and that a project directory containing `(` (the `ThreadId(5)` shape from
+the failure report) builds normally.
+
+**`.gitattributes` already existed** (`* text=auto eol=lf`, plus explicit `eol=lf` for
+goldens and `binary` for images/zips) so a fresh clone is correct. A clone made
+*before* it existed keeps CRLF in its working tree, which is why the fixture fix and
+the read-time normalisation both matter and neither alone is sufficient. The
+renormalisation commands are in `PROGRESS.md`.
+
+## D084: Three client signals were documented and dead; per-class rate stays unimplemented
+
+Found while building the Studio probe, which is the first client code to actually use
+them. All three are the same failure mode: an API that exists, is documented, and
+silently does nothing — which is worse than an absent one, because the probe built on
+it reports PASS for reasons unrelated to replication.
+
+**`Destroyed:Connect(fn)` dropped `fn`.** It returned a handle with a `Disconnect` and
+never stored the callback, so a handler registered for a destroy was never called.
+
+**`<Field>Changed` was never created, and was looked up in the wrong place.** No signal
+table was installed on the replica, and `applyValues` resolved it through `readField` —
+which answers *values* out of the debug proxy's `__fields` store, not signals off the
+replica. Even after creating the table the lookup found nil, so `hp` updates fired
+nothing. It failed only in debug builds, which is exactly where a developer first tries
+it. Now looked up with `rawget` on the replica.
+
+**`Destroyed` never fired.** `apply` fired the class-wide `Removed` list and stopped.
+
+P4 in `tests/runtime/replication.test.luau` covers all three (nine checks). Reverting the
+`rawget` fix fails the `HpChanged` check, which is the only way to tell a signal test
+apart from one that asserts nothing.
+
+**Per-class replication rate is still unimplemented, and now says so.** `describe`
+records `@replicated(rate=N)` into `classRate`, and nothing ever read it; `defaultRate`
+was a module-level variable assigned in `start` and never consulted. Keeping the variable
+made the setting look wired up, so it is removed and the gap is stated here: every class
+flushes at the server's Heartbeat. Implementing it needs a due-ness check that avoids
+`os.clock` (CPU time — `Net.luau:386`) and preserves the coalescing semantics the Lune
+suite asserts on; a first attempt gating inside `flush()` broke 20 checks and was
+reverted rather than shipped half-working.
+
+`READY_INTERVAL` is **3**, not the "1 per 2 s" the pack claimed. It is also a
+client-side send interval, not a server-side limiter, so it does not bound how often a
+client may ask.
+
+## D085: The Studio probe synchronises with a protocol, and its waits have owners
+
+The round-2 pack used fixed waits to guess when clients were ready. That is unfixable
+by tuning: a client that loads in 2 s and one that loads in 25 s need different
+numbers, and a sleep long enough for the slow one wastes 20 s of every fast run while
+still being a guess. It also fails in the worst direction — the check runs against a
+client that is not listening and reports a failure that has nothing to do with
+replication.
+
+**Two kinds of wait, and the difference is explicit.** Waiting for clients to settle,
+to Arm, and to Report is *unbounded*: those are paced by a human resizing panes and by
+a client's frame budget, and neither is predictable from the server. A timeout there
+would convert "slow" into "failed", which is the bug being removed. Waiting for an
+expected *state* (a count reached, a snapshot finished) is bounded at
+`CHECK_LIMIT` (60 s) and missing it is a `FAIL` that carries the observed state. Those
+are the only two shapes in `ProbeProtocol`, and neither can become a silent pass.
+
+**The engine is a module, not a Script.** `ProbeProtocol` takes an injected clock,
+wait, sender and log sink. A `Script` cannot be required, so anything left inside one
+is only testable by pressing Play — and removing that dependency is the point of the
+exercise. `protocol.test.luau` now runs nine scenarios under a fake clock:
+simultaneous, slow, early-idle, leaving-mid-check, stale-message, server-only,
+settle-limit, load-overlap, summary.
+
+**The tests have negative controls, in the gate.** A test that passes proves little on
+its own: it would also pass if the assertion were vacuous. `check-probe-protocol.sh`
+mutates the protocol back into a single fixed wait and requires the slow-client
+scenario to fail (four assertions, and specifically
+`the server was still waiting at t=25s, clock=2`). If the control passes, the run is a
+failure. A second control covers S46: stopping the load before `Collect` fails the
+overlap assertion, because the clients would otherwise measure an idle server and
+report a healthy frame time that means nothing.
+
+**`Abort` exists because a settle limit is not the end of the conversation.** When a
+settle misses its bound, clients are told the check is over so a handler waiting on a
+state that never arrived stops holding its coroutine. `Collect` still follows: a
+client that reports what it actually saw is more useful than one that was cut off.
+
+**No `Hello`, no `Bye`.** A client's first message is `Ready`, which already carries
+everything the server needs. There is no goodbye because `Players.PlayerRemoving` is
+the authoritative signal and a client that crashes cannot send one anyway — a protocol
+that depends on a courtesy message has a hole exactly where failures happen.
+
+## D086: The `Publish` type error was twelve dot-calls, not the compiler
+
+`StudioProbe.instance().Publish("S39")` reported *"Argument count mismatch. Function
+expects 2 arguments, but only 1 is specified"*. The emitted type is
+`Publish: (self: StudioProbe, phaseName: string) -> ()`, which is the correct Roblox
+convention — `self` is an explicit first parameter, exactly as `Tick: (self: Enemy)
+-> ()` is. So `Publish("S39")` passes the string as `self`.
+
+It was a runtime crash, not only a type complaint: the body's first statement is
+`self.phase = phaseName`, which indexes a string, so the probe would have died at its
+first publish and every later check would have reported against a `phase` that never
+changed. Twelve call sites had it. The compiler is right; the probe was wrong.
+
+`check-examples.sh` now analyses `studio/ServerScriptService`,
+`studio/StarterPlayerScripts` and `studio/shared` in both solver modes and fails on
+any non-vendor diagnostic, so this cannot ship again. Verified by reintroducing one
+dot-call: the gate exits 1 with the exact message from the report.
+
+Two related fixes came out of the same pass: `RemoteEvent?` from a `FindFirstChild`
+needed one cast to stay non-optional through the file, and `Options.waitFor or
+fallback` kept the optional in the union for the legacy solver, which then refused to
+call it — both are now bound as concrete locals.
+
+## D087: The settle policy is a module, because a threshold in a LocalScript cannot be tested
+
+Session A's clients printed `worst_frame_ms=31882` and `62092` and then never sent
+`Ready`. The rule that decided "settled" lived inline in
+`StudioProbe.client.luau` — a `LocalScript` only Studio can run — so the only way to
+exercise it was to open Studio with two clients on four cores and wait. It shipped
+with a threshold that could never be satisfied in exactly that configuration.
+
+The rule is now `studio/shared/ProbeSettle.luau`, with the clock, the frame feed and
+the four observations injected by the caller. Three things changed in it:
+
+- **0.5 s is a hitch, not 0.1 s.** 100 ms is the right budget for a focused window at
+  60 fps. It is the wrong budget for two throttled Studio windows: that configuration
+  produces honest multi-second stalls, so the healthy streak reset forever.
+- **The minimum starts at (snapshot done).** Measured from script start, a client that
+  spent 30 s receiving a 520-object world was judged slow for a reason that had
+  already resolved.
+- **The blocking criterion is named.** `loaded`, `mint.started`, `snapshot`,
+  `settle 4s/15s`, `healthy 2.1s/10s (worst_frame_ms=500)` — the string the client
+  prints *and* the one it sends to the server as `Progress`.
+
+`studio/settle.test.luau` drives the session's real trajectory: two freezes plus
+eight seconds of 60 fps with a 300 ms stall every second. That shape is the point — an
+earlier version of the test used only clean frames after the freezes, and the negative
+control showed both thresholds tolerate it, so the test proved nothing.
+`check-probe-settle.sh` puts the 0.1 s threshold and the script-start clock back and
+requires the specific assertions to fail.
+
+`Progress` is the sixth bus kind: client to server, sent every 10 s while blocked,
+carrying the criterion **and the last three lines `Replication.issues()` recorded**.
+The criterion alone is not enough: `blocked_on=snapshot` cannot distinguish a slow
+snapshot from an impossible one, and an unknown class key — which makes the snapshot
+impossible — had already scrolled out of Output. The server's job is still to wait
+forever for a client that never becomes ready — turning that into a timeout would test
+the timeout — but after 60 s it prints a line naming the criterion and the issues, and
+a `summary()` of every client at `Remove`.
+
+`Replication.issues()` is a bounded ring (three entries) of the problems that side
+logged: unknown class keys, unknown ops. It is cheap, it is debug-only in effect (the
+lines it holds are debug-only warnings), and it exists because the alternative is
+asking someone to scroll Output for a warning that repeats at 60 Hz.
+
+## D088: A replica facade is a client's only class registration, so it must be complete
+
+Two Studio failures with one root: the generated `<Class>Replica` facade wrapped
+`onEach`/`getAll`/`getById`/`count` and did nothing else.
+
+1. **It never called `describe`.** `describe` is the only thing that fills the
+   runtime's `specs` table. The server describes each class in its compiled class
+   body, so the server always worked; on a client the facade is the only thing that
+   knows the key. With no `describe`, `specs` was empty and the *first Create of any
+   class* was `unknown replication class key 1004962635` — which is `Enemy`, the main
+   class, not an edge case.
+2. **It never created the class signals.** `Enemy.Added` was nil, so
+   `EnemyView:37` (`Enemy.Added:Connect`) raised `attempt to index nil with 'Connect'`
+   in a Startup handler at 0.000 s of the phase — before `Replication.start`.
+
+The facade now emits `Replication.describe(CLASS, "<Class>", { fields }, rate)` with
+fields in mask order, `Replication.signals(CLASS)` at load time, `Added`/`Removed`,
+and one `<Field>Changed` per field. Signals are created lazily by `Replication.signals`
+rather than in `start`, so requiring the facade is enough and a Startup handler has a
+real signal to connect. `Replication` now depends on `Signal` in
+`runtime/manifest.json`, which also means the Lune target has to rewrite that require
+(`script.Parent.Signal` → `./Signal`) like the other modules.
+
+Three follow-on fixes, all found by the same tests:
+
+- **An unknown class key is skipped, not fatal.** CREATE is length-tagged by
+  `mask`/`nilMask`, so the op can be stepped over and the rest of the batch applies.
+  Dropping the batch is what turned one unregistered class into "snapshot never
+  completes". The warning names the key *and* every class the client knows
+  (`Known classes: Enemy (1004962635), …`) and appears **once per key**; it used to
+  repeat at 60 Hz and bury every other line in Output.
+- **The debug proxy's `__index` fell through to nil for signals.** In a debug build a
+  replica is a proxy whose `__index` answered `Id`, `Destroyed`, `__fields` and then
+  looked in the field store, so `replica.HpChanged` was nil even though the signal
+  existed — a bug that only appeared in debug. It now checks the replica's own keys
+  first.
+- **The client bootstrap loads every replicated class's facade**, generated from the
+  IR, before `Replication.start`. A class no client `.mint` file references used to be
+  unresolvable; now the client's known keys are the *project's*, not a property of
+  which files import which.
+
+`tests/runtime/replication_facade.test.luau` drives the generated files through a fake
+Roblox tree (`require` by path, as Rojo does) rather than calling `describe` by hand,
+which is why the existing e2e passed while Studio failed. Its last case goes further
+and calls the **generated** `EnemyView.__on_Startup_0()` before `Replication.start`,
+the order `Mint.runPhases` uses, so the test caller is the real compiled handler and
+not a hand-written stand-in. `check-replica-facade.sh` mutates the generator to drop
+each emission and requires the specific assertion to fail — including that handler,
+which must raise `attempt to index nil with 'Connect'`, the session's exact symptom.
+
+## D089: `mint build` writes a build stamp, because `out/` had no way to answer "which mode is this"
+
+Session A printed `PROBE build=release debug=true` and then
+`RESULT S41: SKIP … only in a debug build`, after `mint build --mode debug`. Both
+values on that line came from `Replication.isDebug()`, so they could never disagree —
+the line documented the mismatch instead of catching it.
+
+`--mode` does win over `mint.config`'s `mode` (verified for both values), so the
+contradiction was a stale `out/`: Rojo was serving a tree from an earlier release
+build. Nothing in `out/`, the Rojo project or the probe could tell.
+
+`mint build` now writes `out/shared/MintBuildInfo.luau` on every run: `mode`, `debug`,
+`mintVersion`, `startupWarnSeconds`. The probe requires it and compares it against
+`Replication.isDebug()` — one fact about the files Rojo synced, one about the module
+that executed. `ProbeSettle.buildMismatch` produces the line:
+
+```
+BUILD MISMATCH: out/ says mode=release but the loaded runtime has debug=true.
+Studio is serving a stale or mixed build; rebuild and let Rojo resync.
+```
+
+S41's SKIP message now carries both values and that advice. `PROBE build=` prints the
+stamp's mode, the runtime's debug flag and the compiler version, so the line has two
+independent halves instead of one fact printed twice.
+
+## D090: A debug build's replica is a proxy, so every lookup on it must go through the object the caller holds
+
+**Context.** The per-replica `Destroyed` handlers never ran in a debug build. The DESTROY
+handler found them with `rawget(replica, "Destroyed")`. In debug, `makeReplica` returns
+the write-guard proxy, and the proxy keeps `Destroyed` in its `__index`, not as a raw
+field, so the lookup returned nil and no listener was called. Release builds (where the
+replica is the raw table) were correct, and P4 ran only the release path, so the gate
+could not see it. Session A's clients are debug, so the probe saw class `Removed` fire
+and `destroyed=none` for the same destroy.
+
+**Decision.** The listeners are stored in a weak-keyed table keyed by the object
+`makeReplica` returns (`destroyHandlers[returned] = destroyedHandlers`), and the DESTROY
+handler reads that table. `_handlers` on the replica is unchanged.
+
+**Alternatives rejected.** Reading `_handlers` through `__index` on the proxy: that works,
+but it makes the debug guard's `__index` responsible for a private field and gives the
+next reader the same trap. Making the proxy's `__index` return the raw table: that
+widens the public replica surface in debug only, so debug and release would differ.
+
+**Proof.** P4d (debug build, Destroyed and class Removed both fire once, `getById` is
+nil afterwards) fails on the old lookup and passes on the fix, and
+`scripts/check-session.sh` control C requires that failure.
+
+## D091: Probe state that describes the runtime is read after startup, and the sides are labelled
+
+**Context.** `RUNTIME_DEBUG` on the server and `runtimeDebug` on the client were read
+when their scripts loaded. The bootstrap that calls `Replication.setDebug(true)` and
+`Mint.start` runs on its own schedule, so the server read `isDebug=false` with
+`Mint.started=false`, and the client's read depended on the scheduling. The probe then
+printed a BUILD MISMATCH on a debug build, which was a false mismatch.
+
+**Decision.** Both sides wait for `Mint.started` before reading the flag, and they read
+it again before the first check. A change between the two reads prints
+`BUILD FLAG CHANGED`. Mismatch lines name the side (`side=client`, or `(server)`).
+
+**Alternatives rejected.** Moving the read into the bootstrap: that changes product code
+to make a probe pass, and a bootstrap that reports its own flag cannot show it was read
+after the flag was set. Keeping the read at load and suppressing the warning: that
+hides a real mismatch.
+
+**Proof.** `buildMismatch` is tested in both directions by `settle.test.luau`. The
+session run prints `debug=true` on the server and on each client, with no mismatch line.
+
+## D092: A probe check's window and its precondition are set before the server acts, and the clients report what they saw
+
+**Context.** S40b and S42b opened their observation window at Collect, after the server had
+already destroyed the replicas, so they counted destroys from after the events and
+reported `removed=0`. S43 wrote to a replica that did not exist on the client, so
+`no-replica` was not a finding about the guard.
+
+**Decision.** The protocol gains an optional server `prepare` hook, run before `Prepare`,
+and clients run their own hook before `Armed`. The client takes its counts at Armed.
+S43's replica is created in `prepare`, and the client waits up to 30 s for it before
+arming. A destroy check compares the ids each client saw (per-replica `Destroyed`, class
+`Removed`, and whether `getById` still resolves them) with the ids the server read via
+`Replication.idOf` before destroying them. A `server_ok` that depends on counters uses
+the **delta** over the check, and says so in the output.
+
+**Alternatives rejected.** Widening the wait in the old window: a longer timeout would
+not fix a window that opens after the event. Judging S43 on an absolute desync count:
+S41's desync is carried over, so an absolute count judges the wrong check.
+
+**Proof.** `scripts/check-session.sh` control A moves the window back to Collect and
+requires S40b and S42b to FAIL; control B bypasses the guard with `rawset` and requires
+S43 to FAIL `NOT-REFUSED`.
+
+## D093: A runtime fix is tested by a sweep, not a single case, and the negative control must actually fail
+
+**Context.** The splitter in `send()` read an UPDATE's mask from the id slot. A single-case
+test (P5b with one dirty field) passed on the broken code: with those ids the wrong
+length still covered whole ops, so the control was not discriminating. Only a sweep
+over the limit, the object count and the dirty-field count reached a split that lands
+inside an op.
+
+**Decision.** P5b sweeps `limit` 5–13, object count 2–5 and dirty fields 1–2, and asserts
+each message ends on an op boundary and each UPDATE arrives once. The control is run
+against the mutated runtime and must fail (52 failures on the broken splitter; 0 on
+the fix). Every runtime control in `check-session.sh` is asserted to apply, so a
+mutation that matches nothing cannot pass.
+
+**Alternatives rejected.** Keeping the single case and calling the control "good enough":
+the control passed on the mutated code, so it proved nothing.
+
+## D094: A release client replica is a plain table, and a client write to it is local only
+
+**Context.** A release client replica is a plain table (R2, no proxy). Session B's S39
+and S43 reported a release write as `LEAKED` and failed the check. The write was
+allowed by the design, so the failure was a wrong expectation, not a replication fault.
+The earlier wording "silently ignored in release" was also false: the write changes the
+local value.
+
+**Decision.** In release a client write succeeds and changes only that client's copy.
+It is never sent, the server never reads client state, and the local value diverges
+until the server next updates that field, which overwrites it. Debug is unchanged: the
+write raises at the caller's line. The checks assert this model: the write does not
+raise (S39, S43), the server's value is unchanged and it logs no audit or error (S43),
+and after the server changes the field the client shows the server's value (S43b).
+`docs/REPLICATION_R2.md` §6 and `docs/LANGUAGE.md` state it. The rule for client code:
+never trust client memory for server state.
+
+**Alternatives rejected.** A proxy in release to block writes (adds cost to every replica
+read, against R2). Calling a release write "ignored" (false, and the owner asked for it
+to be removed).
+
+## D095: Every FAIL or PARTIAL names its failing sub-criterion, with observed and expected values
+
+**Context.** S39 read `clients_fail=1` with no reason. `Protocol.agree` counted verdicts
+and never read a client's reason, so a FAIL had nothing to show.
+
+**Decision.** Each client's `Result` payload carries `reason`, `observed` and `expected`.
+`Protocol.clientLines` prints one line per non-passing client, and `MISSING-REASON` if a
+FAIL arrives without one, so an empty reason is visible. A server-side failure gets its
+own `server FAIL` line. A FAIL or PARTIAL also carries the client's last 50 lines (the
+ring in `ProbeLog`), flat as one string because the bus requires a flat payload. A PASS
+prints no client detail.
+
+**Alternatives rejected.** Changing all nine `agree` call sites to take reasons: wide,
+and the server's state is already checked by `serverOk`. Printing every client line on
+PASS: this is the output the owner asked to cap.
+
+## D096: The client's output is budgeted, and the server prints what a failure needs
+
+**Context.** A release client printed 61,001 lines in a 1000-object run (`enemy N: X -> Y`
+from `EnemyView`), which buried the RESULT lines.
+
+**Decision.** `EnemyView` prints nothing per replica. The probe owns the output budget
+(`studio/shared/ProbeLog.luau`, Lune-tested): one start and one end line per check, one
+settle line every 10 s, no per-replica line above 20 objects, and a 50-line ring sent on
+FAIL or PARTIAL. The release run's client output went from 65,336 lines to 124.
+
+**Alternatives rejected.** Keeping the per-replica print behind a flag: it would still
+exist and could be turned on by mistake at 1000 objects.
+
+**Measured, not decided.** S46's loaded/idle ratio gate (`RATIO_LIMIT = 3.0`) is a
+tripwire, not a benchmark. Its threshold is a judgement and has not been tuned on
+Studio data.
+
+## D097: S47b is a client's own leave, and the wait counts a declared leaver as present
+
+**Context.** S47 covers a 520-object join snapshot but no client leaves during it. A client
+that leaves before its `Ready` is counted in `awaitClients` and then gone, so the wait for
+`expected` clients never ends (`WAITING: 1/2 ... 1 more not yet joined`, forever). Found in
+the Lune harness with a real probe and two mock clients, before any fix.
+
+**Decision.** The leave is the client's own `LocalPlayer:Kick()`, which Roblox allows from a
+LocalScript (it removes only the local client). The server never kicks a client. The server
+names the leaver (the second join, when `Only=S47b`), sets `MintS47bLeave` on it, and calls
+`protocol.expectLeave`. A declared departure counts toward `awaitClients`; an undeclared one
+does not, so the wait still blocks for a client that vanished without being expected.
+`Replication.stats()` gains `trackedPlayers`, `syncingPlayers` and `droppedWhileSyncing`, so
+the server can show the drop happened mid-snapshot.
+
+**Alternatives rejected.** A server-side `Kick`: the spec is the client leaving itself, and
+a server kick would test a different path. Counting every departure as expected: it hides a
+real client drop behind a passing wait. Making S47b run in every session: a full run needs
+both clients to stay, so S47b is opt-in via `Only`.
+
+**Negative controls.** Protocol: `protocol.test.luau` (undeclared leaver blocks the wait, and
+a budget stops it). Runtime: `replication.test.luau` P7 (removing the state drop fails
+three checks). Real path: removing the `departedExpected` term makes the S47b session stall in
+WAITING. Harness: `S47B_CONTROL=stay` (the leaver never leaves) gives PARTIAL with
+`reason=leaver-did-not-leave`, and `check-session.sh` requires it.

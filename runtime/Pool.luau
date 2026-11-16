@@ -1,6 +1,12 @@
 --!strict
 -- Class-private free list. Instances are initialized only when acquired.
-export type Pool = { Take: (self: Pool) -> any, Put: (self: Pool, value: any) -> () }
+-- `Available` is the number of free instances the pool holds. It is a registry size for
+-- S48 (the probe prints it), not a limit: an empty pool still makes a new table.
+export type Pool = {
+    Take: (self: Pool) -> any,
+    Put: (self: Pool, value: any) -> (),
+    Available: (self: Pool) -> number,
+}
 local Pool = {}
 function Pool.new(prewarm: number): Pool
     local available: {any} = table.create(prewarm)
@@ -20,6 +26,9 @@ function Pool.new(prewarm: number): Pool
         rawset(value, "__destroyed", true)
         table.insert(available, value)
     end
-    return { Take = take, Put = put }
+    local function free(_self: any): number
+        return #available
+    end
+    return { Take = take, Put = put, Available = free }
 end
 return Pool

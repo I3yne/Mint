@@ -93,7 +93,7 @@
   {
     "code": "MINT0301",
     "title": "Luau parser gap",
-    "explanation": "The body cannot be parsed by Mint\u2019s pinned full-moon parser.",
+    "explanation": "The body cannot be parsed by Mint’s pinned full-moon parser.",
     "fix": "Fix syntax or move supported newer Luau syntax to a passthrough .luau file.",
     "example": "func F()\n  local x =\nend"
   },
@@ -149,7 +149,7 @@
   {
     "code": "MINT0401",
     "title": "Field type cannot be inferred",
-    "explanation": "Mint cannot infer a field\u2019s exported type from its initializer.",
+    "explanation": "Mint cannot infer a field’s exported type from its initializer.",
     "fix": "Add an explicit type annotation.",
     "example": "var value := someComplexCall()"
   },
@@ -425,6 +425,104 @@
     "explanation": "A string or array parameter uses the configured default limit (`remoteMaxString`, `remoteMaxArray`). This is a warning: the default is applied, but an explicit limit documents intent.",
     "fix": "Set an explicit limit: `ids = { maxCount = 16 }`.",
     "example": "@remote\nstatic func Send(player: Player, ids: {string})\nend"
+  },
+  {
+    "code": "MINT1201",
+    "title": "`@replicated` on an unsupported member",
+    "explanation": "`@replicated` marks an instance `var` field, or a class header for options. It cannot be used on a `private var`, a `static var`, or a function.",
+    "fix": "Move `@replicated` to a public instance `var`, or drop the annotation.",
+    "example": "@replicated private var hp: number = 100"
+  },
+  {
+    "code": "MINT1202",
+    "title": "Replicated class is not `@server`",
+    "explanation": "Replication flows from the server to clients, so a class with replicated fields must be an explicit `@server` class.",
+    "fix": "Mark the class `@server`, or remove `@replicated`.",
+    "example": "@client\nclassName EnemyView\n\n@replicated var hp: number = 100"
+  },
+  {
+    "code": "MINT1203",
+    "title": "Unsupported replicated field type",
+    "explanation": "A replicated field crosses the wire, so its type must be one the transport can send: number, string, boolean, Vector2/3, CFrame, Color3, a shared enum or struct, an optional, or an array of these. Fields without an explicit type cannot be replicated either, because the client needs the type to validate what it receives.",
+    "fix": "Give the field a supported explicit type, or send an id and look the object up on the client instead.",
+    "example": "@replicated var target: Enemy = nil"
+  },
+  {
+    "code": "MINT1204",
+    "title": "Too many replicated fields",
+    "explanation": "A class may replicate at most 32 fields including inherited ones, because the wire format sends a 32-bit field mask.",
+    "fix": "Group related fields into a struct, or split the class.",
+    "example": "# a 33rd replicated field\n@replicated var extra: number = 0"
+  },
+  {
+    "code": "MINT1205",
+    "title": "`@replicated` combined with `@ready`",
+    "explanation": "`@ready var` is created by a server call that returns a value, so it has no value at construction time and cannot be part of the create message.",
+    "fix": "Use a plain `@replicated var`, or keep the `@ready` field unreplicated.",
+    "example": "@replicated @ready var config: Config = load()"
+  },
+  {
+    "code": "MINT1206",
+    "title": "External write to a replicated field",
+    "explanation": "Only the declaring class can write a replicated field reliably: an outside write is not instrumented, so the client would keep a stale value until the debug auditor notices.",
+    "fix": "Move the write into a method of the declaring class, and have callers invoke that method.",
+    "example": "func Damage(enemy: Enemy)\n    enemy.hp -= 10"
+  },
+  {
+    "code": "MINT1207",
+    "title": "Unsupported write form to a replicated field",
+    "explanation": "The compiler instruments assignments, compound assignments, in-place member and index writes, and the mutating `table.*` calls. A multi-assignment that includes a replicated field has no unambiguous place for the dirty mark.",
+    "fix": "Assign the field on its own line, or wrap the value in a single assignment.",
+    "example": "hp, x = 1, 2"
+  },
+  {
+    "code": "MINT1208",
+    "title": "Misuse of `replicate(...)`",
+    "explanation": "`replicate(field)` marks a replicated field dirty for the cases the compiler cannot see. It takes exactly one argument, which must be a replicated field of the enclosing class, and it must be used as a statement.",
+    "fix": "Write `replicate(loot)` with no other arguments, inside the class that declares `loot`.",
+    "example": "replicate(1)"
+  },
+  {
+    "code": "MINT1209",
+    "title": "Client code writes a replica field",
+    "explanation": "A replica is a read-only view of server state. Writing it on the client cannot change the server, and the next update would overwrite it anyway.",
+    "fix": "Send an intent to the server with `@remote`, and let the server write the field.",
+    "example": "@client\nfunc Paint(enemy: Enemy)\n    enemy.hp = 0"
+  },
+  {
+    "code": "MINT1210",
+    "title": "Reserved or colliding replica name",
+    "explanation": "The replica API uses `Id`, `Destroyed`, `Added`, `Removed`, `getAll`, `getById` and `onEach`, and every replicated field also gets a `<Field>Changed` signal. A field with one of those names, or one ending in `Changed`, would collide.",
+    "fix": "Rename the field.",
+    "example": "@replicated var Id: number = 0"
+  },
+  {
+    "code": "MINT1211",
+    "title": "Bad `@replicated(...)` arguments",
+    "explanation": "The class-level annotation accepts `rate = <hz>` (1 to 120) and `chunk = <objects per snapshot message>` (a whole number, at least 1).",
+    "fix": "Write `@replicated(rate = 20)` or `@replicated(rate = 20, chunk = 50)`.",
+    "example": "@replicated(rate = 0)\nclassName Enemy"
+  },
+  {
+    "code": "MINT1212",
+    "title": "Reserved `__r` prefix in user code",
+    "explanation": "The runtime keeps replication bookkeeping on server objects in fields whose names start with `__r`.",
+    "fix": "Rename the field so it does not start with `__r`.",
+    "example": "@replicated var __rshadow: number = 0"
+  },
+  {
+    "code": "MINT1213",
+    "title": "Duplicate replication class key",
+    "explanation": "A class's wire key is a 32-bit FNV-1a hash of its qualified name. Two replicated classes hashing to the same key would be indistinguishable on the wire.",
+    "fix": "Rename one of the classes.",
+    "example": "# two class names hashing to the same 32-bit key\n@replicated var hp: number = 100"
+  },
+  {
+    "code": "MINT1214",
+    "title": "Possible external write to a replicated field",
+    "explanation": "Replication Warning: this assignment targets a field name that is replicated somewhere in the project, and the receiver's type could not be determined. It may be a harmless write to an unrelated object.",
+    "fix": "Write the field only from its declaring class, or ignore this warning if the receiver is not that class.",
+    "example": "func Touch(other)\n    other.hp = 0"
   },
   {
     "code": "MINT9001",

@@ -77,6 +77,13 @@ pub struct Config {
     pub remote_max_string: usize,
     pub remote_max_array: usize,
     pub remote_timeout: f64,
+    /// `@replicated` state: how often a class is flushed, how many objects one
+    /// snapshot message carries, how many values one batch may carry before it
+    /// is split, and how often (in debug) the desync auditor runs.
+    pub replication_rate: f64,
+    pub replication_snapshot_chunk: usize,
+    pub replication_max_batch_values: usize,
+    pub replication_audit: f64,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -107,6 +114,10 @@ impl Default for Config {
             remote_max_string: 200,
             remote_max_array: 64,
             remote_timeout: 10.0,
+            replication_rate: 20.0,
+            replication_snapshot_chunk: 50,
+            replication_max_batch_values: 2000,
+            replication_audit: 5.0,
         }
     }
 }
@@ -114,7 +125,7 @@ pub const DEFAULT_CONFIG: &str = include_str!("../../../data/default.config");
 impl Config {
     pub fn load(root: &Path) -> Result<(Self, Diagnostics)> {
         let path = root.join("mint.config");
-        let text = std::fs::read_to_string(&path).map_err(|e| {
+        let text = crate::paths::read_text(&path).map_err(|e| {
             Diagnostics::from(Diagnostic::error(
                 "MINT0002",
                 &path,
@@ -298,6 +309,36 @@ impl Config {
                     _ => bad(
                         "remoteTimeout must be positive".into(),
                         "use a positive number of seconds",
+                    ),
+                },
+                "replicationRate" => match value.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n > 0.0 && n <= 120.0 => c.replication_rate = n,
+                    _ => bad(
+                        "replicationRate must be between 1 and 120".into(),
+                        "use a rate in Hz, for example 20",
+                    ),
+                },
+                "replicationSnapshotChunk" => match value.parse::<usize>() {
+                    Ok(n) if n > 0 => c.replication_snapshot_chunk = n,
+                    _ => bad(
+                        "replicationSnapshotChunk must be positive".into(),
+                        "use a positive object count per snapshot message",
+                    ),
+                },
+                "replicationMaxBatchValues" => match value.parse::<usize>() {
+                    Ok(n) if n > 0 => c.replication_max_batch_values = n,
+                    _ => bad(
+                        "replicationMaxBatchValues must be positive".into(),
+                        "use a positive value count",
+                    ),
+                },
+                "replicationAudit" => match value.parse::<f64>() {
+                    // 0 disables the auditor, which is a legitimate choice for a
+                    // debug build that wants the cost measurement without it.
+                    Ok(n) if n.is_finite() && n >= 0.0 => c.replication_audit = n,
+                    _ => bad(
+                        "replicationAudit must be zero or positive".into(),
+                        "use seconds, or 0 to disable the auditor",
                     ),
                 },
                 _ => {

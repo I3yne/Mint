@@ -88,5 +88,35 @@
       "end"
     ],
     "description": "Server-to-client remote: to = player | all | except"
+  },
+  "Replicated class": {
+    "prefix": "replicated-class",
+    "body": [
+      "--!strict",
+      "@server",
+      "@replicated(rate = ${1:20})",
+      "className ${2:Name}",
+      "",
+      "@replicated var ${3:hp}: number = ${4:100}",
+      "",
+      "func _init(${5})",
+      "\t$0",
+      "end"
+    ],
+    "description": "Server class whose fields replicate to every client (rate in Hz)"
+  },
+  "Replicated field": {
+    "prefix": "replicated-var",
+    "body": [
+      "@replicated var ${1:name}: ${2:number} = ${3:0}"
+    ],
+    "description": "A replicated field: server writes, read-only client replica"
+  },
+  "Mark replicated (escape hatch)": {
+    "prefix": "replicate",
+    "body": [
+      "replicate(${1:field})"
+    ],
+    "description": "Mark a replicated field dirty when the compiler cannot see the write"
   }
 }

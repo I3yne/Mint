@@ -1,0 +1,23 @@
+{
+  "name": "MintCombatStudioProbe",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "SharedContent": { "$path": "out/shared" },
+      "StudioProbeShared": { "$path": "studio/shared" }
+    },
+    "ServerScriptService": {
+      "ServerCode": { "$path": "out/server" },
+      "StudioProbe": { "$path": "studio/ServerScriptService/StudioProbe.server.luau" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "ClientCode": { "$path": "out/client" },
+        "StudioProbe": { "$path": "studio/StarterPlayerScripts/StudioProbe.client.luau" }
+      }
+    },
+    "Workspace": {
+      "$properties": { "FilteringEnabled": true }
+    }
+  }
+}

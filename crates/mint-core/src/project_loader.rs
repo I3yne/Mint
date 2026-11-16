@@ -78,6 +78,19 @@ pub fn index_sources_with_plugins(
             // opposite-side reference is a facade import or a side error.
             index.mark_remote(index_of);
         }
+        // Same rule for `@replicated`: the class generates `<Class>Replica.luau`
+        // for every side, so a client naming it must resolve through the facade
+        // rather than fail as an invisible class. Recorded at index time for the
+        // same reason as above.
+        let declares_replicated = class
+            .header
+            .schema
+            .fields
+            .iter()
+            .any(|field| field.annotations.iter().any(|name| name == "replicated"));
+        if declares_replicated {
+            index.mark_replica(index_of);
+        }
         parsed.push(class);
     }
     for (id, class) in parsed.iter().enumerate() {
@@ -1365,6 +1378,23 @@ pub fn index_sources_with_plugins(
                 &parsed[target].header.schema,
             )?;
         }
+        // MINT1209: a replica's fields are read-only. The runtime raises in debug
+        // and ignores the write in release, so this is the only place the caller
+        // learns before shipping. Separate from MINT1010 because the target is a
+        // replica facade rather than a remotes facade, and the fix is different:
+        // ask the server to change it, do not move the field.
+        for target in index.value_imports_from(id) {
+            if !index.has_replicas(target) || schema.side.sees(&parsed[target].header.schema.side) {
+                continue;
+            }
+            check_replica_writes(
+                &inputs[id].0,
+                &inputs[id].1,
+                class,
+                schema,
+                &parsed[target].header.schema,
+            )?;
+        }
     }
     Ok((index, parsed))
 }
@@ -1443,6 +1473,99 @@ fn check_facade_members(
     )
     .into())
 }
+/// Reports `MINT1209` for a client writing a replicated field through the facade.
+///
+/// Only the *assignment* forms are caught: `<Class>.field = x`, `+=`, and the
+/// indexed form. A call like `<Class>.count()` is a read and must stay legal.
+/// Debug builds also raise at the call site (the runtime guard), so this is the
+/// compile-time half of the same rule -- and the only half that exists in release.
+fn check_replica_writes(
+    path: &Path,
+    source: &str,
+    class: &crate::skeleton::ParsedClass,
+    schema: &crate::schema::ClassSchema,
+    target: &crate::schema::ClassSchema,
+) -> Result<()> {
+    let name = match target.class_name.as_deref() {
+        Some(name) => name,
+        None => return Ok(()),
+    };
+    // Replicated field names are what a write could target.
+    let replicated: std::collections::BTreeSet<&str> = target
+        .fields
+        .iter()
+        .filter(|field| field.annotations.iter().any(|a| a == "replicated"))
+        .map(|field| field.name.as_str())
+        .collect();
+    if replicated.is_empty() {
+        return Ok(());
+    }
+    let mut regions: Vec<std::ops::Range<usize>> = class.passthrough.clone();
+    regions.extend(schema.methods.iter().filter_map(|method| {
+        class
+            .functions
+            .iter()
+            .find(|function| function.name == method.name)
+            .map(|function| function.body.clone())
+    }));
+    let mut found: Option<(usize, String)> = None;
+    for range in regions {
+        let body = &source[range.clone()];
+        let mut from = 0;
+        while let Some(offset) = body[from..].find(name) {
+            let at = from + offset;
+            from = at + name.len();
+            if at > 0 {
+                let before = body.as_bytes()[at - 1];
+                if before.is_ascii_alphanumeric() || before == b'_' {
+                    continue;
+                }
+            }
+            let Some(after) = body[from..].strip_prefix('.') else {
+                continue;
+            };
+            let member: String = after
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            if !replicated.contains(member.as_str()) {
+                continue;
+            }
+            // An assignment, not a read: after the member, optional spaces, then
+            // one of the assignment operators. `==` and `~=` are comparisons.
+            let rest = after[member.len()..].trim_start();
+            let assigns = ["=", "+=", "-=", "*=", "/=", "%=", "^=", "..="]
+                .iter()
+                .any(|op| {
+                    rest.starts_with(op)
+                        && !rest.starts_with(&format!("{op}="))
+                        && (op != &"=" || !rest.starts_with("=="))
+                });
+            if assigns {
+                found = Some((range.start + at, member));
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let Some((at, member)) = found else {
+        return Ok(());
+    };
+    Err(Diagnostic::error(
+        "MINT1209",
+        path,
+        source,
+        Span::new(source, at, at + name.len() + 1 + member.len()),
+        format!("'{name}.{member}' is replicated, so a client cannot assign to it"),
+        format!(
+            "the server owns '{member}'; send a request the server handles instead of writing the replica"
+        ),
+    )
+    .into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

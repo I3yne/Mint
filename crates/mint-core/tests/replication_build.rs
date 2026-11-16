@@ -7,6 +7,21 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Read a text file with line endings normalised to LF.
+///
+/// The config template is edited with a literal `"\nplugins =\n"`, and a
+/// checkout that gave it CRLF lines would make that replace a no-op -- the plugin
+/// would never be enabled and 30 of these tests would fail with `MINT0121`
+/// ("unsupported annotation"), which looks like a compiler bug rather than a
+/// fixture one. `.gitattributes` pins the file to LF, but a clone made before it
+/// existed keeps CRLF in its working tree, and `cargo test` must not depend on how
+/// the repository was checked out. Every file this module reads from the repo goes
+/// through here.
+fn read_lf(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
 /// A throwaway project with the replication plugin enabled.
 struct Project {
     root: PathBuf,
@@ -23,15 +38,17 @@ impl Project {
         fs::create_dir_all(root.join("src")).expect("create src");
         // The default config is the template projects start from, so a test that
         // passes here passes for `mint init`.
-        let config = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/default.config"),
-        )
-        .expect("default config");
-        fs::write(
-            root.join("mint.config"),
-            config.replace("\nplugins =\n", "\nplugins = replication\n"),
-        )
-        .expect("write config");
+        let config =
+            read_lf(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/default.config"));
+        // Assert the substitution landed. Without this, a template whose `plugins =`
+        // line is spelled differently turns every test into a confusing `MINT0121`.
+        let enabled = config.replace("\nplugins =\n", "\nplugins = replication\n");
+        assert!(
+            enabled != config,
+            "the config template must have an empty `plugins =` line for the \
+             replication plugin to be enabled; the tests cannot run without it"
+        );
+        fs::write(root.join("mint.config"), enabled).expect("write config");
         fs::write(
             root.join("default.project.json"),
             r#"{"name":"R4","tree":{"$className":"DataModel",
@@ -521,6 +538,743 @@ end
         assert!(
             !bootstrap.contains("setDebug"),
             "{side} release bootstrap must not enable debug flags:\n{bootstrap}"
+        );
+    }
+}
+
+/// A generated replication descriptor must be blamed on its field, not line 1.
+///
+/// The descriptor is spliced into the prologue, which is above every source
+/// line, so `SourceMap::from_offsets` maps it to the start of the file. A
+/// traceback through `__mint_Rep.describe` would name `--!strict`, which is not
+/// a line an author can act on; the first `@replicated` field is.
+#[test]
+fn a_replicated_descriptor_maps_to_the_first_field_line() {
+    let project = Project::new(
+        "rep-map",
+        &[(
+            "Enemy.mint",
+            "--!strict\n@server\nclassName Enemy\n\n@replicated var hp: number = 100\n\nfunc Hurt(n: number)\n    hp -= n\nend\n",
+        )],
+    );
+    project.build().expect("builds");
+    let output = project.read("out/server/Enemy.luau");
+    let line = output
+        .lines()
+        .position(|text| text.contains("__mint_Rep.describe("))
+        .map(|index| index + 1)
+        .expect("the descriptor is in the prologue");
+    let map = project.read(".mint/maps/server/Enemy.mintmap");
+    let map: serde_json::Value = serde_json::from_str(&map).expect("map is JSON");
+    // `@replicated var hp` is line 5. Before the fix this lookup answered 1.
+    let remap = map["remap"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no remap entry: {map}"));
+    assert!(
+        remap.contains(&serde_json::json!([line, 5])),
+        "the descriptor on generated line {line} must map to line 5: {map}"
+    );
+    // The point of the entry: `mint map` on that line resolves to the field.
+    let parsed: mint_core::sourcemap::SourceMap =
+        serde_json::from_str(&project.read(".mint/maps/server/Enemy.mintmap")).expect("map parses");
+    assert_eq!(parsed.lookup(line, 1), Some((5, 1)));
+    // The directive is untouched: the remap applies to one line, not to the file.
+    assert_eq!(parsed.lookup(1, 1), Some((1, 1)));
+}
+
+// ---------------------------------------------------------------------------
+// `replicate(...)`: the MINT1208 misuse rule and the MINT1207 write-form rule
+// ---------------------------------------------------------------------------
+//
+// Both are *build-level* rules: the field list only exists once the class has
+// been collected, so the check lives in codegen rather than in the per-field
+// rule pass. The comments that introduced these tests say so, and a unit test on
+// `explicit_marks` alone would not prove the diagnostic is reachable.
+
+/// A replicated server class whose body is `body`, with `loot` as the one
+/// replicated table field.
+fn replicated_with_body(body: &str) -> String {
+    format!(
+        r#"--!strict
+@server
+@replicated
+className Enemy
+
+@replicated var hp: number = 100
+@replicated var loot: {{ string }} = {{}}
+
+{body}
+"#
+    )
+}
+
+/// Run a build and return the rendered first diagnostic, or panic if it succeeds.
+fn expect_build_error(project: &Project) -> String {
+    match project.build() {
+        Ok(()) => panic!("expected the build to fail"),
+        Err(error) => error,
+    }
+}
+
+#[test]
+fn replicate_of_an_unknown_field_is_mint1208_at_the_statement_line() {
+    // `replicate(mana)` names a field this class does not replicate. The rule is
+    // "one replicated field of this class", so this is a misuse, not a no-op:
+    // silently ignoring it would leave the table dirty forever.
+    let project = Project::new(
+        "rep1208",
+        &[(
+            "Enemy.mint",
+            &replicated_with_body(
+                // `capacity` is a real member (static below), so the body
+                // resolves and the *replication* rule is what fires. A name that
+                // does not resolve at all would stop at MINT0320 first, which is
+                // correct but tests the wrong rule.
+                r#"static var capacity: number = 4
+
+func AddLoot(item: string)
+    table.insert(loot, item)
+    replicate(capacity)
+end"#,
+            ),
+        )],
+    );
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1208"),
+        "expected MINT1208, got: {error}"
+    );
+    // `replicate(capacity)` starts at column 5 of line 13.
+    assert!(
+        error.contains("line: 13, column: 5"),
+        "MINT1208 must point at the `replicate` statement, got: {error}"
+    );
+}
+
+#[test]
+fn replicate_with_two_arguments_is_mint1208() {
+    let project = Project::new(
+        "rep1208-arity",
+        &[(
+            "Enemy.mint",
+            &replicated_with_body(
+                r#"func AddLoot(item: string)
+    table.insert(loot, item)
+    replicate(loot, item)
+end"#,
+            ),
+        )],
+    );
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1208"),
+        "two arguments must be MINT1208, got: {error}"
+    );
+    assert!(
+        error.contains("line: 11, column: 5"),
+        "and at the statement, got: {error}"
+    );
+}
+
+#[test]
+fn replicate_of_a_replicated_field_builds_and_emits_a_mark() {
+    // The positive control: the same shape, correct argument. Without this the
+    // two negative tests above could pass on a rule that rejects everything.
+    let project = Project::new(
+        "rep1208-ok",
+        &[(
+            "Enemy.mint",
+            &replicated_with_body(
+                r#"func AddLoot(item: string)
+    table.insert(loot, item)
+    replicate(loot)
+end"#,
+            ),
+        )],
+    );
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("`replicate(loot)` must build: {error}"));
+    let output = project.read("out/server/Enemy.luau");
+    assert!(
+        output.contains("__rmark"),
+        "the intrinsic must lower to a mark, got:\n{output}"
+    );
+    assert!(
+        !output.contains("replicate("),
+        "no `replicate(` call may survive into the output, got:\n{output}"
+    );
+}
+
+#[test]
+fn an_unsupported_write_form_is_mint1207_at_the_field_line() {
+    // Multiple assignment involving a replicated field is one of the documented
+    // unsupported forms: the marker would be ambiguous, so it is an error rather
+    // than a silent miss.
+    let project = Project::new(
+        "rep1207",
+        &[(
+            "Enemy.mint",
+            &replicated_with_body(
+                r#"func Damage(amount: number)
+    hp, loot = amount, {}
+end"#,
+            ),
+        )],
+    );
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1207"),
+        "expected MINT1207, got: {error}"
+    );
+    // `hp, loot = ...` starts at column 5 of line 10: the header is eight lines
+    // (`--!strict`, `@server`, `@replicated`, `className`, blank, two fields,
+    // blank) and `func Damage` is line 9.
+    assert!(
+        error.contains("line: 10, column: 5"),
+        "MINT1207 must point at the write, got: {error}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// MINT1210: the replica API's names are reserved
+// ---------------------------------------------------------------------------
+//
+// These matter because the generated `<Class>Replica` facade exports them: a
+// field called `count` on the replica would shadow `Enemy.count()`, and a caller
+// would get a value where it expected a function. Each fixture pins the code and
+// the exact line, so a rule that stops firing is a test failure.
+
+/// A replicated class with one field named `name`.
+fn replicated_with_field(name: &str, ty: &str) -> String {
+    format!(
+        r#"--!strict
+@server
+@replicated
+className Enemy
+
+@replicated var {name}: {ty} = 1
+"#
+    )
+}
+
+#[test]
+fn count_is_reserved_because_the_facade_exports_it() {
+    let project = Project::new(
+        "rep1210-count",
+        &[("Enemy.mint", &replicated_with_field("count", "number"))],
+    );
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1210"),
+        "expected MINT1210, got: {error}"
+    );
+    assert!(
+        error.contains("`count` is reserved by the replica API"),
+        "the message must name the field, got: {error}"
+    );
+    // Line 6 is `@replicated var count: number = 1`.
+    assert!(
+        error.contains("line: 6"),
+        "MINT1210 must point at the field, got: {error}"
+    );
+    // The fix is derivable from the diagnostic: it must list the whole surface.
+    assert!(
+        error.contains("onEach") && error.contains("getById"),
+        "the fix should name the reserved surface, got: {error}"
+    );
+}
+
+#[test]
+fn every_facade_member_is_reserved() {
+    // One test per name would be noise; the point is that the whole set is
+    // covered, so a name dropped from RESERVED_NAMES fails here.
+    for name in [
+        "Id",
+        "Destroyed",
+        "Added",
+        "Removed",
+        "getAll",
+        "getById",
+        "onEach",
+        "count",
+    ] {
+        let project = Project::new(
+            &format!("rep1210-{name}"),
+            &[("Enemy.mint", &replicated_with_field(name, "number"))],
+        );
+        let error = expect_build_error(&project);
+        assert!(
+            error.contains("MINT1210"),
+            "`{name}` must be reserved, got: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_changed_suffix_is_rejected_separately() {
+    // `hpChanged` would collide with the signal generated for `hp`, so it is the
+    // same code with a different message -- worth pinning, because the two
+    // branches are adjacent and easy to merge by accident.
+    let project = Project::new(
+        "rep1210-changed",
+        &[("Enemy.mint", &replicated_with_field("hpChanged", "number"))],
+    );
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1210"),
+        "expected MINT1210, got: {error}"
+    );
+    assert!(
+        error.contains("`<Field>Changed` signal naming"),
+        "the Changed-suffix branch must explain the collision, got: {error}"
+    );
+}
+
+#[test]
+fn a_normal_field_still_builds() {
+    // Negative control for the whole file: if the reserved set accidentally
+    // matched everything, the fixtures above would all "pass".
+    let project = Project::new(
+        "rep1210-ok",
+        &[("Enemy.mint", &replicated_with_field("hp", "number"))],
+    );
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("a plain replicated field must build: {error}"));
+}
+
+// ---------------------------------------------------------------------------
+// The facade path agreement: what `require_for` emits vs where the file lands
+// ---------------------------------------------------------------------------
+//
+// These are two independent computations of the same thing -- `opposite_module`
+// decides the require target, and the emission loop decides the write path -- so
+// they can drift apart silently. When they do, the generated client requires a
+// module that does not exist, and nothing type-checks the require until Studio.
+
+/// A replicated server class plus a client that uses its facade.
+fn replicated_and_client() -> Vec<(&'static str, String)> {
+    vec![
+        (
+            "server/Enemy.mint",
+            replicated_with_body("func Damage(amount: number)\n    hp -= amount\nend"),
+        ),
+        (
+            "client/EnemyView.mint",
+            r#"--!strict
+@client
+className EnemyView
+
+static func Count(): number
+    return Enemy.count()
+end
+"#
+            .to_owned(),
+        ),
+    ]
+}
+
+#[test]
+fn the_client_requires_the_facade_the_build_wrote() {
+    let body = replicated_and_client();
+    let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let project = Project::new("facade-path", &files);
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("build must succeed: {error}"));
+
+    // Where the build wrote it. `src/server/Enemy.mint` keeps its folder below
+    // `src`, so the facade lands in `shared/server/`.
+    assert!(
+        project.exists("out/shared/server/EnemyReplica.luau"),
+        "the facade must be written to out/shared/server/EnemyReplica.luau"
+    );
+
+    // What the generated client requires.
+    let client = project.read("out/client/client/EnemyView.luau");
+    assert!(
+        client.contains("EnemyReplica"),
+        "the client must require the replica facade, got:\n{client}"
+    );
+    // The two must agree. The fixture project maps `out/shared` to `Shared`, so
+    // the require is `Shared.server.EnemyReplica`; the point is that the folder
+    // segment comes from the source layout and the name from the class.
+    let expected = ".server.EnemyReplica";
+    assert!(
+        client.contains(expected),
+        "the require must name {expected}, got:\n{client}"
+    );
+    // And the path the require names must exist, which is the whole point. A
+    // require reads `game:GetService("ReplicatedStorage").<a>.<b>.<c>`, so take
+    // the dotted chain after the GetService call and stop at the first character
+    // that cannot be part of a module path.
+    let marker = "game:GetService(\"ReplicatedStorage\")";
+    let required = client
+        .split(marker)
+        .nth(1)
+        .map(|chain| {
+            chain
+                .trim_start_matches('.')
+                .split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '_'))
+                .next()
+                .unwrap_or_default()
+                .replace('.', "/")
+        })
+        .unwrap_or_default();
+    assert!(
+        !required.is_empty(),
+        "could not find a facade require in:\n{client}"
+    );
+    // The require names the *Rojo* folder (`Shared`), while the build writes
+    // under `out/shared`, so the first segment is remapped before the existence
+    // check. This mapping is exactly what `replica_facade_output_path` and the
+    // Rojo module require have to agree on.
+    let on_disk = required.replacen("Shared/", "shared/", 1);
+    assert!(
+        project.exists(&format!("out/{on_disk}.luau")),
+        "the require names {required}, which must exist at out/{on_disk}.luau"
+    );
+}
+
+#[test]
+fn the_client_type_alias_points_at_the_replica() {
+    // `Enemy?` in client code has to mean "a replica". Luau does not re-export a
+    // module's own `export type`, so the alias must be spelled against the
+    // required module rather than left to the facade.
+    let body = replicated_and_client();
+    let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let project = Project::new("facade-alias", &files);
+    project.build().unwrap_or_else(|error| panic!("{error}"));
+    let client = project.read("out/client/client/EnemyView.luau");
+    assert!(
+        client.contains("type Enemy = Enemy.EnemyReplica"),
+        "the client needs the replica type alias, got:\n{client}"
+    );
+}
+
+#[test]
+fn a_server_importing_a_visible_replicated_class_keeps_the_class_type() {
+    // The negative control for the alias: only a cross-side import gets it. A
+    // server importing its own replicated class must keep `Enemy` meaning the
+    // class, or every server-side annotation breaks.
+    let files: Vec<(&str, &str)> = vec![
+        (
+            "server/Enemy.mint",
+            "--!strict\n@server\n@replicated\nclassName Enemy\n\n@replicated var hp: number = 100\n\nfunc Hit(): number\n    return hp\nend\n",
+        ),
+        (
+            "server/Spawner.mint",
+            "--!strict\n@server\nclassName Spawner\n\nstatic var roster: { Enemy } = {}\n",
+        ),
+    ];
+    let project = Project::new("facade-server", &files);
+    project.build().unwrap_or_else(|error| panic!("{error}"));
+    let spawner = project.read("out/server/server/Spawner.luau");
+    assert!(
+        !spawner.contains("EnemyReplica"),
+        "a visible class must not be aliased to its replica, got:\n{spawner}"
+    );
+    assert!(
+        spawner.contains("script.Parent.Enemy"),
+        "and must require the class module itself, got:\n{spawner}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// MINT1209: a client cannot assign to a replicated field
+// ---------------------------------------------------------------------------
+//
+// The runtime ignores the write in release and raises in debug, so without this
+// the failure only appears in Studio -- and in release shows up as state that
+// silently disagrees with the server.
+
+/// A client whose body is `body`, importing a replicated `Enemy` facade.
+fn client_writing(body: &str) -> Project {
+    let server = replicated_with_body("func Damage(amount: number)\n    hp -= amount\nend");
+    let client = format!(
+        r#"--!strict
+@client
+className EnemyView
+
+{body}
+"#
+    );
+    Project::new(
+        "rep1209",
+        &[
+            ("server/Enemy.mint", server.as_str()),
+            ("client/EnemyView.mint", client.as_str()),
+        ],
+    )
+}
+
+#[test]
+fn a_client_assigning_a_replicated_field_is_rejected() {
+    let project = client_writing("func Cheat()\n    Enemy.hp = 9999\nend");
+    let error = expect_build_error(&project);
+    assert!(
+        error.contains("MINT1209"),
+        "expected MINT1209, got: {error}"
+    );
+    assert!(
+        error.contains("hp"),
+        "MINT1209 must name the field, got: {error}"
+    );
+    assert!(
+        error.contains("EnemyView.mint"),
+        "MINT1209 must blame the client, got: {error}"
+    );
+}
+
+#[test]
+fn every_compound_assignment_form_is_rejected() {
+    // `+=` is the shape the damage loop would use if it were moved client-side,
+    // so it is the one most likely to be written by accident.
+    for form in ["Enemy.hp += 1", "Enemy.hp *= 2", "Enemy.hp -= 1"] {
+        let project = client_writing(&format!("func Cheat()\n    {form}\nend"));
+        let error = expect_build_error(&project);
+        assert!(
+            error.contains("MINT1209"),
+            "expected MINT1209 for `{form}`, got: {error}"
+        );
+    }
+}
+
+#[test]
+fn reading_a_replicated_field_is_allowed() {
+    // The whole point of the facade is reading. If the check were a substring
+    // match on the field name, this would fail -- so it guards the shape of the
+    // rule, not just its presence.
+    let project = client_writing("func Read(): number\n    return Enemy.hp\nend");
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("reading a replica field must build: {error}"));
+}
+
+#[test]
+fn calling_a_replica_api_method_is_allowed() {
+    // `count` is a method on the replica API and also a replicated-looking name;
+    // a call is a read.
+    let project = client_writing("func HowMany(): number\n    return Enemy.count()\nend");
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("calling a replica API method must build: {error}"));
+}
+
+#[test]
+fn comparing_a_replicated_field_is_allowed() {
+    // `==` starts with `=`, so a naive check would reject the commonest read.
+    let project = client_writing("func Dead(): boolean\n    return Enemy.hp == 0\nend");
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("an equality test must build: {error}"));
+}
+
+#[test]
+fn a_server_may_still_assign_its_own_replicated_field() {
+    // The same text, server-side, is the normal case and must stay legal.
+    let project = Project::new(
+        "rep1209-server-ok",
+        &[(
+            "Enemy.mint",
+            &replicated_with_body("func Damage(amount: number)\n    hp -= amount\nend"),
+        )],
+    );
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("a server assigning its own field must build: {error}"));
+}
+
+// ---------------------------------------------------------------------------
+// Line preservation
+// ---------------------------------------------------------------------------
+//
+// Source maps and `Mint: Map Roblox error` both translate a generated line back
+// to a `.mint` line. The write-capture rewrite injects `__rmark(self, n)` after a
+// write, and if it ever emitted a *newline* doing so, every generated line below
+// the first write would shift and every trace would blame the wrong line. The
+// rewrite is inline (`do ... end` on the same line), so this holds by design --
+// this test is what keeps it from being broken by a future edit.
+
+#[test]
+fn every_generated_line_keeps_its_source_line() {
+    let body =
+        replicated_with_body("func Damage(amount: number)\n    hp -= amount\n    loot = {}\nend");
+    let project = Project::new("line-preserve", &[("Enemy.mint", &body)]);
+    project
+        .build()
+        .unwrap_or_else(|error| panic!("build must succeed: {error}"));
+    let generated = project.read("out/server/Enemy.luau");
+
+    // Each of these appears on exactly one source line, and the rewrite must not
+    // have moved the generated occurrence off it. `line_of` is 1-based.
+    let line_of = |needle: &str| -> usize {
+        generated
+            .lines()
+            .position(|line| line.contains(needle))
+            .map(|index| index + 1)
+            .unwrap_or_else(|| panic!("`{needle}` is not in the generated file"))
+    };
+    let source_line_of = |needle: &str| -> usize {
+        body.lines()
+            .position(|line| line.contains(needle))
+            .map(|index| index + 1)
+            .unwrap_or_else(|| panic!("`{needle}` is not in the source"))
+    };
+
+    for needle in ["hp -= amount", "loot = {}"] {
+        assert_eq!(
+            line_of(needle),
+            source_line_of(needle),
+            "`{needle}` moved: the rewrite must not add newlines"
+        );
+    }
+
+    // The mark call has to be on the same line as the write it follows, or the
+    // error it produces would point at the wrong statement.
+    let marked = generated
+        .lines()
+        .find(|line| line.contains("hp -= amount"))
+        .expect("the damage line");
+    assert!(
+        marked.contains("__rmark"),
+        "the mark for `hp -= amount` belongs on its own line, got: {marked}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The facade has to be a *complete* client view (D088)
+// ---------------------------------------------------------------------------
+// Studio session A found two gaps that the build tests did not: the generated
+// facade never called `describe`, so the client resolved no class key at all, and
+// never created the class signals, so a `[startup]` handler that connected
+// `Enemy.Added` indexed nil at 0.000 s of the phase. Both are properties of these
+// bytes, so both are asserted here as well as in the Lune harness -- this test
+// catches a generator regression without needing a build of the example.
+
+#[test]
+fn the_facade_registers_its_spec_at_load_time() {
+    let body = replicated_and_client();
+    let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let project = Project::new("facade-describe", &files);
+    project.build().unwrap_or_else(|error| panic!("{error}"));
+    let facade = project.read("out/shared/server/EnemyReplica.luau");
+
+    // `describe` is the only thing that fills the runtime's `specs` table, so a
+    // facade without this line makes every Create for the class unknown.
+    assert!(
+        facade.contains("Replication.describe(CLASS"),
+        "the facade must register its spec; without it every class key is unknown:\n{facade}"
+    );
+    // Field order is mask-bit order, not declaration order in the file: `describe`
+    // builds the wire parse from it. The fixture's Enemy has `hp` then `loot`.
+    let describe = facade
+        .lines()
+        .find(|line| line.contains("Replication.describe(CLASS"))
+        .expect("the describe line");
+    let hp = describe.find("\"hp\"").expect("hp in the field list");
+    let loot = describe.find("\"loot\"").expect("loot in the field list");
+    assert!(
+        hp < loot,
+        "the field list must be in mask order (hp before loot), got: {describe}"
+    );
+}
+
+#[test]
+fn the_facade_creates_the_class_signals_at_load_time() {
+    let body = replicated_and_client();
+    let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let project = Project::new("facade-signals", &files);
+    project.build().unwrap_or_else(|error| panic!("{error}"));
+    let facade = project.read("out/shared/server/EnemyReplica.luau");
+
+    // Created by a top-level call, so requiring the facade is enough and a Startup
+    // handler that runs before `Replication.start` has a real signal to connect.
+    assert!(
+        facade.contains("Replication.signals(CLASS)"),
+        "the facade must create its signals when required:\n{facade}"
+    );
+    for needle in [
+        "Enemy.Added = ",
+        "Enemy.Removed = ",
+        "Enemy.HpChanged = Replication.changed(CLASS, \"hp\")",
+        "Enemy.LootChanged = Replication.changed(CLASS, \"loot\")",
+    ] {
+        assert!(
+            facade.contains(needle),
+            "the facade is missing `{needle}`:\n{facade}"
+        );
+    }
+}
+
+#[test]
+fn the_client_bootstrap_loads_every_replicated_facade() {
+    // A client can only resolve the keys of classes whose facade it required, so
+    // the bootstrap has to load all of them from the IR rather than relying on
+    // which `.mint` files happen to import one. The fixture's Enemy is referenced
+    // by EnemyView; add a second class nothing on the client mentions, which is the
+    // session-A case (a server class no client file references).
+    let mut body = replicated_and_client();
+    body.push((
+        "server/Projectile.mint",
+        r#"--!strict
+@server
+@replicated
+className Projectile
+
+@replicated var speed: number = 10
+"#
+        .to_owned(),
+    ));
+    let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+    let project = Project::new("facade-eager", &files);
+    project.build().unwrap_or_else(|error| panic!("{error}"));
+    let bootstrap = project.read("out/client/MintBootstrap.client.luau");
+
+    for needle in ["EnemyReplica", "ProjectileReplica"] {
+        assert!(
+            bootstrap.contains(needle),
+            "the client bootstrap must load the {needle} facade even though no \
+             client file references it:\n{bootstrap}"
+        );
+    }
+    // ...and it must do so *before* `Replication.start`, because the server can
+    // send the first batch on the frame the runtime starts listening.
+    let projectile = bootstrap
+        .find("ProjectileReplica")
+        .expect("the Projectile facade require");
+    let start = bootstrap
+        .find("Replication.start(")
+        .expect("the runtime start call");
+    assert!(
+        projectile < start,
+        "every facade must be required before Replication.start:\n{bootstrap}"
+    );
+}
+
+#[test]
+fn the_build_info_module_records_the_mode() {
+    // The independent half of the build-identity pair (D089). `--mode` must win
+    // over `mint.config`'s `mode`, because that is what the owner types.
+    for (mode, expected) in [("debug", "debug"), ("release", "release")] {
+        let body = replicated_and_client();
+        let files: Vec<(&str, &str)> = body.iter().map(|(a, b)| (*a, b.as_str())).collect();
+        let mut project = Project::new(&format!("build-info-{mode}"), &files);
+        project.mode(mode);
+        project.build().unwrap_or_else(|error| panic!("{error}"));
+        let stamp = project.read("out/shared/MintBuildInfo.luau");
+        assert!(
+            stamp.contains(&format!("mode = \"{expected}\"")),
+            "--mode {mode} must be what the stamp records, got:\n{stamp}"
+        );
+        assert!(
+            stamp.contains(&format!("debug = {}", expected == "debug")),
+            "the debug flag must agree with the mode, got:\n{stamp}"
+        );
+        assert!(
+            stamp.contains("mintVersion"),
+            "the stamp must carry the compiler version, got:\n{stamp}"
         );
     }
 }

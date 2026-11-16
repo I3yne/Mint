@@ -153,7 +153,10 @@ pub fn build_report_with_mode(
             .warning(),
         );
     }
-    let root = fs::canonicalize(root).map_err(|e| io_error(root, e))?;
+    // `paths::canonical`, not `fs::canonicalize`: on Windows the latter returns a
+    // `\\?\` verbatim path, and `src`/`out`/`cache` below all derive from this one,
+    // so the prefix would reach every diagnostic, source map, IR and schema path.
+    let root = crate::paths::canonical(root).map_err(|e| io_error(root, e))?;
     let src = root.join(&config.src);
     let out = root.join(&config.out);
     let cache = root.join(&config.cache);
@@ -167,7 +170,7 @@ pub fn build_report_with_mode(
             "cache, source and output directories must not overlap",
         ));
     }
-    let canonical_src = fs::canonicalize(&src).map_err(|e| io_error(&src, e))?;
+    let canonical_src = crate::paths::canonical(&src).map_err(|e| io_error(&src, e))?;
     if !canonical_src.starts_with(&root) {
         return Err(io_error(
             &src,
@@ -194,7 +197,7 @@ pub fn build_report_with_mode(
             Err(e) => return Err(io_error(&checked, e)),
         }
     }
-    let canonical_out = fs::canonicalize(&out).map_err(|e| io_error(&out, e))?;
+    let canonical_out = crate::paths::canonical(&out).map_err(|e| io_error(&out, e))?;
     if canonical_out.starts_with(&canonical_src) || canonical_src.starts_with(&canonical_out) {
         return Err(io_error(
             &out,
@@ -220,7 +223,9 @@ pub fn build_report_with_mode(
             let side = passthrough_side(&path, &bytes);
             outputs.push((out.join(side.as_str()).join(&rel), bytes));
         } else {
-            let source = fs::read_to_string(&path).map_err(|e| io_error(&path, e))?;
+            // `paths::read_text` strips a BOM and CRLF: both are things an editor
+            // or a checkout adds, and neither is something the parser should see.
+            let source = crate::paths::read_text(&path).map_err(|e| io_error(&path, e))?;
             inputs.push((path, source));
         }
     }
@@ -315,9 +320,15 @@ pub fn build_report_with_mode(
                 if let Some(parent) = map_path.parent() {
                     fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
                 }
+                // Compared through `display_path` on both sides rather than as raw
+                // `to_string_lossy` against the schema's string: those agree today
+                // only because both derive from the same stripped root, and a
+                // future change to either side would silently blank the source map
+                // (the empty string below is the failure mode, and it produces a
+                // map that points at line 1 of nothing).
                 let source = inputs
                     .iter()
-                    .find(|(path, _)| path.to_string_lossy() == file.as_str())
+                    .find(|(path, _)| crate::paths::display_path(path) == file.as_str())
                     .map(|(_, text)| text.as_str())
                     .unwrap_or("");
                 let map =
@@ -332,6 +343,13 @@ pub fn build_report_with_mode(
         crate::remote::write_ir(&root, &config.cache, &remotes)
             .map_err(|e| io_error(&root.join(&config.cache), e))?;
     }
+    // `@replicated` is a separate manifest because it has a separate reader:
+    // the client bootstrap and the runtime load it without touching remotes.
+    let replicated =
+        crate::replication::collect(&index, &remote_config, &data_shapes, remote_enabled)?;
+    crate::replication::annotate_schemas(&mut index, &replicated);
+    crate::replication::write_ir(&root, &config.cache, &replicated)
+        .map_err(|e| io_error(&root.join(&config.cache), e))?;
     if config.tags_strict {
         for (id, class) in parsed.iter().enumerate() {
             for tag in class
@@ -423,6 +441,71 @@ pub fn build_report_with_mode(
                 .join(below)
                 .join(format!("{class}Remotes.luau"))
         }
+    };
+    // `<Folder>/<Class>Replica.luau`, mirroring the source layout the way
+    // `facade_output_path` does for remotes.
+    let replica_facade_output_path = |out: &Path, schema: &crate::schema::ClassSchema| -> PathBuf {
+        let class = schema
+            .class_name
+            .clone()
+            .unwrap_or_else(|| schema.name.clone());
+        let below = Path::new(&schema.file)
+            .strip_prefix(&src)
+            .ok()
+            .and_then(|path| path.parent())
+            .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_default();
+        let below = below.trim_matches('/');
+        if below.is_empty() {
+            out.join("shared").join(format!("{class}Replica.luau"))
+        } else {
+            out.join("shared")
+                .join(below)
+                .join(format!("{class}Replica.luau"))
+        }
+    };
+    // A class on the opposite side is reachable only through a generated module:
+    // `<Class>Remotes.luau` if it owns remotes, else `<Class>Replica.luau` if it
+    // replicates. `None` means the class module itself is the right target.
+    let opposite_module = |other: usize, caller: crate::config::Side| -> Option<PathBuf> {
+        if caller.sees(&parsed[other].header.schema.side) {
+            return None;
+        }
+        if index.has_remotes(other) {
+            return Some(facade_output_path(&out, &parsed[other].header.schema));
+        }
+        let qualified = parsed[other]
+            .header
+            .schema
+            .class_name
+            .clone()
+            .unwrap_or_else(|| parsed[other].header.schema.name.clone());
+        replicated
+            .for_class(&qualified)
+            .map(|_| replica_facade_output_path(&out, &parsed[other].header.schema))
+    };
+    // Whether a cross-side import of `other` lands on `<Class>Replica.luau`, which
+    // is what decides if the emitted module needs a `type X = X.XReplica` alias.
+    // A remotes facade exports stubs and gets no alias; a replica facade needs one
+    // or `Enemy?` is an unknown type in client code.
+    //
+    // This must agree with `opposite_module`: a class visible to the caller is
+    // imported directly, so it keeps its own class type and must NOT be aliased to
+    // a replica (a server importing its own replicated class is the common case).
+    let replica_facade_target = |other: usize, caller: crate::config::Side| -> bool {
+        if caller.sees(&parsed[other].header.schema.side) {
+            return false;
+        }
+        if index.has_remotes(other) {
+            return false;
+        }
+        let qualified = parsed[other]
+            .header
+            .schema
+            .class_name
+            .clone()
+            .unwrap_or_else(|| parsed[other].header.schema.name.clone());
+        replicated.for_class(&qualified).is_some()
     };
     // Every Mint class derives from Object, even when it has no hooks.
     let uses_runtime: Vec<bool> = parsed
@@ -600,6 +683,12 @@ pub fn build_report_with_mode(
         if remote_enabled && facades_emitted && !modules.contains(&"Net") {
             modules.push("Net");
         }
+        // Same rule for replication: only a project that actually replicates
+        // gets the runtime. A class that does not replicate pays neither the
+        // file nor the require.
+        if !replicated.is_empty() && !modules.contains(&"Replication") {
+            modules.push("Replication");
+        }
 
         for names in &builtin_uses {
             for name in names {
@@ -675,18 +764,9 @@ pub fn build_report_with_mode(
         let require_for = |other: usize| -> Result<String> {
             // A reference that crossed sides resolved through a facade, so the
             // require must name the facade, not the (invisible) class module.
-            let behind_facade = index.has_remotes(other)
-                && !class
-                    .header
-                    .schema
-                    .side
-                    .sees(&parsed[other].header.schema.side);
+            let target = opposite_module(other, class.header.schema.side)
+                .unwrap_or_else(|| output_path(other));
             if let Some(rojo) = &rojo {
-                let target = if behind_facade {
-                    facade_output_path(&out, &parsed[other].header.schema)
-                } else {
-                    output_path(other)
-                };
                 rojo.module_require(
                     &output_path(id),
                     &target,
@@ -695,11 +775,6 @@ pub fn build_report_with_mode(
                     config.client_wait_for_child,
                 )
             } else {
-                let target = if behind_facade {
-                    facade_output_path(&out, &parsed[other].header.schema)
-                } else {
-                    output_path(other)
-                };
                 Ok(lune_require(&output_path(id), &target))
             }
         };
@@ -723,12 +798,12 @@ pub fn build_report_with_mode(
                     .as_deref()
                     .expect("named class reference"),
                 require,
-                facade: index.has_remotes(*other)
-                    && !class
-                        .header
-                        .schema
-                        .side
-                        .sees(&parsed[*other].header.schema.side),
+                // A class on the other side is reachable only through the module
+                // generated for it: `<Class>Remotes` when it owns remotes, and
+                // `<Class>Replica` when it replicates (D077). Either way it exports
+                // a facade, not a class, so no type alias is emitted.
+                facade: opposite_module(*other, class.header.schema.side).is_some(),
+                replica: replica_facade_target(*other, class.header.schema.side),
             })
             .collect();
         let builtin_requires: Vec<String> = builtin_uses[id]
@@ -761,8 +836,37 @@ pub fn build_report_with_mode(
                 name,
                 require,
                 facade: false,
+                replica: false,
             })
             .collect();
+        // A class that replicates needs the replication runtime; every other
+        // class must not pay for it, so the require is computed only here.
+        let replication_require = if replicated
+            .for_class(
+                &class
+                    .header
+                    .schema
+                    .class_name
+                    .clone()
+                    .unwrap_or_else(|| class.header.schema.name.clone()),
+            )
+            .is_some()
+        {
+            let target = out.join("shared/Mint/Replication.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &target,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &target)
+            })
+        } else {
+            None
+        };
         let object_require = if uses_runtime[id] {
             let object_path = out.join("shared/Mint/Object.luau");
             Some(if let Some(rojo) = &rojo {
@@ -966,6 +1070,15 @@ pub fn build_report_with_mode(
                             builtins: &builtin_imports,
                             read_modifier: config.use_read_modifier,
                             debug: config.mode == crate::config::Mode::Debug,
+                            replication_require: replication_require.as_deref(),
+                            replicated: replicated.for_class(
+                                &parsed[id]
+                                    .header
+                                    .schema
+                                    .class_name
+                                    .clone()
+                                    .unwrap_or_else(|| parsed[id].header.schema.name.clone()),
+                            ),
                         }),
                 )?;
                 (output, offsets)
@@ -1003,6 +1116,37 @@ pub fn build_report_with_mode(
                             format!("{}.new.{}", data.name, member.name),
                         );
                     }
+                }
+            }
+            // A replicated class gains a generated descriptor in the prologue:
+            // `Enemy.__repId = 1234; ... __mint_Rep.describe(1234, "Enemy", { "hp" }, 20);`.
+            // Because the prologue is spliced in above the body, every byte of it
+            // maps to line 1, so a traceback through `describe` would blame
+            // `--!strict`. Point that line at the first `@replicated` field
+            // instead — the line an author edits, and the one whose name is wrong
+            // in the descriptor when the spec is wrong. Only for a class that
+            // actually replicates; everything else is untouched.
+            let class_name = class
+                .header
+                .schema
+                .class_name
+                .clone()
+                .unwrap_or_else(|| class.header.schema.name.clone());
+            if class.header.kind == crate::parser::FileKind::Class
+                && let Some(replicated) = replicated.for_class(&class_name)
+                // Only a field declared *in this file*: an inherited field's
+                // line belongs to the parent's source, and the map names this
+                // file. With no field of its own the descriptor stays on line 1,
+                // which is the header — the next best line to blame.
+                && let Some(field) = replicated.fields.iter().find(|f| f.owner == class_name)
+            {
+                let marker = format!("__mint_Rep.describe({}, ", replicated.id);
+                if let Some((line, _)) = output
+                    .lines()
+                    .enumerate()
+                    .find(|(_, text)| text.contains(&marker))
+                {
+                    map.remap_line(line + 1, field.line);
                 }
             }
             let map = serde_json::to_string_pretty(&map).expect("source map serializes");
@@ -1183,12 +1327,139 @@ pub fn build_report_with_mode(
             if config.mode == crate::config::Mode::Debug {
                 contents.push_str("Mint.setStartupTrace(true)\n");
             }
+            // Replication starts after the phases, so a client's `onEach` and
+            // `Added` connections made in a Startup handler are in place before
+            // the first snapshot chunk arrives (3.7.1).
+            if !replicated.is_empty() {
+                let replication = require_for(
+                    &out.join("shared/Mint/Replication.luau"),
+                    &crate::config::Side::Shared,
+                )?;
+                contents.push_str(&format!("local Replication = {replication}\n"));
+                // Every replicated class's client facade, loaded *before* the runtime
+                // starts. The facade is what calls `describe`, and `describe` is what
+                // makes a class key resolvable -- so a client that only required the
+                // facades its own `.mint` files happen to reference could not resolve
+                // the key of a class none of them reference, and the first Create for
+                // it dropped the rest of the batch (D088). Eager loading here makes
+                // the client's set of known keys the *project's* set, generated from
+                // the IR, instead of a property of which files import which.
+                //
+                // Server-side builds skip this: the server describes its classes in
+                // the compiled class body, and the facade is a client view.
+                if side == crate::config::Side::Client {
+                    for class in &replicated.replicated_classes {
+                        if class.fields.is_empty() {
+                            continue;
+                        }
+                        let name = class.qualified_name.clone();
+                        let relative = Path::new(&class.file);
+                        let below = relative
+                            .strip_prefix(&src)
+                            .ok()
+                            .and_then(|path| path.parent())
+                            .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+                            .unwrap_or_default();
+                        let below = below.trim_matches('/').to_owned();
+                        let facade = if below.is_empty() {
+                            out.join("shared").join(format!("{name}Replica.luau"))
+                        } else {
+                            out.join("shared")
+                                .join(&below)
+                                .join(format!("{name}Replica.luau"))
+                        };
+                        let require = require_for(&facade, &crate::config::Side::Shared)?;
+                        contents.push_str(&format!("local _ = {require}\n"));
+                    }
+                }
+                if config.mode == crate::config::Mode::Debug {
+                    contents.push_str("Replication.setDebug(true)\n");
+                }
+                // The config value is the project-wide default; a class-level
+                // `@replicated(chunk = n)` overrides it per class, which the
+                // runtime applies from each class's own descriptor.
+                contents.push_str(&format!(
+                    "Replication.start({{ folder = \"{folder}\", chunk = {chunk}, \
+                     rate = {rate}, maxBatchValues = {max_values}, audit = {audit} }})\n",
+                    folder = remote_config.folder,
+                    chunk = config.replication_snapshot_chunk,
+                    rate = config.replication_rate,
+                    max_values = config.replication_max_batch_values,
+                    audit = config.replication_audit,
+                ));
+            }
             contents.push_str(&format!(
                 "Mint.runPhases({})\n",
                 config.startup_warn_seconds
             ));
 
             outputs.push((bootstrap, contents.into_bytes()));
+        }
+        // One build-identity module, generated from the same `config.mode` the
+        // bootstrap used. Studio has no other way to answer "which build am I
+        // running": `out/` carries no stamp, the Rojo project does not name a mode,
+        // and a probe that derives the answer from a runtime flag only proves the
+        // flag's value, not that the files on disk are the ones it built (D089).
+        //
+        // A stale `out/` and a mixed debug/release build are the two ways a session
+        // prints `build=release debug=true`; both are visible against this module
+        // because it is regenerated on every build *and* depends on nothing else.
+        let stamp_path = out.join("shared").join("MintBuildInfo.luau");
+        let stamp = format!(
+            "--!strict\n\
+             -- Generated by Mint on every build; do not edit.\n\
+             -- Which build these files are. The probe prints it so a stale `out/` or a\n\
+             -- mixed debug/release pair is visible instead of inferred.\n\
+             return {{\n\
+             \x20   mode = \"{mode}\",\n\
+             \x20   debug = {debug},\n\
+             \x20   mintVersion = \"{version}\",\n\
+             \x20   startupWarnSeconds = {warn},\n\
+             }}\n",
+            mode = if config.mode == crate::config::Mode::Debug {
+                "debug"
+            } else {
+                "release"
+            },
+            debug = config.mode == crate::config::Mode::Debug,
+            version = env!("CARGO_PKG_VERSION"),
+            warn = config.startup_warn_seconds,
+        );
+        outputs.push((stamp_path, stamp.into_bytes()));
+    }
+    // A client cannot require a `@server` class module, so the replica API lives
+    // in its own shared file, exactly as `<Class>Remotes.luau` does. This is what
+    // makes `Enemy.onEach(...)` resolve in client code (D077).
+    if !replicated.replicated_classes.is_empty() {
+        let shared = crate::rojo::RojoMap::load(&root.join(&config.project))?
+            .replicated_storage_child_for(&out.join("shared"))
+            .unwrap_or_else(|| "Shared".into());
+        for class in &replicated.replicated_classes {
+            if class.fields.is_empty() {
+                continue;
+            }
+            // `<Folder>/<Class>Replica.luau`, mirroring the source layout the same
+            // way `facade_output_path` does for remotes.
+            let relative = Path::new(&class.file);
+            let below = relative
+                .strip_prefix(&src)
+                .ok()
+                .and_then(|path| path.parent())
+                .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            let below = below.trim_matches('/').to_owned();
+            // `qualified_name` is already the bare class name: `collect` builds
+            // it with `qualified()`, which is `class_name` or the file stem.
+            let name = class.qualified_name.clone();
+            let target = if below.is_empty() {
+                out.join("shared").join(format!("{name}Replica.luau"))
+            } else {
+                out.join("shared")
+                    .join(&below)
+                    .join(format!("{name}Replica.luau"))
+            };
+            let contents = crate::replication::render_replica_facade(&name, class, &shared);
+            outputs.push((target, contents.into_bytes()));
         }
     }
     let output_paths = outputs.iter().map(|(path, _)| path.clone()).collect();

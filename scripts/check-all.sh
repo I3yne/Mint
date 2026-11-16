@@ -36,9 +36,32 @@ bash scripts/check-plugins.sh
 bash scripts/check-input.sh
 bash scripts/check-component.sh
 bash scripts/check-bench-paths.sh
+# The runtime harness reads examples/combat/out/ (the replica facade, the generated
+# MintSchedule). Build it here, in this run, rather than trusting an out/ left by an
+# earlier build: on a fresh checkout the harness failed with ENOENT before this line.
+cargo build -q -j2 --bin mint
+"$CARGO_TARGET_DIR/debug/mint" build examples/combat --mode debug >/dev/null
 if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
 if [[ -f scripts/check-replication.sh ]]; then bash scripts/check-replication.sh; fi
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
+# The probe's synchronisation, including the negative control that proves a fixed
+# wait cannot pass the slow-client scenario. Cheap (Lune, fake clock) and the only
+# thing standing between the pack and a set of sleeps that look like a protocol.
+if [[ -f scripts/check-probe-protocol.sh ]]; then bash scripts/check-probe-protocol.sh; fi
+# The other two session-A controls. `check-replica-facade` rebuilds the example with
+# each emission the generated replica facade was missing and requires the harness to
+# fail on the specific assertion, so "the client knows every replicated class" and
+# "a Startup handler can connect a signal" are claims about the generator rather than
+# about a hand-written spec. `check-probe-settle` does the same for the settle policy:
+# it restores the 0.1 s threshold and the script-start clock and requires the
+# session-A frame trajectory to fail.
+if [[ -f scripts/check-replica-facade.sh ]]; then bash scripts/check-replica-facade.sh; fi
+if [[ -f scripts/check-probe-settle.sh ]]; then bash scripts/check-probe-settle.sh; fi
+# The session-A reproduction, as a gate: the real probes on the real generated `out/`
+# with two mock clients, and a negative control for each root cause found in session
+# A (the window at Collect, the rawset write, the debug-proxy rawget, the splitter's
+# mask slot). Needs the debug build above.
+if [[ -f scripts/check-session.sh ]]; then bash scripts/check-session.sh; fi
 bash scripts/measure-analyzer.sh
 echo 'All enabled checks passed.'

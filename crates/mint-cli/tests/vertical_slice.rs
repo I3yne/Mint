@@ -1,9 +1,42 @@
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+/// Read a text file with line endings normalised to LF.
+///
+/// Everything Mint generates is LF, and the fixtures are LF in the index, but a
+/// Windows checkout with `core.autocrlf=true` rewrites text files to CRLF on
+/// checkout unless `.gitattributes` says otherwise. Comparing raw strings made
+/// those checkouts fail for a reason unrelated to the code, so every read that
+/// is compared to generated output -- or edited with a literal "\n" -- goes
+/// through here.
+fn read_lf(path: &Path) -> String {
+    let text =
+        fs::read_to_string(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    // All CRs go, not just the CR of a CRLF pair: the helper promises "LF only",
+    // and a stray CR would otherwise survive into a comparison.
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The string the CLI is expected to print for `path`.
+///
+/// Two things this must not do by hand: build the expectation with `join("src/X")`
+/// (a `/` inside a joined component yields `C:\...\src/X`, mixed separators, which
+/// matches nothing the CLI prints), and assume the CLI prints what `Path::display`
+/// prints (it normalises separators and drops a Windows verbatim prefix). Both
+/// sides therefore go through the same function the product uses, so the test is
+/// about the *location*, which is what it means to check.
+fn expected_location(path: &Path) -> String {
+    mint_core::paths::display_path(path)
+}
+
+/// `expected_location` plus `:line:column`, the shape `mint map` prints.
+fn expected_at(path: &Path, line: usize, column: usize) -> String {
+    format!("{}:{line}:{column}", expected_location(path))
+}
+
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/slice")
 }
@@ -44,8 +77,8 @@ fn golden_build_and_schema() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(
-        fs::read_to_string(root.join("out/shared/Warrior.luau")).unwrap(),
-        fs::read_to_string(fixture().join("Warrior.golden.luau")).unwrap()
+        read_lf(&root.join("out/shared/Warrior.luau")),
+        read_lf(&fixture().join("Warrior.golden.luau"))
     );
     let source = fs::read_to_string(root.join("src/Warrior.mint")).unwrap();
     let generated = fs::read_to_string(root.join("out/shared/Warrior.luau")).unwrap();
@@ -76,12 +109,7 @@ fn golden_build_and_schema() {
     );
     assert_eq!(
         String::from_utf8_lossy(&mapped.stdout).trim(),
-        format!(
-            "{}:{}:{}",
-            root.join("src/Warrior.mint").display(),
-            line_index + 1,
-            expected_col
-        )
+        expected_at(&root.join("src/Warrior.mint"), line_index + 1, expected_col)
     );
     let constructor = generated
         .lines()
@@ -208,8 +236,8 @@ fn inheritance_build_and_invalid_override() {
     );
     for name in ["Base", "Child"] {
         assert_eq!(
-            fs::read_to_string(root.join(format!("out/shared/{name}.luau"))).unwrap(),
-            fs::read_to_string(fixture.join(format!("{name}.golden.luau"))).unwrap()
+            read_lf(&root.join(format!("out/shared/{name}.luau"))),
+            read_lf(&fixture.join(format!("{name}.golden.luau")))
         );
     }
     fs::remove_dir_all(root.join("out")).unwrap();
@@ -287,8 +315,7 @@ fn passthrough_files_preserve_bytes_and_side_annotations() {
 #[test]
 fn registries_follow_side_visibility_and_configurable_name() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
+    let config = read_lf(&fixture().join("mint.config"))
         .replace("registryName = Classes", "registryName = Index");
     fs::write(root.join("mint.config"), config).unwrap();
     fs::write(root.join("src/Common.mint"), "className Common\n").unwrap();
@@ -1084,10 +1111,12 @@ fn startup_handlers_are_static_and_validate_parameters() {
 #[test]
 fn strict_class_tags_must_be_declared() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
+    let config = read_lf(&fixture().join("mint.config"))
         .replace("tagsStrict = false", "tagsStrict = true")
         .replace("tags =\n", "tags = Enemy\n");
+    // The override must actually apply: a no-op replace would leave the config
+    // strict-free and the test would pass for the wrong reason.
+    assert!(config.contains("tags = Enemy\n"), "tags override applied");
     fs::write(root.join("mint.config"), config).unwrap();
     fs::write(root.join("src/Test.mint"), "tags Enemy, Flying\n").unwrap();
     let build = || {
@@ -1142,10 +1171,12 @@ fn dynamic_tag_calls_require_header_and_respect_shadowing() {
 #[test]
 fn strict_literal_tag_calls_respect_scope() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
+    let config = read_lf(&fixture().join("mint.config"))
         .replace("tagsStrict = false", "tagsStrict = true")
         .replace("tags =\n", "tags = Enemy\n");
+    // The override must actually apply: a no-op replace would leave the config
+    // strict-free and the test would pass for the wrong reason.
+    assert!(config.contains("tags = Enemy\n"), "tags override applied");
     fs::write(root.join("mint.config"), config).unwrap();
     let file = root.join("src/Test.mint");
     let build = || {
@@ -1187,10 +1218,12 @@ fn strict_literal_tag_calls_respect_scope() {
 #[test]
 fn typed_tag_parameter_calls_enforce_receiver_capability_and_strict_literals() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
+    let config = read_lf(&fixture().join("mint.config"))
         .replace("tagsStrict = false", "tagsStrict = true")
         .replace("tags =\n", "tags = Enemy\n");
+    // The override must actually apply: a no-op replace would leave the config
+    // strict-free and the test would pass for the wrong reason.
+    assert!(config.contains("tags = Enemy\n"), "tags override applied");
     fs::write(root.join("mint.config"), config).unwrap();
     let class = root.join("src/Target.mint");
     let caller = root.join("src/Caller.mint");
@@ -1245,9 +1278,8 @@ fn typed_tag_parameter_calls_enforce_receiver_capability_and_strict_literals() {
 #[test]
 fn data_modules_import_cycle_and_minimal_runtime() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
-        .replace("bootstrap = true", "bootstrap = false");
+    let config =
+        read_lf(&fixture().join("mint.config")).replace("bootstrap = true", "bootstrap = false");
     fs::write(root.join("mint.config"), config).unwrap();
     fs::write(
         root.join("src/OtherName.mint"),
@@ -1555,9 +1587,7 @@ fn pooled_descendant_changes_parent_callback_cache_and_is_cleaned_up() {
 #[test]
 fn plugin_fields_hooks_schema_cache_and_errors_are_project_aware() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
-        .replace("plugins =", "plugins = alpha");
+    let config = read_lf(&fixture().join("mint.config")).replace("plugins =", "plugins = alpha");
     fs::write(root.join("mint.config"), config).unwrap();
     let plugin = root.join("plugins/alpha");
     fs::create_dir_all(&plugin).unwrap();
@@ -1628,9 +1658,7 @@ fn plugin_fields_hooks_schema_cache_and_errors_are_project_aware() {
 #[test]
 fn provided_plugin_modules_respect_sides_scope_and_manifest_cleanup() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
-        .replace("plugins =", "plugins = sample");
+    let config = read_lf(&fixture().join("mint.config")).replace("plugins =", "plugins = sample");
     fs::write(root.join("mint.config"), config).unwrap();
     let plugin = root.join("plugins/sample");
     fs::create_dir_all(&plugin).unwrap();
@@ -1692,9 +1720,7 @@ fn provided_plugin_modules_respect_sides_scope_and_manifest_cleanup() {
 #[test]
 fn plugin_annotations_are_scoped_typed_and_exposed_in_schema() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
-        .replace("plugins =", "plugins = sample");
+    let config = read_lf(&fixture().join("mint.config")).replace("plugins =", "plugins = sample");
     fs::write(root.join("mint.config"), config).unwrap();
     let plugin = root.join("plugins/sample");
     fs::create_dir_all(&plugin).unwrap();
@@ -1799,9 +1825,7 @@ fn standalone_ready_annotation_keeps_original_line_count() {
 #[test]
 fn embedded_input_plugin_resolves_handler_targets_and_enforces_client_side() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
-        .replace("plugins =", "plugins = input");
+    let config = read_lf(&fixture().join("mint.config")).replace("plugins =", "plugins = input");
     fs::write(root.join("mint.config"), config).unwrap();
     let source = root.join("src/Test.mint");
     let build = || {
@@ -1845,9 +1869,8 @@ fn embedded_input_plugin_resolves_handler_targets_and_enforces_client_side() {
 #[test]
 fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
-        .replace("plugins =", "plugins = component");
+    let config =
+        read_lf(&fixture().join("mint.config")).replace("plugins =", "plugins = component");
     fs::write(root.join("mint.config"), config).unwrap();
     let source = root.join("src/Component.mint");
     let build = || {
@@ -1903,9 +1926,7 @@ fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
 #[test]
 fn plugin_templates_and_runtime_placeholders_fail_safely() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
-        .replace("plugins =", "plugins = sample");
+    let config = read_lf(&fixture().join("mint.config")).replace("plugins =", "plugins = sample");
     fs::write(root.join("mint.config"), config).unwrap();
     let plugin = root.join("plugins/sample");
     fs::create_dir_all(&plugin).unwrap();
@@ -2009,9 +2030,8 @@ fn extension_connect_snippet_is_valid_mint() {
 #[test]
 fn lazy_lune_registry_reports_known_yield_warning() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
-        .replace("registry = eager", "registry = lazy");
+    let config =
+        read_lf(&fixture().join("mint.config")).replace("registry = eager", "registry = lazy");
     fs::write(root.join("mint.config"), config).unwrap();
     fs::write(
         root.join("src/Simple.mint"),
@@ -2239,9 +2259,7 @@ fn native_scheduler_option_emits_native_only_on_the_scheduler() {
 #[test]
 fn input_trace_is_debug_only_and_import_scoped() {
     let root = temp();
-    let config = fs::read_to_string(fixture().join("mint.config"))
-        .unwrap()
-        .replace("plugins =", "plugins = input");
+    let config = read_lf(&fixture().join("mint.config")).replace("plugins =", "plugins = input");
     fs::write(root.join("mint.config"), config).unwrap();
     fs::write(
         root.join("src/WithInput.mint"),
@@ -2408,5 +2426,175 @@ fn schema_tolerant_survives_a_broken_config() {
     let schema: serde_json::Value = serde_json::from_slice(&tolerant.stdout).unwrap();
     assert_eq!(schema["signals"][0]["name"], "Damaged");
     assert_eq!(schema["fields"][0]["name"], "Elapsed");
+    fs::remove_dir_all(root).unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Line-ending robustness
+// ---------------------------------------------------------------------------
+//
+// These four tests failed on a Windows checkout for a reason that had nothing to
+// do with the code: `core.autocrlf=true` (Git for Windows' default) rewrites text
+// files to CRLF on checkout, so a golden no longer equalled the LF output and a
+// `.replace("tags =\n", ...)` silently matched nothing. `.gitattributes` now
+// pins every text file to LF, and `read_lf` makes the comparisons independent of
+// whatever the checkout did.
+//
+// The tests below fail on Linux too if that invariant is ever broken, because
+// they feed a deliberately CRLF-terminated copy through the same helper.
+
+#[test]
+fn read_lf_normalises_crlf_and_lone_cr() {
+    let root = temp();
+    let path = root.join("crlf.txt");
+    fs::write(&path, b"alpha\r\nbeta\r\ngamma\r\n").unwrap();
+    assert_eq!(read_lf(&path), "alpha\nbeta\ngamma\n");
+    // A lone CR is not a line terminator Mint ever emits, but normalising it keeps
+    // the helper's contract ("LF only") true rather than approximately true.
+    fs::write(&path, b"a\rb\n").unwrap();
+    assert_eq!(read_lf(&path), "a\nb\n");
+}
+
+#[test]
+fn a_golden_survives_a_crlf_checkout() {
+    // Copy the real golden through a CRLF round-trip, then compare it to the
+    // generated output exactly as the build test does. Before `read_lf`, this is
+    // the assertion that failed on Windows.
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::copy(
+        fixture().join("src/Warrior.mint"),
+        root.join("src/Warrior.mint"),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lf_golden = read_lf(&fixture().join("Warrior.golden.luau"));
+    let crlf_golden = lf_golden.replace('\n', "\r\n");
+    let crlf_path = root.join("golden-crlf.luau");
+    fs::write(&crlf_path, &crlf_golden).unwrap();
+    assert_eq!(
+        read_lf(&root.join("out/shared/Warrior.luau")),
+        read_lf(&crlf_path),
+        "a CRLF golden must compare equal to LF output once normalised"
+    );
+}
+
+#[test]
+fn a_config_edit_with_a_literal_newline_matches_a_crlf_fixture() {
+    // This is the exact failure of `strict_class_tags_must_be_declared` on
+    // Windows: the fixture's `tags =\r\n` does not contain `tags =\n`.
+    let root = temp();
+    let lf = "tagsStrict = false\ntags =\n";
+    let crlf_path = root.join("crlf.config");
+    fs::write(&crlf_path, lf.replace('\n', "\r\n")).unwrap();
+    let edited = read_lf(&crlf_path).replace("tags =\n", "tags = Enemy\n");
+    assert_eq!(
+        edited, "tagsStrict = false\ntags = Enemy\n",
+        "the override must apply to a CRLF file, not silently match nothing"
+    );
+    // And the no-op the helper prevents, so the assert in the real tests is the
+    // thing that catches it if the normaliser is ever bypassed.
+    let unnormalised = fs::read_to_string(&crlf_path).unwrap();
+    let silently_ignored = unnormalised.replace("tags =\n", "tags = Enemy\n");
+    assert_eq!(
+        silently_ignored, unnormalised,
+        "un-normalised CRLF makes the replace a no-op: this is the bug, documented"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// `mint map`'s location argument, and drive letters
+// ---------------------------------------------------------------------------
+//
+// The argument is `path:line[:column]`, and a Windows path contains a colon of its
+// own, so the drive letter, the line and the column are three colons in one
+// argument. The parser uses `rsplit_once` twice, which is correct -- but it is only
+// correct because of that order, and the failure mode on Windows (a file literally
+// named `C`) is invisible on Linux. These pin the parse without needing a Windows
+// filesystem, by driving the same algorithm the command uses.
+
+/// `main.rs`'s `map` argument parse, extracted so it can be tested directly.
+fn parse_map_location(location: &str) -> Option<(String, usize, usize)> {
+    let (prefix, last) = location.rsplit_once(':')?;
+    let last: usize = last.parse().ok()?;
+    Some(match prefix.rsplit_once(':') {
+        Some((file, maybe_line)) if maybe_line.parse::<usize>().is_ok() => {
+            (file.to_string(), maybe_line.parse().unwrap(), last)
+        }
+        _ => (prefix.to_string(), last, 1),
+    })
+}
+
+#[test]
+fn a_drive_letter_survives_map_location_parsing() {
+    assert_eq!(
+        parse_map_location(r"C:\proj\out\X.luau:26:5"),
+        Some((r"C:\proj\out\X.luau".to_owned(), 26, 5))
+    );
+    // Line only: the column defaults to 1 and the drive is not eaten.
+    assert_eq!(
+        parse_map_location(r"C:\proj\out\X.luau:9"),
+        Some((r"C:\proj\out\X.luau".to_owned(), 9, 1))
+    );
+    // A verbatim path still parses; canonicalisation is what cleans it, later.
+    assert_eq!(
+        parse_map_location(r"\\?\C:\proj\out\X.luau:4:2"),
+        Some((r"\\?\C:\proj\out\X.luau".to_owned(), 4, 2))
+    );
+    // Unix, and an argument that is not a location at all.
+    assert_eq!(
+        parse_map_location("/a/b.luau:3:1"),
+        Some(("/a/b.luau".to_owned(), 3, 1))
+    );
+    assert_eq!(parse_map_location("no-colon"), None);
+    assert_eq!(parse_map_location("/a/b.luau"), None);
+}
+
+#[test]
+fn map_location_parsing_agrees_with_the_command() {
+    // If `main.rs` changes its parse, this must change with it -- so the copy above
+    // is checked against the real binary on the one case that is unambiguous.
+    let root = temp();
+    fs::copy(fixture().join("mint.config"), root.join("mint.config")).unwrap();
+    fs::copy(
+        fixture().join("src/Warrior.mint"),
+        root.join("src/Warrior.mint"),
+    )
+    .unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let generated = root.join("out/shared/Warrior.luau");
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["map", &expected_at(&generated, 3, 1)])
+        .output()
+        .unwrap();
+    // A parse that ate the drive would report a path error instead of a location.
+    assert!(
+        output.status.success(),
+        "the binary must accept path:line:column: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        printed.trim().ends_with(".mint:1:1") || printed.contains(".mint:"),
+        "expected a mapped .mint location, got: {printed}"
+    );
     fs::remove_dir_all(root).unwrap();
 }

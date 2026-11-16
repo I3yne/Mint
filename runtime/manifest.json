@@ -56,6 +56,12 @@
       "dependencies": [
         "Services"
       ]
+    },
+    "Replication": {
+      "dependencies": [
+        "Signal",
+        "Services"
+      ]
     }
   }
 }

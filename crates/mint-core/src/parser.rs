@@ -58,7 +58,11 @@ pub fn parse_header_with_plugins(
     let file_name = path.file_stem().and_then(|x| x.to_str()).unwrap_or("");
     let mut schema = ClassSchema::new(
         file_name,
-        path.display().to_string(),
+        // This string becomes `schema.file`, which reaches the IR, `mint schema`,
+        // source maps and every diagnostic about this class -- so it is a display
+        // path, not a raw one. `paths::display` drops a Windows verbatim prefix
+        // and normalises separators (D082).
+        crate::paths::display_path(path),
         default_side.unwrap_or(Side::Shared),
     );
     let mut header = Header {
@@ -77,9 +81,19 @@ pub fn parse_header_with_plugins(
         let first = line[0].text;
         if first == "@"
             && line.len() >= 2
-            && plugins
-                .annotation(line[1].text)
-                .is_some_and(|annotation| annotation.target == "class")
+            && plugins.annotation(line[1].text).is_some_and(|annotation| {
+                // A `class_header` annotation only claims the header when the
+                // line carries no declaration after it; `@replicated var hp`
+                // is a field annotation and belongs to the member parser.
+                annotation.target == "class"
+                    || (annotation.class_header
+                        && !line.get(2).is_some_and(|token| {
+                            matches!(
+                                token.text,
+                                "var" | "func" | "private" | "static" | "reactive"
+                            )
+                        }))
+            })
         {
             let name = line[1].text;
             if schema

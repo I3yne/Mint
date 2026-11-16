@@ -172,6 +172,8 @@ fn field(rest: &str, line: &str, number: usize) -> Option<Field> {
         annotations: vec![],
         annotation_args: Default::default(),
         line: number,
+        replication_index: None,
+        inferred_type: None,
     })
 }
 

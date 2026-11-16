@@ -314,6 +314,25 @@ pub(crate) fn file_type_aliases(class: &ParsedClass, source: &str) -> Vec<String
     }
     aliases
 }
+/// Globals for a body being resolved. `replicate` is only defined inside a
+/// class that replicates: elsewhere it stays an ordinary unknown name, so the
+/// intrinsic cannot quietly capture a name a project was already using.
+fn known_globals_for(replicated: bool) -> std::borrow::Cow<'static, [String]> {
+    if !replicated {
+        return std::borrow::Cow::Borrowed(known_globals().as_slice());
+    }
+    static WITH_REPLICATE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    std::borrow::Cow::Borrowed(
+        WITH_REPLICATE
+            .get_or_init(|| {
+                let mut names = known_globals().clone();
+                names.push("replicate".to_owned());
+                names
+            })
+            .as_slice(),
+    )
+}
+
 fn known_globals() -> &'static Vec<String> {
     static GLOBALS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     GLOBALS.get_or_init(|| {
@@ -609,6 +628,11 @@ pub struct Import<'a> {
     /// opposite side. A facade exports stubs, not a class, so no type alias is
     /// emitted for it.
     pub facade: bool,
+    /// True when that facade is a `<Class>Replica.luau`. It differs from a
+    /// remotes facade in one way that matters to the analyzer: it exports
+    /// `{Class}Replica`, so the *name* still has to exist as a type alias in this
+    /// module, pointing at the replica type rather than at the class.
+    pub replica: bool,
 }
 
 pub struct Parent<'a> {
@@ -633,6 +657,12 @@ pub struct Runtime<'a> {
     pub builtins: &'a [Import<'a>],
     pub read_modifier: bool,
     pub debug: bool,
+    /// `require` for the replication runtime, present only for classes that
+    /// replicate. Its absence is what makes replication cost nothing elsewhere.
+    pub replication_require: Option<&'a str>,
+    /// The replicated fields of this class, inherited first, in mask order.
+    /// `None` means the class does not replicate.
+    pub replicated: Option<&'a crate::replication::ReplicatedClass>,
 }
 
 #[allow(
@@ -1395,6 +1425,10 @@ pub fn compile_project(
         .filter(|f| f.is_static)
         .map(|f| f.name.clone())
         .collect::<Vec<_>>();
+    let replicating = runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.replicated.is_some());
+    let globals = known_globals_for(replicating);
     let static_context = ResolveContext {
         fields: &field_names,
         methods: &public_methods,
@@ -1402,7 +1436,7 @@ pub fn compile_project(
         static_fields: &static_fields,
         static_methods: &static_methods,
         file_locals: &file_locals,
-        known_globals: known_globals(),
+        known_globals: &globals,
         class_name: name,
         parent_name: if parent.is_some() {
             "__mint_parent"
@@ -1716,7 +1750,7 @@ pub fn compile_project(
             static_fields: &static_fields,
             static_methods: &static_methods,
             file_locals: &scoped_locals,
-            known_globals: known_globals(),
+            known_globals: &globals,
             class_name: name,
             parent_name: if parent.is_some() {
                 "__mint_parent"
@@ -1898,14 +1932,130 @@ pub fn compile_project(
                 )
             }
         })?;
+        // Replicated writes: a scalar compares old against new and marks dirty
+        // only when the value changed; a table or an in-place write marks
+        // unconditionally, because the whole value is sent either way and
+        // comparing a table would cost more than sending it (3.2.5).
+        let mut inserts = inserts;
+        if let Some(replicated) = runtime.as_ref().and_then(|runtime| runtime.replicated) {
+            let names: Vec<String> = replicated
+                .fields
+                .iter()
+                .map(|field| field.name.clone())
+                .collect();
+            // `replicate(f)` is the escape hatch for writes the compiler cannot
+            // see. It is recognized here, where the field list is known, so a
+            // misuse is a diagnostic rather than a call to a name that happens
+            // to exist (3.2.11).
+            let (marks, misuse) = crate::body::replication::explicit_marks(rewritten_body, &names);
+            if let Some(offset) = misuse {
+                let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, mapped, mapped + 1),
+                    "MINT1208",
+                    "`replicate(...)` takes one replicated field of this class",
+                    "write `replicate(loot)` with a field declared `@replicated` in this class",
+                ));
+            }
+            for (field, start, end) in marks {
+                let Some(known) = replicated.fields.iter().find(|f| f.name == field) else {
+                    continue;
+                };
+                // Replace the intrinsic with the mark it stands for. The ranges
+                // come from the same rewritten body, so an insertion at `start`
+                // and `end` keeps every later line number intact.
+                // Replace the whole call. The span is exact, so the statement
+                // becomes the mark with no wrapper and no stray `end`.
+                inserts.push(crate::body::reactive::Insertion {
+                    offset: start,
+                    text: format!("do __rmark(self, {}) end", known.index),
+                    // The replaced range is consumed, which no other insertion
+                    // does; `end` carries it so the loop can skip the original.
+                    replace_end: Some(end),
+                });
+            }
+            let writes = crate::body::replication::collect(rewritten_body, &names);
+            if let Some(write) = writes.iter().find(|write| write.multiple) {
+                let mapped = body_map.get(write.start).copied().unwrap_or(f.body.start);
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, mapped, mapped + 1),
+                    "MINT1207",
+                    "multiple assignment to a replicated field is unsupported",
+                    "split it into separate assignments so the client can be told which field changed",
+                ));
+            }
+            let mut unique = 0usize;
+            for write in writes {
+                let Some(field) = replicated
+                    .fields
+                    .iter()
+                    .find(|field| field.name == write.field)
+                else {
+                    continue;
+                };
+                let bit = field.index;
+                if write.form == crate::body::replication::WriteForm::Direct {
+                    // `do local __rold = self.f; <stmt>; if self.f ~= __rold
+                    // then __rmark(self, bit) end end` — the same shape the
+                    // reactive insertion uses, so both stay line-preserving.
+                    unique += 1;
+                    let old = format!("__rold{unique}");
+                    inserts.push(crate::body::reactive::Insertion {
+                        offset: write.start,
+                        text: format!("do local {} = self.{}; ", old, write.field),
+                        replace_end: None,
+                    });
+                    inserts.push(crate::body::reactive::Insertion {
+                        offset: write.end,
+                        text: format!(
+                            "; if self.{field} ~= {old} then __rmark(self, {bit}) end end",
+                            field = write.field
+                        ),
+                        replace_end: None,
+                    });
+                } else {
+                    // In-place writes and mutating calls cannot be compared by
+                    // value: the field is still the same table.
+                    inserts.push(crate::body::reactive::Insertion {
+                        offset: write.start,
+                        text: format!("do __rmark(self, {bit}) end; "),
+                        replace_end: None,
+                    });
+                }
+            }
+        }
+        // Insertions come from two passes (reactive and replication), so the
+        // order is not guaranteed. Sorting by offset — with a replacement ahead
+        // of anything else at the same offset — is what makes the reverse walk
+        // below keep earlier offsets valid.
+        inserts.sort_by(|a, b| {
+            a.offset
+                .cmp(&b.offset)
+                .then_with(|| b.replace_end.is_some().cmp(&a.replace_end.is_some()))
+        });
         let mut body_text = rewritten_body.to_owned();
         for insert in inserts.iter().rev() {
             let mapped = body_map.get(insert.offset).copied().unwrap_or(f.body.end);
-            body_text.insert_str(insert.offset, &insert.text);
-            body_map.splice(
-                insert.offset..insert.offset,
-                std::iter::repeat_n(mapped, insert.text.len()),
-            );
+            match insert.replace_end {
+                Some(end) => {
+                    body_text.replace_range(insert.offset..end, &insert.text);
+                    body_map.splice(
+                        insert.offset..end,
+                        std::iter::repeat_n(mapped, insert.text.len()),
+                    );
+                }
+                None => {
+                    body_text.insert_str(insert.offset, &insert.text);
+                    body_map.splice(
+                        insert.offset..insert.offset,
+                        std::iter::repeat_n(mapped, insert.text.len()),
+                    );
+                }
+            }
         }
         edits.push(Edit {
             start: f.body.start,
@@ -2075,12 +2225,19 @@ pub fn compile_project(
             // A facade has no class type to alias: it exports stubs, not a
             // class, and `Shop` used as a type from the opposite side is
             // MINT1011 rather than an alias to nothing.
-            let alias =
-                if import.facade || local_type_aliases.iter().any(|name| name == import.name) {
-                    String::new()
-                } else {
-                    format!("type {} = {}.{}; ", import.name, import.name, import.name)
-                };
+            let alias = if import.replica {
+                // `Enemy?` in client code must mean "a replica". Luau does not
+                // re-export the facade's own `export type Enemy`, so the alias has
+                // to be spelled against the required module.
+                format!(
+                    "type {} = {}.{}Replica; ",
+                    import.name, import.name, import.name
+                )
+            } else if import.facade || local_type_aliases.iter().any(|name| name == import.name) {
+                String::new()
+            } else {
+                format!("type {} = {}.{}; ", import.name, import.name, import.name)
+            };
             format!("local {} = {}; {alias}", import.name, import.require)
         })
         .collect::<String>();
@@ -2139,6 +2296,13 @@ pub fn compile_project(
         .as_ref()
         .map(|runtime| format!("local __mint_Object = {}; {}", runtime.object_require, if uses_object_name { "local Object = __mint_Object; local _ = Object; type Object = __mint_Object.Object; " } else { "" }))
         .unwrap_or_default();
+    // Only a replicating class requires the replication runtime, so a project
+    // without `@replicated` gains no require and no startup cost.
+    let replication_prologue = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.replication_require)
+        .map(|require| format!("local __mint_Rep = {require}; "))
+        .unwrap_or_default();
     let tags = if !schema.tags.is_empty() {
         let mut code = if parent.is_some() {
             format!("{name}.__tags = table.clone((__mint_parent :: any).__tags or {{}}); ")
@@ -2171,6 +2335,30 @@ pub fn compile_project(
     } else {
         String::new()
     };
+    // The mark function and the class descriptor are emitted once per class.
+    // `__rmark` does a rawget and an `or`, then a single table store: it is the
+    // whole hot path of a replicated write.
+    let replication_class = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.replicated)
+        .map(|replicated| {
+            let fields: Vec<String> = replicated
+                .fields
+                .iter()
+                .map(|field| format!("\"{}\"", field.name))
+                .collect();
+            format!(
+                "{name}.__repId = {id}; {name}.__repName = \"{qualified}\"; \
+                 __mint_Rep.describe({id}, \"{qualified}\", {{ {fields} }}, {rate}); \
+                 local __rmark = __mint_Rep.mark({name}); \
+                 {name}.__rregister = __mint_Rep.register; {name}.__runregister = __mint_Rep.unregister; ",
+                id = replicated.id,
+                qualified = replicated.qualified_name,
+                fields = fields.join(", "),
+                rate = replicated.rate,
+            )
+        })
+        .unwrap_or_default();
     let dynamic_tag_methods = if dynamic_tags {
         format!(
             "{name}.AddTag = __mint_Object.AddTag; {name}.RemoveTag = __mint_Object.RemoveTag; "
@@ -2183,7 +2371,7 @@ pub fn compile_project(
         .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {dynamic_tag_methods}{tags}{tracked}"))
         .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{forwards}"
+        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -2219,6 +2407,14 @@ pub fn compile_project(
             out.push_str("end\n");
         }
     }
+    let unregister = if runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.replicated.is_some())
+    {
+        format!("    if rawget(self, \"__mintReplicated\") then {name}.__runregister(self) end\n")
+    } else {
+        String::new()
+    };
     if class.header.pooled {
         let capacity = class.header.pool_capacity.unwrap_or(0);
         let plugin_destroy = if destroy_hooks.is_empty() {
@@ -2228,9 +2424,17 @@ pub fn compile_project(
                 "    if rawget(self, \"__mintPluginDestroying\") then return end\n    rawset(self, \"__mintPluginDestroying\", true)\n    {name}.__plugin_destroy(self)\n    rawset(self, \"__mintPluginDestroying\", nil)\n"
             )
         };
-        out.push_str(&format!("\n{name}.__pool = __mint_Pool.new({capacity})\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") then\n        if {name}.__debug then warn(\"double Destroy on pooled {name}\") end\n        return\n    end\n    local __thread = rawget(self, \"__mintReadyThread\")\n    if type(__thread) == \"thread\" and __thread ~= coroutine.running() and coroutine.status(__thread) == \"suspended\" then task.cancel(__thread) end\n{plugin_destroy}    __mint_Object.Destroy(self)\n    if rawget(self, \"__destroyed\") then {name}.__pool:Put(self) end\nend\n"));
+        out.push_str(&format!("\n{name}.__pool = __mint_Pool.new({capacity})\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") then\n        if {name}.__debug then warn(\"double Destroy on pooled {name}\") end\n        return\n    end\n    local __thread = rawget(self, \"__mintReadyThread\")\n    if type(__thread) == \"thread\" and __thread ~= coroutine.running() and coroutine.status(__thread) == \"suspended\" then task.cancel(__thread) end\n{plugin_destroy}{unregister}    __mint_Object.Destroy(self)\n    if rawget(self, \"__destroyed\") then {name}.__pool:Put(self) end\nend\n"));
     } else if !destroy_hooks.is_empty() {
-        out.push_str(&format!("\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") or rawget(self, \"__destroying\") or rawget(self, \"__mintPluginDestroying\") then return end\n    rawset(self, \"__mintPluginDestroying\", true)\n    {name}.__plugin_destroy(self)\n    rawset(self, \"__mintPluginDestroying\", nil)\n    __mint_Object.Destroy(self)\nend\n"));
+        out.push_str(&format!("\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") or rawget(self, \"__destroying\") or rawget(self, \"__mintPluginDestroying\") then return end\n    rawset(self, \"__mintPluginDestroying\", true)\n    {name}.__plugin_destroy(self)\n    rawset(self, \"__mintPluginDestroying\", nil)\n{unregister}    __mint_Object.Destroy(self)\nend\n"));
+    } else if runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.replicated.is_some())
+    {
+        // A replicating class must tell the runtime when an object goes away,
+        // even when it has no destroy hook of its own: without this, a Destroy
+        // would leave a live replica on every client.
+        out.push_str(&format!("\nfunction {name}.Destroy(self: any)\n    if rawget(self, \"__destroyed\") then return end\n{unregister}    __mint_Object.Destroy(self)\nend\n"));
     }
     let mut public = properties(
         &schema.fields,
@@ -2585,6 +2789,14 @@ pub fn compile_project(
         out.push_str(
             "    -- [mint:debug]\n    (self :: any).__creationTrace = debug.traceback(\"Mint instance created\", 2)\n",
         );
+    }
+    // Registration happens before `_init`, so values assigned there are carried
+    // by the Create op rather than racing it (3.2.6, 3.4).
+    if runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.replicated.is_some())
+    {
+        out.push_str(&format!("    {name}.__rregister(self)\n"));
     }
     if !init_hooks.is_empty() {
         out.push_str(&format!("    {name}.__plugin_init(self)\n"));

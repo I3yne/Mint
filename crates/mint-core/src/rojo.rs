@@ -42,7 +42,7 @@ fn invalid(project: &Path, message: impl Into<String>) -> Diagnostics {
 }
 impl RojoMap {
     pub fn load(project: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(project)
+        let text = crate::paths::read_text(project)
             .map_err(|e| invalid(project, format!("cannot read Rojo project: {e}")))?;
         let json: serde_json::Value = serde_json::from_str(&text)
             .map_err(|e| invalid(project, format!("invalid Rojo project JSON: {e}")))?;
@@ -99,7 +99,10 @@ impl RojoMap {
         else {
             return Err(invalid(
                 &self.project,
-                format!("{} is not mapped by the Rojo project", output.display()),
+                format!(
+                    "{} is not mapped by the Rojo project",
+                    crate::paths::display_path(&output)
+                ),
             ));
         };
         let nearest: Vec<_> = candidates
@@ -109,7 +112,10 @@ impl RojoMap {
         if nearest.len() != 1 {
             return Err(invalid(
                 &self.project,
-                format!("{} has ambiguous Rojo mappings", output.display()),
+                format!(
+                    "{} has ambiguous Rojo mappings",
+                    crate::paths::display_path(&output)
+                ),
             ));
         }
         let (mapping, relative) = nearest[0];

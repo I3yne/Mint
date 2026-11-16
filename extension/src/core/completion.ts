@@ -158,6 +158,49 @@ export function remoteCompletion(
   };
 }
 
+/**
+ * Completion of the client-side replica API after `ClassName.`.
+ *
+ * On a client, `Enemy` is not the class — it is the generated facade module, and
+ * its surface is the replica type: `getAll`, `getById`, `count`, `onEach`, the
+ * two live signals `Added`/`Removed`, plus (on a replica) the replicated fields,
+ * `<Field>Changed` and `Destroyed`. None of those exist in the class schema the
+ * class file prints, so without this the popup is empty for exactly the API the
+ * R2 docs tell a client author to write.
+ *
+ * `side` is the *calling* file's side. The replica API is client-only, so a
+ * server file is offered nothing: `Enemy.getAll` does not exist there.
+ */
+export function replicaCompletion(
+  line: string, character: number, schema: MintSchema, side: MintSchema['side'],
+): RemoteCompletion | undefined {
+  const parsed = parseRemoteIdentifier(line, character);
+  if (!parsed) return undefined;
+  if (side !== 'client' || schema.side !== 'server') return undefined;
+  // `mint schema` answers for one file and cannot build the project IR, so the
+  // class key is absent here even on a class that replicates. The annotations
+  // are the same test `replication::is_replicated` applies, and they are what
+  // the one-file schema does carry.
+  const replicates = (schema.annotations ?? []).includes('replicated')
+    || schema.fields.some((field) => (field.annotations ?? []).includes('replicated'));
+  if (!replicates) return undefined;
+  const typed = parsed.typed.toLowerCase();
+  const replicable = schema.fields.filter((field) => (field.annotations ?? []).includes('replicated') && !field.static && !field.private);
+  const items = [
+    { name: 'getAll', detail: '(): {replica} — snapshot of every live replica' },
+    { name: 'getById', detail: '(id): replica? — one replica by Id' },
+    { name: 'count', detail: '(): number — replicas currently on this client' },
+    { name: 'onEach', detail: '(fn): Connection — existing replicas now, future ones later' },
+    { name: 'Added', detail: 'signal(replica) — fires after a batch applies' },
+    { name: 'Removed', detail: 'signal(replica) — fires after a Destroy batch applies' },
+    ...replicable.map((field) => ({
+      name: field.name,
+      detail: `: ${field.type ?? 'any'} — read-only on a replica (use getById/onEach to reach one)`,
+    })),
+  ].filter((item) => item.name.toLowerCase().startsWith(typed));
+  if (items.length === 0) return undefined;
+  return {className: parsed.className, replaceStart: parsed.start, replaceEnd: character, items};
+}
 export interface AnnotationCompletion {
   /** Where the typed argument text starts, so the item replaces exactly it. */
   replaceStart: number;
@@ -184,6 +227,20 @@ export function annotationCompletion(line: string, character: number): Annotatio
       { name: 'player', detail: 'to one player (the default)' },
       { name: 'all', detail: 'to every player' },
       { name: 'except', detail: 'to every player but one' },
+    ].filter((item) => item.name.startsWith(wanted));
+    if (items.length === 0) return undefined;
+    return { replaceStart: character - typed.length, replaceEnd: character, items };
+  }
+  // `@replicated(rate = 20, chunk = 50)`: the class-level options. `@replicated`
+  // on a field takes no arguments, so this only offers them on the header form,
+  // where the two keys are otherwise undiscoverable.
+  const replicated = /@replicated\(([^)]*)$/.exec(before);
+  if (replicated) {
+    const typed = /([A-Za-z_][A-Za-z0-9_]*)?$/.exec(replicated[1])?.[1] ?? '';
+    const wanted = typed.toLowerCase();
+    const items = [
+      { name: 'rate', detail: 'flush rate in Hz for this class (1 to 120)' },
+      { name: 'chunk', detail: 'objects per snapshot message for this class' },
     ].filter((item) => item.name.startsWith(wanted));
     if (items.length === 0) return undefined;
     return { replaceStart: character - typed.length, replaceEnd: character, items };

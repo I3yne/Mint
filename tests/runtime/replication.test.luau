@@ -1,0 +1,924 @@
+-- P3/P4: `@replicated` runtime, server and client halves, plus the desync
+-- auditor. Everything Roblox-specific is faked through `Services`, so the wire
+-- format, the flush loop, the snapshot protocol and the replica API are all
+-- driven deterministically and the assertions are about bytes on the wire
+-- rather than about intent.
+local fs = require("@lune/fs")
+local process = require("@lune/process")
+
+local failures = 0
+local checks = 0
+local function check(condition, message)
+    checks += 1
+    if not condition then
+        failures += 1
+        print("FAIL: " .. message)
+    end
+end
+
+local function equal(actual, expected, message)
+    check(actual == expected, string.format("%s (expected %s, got %s)", message, tostring(expected), tostring(actual)))
+end
+
+-- A fake Instance with the methods the runtime uses, and a `fire` that records
+-- what was sent so a test can decode the batch array.
+local function makeInstance(className, name)
+    local instance = {
+        ClassName = className,
+        Name = name or "",
+        _parent = nil,
+        children = {},
+        onServerEvent = nil,
+        onClientEvent = nil,
+        sent = {},
+    }
+    setmetatable(instance, {
+        __index = function(self, key)
+            if key == "Parent" then return rawget(self, "_parent") end
+            return nil
+        end,
+        __newindex = function(self, key, value)
+            if key == "Parent" then
+                rawset(self, "_parent", value)
+                if value then table.insert(value.children, self) end
+            else
+                rawset(self, key, value)
+            end
+        end,
+    })
+    function instance:FindFirstChild(childName)
+        for _, child in self.children do
+            if child.Name == childName then return child end
+        end
+        return nil
+    end
+    function instance:WaitForChild(childName) return self:FindFirstChild(childName) end
+    instance.OnServerEvent = {
+        Connect = function(_, callback)
+            instance.onServerEvent = callback
+            return { Disconnect = function() end }
+        end,
+    }
+    instance.OnClientEvent = {
+        Connect = function(_, callback)
+            instance.onClientEvent = callback
+            return { Disconnect = function() end }
+        end,
+    }
+    instance.FireClient = function(_, player, ops)
+        table.insert(instance.sent, { player = player, ops = ops })
+    end
+    instance.FireServer = function(_, ...)
+        table.insert(instance.sent, { server = true })
+        if instance.onServerEvent then instance.onServerEvent(instance.lastPlayer) end
+    end
+    return instance
+end
+
+-- Load the runtime against a fake service set. `loadstring` + `setfenv` is the
+-- same technique net.test.luau uses: the module is loaded as a fresh chunk with
+-- its own `require`, `script`, `warn` and `task`, so module state cannot leak
+-- between cases and every warning can be captured.
+local function loadRuntime(isServer, debug)
+    local state = { warnings = {}, fired = {} }
+    local Services = (function()
+        local chunk = assert(loadstring(fs.readFile("runtime/Services.luau"), "@Services"))
+        setfenv(chunk, setmetatable({}, { __index = getfenv() }))
+        return chunk()
+    end)()
+
+    local ReplicatedStorage = makeInstance("ReplicatedStorage", "ReplicatedStorage")
+    Services.set("ReplicatedStorage", ReplicatedStorage)
+
+    local heartbeatCallbacks = {}
+    Services.set("RunService", {
+        IsServer = function() return isServer end,
+        Heartbeat = {
+            Connect = function(_, callback)
+                table.insert(heartbeatCallbacks, callback)
+                return { Disconnect = function() end }
+            end,
+        },
+    })
+
+    -- PlayerRemoving handlers are kept so a test can fire a departure at the runtime.
+    state.removing = {}
+    local players = {
+        PlayerRemoving = {
+            Connect = function(_, fn)
+                table.insert(state.removing, fn)
+                return { Disconnect = function() end }
+            end,
+        },
+    }
+    Services.set("Players", players)
+
+    local Task = {
+        spawn = function(fn, ...) return coroutine.resume(coroutine.create(fn), ...) end,
+        wait = function() end,
+        delay = function() end,
+    }
+    local warnFn = function(message)
+        table.insert(state.warnings, message)
+    end
+    local Replication = (function()
+        local chunk = assert(loadstring(fs.readFile("runtime/Replication.luau"), "@Replication"))
+        setfenv(chunk, setmetatable({
+            script = { Parent = { Services = "Services", Signal = "Signal" } },
+            -- `Replication` requires `Services` and `Signal` (the replica facade's
+            -- class signals are created when the facade loads, D088).
+            require = function(path)
+                -- The harness's `script` is a table whose `Services`/`Signal` children
+                -- are stand-in *values*, so a require can arrive as either the name the
+                -- fake parent holds (`"Services"`) or that fake module table.
+                local name = if type(path) == "table" then tostring(path.__name) else tostring(path)
+                if name == "Services" or path == Services then
+                    return Services
+                end
+                if name == "Signal" then
+                    if not state.signal then
+                        local signalChunk = assert(loadstring(fs.readFile("runtime/Signal.luau"), "@Signal"))
+                        setfenv(signalChunk, setmetatable({
+                            script = { Parent = { vendor = { SignalPlus = "vendor" } } },
+                            require = function()
+                                local plusChunk =
+                                    assert(loadstring(fs.readFile("vendor/signalplus/source/init.luau"), "@SignalPlus"))
+                                setfenv(plusChunk, setmetatable({
+                                    script = { GetAttribute = function() return false end },
+                                    -- SignalPlus hands `task.spawn` a *thread*, so the
+                                    -- real one is required; the harness's Task stub
+                                    -- above is for the runtime's scheduling calls.
+                                    task = {
+                                        spawn = function(fn, ...)
+                                            if type(fn) == "thread" then
+                                                return coroutine.resume(fn, ...)
+                                            end
+                                            return coroutine.resume(coroutine.create(fn), ...)
+                                        end,
+                                        defer = function(fn, ...)
+                                            if type(fn) == "thread" then
+                                                return coroutine.resume(fn, ...)
+                                            end
+                                            return coroutine.resume(coroutine.create(fn), ...)
+                                        end,
+                                    },
+                                }, { __index = getfenv() }))
+                                return plusChunk()
+                            end,
+                            task = task,
+                        }, { __index = getfenv() }))
+                        state.signal = signalChunk()
+                    end
+                    return state.signal
+                end
+                assert(false, "unexpected require " .. name)
+            end,
+            task = Task,
+            warn = warnFn,
+            -- Lune has no Instance global; the fake tree is what the runtime
+            -- parents its remote into.
+            Instance = { new = function(className) return makeInstance(className, "") end },
+            bit32 = bit32,
+        }, { __index = getfenv() }))
+        return chunk()
+    end)()
+
+    Replication.setDebug(debug)
+    -- Let tests reach the remote and fire the flush by hand; the Heartbeat
+    -- callback list is what the runtime registered.
+    state.replicatedStorage = ReplicatedStorage
+    state.flush = function()
+        for _, callback in heartbeatCallbacks do callback() end
+    end
+    state.remote = function()
+        local folder = ReplicatedStorage:FindFirstChild("MintRemotes")
+        return folder and folder:FindFirstChild("MintRemotes_Replication")
+    end
+    state.warnings = state.warnings
+    return Replication, state
+end
+
+print("replication runtime tests")
+print("P3: server flush, coalescing and wire format")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.setDebug(false)
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 2 })
+
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = Replication.mark(class)
+    check(type(mark) == "function", "mark returns a function")
+
+    local object = setmetatable({ hp = 100, pos = 5 }, class)
+    Replication.register(object)
+    check(Replication.stats().objects == 1, "register counts the object")
+
+    -- No player has sent Ready, so a flush reaches nobody.
+    Replication.flush()
+    equal(#env.replicatedStorage.children, 1, "the runtime creates one folder")
+    local remote = env.replicatedStorage.children[1].children[1]
+    check(remote ~= nil and remote.Name == "MintRemotes_Replication", "remote is named after the folder")
+
+    -- A fresh registration is flushed as one Create carrying every field.
+    Replication.flush()
+    equal(#remote.sent, 0, "no player, no batch")
+end
+
+print("P3: create carries pristine values, update is coalesced")
+do
+    local Replication, env = loadRuntime(true, true)
+    Replication.reset()
+    Replication.setDebug(true)
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = Replication.mark(class)
+
+    local player = {}
+    local object = setmetatable({ hp = 100, pos = 5 }, class)
+    -- Registration before the player is known: the object is new, so the Create
+    -- is built at the next flush from current values.
+    Replication.register(object)
+    object.hp = 42
+    mark(object, 0)
+
+    local remote = env.replicatedStorage.children[1].children[1]
+    -- Ready before any flush: the object is registered but its Create has not
+    -- been sent, so it is *not* snapshot material (3.7.2). The player gets
+    -- SNAPSHOT_DONE and will receive the object through the normal broadcast.
+    remote.onServerEvent(player)
+    equal(#remote.sent, 1, "Ready with nothing flushed sends one message")
+    equal(remote.sent[1].ops[1], 4, "and that message is SNAPSHOT_DONE")
+
+    -- The next flush builds the Create from *current* values, so the 42 written
+    -- after registration rides the Create instead of being lost.
+    Replication.flush()
+    equal(#remote.sent, 2, "the flush sends the Create")
+    local ops = remote.sent[2].ops
+    equal(ops[1], 1, "the op is CREATE")
+    equal(ops[2], 7, "the class key is the class id")
+    equal(ops[4], 3, "both fields are in the mask")
+    equal(ops[5], 0, "no nil fields")
+    equal(ops[6], 42, "the Create carries the current value, not the initial one")
+    equal(ops[7], 5, "and the untouched field")
+end
+
+print("P3: dirty bits coalesce into one Update per object")
+do
+    local Replication, env = loadRuntime(true, true)
+    Replication.reset()
+    Replication.setDebug(true)
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = Replication.mark(class)
+    local object = setmetatable({ hp = 1, pos = 2 }, class)
+    Replication.register(object)
+    local remote = env.replicatedStorage.children[1].children[1]
+    local player = {}
+    remote.onServerEvent(player) -- the player is now synced
+    Replication.flush() -- and the Create reaches it
+
+    object.hp = 10
+    mark(object, 0)
+    object.hp = 20
+    mark(object, 0)
+    object.pos = 30
+    mark(object, 1)
+    Replication.flush()
+    -- The last message is this flush's batch: the snapshot Create was sent
+    -- before these writes, so the final message must be the Update.
+    local ops = remote.sent[#remote.sent].ops
+    equal(ops[1], 2, "one UPDATE op")
+    equal(ops[3], 3, "both dirty fields are in one mask")
+    equal(ops[4], 0, "no nils")
+    equal(ops[5], 20, "the latest value wins")
+    equal(ops[6], 30, "and the second field")
+    equal(#ops, 6, "one Update, not three")
+end
+
+print("P3: a nil field uses nilMask and omits its slot")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(9, "Opt", { "a", "b" }, 20)
+    Replication.start({ folder = "R", chunk = 50 })
+    local class = { __repId = 9, __repName = "Opt" }
+    local mark = Replication.mark(class)
+    local object = setmetatable({ a = 1, b = 2 }, class)
+    Replication.register(object)
+    Replication.flush()
+    local remote = env.replicatedStorage.children[1].children[1]
+    local heldPlayer = {}
+    remote.onServerEvent(heldPlayer)
+    object.b = nil
+    mark(object, 1)
+    Replication.flush()
+    local ops = remote.sent[#remote.sent].ops
+    equal(ops[3], 2, "the dirty field is b")
+    equal(ops[4], 2, "and it is in nilMask")
+    equal(#ops, 4, "the nil slot is omitted, not written as nil")
+end
+
+print("P3: destroy before the first flush sends nothing")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    Replication.mark(class)
+    local object = setmetatable({ hp = 1 }, class)
+    Replication.register(object)
+    Replication.unregister(object)
+    Replication.flush()
+    local remote = env.replicatedStorage.children[1].children[1]
+    equal(#remote.sent, 0, "a create cancelled before any flush is never sent")
+end
+
+print("P3: a recycled object gets a new id")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    Replication.mark(class)
+    local object = setmetatable({ hp = 1 }, class)
+    Replication.register(object)
+    local firstId = rawget(object, "__mintReplicated")
+    Replication.flush()
+    Replication.unregister(object)
+    Replication.register(object)
+    local secondId = rawget(object, "__mintReplicated")
+    check(secondId ~= firstId, "a re-registered object gets a fresh id")
+    check(secondId > firstId, "ids increase and are never reused")
+end
+
+print("P4: the client applies a batch after the whole batch is in")
+do
+    local Replication = loadRuntime(false, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.setDebug(false)
+    local added = {}
+    local changed = {}
+    -- Replica signals are created lazily per field, so the test drives the
+    -- class-level registries the facade wraps.
+    Replication.apply({ 1, 7, 1, 1, 0, 100 })
+    local replica = Replication.getById(1)
+    check(replica ~= nil, "Create makes a replica")
+    equal(replica.hp, 100, "the replica carries the value")
+    equal(replica.Id, 1, "the replica carries its id")
+    Replication.apply({ 2, 1, 1, 0, 200 })
+    equal(replica.hp, 200, "Update writes the new value")
+    Replication.apply({ 3, 1 })
+    check(Replication.getById(1) == nil, "Destroy removes the replica")
+end
+
+print("P4: debug replicas reject writes at the caller")
+do
+    local Replication = loadRuntime(false, true)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.setDebug(true)
+    Replication.apply({ 1, 7, 1, 1, 0, 100 })
+    local replica = Replication.getById(1)
+    local ok, message = pcall(function()
+        replica.hp = 999
+    end)
+    check(not ok, "a write to a replica raises")
+    check(
+        tostring(message):find("read%-only") ~= nil,
+        "the message says the field is read-only, got: " .. tostring(message)
+    )
+end
+
+print("P5: the auditor warns once for an uninstrumented write")
+do
+    local Replication = loadRuntime(true, true)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    Replication.setDebug(true)
+    local class = { __repId = 7, __repName = "Enemy" }
+    Replication.mark(class)
+    local object = setmetatable({ hp = 1 }, class)
+    Replication.register(object)
+    Replication.flush()
+    -- A write that no instrumentation saw: this is exactly the alias case.
+    object.hp = 99
+    local first = Replication.audit()
+    check(first >= 1, "the auditor finds the desync")
+    local second = Replication.audit()
+    equal(second, 0, "and warns once per class and field, not every pass")
+    equal(Replication.stats().desyncs, 1, "the counter counts the warning once")
+end
+
+print("P5: release allocates no shadow and audits nothing")
+do
+    -- The auditor and the shadow copy are the two pieces of debug-only work on a
+    -- replicated object. A release build must not do either, because a project
+    -- that ships debug instrumentation by accident pays for it forever.
+    local Replication = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    Replication.setDebug(false)
+    local class = { __repId = 7, __repName = "Enemy" }
+    Replication.mark(class)
+    local object = setmetatable({ hp = 1 }, class)
+    Replication.register(object)
+    equal(Replication.audit(), 0, "audit is a no-op in release")
+    equal(Replication.stats().audits, 0, "and does not even count a pass")
+    object.hp = 999 -- an uninstrumented write would be a desync in debug
+    equal(Replication.audit(), 0, "a desync is not detected in release")
+end
+
+print("P5: a batch larger than the limit is split on op boundaries")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    -- A limit of 8 values holds exactly one Create of one field (5 header values
+    -- plus 1), so two Creates must become two messages. An op is never split: a
+    -- half-Create would be unparseable on the far side.
+    Replication.start({ folder = "MintRemotes", chunk = 50, maxBatchValues = 8 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = Replication.mark(class)
+    local remote = env.replicatedStorage.children[1].children[1]
+    local heldPlayer = {}
+    remote.onServerEvent(heldPlayer)
+    for index = 1, 2 do
+        local object = setmetatable({ hp = index }, class)
+        Replication.register(object)
+    end
+    Replication.flush()
+    check(#remote.sent > 2, "two Creates over the limit became several messages")
+    local creates = 0
+    for _, message in ipairs(remote.sent) do
+        local ops = message.ops
+        if ops[1] == 1 then creates += 1 end
+        check(#ops <= 8, "no message exceeds the value limit (" .. #ops .. ")")
+    end
+    equal(creates, 2, "each Create is still whole, in its own message")
+end
+
+print("P5b: UPDATE batches over the limit are split on op boundaries, never mid-op")
+do
+    -- The splitter used to read an UPDATE's mask from the id slot, so its op lengths
+    -- were wrong. A wrong length only shows where a split lands inside an op, which
+    -- depends on the limit, the object count and how many fields are dirty, so this
+    -- sweeps all three. Every message must walk cleanly by the wire layout and end on
+    -- an op boundary, and every UPDATE must arrive exactly once.
+    for limit = 5, 13 do
+        for count = 2, 5 do
+            for dirtyFields = 1, 2 do
+                local Replication, env = loadRuntime(true, false)
+                Replication.reset()
+                Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+                Replication.start({ folder = "MintRemotes", chunk = 50, maxBatchValues = limit })
+                local class = { __repId = 7, __repName = "Enemy" }
+                local mark = Replication.mark(class)
+                local remote = env.replicatedStorage.children[1].children[1]
+                local heldPlayer = {}
+                remote.onServerEvent(heldPlayer)
+                local objects = {}
+                for index = 1, count do
+                    local object = setmetatable({ hp = index, pos = index }, class)
+                    Replication.register(object)
+                    objects[index] = object
+                end
+                Replication.flush()
+                remote.sent = {}
+                for index, object in ipairs(objects) do
+                    object.hp = 100 + index
+                    mark(object, 0)
+                    if dirtyFields == 2 then
+                        object.pos = 200 + index
+                        mark(object, 1)
+                    end
+                end
+                Replication.flush()
+                local label = string.format("limit=%d count=%d dirty=%d", limit, count, dirtyFields)
+                local updates = 0
+                for _, message in ipairs(remote.sent) do
+                    local ops = message.ops
+                    local index = 1
+                    local walkOk = true
+                    while index <= #ops do
+                        if ops[index] ~= 2 then
+                            walkOk = false
+                            break
+                        end
+                        local effective = bit32.band(ops[index + 2], bit32.bnot(ops[index + 3]))
+                        local bits = 0
+                        for bit = 0, 31 do
+                            if bit32.band(effective, bit32.lshift(1, bit)) ~= 0 then
+                                bits += 1
+                            end
+                        end
+                        index += 4 + bits
+                        updates += 1
+                    end
+                    check(walkOk and index - 1 == #ops, label .. ": a message ends on an op boundary")
+                    check(#ops <= math.max(limit, 4 + dirtyFields * 2), label .. ": no message exceeds the limit")
+                end
+                equal(updates, count, label .. ": each UPDATE arrives exactly once")
+            end
+        end
+    end
+end
+
+print("P6: a flush splits the batch once, and every player receives the same pieces")
+do
+    -- Identity, not content: a per-player rebuild sends equal values in different
+    -- tables, which a content check cannot tell from the shared split. The rebuild
+    -- cost about a third of a flush at four players (bench, PROGRESS.md).
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = Replication.mark(class)
+    local remote = env.replicatedStorage.children[1].children[1]
+    local first, second = {}, {}
+    remote.onServerEvent(first)
+    remote.onServerEvent(second)
+    local objects = {}
+    for index = 1, 1000 do
+        local object = setmetatable({ hp = index, pos = index }, class)
+        Replication.register(object)
+        objects[index] = object
+    end
+    Replication.flush()
+    for _, object in ipairs(objects) do
+        object.hp = 500
+        mark(object, 0)
+        object.pos = 600
+        mark(object, 1)
+    end
+    remote.sent = {}
+    Replication.flush()
+    local toFirst, toSecond = {}, {}
+    for _, message in ipairs(remote.sent) do
+        if message.player == first then
+            table.insert(toFirst, message.ops)
+        elseif message.player == second then
+            table.insert(toSecond, message.ops)
+        end
+    end
+    equal(#toFirst, #toSecond, "both players get the same number of pieces")
+    check(#toFirst > 1, "the 1000-object batch is split into more than one piece")
+    local shared = #toFirst == #toSecond
+    for index = 1, #toFirst do
+        if toFirst[index] ~= toSecond[index] then shared = false end
+    end
+    check(shared, "every piece is one table, shared by both players (split once per flush)")
+end
+
+print("P3: a syncing player's filtered batch keeps every Create intact")
+do
+    -- `filterFor` runs for a player still receiving its snapshot, and its output
+    -- is parsed by `apply`, so a Create must survive it byte for byte. It used to
+    -- read the id from the mask slot (`+3` rather than `+2`), so it stored
+    -- `synced[mask]`, mistook the nilMask for the mask and the first value for the
+    -- nilMask, and advanced 5 + popcount(garbage) values — landing past the Create
+    -- and silently truncating the rest of the batch. Measured on this scenario:
+    -- the old code sent 5 values for two Creates and dropped the second object
+    -- entirely; the correct batch is 14.
+    local Replication, env = loadRuntime(true, true)
+    Replication.reset()
+    Replication.setDebug(true)
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    -- One chunk holds 50 objects, so 60 pending leaves the player syncing after
+    -- the first chunk arrives.
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 7, __repName = "Enemy" }
+    for index = 1, 60 do
+        Replication.register(setmetatable({ hp = index, pos = index }, class))
+    end
+    Replication.flush()
+    local remote = env.replicatedStorage.children[1].children[1]
+    local player = {}
+    remote.onServerEvent(player)
+    local afterReady = #remote.sent
+    check(afterReady >= 1, "the snapshot sends at least one chunk")
+
+    -- Two objects created while the player is still syncing: this batch reaches
+    -- them only through the filter.
+    local lateA = setmetatable({ hp = 99, pos = 77 }, class)
+    local lateB = setmetatable({ hp = 55, pos = 66 }, class)
+    Replication.register(lateA)
+    Replication.register(lateB)
+    Replication.flush()
+    check(#remote.sent > afterReady, "the filtered batch is sent")
+    local ops = remote.sent[#remote.sent].ops
+    equal(#ops, 14, "both Creates survive the filter (2 x 5 header + 2 values)")
+    equal(ops[1], 1, "the first op is a CREATE")
+    equal(ops[2], 7, "the class key")
+    equal(ops[3], lateA.__mintReplicated, "the first id, not the mask")
+    check(bit32.band(ops[4], 3) == 3, "both fields are in the mask")
+    equal(ops[5], 0, "no nil fields")
+    equal(ops[6], 99, "the first value")
+    equal(ops[7], 77, "the second value")
+    -- The second Create is what the off-by-one dropped: it never appeared at all.
+    equal(ops[8], 1, "the second op is also a CREATE")
+    equal(ops[10], lateB.__mintReplicated, "with its own id")
+    equal(ops[13], 55, "and its own values")
+    equal(ops[14], 66, "including the last one")
+end
+
+print("P4d: Destroyed reaches its handlers in a debug build (the replica is a proxy)")
+do
+    -- P4 runs the release path, where the replica is the raw table. A debug build
+    -- hands out a write-guard proxy, and `rawget(proxy, "Destroyed")` is nil there, so
+    -- the per-replica handlers were never called. Session A's clients are debug, so
+    -- the probe saw `destroyed=none` while `Removed` (class level) fired correctly.
+    local Replication = loadRuntime(false, true)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    Replication.apply({ 1, 7, 1, 3, 0, 100, 5 })
+    local replica = Replication.getById(1)
+    check(replica ~= nil, "debug: the replica exists")
+    local destroyed, removed = 0, 0
+    replica.Destroyed:Connect(function(value)
+        destroyed += 1
+        check(value ~= nil and value.Id == 1, "debug: Destroyed passes the replica")
+    end)
+    Replication.removed(7, function()
+        removed += 1
+    end)
+    Replication.apply({ 3, 1 })
+    Replication.flush()
+    equal(destroyed, 1, "debug: Destroyed fired once")
+    equal(removed, 1, "debug: class Removed fired once")
+    check(Replication.getById(1) == nil, "debug: the replica is gone from getById")
+end
+
+print("P4: Destroyed and per-field Changed reach their handlers")
+do
+    -- Both of these were documented and both were silently dead: `Destroyed`
+    -- returned a handle and dropped the callback, and the `<Field>Changed` list was
+    -- never created, so `applyValues` looked up nil and fired nothing. A probe built
+    -- on them would have reported PASS for reasons unrelated to replication.
+    local Replication = loadRuntime(false, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    Replication.apply({ 1, 7, 1, 3, 0, 100, 5 })
+    local replica = Replication.getById(1)
+    check(replica ~= nil, "the replica exists")
+
+    local destroyed = 0
+    replica.Destroyed:Connect(function(value)
+        destroyed += 1
+        check(value ~= nil, "Destroyed passes the replica")
+    end)
+
+    local changes = {}
+    replica.HpChanged:Connect(function(new, old)
+        table.insert(changes, { new = new, old = old })
+    end)
+
+    -- An Update is {UPDATE, id, mask, nilMask, values...} -- the id comes second.
+    -- With hp in the mask (bit 0), the Changed signal fires with both values after
+    -- the batch is applied.
+    Replication.apply({ 2, 1, 1, 0, 90 })
+    equal(#changes, 1, "HpChanged fired once")
+    equal(changes[1].new, 90, "with the new value")
+    equal(changes[1].old, 100, "and the old one")
+
+    -- A field not in the mask must not fire: mask bit 1 is `pos`, so hp is untouched.
+    Replication.apply({ 2, 1, 2, 0, 77 })
+    equal(#changes, 1, "an untouched field fires nothing")
+
+    -- Destroy fires both the replica's own handler and the class Removed list.
+    local removed = 0
+    Replication.removed(7, function() removed += 1 end)
+    Replication.apply({ 3, 1 })
+    equal(destroyed, 1, "Destroyed fired")
+    equal(removed, 1, "and Removed fired too")
+    check(Replication.getById(1) == nil, "the replica is gone")
+end
+
+print("P5: config overrides reach the runtime")
+do
+    local Replication, env = loadRuntime(true, false)
+    Replication.reset()
+    Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "Custom", chunk = 7, rate = 5, maxBatchValues = 99, audit = 0 })
+    local folder = env.replicatedStorage:FindFirstChild("Custom")
+    check(folder ~= nil, "the folder name comes from the config")
+end
+
+print("P4: two clients see the same world through one transport")
+do
+    -- The other cases drive one side at a time. This wires a real server runtime
+    -- to two real client runtimes over a transport that records what each player
+    -- received, so the assertions are about two independent replica sets built
+    -- from the same wire bytes -- which is the only way a per-player bug (leaking
+    -- one player's filter, one player's snapshot position, one player's ids) can
+    -- show up. `FireClient` was already player-addressed in the fake.
+    local server, serverEnv = loadRuntime(true, true)
+    server.reset()
+    server.describe(7, "Enemy", { "hp", "pos" }, 20)
+    server.start({ folder = "MintRemotes", chunk = 50 })
+    local remote = serverEnv.replicatedStorage.children[1].children[1]
+
+    local alice = { Name = "Alice", UserId = 1 }
+    local bob = { Name = "Bob", UserId = 2 }
+
+    -- Two independent client runtimes, each with its own replica table and its
+    -- own remote instance. `start()` is what connects OnClientEvent, so a client
+    -- that only calls `apply` by hand is not exercising the delivery path at all.
+    local clients, clientRemotes = {}, {}
+    for _, player in { alice, bob } do
+        local client, clientEnv = loadRuntime(false, true)
+        client.reset()
+        client.describe(7, "Enemy", { "hp", "pos" }, 20)
+        client.start({ folder = "MintRemotes", chunk = 50 })
+        clients[player.Name] = client
+        -- The client created its own remote under its own fake ReplicatedStorage;
+        -- that instance is the one its OnClientEvent is connected to.
+        clientRemotes[player.Name] = clientEnv.replicatedStorage.children[1].children[1]
+        check(clientRemotes[player.Name].onClientEvent ~= nil, player.Name .. " connected OnClientEvent")
+    end
+
+    -- The transport: a batch addressed to one player reaches that player's
+    -- OnClientEvent, exactly as FireClient would. `sendReady` already fired
+    -- during each client's start, so it must be swallowed here.
+    local delivered = { Alice = {}, Bob = {} }
+    remote.FireClient = function(_, player, ops)
+        local target = clientRemotes[player.Name]
+        check(target ~= nil, "a batch was directed at a known player")
+        table.insert(delivered[player.Name], ops)
+        target.onClientEvent(ops)
+    end
+
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = server.mark(class)
+    local a = setmetatable({ hp = 10, pos = 1 }, class)
+    local b = setmetatable({ hp = 20, pos = 2 }, class)
+    server.register(a)
+    server.register(b)
+    server.flush()
+
+    -- Both join before anything is broadcast, so both get the snapshot. The
+    -- clients already sent Ready during their own start(); join them now that the
+    -- transport is wired.
+    remote.onServerEvent(alice)
+    remote.onServerEvent(bob)
+    -- The runtime only snapshots flushed objects; the pending broadcast from
+    -- register+flush above has already been sent, so nothing is left pending.
+    server.flush()
+
+    for _, name in { "Alice", "Bob" } do
+        local replica = clients[name].getById(a.__mintReplicated)
+        check(replica ~= nil, name .. " received the first object")
+        check(replica.hp == 10, name .. " has the first object's value")
+        check(clients[name].getById(b.__mintReplicated) ~= nil, name .. " received the second")
+    end
+
+    -- A broadcast after both are ready reaches both, and each applies it once.
+    -- The marker is the one the `reactive` rewrite calls after a write, so this is
+    -- the same path generated code takes; a bare table write is invisible here.
+    a.hp = 77
+    mark(a, 0)
+    server.flush()
+    for _, name in { "Alice", "Bob" } do
+        check(clients[name].getById(a.__mintReplicated).hp == 77, name .. " saw the update")
+    end
+    -- No double delivery: the update arrived in exactly one batch per client.
+    local updatesForAlice = 0
+    for _, ops in delivered.Alice do
+        if ops[1] == 2 then updatesForAlice += 1 end
+    end
+    equal(updatesForAlice, 1, "Alice applied the update exactly once")
+
+    -- Destroying reaches both; the replica is gone for each independently.
+    server.unregister(b)
+    server.flush()
+    for _, name in { "Alice", "Bob" } do
+        check(clients[name].getById(b.__mintReplicated) == nil, name .. " saw the destroy")
+    end
+end
+
+-- Opt-in: `MINT_BENCH=1 tools/lune run tests/runtime/replication.test.luau`. Times the
+-- server's `Replication.flush()` alone (os.clock, CPU time) with every object dirty,
+-- which is the case S46 drives: 20 passes a second over 1000 objects. Not a gate:
+-- timings depend on the machine. The numbers are reported in docs/PROGRESS.md.
+if process.env.MINT_BENCH == "1" then
+    for _, case in { { 100, 1 }, { 1000, 1 }, { 1000, 4 } } do
+        local count, players = case[1], case[2]
+        local Replication, env = loadRuntime(true, false)
+        Replication.reset()
+        Replication.describe(7, "Enemy", { "hp", "pos" }, 20)
+        Replication.start({ folder = "MintRemotes", chunk = 50 })
+        local class = { __repId = 7, __repName = "Enemy" }
+        local mark = Replication.mark(class)
+        local remote = env.replicatedStorage.children[1].children[1]
+        -- Held for the whole run: the runtime's `players` table is weak-keyed.
+        local heldPlayers = {}
+        for _ = 1, players do
+            local player = {}
+            table.insert(heldPlayers, player)
+            remote.onServerEvent(player)
+        end
+        local objects = {}
+        for index = 1, count do
+            local object = setmetatable({ hp = index, pos = index }, class)
+            Replication.register(object)
+            objects[index] = object
+        end
+        Replication.flush()
+        local samples = {}
+        local values = 0
+        local messages = 0
+        for iteration = 1, 200 do
+            for _, object in ipairs(objects) do
+                object.hp = iteration
+                mark(object, 0)
+                object.pos = iteration
+                mark(object, 1)
+            end
+            remote.sent = {}
+            local started = os.clock()
+            Replication.flush()
+            table.insert(samples, (os.clock() - started) * 1e6)
+            for _, message in ipairs(remote.sent) do
+                messages += 1
+                values += #message.ops
+            end
+        end
+        table.sort(samples)
+        local total = 0
+        for _, sample in ipairs(samples) do
+            total += sample
+        end
+        print(string.format(
+            "BENCH flush objects=%d players=%d dirty_fields=2 flushes=%d mean_us=%.1f p95_us=%.1f max_us=%.1f messages_per_flush=%.1f values_per_flush=%.0f",
+            count, players, #samples, total / #samples, samples[math.floor(#samples * 0.95)], samples[#samples],
+            messages / #samples, values / #samples))
+    end
+end
+
+print("P7: a player who leaves mid-snapshot drops its state and gets nothing more")
+do
+    -- S47b's runtime half. A join snapshot is spread over many chunks, so a player can
+    -- leave while it is still in progress. The server must forget that player at once
+    -- (no tracked state, no more sends to it), keep serving the player who stayed, and
+    -- count the drop, so the probe can tell "dropped mid-snapshot" from "never joined".
+    local server, serverState = loadRuntime(true, true)
+    server.reset()
+    server.describe(7, "Enemy", { "hp", "pos" }, 20)
+    server.start({ folder = "MintRemotes", chunk = 50 })
+    local remote = serverState.replicatedStorage.children[1].children[1]
+    local class = { __repId = 7, __repName = "Enemy" }
+    local mark = server.mark(class)
+    local objects = {}
+    for index = 1, 120 do
+        local object = setmetatable({ hp = index, pos = index }, class)
+        server.register(object)
+        objects[index] = object
+    end
+    server.flush()
+
+    local alice, bob = { Name = "Alice", UserId = 1 }, { Name = "Bob", UserId = 2 }
+    local sentTo = { Alice = 0, Bob = 0 }
+    remote.FireClient = function(_, player)
+        sentTo[player.Name] = sentTo[player.Name] + 1
+    end
+    remote.onServerEvent(alice)
+    remote.onServerEvent(bob)
+
+    local before = server.stats()
+    check(before.trackedPlayers == 2, "two players are tracked after both are ready, got " .. before.trackedPlayers)
+    check(before.syncingPlayers == 2, "both are mid-snapshot (120 objects, chunk 50), got " .. before.syncingPlayers)
+
+    -- Alice leaves while her snapshot is still in progress.
+    for _, fn in serverState.removing do fn(alice) end
+    local after = server.stats()
+    check(after.trackedPlayers == 1, "the leaver's state is dropped; one player remains tracked, got " .. after.trackedPlayers)
+    check(after.droppedWhileSyncing == 1, "the drop is counted as mid-snapshot, got " .. after.droppedWhileSyncing)
+    check(after.syncingPlayers == 1, "only Bob is still syncing, got " .. after.syncingPlayers)
+
+    -- Updates after the leave reach Bob and never Alice.
+    local aliceBefore, bobBefore = sentTo.Alice, sentTo.Bob
+    for _, object in objects do
+        object.hp = object.hp + 1000
+        mark(object, 0)
+    end
+    server.flush()
+    check(sentTo.Alice == aliceBefore, "nothing is sent to the player who left, got " .. (sentTo.Alice - aliceBefore) .. " more")
+    check(sentTo.Bob > bobBefore, "the player who stayed still receives updates after the leave")
+end
+
+print(string.format("%d checks, %d failed", checks, failures))
+if failures > 0 then
+    error(string.format("%d replication checks failed", failures))
+end

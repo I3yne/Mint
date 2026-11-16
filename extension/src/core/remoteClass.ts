@@ -54,6 +54,13 @@ export function normalisePath(file: string, root?: string): string {
   // portability bug in the normaliser itself, not only in the test: a remote
   // window (WSL, SSH) sees Windows paths from a Linux process.
   let value = file.trim();
+  // A Windows verbatim path (`\\?\C:\...`) is the *same file* as `C:\...`, and
+  // `fs.realpathSync` returns that spelling on Windows. Left alone it normalises
+  // to `//?/c:/...`, which matches no other spelling of the same file -- so a
+  // diagnostic's path and a workspace file's path would never compare equal.
+  // `\\?\UNC\srv\share\x` is the verbatim spelling of `\\srv\share\x`.
+  if (value.startsWith('\\\\?\\UNC\\')) value = '\\\\' + value.slice(8);
+  else if (value.startsWith('\\\\?\\')) value = value.slice(4);
   // A Windows drive letter makes the path absolute no matter what the host is.
   const drive = /^([A-Za-z]):([\\/]|$)/.exec(value);
   const unc = value.startsWith('\\\\');

@@ -23,6 +23,120 @@ These items require Roblox Studio or a human. They do not block implementation. 
 - **Two doc bugs the round exposed**, both of which would have cost another pass: several steps invited a Command Bar read of module state (always a different instance — the rule is now stated once, above S26), and S37 told the owner to `Hud.Announce:Connect(...)` from a client `LocalScript`, where `Hud.Announce` is a facade *stub*, not a signal. Receiving is the class's own handler.
 - **Known limitation, stated rather than hidden:** `rejected` counts on the server only see payloads the client sent. In a debug build the client validates first, so a bad payload is rejected before it leaves and the server's count stays 0; `rejected 1` requires a release build. Both are correct behaviour, and S38 now says which is which.
 
+## Replication round 2 session A summary (2026-11-04)
+
+- **Studio:** 0.745.0.7451137, Windows, **2 clients + server**, `ExpectedClients=2`.
+- **Passed: 0 of the planned sections.** Every client-side step stalled: both clients
+  reported the same error forever and never sent `Ready`, so the server waited on a
+  check that could not start.
+- **Four bugs, all invisible to the offline suite** because the Lune e2e requires the
+  facades directly and starts the client runtime in an order that hides them. Each is
+  now reproduced headlessly, fixed, and covered by a test with a firing negative
+  control.
+
+  | # | Bug | Symptom | Fix |
+  |---|---|---|---|
+  | 1 | A replica facade never registered its class | `Mint: unknown replication class key 1004962635; dropping the rest of the batch`, repeated every frame. `snapshot=false` forever, `Ready` never fired. **`1004962635` is `Enemy`** — the main class, not an edge case | The facade now calls `Replication.describe` at load; the client bootstrap eagerly requires **every** replicated facade from the IR before `start`; an unknown key is skipped (not fatal), warns once per key, and names the classes the client knows / D088 |
+  | 2 | Class signals did not exist before the runtime started | `[mint startup] Startup handler ERROR EnemyView: …ClientCode.client.EnemyView:37: attempt to index nil with 'Connect'` at 0.000 s of the phase | Signals are created by `Replication.signals` when the facade is *required*: `Added`, `Removed`, one `<Field>Changed` each. Also fixed the debug proxy that returned nil for them / D088 |
+  | 3 | The settle rule could never be satisfied under Studio throttling | `worst_frame_ms=31882` then `62092`; the healthy streak reset forever, the client never reported, the server waited indefinitely | Rule extracted to `ProbeSettle`: **0.5 s** hitch, minimum measured from **(snapshot done)**, criterion named every 10 s; client sends `Progress`, server prints which criterion blocked a client for >60 s / D087 |
+  | 4 | `build=release debug=true` and `S41: SKIP … only in a debug build` | Both values on the `PROBE build=` line came from `Replication.isDebug()`, so the line could not disagree with itself — it documented the mismatch instead of catching it | `mint build` writes `out/shared/MintBuildInfo.luau`; the probe compares it with the runtime flag and prints `BUILD MISMATCH: …`. `--mode` does win over `mint.config` (verified), so the contradiction was a stale `out/` / D089 |
+
+### Session A follow-up (2026-11-04): S40b, S42b, S43, build flag, S46
+
+Reproduced headlessly first, on the real probes and the real generated `out/`, with two
+mock clients and a virtual clock (`examples/combat/studio/session.test.luau`, gated by
+`scripts/check-session.sh`). Every root cause below was reproduced there before it was
+fixed. **This is not a Studio run.** The owner's next Session A is the verification.
+
+**Root causes**
+
+- **S40b and S42b (`removed=0 dangling=0`).** Two causes, both real:
+  1. *Probe window (LocalScript).* The window was opened at Collect, but the server
+     destroys the replicas before Collect. `removed` was counted from *after* the
+     events, so the probe reported 0 for destroys that had happened. The window now
+     opens at Prepare, before the server acts.
+  2. *Runtime, debug builds only (D090).* Per-replica `Destroyed` never fired in a debug
+     build. The DESTROY handler looked listeners up with `rawget` on the write-guard
+     proxy, which has no such raw field. The class-level `Removed` fired correctly,
+     which is why the probe showed `removed` counts with `destroyed=none`.
+- **S43 (`client_readonly=no-replica`).** No replica was on the client when S43 wrote,
+  so the write never reached the guard and the check measured nothing. S43 now creates
+  the replica on the server in a `prepare` hook; each client waits for it before
+  arming, for up to 30 s, and FAILs with the reason if it never arrives.
+- **BUILD MISMATCH.** The probes read `Replication.isDebug()` at script load, which
+  is before the bootstrap calls `setDebug(true)` and `Mint.start`. The server's
+  load-time read was `isDebug=false` with `Mint.started=false`, and the client's read
+  raced the bootstrap. Both sides now read after `Mint.started`, and again before the
+  first check (`BUILD FLAG CHANGED` if it moved). A mismatch names its side
+  (`side=client`, or `BUILD MISMATCH (server)`).
+- **S46 units.** `mean_ms` and `worst_ms` are **wall-clock milliseconds between
+  Heartbeats** (a frame's interval, which includes everything that frame did), not CPU
+  time per frame. The client now measures an **idle baseline before the load starts**
+  (in its Prepare hook), so the RESULT shows idle and loaded side by side. No per-apply
+  timer was added, so the per-apply figure requested is not reported.
+
+**What changed**
+
+- `Replication.idOf(object)` (runtime): the server reads a victim's id before destroying
+  it, so each destroy check has an *expected* id set.
+- `ProbeProtocol` `prepare` hook: runs on the server before `Prepare`, and on each
+  client before `Armed`.
+- S40b, S42b: each client reports the ids it saw through `Destroyed` and `Removed`, and
+  whether `getById` still resolves them. The server compares those with the expected
+  ids. S43 judges `server_ok` on the **desync delta** over the check. Audits are printed
+  as a delta too, but not judged: the auditor runs on a 5 s wall clock and this write is
+  client-side, so an audit count cannot show it either way.
+- S43 raise: the message is prefixed with the probe line (the guard raises at level 2),
+  and the RESULT prints the top frame and the first frame outside `Replication.luau`.
+  **The top frame is always the guard's metamethod** (`Replication.luau:851 __newindex`),
+  because a metamethod is the frame that raises; no traceback level avoids it. The
+  first frame outside the runtime is the probe line, and that is what S43 asserts.
+
+**Expected next Session A (what the owner should see)**
+
+```
+[server] PROBE build=debug debug=true mint=0.1.0 ...
+[PlayerN] PROBE client ready: ... build=debug debug=true ...   (no BUILD MISMATCH line)
+RESULT S40b: PASS ... expected=<a,b> live=3 PlayerN removed=<a,b> destroyed=<a,b> dangling=none
+RESULT S42b: PASS ... expected=<c> live=0 PlayerN removed=<c> destroyed=<c> dangling=none
+RESULT S43:  PASS ... readonly=refused ... first_user_frame=...StudioProbe.client.luau:<line>
+RESULT S46:  PASS ... idle(before load) frames=... mean_ms=... | under load ... (ms between Heartbeats)
+```
+
+No `RED ERROR` lines. If S40b or S42b still reports `destroyed=none` in debug, the
+runtime fix is not in the build: rebuild and resync before reading anything else.
+
+**Not verified here:** the Studio run itself; real frame timings (Lune's virtual clock
+gives every frame 33.33 ms, so the Lune S46 numbers prove the plumbing, not the
+performance); and rejoin behaviour beyond what S47 covers.
+
+### Updated Session A recipe
+
+1. `mint build examples/combat --mode debug` — **do this in the same shell and do not
+   reuse an `out/` from an earlier session.**
+2. Confirm the stamp before pressing Play:
+   `grep 'mode =' examples/combat/out/shared/MintBuildInfo.luau` must say `debug`.
+3. Set the attributes in Studio: `ExpectedClients=2`, `DisableSpawner=true`, `Only=""`,
+   `CheckLimit=60`, `WaitReport=10`.
+4. Press Play with **two clients**. The server's first line must be
+   `PROBE build=debug debug=true mint=0.1.0 expected_clients=2 only=all`. If it says
+   `release`, or says `debug=…` disagreeing with `mode=`, stop: you are on a stale
+   build and every later line will be about the wrong tree. A `BUILD MISMATCH:` warning
+   is the same problem, stated.
+5. Watch one client's Output while it settles. Every 5 s it prints
+   `PROBE client settling: … blocked_on=<criterion>`; the criterion must advance
+   `snapshot` → `settle Ns/15s` → `healthy Ns/10s` → none. A client stuck on the same
+   criterion for a minute is the thing to report, and the line names it.
+6. **If a client never becomes ready:** the server prints
+   `PROBE: client <name> connected Ns ago and has not sent Ready; blocked_on=… t=…s
+   loaded=… mint=… snapshot=… reported=Ns_ago issues=[…]` after 60 s, once a minute.
+   Copy that line — it names the criterion **and** the last three problems the client
+   logged, which is usually the whole diagnosis. Do not wait longer than one repeat
+   before reporting; the server will keep waiting forever by design.
+7. If the client's log shows `unknown replication class key`, copy the line: it now
+   lists `Known classes: …`, so the missing class is named directly instead of
+   requiring an FNV lookup.
+
 ## Studio round 1 summary
 
 - **Date:** 2026-11-06 (rounds closed across sessions; this file records the final state).
@@ -1515,3 +1629,473 @@ did in step 1 so the counts can be checked against it.
 The round took five passes. Four of them found code bugs and one found a doc bug that would have hidden a code bug: S37 told the owner to `Hud.Announce:Connect(...)` from a client `LocalScript`, where that name is a facade stub, so the step raised instead of demonstrating delivery. The check that mattered was already happening — the class's own handler printing `[hud] (all) x`.
 
 Two other findings were about the docs rather than the code, and both would have cost a round: S30 and S31 described behaviour that could not happen, and several steps invited a Command Bar read of module state, which always answers for a different instance. The steps are now explicit about `Script` vs `LocalScript` vs Command Bar, and the rule is stated once, above S26, instead of being rediscovered per step.
+
+---
+
+
+
+# Replication round 2 — `@replicated` (S39–S48)
+
+Three sessions. Each ends with a **PROBE SUMMARY** block that repeats every result in
+one place — **that block is what you paste back**, not the whole log, plus any red
+error text. Session A is a debug build; B and C are release.
+
+Nothing here uses the Command Bar and nothing is pasted into Studio: the probe is a
+real Rojo-synced project. Reading state from a `Script` and a `LocalScript` is the
+whole point — the Command Bar loads its own copy of `Replication`, so `stats()` there
+reports an empty registry and every count reads 0, which looks exactly like a broken
+snapshot.
+
+## How the probe synchronises — and why it waits instead of sleeping
+
+Earlier versions used fixed waits to guess when clients were ready. That cannot work:
+a client that loads in 2 s and one that loads in 25 s need different numbers, and a
+sleep long enough for the slow one wastes 20 s of every fast run while still being a
+guess. The probe now holds a conversation over its own `RemoteEvent`
+(`ReplicatedStorage.MintStudioProbe.ProbeBus`, separate from Mint's remotes and from
+the Ready handshake under test).
+
+1. **The server waits for `ExpectedClients` clients.** Not a timeout — it waits
+   forever, printing every 10 s:
+   `WAITING: 1/2 clients ready, missing: Player2`. A pass reached by timing out is
+   not a pass, so there is no limit here.
+2. **"Client ready" means all of:** the game loaded, Mint started, the first snapshot
+   arrived, and **15 s** have passed with **10 consecutive healthy seconds** (a frame
+   longer than 100 ms restarts the count). While settling it prints
+   `PROBE client settling: t=8.2s loaded=true snapshot=true healthy=5.1s/10s`.
+3. **Each check is lockstep.** `Prepare S39` → every participating client replies
+   `Armed S39` → the server acts → it polls its **own** state until it is right
+   (bounded at 60 s) → `Collect S39` → clients reply `Result S39` with measured
+   values → the server aggregates and prints **one** `RESULT` line naming each
+   client's numbers. Every message carries a step number, so a straggler from the
+   previous check is dropped rather than attributed to this one.
+4. **A client that leaves mid-check** is removed from the participant set and the
+   check is reported `PARTIAL ...; 1 client(s) left mid-check`. It never hangs.
+5. Waits that watch for an *expected state* (a count reached) poll with the 60 s
+   limit and then report `FAIL` carrying what they saw. Only the wait for clients,
+   Armed and Result is unbounded, because those are paced by a human and a client's
+   frame budget.
+
+### The six messages
+
+One `RemoteEvent`, `(kind, check, step, payload)`. `step` is the per-check sequence:
+a straggler from the previous check carries an older number and is dropped.
+
+| message | direction | meaning |
+|---|---|---|
+| `Ready` | client → server | settled: loaded, Mint started, snapshot applied, 15 s with 10 healthy seconds |
+| `Prepare` | server → client | connect this check's listeners; payload carries `expected=N` |
+| `Armed` | client → server | listeners connected, ready for the server's action |
+| `Collect` | server → client | the server has acted and its own state settled; measure now |
+| `Result` | client → server | measured values plus a `verdict` of `PASS`/`FAIL`/`PARTIAL` |
+| `Abort` | server → client | the settle limit was hit; stop waiting (a `Collect` still follows) |
+
+There is no hello and no goodbye. `Ready` carries everything the server needs, and
+`Players.PlayerRemoving` is the authoritative departure signal — a client that crashes
+cannot send a courtesy message, so the protocol must not depend on one.
+
+### The two attributes you set in Studio
+
+Rojo 7.7 cannot express Script **Attributes** in a project file (it rejects
+`$properties.Attributes`), so these are set by hand on the `StudioProbe` Script in
+`ServerScriptService`. The probe prints them at startup so a wrong one is visible
+immediately.
+
+| attribute | session A | B | C | meaning |
+|---|---|---|---|---|
+| `ExpectedClients` | **2** | **1** | **1** | how many clients must settle before anything starts |
+| `DisableSpawner` | `true` | `true` | `true` | stops the combat spawner so counts are deterministic |
+
+Defaults are `ExpectedClients=2` and `DisableSpawner=true`, so session A needs no
+edits. For B and C set `ExpectedClients=1` in the Properties panel — if you forget,
+the server will wait forever for a second client and print `WAITING: 1/2` every ten
+seconds, which is the intended failure mode (visible, not silent).
+
+Optional: `Only` = `S39,S41` to run a subset, `CheckLimit`, `WaitReport`.
+
+### The paths, as emitted
+
+Every path below is copied from a real `mint build`. A `@server` class does not exist
+for a client to require, so the client reaches it through a generated **facade**, and
+the folder in that path is the `.mint` file's folder under `src/` — not the word
+`ReplicatedStorage` and not `Shared`.
+
+| what | exact require |
+|---|---|
+| client reads `Enemy` | `require(game:GetService("ReplicatedStorage").SharedContent.server.EnemyReplica)` |
+| client reads `StudioProbe` | `require(game:GetService("ReplicatedStorage").SharedContent.server.StudioProbeReplica)` |
+| client reads the runtime | `require(game:GetService("ReplicatedStorage").SharedContent.Mint.Replication)` |
+| server requires the class | `require(game:GetService("ServerScriptService").ServerCode.server.Enemy)` |
+| server requires the probe | `require(game:GetService("ServerScriptService").ServerCode.server.StudioProbe)` |
+
+The probe Script uses exactly the last line (`ServerCode.server.StudioProbe`); the
+generated `StudioProbe` class reaches `Enemy` as `script.Parent.Enemy`, which is the
+same folder from the other side.
+
+The class id the probe uses for `Replication.removed` — **1004962635** for `Enemy` —
+is copied from the generated `describe(...)` call. Do not guess it:
+
+```powershell
+Select-String -Path examples/combat/out/server/server/Enemy.luau -Pattern 'describe\(' |
+    Select-Object -First 1
+```
+
+**One rule about writes.** The compiler instruments `self.<field>`, and nothing else. A
+write through a loop local (`enemy.hp = 100`) is *aliased*: the collector cannot see
+it, so the auditor reports a desync — correctly, but not what a load test wants to
+measure. Every write in the probe that must replicate, or must stay silent, goes
+through `StudioProbe.mint` and `Enemy.mint`. Plain Luau is left with exactly one
+write, the deliberate alias in S41.
+
+**The `:` that matters.** Instance methods are typed
+`Publish: (self: StudioProbe, phaseName: string) -> ()`, so they must be called with
+`:` — `StudioProbe.instance():Publish("S39")`. A `.` passes the string as `self` and
+crashes inside on `self.phase`. The type checker reports it as *"Argument count
+mismatch. Function expects 2 arguments, but only 1 is specified"*, and
+`scripts/check-examples.sh` now fails on any non-vendor diagnostic in
+`examples/combat/studio`, so that mistake cannot ship again.
+
+---
+
+## Before any session
+
+```powershell
+# from the repository root
+cargo build -p mint-cli
+./target/debug/mint build examples/combat --mode debug      # Session A
+# Session B and C: ./target/debug/mint build examples/combat --mode release
+cd examples/combat
+rojo serve studio.project.json             # leave this running
+```
+
+In Studio: **Rojo > Connect**. The Explorer must show
+`ServerScriptService.ServerCode`, `ServerScriptService.StudioProbe` and
+`ReplicatedStorage.StudioProbeShared`. If `StudioProbe` is missing you served
+`default.project.json` instead of `studio.project.json`.
+
+```powershell
+# optional, and the fastest way to know the probe is not broken before Play:
+cd examples/combat
+lune run studio/protocol.test.luau
+# expect: protocol harness: 0 failed
+```
+
+That harness drives the real synchronisation engine with mock clients under a fake
+clock: simultaneous, slow, early-idle, leaving-mid-check, stale-message, and a
+settle-limit scenario. It is not a substitute for Studio — one Lune state is not two
+machines, so it says nothing about latency — but it is the thing that fails if the
+protocol regresses. It exits non-zero, so it is safe in CI.
+
+---
+
+# Session A — debug, two players
+
+**Build:** `mint build examples/combat --mode debug`. `--mode` wins over `mint.config`, so the
+file's `mode` line is not what decides this session.
+**Attribute:** `ExpectedClients = 2` (the default).
+**Studio:** `Test > Clients and Servers`, **2 players**, **Start**.
+
+Covers S39, S40, S41, S42, S43 (debug half), S45, S47.
+
+### What you will see while it waits
+
+Server lines, from a real two-client run (`CLIENTS=2`, debug). The client lines between
+them (`PROBE client settling: ...`) show `healthy=` restarting on a hitch.
+
+```
+PROBE build=debug debug=true mint=0.1.0 expected_clients=2 only=all
+PROBE attributes: ExpectedClients=2 DisableSpawner=true Only=(unset) CheckLimit=60s WaitReport=10s
+WAITING: 0/2 clients ready, missing: Player1, Player2
+READY: Player1 settled (build=debug debug=true mint=0.1.0 settle=15.2)
+READY: Player2 settled (build=debug debug=true mint=0.1.0 settle=15.2)
+READY: 2/2 clients ready (0 left as expected)
+```
+
+Nothing else starts until that last line. If you see `WAITING: 1/2` for more than a
+minute, the second client is genuinely not settling — check its Output pane for
+`PROBE client settling` and look at `healthy=`, which is the number that restarts on
+a hitch.
+
+### Then, per check
+
+```
+CHECK S39 step=1: waiting for 2 client(s) to arm
+ARMED: Player1 armed S39
+ARMED: Player2 armed S39
+CHECK S39: server action done, settling
+REPORT: Player1 -> S39: client_count=3 distinct_seen=4 expected= hp_after=60 hp_before=60 observed= readonly=refused reason= seen=4 verdict=PASS
+RESULT S39: PASS server_ok=true clients_pass=2 server_live=3 server_objects=4 build=debug client_count=Player1:3,Player2:3
+```
+
+### Expected inside PROBE SUMMARY
+
+Copied from the real debug run with `CLIENTS=2` (`lune run studio/session.test.luau`,
+`HARNESS GATE PASS`, 0 red errors). The values are per-run; the lines and their order
+are what to compare.
+
+```
+build=debug expected_clients=2 checks=12
+RESULT S41: PASS desyncs_before=0 after_instrumented=0 after_alias=1 instrumented_silent=true alias_warned=true build=debug
+RESULT S39: PASS server_ok=true clients_pass=2 server_live=3 server_objects=4 build=debug client_count=Player1:3,Player2:3
+RESULT S40: PASS server_ok=true clients_pass=2 live=5 seen=Player1:9,Player2:9
+RESULT S40b: PASS server_ok=true clients_pass=2 expected=6,7 live=3 Player1 removed=6,7 destroyed=6,7 dangling=none | Player2 removed=6,7 destroyed=6,7 dangling=none
+RESULT S42: PASS server_ok=true clients_pass=2 ids_seen=Player1:10,Player2:10
+RESULT S42b: PASS server_ok=true clients_pass=2 expected=11 live=0 Player1 removed=11 destroyed=11 dangling=none | Player2 removed=11 destroyed=11 dangling=none
+RESULT S42c: PASS server_ok=true clients_pass=2 distinct_ids=Player1:11,Player2:11 live=1 (a pooled recycle is two ids on the wire)
+RESULT S43: PASS server_ok=true clients_pass=2 build=debug server_ok_basis=desync_delta server_hp_before=100 server_hp_after=100 server_unchanged=true server_audits_delta=0 server_desyncs_delta=0 server_errors_delta=0 reason=ok client_readonly=Player1:refused,Player2:refused client_local_after_write=Player1:nil,Player2:nil client_first_user_frame=Player1:studio/StarterPlayerScripts/StudioProbe.client.luau:606,Player2:studio/StarterPlayerScripts/StudioProbe.client.luau:606
+RESULT S45: PASS server_ok=true clients_pass=2 spawned=20 duplicates=Player1:0,Player2:0
+RESULT S47: PASS server_ok=true clients_pass=2 spawned=520 chunks_at_50=11 droppedForSyncing=0 client_count=Player1:520,Player2:520
+RESULT S46: PASS server_ok=true clients_pass=2 objects=1000 idle_vs_loaded: idle_frames=120 idle_mean_ms=33.33 idle_worst_ms=33.33 loaded_mean_ms=33.33 loaded_ratio=1.00 limit=3.0 | window_s=4.10 passes=61 writes=61000 frames=123 mean_ms=33.33 worst_ms=33.33 | flush_idle: flushes=1 mean_us=0.0 max_us=0.0 dirty=1003 values=9007 | flush_loaded: flushes=61 mean_us=0.0 max_us=0.0 dirty=1001 values=5005 | flush_cost_clock=virtual_zero_see_bench server_units=ms_between_server_heartbeats client_units=ms_between_client_heartbeats client_mean_ms=Player1:33.33,Player2:33.33 build=debug
+RESULT S48: MANUAL prepared live=10 churn=10/s
+MANUAL S39: expand any raised error: its top frame must be the client script line, never Replication.luau
+MANUAL S40b: a client joining now must get only the 3 live enemies; the two destroyed ids must never appear in its first snapshot
+MANUAL S43: the raise's top frame must be the client script line, and the server must log no audit for it
+MANUAL S47: Ready spam: the client fires the Ready remote in a loop for 5 s during the snapshot; the server must stay responsive and create no duplicate replica
+MANUAL S47: S47 is not a leave test: a client that leaves mid-snapshot is S47b (opt-in, two clients); the 520-object chunked snapshot here is the stand-in for a late join -- do not record it as a rejoin test
+MANUAL S47: wait until the server prints READY (or WAITING) before closing or rejoining a client, or the run you are testing never started
+MANUAL S48: leave this session running for 10 minutes and watch the Developer Console memory; the probe churns 10 objects/second. Expect a plateau, not a climb.
+TOTALS: PASS=11 MANUAL=1
+```
+
+and one warning on the server, exactly once:
+`WARN desync: Enemy.hp changed without instrumentation (write via alias or another class?)`
+
+### Optional: S47b, a client leaves mid-snapshot (two players, opt-in)
+
+Not part of the default Session A run: a full run needs both clients to stay. To run it,
+set the `Only` attribute on `StudioProbe` to `S47b` and keep `ExpectedClients = 2`. The
+server prepares 520 objects before any client is ready, so each join snapshot spans 11
+chunks. The second client to join is the leaver: it watches its own replica count and,
+once 1 to 519 of 520 have arrived, kicks itself with `LocalPlayer:Kick()`. Roblox allows
+that from a LocalScript; only the local client is removed. The server cannot kick it.
+
+```
+EXPECTED LEAVE: Player2 will leave on purpose; the wait does not count on it
+```
+
+Expected (copied from the real run, `ONLY=S47b CLIENTS=2`, `HARNESS GATE PASS`):
+
+```
+PROBE S47b: prepared 520 objects before any client is ready (11 chunks at 50)
+READY: 1/2 clients ready (1 left as expected)
+CHECK S47b step=1: waiting for 1 client(s) to arm
+ARMED: Player1 armed S47b
+CHECK S47b: server action done, settling
+REPORT: Player1 -> S47b: client_count=3 duplicates=0 expected=count=3 duplicates=0 observed=count=3 duplicates=0 reason=none verdict=PASS
+RESULT S47b: PASS server_ok=true clients_pass=1 left=true tracked=1 syncing=1 dropped_while_syncing=1
+RESULT S47b: PASS server_ok=true clients_pass=1 left=true tracked=1 syncing=1 dropped_while_syncing=1
+MANUAL S47b: S47b leaves the leaver by its own LocalPlayer:Kick after its replica count is between 1 and 519; the server cannot kick it, by design
+```
+
+The leaver's own Output shows `S47b: leaving mid-snapshot at replicas=49 of 520`.
+A failure reads as `PARTIAL` or `FAIL` with `reason=` naming the sub-criterion:
+`leaver-did-not-leave` (the kick did not happen), `leave-not-mid-snapshot`
+(`droppedWhileSyncing` is 0, so the leave came after the snapshot), or `state-not-dropped`
+(`tracked` is not 1).
+
+**What S47b cannot cover.** It is one client leaving on its own during the snapshot. It
+does not cover: a server-initiated kick or a network timeout or disconnect; a rejoin
+of the same player (S47 is a late-join stand-in, not a rejoin test); timing in a real
+Studio join, where the leave can land before the snapshot starts (that run reports
+`leave-not-mid-snapshot` rather than passing); or Ready spam during a leave (S47 covers
+spam, not a leave).
+
+### What each check is really asking
+
+| Check | Question | Fails as |
+|---|---|---|
+| S39 | Do 3 enemies reach **both** clients with the server's values? | `client_count=Player2:0` = that client's snapshot never arrived |
+| S39 (readonly) | Is a client write refused in debug? | `readonly=NOT-REFUSED` |
+| S40 / S40b | Does a destroy remove the replica *and* clear `getById`? | `dangling>0` = a stale entry survived |
+| S41 | Do instrumented writes stay silent while one alias warns? | `after_instrumented>before` = an instrumented write warned, which is a compiler bug |
+| S42c | Does a recycled pool table arrive as two ids? | `distinct_ids=1` = the second Create was coalesced away |
+| S43 | Is a client write caught at the caller's line? | `readonly=NOT-REFUSED` in debug |
+| S45 | Is every object seen exactly once? | `duplicates>0` = the snapshot arrived twice |
+| S47 | Does a 520-object world span many chunks under Ready spam? | `client_count<520` |
+
+### MANUAL in this session
+
+- **S39** — expand the raised error. The top frame must be **your client script's
+  line**, not `Replication.luau`.
+- **S47** — Ready spam runs automatically (the client fires the Ready remote in a loop
+  for 5 s). Watch for a duplicate replica: none may appear.
+- **S47 (rejoin)** — wait until the server has printed `READY: 2/2 clients ready` (or
+  a `WAITING` line you understand) **before** closing or rejoining a client. Closing
+  a client before the run started tests nothing.
+- **S47 cannot cover a true mid-snapshot disconnect.** `Test > Clients and Servers`
+  starts the server and every client together; there is no "disconnect one client
+  while its snapshot is in flight" button. The 520-object world spans 11 chunks, so
+  the client is observably mid-snapshot for many frames — that is the reproducible
+  stand-in. It does **not** cover a real rejoin, a client that dies mid-batch, or a
+  server that drops a player's state between chunks. Record it as covered-by-proxy,
+  not as passed.
+
+---
+
+# Session B — release, and the grep
+
+**Build:** `mode = release` in `examples/combat/mint.config`, then `mint build`.
+**Attribute:** `ExpectedClients = 1` — set it in the Properties panel.
+**Studio:** `Test > Start` (one player is enough; this session is about what the
+compiled code contains).
+
+```powershell
+# examples/combat/mint.config
+mode = release
+./target/release/mint build examples/combat
+```
+
+### Expected
+
+```
+PROBE build=release debug=false expected_clients=1 only=all
+READY: 1/1 clients ready
+RESULT S41: SKIP the auditor and the shadow table exist only in a debug build
+RESULT S39: PASS ... client_readonly=Player1:local-write
+RESULT S43: PASS ... server_unchanged=true server_audits_delta=0 server_errors_delta=0 client_readonly=Player1:local-write client_local_after_write=Player1:999
+RESULT S43b: PASS ... server_hp=93 client_shown_hp=Player1:93 overwrite=shown
+```
+
+In release a client write is **local only** (D094): the client's value reads 999 after
+the write, the server's value is unchanged, and the next server update overwrites it.
+`local-write` is the verdict input for "the write did not raise", not "the value is
+right". Never trust client memory for server state.
+
+`SKIP` is the point: those checks are *inapplicable* in release, not skipped because
+broken. A `FAIL` for S41 here would mean the auditor still costs time in release.
+
+### The grep — what a release build must not contain
+
+Scoped to the **compiled class files**, not the runtime. The runtime
+(`out/shared/Mint/Replication.luau`) contains the auditor's code on every build — it
+is behind `if debug`, not stripped — so grepping the whole tree reports `desync: ` in
+a release build and looks like a leak. The question is whether the *classes* carry the
+guarded blocks.
+
+```powershell
+$classes = @("examples/combat/out/server/server", "examples/combat/out/client/client")
+$hits = Get-ChildItem -Path $classes -Recurse -Filter *.luau |
+    Select-String -Pattern 'mint:debug','__creationTrace','shadow','dirty = '
+$hits | Format-Table Path, LineNumber, Line -AutoSize
+if ($hits) { "LEAK: debug-only code shipped in release" } else { "clean: no shadow, no auditor state, no creation trace" }
+```
+
+**Release** must print `clean:`. **Debug** must print six or more hits. Run it in both
+before trusting it — if it says `clean` in both, the patterns are wrong and the check
+proves nothing.
+
+And the instrumentation that must **survive** release:
+
+```powershell
+Select-String -Path examples/combat/out/server/server/StudioProbe.luau -Pattern '__rmark\(self' |
+    Measure-Object | Select-Object -ExpandProperty Count
+# expect 3: one per replicated write in Publish (phase, live, ticks)
+```
+
+Note the `\(self` — the file also declares the `local __rmark = ...` helper, so a bare
+`__rmark` count is 4. Three in both modes; zero in release would mean the probe's own
+state does not replicate.
+
+### MANUAL in this session
+
+- **S39 (release)** — the client sets `hp = 999`: no error. The local value then reads
+  999 (a plain-table write; release has no guard, D094). It is never sent to the server.
+- **S43 (release)** — the write does not raise; the RESULT line prints the local value
+  after the write (999) and the server's `server_hp_after` is unchanged (100). The client
+  value diverges from the server until the server next changes that field.
+- **S43b (release)** — after the server's update (`Damage(1, 7)`), the client shows the
+  server's value (93). That is the overwrite: the local 999 is gone.
+
+---
+
+# Session C — release performance
+
+**Build:** release, twice — as shipped, then with `--!native` on the runtime.
+**Attribute:** `ExpectedClients = 1`.
+
+```powershell
+# pass 1, as shipped
+./target/release/mint build examples/combat
+cd examples/combat && rojo serve studio.project.json
+
+# pass 2 -- native. Add `--!native` to runtime/Replication.luau and rebuild, which is
+# the honest version: editing out/ proves the engine's behaviour but not that the
+# build keeps it.
+```
+
+Covers S46 (1,000 objects at 20 Hz) and S48 (10 minutes of churn).
+
+**S46's load runs while its clients measure** — the server starts the 20 Hz loop, then
+sends `Collect`, and only stops the loop after every client has reported. A version
+that finished the load first would have the clients measuring an idle server and
+reporting a healthy frame time that proves nothing.
+
+### Expected
+
+```
+RESULT S46: PASS server_ok=true clients_pass=1 objects=1000 passes=80 writes=80000
+            frames=241 mean_ms=16.68 worst_ms=38.10 client_mean_ms=Player1:16.66 build=release
+```
+
+Record both numbers for both passes:
+
+| pass | server mean | server worst | client mean | client worst |
+|---|---|---|---|---|
+| as shipped | | | | |
+| `--!native` | | | | |
+
+A mean near 16.7 ms is 60 fps and means the load is not the bottleneck. A mean that
+climbs with player count means batches are rebuilt per player rather than once per
+flush. A `worst_ms` above ~50 ms at 1,000 objects is a frame spent building ops; if
+`--!native` does not move it, the cost is allocation, not interpretation.
+
+### S48 — the 10-minute memory check
+
+The probe prepares a 10-object world and records `RESULT S48: MANUAL prepared live=10
+churn=10/s`. Then leave it running for ten minutes and watch
+**View > Developer Console > Memory**. Note the number at t=1 min and t=10 min.
+
+**Registry counts (use these, not only Developer Console).** The probe also prints, at start,
+every minute, and at the window end, `REGISTRY S48 … server roster=N live_objects=M
+tracked_players=… syncing_players=… pooled_available=… churned=…`. Each client prints
+`REGISTRY S48 … client replicas=N` once a minute. `live_objects` = `roster + 1` (the
+`StudioProbe` singleton is a replicated object). Over the run, roster, live_objects,
+tracked_players and pooled_available must stay flat while `churned` climbs by 10 a second.
+A rising live_objects or pooled_available is a leak. Paste the first and last REGISTRY lines.
+**Status:** the Studio run of 2026-11-04 measured process-wide memory only; these registry
+lines have not been run in Studio yet.
+
+`Churn` creates and destroys through the pool, so a steady climb means a destroyed
+record or replica is still referenced — the registries are arrays plus weak tables, so
+this would be a real leak rather than GC pressure. Do not run this in debug: the shadow
+table doubles the per-object cost and the auditor walks every object every few seconds,
+so the profile is not the one users get.
+
+---
+
+# What to paste back
+
+**The PROBE SUMMARY block** from the server pane, and any red error text. That block
+already repeats every `RESULT` and `MANUAL` line plus a `TOTALS:` count, so the rest of
+the log is only needed when something is red.
+
+- Session B: also the output of the PowerShell grep, and the `__rmark` count.
+- Session C: the two frame-time rows and the two memory readings.
+
+If a check prints `FAIL`, the numbers on the same line are the report — paste the line
+rather than summarising it. `RESULT` lines are designed to be diffable between runs.
+
+## Known gaps, stated so they are not mistaken for passes
+
+- **Per-class replication rate is not implemented.** `@replicated(rate=N)` is parsed and
+  recorded, but every class flushes at the server's Heartbeat (D084). S46 therefore
+  measures the un-throttled path; do not read it as a rate-limit test.
+- **`stats().batches` counts messages, not ticks.** A "batches per second" figure derived
+  from it is a message count.
+- **Ready is limited client-side, not server-side** (`READY_INTERVAL = 3`). S47's spam
+  shows the server stays responsive; it does not show a per-player quota, because there
+  is none.
+- **S47's rejoin cannot be automated locally** — see the note in session A.
+- **Not covered by R2 (stated, not passed):** server-initiated kick, network timeouts,
+  same-player rejoin, and a recorded `--!native` comparison for S46. S48's memory check is
+  process-wide; the REGISTRY lines are the precise check and are not yet Studio-verified.

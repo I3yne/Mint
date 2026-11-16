@@ -87,6 +87,9 @@ pub fn init(root: &Path) -> Result<(), String> {
         file.write_all(contents)
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    println!("Initialized Mint project in {}", root.display());
+    println!(
+        "Initialized Mint project in {}",
+        mint_core::paths::display_path(root)
+    );
     Ok(())
 }

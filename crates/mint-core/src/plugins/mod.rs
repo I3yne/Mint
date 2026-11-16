@@ -15,6 +15,9 @@ use std::{
 pub struct Annotation {
     pub name: String,
     pub target: String,
+    /// Also accepted on the class header, for annotations whose arguments
+    /// configure the class as a whole (`@replicated(rate = 10)`).
+    pub class_header: bool,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct ProvidedModule {
@@ -77,8 +80,8 @@ fn read_plugin_file(
         ));
     }
     let base =
-        std::fs::canonicalize(root).map_err(|e| error(config, source, line, e.to_string()))?;
-    let path = std::fs::canonicalize(root.join(relative))
+        crate::paths::canonical(root).map_err(|e| error(config, source, line, e.to_string()))?;
+    let path = crate::paths::canonical(&root.join(relative))
         .map_err(|e| error(config, source, line, format!("plugin file '{name}': {e}")))?;
     if !path.starts_with(&base) {
         return Err(error(
@@ -116,6 +119,7 @@ fn builtin(name: &str) -> Option<Plugin> {
             vec![Annotation {
                 name: "component".into(),
                 target: "class".into(),
+                class_header: false,
             }],
             BTreeMap::from([(
                 "epilogue".into(),
@@ -130,10 +134,16 @@ fn builtin(name: &str) -> Option<Plugin> {
                 Annotation {
                     name: "remote".into(),
                     target: "func".into(),
+                    class_header: false,
                 },
                 Annotation {
                     name: "replicated".into(),
+                    // Valid on a field, and on the class header for options
+                    // (`@replicated(rate = 10)`), which is the form the plan's
+                    // §3.1 shows. The schema keeps them apart: field
+                    // annotations live on `Field`, header ones on the class.
                     target: "field".into(),
+                    class_header: true,
                 },
             ],
             BTreeMap::new(),
@@ -254,6 +264,7 @@ fn parse_plugin(root: &Path, expected: &str) -> Result<Plugin> {
             plugin.annotations.push(Annotation {
                 name: name.into(),
                 target: target.into(),
+                class_header: false,
             });
         }
     }
@@ -448,6 +459,8 @@ impl PluginSet {
                     annotations: vec![],
                     annotation_args: Default::default(),
                     line: 1,
+                    replication_index: None,
+                    inferred_type: None,
                 });
                 class.fields.push(crate::skeleton::FieldDecl {
                     name: added.name.clone(),

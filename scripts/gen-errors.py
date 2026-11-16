@@ -68,4 +68,5 @@ if '--check' in sys.argv:
     if not doc.exists() or doc.read_text() != expected:
         raise SystemExit('docs/ERRORS.md is stale; run scripts/gen-errors.py')
 else:
-    doc.write_text(expected)
+    # newline="" keeps LF on Windows; docs/ERRORS.md is compared byte-for-byte.
+    doc.write_text(expected, newline="")

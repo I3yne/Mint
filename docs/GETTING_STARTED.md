@@ -17,6 +17,14 @@ rojo build examples/combat/default.project.json -o combat.rbxlx
 
 Open `combat.rbxlx` in Studio or sync `examples/combat/default.project.json` with Rojo. The project puts shared modules in ReplicatedStorage, server code in ServerScriptService and client code in StarterPlayerScripts. The generated bootstrap starts registered phases. Follow `STUDIO_TODO.md` S24 for an interactive test. The headless `examples/combat/run.luau` uses mocks; it is not a Roblox integration test.
 
+For state that every client should see, annotate a field in a `@server` class with
+`@replicated` (same plugin). `examples/combat` is the worked example: a pooled `Enemy`
+with hit points, a state enum, a position and a loot list, and a client view built on
+`Enemy.onEach`. The client's copy is read-only, arrivals and changes arrive as signals,
+and a `replicate(field)` call tells the runtime about a table that was mutated in
+place. See the Replicated fields section of [LANGUAGE.md](LANGUAGE.md) for the rules and
+[REPLICATION_R2.md](REPLICATION_R2.md) for the design and the limits.
+
 For networking, `examples/shop` is the smallest complete game: a `@server` class with a client-to-server event, a request and a server-to-client call, and a `@client` class that shows a message to one player, to everyone, and to everyone but one. Add `plugins = replication` to `mint.config` and annotate `static func`s with `@remote`; see the Remotes section of [LANGUAGE.md](LANGUAGE.md). `scripts/check-replication.sh` builds that example, analyzes every generated file under both solvers, and runs its Lune harness, which drives the server and client halves of `runtime/Net.luau` against one fake `ReplicatedStorage`.
 
 To create your own project, run `mint init my-game`, edit `my-game/mint.config` and `my-game/default.project.json`, and put `.mint` files under `my-game/src`. Use `mint build my-game --watch` while editing. `mint check my-game --message-format json` is available for editor integration; `mint schema path/to/File.mint`, `mint map path/to/generated.luau:line:column`, and `mint explain MINT0311` help investigate issues. `mint build my-game --mode release` selects release behavior; debug is useful for lifecycle and scheduler diagnostics.

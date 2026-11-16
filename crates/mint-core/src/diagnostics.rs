@@ -88,7 +88,10 @@ impl Diagnostic {
             severity: Severity::Error,
             message: message.into(),
             fix: fix.into(),
-            file: file.as_ref().display().to_string(),
+            // The one place a diagnostic's path becomes text. `paths::display`
+            // drops a Windows verbatim prefix and normalises separators, so a
+            // diagnostic never shows `\\?\C:\...` or `C:\...\src/a.mint`.
+            file: crate::paths::display_path(file.as_ref()),
             span,
             related: Vec::new(),
         }

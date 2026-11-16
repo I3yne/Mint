@@ -19,6 +19,7 @@ fn source(name: &str) -> Option<&'static str> {
         "Maid" => include_str!("../../../runtime/Maid.luau"),
         "Signal" => include_str!("../../../runtime/Signal.luau"),
         "Net" => include_str!("../../../runtime/Net.luau"),
+        "Replication" => include_str!("../../../runtime/Replication.luau"),
         "vendor/Trove" => include_str!("../../../vendor/trove/init.luau"),
         "vendor/SignalPlus" => include_str!("../../../vendor/signalplus/source/init.luau"),
         _ => return None,
@@ -74,7 +75,16 @@ pub fn collect_with(
         for dep in dependencies {
             pending.push(dep.as_str().ok_or_else(|| error(&name))?.to_owned());
         }
-        let mut content = source(&name).ok_or_else(|| error(&name))?.to_owned();
+        // `include_str!` bakes in whatever the checkout had. `.gitattributes`
+        // pins the runtime sources to LF, but a clone made before that existed
+        // keeps CRLF in its working tree -- and then every generated project gets
+        // runtime modules with CRLF, and the `require` rewrites below stop
+        // matching (they are literal substrings of one line, so a trailing `\r`
+        // is harmless for them, but a file whose every line ends in CR would ship
+        // a `\r` into Studio). Normalise once, here, so output never depends on
+        // how the compiler checkout looked.
+        let raw = source(&name).ok_or_else(|| error(&name))?;
+        let mut content = crate::paths::normalise_text(raw);
         if lune && name == "Mint" {
             content = content.replace("require(script.Parent.Signal)", "require(\"./Signal\")");
         }
@@ -92,6 +102,14 @@ pub fn collect_with(
                 "require(script.Parent.vendor.SignalPlus)",
                 "require(\"./vendor/SignalPlus\")",
             );
+        }
+        if lune && name == "Replication" {
+            // `Replication` now creates the generated facades' class signals, so it
+            // joins the closure that needs `Signal` -- and under Lune every
+            // `script.Parent` has to become a relative path. Without this the
+            // module loads and `Signal` is a plain require of a Lua path that does
+            // not exist yet, so `Signal.new()` is a nil call at the first facade.
+            content = content.replace("require(script.Parent.Signal)", "require(\"./Signal\")");
         }
         if native_scheduler && name == "Scheduler" && !content.contains("--!native") {
             // The module starts with a bundle comment then `--!strict`. Native has

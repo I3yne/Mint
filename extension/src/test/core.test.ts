@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSchema, visible, type MintSchema } from '../core/schema';
-import { annotationCompletion, connectCompletion, planConnect, remoteCompletion } from '../core/completion';
+import { annotationCompletion, connectCompletion, planConnect, remoteCompletion, replicaCompletion } from '../core/completion';
 import { diagnosticMessage, parseDiagnostics, utf16Column } from '../core/diagnostics';
 import { parseTrace, resolveRojoPath } from '../core/navigation';
 import { fieldTokens, isBareReference } from '../core/semantic';
@@ -309,6 +309,18 @@ test('@remote(...) completes its argument names and the to value', () => {
   assert.equal(annotationCompletion('@server', 7), undefined);
 });
 
+test('@replicated(...) completes its two class options', () => {
+  // The header form takes rate and chunk; a field form takes nothing, so these
+  // keys have no other discoverable spelling in the editor.
+  const both = annotationCompletion('@replicated()', 12);
+  assert.deepEqual(both?.items.map((item) => item.name), ['rate', 'chunk']);
+  const partial = annotationCompletion('@replicated(ch', 14);
+  assert.deepEqual(partial?.items.map((item) => item.name), ['chunk']);
+  assert.equal(partial?.replaceStart, 12);
+  // The field spelling is bare: nothing is offered after it.
+  assert.equal(annotationCompletion('@replicated ', 12), undefined);
+});
+
 // --- BUG K: `Shop.` inside Hud.mint offered Hud's own remotes -----------------
 //
 // The provider used to pass the current file's schema to `remoteCompletion`
@@ -519,6 +531,72 @@ test('BUG K end to end: the provider flow with real `mint schema` JSON', () => {
   assert.ok(sameFile(index[1].fsPath, '.\\examples\\shop\\src\\server\\Shop.mint', root));
 });
 
+test('`Enemy.` on the client offers the replica API, and on the server nothing', () => {
+  // Shape taken from the real thing: `mint schema src/server/Enemy.mint` on the
+  // R2 fixture prints `annotations: []` on the header with no replication class
+  // key (it indexes one file and never builds the IR), and marks each field with
+  // `annotations: ["replicated"]`. Keying off the key instead of the annotations
+  // would silently offer nothing.
+  const enemy = parseSchema(JSON.stringify({
+    schemaVersion: 1, name: 'Enemy', file: 'src/server/Enemy.mint', side: 'server',
+    explicitSide: true, parent: 'Object', className: 'Enemy', tags: [], dynamicTags: false,
+    trackedTags: [], annotations: [], annotationArgs: {}, signals: [], ons: [], usesMaid: false,
+    fields: [
+      { name: 'hp', type: 'number', private: false, static: false, reactive: false, line: 5, annotations: ['replicated'] },
+      { name: 'loot', type: '{string}', private: false, static: false, reactive: false, line: 6, annotations: ['replicated'] },
+      { name: 'scratch', type: 'number', private: false, static: false, reactive: false, line: 7, annotations: [] },
+    ],
+    methods: [],
+  }));
+  const plan = replicaCompletion('    Enemy.', 10, enemy, 'client')!;
+  const names = plan.items.map((item) => item.name);
+  // The facade's six fixed members first, then the replicated fields.
+  assert.deepEqual(names, ['getAll', 'getById', 'count', 'onEach', 'Added', 'Removed', 'hp', 'loot']);
+  // `scratch` is not replicated, so it is not on a replica.
+  assert.ok(!names.includes('scratch'));
+  assert.equal(plan.className, 'Enemy');
+  assert.equal(plan.replaceStart, 10);
+  // Typing prunes, and the replacement range covers exactly what was typed.
+  const partial = replicaCompletion('    Enemy.getB', 14, enemy, 'client')!;
+  assert.deepEqual(partial.items.map((item) => item.name), ['getById']);
+  assert.equal(partial.replaceStart, 10);
+  // The replica API is client-only: on a server file `Enemy` is the class.
+  assert.equal(replicaCompletion('    Enemy.', 10, enemy, 'server'), undefined);
+  // A client class is not a replicated class.
+  const hud = parseSchema(JSON.stringify({
+    ...JSON.parse(JSON.stringify(enemy)), name: 'Hud', side: 'client', className: 'Hud',
+    fields: [], methods: [],
+  }));
+  assert.equal(replicaCompletion('    Hud.', 8, hud, 'client'), undefined);
+});
+
+test('`Enemy.` resolves through the index for a class with no remotes at all', () => {
+  // The replica API must not depend on the class declaring a remote: a class
+  // that only replicates is the normal case in the R2 examples, and the index
+  // ranking used to prefer a class "that has remotes", which a replicated-only
+  // class never does. Nothing here should need a remote to be found.
+  const enemy = parseSchema(JSON.stringify({
+    schemaVersion: 1, name: 'Enemy', file: 'examples\\combat\\src\\server\\Enemy.mint', side: 'server',
+    explicitSide: true, parent: 'Object', className: 'Enemy', tags: [], dynamicTags: false,
+    trackedTags: [], annotations: [], annotationArgs: {}, signals: [], ons: [], usesMaid: false,
+    fields: [
+      { name: 'hp', type: 'number', private: false, static: false, reactive: false, line: 5, annotations: ['replicated'] },
+    ],
+    methods: [],
+  }));
+  const view = parseSchema(JSON.stringify({
+    schemaVersion: 1, name: 'EnemyView', file: 'examples\\combat\\src\\client\\EnemyView.mint', side: 'client',
+    explicitSide: true, parent: 'Object', className: 'EnemyView', tags: [], dynamicTags: false,
+    trackedTags: [], annotations: [], annotationArgs: {}, signals: [], ons: [], usesMaid: false,
+    fields: [], methods: [],
+  }));
+  const index = [{fsPath: 'examples\\combat\\src\\server\\Enemy.mint', schema: enemy}];
+  const resolved = resolveRemoteClass('Enemy', view, index, 'examples\\combat');
+  assert.equal(resolved.schema?.className, 'Enemy');
+  const plan = replicaCompletion('Enemy.', 6, resolved.schema!, view.side)!;
+  assert.ok(plan.items.map((item) => item.name).includes('onEach'));
+});
+
 test('every spelling `mint schema` has produced normalises to one path', () => {
   // Measured, not invented: the owner's Windows output is `.\\examples\\…`, this
   // project's Linux output is `examples/…`, and an editor URI is `C:/…`. All
@@ -535,4 +613,53 @@ test('every spelling `mint schema` has produced normalises to one path', () => {
   for (const spelling of spellings) assert.equal(normalisePath(spelling, root), expected, spelling);
   // A different file must not collide, or the index would pick the wrong class.
   assert.notEqual(normalisePath('.\\examples\\shop\\src\\client\\Hud.mint', root), expected);
+});
+
+test('a drive-letter path with a colon parses as file, line and column', () => {
+  // The colon in `C:` is a separator candidate for any naive `split(':')`, so the
+  // drive letter, the line and the column are three colons in one line. VS Code
+  // opened a file literally named `C` before this was pinned down.
+  assert.deepEqual(
+    parseTrace('C:\\Users\\w\\proj\\src\\Enemy.mint:26:5'),
+    { path: 'C:\\Users\\w\\proj\\src\\Enemy.mint', line: 26, column: 5 },
+  );
+  // Line only, no column: the column defaults to 1 and must not eat the drive.
+  assert.deepEqual(
+    parseTrace('C:\\Users\\w\\proj\\src\\Enemy.mint:26'),
+    { path: 'C:\\Users\\w\\proj\\src\\Enemy.mint', line: 26, column: 1 },
+  );
+  // The gnu-format line `mint check` prints, with trailing error text.
+  assert.deepEqual(
+    parseTrace('C:\\Users\\w\\proj\\src\\Enemy.mint:26:5: error: bad'),
+    { path: 'C:\\Users\\w\\proj\\src\\Enemy.mint', line: 26, column: 5 },
+  );
+  // A bare UNC path with a colon-free file name still splits on its coordinates.
+  assert.deepEqual(
+    parseTrace('\\\\server\\share\\src\\Enemy.mint:7:2'),
+    { path: '\\\\server\\share\\src\\Enemy.mint', line: 7, column: 2 },
+  );
+  // A path with no coordinates at all is not a location.
+  assert.equal(parseTrace('C:\\Users\\w\\proj\\src\\Enemy.mint'), undefined);
+});
+
+test('a verbatim path normalises to the same file as its plain spelling', () => {
+  // `fs.realpathSync` returns `\\?\C:\...` on Windows. Treating that as a UNC
+  // path made it normalise to `//?/c:/...`, which matched no other spelling of
+  // the same file -- so a diagnostic's path never equalled a workspace path.
+  assert.equal(normalisePath('\\\\?\\C:\\proj\\src\\Enemy.mint'), 'c:/proj/src/enemy.mint');
+  assert.equal(normalisePath('\\\\?\\C:\\proj\\src\\Enemy.mint'), normalisePath('C:\\proj\\src\\Enemy.mint'));
+  // The verbatim spelling of a UNC path is `\\?\UNC\srv\share\x`, not `\\?\srv...`.
+  assert.equal(normalisePath('\\\\?\\UNC\\srv\\share\\x.mint'), normalisePath('\\\\srv\\share\\x.mint'));
+  assert.equal(normalisePath('\\\\?\\UNC\\srv\\share\\x.mint'), '//srv/share/x.mint');
+  // Mixed separators in the same string, which is what a `join("src/X")` produces.
+  assert.equal(normalisePath('C:\\proj\\src/Enemy.mint'), normalisePath('C:/proj/src/Enemy.mint'));
+});
+
+test('the file a diagnostic names is the file the workspace has open', () => {
+  // The whole point of the two fixes above: a diagnostic whose path came from a
+  // canonicalised Windows path must compare equal to the editor's fsPath.
+  const diagnosticPath = '\\\\?\\C:\\Users\\w\\proj\\examples\\combat\\src\\server\\Enemy.mint';
+  const editorPath = 'C:/Users/w/proj/examples/combat/src/server/Enemy.mint';
+  assert.ok(sameFile(diagnosticPath, editorPath));
+  assert.equal(normalisePath(diagnosticPath), normalisePath(editorPath));
 });

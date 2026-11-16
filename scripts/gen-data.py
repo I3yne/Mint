@@ -6,7 +6,9 @@ DUMP = ROOT / "spikes/roblox/API-Dump.json"
 OUT = ROOT / "data"
 
 def write(name, value):
-    (OUT / name).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n")
+    # newline="" so Windows does not turn every LF into CRLF: `check-data.sh`
+    # compares these files byte-for-byte, and they are LF in the index.
+    (OUT / name).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", newline="")
 
 def main():
     OUT.mkdir(exist_ok=True)
@@ -89,6 +91,6 @@ def main():
     globals_set |= {c["Name"] for c in classes if "Service" not in c.get("Tags",[]) and not any(t in c.get("Tags",[]) for t in ["NotCreatable","Deprecated"])}
     globals_set |= {e["Name"] for e in dump.get("Enums",[])}
     write("reserved-globals.json", {"provenance":provenance,"names":sorted(globals_set)})
-    write("keywords.json", {"schemaVersion":1,"contextual":True,"headers":["extends","className","name","tags","dynamic","tracked","pooled","service"],"declarations":["var","func","private","static","override","reactive","signal","on","enum","struct"],"body":["is","match","case"],"order":["before","after","priority"],"annotations":["server","client","ready"],"reservedPluginAnnotations":["remote","replicated","component"],"luau":["and","break","do","else","elseif","end","false","for","function","if","in","local","nil","not","or","repeat","return","then","true","until","while","continue","type","export"],"note":"Contextual keywords remain valid identifiers outside their declaration positions."})
+    write("keywords.json", {"schemaVersion":1,"contextual":True,"headers":["extends","className","name","tags","dynamic","tracked","pooled","service"],"declarations":["var","func","private","static","override","reactive","signal","on","enum","struct"],"body":["is","match","case","replicate"],"order":["before","after","priority"],"annotations":["server","client","ready"],"reservedPluginAnnotations":["remote","replicated","component"],"luau":["and","break","do","else","elseif","end","false","for","function","if","in","local","nil","not","or","repeat","return","then","true","until","while","continue","type","export"],"note":"Contextual keywords remain valid identifiers outside their declaration positions."})
     print("Generated events, services, sides, instance classes, reserved globals and keywords.")
 if __name__ == "__main__": main()

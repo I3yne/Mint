@@ -263,7 +263,7 @@
     },
     {
       "name": "keyword.control.mint",
-      "match": "\\b(?:className|override|priority|reactive|dynamic|extends|private|service|tracked|before|pooled|signal|static|struct|after|match|case|enum|func|name|tags|var|is|on)\\b"
+      "match": "\\b(?:className|replicate|override|priority|reactive|dynamic|extends|private|service|tracked|before|pooled|signal|static|struct|after|match|case|enum|func|name|tags|var|is|on)\\b"
     },
     {
       "include": "source.luau"
