@@ -525,6 +525,13 @@
     "example": "func Touch(other)\n    other.hp = 0"
   },
   {
+    "code": "MINT1301",
+    "title": "Component is a reserved base name",
+    "explanation": "Component is reserved as the compile-time composition base and cannot be a project className.",
+    "fix": "Choose another className. Tagged instance binding continues to use @component and ComponentService.",
+    "example": "className Component"
+  },
+  {
     "code": "MINT9001",
     "title": "Runtime or vendor unavailable",
     "explanation": "A required runtime module or owner-supplied vendor library is missing.",

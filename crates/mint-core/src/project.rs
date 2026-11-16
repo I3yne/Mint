@@ -30,6 +30,17 @@ pub struct ProjectIndex {
 impl ProjectIndex {
     pub fn insert(&mut self, class: ProjectClass) -> std::result::Result<usize, Diagnostics> {
         if let Some(name) = class.schema.class_name.as_ref() {
+            if name == "Component" {
+                return Err(Diagnostic::error(
+                    "MINT1301",
+                    &class.schema.file,
+                    &class.source,
+                    class.declaration.clone(),
+                    "'Component' is reserved as the composition base class",
+                    "rename this class; tagged instance binding still uses @component and ComponentService",
+                )
+                .into());
+            }
             if reserved_globals().contains(name.as_str()) {
                 return Err(Diagnostic::error(
                     "MINT0111",

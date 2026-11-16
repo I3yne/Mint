@@ -1392,3 +1392,9 @@ list, isolated errors; unit tests in both modes, dual-solver scheduler check and
 negative control pass. Compiler lowering, dependency lifecycle, shutdown, static
 reactivity and e2e remain. Next: design/implement System header and lowering without
 changing ordinary class semantics.
+
+### T3 — name reservation (partial)
+`className Component` now reports MINT1301 at the declaration; the renamed tagged
+fixture still passes. Removing the reservation makes the location test fail (negative
+control). The mixin base and `@component` conflict diagnostic remain unimplemented.
+Next: T1 System compiler and lifecycle.

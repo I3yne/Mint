@@ -1588,6 +1588,19 @@ mod tests {
         assert_eq!(e.0[0].code, "MINT0601");
     }
     #[test]
+    fn component_name_is_reserved_at_its_declaration() {
+        let sources = vec![input("Tagged.mint", "-- comment\nclassName Component\n")];
+        let errors = index_sources(&sources, Some(Side::Shared)).unwrap_err();
+        let error = &errors.0[0];
+        assert_eq!(error.code, "MINT1301");
+        assert_eq!(error.span.line, 2);
+        assert_eq!(error.span.column, 11);
+        assert!(error.message.contains("reserved"));
+        assert!(error.fix.contains("@component"));
+        let allowed = vec![input("Tagged.mint", "className TaggedEnemy\n")];
+        assert!(index_sources(&allowed, Some(Side::Shared)).is_ok());
+    }
+    #[test]
     fn rejects_side_and_depth() {
         let sources = vec![
             input("A.mint", "@server\nclassName Alpha\n"),
