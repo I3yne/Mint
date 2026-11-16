@@ -185,7 +185,7 @@
     "code": "MINT0601",
     "title": "Project dependency cycle",
     "explanation": "Imports or inheritance create a dependency cycle.",
-    "fix": "Break the cycle or move shared definitions to another module.",
+    "fix": "Split shared state into a third System or module, or communicate by signal to break the cycle.",
     "example": "A imports B, B imports A"
   },
   {

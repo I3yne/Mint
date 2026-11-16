@@ -921,17 +921,17 @@ Owner ran the Studio pack on Studio 0.745.0.7451137 (Windows). Results as report
 **Plan items verified in Studio:** the rows above only. Everything else in P0–P8 is green in the
 harness (`check-all.sh`) and is not claimed as Studio-verified.
 
-**S48 registry counts (added after the Studio run, harness-only).** The probe prints
+**S48 registry counts.** The probe prints
 `REGISTRY S48 … server roster=N live_objects=M tracked_players=… syncing_players=… pooled_available=… churned=…`
 at start, every minute, and at the window end, and each client prints `client replicas=N`.
 `live_objects` is `roster + 1`: the `StudioProbe` singleton is itself a replicated object, so
 `live_objects=11` with `roster=10` is correct. Offline harness (`ONLY=S48 CLIENTS=1 S48_WINDOW=130`):
 roster 10, live 11, tracked 1, pooled_available 6 flat; churned 600/min; client replicas 10.
-`check-session.sh` step 12 gates this. **Not yet run in Studio.**
+`check-session.sh` step 12 gates this. The owner subsequently reported a 10-minute Studio run: churned=6000, roster=10, live_objects=11 (including the replicated probe singleton), tracked_players=1, pooled_available=990 flat, and client replicas=10 flat. Process memory +8–10 MB is noise; no leak shown.
 
 **Not covered by any R2 check:** server-initiated kick, network timeouts, same-player rejoin
 (S47 is a late-join stand-in), and a `--!native` comparison (not recorded). S48 is process-wide;
-the registry lines are the precise check and are still awaiting a Studio run.
+the registry lines are the more precise check and were flat in the owner-reported run.
 
 **Resume point: merge PR #3** (`arena/d81e55f3-mint-extension`) into `main`, after the PR's checks
 are green on the owner's side. Nothing else is open in R2.
@@ -1366,3 +1366,12 @@ the access kept, so the control still reproduces the Session A `Startup` failure
 - **Not covered by S47b.** Server-initiated kicks, network timeouts, a same-player rejoin,
   and Ready spam during a leave. S47 is still a late-join stand-in, not a rejoin test.
 
+
+
+## Round 3
+
+### T0 — reconciliation in progress
+Remote main at 9343409 contains Round 1 R0–R8 and Round 2 P0–P8 (merged PR #3).
+Recorded owner-reported S41/S44 and S48 results; see D098–D100. The first fresh-checkout gate failed: check-builtins-runtime runs the complete harness before combat is built, so its facade test cannot read generated files. Moved the build before that first invocation. The clean checkout failure is the negative control; rerunning `scripts/check-all.sh` passed, including debug/release probe harness and controls A–H. Toolchain is sandbox fallback: Rust 1.97.0, Lune 0.10.5, Rojo 7.7.0, luau-lsp 1.70.1 and Git-source Cargo vendor override, not the pinned owner toolchain.
+### T1–T9
+Not complete. T1: updated the existing MINT0601 cycle advice and added a code/line/column assertion; System support remains unimplemented. T7: drafted Windows instructions; native Windows and watch behavior remain unverified. T6: drafted `docs/REPLICATION_NEXT.md`; per-class rate and reporting remain unimplemented. T2–T5 and T8–T9 not implemented.

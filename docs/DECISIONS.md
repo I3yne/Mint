@@ -1358,3 +1358,41 @@ a budget stops it). Runtime: `replication.test.luau` P7 (removing the state drop
 three checks). Real path: removing the `departedExpected` term makes the S47b session stall in
 WAITING. Harness: `S47B_CONTROL=stay` (the leaver never leaves) gives PARTIAL with
 `reason=leaver-did-not-leave`, and `check-session.sh` requires it.
+
+
+## D098: Separate tagged instance binding from Component mixins
+
+Keep the embedded `@component("Tag")` plugin and `ComponentService` (Studio S22);
+call it tagged instance binding in Round 3 docs. Reserve `Component` as the mixin base
+and reject the annotation on a mixin. `data/reserved-globals.json` has no exact
+`Component`; the plugin provides `ComponentService`, not `Component`; `component` is
+a reserved plugin annotation in `data/keywords.json`, not the base name. The existing
+CLI test uses `className Component` and must be migrated when the reservation is added.
+No plugin rename is needed. These are design decisions, not implemented functionality.
+
+## D099: Component replication is host-owned
+
+Disallow `@replicated var` in components; allow reactive fields and reads of a required
+field replicated by the host. Reject writes to that field at the use site, directing the
+author to a host-implemented `requires func`. Replication uses per-host field indices and
+bit positions; component modules compile separately, so uninstrumented writes desync.
+T3 must test the rule and measure any name-keyed alternative against `__rmark` before
+changing it. Arena must show host-owned replicated hp and a required host function.
+
+## D100: System cycles remain errors
+
+Use existing MINT0601 with the complete cycle path and advice to split shared state into
+a third System or communicate by signal. No lazy references in Round 3. The existing
+project cycle checker already emits a file path cycle, but its advice and a precise
+location fixture need work. `Mint.onStarted` exists in `runtime/Mint.luau`, and the
+Classes registry is generated (CLI vertical-slice test); neither is recommended as an
+escape hatch here.
+
+
+## D101: Build combat before the first full runtime harness
+
+A clean checkout's `check-all.sh` failed because `check-builtins-runtime.sh` runs all
+runtime tests, including the generated combat facade, before the later combat build.
+Move that build ahead of the first reader. The initial missing-output failure is the
+negative control; the complete suite passed after the ordering change. This is a gate
+ordering fix, not a claim of additional Studio verification.

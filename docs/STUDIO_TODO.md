@@ -1795,7 +1795,7 @@ file's `mode` line is not what decides this session.
 **Attribute:** `ExpectedClients = 2` (the default).
 **Studio:** `Test > Clients and Servers`, **2 players**, **Start**.
 
-Covers S39, S40, S41, S42, S43 (debug half), S45, S47.
+Covers S39, S40, S41, S42, S43 (debug half), S45, S47. The owner reported Session A passing S41, including the alias warning: this also covers the original R2 plan’s S44 auditor intent. The original plan’s S41 late-join check corresponds instead to probe S47, a snapshot stand-in, not an actual rejoin.
 
 ### What you will see while it waits
 
@@ -2062,8 +2062,10 @@ tracked_players=… syncing_players=… pooled_available=… churned=…`. Each 
 `StudioProbe` singleton is a replicated object). Over the run, roster, live_objects,
 tracked_players and pooled_available must stay flat while `churned` climbs by 10 a second.
 A rising live_objects or pooled_available is a leak. Paste the first and last REGISTRY lines.
-**Status:** the Studio run of 2026-11-04 measured process-wide memory only; these registry
-lines have not been run in Studio yet.
+**Owner-reported registry run:** 6000 churned in 10 minutes; roster=10, live_objects=11
+(including the replicated probe singleton), tracked_players=1, pooled_available=990 flat,
+and client replicas=10 flat. Process memory rose 8–10 MB, noise at this scale; no leak
+was shown. Registry counts are stronger evidence than process memory, not proof of no leaks.
 
 `Churn` creates and destroys through the pool, so a steady climb means a destroyed
 record or replica is still referenced — the registries are arrays plus weak tables, so
@@ -2098,4 +2100,4 @@ rather than summarising it. `RESULT` lines are designed to be diffable between r
 - **S47's rejoin cannot be automated locally** — see the note in session A.
 - **Not covered by R2 (stated, not passed):** server-initiated kick, network timeouts,
   same-player rejoin, and a recorded `--!native` comparison for S46. S48's memory check is
-  process-wide; the REGISTRY lines are the precise check and are not yet Studio-verified.
+  process-wide; the owner-reported registry counts above remained flat.

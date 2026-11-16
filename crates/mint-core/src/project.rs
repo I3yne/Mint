@@ -188,7 +188,7 @@ impl ProjectIndex {
                             let class = &index.classes[node];
                             errors.push(Diagnostic::error("MINT0601", &class.schema.file, &class.source,
                                 class.declaration.clone(), format!("cyclic class imports: {cycle}"),
-                                "move shared dependencies into a separate module to break the cycle"));
+                                "split shared state into a third System or module, or communicate by signal to break the cycle"));
                         }
                         _ => {}
                     }
@@ -277,6 +277,11 @@ mod tests {
         let errors = p.check_cycles();
         assert_eq!(errors.0.len(), 1);
         assert_eq!(errors.0[0].code, "MINT0601");
+        assert_eq!(errors.0[0].file, "bar.mint");
+        assert_eq!(errors.0[0].span.line, 1);
+        assert_eq!(errors.0[0].span.column, 1);
+        assert!(errors.0[0].fix.contains("third System"));
+        assert!(errors.0[0].fix.contains("signal"));
         assert!(
             errors.0[0]
                 .message

@@ -29,6 +29,11 @@ bash scripts/check-schedule-e2e.sh
 bash scripts/check-startup.sh
 bash scripts/check-tags.sh
 bash scripts/check-data.sh
+# check-builtins-runtime runs the complete runtime harness, including the facade
+# test that reads generated combat output. Build before its first invocation, not
+# just before the later standalone runtime run (fresh checkouts have no out/).
+cargo build -q -j2 --bin mint
+"$CARGO_TARGET_DIR/debug/mint" build examples/combat --mode debug >/dev/null
 bash scripts/check-builtins-runtime.sh
 bash scripts/check-builtins-e2e.sh
 bash scripts/check-pool.sh
@@ -36,11 +41,6 @@ bash scripts/check-plugins.sh
 bash scripts/check-input.sh
 bash scripts/check-component.sh
 bash scripts/check-bench-paths.sh
-# The runtime harness reads examples/combat/out/ (the replica facade, the generated
-# MintSchedule). Build it here, in this run, rather than trusting an out/ left by an
-# earlier build: on a fresh checkout the harness failed with ENOENT before this line.
-cargo build -q -j2 --bin mint
-"$CARGO_TARGET_DIR/debug/mint" build examples/combat --mode debug >/dev/null
 if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
 if [[ -f scripts/check-replication.sh ]]; then bash scripts/check-replication.sh; fi
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi

@@ -233,7 +233,7 @@ reader must re-run before trusting; `[ ]` not done.
   - S46 performance: 1,000 objects changing every tick at 20 Hz, server frame time and client apply time; `--!native` comparison;
   - S47 player leaving mid-snapshot and rejoining; `Ready` spam rejected;
   - S48 memory growth over 10 minutes of create/destroy churn.
-  **Studio-verified (owner, 2026-11-04):** S46 and S47b; Session A and B counts; S48 process-wide memory flat. Not Studio-verified: the S48 REGISTRY counts (harness only), S41 (not reported), server kick, timeouts, same-player rejoin, `--!native` comparison.
+  **Studio-verified (owner):** Session A passed the actual probe S41 auditor check, including the alias warning (the S44 intent); the original plan S41 late-join snapshot corresponds to probe S47, a 520-object stand-in rather than a real rejoin. S46 and S47b and Session A/B counts were reported. S48 registry run: 6000 churned in 10 minutes, roster 10, live_objects 11 (including the replicated probe singleton), tracked_players 1, pooled_available 990 flat, client replicas 10 flat; process memory +8–10 MB is noise, with no leak shown. Not covered: server kick, timeouts, same-player rejoin, `--!native` comparison.
 **Accept:** final `scripts/check-all.sh` green on the owner's tool versions.
 
 ---
