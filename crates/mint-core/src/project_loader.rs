@@ -46,6 +46,65 @@ pub fn index_sources_with_plugins(
                 annotation_ranges: vec![],
             }
         };
+        // Reject instance-only System headers before resolving the builtin base.
+        // Full System lowering is still separate; these checks prevent invalid
+        // programs from being mistaken for a missing parent in the meantime.
+        if class.header.schema.parent == "System" {
+            if class.header.pooled
+                || !class.header.schema.tags.is_empty()
+                || class.header.schema.dynamic_tags
+                || !class.header.schema.tracked_tags.is_empty()
+            {
+                let tokens = crate::lexer::tokenize(path, source)?;
+                let (word, code, message) = if class.header.pooled {
+                    (
+                        "pooled",
+                        "MINT1401",
+                        "a System is a singleton and cannot be pooled",
+                    )
+                } else {
+                    (
+                        "tags",
+                        "MINT1402",
+                        "a System is a singleton and cannot have instance tags",
+                    )
+                };
+                let span = tokens
+                    .iter()
+                    .find(|token| {
+                        !token.trivia
+                            && token.text == word
+                            && token.span.start < class.header.member_offset
+                    })
+                    .map(|token| token.span.clone())
+                    .unwrap_or_default();
+                return Err(Diagnostic::error(
+                    code,
+                    path,
+                    source,
+                    span,
+                    message,
+                    "remove this instance-only header from the System",
+                )
+                .into());
+            }
+            if class.header.schema.side != Side::Server
+                && let Some(handler) = class
+                    .functions
+                    .iter()
+                    .find(|f| f.handler && f.name == "Shutdown")
+            {
+                return Err(Diagnostic::error(
+                    "MINT1403",
+                    path,
+                    source,
+                    Span::new(source, handler.header.start, handler.header.end),
+                    "System Shutdown runs on the server, not the client",
+                    "move the shutdown handler to a server System or remove it",
+                )
+                .into());
+            }
+        }
         // Validate composition-specific prohibitions before parent resolution:
         // the mixin base is compiler-owned and must not be mistaken for the
         // unrelated tagged-instance plugin, nor own host-indexed wire fields.
@@ -1628,6 +1687,34 @@ mod tests {
         ];
         let e = index_sources(&sources, Some(Side::Shared)).unwrap_err();
         assert_eq!(e.0[0].code, "MINT0601");
+    }
+    #[test]
+    fn system_instance_headers_and_client_shutdown_are_rejected_at_source() {
+        for (source, code, line, col) in [
+            ("extends System\npooled 5\n", "MINT1401", 2, 1),
+            ("extends System\ntags Enemy\n", "MINT1402", 2, 1),
+            (
+                "@client\nextends System\non Shutdown()\nend\n",
+                "MINT1403",
+                3,
+                1,
+            ),
+            ("extends System\non Shutdown()\nend\n", "MINT1403", 2, 1),
+        ] {
+            let errors =
+                index_sources(&[input("SystemTest.mint", source)], Some(Side::Shared)).unwrap_err();
+            assert_eq!(errors.0[0].code, code);
+            assert_eq!(errors.0[0].span.line, line);
+            assert_eq!(errors.0[0].span.column, col);
+        }
+        // The checks do not apply to ordinary tagged or pooled classes.
+        assert!(
+            index_sources(
+                &[input("Enemy.mint", "tags Enemy\npooled 5\n")],
+                Some(Side::Shared)
+            )
+            .is_ok()
+        );
     }
     #[test]
     fn component_replication_and_tag_annotation_are_rejected_with_locations() {

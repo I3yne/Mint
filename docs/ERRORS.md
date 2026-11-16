@@ -829,6 +829,41 @@ extends Component
 @replicated var hp: number = 100
 ```
 
+## MINT1401 — System cannot be pooled
+
+A System is a singleton, not a pool of class instances.
+
+**Fix:** Remove pooled from the System header.
+
+```
+extends System
+pooled 5
+```
+
+## MINT1402 — System cannot have instance tags
+
+A System is a singleton and does not have instance tags.
+
+**Fix:** Remove tags, dynamic tags or tracked tags from the System header.
+
+```
+extends System
+tags Enemy
+```
+
+## MINT1403 — Non-server System shutdown handler
+
+System shutdown is a server-only phase driven by BindToClose; shared Systems also run on the client.
+
+**Fix:** Move the shutdown handler to a server System or remove it.
+
+```
+@client
+extends System
+on Shutdown()
+end
+```
+
 ## MINT9001 — Runtime or vendor unavailable
 
 A required runtime module or owner-supplied vendor library is missing.
@@ -845,10 +880,10 @@ Coverage of location assertions: whether a test checks *which line* a
 diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
 rebuilds both lists from the test sources, so they cannot drift.
 
-40 of 79 codes have a location fixture:
+43 of 82 codes have a location fixture:
 
 ```
-MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT1301 MINT1302 MINT1303 MINT9001
+MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT1301 MINT1302 MINT1303 MINT1401 MINT1402 MINT1403 MINT9001
 ```
 
 The remaining 39 codes have no location assertion yet. Many

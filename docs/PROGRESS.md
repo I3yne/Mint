@@ -1429,3 +1429,10 @@ replicated fields there and suggests a host `requires func`. Both have code/line
 fixtures and independent negative controls; reactive fields pass these checks but
 advance only to the not-yet-implemented base error. `requires` parsing and replicated
 required-field write checks are still missing. Next: T1 System compiler/lifecycle.
+
+### T1 — early System diagnostics (partial)
+MINT1401/1402 reject pooling and instance tags, MINT1403 rejects client/shared
+Shutdown; code/line/column fixtures cover each, including ordinary-class controls.
+Independent negative controls disable each check and fail. System lowering and
+startup/shutdown wiring remain absent; this is not T1 acceptance. Next: integrate
+System parsing, lowering and lifecycle into the build pipeline.

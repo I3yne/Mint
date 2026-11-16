@@ -546,6 +546,27 @@
     "example": "extends Component\n@replicated var hp: number = 100"
   },
   {
+    "code": "MINT1401",
+    "title": "System cannot be pooled",
+    "explanation": "A System is a singleton, not a pool of class instances.",
+    "fix": "Remove pooled from the System header.",
+    "example": "extends System\npooled 5"
+  },
+  {
+    "code": "MINT1402",
+    "title": "System cannot have instance tags",
+    "explanation": "A System is a singleton and does not have instance tags.",
+    "fix": "Remove tags, dynamic tags or tracked tags from the System header.",
+    "example": "extends System\ntags Enemy"
+  },
+  {
+    "code": "MINT1403",
+    "title": "Non-server System shutdown handler",
+    "explanation": "System shutdown is a server-only phase driven by BindToClose; shared Systems also run on the client.",
+    "fix": "Move the shutdown handler to a server System or remove it.",
+    "example": "@client\nextends System\non Shutdown()\nend"
+  },
+  {
     "code": "MINT9001",
     "title": "Runtime or vendor unavailable",
     "explanation": "A required runtime module or owner-supplied vendor library is missing.",
