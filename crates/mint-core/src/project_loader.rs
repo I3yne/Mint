@@ -148,18 +148,22 @@ pub fn index_sources_with_plugins(
             }
         }
         plugins.apply_fields(path, source, &mut class)?;
+        let tokens = crate::lexer::tokenize(path, source)?;
+        let tokens: Vec<_> = tokens.iter().filter(|token| !token.trivia).collect();
         let declaration = class
             .header
             .schema
             .class_name
             .as_ref()
-            .and_then(|name| source.find(name))
-            .map(|offset| {
-                Span::new(
-                    source,
-                    offset,
-                    offset + class.header.schema.class_name.as_ref().unwrap().len(),
-                )
+            .and_then(|name| {
+                tokens
+                    .windows(2)
+                    .find(|pair| {
+                        matches!(pair[0].text, "className" | "name" | "enum" | "struct")
+                            && pair[1].text == name
+                            && !source[pair[0].span.end..pair[1].span.start].contains('\n')
+                    })
+                    .map(|pair| pair[1].span.clone())
             })
             .unwrap_or_else(|| Span::new(source, 0, 0));
         let declares_remote = class
@@ -1754,7 +1758,10 @@ mod tests {
     }
     #[test]
     fn component_name_is_reserved_at_its_declaration() {
-        let sources = vec![input("Tagged.mint", "-- comment\nclassName Component\n")];
+        let sources = vec![input(
+            "Tagged.mint",
+            "-- Component mentioned in a comment\nclassName Component\n",
+        )];
         let errors = index_sources(&sources, Some(Side::Shared)).unwrap_err();
         let error = &errors.0[0];
         assert_eq!(error.code, "MINT1301");

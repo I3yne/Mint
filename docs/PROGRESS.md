@@ -1436,3 +1436,9 @@ Shutdown; code/line/column fixtures cover each, including ordinary-class control
 Independent negative controls disable each check and fail. System lowering and
 startup/shutdown wiring remain absent; this is not T1 acceptance. Next: integrate
 System parsing, lowering and lifecycle into the build pipeline.
+
+### Diagnostic location correction
+Project declaration spans now come from declaration tokens, not the first text
+match: a preceding comment naming `Component` no longer steals MINT1301's location.
+Reinstating the old substring search makes the fixture fail. Next: complete T1
+System lowering and connect the lifecycle helpers; T1–T9 remain open.
