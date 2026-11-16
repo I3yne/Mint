@@ -808,6 +808,48 @@ do
     end
 end
 
+-- Round 3 design spike: separately compiled component-like functions cannot
+-- know a host's field bit. Exercise the actual runtime in both modes, not a
+-- substitute implementation. These are hand-written Luau models, not compiler
+-- coverage of the still-unimplemented component syntax.
+print("R3 spike: required host function instruments writes; direct writes do not")
+for _, isDebug in { false, true } do
+    local Replication, env = loadRuntime(true, isDebug)
+    Replication.reset()
+    Replication.setDebug(isDebug)
+    Replication.describe(770, "SpikeEnemy", { "position", "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 770, __repName = "SpikeEnemy" }
+    local mark = Replication.mark(class)
+    local object = setmetatable({ position = 0, hp = 100 }, class)
+    Replication.register(object)
+    local remote = env.replicatedStorage.children[1].children[1]
+    local player = {} -- retained: runtime player keys are weak
+    remote.onServerEvent(player)
+    Replication.flush()
+    local function hostDamage(amount)
+        object.hp -= amount
+        mark(object, 1) -- host knows hp is bit 1, not bit 0
+    end
+    local function componentDamage(requiredHostFunction, amount)
+        requiredHostFunction(amount)
+    end
+    local before = #remote.sent
+    componentDamage(hostDamage, 20)
+    Replication.flush()
+    equal(#remote.sent, before + 1, "host function sends an update in debug=" .. tostring(isDebug))
+    local ops = remote.sent[#remote.sent].ops
+    equal(ops[1], 2, "host function produces UPDATE")
+    equal(ops[3], 2, "host function marks the host-specific hp bit")
+    equal(ops[5], 80, "host function sends new hp")
+    -- Negative control: a component assigning the field directly produces no
+    -- Update. In release there is no debug auditor to warn about the desync.
+    before = #remote.sent
+    object.hp = 70
+    Replication.flush()
+    equal(#remote.sent, before, "uninstrumented component-like write sends no update")
+end
+
 -- Opt-in: `MINT_BENCH=1 tools/lune run tests/runtime/replication.test.luau`. Times the
 -- server's `Replication.flush()` alone (os.clock, CPU time) with every object dirty,
 -- which is the case S46 drives: 20 passes a second over 1000 objects. Not a gate:

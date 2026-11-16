@@ -1396,3 +1396,13 @@ runtime tests, including the generated combat facade, before the later combat bu
 Move that build ahead of the first reader. The initial missing-output failure is the
 negative control; the complete suite passed after the ordering change. This is a gate
 ordering fix, not a claim of additional Studio verification.
+
+
+## D102: Static scheduler batches share ordering without instance lists
+
+`Scheduler.registerStatic(event, rank, handler, debugMode, name)` uses the same event
+connection and sorted batch list as instance handlers, but has no instance list or
+object slots. The additional name and debug flag preserve existing schedule overrides
+and fault reporting. Every static handler is isolated by pcall in both modes. This is
+only a runtime building block: no `System` lowering calls it yet. The scheduler fixture
+runs both modes and the negative control removes its pcall.

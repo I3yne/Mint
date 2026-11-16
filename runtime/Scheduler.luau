@@ -7,7 +7,8 @@ type Batch = {
     event: string,
     rank: number,
     handler: (any, ...any) -> (),
-    instances: {any},
+    instances: {any}?,
+    staticHandler: ((...any) -> ())?,
     slot: string,
     debug: boolean,
     -- Release-only fault isolation: set after a batch pcall fails, cleared once
@@ -28,12 +29,13 @@ local function sortBatches(state: State)
 end
 
 local function runBatch(batch: Batch, ...: any)
+    local instances = assert(batch.instances, "instance batch required")
     local i = 1
-    while i <= #batch.instances do
-        local object = batch.instances[i]
+    while i <= #instances do
+        local object = instances[i]
         batch.handler(object, ...)
         -- A callback may destroy its own instance, swapping another into this slot.
-        if batch.instances[i] == object then i += 1 end
+        if instances[i] == object then i += 1 end
     end
 end
 
@@ -43,15 +45,22 @@ end
 
 local function dispatch(state: State, ...: any)
     for _, batch in state.batches do
-        if batch.debug then
+        local staticHandler = batch.staticHandler
+        local instances = batch.instances
+        if staticHandler then
+            local ok, message = (pcall :: any)(staticHandler, ...)
+            if not ok then
+                report(if batch.debug then debug.traceback(tostring(message), 2) else tostring(message))
+            end
+        elseif instances and batch.debug then
             local i = 1
-            while i <= #batch.instances do
-                local object = batch.instances[i]
+            while i <= #instances do
+                local object = instances[i]
                 local ok, message = (pcall :: any)(batch.handler, object, ...)
                 if not ok then report(debug.traceback(tostring(message), 2)) end
-                if batch.instances[i] == object then i += 1 end
+                if instances[i] == object then i += 1 end
             end
-        else
+        elseif instances then
             -- Release runs one pcall per class batch (D023). A single failing
             -- instance must not silence its whole class on every frame, so a
             -- failed batch switches to per-instance isolation from the next
@@ -62,8 +71,8 @@ local function dispatch(state: State, ...: any)
                 local recovered = true
                 local broken = batch.broken
                 local i = 1
-                while i <= #batch.instances do
-                    local object = batch.instances[i]
+                while i <= #instances do
+                    local object = instances[i]
                     local instanceOk, instanceMessage = (pcall :: any)(batch.handler, object, ...)
                     if instanceOk then
                         broken[object] = nil
@@ -74,7 +83,7 @@ local function dispatch(state: State, ...: any)
                             report("instance skipped in " .. batch.name .. ": " .. tostring(instanceMessage))
                         end
                     end
-                    if batch.instances[i] == object then i += 1 end
+                    if instances[i] == object then i += 1 end
                 end
                 if recovered then
                     batch.failing = false
@@ -101,8 +110,9 @@ function Scheduler.leakReport(): {{ object: any, class: string, trace: string }}
     local seen: {[any]: boolean} = {}
     for _, state in events do
         for _, batch in state.batches do
-            if batch.debug then
-                for _, object in batch.instances do
+            local instances = batch.instances
+            if batch.debug and instances then
+                for _, object in instances do
                     if not seen[object] then
                         seen[object] = true
                         table.insert(result, { object = object, class = batch.name, trace = (rawget(object, "__creationTrace") :: any) or "creation traceback unavailable" })
@@ -135,7 +145,7 @@ function Scheduler.register(event: string, rank: number, class: any, method: str
     end
     local batch: Batch = {
         name = name, event = event, rank = (ranks[event] or {})[name] or rank,
-        handler = class[method], instances = {}, slot = "__sidx_" .. event .. "_" .. name, debug = debugMode,
+        handler = class[method], instances = {}, staticHandler = nil, slot = "__sidx_" .. event .. "_" .. name, debug = debugMode,
         broken = (setmetatable({}, { __mode = "k" }) :: any) :: {[any]: boolean},
     }
     table.insert(state.batches, batch)
@@ -143,12 +153,36 @@ function Scheduler.register(event: string, rank: number, class: any, method: str
     return batch
 end
 
+-- A static batch participates in the same rank ordering and RunService connection,
+-- but has no instance array or object slots. The name is needed for configure().
+function Scheduler.registerStatic(event: string, rank: number, handler: (...any) -> (), debugMode: boolean, name: string): Batch
+    local existing = events[event]
+    local state: State
+    if existing then
+        state = existing
+    else
+        local created: State = { batches = {}, connection = nil }
+        created.connection = Services.get("RunService")[event]:Connect(function(...) dispatch(created, ...) end)
+        events[event] = created
+        state = created
+    end
+    local batch: Batch = {
+        name = name, event = event, rank = (ranks[event] or {})[name] or rank,
+        handler = handler, instances = nil, staticHandler = handler, slot = "", debug = debugMode,
+        broken = {},
+    }
+    table.insert(state.batches, batch)
+    sortBatches(state)
+    return batch
+end
+
 function Scheduler.remove(batch: Batch, object: any)
+    local instances = assert(batch.instances, "cannot remove an instance from a static batch")
     local index: number? = rawget(object, batch.slot)
     if not index then return end
-    local last: any = table.remove(batch.instances)
-    if index <= #batch.instances then
-        batch.instances[index] = last
+    local last: any = table.remove(instances)
+    if index <= #instances then
+        instances[index] = last
         rawset(last :: any, batch.slot, index)
     end
     rawset(object, batch.slot, nil)
@@ -162,9 +196,10 @@ function Scheduler.removeAll(object: any)
 end
 
 function Scheduler.add(batch: Batch, object: any)
+    local instances = assert(batch.instances, "cannot add an instance to a static batch")
     if rawget(object, batch.slot) then return end
-    table.insert(batch.instances, object)
-    rawset(object, batch.slot, #batch.instances)
+    table.insert(instances, object)
+    rawset(object, batch.slot, #instances)
     local existing: any = rawget(object, "__schedulerBatches")
     local batches: {Batch}
     if existing then

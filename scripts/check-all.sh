@@ -25,6 +25,7 @@ bash scripts/check-rojo-project.sh
 bash scripts/check-lifecycle.sh
 bash scripts/check-signals.sh
 bash scripts/check-scheduler.sh
+bash scripts/check-r3-static-scheduler.sh
 bash scripts/check-schedule-e2e.sh
 bash scripts/check-startup.sh
 bash scripts/check-tags.sh
@@ -43,6 +44,7 @@ bash scripts/check-component.sh
 bash scripts/check-bench-paths.sh
 if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
 if [[ -f scripts/check-replication.sh ]]; then bash scripts/check-replication.sh; fi
+bash scripts/check-r3-component-spike.sh
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
 # The probe's synchronisation, including the negative control that proves a fixed

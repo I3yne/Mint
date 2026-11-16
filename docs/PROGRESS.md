@@ -1376,3 +1376,19 @@ Recorded owner-reported S41/S44 and S48 results; see D098–D100. The first fres
 The only tagged class named `Component` was a CLI fixture, now `TaggedEnemy`; plugin remains untouched (D098). Rechecked repo-visible examples and docs. `scripts/check-all.sh` passed with the documented fallback tools. Next: early T3 replication spike, then T1 System compiler.
 ### T1–T9
 Not complete. T1: updated the existing MINT0601 cycle advice and added a code/line/column assertion; System support remains unimplemented. T7: drafted Windows instructions; native Windows and watch behavior remain unverified. T6: drafted `docs/REPLICATION_NEXT.md`; per-class rate and reporting remain unimplemented. T2–T5 and T8–T9 not implemented.
+
+### Early T3 replication spike (not T3 completion)
+In both debug and release, the real replication runtime sends the correct host-specific
+bit when a component-like function invokes an instrumented host function, but a direct
+assignment sends no update. `scripts/check-r3-component-spike.sh` removes the mark as a
+negative control; it fails in both modes. This models emitted Luau; component syntax,
+compiler rejection rules, reactive fields and multi-host use-site checks are not yet
+implemented or tested. No name-keyed alternative has been proposed, so no performance
+comparison is claimed. Next: T1 System compiler.
+
+### T1 — started (not complete)
+Added `Scheduler.registerStatic` (D102): shared connection and ranks, no instance
+list, isolated errors; unit tests in both modes, dual-solver scheduler check and
+negative control pass. Compiler lowering, dependency lifecycle, shutdown, static
+reactivity and e2e remain. Next: design/implement System header and lowering without
+changing ordinary class semantics.
