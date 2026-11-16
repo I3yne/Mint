@@ -171,6 +171,42 @@ impl ProjectIndex {
     pub fn imports_from(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
         self.imports.get(&id).into_iter().flatten().copied()
     }
+    /// Return dependency-first layers for an induced set of indexed classes.
+    /// Members of one layer have no unfinished dependencies on one another and
+    /// can start concurrently. This is a building block for System startup;
+    /// callers must first select the Systems in the relevant side's graph.
+    pub fn dependency_layers(
+        &self,
+        selected: &[usize],
+    ) -> std::result::Result<Vec<Vec<usize>>, Diagnostics> {
+        let cycles = self.check_cycles();
+        if !cycles.0.is_empty() {
+            return Err(cycles);
+        }
+        let mut remaining: BTreeSet<usize> = selected.iter().copied().collect();
+        assert!(
+            remaining.iter().all(|id| *id < self.classes.len()),
+            "unknown project class index"
+        );
+        let mut layers = Vec::new();
+        while !remaining.is_empty() {
+            let layer: Vec<usize> = remaining
+                .iter()
+                .copied()
+                .filter(|id| {
+                    self.imports_from(*id)
+                        .all(|dependency| !remaining.contains(&dependency))
+                })
+                .collect();
+            // A cycle is checked above, so the induced graph is also acyclic.
+            assert!(!layer.is_empty(), "cycle escaped project validation");
+            for id in &layer {
+                remaining.remove(id);
+            }
+            layers.push(layer);
+        }
+        Ok(layers)
+    }
     pub fn check_cycles(&self) -> Diagnostics {
         fn visit(
             index: &ProjectIndex,
@@ -270,6 +306,39 @@ mod tests {
             "MINT0110"
         );
         assert!(p.add_import(server, client).is_err());
+    }
+    #[test]
+    fn dependency_layers_start_dependencies_first_and_parallelize_peers() {
+        let mut p = ProjectIndex::default();
+        let score = p
+            .insert(class("Score", "score.mint", Side::Server))
+            .unwrap();
+        let wave = p.insert(class("Wave", "wave.mint", Side::Server)).unwrap();
+        let network = p
+            .insert(class("Network", "network.mint", Side::Server))
+            .unwrap();
+        let hud = p.insert(class("Hud", "hud.mint", Side::Server)).unwrap();
+        p.add_import(wave, score).unwrap();
+        p.add_import(hud, score).unwrap();
+        p.add_import(hud, network).unwrap();
+        assert_eq!(
+            p.dependency_layers(&[hud, wave, network, score, score])
+                .unwrap(),
+            vec![vec![score, network], vec![wave, hud]]
+        );
+        // Dependencies outside this selected side's induced graph do not block.
+        assert_eq!(
+            p.dependency_layers(&[wave, hud]).unwrap(),
+            vec![vec![wave, hud]]
+        );
+        p.add_import(score, wave).unwrap();
+        let errors = p.dependency_layers(&[score, wave]).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT0601");
+        assert!(
+            errors.0[0]
+                .message
+                .contains("score.mint -> wave.mint -> score.mint")
+        );
     }
     #[test]
     fn globals_and_cycles() {

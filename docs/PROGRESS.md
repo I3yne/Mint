@@ -1398,3 +1398,11 @@ changing ordinary class semantics.
 fixture still passes. Removing the reservation makes the location test fail (negative
 control). The mixin base and `@component` conflict diagnostic remain unimplemented.
 Next: T1 System compiler and lifecycle.
+
+### T1 — dependency graph building block (partial)
+`ProjectIndex::dependency_layers` produces dependency-first parallel layers for a
+selected side's System graph and rejects cycles with existing MINT0601. Unit fixture
+covers independent peers, selected subsets and cycles; reversing the dependency
+predicate fails it. Not wired to startup, codegen or build manifests. Next: select
+Systems by side and integrate their dependency-aware lifecycle without weakening
+existing phase semantics.
