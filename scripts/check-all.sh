@@ -26,6 +26,7 @@ bash scripts/check-lifecycle.sh
 bash scripts/check-signals.sh
 bash scripts/check-scheduler.sh
 bash scripts/check-r3-static-scheduler.sh
+bash scripts/check-r3-system-layers.sh
 bash scripts/check-schedule-e2e.sh
 bash scripts/check-startup.sh
 bash scripts/check-tags.sh

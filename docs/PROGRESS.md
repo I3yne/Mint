@@ -1406,3 +1406,10 @@ covers independent peers, selected subsets and cycles; reversing the dependency
 predicate fails it. Not wired to startup, codegen or build manifests. Next: select
 Systems by side and integrate their dependency-aware lifecycle without weakening
 existing phase semantics.
+
+### T1 — yielding startup layers (partial)
+`Mint.runSystemLayers` starts peers together, waits for each layer before the next,
+reports failures and slow callbacks. Mock-clock Lune test covers a yielding dependency,
+independent peer and error; skipping the wait fails its negative control. Existing
+startup fixtures pass in debug/release and both solvers. This helper is not yet wired
+into bootstrap; System parsing/lowering, shutdown and generated e2e remain next.

@@ -141,6 +141,42 @@ function Mint.waitForRoot(service: Instance, name: string, timeout: number): boo
     return false
 end
 
+-- System startup layers come from the compiler's dependency graph. Every
+-- member of a layer may yield; all are started before waiting, and the next
+-- layer must not start until every callback in this layer has completed.
+-- This is a building block: generated bootstrap integration is separate.
+export type SystemStartupHandler = { name: string, run: () -> () }
+function Mint.runSystemLayers(layers: {{SystemStartupHandler}}, warnSeconds: number)
+    for _, layer in layers do
+        local pending = 0
+        local running: {[string]: boolean} = {}
+        for _, entry in layer do
+            pending += 1
+            running[entry.name] = true
+            task.spawn(function()
+                local ok, message = (pcall :: any)(entry.run)
+                running[entry.name] = nil
+                pending -= 1
+                if not ok then
+                    warn("Mint System startup " .. entry.name .. ": " .. tostring(message))
+                end
+            end)
+        end
+        local startedAt = os.clock()
+        local warned = false
+        while pending > 0 do
+            if not warned and os.clock() - startedAt >= warnSeconds then
+                local names: {string} = {}
+                for name in running do table.insert(names, name) end
+                table.sort(names)
+                warn("Mint System startup still running: " .. table.concat(names, ", "))
+                warned = true
+            end
+            task.wait()
+        end
+    end
+end
+
 function Mint.runPhases(warnSeconds: number)
     if Mint.started then
         trace("runPhases ignored: startup already completed")
