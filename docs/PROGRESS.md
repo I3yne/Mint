@@ -1449,3 +1449,9 @@ the fake clock has a finite budget so the broken timeout cannot hang the test. S
 and shutdown controls check their specific failure reason. Workspace Rust tests and
 the Lune runtime test runner pass headlessly. Next: T1 compiler and lifecycle wiring;
 T1–T9 are still incomplete.
+
+### T1 — implicit self diagnostic (partial)
+MINT1404 rejects unbound `self` in a System, while leaving unrelated `obj.self`
+properties alone. Location fixture and a disabled-check negative control pass.
+System compilation is still unsupported; next is its actual lowering and lifecycle
+wiring. T1–T9 remain incomplete.

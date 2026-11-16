@@ -105,6 +105,39 @@ pub fn index_sources_with_plugins(
                 .into());
             }
         }
+        if class.header.schema.parent == "System" {
+            for function in &class.functions {
+                let body = &source[function.body.clone()];
+                let lowered = prepass::transform(path, body, source, function.body.start)?;
+                let params = function
+                    .params
+                    .iter()
+                    .map(|parameter| ParamSpec {
+                        name: parameter.name.clone(),
+                        source_location: None,
+                    })
+                    .collect::<Vec<_>>();
+                let wrapped = format!("\n{}", lowered.text);
+                if let Ok(references) = free_references(&wrapped, &params, function.line)
+                    && let Some(reference) = references.iter().find(|r| r.name == "self")
+                {
+                    return Err(Diagnostic::error(
+                        "MINT1404",
+                        path,
+                        source,
+                        lowered.original_span(
+                            source,
+                            function.body.start,
+                            reference.location.line.saturating_sub(function.line).max(1),
+                            reference.location.column,
+                        ),
+                        "a System has no implicit self",
+                        "use bare member names in a System",
+                    )
+                    .into());
+                }
+            }
+        }
         // Validate composition-specific prohibitions before parent resolution:
         // the mixin base is compiler-owned and must not be mistaken for the
         // unrelated tagged-instance plugin, nor own host-indexed wire fields.
@@ -1718,6 +1751,29 @@ mod tests {
                 Some(Side::Shared)
             )
             .is_ok()
+        );
+    }
+    #[test]
+    fn system_rejects_implicit_self_without_flagging_other_self_properties() {
+        let input_self = input(
+            "Service.mint",
+            "extends System\nfunc Tick()\n    print(self.hp)\nend\n",
+        );
+        let errors = index_sources(&[input_self], Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1404");
+        assert_eq!(errors.0[0].span.line, 3);
+        assert_eq!(errors.0[0].span.column, 11);
+        assert!(errors.0[0].fix.contains("bare member"));
+        let property = input(
+            "Service.mint",
+            "extends System\nfunc Tick(obj: any)\n    print(obj.self)\nend\n",
+        );
+        assert_eq!(
+            index_sources(&[property], Some(Side::Shared))
+                .unwrap_err()
+                .0[0]
+                .code,
+            "MINT0202"
         );
     }
     #[test]

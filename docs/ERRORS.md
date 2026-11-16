@@ -864,6 +864,19 @@ on Shutdown()
 end
 ```
 
+## MINT1404 — System has no implicit self
+
+A System is a singleton whose members are static, not instance members.
+
+**Fix:** Use bare member names rather than self in a System.
+
+```
+extends System
+func Tick()
+    print(self.hp)
+end
+```
+
 ## MINT9001 — Runtime or vendor unavailable
 
 A required runtime module or owner-supplied vendor library is missing.
@@ -880,10 +893,10 @@ Coverage of location assertions: whether a test checks *which line* a
 diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
 rebuilds both lists from the test sources, so they cannot drift.
 
-43 of 82 codes have a location fixture:
+44 of 83 codes have a location fixture:
 
 ```
-MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT1301 MINT1302 MINT1303 MINT1401 MINT1402 MINT1403 MINT9001
+MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT1301 MINT1302 MINT1303 MINT1401 MINT1402 MINT1403 MINT1404 MINT9001
 ```
 
 The remaining 39 codes have no location assertion yet. Many
