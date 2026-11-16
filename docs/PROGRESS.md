@@ -1455,3 +1455,11 @@ MINT1404 rejects unbound `self` in a System, while leaving unrelated `obj.self`
 properties alone. Location fixture and a disabled-check negative control pass.
 System compilation is still unsupported; next is its actual lowering and lifecycle
 wiring. T1–T9 remain incomplete.
+
+### Current resume point
+T0 complete; T1 only foundational scheduler, graph layers, runtime lifecycle helpers
+and diagnostics, not a working System compiler. T3 safety spike and early diagnostics
+are partial; T2, T4–T5 and T8–T9 are not implemented; T6/T7 have draft documents
+only. Next implement `extends System` lowering, connect graph layers and startup /
+BindToClose in generated builds, add debug/release e2e and controls, then resume the
+remaining milestones in plan order. No Round 3 Studio probes or game exist yet.
