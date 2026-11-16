@@ -1442,3 +1442,10 @@ Project declaration spans now come from declaration tokens, not the first text
 match: a preceding comment naming `Component` no longer steals MINT1301's location.
 Reinstating the old substring search makes the fixture fail. Next: complete T1
 System lowering and connect the lifecycle helpers; T1–T9 remain open.
+
+### Runtime control hardening
+Shutdown negative controls now independently break ordering and both deadline guards;
+the fake clock has a finite budget so the broken timeout cannot hang the test. Startup
+and shutdown controls check their specific failure reason. Workspace Rust tests and
+the Lune runtime test runner pass headlessly. Next: T1 compiler and lifecycle wiring;
+T1–T9 are still incomplete.

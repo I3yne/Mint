@@ -1,10 +1,14 @@
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local source = fs.readFile("runtime/Mint.luau")
-if process.env.R3_SHUTDOWN_CONTROL == "1" then
+if process.env.R3_SHUTDOWN_CONTROL == "order" then
     local old = "for index = #layers, 1, -1 do"
     local at = assert(string.find(source, old, 1, true))
     source = string.sub(source, 1, at - 1) .. "for index = 1, #layers do" .. string.sub(source, at + #old)
+elseif process.env.R3_SHUTDOWN_CONTROL == "timeout" then
+    local count
+    source, count = string.gsub(source, "if time%(%) >= deadline then", "if false then")
+    assert(count == 2, "both shutdown deadline guards must be mutated")
 end
 local jobs = {}
 local inJob = false
@@ -14,6 +18,9 @@ function fake.spawn(fn) table.insert(jobs, coroutine.create(fn)) end
 function fake.wait()
     if inJob then coroutine.yield(); return end
     now += 1
+    if process.env.R3_SHUTDOWN_CONTROL == "timeout" and now > 10 then
+        error("timeout negative control: guard missing")
+    end
     local current = jobs
     jobs = {}
     for _, job in current do

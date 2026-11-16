@@ -53,7 +53,7 @@ Mint.runSystemLayers({
     },
     { { name = "Dependent", run = function() add("dependent") end } },
 }, 1)
-assert(table.concat(calls, ",") == "slow-start,peer,slow-end,dependent", table.concat(calls, ","))
+assert(table.concat(calls, ",") == "slow-start,peer,slow-end,dependent", "startup order: " .. table.concat(calls, ","))
 assert(#warnings == 2, "one failure plus one bounded startup warning: " .. #warnings)
 assert(string.find(table.concat(warnings, ";"), "expected failure", 1, true))
 assert(string.find(table.concat(warnings, ";"), "Slow", 1, true))
