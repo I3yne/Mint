@@ -1413,3 +1413,12 @@ reports failures and slow callbacks. Mock-clock Lune test covers a yielding depe
 independent peer and error; skipping the wait fails its negative control. Existing
 startup fixtures pass in debug/release and both solvers. This helper is not yet wired
 into bootstrap; System parsing/lowering, shutdown and generated e2e remain next.
+
+### T1 — shutdown layer runner (partial)
+Added bounded reverse-layer shutdown, wall-clock deadline and per-handler error
+isolation. Negative control reverses ordering and fails. The original fake scheduler
+used `coroutine.running()` to identify callback waits, which also matched Lune's top
+level and let the startup test yield before its assertions; replaced it with an
+explicit in-job flag, then re-ran both positive and negative controls. Existing startup
+debug/release and analyzer checks pass. `BindToClose`, configuration, System lowering
+and integration are not implemented. Next: compiler System header and lowering.

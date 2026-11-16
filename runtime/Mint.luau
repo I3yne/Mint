@@ -177,6 +177,44 @@ function Mint.runSystemLayers(layers: {{SystemStartupHandler}}, warnSeconds: num
     end
 end
 
+-- The bootstrap can pass the same dependency layers in startup order. Shutdown
+-- walks them in reverse and isolates handlers while respecting a single wall-clock
+-- budget across all layers; `time()` is wall time, unlike CPU-time os.clock().
+function Mint.runSystemShutdown(layers: {{SystemStartupHandler}}, timeout: number?): boolean
+    local deadline = time() + (timeout or 25)
+    for index = #layers, 1, -1 do
+        if time() >= deadline then
+            warn("Mint System shutdown timed out before all layers started")
+            return false
+        end
+        local pending = 0
+        local running: {[string]: boolean} = {}
+        for _, entry in layers[index] do
+            pending += 1
+            running[entry.name] = true
+            task.spawn(function()
+                local ok, message = (pcall :: any)(entry.run)
+                running[entry.name] = nil
+                pending -= 1
+                if not ok then
+                    warn("Mint System shutdown " .. entry.name .. ": " .. tostring(message))
+                end
+            end)
+        end
+        while pending > 0 do
+            if time() >= deadline then
+                local names: {string} = {}
+                for name in running do table.insert(names, name) end
+                table.sort(names)
+                warn("Mint System shutdown timed out waiting for: " .. table.concat(names, ", "))
+                return false
+            end
+            task.wait()
+        end
+    end
+    return true
+end
+
 function Mint.runPhases(warnSeconds: number)
     if Mint.started then
         trace("runPhases ignored: startup already completed")

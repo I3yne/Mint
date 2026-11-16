@@ -8,6 +8,7 @@ if process.env.R3_LAYERS_CONTROL == "1" then
     source = string.sub(source, 1, at - 1) .. "while false do" .. string.sub(source, at + #old)
 end
 local jobs = {}
+local inJob = false
 local time = 0
 local taskFake = {}
 function taskFake.spawn(fn)
@@ -17,7 +18,7 @@ end
 function taskFake.wait()
     -- A callback's wait yields to the fake scheduler. The calling test thread
     -- instead advances one turn, resuming each scheduled job once.
-    if coroutine.running() then
+    if inJob then
         coroutine.yield()
         return
     end
@@ -25,7 +26,9 @@ function taskFake.wait()
     local current = jobs
     jobs = {}
     for _, job in current do
+        inJob = true
         local ok, message = coroutine.resume(job)
+        inJob = false
         assert(ok, message)
         if coroutine.status(job) ~= "dead" then table.insert(jobs, job) end
     end
