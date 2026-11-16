@@ -6,6 +6,14 @@ if process.env.R3_LAYERS_CONTROL == "1" then
     local old = "while pending > 0 do"
     local at = assert(string.find(source, old, 1, true))
     source = string.sub(source, 1, at - 1) .. "while false do" .. string.sub(source, at + #old)
+elseif process.env.R3_LAYERS_CONTROL == "clock" then
+    local startAt = assert(string.find(source, "function Mint.runSystemLayers", 1, true))
+    local endAt = assert(string.find(source, "-- The bootstrap can pass", startAt, true))
+    local chunk = string.sub(source, startAt, endAt - 1)
+    local count
+    chunk, count = string.gsub(chunk, "time%(%)", "os.clock()")
+    assert(count == 2, "both wall-clock reads must be mutated")
+    source = string.sub(source, 1, startAt - 1) .. chunk .. string.sub(source, endAt)
 end
 local jobs = {}
 local inJob = false
@@ -40,7 +48,8 @@ setfenv(chunk, setmetatable({
     script = { Parent = { Signal = "Signal" } },
     require = function(path) assert(path == "Signal"); return signal end,
     task = taskFake,
-    os = { clock = function() return time end },
+    time = function() return time end,
+    os = { clock = function() return 0 end },
     warn = function(message) table.insert(warnings, message) end,
 }, { __index = getfenv() }))
 local Mint = chunk()

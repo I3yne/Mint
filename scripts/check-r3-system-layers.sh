@@ -8,4 +8,8 @@ if R3_LAYERS_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/system_layers.test.l
     echo 'System layer control unexpectedly passed' >&2; exit 1
 fi
 grep -F 'startup order:' "$tmp/control.log" >/dev/null || { cat "$tmp/control.log" >&2; exit 1; }
-echo 'System startup layers: baseline passes; skipping waits fails'
+if R3_LAYERS_CONTROL=clock "$ROOT/tools/lune" run tests/runtime/system_layers.test.luau >"$tmp/clock.log" 2>&1; then
+    echo 'System layer clock control unexpectedly passed' >&2; exit 1
+fi
+grep -F 'one failure plus one bounded startup warning' "$tmp/clock.log" >/dev/null || { cat "$tmp/clock.log" >&2; exit 1; }
+echo 'System startup layers: baseline passes; skipped waits and CPU clock fail'

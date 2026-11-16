@@ -1463,3 +1463,9 @@ are partial; T2, T4–T5 and T8–T9 are not implemented; T6/T7 have draft docum
 only. Next implement `extends System` lowering, connect graph layers and startup /
 BindToClose in generated builds, add debug/release e2e and controls, then resume the
 remaining milestones in plan order. No Round 3 Studio probes or game exist yet.
+
+### System layer clock correction and resume
+Startup warnings use wall time rather than CPU time (D103); negative control freezes
+CPU time and fails when the old clock is restored. Lifecycle checks and the existing
+startup suite pass headlessly. Next: actual System compiler lowering and generated
+bootstrap wiring; T1–T9 remain open and no new Studio run is claimed.

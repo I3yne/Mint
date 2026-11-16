@@ -162,10 +162,10 @@ function Mint.runSystemLayers(layers: {{SystemStartupHandler}}, warnSeconds: num
                 end
             end)
         end
-        local startedAt = os.clock()
+        local startedAt = time()
         local warned = false
         while pending > 0 do
-            if not warned and os.clock() - startedAt >= warnSeconds then
+            if not warned and time() - startedAt >= warnSeconds then
                 local names: {string} = {}
                 for name in running do table.insert(names, name) end
                 table.sort(names)

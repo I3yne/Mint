@@ -1406,3 +1406,11 @@ object slots. The additional name and debug flag preserve existing schedule over
 and fault reporting. Every static handler is isolated by pcall in both modes. This is
 only a runtime building block: no `System` lowering calls it yet. The scheduler fixture
 runs both modes and the negative control removes its pcall.
+
+
+## D103: System lifecycle deadlines use wall time
+
+The new System layer helpers use Roblox `time()` for startup warnings and the shared
+shutdown deadline; CPU-time `os.clock()` need not advance while a handler yields. The
+mock-clock controls hold CPU time fixed and prove replacing wall time fails. These
+helpers are not yet wired into generated bootstraps or Studio probes.
