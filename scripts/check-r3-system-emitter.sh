@@ -13,3 +13,8 @@ if MINT_SYSTEM_EMIT_CONTROL=1 ./tools/lune run tests/runtime/system_emitter.test
 fi
 grep -F 'yielding _init must fail' "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
 echo 'System emitter init: yield-guard mutation fails as expected'
+if MINT_SYSTEM_EMIT_CONTROL=reactive ./tools/lune run tests/runtime/system_emitter.test.luau >"$tmp/reactive" 2>&1; then
+    echo 'System reactive notification control unexpectedly passed' >&2; exit 1
+fi
+grep -F 'reactive events must fire only on change' "$tmp/reactive" >/dev/null || { cat "$tmp/reactive" >&2; exit 1; }
+echo 'System emitter reactive: omitted-notification mutation fails as expected'

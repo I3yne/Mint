@@ -10,17 +10,19 @@ pub(super) fn emit_basic(
     class: &ParsedClass,
     imports: &[Import<'_>],
     inferred_services: &[&str],
+    signal_require: Option<&str>,
+    debug: bool,
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
     let name = &schema.name;
     let unsupported =
         class.functions.iter().any(|f| {
             f.handler || f.name == "_ready" || f.params.iter().any(|p| p.default.is_some())
-        }) || !schema.signals.is_empty()
-            || schema
-                .fields
-                .iter()
-                .any(|f| f.reactive || f.ready || !f.annotations.is_empty())
+        }) || schema
+            .fields
+            .iter()
+            .any(|f| f.ready || !f.annotations.is_empty())
+            || (!schema.signals.is_empty() && signal_require.is_none())
             || !class.passthrough.is_empty();
     if unsupported {
         return Err(err(
@@ -32,10 +34,17 @@ pub(super) fn emit_basic(
             "wait for System lifecycle and member support",
         ));
     }
-    let fields = schema
+    let mut fields = schema
         .fields
         .iter()
         .map(|f| f.name.clone())
+        .collect::<Vec<_>>();
+    fields.extend(schema.signals.iter().map(|signal| signal.name.clone()));
+    let reactive = schema
+        .fields
+        .iter()
+        .filter(|field| field.reactive)
+        .map(|field| field.name.clone())
         .collect::<Vec<_>>();
     let methods = schema
         .methods
@@ -88,6 +97,14 @@ pub(super) fn emit_basic(
             });
         }
         offset += text.len();
+    }
+    for range in class.signal_ranges.iter().flatten() {
+        edits.push(Edit {
+            start: range.start,
+            end: range.end,
+            text: String::new(),
+            mapping: None,
+        });
     }
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
         let value = if let Some(value) = &decl.initializer {
@@ -168,10 +185,34 @@ pub(super) fn emit_basic(
             );
         }
         assert_eq!(body.len(), mapping.len());
+        let inserts = crate::body::reactive::instrument_for_root(body, &reactive, &[], debug, name)
+            .map_err(|(offset, dynamic)| {
+                err(
+                    path,
+                    source,
+                    Span::new(
+                        source,
+                        mapping.get(offset).copied().unwrap_or(f.body.start),
+                        mapping.get(offset).copied().unwrap_or(f.body.start) + 1,
+                    ),
+                    if dynamic { "MINT0722" } else { "MINT0720" },
+                    "unsupported reactive System assignment",
+                    "use separate named field assignments",
+                )
+            })?;
+        let mut body_text = body.to_owned();
+        for insertion in inserts.iter().rev() {
+            let mapped = mapping.get(insertion.offset).copied().unwrap_or(f.body.end);
+            body_text.insert_str(insertion.offset, &insertion.text);
+            mapping.splice(
+                insertion.offset..insertion.offset,
+                std::iter::repeat_n(mapped, insertion.text.len()),
+            );
+        }
         edits.push(Edit {
             start: f.body.start,
             end: f.body.end,
-            text: body.to_owned(),
+            text: body_text,
             mapping: Some(mapping),
         });
         let target = if f.kind == MethodKind::Private {
@@ -252,8 +293,17 @@ pub(super) fn emit_basic(
         .iter()
         .map(|service| format!("local {service} = game:GetService(\"{service}\"); "))
         .collect::<String>();
-    let prologue =
-        format!("{service_prologue}{import_prologue}local {name} = {{}} :: any; {forwards}");
+    let signal_prologue = signal_require
+        .map(|require| format!("local __mint_Signal = {require}; "))
+        .unwrap_or_default();
+    let signal_init = schema
+        .signals
+        .iter()
+        .map(|signal| format!("{name}.{} = __mint_Signal.new(); ", signal.name))
+        .collect::<String>();
+    let prologue = format!(
+        "{service_prologue}{import_prologue}{signal_prologue}local {name} = {{}} :: any; {signal_init}{forwards}"
+    );
     out.insert_str(insert, &prologue);
     mapping.splice(insert..insert, std::iter::repeat_n(insert, prologue.len()));
     let init_target = if methods.iter().any(|method| method == "_init") {
@@ -300,6 +350,15 @@ pub(super) fn emit_basic(
             })?;
         members.push(format!("{}: {ty}", field.name));
     }
+    for signal in &schema.signals {
+        let types = signal
+            .params
+            .iter()
+            .map(parameter_type)
+            .collect::<Vec<_>>()
+            .join(", ");
+        members.push(format!("{}: __mint_Signal.Signal<{types}>", signal.name));
+    }
     for method in schema
         .methods
         .iter()
@@ -327,7 +386,7 @@ mod tests {
         let source = "--!strict\nextends System\nvar count: number = 1\nprivate func Bump()\n    count += 1\nend\nfunc Add(value: number)\n    Bump()\n    count += value\nend\nfunc _init()\n    Add(2)\nend\n";
         let path = Path::new("Score.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let (output, offsets) = emit_basic(path, source, &class, &[], &[]).unwrap();
+        let (output, offsets) = emit_basic(path, source, &class, &[], &[], None, false).unwrap();
         for fragment in [
             "Score.count = 1",
             "function Bump()",
@@ -362,7 +421,8 @@ mod tests {
             facade: false,
             replica: false,
         }];
-        let (output, offsets) = emit_basic(path, source, &class, &imports, &["Workspace"]).unwrap();
+        let (output, offsets) =
+            emit_basic(path, source, &class, &imports, &["Workspace"], None, false).unwrap();
         assert!(output.contains("local Players = game:GetService(\"Players\")"));
         assert!(output.contains("local Workspace = game:GetService(\"Workspace\")"));
         assert!(
@@ -396,10 +456,27 @@ mod tests {
                 "yield",
                 "extends System\nfunc _init()\n    coroutine.yield()\nend\n",
             ),
+            (
+                "reactive",
+                "extends System\nreactive var count: number = 1\nsignal Ping(value: number)\nfunc Add(value: number)\n    count += value\nend\nfunc PingNow(value: number)\n    Ping:Fire(value)\nend\n",
+            ),
         ] {
             let path = Path::new("Score.mint");
             let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-            let (output, _) = emit_basic(path, source, &class, &[], &[]).unwrap();
+            let (output, _) = emit_basic(
+                path,
+                source,
+                &class,
+                &[],
+                &[],
+                if name == "reactive" {
+                    Some("__mockSignal")
+                } else {
+                    None
+                },
+                false,
+            )
+            .unwrap();
             std::fs::write(Path::new(&dir).join(format!("{name}.luau")), output).unwrap();
         }
     }

@@ -1542,3 +1542,12 @@ the actual generated output in Lune and its removed-yield-guard control fails.
 Last finished: basic facade/import/init behavior. Next: signals and reactive static
 writes, then expand handler/maid/default support and integrate emission. Open: the
 emitter is deliberately unwired, and its Lune test is not yet in check-all.
+
+T1 sub-step 2 continues: generalized reactive-write instrumentation to an unshadowed
+System receiver while preserving instance behavior, and added module-level signal
+allocation and reactive local writes to the still-unwired emitter. The generated
+Luau harness checks signal delivery and changed-only notifications; suppressing
+notifications fails its control. Last finished: local static reactive/signal slice.
+Next: cross-System writes, handler/maid/default support and build integration. Open:
+System builds remain rejected; reentrancy, enum instrumentation, both build modes
+and full lifecycle require additional work before sub-step 2 can be checked off.
