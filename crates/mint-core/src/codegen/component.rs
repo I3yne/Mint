@@ -708,6 +708,24 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_descriptor_forms_fail_instead_of_silently_disappearing() {
+        for declaration in [
+            "dynamic tags\n",
+            "tracked tags Enemy\n",
+            "static var count: number = 0\n",
+            "@ready var value: number = 1\n",
+            "static func Ping()\nend\n",
+        ] {
+            let source = format!("extends Component\nclassName Health\n{declaration}");
+            let path = Path::new("Health.mint");
+            let class = parse_class(path, &source, Some(Side::Shared)).unwrap();
+            let error = emit_basic(path, &source, &class, &[], &[], &[], None, &[], false)
+                .expect_err("unsupported component feature must fail");
+            assert_eq!(error.0[0].code, "MINT0101", "{declaration}");
+        }
+    }
+
+    #[test]
     fn descriptor_exports_only_public_component_surface() {
         let source = "extends Component\nclassName Health\nprivate var hidden: number = 1\nvar hp: number = 100\nsignal Damaged(amount: number)\nfunc Hit(amount: number): boolean\n    return true\nend\n";
         let path = Path::new("Health.mint");

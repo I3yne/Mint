@@ -1965,10 +1965,10 @@ T3 acceptance.
 
 ### T3 focused checklist (in progress)
 - [x] 1. Parse/model `use` (names and paths) and `requires var/func`, preserving declaration spans and line mapping; distinguish Component mixins from tagged binding.
-- [ ] 2. Resolve component graph (depth/cycles), host/parent/component collisions and typed requirements; reject construction, replication and writes to host-replicated requirements per D099.
-- [ ] 3. Component module emitter with scoped defaults, private mangling, reactive/signals, hooks and own source maps.
-- [ ] 4. `Mint.use` runtime flattening and host constructor/scheduler/lifecycle integration, ordered hooks and intersection types.
-- [ ] 5. Debug/release Lune e2e, mapped tracebacks, both analyzers and goldens; diagnostic fixtures, mutation controls, docs.
+- [x] 2. Resolve component graph (depth/cycles), host/parent/component collisions and typed requirements; reject construction, replication and writes to host-replicated requirements per D099.
+- [x] 3. Component module emitter with scoped defaults, private mangling, reactive/signals, hooks and own source maps.
+- [x] 4. `Mint.use` runtime flattening and host constructor/scheduler/lifecycle integration, ordered hooks and intersection types.
+- [x] 5. Debug/release Lune e2e, mapped tracebacks, both analyzers and goldens; diagnostic fixtures, mutation controls, docs.
 
 Resume point: T3 sub-step 1; T2 completed with full gate. Last finished: read T3
 section 5.1 and D098/D099. Next: inspect header/skeleton/schema parser and build
@@ -2285,6 +2285,14 @@ mark, unchanged value, cleanup, and removed-mark/direct-write controls. Added
 arena check to check-all. NEXT: verify remaining T3 acceptance, in particular
 guarded forms/inherited phases and map control, then run full milestone gate and
 immediately begin T4. No full T3 gate has run yet.
+
+Resume point: T3 targeted acceptance is met for the supported implementation,
+with the explicitly recorded D109/D110 simplifications below. Both analyzer
+solvers, real generated debug/release e2e, mapped component traceback, goldens,
+negative controls, arena replicated host and guarded unsupported forms pass;
+traceback map wrong-line mutation was detected. T3 full gate has NOT run yet.
+NEXT: run full offline scripts/check-all.sh, fix any regression and rerun; once
+green, mark T3 complete and immediately start T4 (read only its plan section).
 
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.

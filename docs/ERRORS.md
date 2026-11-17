@@ -881,7 +881,7 @@ requires var owner: Instance
 
 ## MINT1309 — Component writes a host replicated field
 
-Separately compiled component writes cannot mark a host-specific replication bit safely.
+Separately compiled component writes cannot mark a host-specific replication bit safely. Escaping `self` and accesses to required non-scalar replicated fields are also conservatively rejected because mutable aliases could write without instrumentation (D109).
 
 **Fix:** Use a requires func implemented by the host to update its replicated field.
 
