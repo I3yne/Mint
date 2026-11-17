@@ -2337,6 +2337,13 @@ NEXT: add interface schemas to the project index, resolve and validate contracts
 against own/parent/component members, then codegen/runtime; independently resolve
 owned delegate signatures and lifecycle. Do not run full gate until T4 acceptance.
 
+Resume point: T4 sub-step 1 ongoing, T3 full gate complete. Interface file parser
+is now also tested through `parse_file`; project index explicitly rejects valid
+interface modules until wiring is ready. Duplicate interface member mutation was
+detected. NEXT: integrate interface schemas into index and implement contract
+validation for host/parent/composed members, then interface emission/runtime;
+owned `has` models remain guarded pending signature resolution/cleanup.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
