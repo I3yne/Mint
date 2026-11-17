@@ -1566,3 +1566,12 @@ and reset mutations fail. Last finished: signal-handler/maid emission slice. Nex
 cross-System reactive writes and integration; open: maid shutdown cleanup and phase/
 RunService handlers belong to sub-step 3, enum writes and analyzer checks remain,
 and the emitter is still deliberately unwired.
+
+T1 sub-step 2: imported System reactive metadata now reaches ordinary class codegen
+and the isolated System emitter; both instrument visible named writes while respecting
+parameter/file-local shadowing. Targeted class test and generated Lune cross-System
+fixture pass, and removed notification controls fail. Last finished: cross-System
+reactive write slice. Next: prevent shadowing of generated System receiver/private
+forwards, support enum reactive writes, then wire the guarded emitter into builds.
+Open: production System build remains disabled; lifecycle/maid cleanup, static event
+registration, benchmark and both-solvers acceptance remain undone.

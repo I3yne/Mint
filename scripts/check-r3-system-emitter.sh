@@ -33,3 +33,8 @@ if MINT_SYSTEM_EMIT_CONTROL=reset ./tools/lune run tests/runtime/system_emitter.
 fi
 grep -F 'handler error must propagate' "$tmp/reset" >/dev/null || { cat "$tmp/reset" >&2; exit 1; }
 echo 'System emitter handler: stuck reentrancy guard fails as expected'
+if MINT_SYSTEM_EMIT_CONTROL=cross ./tools/lune run tests/runtime/system_emitter.test.luau >"$tmp/cross" 2>&1; then
+    echo 'System cross-write control unexpectedly passed' >&2; exit 1
+fi
+grep -F 'cross-System reactive write must notify' "$tmp/cross" >/dev/null || { cat "$tmp/cross" >&2; exit 1; }
+echo 'System emitter cross-write: omitted-notification mutation fails as expected'

@@ -16,6 +16,7 @@ pub(super) fn emit_basic(
     inferred_services: &[&str],
     signal_require: Option<&str>,
     maid_require: Option<&str>,
+    reactive_systems: &[ReactiveSystem<'_>],
     debug: bool,
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
@@ -248,7 +249,44 @@ pub(super) fn emit_basic(
             );
         }
         assert_eq!(body.len(), mapping.len());
-        let inserts = crate::body::reactive::instrument_for_root(body, &reactive, &[], debug, name)
+        let mut inserts =
+            crate::body::reactive::instrument_for_root(body, &reactive, &[], debug, name).map_err(
+                |(offset, dynamic)| {
+                    err(
+                        path,
+                        source,
+                        Span::new(
+                            source,
+                            mapping.get(offset).copied().unwrap_or(f.body.start),
+                            mapping.get(offset).copied().unwrap_or(f.body.start) + 1,
+                        ),
+                        if dynamic { "MINT0722" } else { "MINT0720" },
+                        "unsupported reactive System assignment",
+                        "use separate named field assignments",
+                    )
+                },
+            )?;
+        let source_locals = file_locals_before(class, source, f.header.start);
+        for system in reactive_systems {
+            if f.params
+                .iter()
+                .any(|parameter| parameter.name == system.name)
+                || source_locals.iter().any(|local| local == system.name)
+                || fields
+                    .iter()
+                    .chain(&methods)
+                    .chain(&private)
+                    .any(|member| member == system.name)
+            {
+                continue;
+            }
+            let extra = crate::body::reactive::instrument_for_root(
+                body,
+                &system.fields,
+                &system.enum_fields,
+                debug,
+                system.name,
+            )
             .map_err(|(offset, dynamic)| {
                 err(
                     path,
@@ -263,6 +301,9 @@ pub(super) fn emit_basic(
                     "use separate named field assignments",
                 )
             })?;
+            inserts.extend(extra);
+        }
+        inserts.sort_by_key(|insertion| insertion.offset);
         let mut body_text = body.to_owned();
         for insertion in inserts.iter().rev() {
             let mapped = mapping.get(insertion.offset).copied().unwrap_or(f.body.end);
@@ -511,7 +552,7 @@ mod tests {
         let path = Path::new("Score.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
         let (output, offsets) =
-            emit_basic(path, source, &class, &[], &[], None, None, false).unwrap();
+            emit_basic(path, source, &class, &[], &[], None, None, &[], false).unwrap();
         for fragment in [
             "Score.count = 1",
             "function Bump()",
@@ -554,6 +595,7 @@ mod tests {
             &["Workspace"],
             None,
             None,
+            &[],
             false,
         )
         .unwrap();
@@ -577,7 +619,7 @@ mod tests {
         let source = "extends System\nvar count: number = 1\nlocal function helper()\n    return count\nend\n";
         let path = Path::new("Score.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let error = emit_basic(path, source, &class, &[], &[], None, None, false).unwrap_err();
+        let error = emit_basic(path, source, &class, &[], &[], None, None, &[], false).unwrap_err();
         assert_eq!(error.0[0].code, "MINT0310");
         assert_eq!((error.0[0].span.line, error.0[0].span.column), (4, 12));
     }
@@ -604,6 +646,10 @@ mod tests {
                 "extends System\nlocal seed = 3\nvar count: number = seed\nfunc Add(value: number = seed)\n    count += value\nend\n",
             ),
             (
+                "cross",
+                "extends System\nfunc Touch(value: number)\n    Other.hp += value\nend\nfunc Shadow(Other: any)\n    Other.hp += 1\nend\n",
+            ),
+            (
                 "handlers",
                 "extends System\nreactive var count: number = 1\nvar handled: number = 0\non CountChanged(new: number, old: number)\n    handled += 1\n    if new == 9 then\n        error(\"expected handler failure\")\n    end\n    if new == 4 then\n        count = 5\n    end\nend\nfunc Add(value: number)\n    count += value\nend\n",
             ),
@@ -614,11 +660,22 @@ mod tests {
         ] {
             let path = Path::new("Score.mint");
             let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+            let imports = [Import {
+                name: "Other",
+                require: "__other",
+                facade: false,
+                replica: false,
+            }];
+            let systems = [ReactiveSystem {
+                name: "Other",
+                fields: vec!["hp".into()],
+                enum_fields: vec![],
+            }];
             let (output, _) = emit_basic(
                 path,
                 source,
                 &class,
-                &[],
+                if name == "cross" { &imports } else { &[] },
                 &[],
                 if name == "reactive" || name == "handlers" {
                     Some("__mockSignal")
@@ -630,6 +687,7 @@ mod tests {
                 } else {
                     None
                 },
+                if name == "cross" { &systems } else { &[] },
                 false,
             )
             .unwrap();

@@ -643,6 +643,13 @@ pub struct Parent<'a> {
     pub require: &'a str,
 }
 
+/// Public reactive fields of an imported System used for statically visible writes.
+pub struct ReactiveSystem<'a> {
+    pub name: &'a str,
+    pub fields: Vec<String>,
+    pub enum_fields: Vec<(String, String)>,
+}
+
 pub struct Runtime<'a> {
     pub object_require: &'a str,
     pub plugins: &'a crate::plugins::PluginSet,
@@ -657,6 +664,7 @@ pub struct Runtime<'a> {
     pub tag_classes: &'a [(&'a str, bool)],
     pub enums: &'a [(String, Vec<String>)],
     pub builtins: &'a [Import<'a>],
+    pub reactive_systems: &'a [ReactiveSystem<'a>],
     pub read_modifier: bool,
     pub debug: bool,
     /// `require` for the replication runtime, present only for classes that
@@ -1939,6 +1947,44 @@ pub fn compile_project(
         // unconditionally, because the whole value is sent either way and
         // comparing a table would cost more than sending it (3.2.5).
         let mut inserts = inserts;
+        if let Some(runtime) = &runtime {
+            let source_locals = file_locals_before(&class, source, f.header.start);
+            for system in runtime.reactive_systems {
+                if f.params
+                    .iter()
+                    .any(|parameter| parameter.name == system.name)
+                    || source_locals.iter().any(|local| local == system.name)
+                    || field_names
+                        .iter()
+                        .chain(&public_methods)
+                        .chain(&private_methods)
+                        .chain(&static_fields)
+                        .chain(&static_methods)
+                        .any(|member| member == system.name)
+                {
+                    continue;
+                }
+                let system_inserts = crate::body::reactive::instrument_for_root(
+                    rewritten_body,
+                    &system.fields,
+                    &system.enum_fields,
+                    runtime.debug,
+                    system.name,
+                )
+                .map_err(|(offset, dynamic)| {
+                    let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
+                    err(
+                        path,
+                        source,
+                        Span::new(source, mapped, mapped + 1),
+                        if dynamic { "MINT0722" } else { "MINT0720" },
+                        "unsupported reactive System assignment",
+                        "use separate named field assignments",
+                    )
+                })?;
+                inserts.extend(system_inserts);
+            }
+        }
         if let Some(replicated) = runtime.as_ref().and_then(|runtime| runtime.replicated) {
             let names: Vec<String> = replicated
                 .fields
@@ -2993,6 +3039,60 @@ pub fn compile_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn class_instruments_visible_system_writes_but_not_shadowed_parameters() {
+        let source = "func Touch()\n    Score.hp += 1\nend\nfunc Shadow(Score: any)\n    Score.hp += 1\nend\n";
+        let plugins = crate::plugins::PluginSet::default();
+        let systems = [ReactiveSystem {
+            name: "Score",
+            fields: vec!["hp".into()],
+            enum_fields: vec![],
+        }];
+        let imports = [Import {
+            name: "Score",
+            require: "require(script.Parent.Score)",
+            facade: false,
+            replica: false,
+        }];
+        let runtime = Runtime {
+            object_require: "require(script.Parent.Object)",
+            plugins: &plugins,
+            pool_require: None,
+            pooled_descendants: false,
+            maid_require: None,
+            signal_require: None,
+            scheduler_require: None,
+            schedule_require: None,
+            mint_require: None,
+            strict_tags: None,
+            tag_classes: &[],
+            enums: &[],
+            builtins: &[],
+            reactive_systems: &systems,
+            read_modifier: false,
+            debug: false,
+            replication_require: None,
+            replicated: None,
+        };
+        let (output, _, _) = compile_project(
+            Path::new("Hero.mint"),
+            source,
+            Some(Side::Shared),
+            None,
+            false,
+            &imports,
+            &[],
+            Some(runtime),
+        )
+        .unwrap();
+        assert_eq!(
+            output.matches("Score.HpChanged:Fire").count(),
+            1,
+            "{output}"
+        );
+        assert!(output.contains("Score.hp += 1"));
+        assert!(full_moon::parse(&output).is_ok());
+    }
     #[test]
     fn basic_class_preserves_lines_and_rewrites_fields() {
         let src = "--!strict\nclassName Warrior\nvar hp := 100\nfunc Damage(amount: number)\n    hp -= amount\nend\n";

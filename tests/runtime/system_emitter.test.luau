@@ -13,6 +13,7 @@ end }
 local mockMaid = { new = function()
     return { Connect = function(_, signal, callback) return signal:Connect(callback) end }
 end }
+local other = { hp = 3, HpChanged = mockSignal.new() }
 local function run(name)
     local source = fs.readFile(dir .. "/" .. name .. ".luau")
     if process.env.MINT_SYSTEM_EMIT_CONTROL == "1" then
@@ -36,8 +37,13 @@ local function run(name)
         source, count = string.gsub(source, 'Score%.__reactive_count = nil', 'Score.__reactive_count = true')
         assert(count == 1, "reset mutation must apply exactly once")
     end
+    if process.env.MINT_SYSTEM_EMIT_CONTROL == "cross" and name == "cross" then
+        local count
+        source, count = string.gsub(source, "Other%.HpChanged:Fire%(", "Other.HpChanged:Ignored(")
+        assert(count == 1, "cross-system mutation must apply exactly once")
+    end
     local chunk = assert(loadstring(source, "System-" .. name))
-    setfenv(chunk, setmetatable({ __mockSignal = mockSignal, __mockMaid = mockMaid }, { __index = getfenv() }))
+    setfenv(chunk, setmetatable({ __mockSignal = mockSignal, __mockMaid = mockMaid, __other = other }, { __index = getfenv() }))
     return pcall(chunk)
 end
 local ok, system = run("good")
@@ -73,3 +79,12 @@ assert(not handlerOk and string.find(tostring(handlerError), "expected handler f
 system.Add(1)
 assert(system.count == 10 and system.handled == 3, "reactive guard must reset after handler errors")
 print("System emitter: signal handler and reentrancy guard pass")
+
+ok, system = run("cross")
+assert(ok, tostring(system))
+local observed = {}
+other.HpChanged:Connect(function(new, old) table.insert(observed, tostring(new) .. ":" .. tostring(old)) end)
+system.Touch(2); system.Touch(0)
+local shadow = { hp = 20 }; system.Shadow(shadow)
+assert(other.hp == 5 and table.concat(observed, ",") == "5:3" and shadow.hp == 21, "cross-System reactive write must notify and respect shadowing")
+print("System emitter: cross-System reactive write passes")

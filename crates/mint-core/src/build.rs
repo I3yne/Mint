@@ -1008,6 +1008,41 @@ pub fn build_report_with_mode(
                 })
             })
             .collect();
+        let reactive_systems = import_ids
+            .iter()
+            .filter_map(|other| {
+                let schema = &parsed[*other].header.schema;
+                if !schema.is_system()
+                    || opposite_module(*other, class.header.schema.side).is_some()
+                {
+                    return None;
+                }
+                let name = schema.class_name.as_deref()?;
+                let reactive = schema
+                    .fields
+                    .iter()
+                    .filter(|field| field.reactive && !field.private)
+                    .collect::<Vec<_>>();
+                let enum_fields = reactive
+                    .iter()
+                    .filter_map(|field| {
+                        let ty = field.type_name.as_ref().or(field.inferred_type.as_ref())?;
+                        enums
+                            .iter()
+                            .any(|(name, _)| name == ty.trim())
+                            .then(|| (field.name.clone(), ty.clone()))
+                    })
+                    .collect();
+                Some(codegen::ReactiveSystem {
+                    name,
+                    fields: reactive
+                        .into_iter()
+                        .map(|field| field.name.clone())
+                        .collect(),
+                    enum_fields,
+                })
+            })
+            .collect::<Vec<_>>();
         let target = output_path(id);
         let mut map_path = cache
             .join("maps")
@@ -1068,6 +1103,7 @@ pub fn build_report_with_mode(
                             tag_classes: &tag_classes,
                             enums: &enums,
                             builtins: &builtin_imports,
+                            reactive_systems: &reactive_systems,
                             read_modifier: config.use_read_modifier,
                             debug: config.mode == crate::config::Mode::Debug,
                             replication_require: replication_require.as_deref(),
