@@ -2568,6 +2568,15 @@ inherited collision protection, facade import and constructor integration; wire
 registration, startup/manual bootstrap, leak reporting and full e2e. T5 gate is
 not eligible until acceptance.
 
+Resume point: T5 sub-steps 1/2/3 in progress; T4 full gate passed. Prepared
+binding constructor codegen: typed replica argument assigned to target before
+component and user initialization, no change to _init arguments. Direct generated
+code test verifies replica alias and ordering; core clippy passes. Project index
+still guards valid @bind, so no partial output escapes. NEXT: implement facade
+value dependency, protected-write/inherited checks, registration and startup
+including manual MintRemotes.load, leak report; generated debug/release e2e and
+negative controls before T5 full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

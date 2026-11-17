@@ -2953,7 +2953,12 @@ pub fn compile_project(
                 .and_then(|p| p.class.functions.iter().find(|f| f.name == "_init"))
         });
     let params = init.map(|f| f.params.as_slice()).unwrap_or(&[]);
-    let decl = param_decl(params);
+    let binding_target = schema.annotation_args.get("bind").map(|name| name.trim());
+    let decl = if let Some(target) = binding_target {
+        format!("__mint_target: {target}")
+    } else {
+        param_decl(params)
+    };
     let args = params
         .iter()
         .map(|p| p.name.as_str())
@@ -3280,6 +3285,9 @@ pub fn compile_project(
     out.push_str(&format!(
         "function {name}.new({decl}): {name}\n{initialization}"
     ));
+    if binding_target.is_some() {
+        out.push_str("    self.target = __mint_target\n");
+    }
     if has_components {
         out.push_str(&format!("    __mint_Mint.componentFields({name}, self)\n"));
     }
@@ -3528,6 +3536,64 @@ pub fn compile_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn binding_constructor_sets_typed_target_before_init() {
+        let source =
+            "@client\n@bind(Enemy)\nclassName View\nfunc _init()\n print(target.Id)\nend\n";
+        let plugins =
+            crate::plugins::PluginSet::load(Path::new("."), &["replication".into()]).unwrap();
+        let imports = [Import {
+            name: "Enemy",
+            require: "require(script.Parent.EnemyReplica)",
+            facade: false,
+            replica: true,
+        }];
+        let runtime = Runtime {
+            object_require: "require(script.Parent.Object)",
+            plugins: &plugins,
+            pool_require: None,
+            pooled_descendants: false,
+            maid_require: None,
+            signal_require: None,
+            scheduler_require: None,
+            schedule_require: None,
+            mint_require: None,
+            strict_tags: None,
+            tag_classes: &[],
+            enums: &[],
+            builtins: &[],
+            components: &[],
+            interfaces: &[],
+            parent_has_interfaces: false,
+            resolved_schema: None,
+            component_members: &[],
+            own_component_members: &[],
+            parent_component_scheduler: false,
+            reactive_systems: &[],
+            read_modifier: false,
+            debug: false,
+            replication_require: None,
+            replicated: None,
+        };
+        let (output, _, _) = compile_project(
+            Path::new("View.mint"),
+            source,
+            None,
+            None,
+            false,
+            &imports,
+            &[],
+            Some(runtime),
+        )
+        .unwrap();
+        assert!(output.contains("function View.new(__mint_target: Enemy): View"));
+        assert!(output.contains("type Enemy = Enemy.EnemyReplica"));
+        assert!(
+            output.find("self.target = __mint_target").unwrap()
+                < output.find("self:_init()").unwrap()
+        );
+    }
+
     #[test]
     fn class_instruments_visible_system_writes_but_not_shadowed_parameters() {
         let source = "func Touch()\n    Score.hp += 1\nend\nfunc Shadow(Score: any)\n    Score.hp += 1\nend\n";
