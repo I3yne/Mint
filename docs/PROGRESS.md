@@ -2685,6 +2685,14 @@ fails as intended, binding regression and core clippy pass. NEXT: audit cadence
 phase, snapshot, duplicate/destroy and no-dirty behavior and analyze runtime;
 then per-class counters/report/config, Studio probe/docs, acceptance before gate.
 
+Resume point: T6 sub-step 1 ongoing; T5 full gate passed. Audited rate cadence:
+fixed floating epsilon rollover and avoid flush work when no queued class is due;
+added slow-class repeated-write coalescing and destroy-before-due-create tests.
+727 replication checks pass, full singleton targeted mutation suite and T5
+binding regression pass, core clippy clean. NEXT: further snapshot/destroy/rate
+edge audit and persistent rate mutation control, then implement per-class
+measurement/report and config, Studio probe/docs. T6 full gate remains ineligible.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

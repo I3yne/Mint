@@ -644,7 +644,7 @@ function Replication.step(dt: number)
         local period = 1 / rate
         local elapsed = (classElapsed[id] or 0) + math.max(dt or 0, 0)
         if elapsed + 1e-9 >= period then
-            elapsed %= period
+            elapsed = if elapsed < period then 0 else elapsed % period
             if #dirtyQueue > 0 then
                 if not due then due = {} end
                 (due :: {[number]: boolean})[id] = true
@@ -652,7 +652,14 @@ function Replication.step(dt: number)
         end
         classElapsed[id] = elapsed
     end
-    if due then flushDue(due) end
+    if due then
+        for _, record in dirtyQueue do
+            if record.destroyed or due[record.class.id] then
+                flushDue(due)
+                break
+            end
+        end
+    end
 end
 
 --- The flush cost since the last call, then reset. `meanMicros` and `maxMicros` are

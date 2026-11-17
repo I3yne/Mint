@@ -1482,6 +1482,16 @@ do
     equal(ops[1], 1, "older slow create remains first")
     equal(ops[7], 2, "fast update follows slow create")
     equal(ops[11], 3, "fast update carries latest value")
+    table.clear(remote.sent)
+    local slowMark = server.mark(slowClass)
+    slow.hp = 4; slowMark(slow, 0); slow.hp = 5; slowMark(slow, 0)
+    env.flush(0.1); equal(#remote.sent, 0, "slow repeated updates wait for its period")
+    env.flush(0.4); equal(#remote.sent, 1, "slow repeated updates coalesce")
+    equal(remote.sent[1].ops[5], 5, "coalescing sends latest slow value")
+    local newSlow = setmetatable({hp = 9}, slowClass)
+    server.register(newSlow); server.unregister(newSlow)
+    table.clear(remote.sent); env.flush(0.5)
+    equal(#remote.sent, 0, "destroy before due create suppresses both operations")
 end
 
 print(string.format("%d checks, %d failed", checks, failures))
