@@ -513,11 +513,22 @@ pub fn build_report_with_mode(
         .iter()
         .map(|class| class.header.kind == crate::parser::FileKind::Class)
         .collect();
+    fn components_need_maid(
+        index: &crate::project::ProjectIndex,
+        parsed: &[crate::skeleton::ParsedClass],
+        id: usize,
+    ) -> bool {
+        index.components_from(id).any(|component| {
+            parsed[component].header.schema.uses_maid
+                || components_need_maid(index, parsed, component)
+        })
+    }
     let uses_maid: Vec<bool> = parsed
         .iter()
         .enumerate()
         .map(|(id, class)| {
             class.header.schema.uses_maid
+                || components_need_maid(&index, &parsed, id)
                 || parents[id].is_some_and(|parent| {
                     parsed[parent].header.schema.uses_maid
                         || class.header.schema.ons.iter().any(|handler| {

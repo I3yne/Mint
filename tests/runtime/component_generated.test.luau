@@ -4,7 +4,7 @@ local process = require("@lune/process")
 local root = assert(process.env.MINT_COMPONENT_BUILD_FIXTURES)
 local function fakeSignal()
     return { new = function()
-        return { calls = {}, Fire = function(self, ...) table.insert(self.calls, {...}) end }
+        return { calls = {}, destroyed = false, Fire = function(self, ...) table.insert(self.calls, {...}) end, Destroy = function(self) self.destroyed = true end }
     end }
 end
 local Signal = fakeSignal()
@@ -12,6 +12,7 @@ local function loadModule(source, imports)
     local chunk = assert(loadstring(source))
     setfenv(chunk, setmetatable({
         script = { Parent = { Signal = "Signal" } },
+        task = { spawn = function(fn) fn() end },
         require = function(name)
             if name == "Signal" or string.find(name, "Signal", 1, true) then return Signal end
             return assert(imports[name], "missing import " .. tostring(name))
@@ -20,6 +21,7 @@ local function loadModule(source, imports)
     return chunk()
 end
 local Mint = loadModule(fs.readFile("runtime/Mint.luau"), {})
+local Object = loadModule(fs.readFile("runtime/Object.luau"), {})
 for _, mode in { "Debug", "Release" } do
     local innerSource = fs.readFile(root .. "/" .. mode .. "/Inner.luau")
     if process.env.R3_COMPONENT_CONTROL == "1" then
@@ -43,5 +45,25 @@ for _, mode in { "Debug", "Release" } do
     assert(first:Read() == 99 and second:Read() == 100)
     assert(#first.HpChanged.calls == 1 and first.HpChanged.calls[1][1] == 99 and first.HpChanged.calls[1][2] == 100)
     assert(#second.HpChanged.calls == 0)
+    local heroSource = fs.readFile(root .. "/" .. mode .. "/Hero.luau")
+    if process.env.R3_HOST_CONTROL == "1" then
+        local count
+        heroSource, count = string.gsub(heroSource, "__mint_Mint%.componentInit%(", "__mint_Mint.componentReady(")
+        assert(count == 1, "host lifecycle mutation must apply once")
+    end
+    local hero = loadModule(heroSource, {
+        ["./Outer"] = outer,
+        ["./Mint/Object"] = Object,
+        ["./Mint/Mint"] = Mint,
+    })
+    local unit = hero.new()
+    assert(table.concat(unit.trace, ",") == "inner init,outer init,host init,inner ready,outer ready,host ready")
+    assert(unit:Read() == 100)
+    unit:Damage()
+    assert(unit:Read() == 98 and #unit.HpChanged.calls == 1 and unit.HpChanged.calls[1][1] == 98)
+    local trace, signal = unit.trace, unit.HpChanged
+    unit:Destroy()
+    assert(table.concat(trace, ",") == "inner init,outer init,host init,inner ready,outer ready,host ready,host destroy,outer destroy,inner destroy")
+    assert(signal.destroyed, "component signals must be cleaned by Object.Destroy")
 end
 print("generated component descriptors passed in both modes")

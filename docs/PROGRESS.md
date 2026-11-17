@@ -2154,6 +2154,17 @@ NEXT: connect host Mint.use, field/signal cleanup, init/ready/destroy hooks,
 then scheduled handlers/inheritance and D099 alias safety; run T3 acceptance
 before full gate.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+Plain non-inherited, non-pooled host construction now emits Mint.use, nested
+field and signal initialization/cleanup, component-first init/ready and
+host-first reverse destroy; host reactive writes are instrumented and types
+intersect. Real compiler-generated Host + nested Components pass debug/release
+Lune lifecycle, signal and source-map tests; lifecycle and reactive mutations
+fail. Corrected a generated Luau ambiguous-syntax semicolon exposed by Lune.
+NEXT: remove the *temporary* guard for parent/pooled hosts by implementing and
+testing those lifecycle paths; add scheduled/phase handlers, D099 alias audit,
+Roblox build/analyzers and T3 acceptance. No full T3 gate yet.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

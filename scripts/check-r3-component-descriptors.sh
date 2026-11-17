@@ -11,3 +11,8 @@ if R3_COMPONENT_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_generat
 fi
 grep -F 'Ignore' "$tmp/control.log" >/dev/null || { cat "$tmp/control.log" >&2; exit 1; }
 echo 'generated reactive mutation detected'
+if R3_HOST_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_generated.test.luau >"$tmp/host-control.log" 2>&1; then
+  echo 'generated host lifecycle mutation unexpectedly passed' >&2; exit 1
+fi
+grep -F 'assertion failed' "$tmp/host-control.log" >/dev/null || { cat "$tmp/host-control.log" >&2; exit 1; }
+echo 'generated host lifecycle mutation detected'

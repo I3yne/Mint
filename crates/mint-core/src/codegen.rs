@@ -843,8 +843,15 @@ pub fn compile_project(
         )?;
         return Ok((output, class, offsets));
     }
-    // Hosts stay guarded until constructor/lifecycle/type wiring is complete.
-    if !class.header.schema.components.is_empty() {
+    // Inherited and pooled hosts require additional lifecycle wiring; reject
+    // those shapes until their construction and cleanup paths are integrated.
+    if !class.header.schema.components.is_empty()
+        && (parent.is_some()
+            || used_as_parent
+            || class.header.pooled
+            || class.header.schema.is_system()
+            || runtime.is_none())
+    {
         return Err(err(
             path,
             source,
@@ -3029,6 +3036,17 @@ pub fn compile_project(
         }
         out.push_str(&format!("{name}.__methods = {{ {entries} }}\n"));
     }
+    let has_components = runtime
+        .as_ref()
+        .is_some_and(|runtime| !runtime.components.is_empty());
+    if let Some(runtime) = &runtime {
+        for (id, _) in runtime.components.iter().enumerate() {
+            out.push_str(&format!("__mint_Mint.use({name}, __mint_component_{id})\n"));
+        }
+    }
+    if has_components {
+        out.push_str(&format!("local __mint_host_destroy = rawget({name}, \"_destroy\")\nfunction {name}._destroy(self: any)\n    if __mint_host_destroy then __mint_host_destroy(self) end\n    __mint_Mint.componentDestroy({name}, self)\nend\n"));
+    }
     let initialization = if parent.is_some() {
         let mut assignments = class
             .fields
@@ -3115,6 +3133,9 @@ pub fn compile_project(
     out.push_str(&format!(
         "function {name}.new({decl}): {name}\n{initialization}"
     ));
+    if has_components {
+        out.push_str(&format!("    __mint_Mint.componentFields({name}, self)\n"));
+    }
     let signal_names = parent
         .as_ref()
         .into_iter()
@@ -3122,7 +3143,9 @@ pub fn compile_project(
         .chain(schema.signals.iter())
         .map(|signal| format!("self.{} :: any", signal.name))
         .collect::<Vec<_>>();
-    if !signal_names.is_empty() {
+    if has_components {
+        out.push_str(&format!("    local __mint_signals = {{ {} }}\n    __mint_Mint.componentSignals({name}, self, __mint_signals);\n    (self :: any).__signals = __mint_signals;\n", signal_names.join(", ")));
+    } else if !signal_names.is_empty() {
         out.push_str(&format!(
             "    (self :: any).__signals = {{ {} }}\n",
             signal_names.join(", ")
@@ -3154,6 +3177,12 @@ pub fn compile_project(
         } else {
             out.push_str("    if rawget(self :: any, \"__destroyed\") then return self end\n");
         }
+    }
+    if has_components {
+        let comma = if args.is_empty() { "" } else { ", " };
+        out.push_str(&format!(
+            "    __mint_Mint.componentInit({name}, self{comma}{args})\n"
+        ));
     }
     if init.is_some() {
         out.push_str(&format!("    self:_init({args})\n"));
@@ -3188,6 +3217,7 @@ pub fn compile_project(
         })
     });
     if has_ready_hook
+        || has_components
         || !ready_hooks.is_empty()
         || parent_ready
         || own_ready
@@ -3240,6 +3270,11 @@ pub fn compile_project(
         }
         if !ready_hooks.is_empty() {
             out.push_str(&format!("        {name}.__plugin_ready(self)\n"));
+        }
+        if has_components {
+            out.push_str(&format!(
+                "        __mint_Mint.componentReady({name}, self)\n"
+            ));
         }
         if has_ready_hook {
             out.push_str("        self:_ready()\n");

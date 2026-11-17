@@ -28,12 +28,13 @@ fn component_modules_build_with_nested_imports_and_maps() {
         "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\n",
     )
     .unwrap();
-    fs::write(root.join("src/Inner.mint"), "extends Component\nclassName Inner\nreactive var hp: number = 100\nfunc Hit()\n    hp -= 1\nend\n").unwrap();
+    fs::write(root.join("src/Inner.mint"), "extends Component\nclassName Inner\nrequires var trace: {string}\nreactive var hp: number = 100\nfunc Hit()\n    hp -= 1\nend\nfunc _init()\n    table.insert(trace, \"inner init\")\nend\nfunc _ready()\n    table.insert(trace, \"inner ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"inner destroy\")\nend\n").unwrap();
     fs::write(
         root.join("src/Outer.mint"),
-        "extends Component\nclassName Outer\nuse Inner\nfunc Read(): number\n    return hp\nend\n",
+        "extends Component\nclassName Outer\nuse Inner\nrequires var trace: {string}\nfunc Read(): number\n    return hp\nend\nfunc _init()\n    table.insert(trace, \"outer init\")\nend\nfunc _ready()\n    table.insert(trace, \"outer ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"outer destroy\")\nend\n",
     )
     .unwrap();
+    fs::write(root.join("src/Hero.mint"), "className Hero\nuse Outer\nvar trace: {string} = {}\nfunc _init()\n    table.insert(trace, \"host init\")\nend\nfunc _ready()\n    table.insert(trace, \"host ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"host destroy\")\nend\nfunc Damage()\n    hp -= 2\nend\n").unwrap();
     for mode in [Mode::Debug, Mode::Release] {
         build_report_with_mode(&root, BuildTarget::Lune, Some(mode))
             .unwrap_or_else(|error| panic!("{mode:?}: {error:?}"));
@@ -51,12 +52,13 @@ fn component_modules_build_with_nested_imports_and_maps() {
             .find(|(_, line)| line.contains("self.hp -= 1"))
             .unwrap();
         let column = body.find("self.hp -= 1").unwrap() + 1;
-        assert_eq!(map.lookup(line + 1, column).unwrap().0, 5);
+        assert_eq!(map.lookup(line + 1, column).unwrap().0, 6);
         if persistent.is_some() {
             let dir = root.join(format!("{mode:?}"));
             fs::create_dir_all(&dir).unwrap();
             fs::copy(root.join("out/shared/Inner.luau"), dir.join("Inner.luau")).unwrap();
             fs::copy(root.join("out/shared/Outer.luau"), dir.join("Outer.luau")).unwrap();
+            fs::copy(root.join("out/shared/Hero.luau"), dir.join("Hero.luau")).unwrap();
         }
     }
     if persistent.is_none() {
