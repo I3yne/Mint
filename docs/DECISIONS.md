@@ -1404,7 +1404,7 @@ ordering fix, not a claim of additional Studio verification.
 connection and sorted batch list as instance handlers, but has no instance list or
 object slots. The additional name and debug flag preserve existing schedule overrides
 and fault reporting. Every static handler is isolated by pcall in both modes. This is
-only a runtime building block: no `System` lowering calls it yet. The scheduler fixture
+used by generated System bootstrap registrations. The scheduler fixture
 runs both modes and the negative control removes its pcall.
 
 
@@ -1413,7 +1413,7 @@ runs both modes and the negative control removes its pcall.
 The new System layer helpers use Roblox `time()` for startup warnings and the shared
 shutdown deadline; CPU-time `os.clock()` need not advance while a handler yields. The
 mock-clock controls hold CPU time fixed and prove replacing wall time fails. These
-helpers are not yet wired into generated bootstraps or Studio probes.
+helpers are wired into generated bootstraps; Studio probes remain outstanding.
 
 ## D104: Manual System lifecycle setup
 

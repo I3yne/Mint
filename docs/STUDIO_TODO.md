@@ -2101,3 +2101,19 @@ rather than summarising it. `RESULT` lines are designed to be diffable between r
 - **Not covered by R2 (stated, not passed):** server-initiated kick, network timeouts,
   same-player rejoin, and a recorded `--!native` comparison for S46. S48's memory check is
   process-wide; the owner-reported registry counts above remained flat.
+
+
+## Round 3 System lifecycle probe — not yet run
+
+In a disposable place, build a server System and a shared System with yielding
+`_ready`, `on Startup`, `on Heartbeat`, `on Shutdown`, and an `on <signal>` handler.
+Log each callback and its side; include a dependent System and a separate peer.
+Start a server and two clients: verify dependency-ready completion precedes the
+dependent, peers can overlap, and shared Systems initialize independently on both
+sides. Close the server and record reverse-order Shutdown, warnings, elapsed wall
+time and maid disconnection; test a handler that yields longer than a deliberately
+short `shutdownTimeout`. On a client, destroy the generated LocalScript and check
+its managed connection disconnects; separately disconnect the player and observe
+whether `Destroying` is delivered before the client VM exits. Repeat in debug and
+release and paste the output, Studio version and timing. This is a recipe, **not a
+pass**; platform timing and client-disconnect delivery remain unverified.

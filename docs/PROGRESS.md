@@ -1515,7 +1515,7 @@ Open: lifecycle bootstrap, singleton replication and Component mixins are not wi
 - [x] 4. Derive startup order from the import graph, print it with `mint build --verbose`, and store it in the build manifest.
 - [x] 5. MINT0601 cycle path and location fixture (existing foundation; verify against completed integration).
 - [x] 6. Compile fixtures with diagnostic code/line/column, analyzer-clean goldens in both solvers, Lune e2e debug and release with yielding order, shutdown and isolation.
-- [ ] 7. Document Systems in LANGUAGE.md and regenerate ERRORS.md.
+- [x] 7. Document Systems in LANGUAGE.md and regenerate ERRORS.md.
 
 Resume: T1 sub-step 1; last finished: foundational graph/diagnostic work. Next: complete
 parser and class-model semantics. Open: System emission and lifecycle do not exist;
@@ -1829,3 +1829,13 @@ all pass. Next: document System syntax, lifecycle/manual setup, side rules,
 Shutdown bounds and diagnostics; regenerate ERRORS.md, then assess all T1 acceptance
 before a single full gate. Open: client Destroying at disconnect and Studio timing
 are explicitly unverified, not silently counted as Studio results.
+
+Resume point: T1 acceptance targeted checks complete; sub-step 7 just completed.
+Last finished: LANGUAGE documents System syntax, all-static semantics, startup,
+side rules, explicit manual setup, static scheduler, bounded Shutdown, diagnostics,
+reactive writes and unimplemented T2 replication; ERRORS regenerated and Studio
+lifecycle recipe marked unrun. Targeted debug/release goldens/e2e, both solvers,
+cycle, manifest, source maps, diagnostics and controls passed. Next: run the full
+T1 gate once, fix any gate failures and rerun as needed; immediately begin T2 on
+success. Open: client Destroying delivery and timing require Studio confirmation;
+no owner Studio result is claimed.

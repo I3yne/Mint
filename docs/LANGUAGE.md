@@ -50,6 +50,72 @@ Use `Player.new(...)`; arguments come from `_init`, including inherited `_init` 
 
 `pooled` optionally specifies capacity. A destroyed object can be reused and its defaults and lifecycle state reset. Never retain or use a reference after Destroy: it can alias a new occupant. Existing running callbacks may still hold a stale reference. Debug mode detects some misuse but cannot make stale references safe.
 
+## Systems
+
+A System is a singleton module, not an object. Every field and function is static;
+use its `className` from another Mint file (imports are automatic):
+
+```luau
+--!strict
+@server
+extends System
+className Matchmaker
+service Players
+
+private var secret: number = 0
+reactive var queued: number = 0
+signal RoundStarted(round: number)
+
+func _init()
+    queued = 1
+end
+private func _ready()
+    print("matchmaker ready")
+end
+func Add()
+    queued += 1
+end
+on Heartbeat(dt: number)
+    print(dt)
+end
+on Shutdown()
+    print("closing")
+end
+```
+
+Call `Matchmaker.Add()` or access `Matchmaker.queued`; there is no `new`, `Destroy`,
+instance `self`, pooling, tagging, subclassing or `override` for Systems. Private
+members do not appear in the public type. Module signals and expression handlers
+are supported; the module-level `maid` owns their connections. Reactive changes in
+compiled Mint methods and handlers, including `Matchmaker.queued = ...` from another
+class or System, fire `QueuedChanged(new, old)` only when the value changes. Writes
+in ordinary Luau are not instrumented. Replicated System singletons are **not yet
+implemented**; see the Round 3 plan's T2, not the ordinary replicated-class API.
+
+`_init` runs synchronously at require time and may not yield or directly reference
+another System. During Startup, `_ready` may yield; dependencies' startup completes
+before dependents start, and independent Systems run concurrently. A System's own
+`on Startup` runs after its `_ready`; `PreStartup` and `PostStartup` keep their phase
+semantics. `startupWarnSeconds` controls the warning for a slow phase. `on Heartbeat`
+and other RunService events register static handlers in the normal schedule. Errors
+are isolated and reported. With `bootstrap = false`, require the generated
+`out/<side>/MintLifecycle` module and call `.load()` before your normal manual
+`Mint.runPhases(...)`; `.load()` is idempotent, but an unsuccessful setup cannot be
+retried because it may already have registered handlers. It does not start replication.
+
+`on Shutdown` is server-only. The server bootstrap registers `game:BindToClose`,
+starts independent handlers in separate threads and runs dependency layers in
+reverse order. One shared `shutdownTimeout` budget (seconds, default 25) bounds the
+whole sequence; Roblox's shutdown limit is approximately 30 seconds. On timeout a
+prerequisite layer is not started while a dependent is still running. Shutdown errors
+are warned, and the System maid is cleaned even if its handler errors. Client-side
+maid cleanup is attached to the generated bootstrap or manual lifecycle module's
+`Destroying` event; delivery when a client disconnects still requires Studio
+verification. Shared Systems run independently on both sides. Cyclic imports are
+MINT0601: extract shared state or communicate by signal, rather than lazy references.
+Use `mint build --verbose` for side-specific dependency layers; the same layers are in
+`.mint/manifest.json` under `system_startup` (or the configured cache directory).
+
 ## Signals, handlers, scheduling and tags
 
 Declare `signal Changed(value: number)` and use `Changed:Fire(value)` or `object.Changed:Connect(callback)`. `reactive var X: T = value` generates `XChanged(new, old)` for supported writes inside methods/handlers. External writes are not instrumented; unsupported write shapes are diagnosed. Guard against reentrant changes.
