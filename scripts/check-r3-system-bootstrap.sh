@@ -8,6 +8,7 @@ export MINT_SYSTEM_LIFECYCLE_FIXTURES="$tmp"
 cargo test -q -j1 -p mint-core system_lifecycle_project_fixture
 for mode in Debug Release; do
   MINT_SYSTEM_BUILD_MODE="$mode" ./tools/lune run tests/runtime/system_bootstrap.test.luau
+  MINT_SYSTEM_BUILD_MODE="$mode" MINT_SYSTEM_REAL_VENDOR=1 ./tools/lune run tests/runtime/system_bootstrap.test.luau
   MINT_SYSTEM_BUILD_MODE="$mode" ./tools/lune run tests/runtime/system_client_bootstrap.test.luau
   if MINT_SYSTEM_BUILD_MODE="$mode" MINT_SYSTEM_BUILD_CONTROL=cleanup ./tools/lune run tests/runtime/system_client_bootstrap.test.luau >"$tmp/client-control" 2>&1; then echo 'client cleanup control passed' >&2; exit 1; fi
   grep -F 'client bootstrap destruction must disconnect maid' "$tmp/client-control" >/dev/null || { cat "$tmp/client-control" >&2; exit 1; }

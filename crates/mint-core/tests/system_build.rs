@@ -168,3 +168,61 @@ fn system_lifecycle_project_fixture() {
         .unwrap();
     }
 }
+
+#[test]
+fn system_shutdown_only_and_manual_bootstrap_safety() {
+    let root = std::env::temp_dir().join(format!(
+        "mint-shutdown-only-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();
+    fs::write(
+        root.join("src/Handler.mint"),
+        "@server\nclassName Handler\non Shutdown()\n    print(\"closing\")\nend\n",
+    )
+    .unwrap();
+    let config = "src = src\nout = out\ncache = .mint\ndefaultSide = shared\n";
+    fs::write(
+        root.join("mint.config"),
+        format!("{config}bootstrap = true\n"),
+    )
+    .unwrap();
+    build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug)).unwrap();
+    let server = fs::read_to_string(root.join("out/server/MintBootstrap.server.luau")).unwrap();
+    assert!(server.contains("Mint.shutdownHandler(\"Handler\")"));
+    assert!(server.contains("BindToClose"));
+    assert!(!server.contains("local __mint_startup_layers"));
+    fs::write(
+        root.join("mint.config"),
+        format!("{config}bootstrap = false\n"),
+    )
+    .unwrap();
+    let error = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
+        .err()
+        .expect("expected build error");
+    assert!(
+        error
+            .to_string()
+            .contains("Shutdown requires generated bootstrap")
+    );
+    fs::remove_file(root.join("src/Handler.mint")).unwrap();
+    fs::write(
+        root.join("src/Singleton.mint"),
+        "extends System\nfunc _ready()\nend\n",
+    )
+    .unwrap();
+    let error = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
+        .err()
+        .expect("expected build error");
+    assert!(
+        error
+            .to_string()
+            .contains("System lifecycle requires generated bootstrap")
+    );
+    fs::remove_dir_all(root).unwrap();
+}

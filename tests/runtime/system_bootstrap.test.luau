@@ -25,7 +25,8 @@ local game = {
         return { Heartbeat = heartbeat, IsClient = function() return false end, IsServer = function() return true end }
     end,
 }
-local loaded = { Signal = mockSignal, Maid = mockMaid }
+local realVendor = process.env.MINT_SYSTEM_REAL_VENDOR == "1"
+local loaded = if realVendor then {} else { Signal = mockSignal, Maid = mockMaid }
 local warnings = {}
 local function load(name)
     if loaded[name] then return loaded[name] end
@@ -35,6 +36,7 @@ local function load(name)
     elseif name == "Last" then path = root .. "/last-" .. mode .. ".luau"
     elseif name == "Final" then path = root .. "/final-" .. mode .. ".luau"
     elseif name == "Classes" then path = root .. "/out/server/Classes.luau"
+    elseif name == "SignalPlus" or name == "Trove" then path = root .. "/out/shared/Mint/vendor/" .. name .. ".luau"
     else path = root .. "/out/shared/Mint/" .. name .. ".luau" end
     local source = fs.readFile(path)
     if name == "Bootstrap" and process.env.MINT_SYSTEM_BUILD_CONTROL == "scheduler" then
@@ -47,7 +49,7 @@ local function load(name)
         assert(count == 1)
     end
     local chunk = assert(loadstring(source, "@" .. name))
-    local scriptNode = { Parent = setmetatable({}, { __index = function(_, key) return { mintModule = key } end }) }
+    local scriptNode = { GetAttribute = function() return false end, Parent = setmetatable({ vendor = { SignalPlus = { mintModule = "SignalPlus" }, Trove = { mintModule = "Trove" } } }, { __index = function(_, key) return { mintModule = key } end }) }
     local globals = { game = game, task = task, time = os.clock, script = scriptNode,
         warn = function(msg) table.insert(warnings, tostring(msg)) end,
         require = function(path) if type(path) == "table" then return load(path.mintModule) end return load(assert(string.match(path, "([^/]+)$"))) end }

@@ -1702,3 +1702,13 @@ Next: check ordinary-only/bootstrap-disabled cases, real vendor runtime and
 concurrency/error paths, and assess client destruction semantics in Studio before
 considering sub-step 3 complete. Open: client Destroying delivery at disconnect
 requires Studio verification; full T1 acceptance and gate remain pending.
+
+Resume point: T1 sub-step 3 lifecycle bootstrap; sub-step 2 last completed.
+Last finished: tested ordinary-only Shutdown bootstrap and explicit rejection of
+bootstrap=false lifecycle; server generated lifecycle runs using the real bundled
+SignalPlus/Trove as well as mocks, in debug/release. Client/server fixtures, both
+solver modes, startup concurrency and reverse-shutdown timeout controls pass. Next:
+check side-specific and graph/error cases, System handler parameter typing and
+scheduling edge cases; address any gaps before closing lifecycle sub-step. Open:
+client Destroying-on-disconnect requires Studio evidence, manual bootstrap currently
+rejects lifecycle rather than wiring it; full T1 acceptance/gate remain pending.
