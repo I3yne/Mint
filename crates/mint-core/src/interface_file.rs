@@ -166,13 +166,17 @@ mod tests {
         let parsed =
             crate::skeleton::parse_file(path, source, Some(crate::config::Side::Shared)).unwrap();
         assert!(matches!(parsed, crate::skeleton::ParsedFile::Interface(_)));
-        let error = crate::project_loader::index_sources(
+        let (index, parsed) = crate::project_loader::index_sources(
             &[(path.to_path_buf(), source.to_owned())],
             Some(crate::config::Side::Shared),
         )
-        .unwrap_err();
-        assert_eq!(error.0[0].code, "MINT0101");
-        assert!(error.0[0].message.contains("not yet implemented"));
+        .unwrap();
+        assert_eq!(
+            index.resolve("Damageable", &crate::config::Side::Shared),
+            Some(0)
+        );
+        assert_eq!(parsed[0].header.schema.methods[0].name, "TakeDamage");
+        assert_eq!(parsed[0].header.schema.signals[0].name, "Died");
         for bad in [
             "interface X\nvar hp: number\nend\n",
             "interface X\nfunc Hit(x)\nend\n",

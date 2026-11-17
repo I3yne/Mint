@@ -65,20 +65,42 @@ pub fn index_sources_with_plugins(
     let mut parsed = Vec::new();
     for (path, source) in inputs {
         let header = crate::parser::parse_header_with_plugins(path, source, default_side, plugins)?;
-        if header.kind == crate::parser::FileKind::Interface {
-            crate::interface_file::parse(path, source)?;
-            return Err(Diagnostic::error(
-                "MINT0101",
-                path,
-                source,
-                Span::new(source, header.member_offset, header.member_offset),
-                "interface module integration is not yet implemented",
-                "wait for interface support before building this module",
-            )
-            .into());
-        }
         let mut class = if header.kind == crate::parser::FileKind::Class {
             skeleton::parse_class_with_plugins(path, source, default_side, plugins)?
+        } else if header.kind == crate::parser::FileKind::Interface {
+            let interface = crate::interface_file::parse(path, source)?;
+            let mut header = header;
+            header.schema.name = interface.name.clone();
+            header.schema.class_name = Some(interface.name);
+            for member in interface.members {
+                if member.signal {
+                    header.schema.signals.push(crate::schema::Signal {
+                        name: member.name,
+                        params: member.params,
+                        line: member.span.line,
+                    });
+                } else {
+                    header.schema.methods.push(crate::schema::Method {
+                        name: member.name,
+                        kind: MethodKind::Public,
+                        params: member.params,
+                        returns: member.returns,
+                        annotations: vec![],
+                        annotation_args: Default::default(),
+                        line: member.span.line,
+                        remote: None,
+                    });
+                }
+            }
+            skeleton::ParsedClass {
+                header,
+                fields: vec![],
+                functions: vec![],
+                signal_ranges: vec![],
+                passthrough: vec![],
+                annotation_ranges: vec![],
+                requirement_ranges: vec![],
+            }
         } else {
             let data = crate::data_file::parse(path, source)?;
             let mut header = header;
@@ -269,8 +291,10 @@ pub fn index_sources_with_plugins(
                 tokens
                     .windows(2)
                     .find(|pair| {
-                        matches!(pair[0].text, "className" | "name" | "enum" | "struct")
-                            && pair[1].text == name
+                        matches!(
+                            pair[0].text,
+                            "className" | "name" | "enum" | "struct" | "interface"
+                        ) && pair[1].text == name
                             && !source[pair[0].span.end..pair[1].span.start].contains('\n')
                     })
                     .map(|pair| pair[1].span.clone())

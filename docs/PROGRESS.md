@@ -2344,6 +2344,15 @@ detected. NEXT: integrate interface schemas into index and implement contract
 validation for host/parent/composed members, then interface emission/runtime;
 owned `has` models remain guarded pending signature resolution/cleanup.
 
+Resume point: T4 sub-step 1 substantially parsed, sub-step 2 started; T3 full
+gate complete. Interfaces are now represented in the project index with their
+typed method/signal schemas and name sites. Parser/index tests and core test
+clippy pass. Build still deliberately refuses interface emission, and the
+`implements` and `has` guards remain; no contract can be silently ignored.
+NEXT: implement side-aware interface conformance against own/parent/component
+members and dependency edges, with diagnostics/mutations; then emit interface
+modules and host type/runtime markers, and implement owned delegation/cleanup.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
