@@ -1854,7 +1854,7 @@ replicated singleton support is not implemented. No T2 full gate before acceptan
 - [x] 2. Runtime singleton registration, unique ids, singleton-first snapshots, pre-flush and multi-client race controls.
 - [x] 3. Server System registration and static write instrumentation, including cross-class writes and debug auditing.
 - [x] 4. Client singleton facade at require time, defaults, readiness/signals, debug read/write protection and MINT1209.
-- [ ] 5. Generated debug/release server + two-client/late-join e2e, both analyzer solvers, goldens, docs and mutation controls.
+- [x] 5. Generated debug/release server + two-client/late-join e2e, both analyzer solvers, goldens, docs and mutation controls.
 
 Resume point: T2 sub-step 1, T1 last completed. Next: inspect IR construction and
 existing replication tests, then add IR v3 singleton metadata and stable reserved
@@ -1953,3 +1953,12 @@ D105 and unrun Studio recipe added; ERRORS regenerated; singleton scripts are in
 check-all. Next: run the single T2 full gate with MINT_SANDBOX_OFFLINE=1, fix any
 failures and rerun, then mark T2 complete and immediately start T3. Open: actual
 Studio network timing and disconnect behavior remain unverified.
+
+Resume point: T3 Components and `use`; T2 complete. T2 full offline headless gate
+`MINT_SANDBOX_OFFLINE=1 bash scripts/check-all.sh` exited 0 after all milestone
+acceptance tests, including debug/release generated two-client Lune e2e, late join,
+both analyzers, goldens, source maps and mutation controls. Next: read only the T3
+plan section and dependent decisions, write a focused T3 checklist, then implement
+component parser/model before runtime/codegen. Open: T1 client-disconnect cleanup
+and T2 real Studio network/timing probes remain unverified; no T3 full gate before
+T3 acceptance.

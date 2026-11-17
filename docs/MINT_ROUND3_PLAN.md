@@ -248,7 +248,7 @@ These ranges are proposals; see 0.1 for the codes already used, pick free ranges
 **Accept:** goldens analyzer-clean in both solvers; e2e green debug and release.
 
 ### T2: Replicated Systems
-- [ ] Singleton ids, snapshot handling, facade direct field access, `onReady`, IR `"singleton"`, tests (late joiner, signal order), debug early-read warning.
+- [x] Singleton ids, snapshot handling, facade direct field access, `onReady`, IR `"singleton"`, tests (late joiner, signal order), debug early-read warning.
 **Accept:** Lune e2e with server plus two clients green.
 
 ### T3: Components and `use`
