@@ -91,9 +91,20 @@ fn system_bootstrap_emits_transitive_layers_for_both_sides() {
     )
     .unwrap();
     for mode in [Mode::Debug, Mode::Release] {
-        build_report_with_mode(&root, BuildTarget::Lune, Some(mode))
+        let report = build_report_with_mode(&root, BuildTarget::Lune, Some(mode))
             .unwrap_or_else(|e| panic!("{mode:?}: {e:?}"));
         for side in ["server", "client"] {
+            assert_eq!(
+                report.system_startup[side],
+                vec![vec!["First"], vec!["Last"]]
+            );
+            let manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(root.join(".mint/manifest.json")).unwrap())
+                    .unwrap();
+            assert_eq!(
+                manifest["system_startup"][side],
+                serde_json::json!([["First"], ["Last"]])
+            );
             let bootstrap =
                 fs::read_to_string(root.join(format!("out/{side}/MintBootstrap.{side}.luau")))
                     .unwrap();

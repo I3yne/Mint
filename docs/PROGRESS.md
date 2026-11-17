@@ -1512,7 +1512,7 @@ Open: lifecycle bootstrap, singleton replication and Component mixins are not wi
 - [x] 1. Parser and class model for `extends System` (including implicit static semantics and instance-only diagnostics).
 - [x] 2. Generate static members and run `_init` at module load; module-level signals, reactive writes, handlers, maid and benchmarks.
 - [x] 3. Wire `_ready` and server `on Shutdown` into generated bootstrap, including phase semantics, ordering, error isolation and timeout; schedule static RunService handlers.
-- [ ] 4. Derive startup order from the import graph, print it with `mint build --verbose`, and store it in the build manifest.
+- [x] 4. Derive startup order from the import graph, print it with `mint build --verbose`, and store it in the build manifest.
 - [ ] 5. MINT0601 cycle path and location fixture (existing foundation; verify against completed integration).
 - [ ] 6. Compile fixtures with diagnostic code/line/column, analyzer-clean goldens in both solvers, Lune e2e debug and release with yielding order, shutdown and isolation.
 - [ ] 7. Document Systems in LANGUAGE.md and regenerate ERRORS.md.
@@ -1772,3 +1772,12 @@ focused lifecycle and mutation controls pass. Next: expose dependency layers in
 `mint build --verbose` and manifest, then verify MINT0601 fixture in sub-step 5.
 Open: client Destroying-on-disconnect requires Studio confirmation; full acceptance
 fixtures/docs and T1 gate remain pending.
+
+Resume point: T1 sub-step 5 (MINT0601 cycle fixture); sub-step 4 just completed.
+Last finished: one dependency-layer computation feeds bootstrap, `mint build
+--verbose` (including watch rebuilds) and `system_startup` in the existing version-1
+build manifest. Debug/release graph fixture, indirect dependencies, verbose/quiet
+output, old-manifest migration and reversed-layer control pass; lifecycle harness
+continues to pass. Next: verify System cycle path and location against completed
+build/bootstrap, then diagnostic/golden/e2e acceptance in sub-step 6. Open: Studio
+client destruction needs confirmation; full T1 acceptance and gate remain pending.

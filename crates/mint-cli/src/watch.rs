@@ -82,6 +82,7 @@ pub fn run(
     target: BuildTarget,
     deny_warnings: bool,
     mode: Option<mint_core::config::Mode>,
+    verbose: bool,
 ) -> Result<(), String> {
     let root = mint_core::paths::canonical(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let (tx, rx) = mpsc::channel();
@@ -91,7 +92,7 @@ pub fn run(
         "Watching {} (Ctrl-C to stop).",
         mint_core::paths::display_path(&root)
     );
-    if let Err(e) = crate::build_once(&root, target, deny_warnings, mode) {
+    if let Err(e) = crate::build_once(&root, target, deny_warnings, mode, verbose) {
         eprintln!("{e}");
     }
     loop {
@@ -121,7 +122,7 @@ pub fn run(
                 }
                 Err(e) => eprintln!("watch configuration: {e}"),
             }
-            if let Err(e) = crate::build_once(&root, target, deny_warnings, mode) {
+            if let Err(e) = crate::build_once(&root, target, deny_warnings, mode, verbose) {
                 eprintln!("{e}");
             }
         }

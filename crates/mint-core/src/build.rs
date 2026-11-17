@@ -119,6 +119,7 @@ pub struct BuildReport {
     pub compiled: usize,
     pub reused: usize,
     pub written: usize,
+    pub system_startup: std::collections::BTreeMap<String, Vec<Vec<String>>>,
 }
 
 pub fn build_target(root: &Path, target_kind: BuildTarget) -> Result<Vec<PathBuf>> {
@@ -1258,6 +1259,36 @@ pub fn build_report_with_mode(
         let contents = crate::registry::emit(config.registry, &entries);
         outputs.push((registry_path, contents.into_bytes()));
     }
+    let mut system_layer_ids = std::collections::BTreeMap::new();
+    let mut system_startup = std::collections::BTreeMap::new();
+    for side in [crate::config::Side::Server, crate::config::Side::Client] {
+        let selected: Vec<_> = parsed
+            .iter()
+            .enumerate()
+            .filter(|(_, class)| {
+                class.header.schema.is_system() && side.sees(&class.header.schema.side)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        let layers = index.dependency_layers(&selected)?;
+        let names = layers
+            .iter()
+            .map(|layer| {
+                layer
+                    .iter()
+                    .map(|id| {
+                        let schema = &parsed[*id].header.schema;
+                        schema
+                            .class_name
+                            .clone()
+                            .unwrap_or_else(|| schema.name.clone())
+                    })
+                    .collect()
+            })
+            .collect();
+        system_startup.insert(side.as_str().to_owned(), names);
+        system_layer_ids.insert(side.as_str().to_owned(), layers);
+    }
     if config.bootstrap || manual_lifecycle {
         // Whether any class declares a remote, i.e. whether the replication
         // facades (and the `Net` they need) exist in this build. The bootstrap
@@ -1416,7 +1447,7 @@ pub fn build_report_with_mode(
                 })
                 .map(|(id, _)| id)
                 .collect();
-            let system_layers = index.dependency_layers(&system_ids)?;
+            let system_layers = &system_layer_ids[side.as_str()];
             let shutdown_ids: Vec<usize> = parsed
                 .iter()
                 .enumerate()
@@ -1490,7 +1521,7 @@ pub fn build_report_with_mode(
                     }
                     contents.push_str(&format!("local {local_name} = {{\n"));
                     let layers = if phase == "Startup" {
-                        &system_layers
+                        system_layers
                     } else {
                         &shutdown_layers
                     };
@@ -1681,12 +1712,13 @@ pub fn build_report_with_mode(
     let mut files = outputs;
     files.extend(maps);
     files.extend(artifacts);
-    let written = crate::storage::persist(&root, &out, &cache, &files)?;
+    let written = crate::storage::persist(&root, &out, &cache, &files, &system_startup)?;
     Ok(BuildReport {
         files: output_paths,
         warnings,
         compiled: compiled_count,
         reused: reused_count,
         written,
+        system_startup,
     })
 }
