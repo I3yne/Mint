@@ -36,14 +36,16 @@ pub(crate) fn resolve_uses(
     let mut edges: Vec<Vec<usize>> = vec![vec![]; parsed.len()];
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
-        if let Some(owned) = schema.owned_fields.first() {
+        if (schema.is_component() || schema.is_system())
+            && let Some(owned) = schema.owned_fields.first()
+        {
             return Err(Diagnostic::error(
-                "MINT0101",
+                "MINT1315",
                 &inputs[id].0,
                 &inputs[id].1,
                 Span::at_line_column(&inputs[id].1, owned.line, owned.column),
-                "owned field integration is not yet implemented",
-                "wait for has support before declaring owned fields",
+                "owned fields require an ordinary host class",
+                "move the owned field to a concrete class",
             )
             .into());
         }

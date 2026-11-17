@@ -1,0 +1,212 @@
+//! Resolve owned fields and copy delegated signatures before body resolution.
+use crate::{
+    diagnostics::{Diagnostic, Result, Span},
+    project::ProjectIndex,
+    schema::MethodKind,
+    skeleton::ParsedClass,
+};
+use std::path::PathBuf;
+
+pub(crate) fn resolve(
+    inputs: &[(PathBuf, String)],
+    parsed: &mut [ParsedClass],
+    index: &mut ProjectIndex,
+) -> Result<()> {
+    let class_names: Vec<String> = index
+        .classes()
+        .iter()
+        .filter_map(|c| c.schema.class_name.clone())
+        .collect();
+    let class_refs: Vec<&str> = class_names.iter().map(String::as_str).collect();
+    for id in 0..parsed.len() {
+        let schema = &parsed[id].header.schema;
+        if schema.is_system() || schema.is_component() {
+            continue;
+        }
+        let owned = schema.owned_fields.clone();
+        let side = schema.side;
+        for field in owned {
+            let declaration = parsed[id]
+                .fields
+                .iter()
+                .find(|f| f.name == field.name)
+                .expect("owned field declaration");
+            let initializer = declaration
+                .initializer
+                .as_deref()
+                .expect("owned initializer");
+            let inferred = crate::codegen::infer_type(initializer, &class_refs, &[]);
+            let target = inferred
+                .as_deref()
+                .and_then(|name| index.resolve(name, &side))
+                .filter(|target| {
+                    parsed[*target].header.kind == crate::parser::FileKind::Class
+                        && !parsed[*target].header.schema.is_component()
+                        && !parsed[*target].header.schema.is_system()
+                });
+            if !field.delegates.is_empty() && target.is_none() {
+                return Err(Diagnostic::error(
+                    "MINT1315",
+                    &inputs[id].0,
+                    &inputs[id].1,
+                    Span::at_line_column(&inputs[id].1, field.line, field.column),
+                    format!(
+                        "cannot infer a visible class for owned field '{}'",
+                        field.name
+                    ),
+                    "delegate from a visible Class.new(...) initializer",
+                )
+                .into());
+            }
+            if let Some(target) = target {
+                parsed[id]
+                    .header
+                    .schema
+                    .fields
+                    .iter_mut()
+                    .find(|f| f.name == field.name)
+                    .expect("owned schema")
+                    .type_name = inferred;
+                index
+                    .add_value_import(id, target)
+                    .expect("visible owned class");
+                for name in &field.delegates {
+                    let mut current = Some(target);
+                    let mut method = None;
+                    while let Some(candidate) = current {
+                        let schema = &parsed[candidate].header.schema;
+                        if let Some(found) = schema.methods.iter().find(|m| m.name == *name) {
+                            method = Some(found.clone());
+                            break;
+                        }
+                        current = if matches!(
+                            schema.parent.as_str(),
+                            "Object" | "System" | "Component"
+                        ) {
+                            None
+                        } else {
+                            index.resolve(&schema.parent, &schema.side)
+                        };
+                    }
+                    let Some(mut method) = method.filter(|m| {
+                        matches!(m.kind, MethodKind::Public | MethodKind::Override)
+                            && !matches!(m.name.as_str(), "_init" | "_ready" | "_destroy")
+                    }) else {
+                        return Err(Diagnostic::error(
+                            "MINT1315",
+                            &inputs[id].0,
+                            &inputs[id].1,
+                            Span::at_line_column(&inputs[id].1, field.line, field.column),
+                            format!(
+                                "owned field '{}' has no public delegate method '{}'",
+                                field.name, name
+                            ),
+                            "delegate an existing public instance method",
+                        )
+                        .into());
+                    };
+                    for ty in method
+                        .params
+                        .iter()
+                        .filter_map(|param| param.type_name.as_deref())
+                        .chain(method.returns.as_deref())
+                    {
+                        let chunk = format!("type __MintDelegate = {ty}");
+                        for reference in crate::body::type_references(&chunk).unwrap_or_default() {
+                            if let Some(dependency) = index.resolve(&reference.name, &side) {
+                                if dependency != id {
+                                    index
+                                        .add_value_import(id, dependency)
+                                        .expect("visible delegate type");
+                                }
+                            } else if class_names.contains(&reference.name) {
+                                return Err(Diagnostic::error("MINT1315", &inputs[id].0, &inputs[id].1, Span::at_line_column(&inputs[id].1, field.line, field.column), format!("delegate '{}' requires type '{}' that is not visible to the host", name, reference.name), "move the type to a visible module").into());
+                            }
+                        }
+                    }
+                    method.kind = MethodKind::Public;
+                    method.line = field.line;
+                    method.annotations.clear();
+                    method.annotation_args.clear();
+                    method.remote = None;
+                    parsed[id].header.schema.methods.push(method);
+                }
+            }
+        }
+        index.classes_mut()[id].schema = parsed[id].header.schema.clone();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{config::Side, project_loader::index_sources};
+    fn source(path: &str, text: &str) -> (std::path::PathBuf, String) {
+        (path.into(), text.into())
+    }
+    #[test]
+    fn delegate_types_are_imported_and_inherited_conflicts_rejected() {
+        let item = source("Item.mint", "struct Item\nvalue: number\nend\n");
+        let inventory = source(
+            "Inventory.mint",
+            "className Inventory\nfunc Add(item: Item): Item\n return item\nend\n",
+        );
+        let host = source(
+            "Hero.mint",
+            "className Hero\nhas inventory := Inventory.new() delegates Add\n",
+        );
+        let (index, _) =
+            index_sources(&[item.clone(), inventory.clone(), host], Some(Side::Shared)).unwrap();
+        assert!(index.value_imports_from(2).any(|id| id == 0));
+        let parent = source("Base.mint", "className Base\nfunc Add(item: string)\nend\n");
+        let host = source(
+            "Hero.mint",
+            "extends Base\nhas inventory := Inventory.new() delegates Add\n",
+        );
+        let error =
+            index_sources(&[item, inventory, parent, host], Some(Side::Shared)).unwrap_err();
+        assert_eq!((error.0[0].code, error.0[0].span.line), ("MINT1315", 2));
+    }
+
+    #[test]
+    fn owned_delegates_get_real_signatures_and_imports() {
+        let inventory = source(
+            "Inventory.mint",
+            "className Inventory\nfunc Add(item: string, count: number): boolean\n return count > 0\nend\nprivate func Secret()\nend\n",
+        );
+        let host = source(
+            "Hero.mint",
+            "className Hero\nhas inventory := Inventory.new() delegates Add\nfunc Use()\n Add(\"item\", 3)\nend\n",
+        );
+        let (index, parsed) =
+            index_sources(&[inventory.clone(), host], Some(Side::Shared)).unwrap();
+        let schema = &parsed[1].header.schema;
+        let add = schema.methods.iter().find(|m| m.name == "Add").unwrap();
+        assert_eq!(add.params.len(), 2);
+        assert_eq!(add.returns.as_deref(), Some("boolean"));
+        assert_eq!(schema.fields[0].type_name.as_deref(), Some("Inventory"));
+        assert!(index.value_imports_from(1).any(|id| id == 0));
+        for statement in [
+            "has inventory := Inventory.new() delegates Secret",
+            "has inventory := Inventory.new() delegates Missing",
+            "has inventory := makeInventory() delegates Add",
+        ] {
+            let error = index_sources(
+                &[inventory.clone(), source("Hero.mint", statement)],
+                Some(Side::Shared),
+            )
+            .unwrap_err();
+            assert_eq!(error.0[0].code, "MINT1315", "{statement}");
+        }
+        assert!(
+            index_sources(
+                &[
+                    inventory,
+                    source("Hero.mint", "has inventory := Factory()\n")
+                ],
+                Some(Side::Shared)
+            )
+            .is_ok()
+        );
+    }
+}

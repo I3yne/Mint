@@ -2425,6 +2425,16 @@ and setup-tools; core test clippy passes. NEXT: audit cross-side/duplicate and
 inherited override interface cases, implement owned `has` resolution, typed
 forwarders and cleanup. No T4 full gate before acceptance.
 
+Resume point: T4 sub-step 2/3 ongoing; T3 full gate complete. Added owned-field
+resolver before component/interface validation: named delegate signatures are
+copied into host schema, visible classes and signature types imported, private/
+missing methods and inherited collisions reject MINT1315. Targeted resolver
+tests and clippy pass; signature-removal mutation is detected. Builds still
+explicitly reject owned fields until codegen/lifecycle exists. NEXT: emit typed
+forwarders and per-instance owned initializer/destruction (host hook first,
+owned before maid), handle inheritance/pooling/components, add real generated
+debug/release e2e and analyzer tests; only then T4 full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
@@ -2436,3 +2446,6 @@ forwarders and cleanup. No T4 full gate before acceptance.
 - Deferred: component dynamic/tracked tags, static methods, static/ready fields
   are explicitly rejected (D110); implement descriptor and host lifecycle/type
   integration with tests after T9. Static tags already work.
+- Simplified: delegated `has` initializers must infer a visible `Class.new(...)`
+  result (D111); add general return-type inference or explicit typed owned
+  declarations after T9. `has` without delegates accepts other initializers.

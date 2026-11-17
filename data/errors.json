@@ -609,6 +609,13 @@
     "example": "func Hit(amount: number): boolean"
   },
   {
+    "code": "MINT1315",
+    "title": "Invalid owned field or delegate",
+    "explanation": "An owned field has an unsupported host, an unresolvable delegated class, a missing or non-public delegate, an inherited collision, or a signature type that is not visible.",
+    "fix": "Declare the owned object on an ordinary class, initialize delegates from a visible class and choose visible public methods and types.",
+    "example": "has inventory := Inventory.new() delegates Add"
+  },
+  {
     "code": "MINT1401",
     "title": "System cannot be pooled",
     "explanation": "A System is a singleton, not a pool of class instances.",

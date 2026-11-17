@@ -332,6 +332,7 @@ pub fn index_sources_with_plugins(
         }
         parsed.push(class);
     }
+    crate::owned::resolve(inputs, &mut parsed, &mut index)?;
     crate::component::resolve_uses(inputs, &parsed, &mut index)?;
     for (id, class) in parsed.iter().enumerate() {
         let parent = &class.header.schema.parent;
@@ -1695,6 +1696,26 @@ pub fn index_sources_with_plugins(
             .flat_map(|p| p.methods.iter())
             .filter(|m| !matches!(m.kind, MethodKind::Private))
             .collect();
+        for owned in &schema.owned_fields {
+            for name in &owned.delegates {
+                if visible_methods.iter().any(|method| method.name == *name)
+                    || parent.is_some_and(|parent| {
+                        parent.fields.iter().any(|field| field.name == *name)
+                            || parent.signals.iter().any(|signal| signal.name == *name)
+                    })
+                {
+                    return Err(Diagnostic::error(
+                        "MINT1315",
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        Span::at_line_column(&inputs[id].1, owned.line, owned.column),
+                        format!("delegate '{}' conflicts with an inherited member", name),
+                        "choose a different delegated method",
+                    )
+                    .into());
+                }
+            }
+        }
         for function in class.functions.iter().filter(|function| !function.handler) {
             let inherited = visible_methods.iter().find(|m| m.name == function.name);
             let span = Span::new(&inputs[id].1, function.header.start, function.header.end);

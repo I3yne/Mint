@@ -1492,3 +1492,12 @@ avoid mutating parent classes. Dynamic/tracked tags on mixins are explicitly
 rejected rather than silently dropped; declare them on hosts until integration
 is implemented. Descriptor static methods and static/ready fields likewise
 remain guarded rather than emitting incorrect semantics.
+
+## D111: Inferring delegated owned-object types
+
+A `has` declaration has no explicit type annotation, so delegate signature
+lookup currently requires an initializer whose class is inferable as a visible
+`Class.new(...)` expression. An owned field with no delegates may still use any
+initializer. Uninferable delegated initializers fail MINT1315 instead of
+emitting untyped or incorrect forwarders. Extend expression return-type inference
+or add an explicit type form after T9, with side and signature validation.
