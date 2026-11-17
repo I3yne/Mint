@@ -10,6 +10,9 @@ local mockSignal = { new = function()
         Ignored = function() end,
     }
 end }
+local mockMaid = { new = function()
+    return { Connect = function(_, signal, callback) return signal:Connect(callback) end }
+end }
 local function run(name)
     local source = fs.readFile(dir .. "/" .. name .. ".luau")
     if process.env.MINT_SYSTEM_EMIT_CONTROL == "1" then
@@ -23,8 +26,18 @@ local function run(name)
         source, count = string.gsub(source, "__mint_arg_0 = seed", "__mint_arg_0 = 0")
         assert(count == 1, "default mutation must apply exactly once")
     end
+    if process.env.MINT_SYSTEM_EMIT_CONTROL == "reentrant" and name == "handlers" then
+        local count
+        source, count = string.gsub(source, 'Score%.__reactive_count = true', 'Score.__reactive_count = false')
+        assert(count == 1, "reentrancy mutation must apply exactly once")
+    end
+    if process.env.MINT_SYSTEM_EMIT_CONTROL == "reset" and name == "handlers" then
+        local count
+        source, count = string.gsub(source, 'Score%.__reactive_count = nil', 'Score.__reactive_count = true')
+        assert(count == 1, "reset mutation must apply exactly once")
+    end
     local chunk = assert(loadstring(source, "System-" .. name))
-    setfenv(chunk, setmetatable({ __mockSignal = mockSignal }, { __index = getfenv() }))
+    setfenv(chunk, setmetatable({ __mockSignal = mockSignal, __mockMaid = mockMaid }, { __index = getfenv() }))
     return pcall(chunk)
 end
 local ok, system = run("good")
@@ -50,3 +63,13 @@ assert(ok and system.count == 3, "local initializer must run")
 system.Add(); system.Add(2)
 assert(system.count == 8, "default argument uses lexical local and explicit argument overrides it")
 print("System emitter: lexical locals and default arguments pass")
+
+ok, system = run("handlers")
+assert(ok, tostring(system))
+system.Add(3)
+assert(system.count == 5 and system.handled == 1, "reactive handler must suppress reentrant notification")
+local handlerOk, handlerError = pcall(function() system.Add(4) end)
+assert(not handlerOk and string.find(tostring(handlerError), "expected handler failure", 1, true), "handler error must propagate")
+system.Add(1)
+assert(system.count == 10 and system.handled == 3, "reactive guard must reset after handler errors")
+print("System emitter: signal handler and reentrancy guard pass")

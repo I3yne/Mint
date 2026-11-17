@@ -3,7 +3,11 @@
 //! and lifecycle wiring have been integrated.
 use super::*;
 
-#[allow(dead_code, reason = "System emitter is being integrated incrementally")]
+#[allow(
+    dead_code,
+    clippy::too_many_arguments,
+    reason = "System emitter is being integrated incrementally"
+)]
 pub(super) fn emit_basic(
     path: &Path,
     source: &str,
@@ -11,19 +15,19 @@ pub(super) fn emit_basic(
     imports: &[Import<'_>],
     inferred_services: &[&str],
     signal_require: Option<&str>,
+    maid_require: Option<&str>,
     debug: bool,
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
     let name = &schema.name;
-    let unsupported = class
-        .functions
+    let unsupported = class.functions.iter().any(|f| {
+        (f.handler && crate::schedule::event_kind(&f.name).is_some()) || f.name == "_ready"
+    }) || schema
+        .fields
         .iter()
-        .any(|f| f.handler || f.name == "_ready")
-        || schema
-            .fields
-            .iter()
-            .any(|f| f.ready || !f.annotations.is_empty())
-        || (!schema.signals.is_empty() && signal_require.is_none());
+        .any(|f| f.ready || !f.annotations.is_empty())
+        || (!schema.signals.is_empty() && signal_require.is_none())
+        || (schema.uses_maid && maid_require.is_none());
     if unsupported {
         return Err(err(
             path,
@@ -40,6 +44,9 @@ pub(super) fn emit_basic(
         .map(|f| f.name.clone())
         .collect::<Vec<_>>();
     fields.extend(schema.signals.iter().map(|signal| signal.name.clone()));
+    if schema.uses_maid {
+        fields.push("maid".to_owned());
+    }
     let reactive = schema
         .fields
         .iter()
@@ -169,7 +176,8 @@ pub(super) fn emit_basic(
             mapping: None,
         });
     }
-    for f in &class.functions {
+    let mut connections = Vec::new();
+    for (handler_index, f) in class.functions.iter().enumerate() {
         let mut scoped_locals = locals.clone();
         scoped_locals.extend(file_locals_before(class, source, f.header.start));
         let function_context = ResolveContext {
@@ -270,7 +278,25 @@ pub(super) fn emit_basic(
             text: body_text,
             mapping: Some(mapping),
         });
-        let target = if f.kind == MethodKind::Private {
+        let target = if f.handler {
+            let handler = format!("__mint_handler_{handler_index}");
+            let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
+            let event = resolve_expression(path, source, base, f.line, &f.name, &function_context)?;
+            let reactive_field = reactive
+                .iter()
+                .find(|field| reactive_signal_name(field) == f.name);
+            let callback = if let Some(field) = reactive_field {
+                format!(
+                    "{name}.__reactive_{field} = true; local __ok, __error = pcall({name}.{handler}, ...); {name}.__reactive_{field} = nil; if not __ok then error(__error, 0) end"
+                )
+            } else {
+                format!("{name}.{handler}(...)")
+            };
+            connections.push(format!(
+                "{name}.maid:Connect(({event} :: any), function(...) {callback} end)"
+            ));
+            format!("{name}.{handler}")
+        } else if f.kind == MethodKind::Private {
             f.name.clone()
         } else {
             format!("{name}.{}", f.name)
@@ -385,8 +411,16 @@ pub(super) fn emit_basic(
         .iter()
         .map(|signal| format!("{name}.{} = __mint_Signal.new(); ", signal.name))
         .collect::<String>();
+    let maid_prologue = maid_require
+        .map(|require| format!("local __mint_Maid = {require}; "))
+        .unwrap_or_default();
+    let maid_init = if schema.uses_maid {
+        format!("{name}.maid = __mint_Maid.new(); ")
+    } else {
+        String::new()
+    };
     let prologue = format!(
-        "{service_prologue}{import_prologue}{signal_prologue}local {name} = {{}} :: any; {signal_init}{forwards}"
+        "{service_prologue}{import_prologue}{signal_prologue}{maid_prologue}local {name} = {{}} :: any; {signal_init}{maid_init}{forwards}"
     );
     out.insert_str(insert, &prologue);
     mapping.splice(insert..insert, std::iter::repeat_n(insert, prologue.len()));
@@ -456,7 +490,13 @@ pub(super) fn emit_basic(
         ));
     }
     let public = members.join(", ");
-    let end = format!("\nexport type {name} = {{ {public} }}{init}\nreturn {name} :: {name}\n");
+    let connections = connections
+        .into_iter()
+        .map(|connection| format!("\n{connection}"))
+        .collect::<String>();
+    let end = format!(
+        "\nexport type {name} = {{ {public} }}{connections}{init}\nreturn {name} :: {name}\n"
+    );
     out.push_str(&end);
     mapping.extend(std::iter::repeat_n(source.len(), end.len()));
     Ok((out, mapping))
@@ -470,7 +510,8 @@ mod tests {
         let source = "--!strict\nextends System\nvar count: number = 1\nprivate func Bump()\n    count += 1\nend\nfunc Add(value: number)\n    Bump()\n    count += value\nend\nfunc _init()\n    Add(2)\nend\n";
         let path = Path::new("Score.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let (output, offsets) = emit_basic(path, source, &class, &[], &[], None, false).unwrap();
+        let (output, offsets) =
+            emit_basic(path, source, &class, &[], &[], None, None, false).unwrap();
         for fragment in [
             "Score.count = 1",
             "function Bump()",
@@ -505,8 +546,17 @@ mod tests {
             facade: false,
             replica: false,
         }];
-        let (output, offsets) =
-            emit_basic(path, source, &class, &imports, &["Workspace"], None, false).unwrap();
+        let (output, offsets) = emit_basic(
+            path,
+            source,
+            &class,
+            &imports,
+            &["Workspace"],
+            None,
+            None,
+            false,
+        )
+        .unwrap();
         assert!(output.contains("local Players = game:GetService(\"Players\")"));
         assert!(output.contains("local Workspace = game:GetService(\"Workspace\")"));
         assert!(
@@ -527,7 +577,7 @@ mod tests {
         let source = "extends System\nvar count: number = 1\nlocal function helper()\n    return count\nend\n";
         let path = Path::new("Score.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let error = emit_basic(path, source, &class, &[], &[], None, false).unwrap_err();
+        let error = emit_basic(path, source, &class, &[], &[], None, None, false).unwrap_err();
         assert_eq!(error.0[0].code, "MINT0310");
         assert_eq!((error.0[0].span.line, error.0[0].span.column), (4, 12));
     }
@@ -554,6 +604,10 @@ mod tests {
                 "extends System\nlocal seed = 3\nvar count: number = seed\nfunc Add(value: number = seed)\n    count += value\nend\n",
             ),
             (
+                "handlers",
+                "extends System\nreactive var count: number = 1\nvar handled: number = 0\non CountChanged(new: number, old: number)\n    handled += 1\n    if new == 9 then\n        error(\"expected handler failure\")\n    end\n    if new == 4 then\n        count = 5\n    end\nend\nfunc Add(value: number)\n    count += value\nend\n",
+            ),
+            (
                 "reactive",
                 "extends System\nreactive var count: number = 1\nsignal Ping(value: number)\nfunc Add(value: number)\n    count += value\nend\nfunc PingNow(value: number)\n    Ping:Fire(value)\nend\n",
             ),
@@ -566,8 +620,13 @@ mod tests {
                 &class,
                 &[],
                 &[],
-                if name == "reactive" {
+                if name == "reactive" || name == "handlers" {
                     Some("__mockSignal")
+                } else {
+                    None
+                },
+                if name == "handlers" {
+                    Some("__mockMaid")
                 } else {
                     None
                 },

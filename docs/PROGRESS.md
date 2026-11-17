@@ -1558,3 +1558,11 @@ member captures in unrewritten local helpers (MINT0310 with line/column). Actual
 emitted Luau and a mutated-default negative control pass. Last finished: locals and
 defaults. Next: System handlers/maid, cross-System reactive writes, then integrate
 the emitter. Open: emitter still unwired; no lifecycle or complete analyzer coverage.
+
+T1 sub-step 2: isolated emitter connects non-phase signal/expression handlers through
+a module-level maid and guards reentrant reactive callbacks, resetting the guard even
+on error. Generated Lune fixture exercises the callback and errors; independent guard
+and reset mutations fail. Last finished: signal-handler/maid emission slice. Next:
+cross-System reactive writes and integration; open: maid shutdown cleanup and phase/
+RunService handlers belong to sub-step 3, enum writes and analyzer checks remain,
+and the emitter is still deliberately unwired.

@@ -23,3 +23,13 @@ if MINT_SYSTEM_EMIT_CONTROL=defaults ./tools/lune run tests/runtime/system_emitt
 fi
 grep -F 'default argument uses lexical local' "$tmp/defaults" >/dev/null || { cat "$tmp/defaults" >&2; exit 1; }
 echo 'System emitter defaults: mutated default fails as expected'
+if MINT_SYSTEM_EMIT_CONTROL=reentrant ./tools/lune run tests/runtime/system_emitter.test.luau >"$tmp/reentrant" 2>&1; then
+    echo 'System reactive reentrancy control unexpectedly passed' >&2; exit 1
+fi
+grep -F 'reactive handler must suppress reentrant notification' "$tmp/reentrant" >/dev/null || { cat "$tmp/reentrant" >&2; exit 1; }
+echo 'System emitter handler: disabled reentrancy guard fails as expected'
+if MINT_SYSTEM_EMIT_CONTROL=reset ./tools/lune run tests/runtime/system_emitter.test.luau >"$tmp/reset" 2>&1; then
+    echo 'System guard reset control unexpectedly passed' >&2; exit 1
+fi
+grep -F 'handler error must propagate' "$tmp/reset" >/dev/null || { cat "$tmp/reset" >&2; exit 1; }
+echo 'System emitter handler: stuck reentrancy guard fails as expected'
