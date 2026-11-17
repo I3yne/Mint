@@ -2242,6 +2242,13 @@ real generated server Shutdown/manual lifecycle integration and negative static
 context tests; audit inherited phase and multi-level cases, D099 aliases, both
 analyzers and T3 acceptance before full gate.
 
+Resume point: T3 sub-step 2 in progress; sub-step 1 last complete. Real
+generated server manual lifecycle now executes component then host Shutdown in
+debug/release and detects a removed shutdown lookup mutation. Static phase
+instance access correctly fails MINT0313. Targeted descriptor/runtime harnesses
+and core test clippy pass. NEXT: audit/fix multilevel inherited scheduling and
+phase cases, D099 aliases, both analyzers and T3 acceptance before full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

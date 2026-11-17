@@ -79,3 +79,57 @@ fn component_modules_build_with_nested_imports_and_maps() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[test]
+fn component_shutdown_manual_lifecycle() {
+    let persistent =
+        std::env::var_os("MINT_COMPONENT_BUILD_FIXTURES").map(std::path::PathBuf::from);
+    let root = persistent
+        .clone()
+        .unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("mint-component-phase-{}", std::process::id()))
+        })
+        .join("shutdown");
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("mint.config"),
+        "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/Mixin.mint"), "@server\nextends Component\nclassName Mixin\non Shutdown()\n    print(\"component shutdown\")\nend\n").unwrap();
+    fs::write(
+        root.join("src/Host.mint"),
+        "@server\nclassName Host\nuse Mixin\non Shutdown()\n    print(\"host shutdown\")\nend\n",
+    )
+    .unwrap();
+    for mode in [Mode::Debug, Mode::Release] {
+        build_report_with_mode(&root, BuildTarget::Lune, Some(mode)).unwrap();
+        let lifecycle = fs::read_to_string(root.join("out/server/MintLifecycle.luau")).unwrap();
+        assert!(lifecycle.contains("Mint.shutdownHandler(\"Host\")"));
+        assert!(!lifecycle.contains("Mint.shutdownHandler(\"Mixin\")"));
+        if persistent.is_some() {
+            let dir = root.join(format!("{mode:?}"));
+            fs::create_dir_all(&dir).unwrap();
+            for name in ["Host", "Mixin", "MintLifecycle", "Classes"] {
+                fs::copy(
+                    root.join(format!("out/server/{name}.luau")),
+                    dir.join(format!("{name}.luau")),
+                )
+                .unwrap();
+            }
+            fs::copy(
+                root.join("out/shared/Mint/MintSchedule.luau"),
+                dir.join("MintSchedule.luau"),
+            )
+            .unwrap();
+        }
+    }
+    fs::write(root.join("src/Mixin.mint"), "@server\nextends Component\nclassName Mixin\nvar value: number = 1\non Shutdown()\n    print(value)\nend\n").unwrap();
+    let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
+        .err()
+        .expect("static phase must reject instance access");
+    assert!(format!("{errors:?}").contains("MINT0313"), "{errors:?}");
+    if persistent.is_none() {
+        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    }
+}

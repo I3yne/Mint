@@ -31,3 +31,9 @@ if R3_PHASE_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_generated.t
 fi
 grep -E 'assertion failed|attempt to|generated component phase registered' "$tmp/phase-control.log" >/dev/null || { cat "$tmp/phase-control.log" >&2; exit 1; }
 echo 'generated phase registration mutation detected'
+"$ROOT/tools/lune" run tests/runtime/component_shutdown.test.luau
+if R3_SHUTDOWN_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_shutdown.test.luau >"$tmp/shutdown-control.log" 2>&1; then
+  echo 'generated shutdown mutation unexpectedly passed' >&2; exit 1
+fi
+grep -F 'generated shutdown ordering' "$tmp/shutdown-control.log" >/dev/null || { cat "$tmp/shutdown-control.log" >&2; exit 1; }
+echo 'generated shutdown mutation detected'

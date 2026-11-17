@@ -710,7 +710,8 @@ mod tests {
 
     #[test]
     fn component_graph_reports_bad_targets_context_cycles_and_depth() {
-        let tests: &[(&[(&str, &str)], &str, usize, usize)] = &[
+        type GraphCase<'a> = (&'a [(&'a str, &'a str)], &'a str, usize, usize);
+        let tests: &[GraphCase<'_>] = &[
             (&[("Hero.mint", "use Missing\n")], "MINT1304", 1, 5),
             (
                 &[
