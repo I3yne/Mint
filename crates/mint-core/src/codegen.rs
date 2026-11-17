@@ -455,6 +455,36 @@ fn resolve_expression(
 
 /// Warn when a non-optional instance field has neither a default nor a
 /// syntactically visible assignment in its own `_init` body.
+fn visible_narrow_types<'a>(
+    class: &ParsedClass,
+    source: &str,
+    offset: usize,
+    types: &[&'a str],
+) -> Vec<&'a str> {
+    let locals = file_locals_before(class, source, offset);
+    let aliases = file_type_aliases(class, source);
+    types
+        .iter()
+        .copied()
+        .filter(|name| {
+            !locals.iter().any(|local| local == name)
+                && !aliases.iter().any(|alias| alias == name)
+                && !class
+                    .header
+                    .schema
+                    .fields
+                    .iter()
+                    .any(|field| field.name == *name)
+                && !class
+                    .header
+                    .schema
+                    .methods
+                    .iter()
+                    .any(|method| method.name == *name)
+        })
+        .collect()
+}
+
 pub fn narrowing_warnings(
     path: &Path,
     source: &str,
@@ -473,7 +503,8 @@ pub fn narrowing_warnings(
             })
             .collect::<Vec<_>>();
         if let Ok(lowered) = prepass::transform(path, body, source, function.body.start) {
-            let (_, offsets) = crate::body::spike::narrowing_edits(&lowered, &params, types);
+            let visible = visible_narrow_types(class, source, function.header.start, types);
+            let (_, offsets) = crate::body::spike::narrowing_edits(&lowered, &params, &visible);
             for offset in offsets {
                 warnings.push(
                     Diagnostic::error(
@@ -1984,6 +2015,7 @@ pub fn compile_project(
         if let Some(runtime) = &runtime {
             narrow_types.extend(runtime.narrow_types.iter().copied());
         }
+        let narrow_types = visible_narrow_types(&class, source, f.header.start, &narrow_types);
         let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &specs, &narrow_types);
         lowered.append_edits(narrowing);
         let wrapped_body = format!("\n{}", lowered.text);
@@ -3808,6 +3840,15 @@ mod tests {
         assert_eq!(error.0[0].code, "MINT0310");
         assert_eq!((error.0[0].span.line, error.0[0].span.column), (2, 9));
     }
+    #[test]
+    fn narrowing_ignores_shadowed_type_names() {
+        let path = Path::new("Shadow.mint");
+        let source = "className Shadow\nlocal Enemy = {}\nfunc Test(x: any)\n if x is Enemy then print(x) end\nend\n";
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let function = &class.functions[0];
+        assert!(visible_narrow_types(&class, source, function.header.start, &["Enemy"]).is_empty());
+    }
+
     #[test]
     fn prepass_is_and_match_reach_body_resolver() {
         let source = "local State = { Idle = 'Idle' }\nvar state := 'Idle'\nfunc Check(value: any)\n local ok = value is State\n match state\n case State.Idle\n  print(ok)\n end\nend\n";

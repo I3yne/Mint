@@ -13,7 +13,7 @@ fn narrowing_maps_branches_and_warns_on_reassignment() {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("mint.config"),
-        "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\n",
+        "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\nplugins = replication\n",
     )
     .unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();
@@ -29,6 +29,16 @@ fn narrowing_maps_branches_and_warns_on_reassignment() {
     .unwrap();
     let source = "--!strict\nclassName Example\nfunc Test(x: Enemy | Damageable | nil): number\n if x is Enemy then\n  return x.hp\n elseif x is Damageable then\n  return x:Hit()\n end\n return 0\nend\nfunc Reassign(x: any)\n if x is Enemy then\n  x = nil\n end\nend\n";
     fs::write(root.join("src/Example.mint"), source).unwrap();
+    fs::write(
+        root.join("src/Mob.mint"),
+        "@server\n@replicated\nclassName Mob\n@replicated var hp: number = 1\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/View.mint"),
+        "@client\nclassName View\nfunc Check(x: any)\n if x is Mob then\n  x = nil\n end\nend\n",
+    )
+    .unwrap();
     fs::write(root.join("src/Observer.mint"), "--!strict\nextends System\nclassName Observer\nfunc Check(x: Enemy | nil): number\n if x is Enemy then\n  return x.hp\n end\n return 0\nend\n").unwrap();
     fs::write(root.join("src/Watcher.mint"), "--!strict\nextends Component\nclassName Watcher\nfunc Check(x: Enemy | nil): number\n if x is Enemy then\n  return x.hp\n end\n return 0\nend\n").unwrap();
     for mode in [Mode::Debug, Mode::Release] {
@@ -48,6 +58,9 @@ fn narrowing_maps_branches_and_warns_on_reassignment() {
                 "{name}: {text}"
             );
         }
+        let view = fs::read_to_string(root.join("out/client/View.luau")).unwrap();
+        assert!(view.contains("Mob.is(x)"));
+        assert!(!view.contains("local x = x :: Mob"));
         let output = fs::read_to_string(root.join("out/shared/Example.luau")).unwrap();
         assert!(output.contains("then local x = x :: Enemy;"), "{output}");
         assert!(

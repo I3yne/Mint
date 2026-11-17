@@ -2774,6 +2774,16 @@ finish narrowing safety review (file-scope type shadowing and replica generated
 negative fixture), rerun targeted tests, then T7 error-code catalog audit, Windows,
 extension and docs; do not run full gate until all T7 acceptance is met.
 
+T7 narrowing: file-scope local/type alias and class-member name shadowing now
+exclude a target; generated client-replica target exclusion tested. Class,
+System and Component generated branches pass debug/release both analyzers and
+analyzer mutation, source-map and MINT0331 position tests; clippy clean. NEXT:
+audit catalog code/line/column coverage. Initial scan: 100 catalog codes, 32 not
+named in integration tests (many covered by module tests), and MINT1206/MINT1214
+are documented but have no compiler implementation anywhere. This is an upstream
+dependency of the catalog-fixture criterion: investigate and implement safe
+external-write diagnostics before claiming its coverage. T7 gate not run.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

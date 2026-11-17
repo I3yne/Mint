@@ -275,7 +275,8 @@ pub(super) fn emit_basic_with_types(
             ..context
         };
         let mut lowered = prepass::transform(path, &source[f.body.clone()], source, f.body.start)?;
-        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &params, narrow_types);
+        let visible_types = visible_narrow_types(class, source, f.header.start, narrow_types);
+        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &params, &visible_types);
         lowered.append_edits(narrowing);
         let (wrapped, body_edits) = resolve_body_with_context_edits(
             &format!("\n{}", lowered.text),

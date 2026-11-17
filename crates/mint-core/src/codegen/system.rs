@@ -350,7 +350,8 @@ pub(super) fn emit_basic_with_types(
             &visible_enums,
             debug,
         )?;
-        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &params, narrow_types);
+        let visible_types = visible_narrow_types(class, source, f.header.start, narrow_types);
+        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &params, &visible_types);
         lowered.append_edits(narrowing);
         let wrapped = format!("\n{}", lowered.text);
         let (output, body_edits) = resolve_body_with_context_edits(
