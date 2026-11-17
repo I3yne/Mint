@@ -8,6 +8,8 @@ pub(super) fn emit_basic(
     path: &Path,
     source: &str,
     class: &ParsedClass,
+    imports: &[Import<'_>],
+    inferred_services: &[&str],
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
     let name = &schema.name;
@@ -19,8 +21,7 @@ pub(super) fn emit_basic(
                 .fields
                 .iter()
                 .any(|f| f.reactive || f.ready || !f.annotations.is_empty())
-            || !class.passthrough.is_empty()
-            || !class.header.services.is_empty();
+            || !class.passthrough.is_empty();
     if unsupported {
         return Err(err(
             path,
@@ -49,10 +50,19 @@ pub(super) fn emit_basic(
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
     let globals = known_globals_for(false);
+    let mut locals = private.clone();
+    locals.extend(imports.iter().map(|import| import.name.to_owned()));
+    let mut services = class.header.services.clone();
+    for service in inferred_services {
+        if !services.iter().any(|name| name == service) {
+            services.push((*service).to_owned());
+        }
+    }
+    locals.extend(services.iter().cloned());
     let context = ResolveContext {
         static_fields: &fields,
         static_methods: &methods,
-        file_locals: &private,
+        file_locals: &locals,
         known_globals: &globals,
         class_name: name,
         static_context: true,
@@ -225,17 +235,85 @@ pub(super) fn emit_basic(
         .iter()
         .map(|p| format!("local {p} = nil :: any; "))
         .collect::<String>();
-    let prologue = format!("local {name} = {{}} :: any; {forwards}");
+    let import_prologue = imports
+        .iter()
+        .map(|import| {
+            let alias = if import.replica {
+                format!("type {0} = {0}.{0}Replica; ", import.name)
+            } else if import.facade {
+                String::new()
+            } else {
+                format!("type {0} = {0}.{0}; ", import.name)
+            };
+            format!("local {} = {}; {alias}", import.name, import.require)
+        })
+        .collect::<String>();
+    let service_prologue = services
+        .iter()
+        .map(|service| format!("local {service} = game:GetService(\"{service}\"); "))
+        .collect::<String>();
+    let prologue =
+        format!("{service_prologue}{import_prologue}local {name} = {{}} :: any; {forwards}");
     out.insert_str(insert, &prologue);
     mapping.splice(insert..insert, std::iter::repeat_n(insert, prologue.len()));
-    let init = if methods.iter().any(|method| method == "_init") {
-        format!("\n{name}._init()")
+    let init_target = if methods.iter().any(|method| method == "_init") {
+        Some(format!("{name}._init"))
     } else if private.iter().any(|method| method == "_init") {
-        "\n_init()".to_owned()
+        Some("_init".to_owned())
     } else {
-        String::new()
+        None
     };
-    let end = format!("{init}\nreturn {name}\n");
+    // `_init` is synchronous even when a callback accidentally yields. Close the
+    // coroutine before raising so it cannot later resume after a failed require.
+    let init = init_target.map(|target| format!(
+        "\ndo local __mint_init = coroutine.create({target}); local __mint_ok, __mint_error = coroutine.resume(__mint_init); if not __mint_ok then error(__mint_error, 0) end; if coroutine.status(__mint_init) ~= \"dead\" then coroutine.close(__mint_init); error(\"System {name}._init must not yield\", 0) end end"
+    )).unwrap_or_default();
+    let mut members = Vec::new();
+    let class_names = imports
+        .iter()
+        .map(|import| import.name)
+        .chain(std::iter::once(name.as_str()))
+        .collect::<Vec<_>>();
+    for (field, decl) in schema
+        .fields
+        .iter()
+        .zip(&class.fields)
+        .filter(|(field, _)| !field.private)
+    {
+        let ty = field
+            .type_name
+            .clone()
+            .or_else(|| {
+                decl.initializer
+                    .as_deref()
+                    .and_then(|value| infer_type(value, &class_names, &[]))
+            })
+            .ok_or_else(|| {
+                err(
+                    path,
+                    source,
+                    Span::new(source, decl.range.start, decl.range.end),
+                    "MINT0401",
+                    format!("cannot infer type of '{}'", field.name),
+                    "write an explicit type annotation",
+                )
+            })?;
+        members.push(format!("{}: {ty}", field.name));
+    }
+    for method in schema
+        .methods
+        .iter()
+        .filter(|method| method.kind != MethodKind::Private)
+    {
+        members.push(format!(
+            "{}: ({}) -> {}",
+            method.name,
+            param_decl(&method.params),
+            method.returns.as_deref().unwrap_or("()")
+        ));
+    }
+    let public = members.join(", ");
+    let end = format!("\nexport type {name} = {{ {public} }}{init}\nreturn {name} :: {name}\n");
     out.push_str(&end);
     mapping.extend(std::iter::repeat_n(source.len(), end.len()));
     Ok((out, mapping))
@@ -249,7 +327,7 @@ mod tests {
         let source = "--!strict\nextends System\nvar count: number = 1\nprivate func Bump()\n    count += 1\nend\nfunc Add(value: number)\n    Bump()\n    count += value\nend\nfunc _init()\n    Add(2)\nend\n";
         let path = Path::new("Score.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let (output, offsets) = emit_basic(path, source, &class).unwrap();
+        let (output, offsets) = emit_basic(path, source, &class, &[], &[]).unwrap();
         for fragment in [
             "Score.count = 1",
             "function Bump()",
@@ -258,8 +336,11 @@ mod tests {
             "Bump()",
             "Score.count += value",
             "Score.Add(2)",
-            "Score._init()",
-            "return Score",
+            "coroutine.create(Score._init)",
+            "coroutine.close(__mint_init)",
+            "System Score._init must not yield",
+            "export type Score = { count: number, Add: (value: number) -> (), _init: () -> () }",
+            "return Score :: Score",
         ] {
             assert!(output.contains(fragment), "{fragment}: {output}");
         }
@@ -269,5 +350,57 @@ mod tests {
         let at = output.find("count += value").unwrap();
         assert_eq!(&source[offsets[at]..offsets[at] + 5], "count");
         assert!(full_moon::parse(&output).is_ok(), "{output}");
+    }
+    #[test]
+    fn basic_system_imports_services_and_hides_private_members_in_facade() {
+        let source = "extends System\nservice Players\nvar count: number = 0\nprivate var secret: number = 4\nfunc Go()\n    print(Players, Other, count)\nend\nprivate func Hide()\nend\n";
+        let path = Path::new("Score.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let imports = [Import {
+            name: "Other",
+            require: "require(script.Parent.Other)",
+            facade: false,
+            replica: false,
+        }];
+        let (output, offsets) = emit_basic(path, source, &class, &imports, &["Workspace"]).unwrap();
+        assert!(output.contains("local Players = game:GetService(\"Players\")"));
+        assert!(output.contains("local Workspace = game:GetService(\"Workspace\")"));
+        assert!(
+            output.contains("local Other = require(script.Parent.Other); type Other = Other.Other")
+        );
+        let facade = output
+            .lines()
+            .find(|line| line.starts_with("export type Score ="))
+            .unwrap();
+        assert!(facade.contains("count: number"));
+        assert!(facade.contains("Go: () -> ()"));
+        assert!(!facade.contains("secret") && !facade.contains("Hide"));
+        assert_eq!(offsets.len(), output.len());
+        assert!(full_moon::parse(&output).is_ok(), "{output}");
+    }
+    #[test]
+    fn basic_system_emit_runtime_fixtures() {
+        let Ok(dir) = std::env::var("MINT_SYSTEM_EMIT_FIXTURES") else {
+            return;
+        };
+        for (name, source) in [
+            (
+                "good",
+                "extends System\nvar count: number = 1\nfunc _init()\n    count += 1\nend\n",
+            ),
+            (
+                "error",
+                "extends System\nfunc _init()\n    error(\"expected init failure\")\nend\n",
+            ),
+            (
+                "yield",
+                "extends System\nfunc _init()\n    coroutine.yield()\nend\n",
+            ),
+        ] {
+            let path = Path::new("Score.mint");
+            let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+            let (output, _) = emit_basic(path, source, &class, &[], &[]).unwrap();
+            std::fs::write(Path::new(&dir).join(format!("{name}.luau")), output).unwrap();
+        }
     }
 }

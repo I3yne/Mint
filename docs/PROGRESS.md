@@ -1534,3 +1534,11 @@ removing static-field resolution fails its negative control. Last finished: basi
 emitter skeleton. Next: add imports/services, typed facade, signals, reactive writes
 and guarded no-yield initialization before integrating it. Open: no production
 System builds yet; lifecycle, generated bootstrap and e2e remain unimplemented.
+
+T1 sub-step 2 continues: the isolated emitter now handles imports, services and a
+typed public facade that excludes private members; `_init` runs in a coroutine and
+rejects yields while propagating errors. `scripts/check-r3-system-emitter.sh` runs
+the actual generated output in Lune and its removed-yield-guard control fails.
+Last finished: basic facade/import/init behavior. Next: signals and reactive static
+writes, then expand handler/maid/default support and integrate emission. Open: the
+emitter is deliberately unwired, and its Lune test is not yet in check-all.

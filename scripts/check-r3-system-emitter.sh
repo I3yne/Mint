@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+if [[ -f tools/env.sh ]]; then source tools/env.sh; fi
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/mint-target}
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+export MINT_SYSTEM_EMIT_FIXTURES="$tmp"
+cargo test -q -j1 -p mint-core basic_system_emit_runtime_fixtures
+./tools/lune run tests/runtime/system_emitter.test.luau
+if MINT_SYSTEM_EMIT_CONTROL=1 ./tools/lune run tests/runtime/system_emitter.test.luau >"$tmp/control" 2>&1; then
+    echo 'System init yield control unexpectedly passed' >&2; exit 1
+fi
+grep -F 'yielding _init must fail' "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
+echo 'System emitter init: yield-guard mutation fails as expected'
