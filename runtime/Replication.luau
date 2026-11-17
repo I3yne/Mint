@@ -171,6 +171,7 @@ end
 type ServerObject = {
     id: number,
     class: ClassSpec,
+    singleton: boolean,
     -- The object itself; a weak key so a leaked registry entry cannot keep it.
     value: any,
     dirty: number,
@@ -181,7 +182,9 @@ type ServerObject = {
     shadow: { [number]: any }?,
 }
 
+local SINGLETON_ID_BASE = 4294967296
 local nextId = 0
+local singletonByClass: { [number]: ServerObject } = {}
 -- Weakly keyed so an object that is garbage collected without Destroy cannot
 -- keep a Create alive forever.
 local byObject: { [any]: ServerObject } = setmetatable({}, { __mode = "k" }) :: any
@@ -360,6 +363,31 @@ function Replication.changed(id: number, field: string): any
     return signal
 end
 
+local function registerRecord(object: any, spec: ClassSpec, objectId: number, singleton: boolean)
+    local record: ServerObject = {
+        id = objectId,
+        class = spec,
+        singleton = singleton,
+        value = object,
+        dirty = 0,
+        isNew = true,
+        createSent = false,
+        destroyed = false,
+    }
+    rawset(object, "__mintReplicated", objectId)
+    if debug then
+        local shadow: { [number]: any } = {}
+        record.shadow = shadow
+        for index, field in record.class.fields do shadow[index] = snapshot(object[field]) end
+    end
+    byObject[object] = record
+    registered[#registered + 1] = record
+    dirtyQueue[#dirtyQueue + 1] = record
+    stats.objects += 1
+    ensureFlush()
+    return record
+end
+
 function Replication.register(object: any)
     local class = getmetatable(object)
     -- `__index` is the class table itself in generated code.
@@ -370,38 +398,31 @@ function Replication.register(object: any)
     local id = class and class.__repId
     if not id or not specs[id] then return end
     if byObject[object] then return end
+    if nextId >= SINGLETON_ID_BASE - 1 then error("Mint replication instance id space exhausted", 2) end
     nextId += 1
-    local record: ServerObject = {
-        id = nextId,
-        class = specs[id],
-        -- (id is the wire class key; the record id is separate)
-        value = object,
-        dirty = 0,
-        isNew = true,
-        createSent = false,
-        destroyed = false,
-    }
-    rawset(object, "__mintReplicated", nextId)
-    if debug then
-        local shadow: { [number]: any } = {}
-        record.shadow = shadow
-        for index, field in record.class.fields do
-            shadow[index] = snapshot(object[field])
-        end
+    registerRecord(object, specs[id], nextId, false)
+end
+
+-- Singleton identities are class-derived and never consume the instance counter.
+function Replication.registerSingleton(classKey: number, object: any): number
+    if classKey < 0 or classKey >= SINGLETON_ID_BASE or classKey % 1 ~= 0 then error("invalid singleton class key", 2) end
+    local spec = specs[classKey]
+    if not spec then error("singleton class must be described before registration", 2) end
+    local existing = singletonByClass[classKey]
+    if existing then
+        if existing.value ~= object then error("duplicate singleton class registration", 2) end
+        return existing.id
     end
-    byObject[object] = record
-    registered[#registered + 1] = record
-    -- A new object is queued so the next flush builds its Create. `mark` will
-    -- not queue it a second time while it is still new, so a value assigned in
-    -- `_init` does not produce an Update before the Create.
-    dirtyQueue[#dirtyQueue + 1] = record
-    stats.objects += 1
-    ensureFlush()
+    if byObject[object] then error("object already registered for replication", 2) end
+    local id = SINGLETON_ID_BASE + classKey
+    singletonByClass[classKey] = registerRecord(object, spec, id, true)
+    return id
 end
 
 function Replication.unregister(object: any)
     local record = byObject[object]
     if not record or record.destroyed then return end
+    if record.singleton then error("replicated singleton cannot be unregistered", 2) end
     record.destroyed = true
     rawset(object, "__mintReplicated", nil)
     byObject[object] = nil
@@ -1220,6 +1241,7 @@ end
 
 function Replication.reset()
     nextId = 0
+    singletonByClass = {}
     byObject = setmetatable({}, { __mode = "k" }) :: any
     registered = {}
     dirtyQueue = {}

@@ -1870,3 +1870,14 @@ the reserved base fails its control. System replication emission remains guarded
 Next: add runtime singleton registration and enforce ordinary id bound, then
 implement singleton-first join snapshots with pre-flush/multi-client controls.
 Open: runtime, server instrumentation and client facade are incomplete; no T2 gate.
+
+Resume point: T2 sub-step 2 in progress; sub-step 1 last completed. Added runtime
+`registerSingleton(classKey, object)` with fixed reserved id, idempotence, collision
+and unregister guards, normal instance id bound, and reset support. Targeted Lune
+runtime suite passes 630 checks in debug/release, including registration controls.
+Next: implement singleton-first snapshots and per-player duplicate suppression;
+pre-flush singleton Create must not globally clear isNew when one player snapshots,
+and broadcast Create must not duplicate a snapshot or overtake a pending singleton
+chunk. Add two-client/chunk/pre-flush race controls before ticking sub-step 2.
+Open: snapshot behavior, server instrumentation and client facade are incomplete;
+no T2 full gate until milestone acceptance.

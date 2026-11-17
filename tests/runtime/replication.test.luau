@@ -960,6 +960,27 @@ do
     check(sentTo.Bob > bobBefore, "the player who stayed still receives updates after the leave")
 end
 
+print("R3 singleton registration reserves stable, disjoint identities")
+for _, isDebug in { false, true } do
+    local runtime = loadRuntime(true, isDebug)
+    runtime.reset()
+    runtime.setDebug(isDebug)
+    runtime.describe(7, "World", { "score" }, 20)
+    runtime.describe(8, "Enemy", { "hp" }, 20)
+    local world = { score = 1 }
+    equal(runtime.registerSingleton(7, world), 4294967303, "fixed singleton id")
+    equal(runtime.registerSingleton(7, world), 4294967303, "idempotent singleton registration")
+    local enemy = setmetatable({ hp = 5 }, { __repId = 8 })
+    runtime.register(enemy)
+    equal(enemy.__mintReplicated, 1, "singleton does not consume instance id")
+    check(not pcall(runtime.registerSingleton, 7, {}), "duplicate singleton is rejected")
+    check(not pcall(runtime.registerSingleton, 4294967296, {}), "class key range is enforced")
+    check(not pcall(runtime.unregister, world), "singleton cannot be unregistered")
+    runtime.reset()
+    runtime.describe(7, "World", { "score" }, 20)
+    equal(runtime.registerSingleton(7, {}), 4294967303, "reset preserves deterministic id")
+end
+
 print(string.format("%d checks, %d failed", checks, failures))
 if failures > 0 then
     error(string.format("%d replication checks failed", failures))
