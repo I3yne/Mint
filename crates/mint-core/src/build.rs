@@ -403,6 +403,30 @@ pub fn build_report_with_mode(
         })
         .collect();
     for (id, class) in parsed.iter().enumerate() {
+        if class.header.schema.is_system() {
+            let has_lifecycle = class.functions.iter().any(|f| {
+                f.name == "_ready"
+                    || (f.handler
+                        && crate::schedule::event_kind(
+                            f.name.strip_prefix("RunService.").unwrap_or(&f.name),
+                        )
+                        .is_some())
+            }) || class.header.schema.uses_maid;
+            if (has_lifecycle && !config.bootstrap)
+                || (class.header.schema.uses_maid
+                    && class.header.schema.side != crate::config::Side::Server)
+            {
+                return Err(crate::diagnostics::Diagnostic::error(
+                    "MINT0101",
+                    &inputs[id].0,
+                    &inputs[id].1,
+                    crate::diagnostics::Span::new(&inputs[id].1, 0, 0),
+                    "System lifecycle requires generated bootstrap and server-side maid cleanup",
+                    "enable bootstrap; use a server System for maid-backed handlers",
+                )
+                .into());
+            }
+        }
         plugins.validate_component_init(
             &inputs[id].0,
             &inputs[id].1,
@@ -580,11 +604,13 @@ pub fn build_report_with_mode(
         .iter()
         .enumerate()
         .map(|(id, (path, source))| {
-            uses_phase[id]
+            (uses_phase[id] && !parsed[id].header.schema.is_system())
                 || !parsed[id].header.schema.tracked_tags.is_empty()
                 || parents[id]
                     .is_some_and(|parent| !parsed[parent].header.schema.tracked_tags.is_empty())
-                || (config.mode == crate::config::Mode::Debug && uses_scheduler[id])
+                || (config.mode == crate::config::Mode::Debug
+                    && uses_scheduler[id]
+                    && !parsed[id].header.schema.is_system())
                 || crate::lexer::tokenize(path, source).is_ok_and(|tokens| {
                     tokens
                         .iter()

@@ -700,27 +700,6 @@ pub fn compile_project(
     if class.header.schema.is_system()
         && let Some(runtime) = &runtime
     {
-        // System maid cleanup is not safe until BindToClose wiring exists.
-        // Keep this explicit rather than silently leaking signal connections.
-        if class.header.schema.uses_maid
-            || class.functions.iter().any(|f| {
-                f.name == "_ready"
-                    || (f.handler
-                        && crate::schedule::event_kind(
-                            f.name.strip_prefix("RunService.").unwrap_or(&f.name),
-                        )
-                        .is_some())
-            })
-        {
-            return Err(err(
-                path,
-                source,
-                Span::new(source, 0, 0),
-                "MINT0101",
-                "System maid and event handlers need shutdown integration",
-                "wait for System lifecycle support",
-            ));
-        }
         let mut system_imports = imports
             .iter()
             .map(|import| Import {

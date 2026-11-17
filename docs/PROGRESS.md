@@ -1677,3 +1677,15 @@ project lifecycle guards remain. Next: build real generated lifecycle fixtures,
 fix failures and validate debug/release runtime/analyzers before lifting guards.
 Open: bootstrap=false and client/shared maid safety, scheduler side metadata,
 ordinary-class Shutdown; full T1 acceptance and gate remain pending.
+
+Resume point: T1 sub-step 3 (lifecycle bootstrap); sub-step 2 last completed.
+Last finished: server System lifecycle bootstrap enabled with generated graph,
+phase hooks, static Scheduler, BindToClose and maid cleanup. Real generated
+debug/release projects run in Lune (mock Roblox services/Signal/Maid), verify
+initialization, yielding `_ready`, graph order, phases, scheduler, reverse shutdown
+and disconnection; omitted-layer and omitted-registration controls fail. Generated
+modules/bootstrap are analyzer-clean under both solvers except known vendor errors.
+Systems needing lifecycle still require generated bootstrap; client/shared maid
+remains guarded rather than silently leaking. Next: address client/shared cleanup,
+ordinary-class Shutdown and bootstrap=false semantics, expand concurrency/side and
+real-runtime integration checks, then finish sub-step 3. Full T1 gate is pending.

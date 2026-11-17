@@ -1,0 +1,70 @@
+local fs = require("@lune/fs")
+local process = require("@lune/process")
+local task = require("@lune/task")
+local root = assert(process.env.MINT_SYSTEM_LIFECYCLE_FIXTURES)
+local mode = assert(process.env.MINT_SYSTEM_BUILD_MODE)
+local function signal()
+    local listeners = {}
+    return { Connect = function(_, callback)
+        local entry = { active = true, callback = callback }; table.insert(listeners, entry)
+        return { Disconnect = function() entry.active = false end }
+    end, Fire = function(_, ...) for _, entry in listeners do if entry.active then entry.callback(...) end end end }
+end
+local mockSignal = { new = signal }
+local mockMaid = { new = function()
+    local connections = {}
+    return { Connect = function(_, sig, cb) local c = sig:Connect(cb); table.insert(connections, c); return c end,
+        Destroy = function() for _, c in connections do c:Disconnect() end end }
+end }
+local heartbeat = signal()
+local close
+local game = {
+    BindToClose = function(_, callback) assert(not close); close = callback end,
+    GetService = function(_, name)
+        assert(name == "RunService", name)
+        return { Heartbeat = heartbeat, IsClient = function() return false end, IsServer = function() return true end }
+    end,
+}
+local loaded = { Signal = mockSignal, Maid = mockMaid }
+local warnings = {}
+local function load(name)
+    if loaded[name] then return loaded[name] end
+    local path
+    if name == "Bootstrap" then path = root .. "/bootstrap-" .. mode .. ".luau"
+    elseif name == "First" then path = root .. "/first-" .. mode .. ".luau"
+    elseif name == "Last" then path = root .. "/last-" .. mode .. ".luau"
+    elseif name == "Classes" then path = root .. "/out/server/Classes.luau"
+    else path = root .. "/out/shared/Mint/" .. name .. ".luau" end
+    local source = fs.readFile(path)
+    if name == "Bootstrap" and process.env.MINT_SYSTEM_BUILD_CONTROL == "scheduler" then
+        local count; source, count = string.gsub(source, "__mint_scheduler%.registerStatic%(", "__mint_scheduler.registerStatic_DISABLED(")
+        assert(count == 1)
+        source = string.gsub(source, "__mint_scheduler%.registerStatic_DISABLED%([^\n]+ end", "print('scheduler omitted') end")
+    end
+    if name == "Bootstrap" and process.env.MINT_SYSTEM_BUILD_CONTROL == "layers" then
+        local count; source, count = string.gsub(source, "Mint%.runPhases%(10, __mint_startup_layers%)", "Mint.runPhases(10)")
+        assert(count == 1)
+    end
+    local chunk = assert(loadstring(source, "@" .. name))
+    local scriptNode = { Parent = setmetatable({}, { __index = function(_, key) return { mintModule = key } end }) }
+    local globals = { game = game, task = task, time = os.clock, script = scriptNode,
+        warn = function(msg) table.insert(warnings, tostring(msg)) end,
+        require = function(path) if type(path) == "table" then return load(path.mintModule) end return load(assert(string.match(path, "([^/]+)$"))) end }
+    setfenv(chunk, setmetatable(globals, { __index = getfenv() }))
+    local value = chunk(); loaded[name] = if value == nil then true else value; return loaded[name]
+end
+load("Bootstrap")
+local first = load("First")
+assert(first.trace == "init,pre,ready,ready-end,startup,dependent,post,", "startup ordering: " .. first.trace)
+assert(close, "BindToClose must be registered")
+heartbeat:Fire(7)
+assert(string.find(first.trace, "7,", 1, true), "static scheduler must dispatch")
+first.Ping:Fire()
+assert(string.find(first.trace, "ping,", 1, true), "signal handler connected")
+close()
+assert(string.find(first.trace, "last-shutdown,shutdown,", 1, true), "reverse shutdown: " .. first.trace)
+local before = first.trace
+first.Ping:Fire()
+assert(first.trace == before, "shutdown must disconnect maid")
+assert(#warnings == 0, table.concat(warnings, ","))
+print("generated System lifecycle passes " .. mode)
