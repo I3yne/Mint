@@ -1475,6 +1475,19 @@ pub fn compile_project(
                 .map(|signal| signal.name.clone()),
         );
     }
+    if let Some(runtime) = &runtime {
+        for component in runtime.component_members {
+            let schema = &component.header.schema;
+            field_names.extend(
+                schema
+                    .fields
+                    .iter()
+                    .filter(|field| !field.private && !field.is_static)
+                    .map(|field| field.name.clone()),
+            );
+            field_names.extend(schema.signals.iter().map(|signal| signal.name.clone()));
+        }
+    }
     // Plain file-level helpers are not rewritten. Reject captures of class
     // members rather than producing an unresolved or accidentally global name.
     if runtime
@@ -1499,6 +1512,22 @@ pub fn compile_project(
                 .filter(|m| !matches!(m.kind, MethodKind::Private))
                 .map(|m| m.name.clone()),
         );
+    }
+    if let Some(runtime) = &runtime {
+        for component in runtime.component_members {
+            method_names.extend(
+                component
+                    .header
+                    .schema
+                    .methods
+                    .iter()
+                    .filter(|method| {
+                        matches!(method.kind, MethodKind::Public | MethodKind::Override)
+                            && !matches!(method.name.as_str(), "_init" | "_ready" | "_destroy")
+                    })
+                    .map(|method| method.name.clone()),
+            );
+        }
     }
     for range in &class.passthrough {
         let declaration = &source[range.clone()];
@@ -1570,6 +1599,22 @@ pub fn compile_project(
         .filter(|m| matches!(m.kind, MethodKind::Public | MethodKind::Override))
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
+    if let Some(runtime) = &runtime {
+        for component in runtime.component_members {
+            public_methods.extend(
+                component
+                    .header
+                    .schema
+                    .methods
+                    .iter()
+                    .filter(|method| {
+                        matches!(method.kind, MethodKind::Public | MethodKind::Override)
+                            && !matches!(method.name.as_str(), "_init" | "_ready" | "_destroy")
+                    })
+                    .map(|method| method.name.clone()),
+            );
+        }
+    }
     if runtime.is_some() {
         public_methods.push("HasTag".into());
         if dynamic_tags {
@@ -1724,7 +1769,7 @@ pub fn compile_project(
             mapping: None,
         });
     }
-    let reactive_fields: Vec<String> = schema
+    let mut reactive_fields: Vec<String> = schema
         .fields
         .iter()
         .filter(|field| field.reactive)
@@ -1739,6 +1784,19 @@ pub fn compile_project(
                 .map(|field| field.name.clone())
         }))
         .collect();
+    if let Some(runtime) = &runtime {
+        for component in runtime.component_members {
+            reactive_fields.extend(
+                component
+                    .header
+                    .schema
+                    .fields
+                    .iter()
+                    .filter(|field| field.reactive && !field.private)
+                    .map(|field| field.name.clone()),
+            );
+        }
+    }
     let mut handler_connections: Vec<String> = Vec::new();
     let mut scheduled_handlers: Vec<(String, String)> = Vec::new();
     let mut phase_handlers: Vec<(String, String)> = Vec::new();
@@ -2102,6 +2160,13 @@ pub fn compile_project(
                             .as_ref()
                             .into_iter()
                             .flat_map(|parent| parent.class.header.schema.signals.iter()),
+                    )
+                    .chain(
+                        runtime
+                            .as_ref()
+                            .into_iter()
+                            .flat_map(|runtime| runtime.component_members.iter())
+                            .flat_map(|component| component.header.schema.signals.iter()),
                     )
                     .find(|signal| signal.name == reactive_signal_name(field))?
                     .params
@@ -2625,8 +2690,21 @@ pub fn compile_project(
         .as_ref()
         .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {dynamic_tag_methods}{tags}{tracked}"))
         .unwrap_or_default();
+    let component_prologue = runtime
+        .as_ref()
+        .map(|runtime| {
+            runtime
+                .components
+                .iter()
+                .enumerate()
+                .map(|(id, component)| {
+                    format!("local __mint_component_{id} = {}; ", component.require)
+                })
+                .collect::<String>()
+        })
+        .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
+        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{component_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -2772,7 +2850,23 @@ pub fn compile_project(
     } else {
         ""
     };
-    out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
+    let component_intersection = runtime
+        .as_ref()
+        .map(|runtime| {
+            runtime
+                .components
+                .iter()
+                .enumerate()
+                .map(|(id, component)| {
+                    format!(
+                        "__mint_component_{id}.{} & ",
+                        component.class.header.schema.name
+                    )
+                })
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{component_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
     if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
         out.push_str(&format!("-- [mint:debug]\n{name}.__debug = true\n"));
         // Timer and Input tracing are per-build, not per-class: enable them from

@@ -2144,6 +2144,16 @@ pass. NEXT: connect host resolver/type intersection/constructor and lifecycle,
 implement scheduler/phase support and inherited composition, audit D099 alias
 writes, then full T3 acceptance. Host build guard remains; no full gate yet.
 
+Resume point: T3 sub-step 2 in progress; sub-step 1 last complete. Host
+lowering now collects flattened Component fields/signals/methods and reactive
+metadata for lexical rewrite and instrumentation, emits ordered descriptor
+requires and intersection type text. The host guard still prevents this path
+from being used until constructor/lifecycle and cleanup wiring are tested.
+Core clippy, existing System regression and generated descriptor tests pass.
+NEXT: connect host Mint.use, field/signal cleanup, init/ready/destroy hooks,
+then scheduled handlers/inheritance and D099 alias safety; run T3 acceptance
+before full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
