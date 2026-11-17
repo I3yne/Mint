@@ -139,37 +139,39 @@ pub fn parse_header_with_plugins(
             header.member_offset = line[0].span.start;
             break;
         }
-        let (key, args) =
-            if first == "@" && line.len() >= 2 && matches!(line[1].text, "server" | "client") {
-                ("side", &line[1..])
-            } else if matches!(
-                first,
-                "extends" | "className" | "name" | "tags" | "service" | "pooled" | "use"
-            ) && (line.len() == 1
-                || (first == "pooled" && line[1].text.parse::<usize>().is_ok())
-                || (matches!(first, "extends" | "use")
-                    && matches!(line[1].kind, full_moon::tokenizer::TokenKind::StringLiteral))
-                || (first != "pooled" && valid_identifier(line[1].text)))
-            {
-                (
-                    if first == "name" { "className" } else { first },
-                    &line[1..],
-                )
-            } else if matches!(first, "dynamic" | "tracked")
-                && line.get(1).is_some_and(|t| t.text == "tags")
-            {
-                (
-                    if first == "dynamic" {
-                        "dynamic tags"
-                    } else {
-                        "tracked tags"
-                    },
-                    &line[2..],
-                )
-            } else {
-                header.member_offset = line[0].span.start;
-                break;
-            };
+        let (key, args) = if first == "@"
+            && line.len() >= 2
+            && matches!(line[1].text, "server" | "client")
+        {
+            ("side", &line[1..])
+        } else if matches!(
+            first,
+            "extends" | "className" | "name" | "tags" | "service" | "pooled" | "use" | "implements"
+        ) && (line.len() == 1
+            || (first == "pooled" && line[1].text.parse::<usize>().is_ok())
+            || (matches!(first, "extends" | "use")
+                && matches!(line[1].kind, full_moon::tokenizer::TokenKind::StringLiteral))
+            || (first != "pooled" && valid_identifier(line[1].text)))
+        {
+            (
+                if first == "name" { "className" } else { first },
+                &line[1..],
+            )
+        } else if matches!(first, "dynamic" | "tracked")
+            && line.get(1).is_some_and(|t| t.text == "tags")
+        {
+            (
+                if first == "dynamic" {
+                    "dynamic tags"
+                } else {
+                    "tracked tags"
+                },
+                &line[2..],
+            )
+        } else {
+            header.member_offset = line[0].span.start;
+            break;
+        };
         let span = Span::new(source, line[0].span.start, line.last().unwrap().span.end);
         let mut error = |message: String, fix: &str| {
             errors.push(Diagnostic::error(
@@ -253,6 +255,24 @@ pub fn parse_header_with_plugins(
                     "write names separated by commas",
                 ),
             },
+            "implements" => {
+                if let Some(names) = parse_name_list(args) {
+                    schema.implements = names
+                        .into_iter()
+                        .zip(args.iter().step_by(2))
+                        .map(|(name, token)| crate::schema::InterfaceUse {
+                            name,
+                            line: token.span.line,
+                            column: token.span.column,
+                        })
+                        .collect();
+                } else {
+                    error(
+                        "'implements' expects a comma-separated interface list".into(),
+                        "write implements Damageable, Healable",
+                    );
+                }
+            }
             "use" => {
                 if args.is_empty() || args.len().is_multiple_of(2) {
                     error(
@@ -394,6 +414,41 @@ mod tests {
             assert_eq!(error.0[0].code, "MINT0101", "{bad:?}");
             assert_eq!((error.0[0].span.line, error.0[0].span.column), (1, 1));
         }
+    }
+
+    #[test]
+    fn parses_implements_with_source_sites() {
+        let source = "className Hero\nimplements Damageable, Healable\nvar hp = 1\n";
+        let header = super::parse_header(
+            std::path::Path::new("Hero.mint"),
+            source,
+            Some(crate::config::Side::Shared),
+        )
+        .unwrap();
+        assert_eq!(
+            header
+                .schema
+                .implements
+                .iter()
+                .map(|item| (&*item.name, item.line, item.column))
+                .collect::<Vec<_>>(),
+            [("Damageable", 2, 12), ("Healable", 2, 24)]
+        );
+        assert!(
+            super::parse_header(
+                std::path::Path::new("Hero.mint"),
+                "implements Damageable,\n",
+                Some(crate::config::Side::Shared)
+            )
+            .is_err()
+        );
+        let ordinary = super::parse_header(
+            std::path::Path::new("Hero.mint"),
+            "implements = 1\n",
+            Some(crate::config::Side::Shared),
+        )
+        .unwrap();
+        assert!(ordinary.schema.implements.is_empty());
     }
 
     #[test]

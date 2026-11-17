@@ -23,6 +23,8 @@ pub struct ClassSchema {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<ComponentUse>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub implements: Vec<InterfaceUse>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requirements: Vec<ComponentRequirement>,
     /// Wire class key when this class replicates; absent otherwise.
     #[serde(rename = "replicationId", skip_serializing_if = "Option::is_none")]
@@ -68,6 +70,7 @@ impl ClassSchema {
             annotations: vec![],
             annotation_args: Default::default(),
             components: vec![],
+            implements: vec![],
             requirements: vec![],
             replication_id: None,
             fields: vec![],
@@ -78,6 +81,15 @@ impl ClassSchema {
         }
     }
 }
+/// Interface reference and source location for conformance diagnostics.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterfaceUse {
+    pub name: String,
+    pub line: usize,
+    pub column: usize,
+}
+
 /// A component reference, preserving its site for graph diagnostics.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

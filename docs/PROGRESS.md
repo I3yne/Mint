@@ -2304,6 +2304,19 @@ Resume point: T4 next; last completed T3 full gate. NEXT: read T4 and its
 dependent decision, plan substeps and implement; no T4 full gate until T4
 acceptance. Deferred/simplified list remains below; Studio only after T9.
 
+### T4 focused checklist (in progress)
+- [ ] 1. Parse/model `has`, `delegates`, interfaces and `implements` with source sites.
+- [ ] 2. Resolve owned initializers and signatures; validate collisions/types and interface conformance including inheritance/components.
+- [ ] 3. Emit owned fields, typed forwarding, destruction ordering, interface types, runtime is/cast and inherited markers.
+- [ ] 4. Diagnostic fixtures, debug/release goldens and e2e; then full gate.
+
+Resume point: T4 sub-step 1 in progress; T3 full gate complete. `implements`
+header references now parse into schema with accurate spans, malformed lists
+fail, and ordinary `implements =` stays contextual. A temporary MINT0101 guard
+prevents builds silently ignoring interface contracts. Parser test and core test
+clippy pass. NEXT: parse `has`/delegates and interface module declarations,
+replace guard with conformance validation, then integrate emit/runtime.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
