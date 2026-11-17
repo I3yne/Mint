@@ -1439,7 +1439,7 @@ function Replication.stats(): Stats
                 local bucket: {[number]: Replica} = replicas[id] or {}
                 for _ in bucket do objects += 1 end
             end
-            classes[spec.name] = { objects = objects, opsPerSecond = metric.ops / elapsed, valuesPerSecond = metric.values / elapsed, estimatedBytesPerSecond = metric.bytes / elapsed, flushMicros = metric.flushMicros, applyMicros = metric.applyMicros, elapsedSeconds = elapsed }
+            classes[spec.name] = { objects = objects, opsPerSecond = metric.ops / elapsed, valuesPerSecond = metric.values / elapsed, estimatedBytesPerSecond = metric.bytes / elapsed, flushMicros = metric.flushMicros, applyMicros = metric.applyMicros, flushMicrosPerSecond = metric.flushMicros / elapsed, applyMicrosPerSecond = metric.applyMicros / elapsed, elapsedSeconds = elapsed }
         end
     end
     copy.classes = classes
@@ -1448,6 +1448,15 @@ end
 
 function Replication.report(): {[string]: any}
     return Replication.stats().classes
+end
+
+-- Start a fresh measurement window without changing live objects or traffic.
+function Replication.resetReport()
+    measurementStart = wallClock()
+    for _, metric in measurements do
+        metric.ops = 0; metric.values = 0; metric.bytes = 0
+        metric.flushMicros = 0; metric.applyMicros = 0
+    end
 end
 
 function Replication.reset()

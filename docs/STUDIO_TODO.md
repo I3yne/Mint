@@ -2073,6 +2073,25 @@ this would be a real leak rather than GC pressure. Do not run this in debug: the
 table doubles the per-object cost and the auditor walks every object every few seconds,
 so the profile is not the one users get.
 
+### S49 — replication measurement (after Round 3)
+
+Rojo-sync `examples/replication-measure/studio.project.json` after building the
+project with `mint build examples/replication-measure` (select debug or release
+as instructed for the session). Use a local server and **two silent clients**.
+The standalone `Measurement` Script waits for both clients' Ready snapshots, then
+prints `S49 ready`, an `S49 idle` row and an `S49 loaded` row. Defaults are 1000
+objects, 3 changing fields, 20 Hz, 20-second windows; set Script attributes
+`Objects`, `Fields` (1–3), `ExpectedClients`, `WindowSeconds` before Play to
+change them. The load begins only after idle and initial creates settle. It cleans
+up afterwards. No paste-in scripts; clients should not print per object.
+
+Record the server and client S49 rows, Studio version, build mode, N/M/client count, server and
+client frame time, and Roblox Developer Console Network send/receive rates for
+idle and loaded windows. Copy the actual values; the estimate excludes engine
+framing/compression and is not a measured byte count. Also record the target
+frame-time and traffic budgets chosen by the owner. This probe is prepared and
+headlessly built/analyzed; **not yet run in Studio**.
+
 ---
 
 # What to paste back
@@ -2089,7 +2108,7 @@ rather than summarising it. `RESULT` lines are designed to be diffable between r
 
 ## Known gaps, stated so they are not mistaken for passes
 
-- **Per-class replication rate is not implemented.** `@replicated(rate=N)` is parsed and
+- **Historical (superseded in Round 3): per-class replication rate was not implemented.** `@replicated(rate=N)` is parsed and
   recorded, but every class flushes at the server's Heartbeat (D084). S46 therefore
   measures the un-throttled path; do not read it as a rate-limit test.
 - **`stats().batches` counts messages, not ticks.** A "batches per second" figure derived

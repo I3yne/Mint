@@ -7,7 +7,7 @@ cp "$ROOT"/runtime/{Replication,Services,Signal}.luau "$tmp/runtime/"
 cp "$ROOT/tests/runtime/replication.test.luau" "$tmp/tests/runtime/"
 cp "$ROOT/vendor/signalplus/source/init.luau" "$tmp/vendor/signalplus/source/"
 (cd "$tmp" && "$ROOT/tools/lune" run tests/runtime/replication.test.luau)
-for mutation in order update ready heartbeat id eager-signals snapshot-ready guard early-warning forwarding late-audit ready-api class-rate; do
+for mutation in order update ready heartbeat id eager-signals snapshot-ready guard early-warning forwarding late-audit ready-api class-rate report-bytes report-timer; do
   cp "$ROOT/runtime/Replication.luau" "$tmp/runtime/Replication.luau"
   python3 - "$tmp/runtime/Replication.luau" "$mutation" <<'PY'
 from pathlib import Path
@@ -27,6 +27,8 @@ changes = {
     'late-audit': ('if value and not debug then\n        -- Manual setup', 'if false then\n        -- Manual setup'),
     'ready-api': ('api.isReady = function(): boolean return state.ready end', 'api.isReady = nil'),
     'class-rate': ('if not record.destroyed and due and not due[record.class.id] then', 'if false then'),
+    'report-bytes': ('metric.bytes += estimate(piece[index], 0)', 'metric.bytes += 0'),
+    'report-timer': ('if debug and reportInterval > 0 then', 'if false then'),
 }
 a, b = changes[mutation]
 assert s.count(a) == 1, mutation

@@ -1522,6 +1522,25 @@ do
     equal(cr.opsPerSecond, 1, "client counts create and update")
     equal(cr.estimatedBytesPerSecond, 44, "client estimates create plus update bytes")
     check(cr.applyMicros >= 0, "client apply cost is recorded")
+    client.resetReport(); clientEnv.now = 3
+    equal(client.report().Enemy.objects, 1, "reset report keeps replicas")
+    equal(client.report().Enemy.opsPerSecond, 0, "reset report starts a new traffic window")
+end
+
+print("R3 report counts late snapshot and destroy transmissions")
+do
+    local server, env = loadRuntime(true, false)
+    server.describe(7, "Enemy", {"name"}, 20); server.start({audit = 0})
+    local item = setmetatable({name = "abc"}, {__repId = 7})
+    server.register(item); server.flush()
+    env.now = 1
+    equal(server.report().Enemy.opsPerSecond, 0, "without players nothing is sent")
+    local remote = env.remote(); remote.onServerEvent({})
+    equal(server.report().Enemy.opsPerSecond, 1, "late snapshot create is counted")
+    equal(server.report().Enemy.estimatedBytesPerSecond, 47, "string estimate includes four-byte length")
+    server.unregister(item)
+    equal(server.report().Enemy.opsPerSecond, 2, "destroy sent to late player is counted")
+    equal(server.report().Enemy.estimatedBytesPerSecond, 63, "destroy header bytes counted")
 end
 
 print("R3 debug report timer is opt-in")

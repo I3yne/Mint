@@ -3,7 +3,8 @@
 Round 3 does **not** implement interest filtering, a buffer backend or unreliable
 fields. Current replication sends reliable table payloads; it is not a security boundary
 for secrets or client authority. Server-side validation remains necessary. Per-class
-rates and per-class measurement reports are not yet implemented (D084).
+Heartbeat rates and measurement reports are implemented; Studio measurements are
+still pending (the old D084 rate limitation is superseded).
 
 ## Measure before choosing
 
@@ -15,6 +16,30 @@ filtering first when flush/apply exceeds the frame budget at the target object c
 replication dominates traffic in Network stats. Consider buffer encoding when bandwidth
 or serialization cost remains limiting after relevance has been addressed. Consider an
 unreliable path only for frequently changing state that tolerates loss and reordering.
+
+## Report semantics and approximation
+
+`Replication.report()` returns the per-class rows also exposed as
+`Replication.stats().classes`. `objects` is a current live-object/replica gauge;
+ops, values and estimated bytes per second are totals since the last
+`Replication.resetReport()` divided by elapsed wall time. Server counts each
+actual player transmission, including snapshots and destroys; clients count
+applied ops. Class `flushMicros` measures CPU time building object ops (not all
+shared batching/transport overhead); `applyMicros` measures CPU time decoding
+per-class operations (not deferred signal callbacks). Per-second variants divide
+those totals by the window. For whole-flush costs use `takeFlushWindow()`.
+
+Estimated payload bytes are **not Roblox wire bytes**: numbers/operation header
+values 8, boolean 1, strings length plus 4, Vector2 8, Vector3/Color3 12, CFrame
+48, and tables 4 plus recursive key/value estimates (maximum depth 8). No network
+framing, compression or engine overhead is included; compare to Network stats.
+`replicationReport = N` prints rows every N seconds only in debug; 0 disables it.
+The counters remain available in release for controlled measurements. In Roblox,
+rate windows use `time()` (wall time); headless environments without it fall back
+to `os.clock`, so their per-second figures are not representative Studio results.
+Per-class rates use accumulated Heartbeat delta; explicit `Replication.flush()`
+is an immediate flush independent of that schedule. Destroy cancels an unsent
+create and remains immediate after a sent create.
 
 ## Buffer design notes, not an implemented wire format
 

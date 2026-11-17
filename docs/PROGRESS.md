@@ -2722,6 +2722,17 @@ multiple-player counts, cost accounting accuracy and mutation controls, document
 estimator/rate semantics and build Studio measurement probe; T6 full gate only
 when acceptance is met.
 
+Resume point: T6 measurement/probe work ongoing. Added resetReport windows,
+per-second CPU-cost rates, late snapshot/destroy/string byte accounting tests
+(749 replication checks); permanent byte-counter and timer mutations detected.
+Updated replication decision/language docs with approximations, wall time and
+cost limits. Added standalone Rojo-synced S49 N-object/M-field measurement
+project with two clients, acknowledged phase barriers and replica-count settling;
+server/client scripts build and pass both Roblox analyzers headlessly. No Studio
+session run. NEXT: add repeatable S49 build/analyzer script and protocol/runtime
+negative controls, audit class-rate inheritance/config and generated two-class
+test, verify report interval and edge accounting, then T6 acceptance/full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
