@@ -2176,6 +2176,16 @@ silent order change. NEXT: implement that chain and remove the guard; add
 scheduler/phase handlers and D099 alias audit, analyzer/e2e acceptance, then
 full T3 gate. T3 remains incomplete.
 
+Resume point: T3 sub-step 2 still in progress; sub-step 1 last complete.
+Removed the temporary subclass-with-own-use guard: coordinated destruction now
+runs host hooks first, then descendant-to-ancestor component hooks in reverse
+order. Actual generated Hero -> Knight with nested Outer/Inner plus Knight's
+Armor passes debug/release lifecycle, cleanup and pooled reuse tests; deleting
+inherited component destruction fails a new mutation. Core clippy passes.
+NEXT: audit explicit super destruction and multi-level inheritance, implement
+scheduler/phase handlers and D099 alias safety, then Roblox analyzer/e2e T3
+acceptance. No full T3 gate yet.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

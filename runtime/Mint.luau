@@ -146,6 +146,13 @@ function Mint.componentDestroy(host: any, self: any)
     end
 end
 
+-- Destruction runs most-derived components first after all host hooks.
+function Mint.componentDestroyAll(host: any, self: any)
+    Mint.componentDestroy(host, self)
+    local parent = rawget(host, "__parent")
+    if parent then Mint.componentDestroyAll(parent, self) end
+end
+
 local function sort(entries: {PhaseHandler})
     table.sort(entries, function(a: PhaseHandler, b: PhaseHandler): boolean
         return if a.rank == b.rank then a.name < b.name else a.rank < b.rank

@@ -37,9 +37,10 @@ fn component_modules_build_with_nested_imports_and_maps() {
     fs::write(root.join("src/Hero.mint"), "className Hero\nuse Outer\nvar trace: {string} = {}\nfunc _init()\n    table.insert(trace, \"host init\")\nend\nfunc _ready()\n    table.insert(trace, \"host ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"host destroy\")\nend\nfunc Damage()\n    hp -= 2\nend\n").unwrap();
     fs::write(
         root.join("src/Knight.mint"),
-        "extends Hero\nclassName Knight\nfunc Special(): number\n    return hp\nend\n",
+        "extends Hero\nclassName Knight\nuse Armor\nfunc Special(): number\n    return hp + armor\nend\n",
     )
     .unwrap();
+    fs::write(root.join("src/Armor.mint"), "extends Component\nclassName Armor\nrequires var trace: {string}\nvar armor: number = 3\nfunc _init()\n    table.insert(trace, \"armor init\")\nend\nfunc _ready()\n    table.insert(trace, \"armor ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"armor destroy\")\nend\n").unwrap();
     fs::write(
         root.join("src/Pooled.mint"),
         "className Pooled\nuse Outer\npooled 1\nvar trace: {string} = {}\n",
@@ -69,6 +70,7 @@ fn component_modules_build_with_nested_imports_and_maps() {
             fs::copy(root.join("out/shared/Inner.luau"), dir.join("Inner.luau")).unwrap();
             fs::copy(root.join("out/shared/Outer.luau"), dir.join("Outer.luau")).unwrap();
             fs::copy(root.join("out/shared/Hero.luau"), dir.join("Hero.luau")).unwrap();
+            fs::copy(root.join("out/shared/Armor.luau"), dir.join("Armor.luau")).unwrap();
             fs::copy(root.join("out/shared/Knight.luau"), dir.join("Knight.luau")).unwrap();
             fs::copy(root.join("out/shared/Pooled.luau"), dir.join("Pooled.luau")).unwrap();
         }

@@ -66,15 +66,23 @@ for _, mode in { "Debug", "Release" } do
     unit:Destroy()
     assert(table.concat(trace, ",") == "inner init,outer init,host init,inner ready,outer ready,host ready,host destroy,outer destroy,inner destroy")
     assert(signal.destroyed, "component signals must be cleaned by Object.Destroy")
-    local knight = loadModule(fs.readFile(root .. "/" .. mode .. "/Knight.luau"), {
+    local armor = loadModule(fs.readFile(root .. "/" .. mode .. "/Armor.luau"), {})
+    local knightSource = fs.readFile(root .. "/" .. mode .. "/Knight.luau")
+    if process.env.R3_INHERIT_CONTROL == "1" then
+        local count
+        knightSource, count = string.gsub(knightSource, "__mint_Mint%.componentDestroyAll%(", "__mint_Mint.componentDestroy(")
+        assert(count == 1, "inherited destroy mutation must apply once")
+    end
+    local knight = loadModule(knightSource, {
+        ["./Armor"] = armor,
         ["./Hero"] = hero, ["./Mint/Object"] = Object, ["./Mint/Mint"] = Mint,
     })
     local inherited = knight.new()
-    assert(inherited:Special() == 100)
-    assert(table.concat(inherited.trace, ",") == "inner init,outer init,host init,inner ready,outer ready,host ready")
+    assert(inherited:Special() == 103)
+    assert(table.concat(inherited.trace, ",") == "inner init,outer init,armor init,host init,inner ready,outer ready,armor ready,host ready")
     local inheritedTrace, inheritedSignal = inherited.trace, inherited.HpChanged
     inherited:Destroy()
-    assert(table.concat(inheritedTrace, ",") == "inner init,outer init,host init,inner ready,outer ready,host ready,host destroy,outer destroy,inner destroy")
+    assert(table.concat(inheritedTrace, ",") == "inner init,outer init,armor init,host init,inner ready,outer ready,armor ready,host ready,host destroy,armor destroy,outer destroy,inner destroy")
     assert(inheritedSignal.destroyed)
     local pooledClass = loadModule(fs.readFile(root .. "/" .. mode .. "/Pooled.luau"), {
         ["./Outer"] = outer, ["./Mint/Object"] = Object, ["./Mint/Mint"] = Mint, ["./Mint/Pool"] = Pool,
