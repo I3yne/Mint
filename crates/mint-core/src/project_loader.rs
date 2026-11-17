@@ -447,6 +447,7 @@ pub fn index_sources_with_plugins(
             .add_import(id, target)
             .expect("validated class indices and sides");
     }
+    crate::interface_file::validate_implementations(inputs, &parsed, &mut index)?;
     // Discover value-level class references using lexical scope information.
     // Bodies that need the Mint prepass are deferred to the M2 parser gate.
     for (id, class) in parsed.iter().enumerate() {

@@ -149,9 +149,219 @@ pub fn parse(path: &Path, source: &str) -> Result<InterfaceFile> {
     })
 }
 
+/// Validate host and composed/inherited members against each referenced interface.
+pub(crate) fn validate_implementations(
+    inputs: &[(std::path::PathBuf, String)],
+    classes: &[crate::skeleton::ParsedClass],
+    index: &mut crate::project::ProjectIndex,
+) -> Result<()> {
+    fn providers(
+        index: &crate::project::ProjectIndex,
+        classes: &[crate::skeleton::ParsedClass],
+        id: usize,
+        out: &mut Vec<usize>,
+    ) {
+        if out.contains(&id) {
+            return;
+        }
+        out.push(id);
+        for child in index.components_from(id) {
+            providers(index, classes, child, out);
+        }
+        let schema = &classes[id].header.schema;
+        if !matches!(schema.parent.as_str(), "Object" | "System" | "Component")
+            && let Some(parent) = index.resolve(&schema.parent, &schema.side)
+        {
+            providers(index, classes, parent, out);
+        }
+    }
+    fn normalize(value: Option<&str>) -> String {
+        value
+            .unwrap_or("")
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect()
+    }
+    fn signature(a: &[Parameter], b: &[Parameter]) -> bool {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(a, b)| {
+                normalize(a.type_name.as_deref()) == normalize(b.type_name.as_deref())
+            })
+    }
+    for (host, class) in classes.iter().enumerate() {
+        let schema = &class.header.schema;
+        let mut seen = BTreeSet::new();
+        for usage in &schema.implements {
+            let at = Span::at_line_column(&inputs[host].1, usage.line, usage.column);
+            if !seen.insert(&usage.name) {
+                return Err(Diagnostic::error(
+                    "MINT1313",
+                    &inputs[host].0,
+                    &inputs[host].1,
+                    at,
+                    format!("duplicate interface '{}'", usage.name),
+                    "list each interface once",
+                )
+                .into());
+            }
+            let target = index
+                .resolve(&usage.name, &schema.side)
+                .filter(|id| classes[*id].header.kind == crate::parser::FileKind::Interface);
+            let Some(target) = target else {
+                return Err(Diagnostic::error(
+                    "MINT1313",
+                    &inputs[host].0,
+                    &inputs[host].1,
+                    at,
+                    format!("interface '{}' was not found or is not visible", usage.name),
+                    "name a visible interface module",
+                )
+                .into());
+            };
+            let mut available = Vec::new();
+            providers(index, classes, host, &mut available);
+            let expected = &classes[target].header.schema;
+            for method in &expected.methods {
+                let actual = available
+                    .iter()
+                    .flat_map(|id| &classes[*id].header.schema.methods)
+                    .find(|m| {
+                        m.name == method.name
+                            && matches!(
+                                m.kind,
+                                crate::schema::MethodKind::Public
+                                    | crate::schema::MethodKind::Override
+                            )
+                    });
+                if !actual.is_some_and(|actual| {
+                    signature(&actual.params, &method.params)
+                        && normalize(actual.returns.as_deref())
+                            == normalize(method.returns.as_deref())
+                }) {
+                    let found = actual
+                        .map(|value| format!("{value:?}"))
+                        .unwrap_or_else(|| "missing".into());
+                    return Err(Diagnostic::error("MINT1314", &inputs[host].0, &inputs[host].1, at, format!("interface '{}' method '{}' mismatch: expected {:?}; found {found}", usage.name, method.name, method), "provide a public instance method with the declared parameter and return types").into());
+                }
+            }
+            for signal in &expected.signals {
+                let actual = available
+                    .iter()
+                    .flat_map(|id| &classes[*id].header.schema.signals)
+                    .find(|s| s.name == signal.name);
+                if !actual.is_some_and(|actual| signature(&actual.params, &signal.params)) {
+                    let found = actual
+                        .map(|value| format!("{value:?}"))
+                        .unwrap_or_else(|| "missing".into());
+                    return Err(Diagnostic::error(
+                        "MINT1314",
+                        &inputs[host].0,
+                        &inputs[host].1,
+                        at,
+                        format!(
+                            "interface '{}' signal '{}' mismatch: expected {:?}; found {found}",
+                            usage.name, signal.name, signal
+                        ),
+                        "provide a signal with the declared parameter types",
+                    )
+                    .into());
+                }
+            }
+            index
+                .add_import(host, target)
+                .expect("interface visibility was checked");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn conformance_uses_host_parent_and_component_public_signatures() {
+        fn item(name: &str, source: &str) -> (std::path::PathBuf, String) {
+            (name.into(), source.into())
+        }
+        let contract = item(
+            "Damageable.mint",
+            "interface Damageable\nfunc Hit(amount: number): boolean\nsignal Died(reason: string)\nend\n",
+        );
+        let component = item(
+            "Health.mint",
+            "extends Component\nclassName Health\nfunc Hit(amount: number): boolean\n return true\nend\n",
+        );
+        let base = item("Base.mint", "className Base\nsignal Died(reason: string)\n");
+        let host = item(
+            "Hero.mint",
+            "extends Base\nclassName Hero\nuse Health\nimplements Damageable\n",
+        );
+        let inputs = [
+            contract.clone(),
+            component.clone(),
+            base.clone(),
+            host.clone(),
+        ];
+        let (index, _) =
+            crate::project_loader::index_sources(&inputs, Some(crate::config::Side::Shared))
+                .unwrap();
+        assert!(index.imports_from(3).any(|id| id == 0));
+        for (changed, code, line, column) in [
+            (
+                item(
+                    "Hero.mint",
+                    "extends Base\nclassName Hero\nuse Health\nimplements Missing\n",
+                ),
+                "MINT1313",
+                4,
+                12,
+            ),
+            (
+                item(
+                    "Hero.mint",
+                    "extends Base\nclassName Hero\nimplements Damageable\n",
+                ),
+                "MINT1314",
+                3,
+                12,
+            ),
+            (
+                item(
+                    "Hero.mint",
+                    "extends Base\nclassName Hero\nuse Health\nimplements Damageable, Damageable\n",
+                ),
+                "MINT1313",
+                4,
+                24,
+            ),
+        ] {
+            let error = crate::project_loader::index_sources(
+                &[contract.clone(), component.clone(), base.clone(), changed],
+                Some(crate::config::Side::Shared),
+            )
+            .unwrap_err();
+            assert_eq!(
+                (
+                    error.0[0].code,
+                    error.0[0].span.line,
+                    error.0[0].span.column
+                ),
+                (code, line, column)
+            );
+        }
+        let wrong = item(
+            "Health.mint",
+            "extends Component\nclassName Health\nfunc Hit(amount: string): boolean\n return true\nend\n",
+        );
+        let error = crate::project_loader::index_sources(
+            &[contract, wrong, base, host],
+            Some(crate::config::Side::Shared),
+        )
+        .unwrap_err();
+        assert_eq!(error.0[0].code, "MINT1314");
+        assert!(error.0[0].message.contains("expected") && error.0[0].message.contains("found"));
+    }
+
     #[test]
     fn interface_signatures_and_diagnostics() {
         let path = Path::new("Damageable.mint");

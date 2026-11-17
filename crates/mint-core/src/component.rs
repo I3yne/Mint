@@ -47,17 +47,6 @@ pub(crate) fn resolve_uses(
             )
             .into());
         }
-        if let Some(interface) = schema.implements.first() {
-            return Err(Diagnostic::error(
-                "MINT0101",
-                &inputs[id].0,
-                &inputs[id].1,
-                Span::at_line_column(&inputs[id].1, interface.line, interface.column),
-                "interface conformance is not yet implemented",
-                "wait for interface support before using implements",
-            )
-            .into());
-        }
         if !schema.is_component()
             && let Some(req) = schema.requirements.first()
         {

@@ -2353,6 +2353,15 @@ NEXT: implement side-aware interface conformance against own/parent/component
 members and dependency edges, with diagnostics/mutations; then emit interface
 modules and host type/runtime markers, and implement owned delegation/cleanup.
 
+Resume point: T4 sub-step 2 in progress; T3 gate complete. Interface references
+now resolve in the project index and validate public own/parent/component method
+and signal signatures, normalized types and return types, with dependency edges
+and MINT1313/1314 source locations and catalog entries. Targeted positive and
+negative tests pass; removing method signature checking is detected; core test
+clippy passes. Build still rejects interface emission, and `has` remains guarded.
+NEXT: implement interface module output and host type intersections/markers,
+then owned delegation and cleanup, real debug/release e2e/goldens and T4 gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

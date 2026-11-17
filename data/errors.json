@@ -595,6 +595,20 @@
     "example": "extends Health"
   },
   {
+    "code": "MINT1313",
+    "title": "Invalid interface reference",
+    "explanation": "The implements header refers to a missing, invisible, duplicate, or non-interface declaration.",
+    "fix": "Name each visible interface once.",
+    "example": "implements Damageable"
+  },
+  {
+    "code": "MINT1314",
+    "title": "Interface signature mismatch",
+    "explanation": "A required interface method or signal is missing or its parameter or return types do not match.",
+    "fix": "Provide a public instance member with the required signature.",
+    "example": "func Hit(amount: number): boolean"
+  },
+  {
     "code": "MINT1401",
     "title": "System cannot be pooled",
     "explanation": "A System is a singleton, not a pool of class instances.",
