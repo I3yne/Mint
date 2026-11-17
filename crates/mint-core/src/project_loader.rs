@@ -237,6 +237,26 @@ pub fn index_sources_with_plugins(
                 }
             }
         }
+        // The annotation is parsed now, but remains guarded until the binding
+        // constructor and lifecycle integration are implemented.
+        if class.header.schema.annotations.iter().any(|a| a == "bind") {
+            let span = class
+                .header
+                .annotation_ranges
+                .iter()
+                .find(|range| source[(*range).clone()].starts_with("@bind"))
+                .map(|range| Span::new(source, range.start, range.end))
+                .unwrap_or_default();
+            return Err(Diagnostic::error(
+                "MINT0120",
+                path,
+                source,
+                span,
+                "@bind is not implemented yet",
+                "remove @bind until binding support is available",
+            )
+            .into());
+        }
         // Validate composition-specific prohibitions before parent resolution:
         // the mixin base is compiler-owned and must not be mistaken for the
         // unrelated tagged-instance plugin, nor own host-indexed wire fields.

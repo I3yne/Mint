@@ -493,3 +493,32 @@ mod tests {
         assert!(parse_header(Path::new("A.mint"), "var x = 1\n", None).is_err());
     }
 }
+
+#[cfg(test)]
+mod binding_annotation_tests {
+    #[test]
+    fn replication_plugin_recognizes_bind_header_and_retains_arguments() {
+        let plugins =
+            crate::plugins::PluginSet::load(std::path::Path::new("."), &["replication".into()])
+                .unwrap();
+        let header = super::parse_header_with_plugins(
+            std::path::Path::new("View.mint"),
+            "@client\n@bind(Enemy)\nclassName View\n",
+            None,
+            &plugins,
+        )
+        .unwrap();
+        assert!(header.schema.annotations.iter().any(|a| a == "bind"));
+        assert!(header.schema.annotation_args["bind"].contains("Enemy"));
+        assert_eq!(header.schema.side, crate::config::Side::Client);
+        let result = crate::project_loader::index_sources_with_plugins(
+            &[(
+                "View.mint".into(),
+                "@client\n@bind(Enemy)\nclassName View\n".into(),
+            )],
+            None,
+            &plugins,
+        );
+        assert_eq!(result.unwrap_err().0[0].code, "MINT0120");
+    }
+}

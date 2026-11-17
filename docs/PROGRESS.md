@@ -2304,11 +2304,11 @@ Resume point: T4 next; last completed T3 full gate. NEXT: read T4 and its
 dependent decision, plan substeps and implement; no T4 full gate until T4
 acceptance. Deferred/simplified list remains below; Studio only after T9.
 
-### T4 focused checklist (in progress)
-- [ ] 1. Parse/model `has`, `delegates`, interfaces and `implements` with source sites.
-- [ ] 2. Resolve owned initializers and signatures; validate collisions/types and interface conformance including inheritance/components.
-- [ ] 3. Emit owned fields, typed forwarding, destruction ordering, interface types, runtime is/cast and inherited markers.
-- [ ] 4. Diagnostic fixtures, debug/release goldens and e2e; then full gate.
+### T4 focused checklist (complete)
+- [x] 1. Parse/model `has`, `delegates`, interfaces and `implements` with source sites.
+- [x] 2. Resolve owned initializers and signatures; validate collisions/types and interface conformance including inheritance/components.
+- [x] 3. Emit owned fields, typed forwarding, destruction ordering, interface types, runtime is/cast and inherited markers.
+- [x] 4. Diagnostic fixtures, debug/release goldens and e2e; then full gate.
 
 Resume point: T4 sub-step 1 in progress; T3 full gate complete. `implements`
 header references now parse into schema with accurate spans, malformed lists
@@ -2494,6 +2494,24 @@ orphaned gate processes; added visited guards to interface traversal and owned
 delegate lookup. The existing parent-cycle regression now passes and core clippy
 is clean. NEXT: rerun full offline T4 gate (prior attempt did not pass); once
 passing mark complete and immediately start T5. No Studio tests before T9.
+
+T4 complete: full offline `scripts/check-all.sh` passed at 487e748 (all enabled
+checks passed, including owned/interface debug/release goldens, e2e, analyzers,
+error fixtures and controls). Studio/network timing remains deferred.
+
+### T5 focused checklist (in progress)
+- [ ] Parse/validate replication plugin `@bind`, protected typed target and constructor constraints.
+- [ ] Generate binding constructor/registration, startup ordering and manual bootstrap integration.
+- [ ] Runtime Binding lifecycle, constructor isolation, cleanup and debug leak reporting.
+- [ ] Debug/release two-client + late-join e2e, Startup ordering, signals, errors and controls; full gate only after acceptance.
+
+Resume point: T5 sub-step 1 in progress. Read plan §6 and D037. Embedded
+replication plugin recognizes class `@bind` and retains arguments; project
+index currently fails it explicitly with temporary MINT0120 guard until runtime
+and validation are ready. Parser/guard targeted test and core clippy pass.
+NEXT: validate target and sides, inject protected target before resolution, design
+constructor and lifecycle integration, remove guard only after implementation.
+No T5 full gate before all acceptance criteria are met.
 
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.

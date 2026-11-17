@@ -132,6 +132,11 @@ fn builtin(name: &str) -> Option<Plugin> {
             include_str!("../../../../runtime/Net.luau"),
             vec![
                 Annotation {
+                    name: "bind".into(),
+                    target: "class".into(),
+                    class_header: false,
+                },
+                Annotation {
                     name: "remote".into(),
                     target: "func".into(),
                     class_header: false,
@@ -251,7 +256,7 @@ fn parse_plugin(root: &Path, expected: &str) -> Result<Plugin> {
                 || !matches!(target, "field" | "func" | "class")
                 || matches!(
                     name,
-                    "ready" | "server" | "client" | "remote" | "replicated"
+                    "ready" | "server" | "client" | "remote" | "replicated" | "bind"
                 )
             {
                 return Err(error(
