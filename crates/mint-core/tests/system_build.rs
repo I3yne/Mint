@@ -28,7 +28,7 @@ fn system_build_basic_project_in_both_modes() {
         "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\n",
     )
     .unwrap();
-    fs::write(root.join("src/Internal.mint"), "--!strict\nextends System\nclassName Score\nreactive var count: number = 1\nfunc Add(value: number)\n    Score.count += value\nend\nfunc _init()\n    Add(2)\nend\n").unwrap();
+    fs::write(root.join("src/Internal.mint"), "--!strict\nextends System\nclassName Score\nprivate var secret: number = 10\nreactive var count: number = 1\nfunc Add(value: number)\n    Score.count += value\nend\nfunc _init()\n    Add(2)\nend\n").unwrap();
     fs::write(
         root.join("src/Hero.mint"),
         "--!strict\nfunc Touch()\n    Score.count += 1\nend\n",

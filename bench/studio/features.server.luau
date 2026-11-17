@@ -29,5 +29,16 @@ measure("inheritance flattened", function(n) local x = 0; for _ = 1, n do x += f
 measure("private local", function(n) local x = 0; for _ = 1, n do x += privateValue(flattened) end; return x end)
 measure("reactive plain write", function(n) local o = {x = 0}; for i = 1, n do o.x = i end; return o.x end)
 measure("reactive guarded write", function(n) local o = {x = 0}; local fired = 0; for i = 1, n do local old = o.x; o.x = i; if old ~= o.x then fired += 1 end end; return fired end)
+-- The emitted System hot path is a module-level table, like an ordinary static.
+local Static = { value = 1 }
+function Static.Read() return Static.value end
+local System = { value = 1 }
+function System.Read() return System.value end
+measure("static field read", function(n) local x = 0; for _ = 1, n do x += Static.value end; return x end)
+measure("System field read", function(n) local x = 0; for _ = 1, n do x += System.value end; return x end)
+measure("static field write", function(n) for i = 1, n do Static.value = i end; return Static.value end)
+measure("System field write", function(n) for i = 1, n do System.value = i end; return System.value end)
+measure("static method call", function(n) local x = 0; for _ = 1, n do x += Static.Read() end; return x end)
+measure("System method call", function(n) local x = 0; for _ = 1, n do x += System.Read() end; return x end)
 measure("HasTag table lookup", function(n) local tags = {Enemy = true}; local x = 0; for _ = 1, n do if tags.Enemy then x += 1 end end; return x end)
 assert(sink > 0)

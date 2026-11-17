@@ -1597,3 +1597,11 @@ methods, `_init`, signals and reactive writes work in this subset. Last finished
 basic build integration. Next: finish sub-step 2 (benchmark, analyzer/diagnostic and
 missing static semantics), then lifecycle. Open: `_ready`, phase handlers and maid
 users deliberately error until shutdown wiring exists; full T1 is not accepted.
+
+T1 sub-step 2: guarded System project passes both analyzer solvers in debug and
+release, with known bundled SignalPlus diagnostics filtered and explicit privacy /
+no-constructor negative checks. Added Lune and Studio-shaped static/System access
+benchmark rows; Lune-only sample showed similar timings, not a Studio result. Last
+finished: basic analyzer and benchmark coverage. Next: reject System new/Destroy
+uses with MINT14xx locations and complete static member semantics. Open: maid and
+phase handlers intentionally rejected until lifecycle integration; full T1 remains.
