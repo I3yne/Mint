@@ -1639,3 +1639,11 @@ control. Existing layer/shutdown/static-scheduler harnesses pass; runtime Mint h
 analyzer diagnostics in either solver. Last finished: runtime phase integration.
 Next: generate System lifecycle/phase and static scheduler registrations, then wire
 graph layers and BindToClose in bootstrap. Open: no generated System lifecycle yet.
+
+T1 sub-step 3: added generated server-only Shutdown phase metadata and positive,
+finite `shutdownTimeout` config (default 25s); targeted schedule, side, config and
+System diagnostic tests pass, with default-value mutation failing. Ordinary-class
+server Shutdown is explicitly guarded until the new BindToClose path exists, so it
+cannot silently register an unrun phase. Last finished: config/phase metadata. Next:
+emit and wire System `_ready`/phase/static registrations and bootstrap shutdown.
+Open: generated lifecycle remains guarded; T1 acceptance/gate not yet reached.

@@ -34,6 +34,7 @@ def main():
                        "verified": False, "threadSafety": member.get("ThreadSafety"), "security": member.get("Security")})
     for name in ["PreStartup", "Startup", "PostStartup"]:
         events.append({"name":name,"kind":"phase","sides":["server","client"],"params":[],"signature_note":"Mint bootstrap phase, not a Roblox event.","verified":True})
+    events.append({"name":"Shutdown","kind":"phase","sides":["server"],"params":[],"signature_note":"Mint server BindToClose phase; platform timing requires Studio verification.","verified":False})
     write("events.json", {"provenance":provenance,"events":events,"gated":["Misprediction","Rollback","RobloxGuiFocusedChanged"]})
     # Per plan section 6.7 this is the API dump Service-tagged set.  The
     # tag alone does not establish script security or side availability.

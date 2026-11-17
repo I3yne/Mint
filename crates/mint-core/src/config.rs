@@ -63,6 +63,8 @@ pub struct Config {
     pub native_scheduler: bool,
     pub tags: Vec<String>,
     pub startup_warn_seconds: f64,
+    /// Shared wall-clock shutdown budget in seconds (Roblox permits about 30s).
+    pub shutdown_timeout: f64,
     pub analyzer: PathBuf,
     pub definitions: PathBuf,
     pub plugins: Vec<String>,
@@ -103,6 +105,7 @@ impl Default for Config {
             native_scheduler: false,
             tags: vec![],
             startup_warn_seconds: 10.0,
+            shutdown_timeout: 25.0,
             analyzer: "tools/luau-lsp".into(),
             definitions: "spikes/analyze/globalTypes.d.luau".into(),
             plugins: vec![],
@@ -243,6 +246,13 @@ impl Config {
                     _ => bad(
                         "startupWarnSeconds must be positive".into(),
                         "use a positive number of seconds",
+                    ),
+                },
+                "shutdownTimeout" => match value.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n > 0.0 => c.shutdown_timeout = n,
+                    _ => bad(
+                        "shutdownTimeout must be positive".into(),
+                        "use a positive number of seconds; Roblox limits shutdown to about 30 seconds",
                     ),
                 },
                 "analyzer" => c.analyzer = value.into(),
@@ -489,6 +499,23 @@ mod tests {
             !c.native_scheduler,
             "native code generation must be opt-in (D051)"
         );
+    }
+    #[test]
+    fn system_shutdown_timeout_is_finite_positive_and_defaults_to_25() {
+        let (default, _) = Config::parse(Path::new("mint.config"), "").unwrap();
+        assert_eq!(default.shutdown_timeout, 25.0);
+        let (configured, _) =
+            Config::parse(Path::new("mint.config"), "shutdownTimeout = 12.5\n").unwrap();
+        assert_eq!(configured.shutdown_timeout, 12.5);
+        for value in ["0", "-1", "NaN", "inf"] {
+            let errors = Config::parse(
+                Path::new("mint.config"),
+                &format!("shutdownTimeout = {value}\n"),
+            )
+            .unwrap_err();
+            assert_eq!(errors.0[0].code, "MINT0001");
+            assert_eq!((errors.0[0].span.line, errors.0[0].span.column), (1, 1));
+        }
     }
     #[test]
     fn native_scheduler_is_opt_in_and_parsed() {

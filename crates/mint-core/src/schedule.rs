@@ -243,6 +243,15 @@ mod tests {
         (inputs, classes)
     }
     #[test]
+    fn system_shutdown_phase_is_server_only() {
+        assert_eq!(super::event_kind("Shutdown"), Some(super::EventKind::Phase));
+        assert_eq!(
+            crate::sides::event_required_side("Shutdown"),
+            Some(crate::config::Side::Server)
+        );
+        assert!(super::event_parameter_types("Shutdown").is_empty());
+    }
+    #[test]
     fn order_priority_ties_and_constraints() {
         let (inputs, classes) = sources(&[
             (
