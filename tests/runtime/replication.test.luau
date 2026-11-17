@@ -1477,6 +1477,8 @@ do
     env.flush(0.09); equal(#remote.sent, 0, "nothing sent before either period")
     env.flush(0.01); equal(#remote.sent, 1, "fast due at 100ms")
     equal(remote.sent[1].ops[2], 7, "only fast class is due")
+    equal(server.stats().ops, 1, "deferred slow record is not counted as flushed")
+    equal(server.takeFlushWindow().dirtyPerFlush, 1, "flush window counts processed records only")
     local mark = server.mark(fastClass); fast.hp = 3; mark(fast, 0)
     env.flush(0.4); equal(#remote.sent, 2, "both due classes share one batch")
     local ops = remote.sent[2].ops

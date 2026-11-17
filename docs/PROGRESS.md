@@ -2733,6 +2733,23 @@ session run. NEXT: add repeatable S49 build/analyzer script and protocol/runtime
 negative controls, audit class-rate inheritance/config and generated two-class
 test, verify report interval and edge accounting, then T6 acceptance/full gate.
 
+T6 headless acceptance met: independent heartbeat rates/batch and coalescing,
+config defaults and class override generated on both sides, reports and interval,
+traffic snapshots/destroy, cost windows and documented approximation tested;
+permanent rate/report negative controls pass. S49 standalone project builds in
+debug/release and both probe halves pass both Roblox analyzers; real Studio
+measurement intentionally deferred until after T9, per owner. T6 full gate is
+NEXT; if it passes immediately start T7. Fixed pre-existing config default rate
+being ignored in replication IR and a flush-window overcount of deferred records.
+
+T6 full offline `scripts/check-all.sh` passed (log `/tmp/mint-t6-gate.log`),
+including S49 debug/release builds/analyzers, class-rate config regression,
+replication tests and mutations. T7 started: plan §8 and main plan §7.6 read;
+`body/prepass.rs` lowers `is` before full-moon parsing and MINT0331 does not
+exist yet. NEXT T7 sub-step 1: design same-line if/elseif narrowing with safe
+assignment detection and diagnostics, classes/interfaces, replica exclusions,
+source map shadows, analyzer/golden/line tests. T7 acceptance and gate pending.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

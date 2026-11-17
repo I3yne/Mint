@@ -635,10 +635,12 @@ local function flushQueued(due: {[number]: boolean}?): (number, number)
     dirtyQueue = {}
     local ops = {}
     local singletonCreate = false
+    local processed = 0
     for _, record in ipairs(queue) do
         if not record.destroyed and due and not due[record.class.id] then
             dirtyQueue[#dirtyQueue + 1] = record
         elseif not record.destroyed then
+            processed += 1
             if record.singleton and record.isNew then singletonCreate = true end
             local before = os.clock()
             local piece = objectOps(record)
@@ -651,8 +653,8 @@ local function flushQueued(due: {[number]: boolean}?): (number, number)
             end
         end
     end
-    if #ops == 0 then return #queue, 0 end
-    stats.ops += #queue
+    if #ops == 0 then return processed, 0 end
+    stats.ops += processed
     local shared: { { any } }? = nil
     for player, state in pairs(players) do
         if not state.syncing and not singletonCreate then
@@ -663,7 +665,7 @@ local function flushQueued(due: {[number]: boolean}?): (number, number)
             if #filtered > 0 then send(player, filtered) end
         end
     end
-    return #queue, #ops
+    return processed, #ops
 end
 
 local function flushDue(due: {[number]: boolean}?)

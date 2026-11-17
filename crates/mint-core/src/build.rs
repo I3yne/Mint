@@ -346,8 +346,13 @@ pub fn build_report_with_mode(
     }
     // `@replicated` is a separate manifest because it has a separate reader:
     // the client bootstrap and the runtime load it without touching remotes.
-    let replicated =
-        crate::replication::collect(&index, &remote_config, &data_shapes, remote_enabled)?;
+    let replicated = crate::replication::collect(
+        &index,
+        &remote_config,
+        &data_shapes,
+        remote_enabled,
+        (config.replication_rate, config.replication_snapshot_chunk),
+    )?;
     crate::replication::annotate_schemas(&mut index, &replicated);
     crate::replication::write_ir(&root, &config.cache, &replicated)
         .map_err(|e| io_error(&root.join(&config.cache), e))?;

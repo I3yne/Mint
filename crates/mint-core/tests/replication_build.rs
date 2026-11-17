@@ -1278,3 +1278,38 @@ fn the_build_info_module_records_the_mode() {
         );
     }
 }
+
+#[test]
+fn r3_default_and_override_rates_reach_both_generated_descriptors() {
+    let project = Project::new(
+        "r3-rate-config",
+        &[
+            (
+                "Slow.mint",
+                "@server\n@replicated\nclassName Slow\n@replicated var value: number = 0\n",
+            ),
+            (
+                "Fast.mint",
+                "@server\n@replicated(rate = 30)\nclassName Fast\n@replicated var value: number = 0\n",
+            ),
+        ],
+    );
+    let path = project.root.join("mint.config");
+    let config = fs::read_to_string(&path).unwrap();
+    let config = config.replace("replicationRate = 20", "replicationRate = 5");
+    assert!(config.contains("replicationRate = 5"));
+    fs::write(path, config).unwrap();
+    project.build().unwrap();
+    for (name, rate) in [("Slow", 5), ("Fast", 30)] {
+        for path in [
+            format!("out/server/{name}.luau"),
+            format!("out/shared/{name}Replica.luau"),
+        ] {
+            let generated = project.read(&path);
+            assert!(
+                generated.contains(&format!("{{ \"value\" }}, {rate})")),
+                "{path}: {generated}"
+            );
+        }
+    }
+}

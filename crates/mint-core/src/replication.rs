@@ -414,8 +414,8 @@ pub fn collect(
     config: &RemoteConfig,
     shapes: &[crate::remote::DataShape],
     enabled: bool,
+    defaults: (f64, usize),
 ) -> Result<ReplicationManifest> {
-    let default_rate = 20.0;
     let mut classes: Vec<ReplicatedClass> = Vec::new();
 
     for class in index.classes() {
@@ -457,14 +457,8 @@ pub fn collect(
         }
 
         let (rate, chunk) = match schema.annotation_args.get("replicated") {
-            Some(text) => class_options(
-                path,
-                source,
-                annotation_span.clone(),
-                text,
-                (default_rate, 50),
-            )?,
-            None => (default_rate, 50),
+            Some(text) => class_options(path, source, annotation_span.clone(), text, defaults)?,
+            None => defaults,
         };
 
         // Inherited fields first, in parent order, then this class's own, in
@@ -885,7 +879,7 @@ mod tests {
         )
         .unwrap();
         let config = RemoteConfig::from_config(&crate::config::Config::default());
-        let manifest = collect(&index, &config, &[], true).unwrap();
+        let manifest = collect(&index, &config, &[], true, (20.0, 50)).unwrap();
         assert_eq!(manifest.ir_version, 3);
         let game = manifest.for_class("GameState").unwrap();
         let enemy = manifest.for_class("Enemy").unwrap();
@@ -926,7 +920,7 @@ mod tests {
         )
         .unwrap();
         let config = RemoteConfig::from_config(&crate::config::Config::default());
-        let errors = collect(&index, &config, &[], true).unwrap_err();
+        let errors = collect(&index, &config, &[], true, (20.0, 50)).unwrap_err();
         assert_eq!(errors.0[0].code, "MINT1213");
         assert!(errors.0[0].message.contains(a) && errors.0[0].message.contains(b));
     }
