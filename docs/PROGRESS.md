@@ -1666,3 +1666,14 @@ remove the project guard and add debug/release end-to-end tests. Open: indirect
 graph dependencies must not violate startup ordering; client/shared maid cleanup
 and ordinary-class Shutdown semantics need a deliberate safe treatment. No full
 gate until all T1 acceptance is satisfied.
+
+Resume point: T1 sub-step 3 (lifecycle bootstrap), sub-step 2 last completed.
+Last finished: generated side-specific bootstrap System layers, Pre/Post phase
+registration, static Scheduler registration and server BindToClose with configured
+timeout; project graph layering now follows transitive imports through ordinary
+classes. Debug/release generated bootstrap shape tests and indirect-dependency
+mutation control pass/fail. These paths are not yet exercised end-to-end because
+project lifecycle guards remain. Next: build real generated lifecycle fixtures,
+fix failures and validate debug/release runtime/analyzers before lifting guards.
+Open: bootstrap=false and client/shared maid safety, scheduler side metadata,
+ordinary-class Shutdown; full T1 acceptance and gate remain pending.

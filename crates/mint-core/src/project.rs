@@ -182,10 +182,9 @@ impl ProjectIndex {
     pub fn imports_from(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
         self.imports.get(&id).into_iter().flatten().copied()
     }
-    /// Return dependency-first layers for an induced set of indexed classes.
-    /// Members of one layer have no unfinished dependencies on one another and
-    /// can start concurrently. This is a building block for System startup;
-    /// callers must first select the Systems in the relevant side's graph.
+    /// Return dependency-first layers for selected classes, including paths
+    /// through unselected classes. Selected dependencies must finish first even
+    /// when their connecting imports pass through an ordinary class.
     pub fn dependency_layers(
         &self,
         selected: &[usize],
@@ -205,8 +204,17 @@ impl ProjectIndex {
                 .iter()
                 .copied()
                 .filter(|id| {
-                    self.imports_from(*id)
-                        .all(|dependency| !remaining.contains(&dependency))
+                    let mut visited = BTreeSet::new();
+                    let mut pending: Vec<_> = self.imports_from(*id).collect();
+                    while let Some(dependency) = pending.pop() {
+                        if remaining.contains(&dependency) {
+                            return false;
+                        }
+                        if visited.insert(dependency) {
+                            pending.extend(self.imports_from(dependency));
+                        }
+                    }
+                    true
                 })
                 .collect();
             // A cycle is checked above, so the induced graph is also acyclic.
@@ -351,6 +359,17 @@ mod tests {
         assert_eq!(
             p.dependency_layers(&[wave, hud]).unwrap(),
             vec![vec![wave, hud]]
+        );
+        // A selected dependency reachable through an ordinary class still orders
+        // startup, even though the intermediate class is not itself in the layers.
+        let bridge = p
+            .insert(class("Bridge", "bridge.mint", Side::Server))
+            .unwrap();
+        p.add_import(bridge, network).unwrap();
+        p.add_import(wave, bridge).unwrap();
+        assert_eq!(
+            p.dependency_layers(&[wave, network]).unwrap(),
+            vec![vec![network], vec![wave]]
         );
         p.add_import(score, wave).unwrap();
         let errors = p.dependency_layers(&[score, wave]).unwrap_err();

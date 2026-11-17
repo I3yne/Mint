@@ -1350,13 +1350,76 @@ pub fn build_report_with_mode(
                 ));
             }
             contents.push_str(&format!("local _ = {registry}\n"));
+            let system_ids: Vec<usize> = parsed
+                .iter()
+                .enumerate()
+                .filter(|(_, class)| {
+                    class.header.schema.is_system() && side.sees(&class.header.schema.side)
+                })
+                .map(|(id, _)| id)
+                .collect();
+            let system_layers = index.dependency_layers(&system_ids)?;
             for (id, class) in parsed
                 .iter()
                 .enumerate()
                 .filter(|(_, class)| side.sees(&class.header.schema.side))
             {
                 let require = require_for(&output_path(id), &class.header.schema.side)?;
-                contents.push_str(&format!("local _ = {require}\n"));
+                if class.header.schema.is_system() {
+                    contents.push_str(&format!("local __mint_system_{id} = ({require} :: any)\n"));
+                } else {
+                    contents.push_str(&format!("local _ = {require}\n"));
+                }
+            }
+            if !system_ids.is_empty() {
+                if uses_phase.iter().any(|used| *used) || uses_scheduler.iter().any(|used| *used) {
+                    let schedule = require_for(
+                        &out.join("shared/Mint/MintSchedule.luau"),
+                        &crate::config::Side::Shared,
+                    )?;
+                    contents.push_str(&format!("local __mint_schedule = {schedule}\nMint.configure(__mint_schedule :: any)\n"));
+                }
+                if system_ids.iter().any(|id| uses_scheduler[*id]) {
+                    let scheduler = require_for(
+                        &out.join("shared/Mint/Scheduler.luau"),
+                        &crate::config::Side::Shared,
+                    )?;
+                    contents.push_str(&format!("local __mint_scheduler = {scheduler}\n__mint_scheduler.configure(__mint_schedule :: any)\n"));
+                }
+                for id in &system_ids {
+                    let schema = &parsed[*id].header.schema;
+                    let identity =
+                        serde_json::to_string(schema.class_name.as_deref().unwrap_or(&schema.name))
+                            .unwrap();
+                    for phase in ["PreStartup", "PostStartup"] {
+                        contents.push_str(&format!("if __mint_system_{id}.__mint_phase_{phase} then Mint.registerPhase(\"{phase}\", {identity}, __mint_system_{id}.__mint_phase_{phase}) end\n"));
+                    }
+                    if uses_scheduler[*id] {
+                        contents.push_str(&format!("for _, entry in __mint_system_{id}.__mint_static_handlers do __mint_scheduler.registerStatic(entry.event, 0, entry.run, {}, {identity}) end\n", config.mode == crate::config::Mode::Debug));
+                    }
+                }
+                for (phase, local_name) in [
+                    ("Startup", "__mint_startup_layers"),
+                    ("Shutdown", "__mint_shutdown_layers"),
+                ] {
+                    contents.push_str(&format!("local {local_name} = {{\n"));
+                    for layer in &system_layers {
+                        contents.push_str("    { ");
+                        for id in layer {
+                            let schema = &parsed[*id].header.schema;
+                            let identity = serde_json::to_string(
+                                schema.class_name.as_deref().unwrap_or(&schema.name),
+                            )
+                            .unwrap();
+                            contents.push_str(&format!("{{ name = {identity}, run = __mint_system_{id}.__mint_phase_{phase} or function() end }}, "));
+                        }
+                        contents.push_str("},\n");
+                    }
+                    contents.push_str("}\n");
+                }
+                if side == crate::config::Side::Server {
+                    contents.push_str(&format!("game:BindToClose(function() Mint.runSystemShutdown(__mint_shutdown_layers, {}) end)\n", config.shutdown_timeout));
+                }
             }
             // Debug builds trace every phase/handler so a Studio startup stall
             // is visible in Output without a debugger (S07). Release stays quiet.
@@ -1425,8 +1488,13 @@ pub fn build_report_with_mode(
                 ));
             }
             contents.push_str(&format!(
-                "Mint.runPhases({})\n",
-                config.startup_warn_seconds
+                "Mint.runPhases({}{})\n",
+                config.startup_warn_seconds,
+                if system_ids.is_empty() {
+                    ""
+                } else {
+                    ", __mint_startup_layers"
+                }
             ));
 
             outputs.push((bootstrap, contents.into_bytes()));

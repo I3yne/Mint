@@ -61,3 +61,62 @@ fn system_build_basic_project_in_both_modes() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[test]
+fn system_bootstrap_emits_transitive_layers_for_both_sides() {
+    let root = std::env::temp_dir().join(format!(
+        "mint-system-layers-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\nbootstrap = true\ndefaultSide = shared\nshutdownTimeout = 12\n").unwrap();
+    fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();
+    fs::write(
+        root.join("src/First.mint"),
+        "extends System\nclassName First\nvar value: number = 1\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Bridge.mint"),
+        "className Bridge\nstatic func Read(): number\n    return First.value\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Last.mint"),
+        "extends System\nclassName Last\nfunc Read(): number\n    return Bridge.Read()\nend\n",
+    )
+    .unwrap();
+    for mode in [Mode::Debug, Mode::Release] {
+        build_report_with_mode(&root, BuildTarget::Lune, Some(mode))
+            .unwrap_or_else(|e| panic!("{mode:?}: {e:?}"));
+        for side in ["server", "client"] {
+            let bootstrap =
+                fs::read_to_string(root.join(format!("out/{side}/MintBootstrap.{side}.luau")))
+                    .unwrap();
+            let layers = bootstrap
+                .split("local __mint_startup_layers = {")
+                .nth(1)
+                .unwrap()
+                .split("local __mint_shutdown_layers")
+                .next()
+                .unwrap();
+            let first = layers.find("name = \"First\"").unwrap();
+            let last = layers.find("name = \"Last\"").unwrap();
+            assert!(
+                first < last && layers[first..last].contains("},\n"),
+                "indirect dependencies must be in earlier layers: {layers}"
+            );
+            assert!(bootstrap.contains("Mint.runPhases(10, __mint_startup_layers)"));
+            if side == "server" {
+                assert!(bootstrap.contains("Mint.runSystemShutdown(__mint_shutdown_layers, 12)"));
+            } else {
+                assert!(!bootstrap.contains("BindToClose"));
+            }
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
