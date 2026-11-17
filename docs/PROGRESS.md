@@ -2577,6 +2577,14 @@ value dependency, protected-write/inherited checks, registration and startup
 including manual MintRemotes.load, leak report; generated debug/release e2e and
 negative controls before T5 full gate.
 
+Resume point: T5 sub-steps 1/2/3 ongoing; T4 gate passed. Prepared codegen
+rejects direct/bare/bracket assignment to protected target, replica-field writes,
+and computed self writes (MINT1501); generated constructor/write regression and
+core clippy pass. D112 records conservative computed-write restriction. NEXT:
+audit alias escapes and inherited/component target writes/collisions, add facade
+dependency, registration and startup/manual bootstrap, leak report and real e2e;
+valid @bind remains guarded. T5 full gate only after acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
@@ -2591,3 +2599,5 @@ negative controls before T5 full gate.
 - Simplified: delegated `has` initializers must infer a visible `Class.new(...)`
   result (D111); add general return-type inference or explicit typed owned
   declarations after T9. `has` without delegates accepts other initializers.
+- Simplified: binding views reject computed `self[key]` writes to protect
+  `target` (D112). Add sound key and alias analysis after T9, with tests.

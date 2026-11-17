@@ -2187,6 +2187,30 @@ pub fn compile_project(
             );
         }
         assert_eq!(body_map.len(), rewritten_body.len());
+        if schema.annotation_args.contains_key("bind") {
+            let writes = crate::body::replication::collect(rewritten_body, &["target".into()]);
+            if let Some(write) = writes.first() {
+                let mapped = body_map.get(write.start).copied().unwrap_or(f.body.start);
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, mapped, mapped + 1),
+                    "MINT1501",
+                    "the binding target and its replica are read-only",
+                    "do not assign to target or mutate replica fields",
+                ));
+            }
+            if crate::component::has_dynamic_self_write(rewritten_body) {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, f.body.start, f.body.start + 1),
+                    "MINT1501",
+                    "a computed self write may replace the protected binding target",
+                    "use a named field instead of a computed self write",
+                ));
+            }
+        }
         let enum_reactive_fields = reactive_fields
             .iter()
             .filter_map(|field| {
@@ -3548,7 +3572,7 @@ mod tests {
             facade: false,
             replica: true,
         }];
-        let runtime = Runtime {
+        let runtime = || Runtime {
             object_require: "require(script.Parent.Object)",
             plugins: &plugins,
             pool_require: None,
@@ -3583,7 +3607,7 @@ mod tests {
             false,
             &imports,
             &[],
-            Some(runtime),
+            Some(runtime()),
         )
         .unwrap();
         assert!(output.contains("function View.new(__mint_target: Enemy): View"));
@@ -3592,6 +3616,29 @@ mod tests {
             output.find("self.target = __mint_target").unwrap()
                 < output.find("self:_init()").unwrap()
         );
+        for statement in [
+            "target = nil",
+            "self.target = nil",
+            "self[\"target\"] = nil",
+            "target.Hp = 1",
+            "self[key] = nil",
+        ] {
+            let bad = format!(
+                "@client\n@bind(Enemy)\nclassName View\nfunc Break(key: string)\n {statement}\nend\n"
+            );
+            let error = compile_project(
+                Path::new("View.mint"),
+                &bad,
+                None,
+                None,
+                false,
+                &imports,
+                &[],
+                Some(runtime()),
+            )
+            .unwrap_err();
+            assert_eq!(error.0[0].code, "MINT1501", "{statement}");
+        }
     }
 
     #[test]

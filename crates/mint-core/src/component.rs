@@ -200,7 +200,7 @@ pub(crate) fn resolve_uses(
 
 /// A computed self index can name any required host field. Reject writes rather
 /// than guessing the field and silently missing a replicated mutation.
-fn has_dynamic_self_write(body: &str) -> bool {
+pub(crate) fn has_dynamic_self_write(body: &str) -> bool {
     use full_moon::{
         ast::{
             Assignment, CompoundAssignment, Expression, FunctionArgs, FunctionCall, Index, Prefix,

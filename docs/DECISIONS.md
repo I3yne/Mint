@@ -1501,3 +1501,12 @@ lookup currently requires an initializer whose class is inferable as a visible
 initializer. Uninferable delegated initializers fail MINT1315 instead of
 emitting untyped or incorrect forwarders. Extend expression return-type inference
 or add an explicit type form after T9, with side and signature validation.
+
+## D112: Conservative computed writes in binding views
+
+Binding `target` is protected and replica fields are read-only. Until sound
+alias analysis is available, a computed `self[key]` write in a binding view is
+rejected with MINT1501 because the key could be `target`. Named writes to other
+view fields remain allowed. Replace this conservatism with proven-safe alias and
+key analysis after T9; guard bypasses through escaped aliases still need audit
+before T5 acceptance.
