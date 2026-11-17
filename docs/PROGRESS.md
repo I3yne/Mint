@@ -2456,6 +2456,16 @@ component regressions and core test clippy pass. NEXT: audit delegated inheritan
 ordering and ownership errors, add T4 goldens/error fixtures/docs and full gate
 only after milestone acceptance.
 
+Resume point: T4 acceptance still in progress; T3 full gate passed. Committed
+and wired debug/release owned/interface golden comparisons into their targeted
+scripts and the full gate; both targeted scripts pass runtime mutation controls
+and both analyzers. Added language reference, reserved generated machinery names,
+rejects reserved delegated methods (MINT1315), checks literal-sensitive interface
+types and inherited component contract overrides; targeted tests and clippy pass.
+NEXT: finish ownership/inheritance and interface error-fixture audit (including
+negative controls for the new golden comparisons), establish T4 acceptance,
+then run full gate and immediately begin T5. No T4 full gate before acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

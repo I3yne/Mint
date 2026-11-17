@@ -267,11 +267,16 @@ pub(crate) fn validate_implementations(
         }
     }
     fn normalize(value: Option<&str>) -> String {
-        value
-            .unwrap_or("")
-            .chars()
-            .filter(|ch| !ch.is_whitespace())
-            .collect()
+        let text = value.unwrap_or("");
+        crate::lexer::tokenize(Path::new("interface-type"), text)
+            .map(|tokens| {
+                tokens
+                    .into_iter()
+                    .filter(|token| !token.trivia)
+                    .map(|token| token.text)
+                    .collect()
+            })
+            .unwrap_or_else(|_| text.trim().to_owned())
     }
     fn signature(a: &[Parameter], b: &[Parameter]) -> bool {
         a.len() == b.len()
@@ -481,6 +486,52 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.0[0].code, "MINT1314");
         assert!(error.0[0].message.contains("expected") && error.0[0].message.contains("found"));
+    }
+
+    #[test]
+    fn inherited_component_contract_checks_child_overrides() {
+        let contract = (
+            "Contract.mint".into(),
+            "interface Contract\nfunc Hit(value: number): boolean\nend\n".into(),
+        );
+        let component = (
+            "Trait.mint".into(),
+            "extends Component\nclassName Trait\nimplements Contract\n".into(),
+        );
+        let base = (
+            "Base.mint".into(),
+            "className Base\nuse Trait\nfunc Hit(value: number): boolean\n return true\nend\n"
+                .into(),
+        );
+        let child = (
+            "Child.mint".into(),
+            "extends Base\noverride func Hit(value: string): boolean\n return true\nend\n".into(),
+        );
+        let error = crate::project_loader::index_sources(
+            &[contract, component, base, child],
+            Some(crate::config::Side::Shared),
+        )
+        .unwrap_err();
+        assert_eq!(error.0[0].code, "MINT1314");
+        assert!(error.0[0].message.contains("Hit"));
+    }
+
+    #[test]
+    fn interface_type_normalization_preserves_literal_contents() {
+        let contract = (
+            "Contract.mint".into(),
+            "interface Contract\nfunc Match(value: \"a b\")\nend\n".into(),
+        );
+        let host = (
+            "Hero.mint".into(),
+            "implements Contract\nfunc Match(value: \"ab\")\nend\n".into(),
+        );
+        let error = crate::project_loader::index_sources(
+            &[contract, host],
+            Some(crate::config::Side::Shared),
+        )
+        .unwrap_err();
+        assert_eq!(error.0[0].code, "MINT1314");
     }
 
     #[test]

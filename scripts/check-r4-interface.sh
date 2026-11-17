@@ -4,6 +4,11 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export MINT_INTERFACE_FIXTURES="$tmp"
 cargo test -q -p mint-core --test interface_build
+for mode in Debug Release; do
+  golden=$(printf '%s' "$mode" | tr '[:upper:]' '[:lower:]')
+  for name in Damageable Hero Knight Living Layer Composite Elite; do diff -u "$ROOT/tests/fixtures/r4-interface-golden/$golden/$name.luau" "$tmp/$mode/$name.luau"; done
+done
+echo 'generated interface debug/release goldens match'
 "$ROOT/tools/lune" run tests/runtime/interface_generated.fixture.luau
 if R4_INTERFACE_MARKER_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/interface_generated.fixture.luau >"$tmp/control" 2>&1; then echo 'interface marker mutation escaped' >&2; exit 1; fi
 grep -F 'interface recognizes host' "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }

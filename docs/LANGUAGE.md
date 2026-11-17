@@ -1,6 +1,6 @@
 # Mint language reference
 
-Mint is Luau with class declarations and a few contextual additions. A `.mint` file declares one class (the default), enum, or struct. Ordinary `.luau` files are copied through. Start with `--!strict`. Headers must precede members, one per line. Most keywords have special meaning only at the beginning of a top-level line; inside bodies `local on = 1` and `string.match` are still ordinary Luau.
+Mint is Luau with class declarations and a few contextual additions. A `.mint` file declares one class (the default), interface, enum, or struct. Ordinary `.luau` files are copied through. Start with `--!strict`. Headers must precede members, one per line. Most keywords have special meaning only at the beginning of a top-level line; inside bodies `local on = 1` and `string.match` are still ordinary Luau.
 
 ## Classes
 
@@ -49,6 +49,39 @@ Use `Player.new(...)`; arguments come from `_init`, including inherited `_init` 
 `_init` runs synchronously. `_ready` and `@ready var` run in the asynchronous ready phase; `Destroy()` calls `_destroy`, disconnects managed handlers and cleans the maid. Call `Destroy` on every object. `maid` is available when needed; add cleanup tasks to it. The generated `Class.is(value)` checks class ancestry; `Class.cast(value)` asserts and returns it. In bodies `value is Class` is equivalent to `Class.is(value)` (complex operands need parentheses). The compiler does not promise automatic type narrowing after `is`.
 
 `pooled` optionally specifies capacity. A destroyed object can be reused and its defaults and lifecycle state reset. Never retain or use a reference after Destroy: it can alias a new occupant. Existing running callbacks may still hold a stale reference. Debug mode detects some misuse but cannot make stale references safe.
+
+## Owned fields and interfaces
+
+An ordinary class can own a value and forward selected public methods:
+
+```luau
+has inventory := Inventory.new() delegates Add, Remove
+```
+
+Each construction creates its own value. The host's `Destroy` runs host and
+component destruction hooks, then destroys owned values, then cleans signals and
+`maid`. Pooled hosts receive fresh owned values on reuse. A `has` without
+`delegates` is also allowed. Delegated initializers currently must be a visible
+`Class.new(...)`; forwarded method signatures and their types must be visible to
+the host. Private and lifecycle methods cannot be delegated. Invalid ownership
+or delegation reports `MINT1315`.
+
+Interfaces declare contracts without implementations:
+
+```luau
+interface Damageable
+func TakeDamage(amount: number)
+signal Died()
+end
+```
+
+A class or component header can say `implements Damageable`. A concrete host
+must provide compatible public instance methods and signals, including inherited
+and component-provided members. The host type includes the interface type;
+`Damageable.is(value)` and `Damageable.cast(value)` check the runtime marker,
+including inherited and component interfaces. Unknown or duplicate interfaces
+report `MINT1313`; missing or mismatched members report `MINT1314`. Interfaces
+cannot contain fields or method bodies.
 
 ## Systems
 

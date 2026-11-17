@@ -4,6 +4,11 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export MINT_OWNED_FIXTURES="$tmp"
 cargo test -q -p mint-core --test owned_build
+for mode in Debug Release; do
+  golden=$(printf '%s' "$mode" | tr '[:upper:]' '[:lower:]')
+  for name in Inventory Hero Knight Marker Pooled; do diff -u "$ROOT/tests/fixtures/r4-owned-golden/$golden/$name.luau" "$tmp/$mode/$name.luau"; done
+done
+echo 'generated owned debug/release goldens match'
 "$ROOT/tools/lune" run tests/runtime/owned_generated.fixture.luau
 if R4_OWNED_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/owned_generated.fixture.luau >"$tmp/control" 2>&1; then echo 'owned cleanup mutation escaped' >&2; exit 1; fi
 grep -F 'owned destroy ordering' "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }

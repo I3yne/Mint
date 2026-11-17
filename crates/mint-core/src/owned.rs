@@ -144,6 +144,31 @@ pub(crate) fn resolve(
                     .add_value_import(id, target)
                     .expect("visible owned class");
                 for name in &field.delegates {
+                    if matches!(
+                        name.as_str(),
+                        "new"
+                            | "is"
+                            | "cast"
+                            | "Destroy"
+                            | "HasTag"
+                            | "AddTag"
+                            | "RemoveTag"
+                            | "maid"
+                    ) || name.starts_with("__")
+                    {
+                        return Err(Diagnostic::error(
+                            "MINT1315",
+                            &inputs[id].0,
+                            &inputs[id].1,
+                            Span::at_line_column(&inputs[id].1, field.line, field.column),
+                            format!(
+                                "delegate '{}' conflicts with generated class machinery",
+                                name
+                            ),
+                            "choose a different delegated method",
+                        )
+                        .into());
+                    }
                     let mut current = Some(target);
                     let mut method = None;
                     while let Some(candidate) = current {
@@ -219,6 +244,20 @@ mod tests {
     fn source(path: &str, text: &str) -> (std::path::PathBuf, String) {
         (path.into(), text.into())
     }
+    #[test]
+    fn delegate_rejects_generated_class_method_collisions() {
+        let inventory = source(
+            "Inventory.mint",
+            "className Inventory\nfunc Destroy()\nend\n",
+        );
+        let host = source(
+            "Hero.mint",
+            "className Hero\nhas inventory := Inventory.new() delegates Destroy\n",
+        );
+        let error = index_sources(&[inventory, host], Some(Side::Shared)).unwrap_err();
+        assert_eq!((error.0[0].code, error.0[0].span.line), ("MINT1315", 2));
+    }
+
     #[test]
     fn delegate_rejects_unimportable_signature_types() {
         let inventory = source(
