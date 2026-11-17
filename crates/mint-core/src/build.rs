@@ -767,6 +767,13 @@ pub fn build_report_with_mode(
             modules.push("Replication");
         }
 
+        if parsed
+            .iter()
+            .any(|class| class.header.schema.annotations.iter().any(|a| a == "bind"))
+        {
+            modules.push("Binding");
+        }
+
         for names in &builtin_uses {
             for name in names {
                 if plugins.module(name).is_none() {
@@ -1026,6 +1033,22 @@ pub fn build_report_with_mode(
         } else {
             None
         };
+        let binding_require = if class.header.schema.annotations.iter().any(|a| a == "bind") {
+            let target = out.join("shared/Mint/Binding.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &target,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &target)
+            })
+        } else {
+            None
+        };
         let object_require = if uses_runtime[id] {
             let object_path = out.join("shared/Mint/Object.luau");
             Some(if let Some(rojo) = &rojo {
@@ -1225,7 +1248,7 @@ pub fn build_report_with_mode(
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config, "plugins": plugins,
             "source": source, "path": path, "dependencies": dependencies,
             "parentRequire": require, "components": component_requires, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
-            "usedAsParent": parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
+            "usedAsParent": parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require, "bindingRequire": binding_require,
         }))
         .expect("cache key serializes");
         let cached = if compiler_hash.is_some() {
@@ -1274,6 +1297,7 @@ pub fn build_report_with_mode(
                             read_modifier: config.use_read_modifier,
                             debug: config.mode == crate::config::Mode::Debug,
                             replication_require: replication_require.as_deref(),
+                            binding_require: binding_require.as_deref(),
                             replicated: replicated.for_class(
                                 &parsed[id]
                                     .header

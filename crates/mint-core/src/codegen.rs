@@ -782,6 +782,7 @@ pub struct Runtime<'a> {
     /// `require` for the replication runtime, present only for classes that
     /// replicate. Its absence is what makes replication cost nothing elsewhere.
     pub replication_require: Option<&'a str>,
+    pub binding_require: Option<&'a str>,
     /// The replicated fields of this class, inherited first, in mask order.
     /// `None` means the class does not replicate.
     pub replicated: Option<&'a crate::replication::ReplicatedClass>,
@@ -2685,6 +2686,11 @@ pub fn compile_project(
         .and_then(|runtime| runtime.replication_require)
         .map(|require| format!("local __mint_Rep = {require}; "))
         .unwrap_or_default();
+    let binding_prologue = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.binding_require)
+        .map(|require| format!("local __mint_Binding = {require}; "))
+        .unwrap_or_default();
     let tags = if !schema.tags.is_empty() {
         let mut code = if parent.is_some() {
             format!("{name}.__tags = table.clone((__mint_parent :: any).__tags or {{}}); ")
@@ -2779,7 +2785,7 @@ pub fn compile_project(
         })
         .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{component_prologue}{interface_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
+        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{component_prologue}{interface_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{binding_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -3550,6 +3556,13 @@ pub fn compile_project(
             out.push('\n');
         }
     }
+    if let Some(target) = binding_target
+        && runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.binding_require.is_some())
+    {
+        out.push_str(&format!("__mint_Binding.register({name}, {target})\n"));
+    }
     out.push_str(&format!(
         "type {name}Class = {{ {} }}\nreturn {name} :: {name}Class\n",
         class_members.join(", ")
@@ -3597,6 +3610,7 @@ mod tests {
             read_modifier: false,
             debug: false,
             replication_require: None,
+            binding_require: Some("require(script.Parent.Binding)"),
             replicated: None,
         };
         let (output, _, _) = compile_project(
@@ -3612,6 +3626,7 @@ mod tests {
         .unwrap();
         assert!(output.contains("function View.new(__mint_target: Enemy): View"));
         assert!(output.contains("type Enemy = Enemy.EnemyReplica"));
+        assert!(output.contains("__mint_Binding.register(View, Enemy)"));
         assert!(
             output.find("self.target = __mint_target").unwrap()
                 < output.find("self:_init()").unwrap()
@@ -3682,6 +3697,7 @@ mod tests {
             read_modifier: false,
             debug: false,
             replication_require: None,
+            binding_require: None,
             replicated: None,
         };
         let (output, _, _) = compile_project(

@@ -2593,6 +2593,14 @@ pass. NEXT: wire Binding runtime require and class epilogue, bootstrap and manua
 load, then protect inherited/component/alias cases and run full T5 e2e before
 gate.
 
+Resume point: T5 integration ongoing; T4 gate passed. Prepared build closure and
+side-correct Binding runtime require for views, plus class epilogue registration
+with the replica facade. Direct codegen test verifies registration and constructor;
+core clippy passes. Valid bindings remain behind temporary index guard, so these
+paths have not yet run as generated projects. NEXT: wire auto/manual loading and
+startup before Ready, leak reporting, protection for aliases and inheritance;
+then remove guard with generated debug/release e2e and mutation controls.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
