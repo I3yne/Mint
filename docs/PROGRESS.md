@@ -2006,3 +2006,26 @@ collisions and D099 host-replicated required-field writes; then implement module
 emission, runtime composition, lifecycle and type intersections. Component and
 host codegen remains deliberately blocked until implemented. T3 acceptance and
 full gate have not been run; Studio timing/disconnect remains unverified.
+
+### T2 acceptance clarification
+The explicit T2 acceptance criterion (Lune server plus two clients green) is
+met: debug/release generated end-to-end, late join, signal order, Startup timing,
+and the full headless gate passed. Real Roblox Studio network delivery/timing
+has not been verified and is not claimed as covered by the headless acceptance.
+Per owner instruction, all Studio sessions wait until Round 3 is finished.
+
+Resume point: T3 sub-step 2 in progress; sub-step 1 last complete. Name/path
+graph, depth/cycles, member collisions and exact typed requirements across host,
+parent and nested/sibling components are checked at use sites, and direct
+construction is rejected in methods and initializers. Targeted tests and a
+requirement mutation control pass. NEXT: finish D099 replicated-required-field
+write validation, passthrough construction and negative controls; then proceed
+to the emitter/runtime integration, types, tests and T3 acceptance. No T3 gate.
+Toolchain: offline Rust restored to /tmp/mint-rust/prefix, cargo target
+/tmp/mint-target. T2's explicit Lune acceptance is met; Studio is deferred.
+
+### Deferred / simplified
+- Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
+  Reason: owner requires no Studio tests until all Round 3 work is finished.
+  Complete with the documented Studio recipes after T9; headless results are not
+  a substitute for actual client disconnect and network timing.

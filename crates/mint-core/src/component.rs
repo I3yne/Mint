@@ -174,11 +174,173 @@ pub(crate) fn resolve_uses(
     for node in 0..parsed.len() {
         depth(node, 0, &edges, parsed, inputs)?;
     }
+    validate_members(inputs, parsed, index, &edges)?;
     for (from, targets) in edges.into_iter().enumerate() {
         for target in targets {
             index
                 .add_component_use(from, target)
                 .expect("validated component use");
+        }
+    }
+    Ok(())
+}
+
+/// Validate each concrete host against the complete flattened component set.
+/// Requirements are contracts, not members; lifecycle hooks are intentionally
+/// chained rather than treated as conflicting names.
+fn validate_members(
+    inputs: &[(PathBuf, String)],
+    parsed: &[ParsedClass],
+    index: &ProjectIndex,
+    edges: &[Vec<usize>],
+) -> Result<()> {
+    use crate::schema::{MethodKind, RequirementKind};
+    use std::collections::{BTreeMap, BTreeSet};
+    fn flatten(id: usize, edges: &[Vec<usize>], out: &mut Vec<usize>) {
+        for &next in &edges[id] {
+            flatten(next, edges, out);
+            out.push(next);
+        }
+    }
+    for host in 0..parsed.len() {
+        if parsed[host].header.schema.is_component() || edges[host].is_empty() {
+            continue;
+        }
+        let mut components = vec![];
+        flatten(host, edges, &mut components);
+        let mut providers = vec![host];
+        let mut current = host;
+        let mut seen = BTreeSet::new();
+        while seen.insert(current) {
+            let schema = &parsed[current].header.schema;
+            if matches!(schema.parent.as_str(), "Object" | "System" | "Component") {
+                break;
+            }
+            let Some(parent) = index.resolve(&schema.parent, &schema.side).or_else(|| {
+                let relative = inputs[current]
+                    .0
+                    .parent()
+                    .unwrap_or(Path::new(""))
+                    .join(&schema.parent)
+                    .with_extension("mint");
+                inputs.iter().position(|(p, _)| *p == relative)
+            }) else {
+                break;
+            };
+            providers.push(parent);
+            // Inherited compositions participate in the host's visible surface.
+            flatten(parent, edges, &mut components);
+            current = parent;
+        }
+        let mut names: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        for &id in &providers {
+            let schema = &parsed[id].header.schema;
+            for field in &schema.fields {
+                if !field.private {
+                    names.entry(&field.name).or_insert((id, field.line));
+                }
+            }
+            for method in &schema.methods {
+                if !matches!(method.kind, MethodKind::Private | MethodKind::Static)
+                    && !matches!(method.name.as_str(), "_init" | "_ready" | "_destroy")
+                {
+                    names.entry(&method.name).or_insert((id, method.line));
+                }
+            }
+            for signal in &schema.signals {
+                names.entry(&signal.name).or_insert((id, signal.line));
+            }
+        }
+        let use_site = &parsed[host].header.schema.components[0];
+        let at = || Span::at_line_column(&inputs[host].1, use_site.line, use_site.column);
+        for &id in &components {
+            let schema = &parsed[id].header.schema;
+            let members = schema
+                .fields
+                .iter()
+                .filter(|f| !f.private && !f.is_static)
+                .map(|f| (f.name.as_str(), f.line))
+                .chain(
+                    schema
+                        .methods
+                        .iter()
+                        .filter(|m| {
+                            !matches!(m.kind, MethodKind::Private | MethodKind::Static)
+                                && !matches!(m.name.as_str(), "_init" | "_ready" | "_destroy")
+                        })
+                        .map(|m| (m.name.as_str(), m.line)),
+                )
+                .chain(schema.signals.iter().map(|s| (s.name.as_str(), s.line)));
+            for (name, line) in members {
+                if let Some((other, other_line)) = names.insert(name, (id, line)) {
+                    let mut diagnostic = Diagnostic::error(
+                        "MINT1307",
+                        &inputs[host].0,
+                        &inputs[host].1,
+                        at(),
+                        format!("component member '{name}' collides with another member"),
+                        "rename one of the conflicting members",
+                    );
+                    diagnostic.related.push(format!(
+                        "{}:{} and {}:{}",
+                        inputs[other].0.display(),
+                        other_line,
+                        inputs[id].0.display(),
+                        line
+                    ));
+                    return Err(diagnostic.into());
+                }
+            }
+        }
+        providers.extend(components.iter().copied());
+        for &id in &components {
+            for req in &parsed[id].header.schema.requirements {
+                let valid = providers
+                    .iter()
+                    .copied()
+                    .filter(|&provider| provider != id)
+                    .any(|provider| {
+                        let schema = &parsed[provider].header.schema;
+                        match req.kind {
+                            RequirementKind::Var => schema.fields.iter().any(|field| {
+                                !field.private
+                                    && !field.is_static
+                                    && field.name == req.name
+                                    && field.type_name.as_ref() == req.type_name.as_ref()
+                            }),
+                            RequirementKind::Func => schema.methods.iter().any(|method| {
+                                !matches!(method.kind, MethodKind::Private | MethodKind::Static)
+                                    && method.name == req.name
+                                    && method.returns == req.returns
+                                    && method.params.len() == req.params.len()
+                                    && method
+                                        .params
+                                        .iter()
+                                        .zip(&req.params)
+                                        .all(|(a, b)| a.type_name == b.type_name)
+                            }),
+                        }
+                    });
+                if !valid {
+                    let mut diagnostic = Diagnostic::error(
+                        "MINT1308",
+                        &inputs[host].0,
+                        &inputs[host].1,
+                        at(),
+                        format!(
+                            "component requirement '{}' is missing or has a mismatched type",
+                            req.name
+                        ),
+                        "provide a public member with the required declared signature",
+                    );
+                    diagnostic.related.push(format!(
+                        "required at {}:{}",
+                        inputs[id].0.display(),
+                        req.line
+                    ));
+                    return Err(diagnostic.into());
+                }
+            }
         }
     }
     Ok(())
@@ -224,12 +386,85 @@ mod tests {
             ),
             ("MINT1312", 2, 12)
         );
+        let host = source("Host.mint", "var item = Health.new()\n");
+        let error = index_sources(&[component.clone(), host], Some(Side::Shared)).unwrap_err();
+        assert_eq!(
+            (
+                error.0[0].code,
+                error.0[0].span.line,
+                error.0[0].span.column
+            ),
+            ("MINT1312", 1, 19)
+        );
         let host = source(
             "Host.mint",
             "func Make(Health: any)\n    Health.new()\nend\n",
         );
         assert!(index_sources(&[component, host], Some(Side::Shared)).is_ok());
     }
+    #[test]
+    fn component_requirements_and_collisions_are_checked_at_use_site() {
+        let health = source(
+            "Health.mint",
+            "extends Component\nclassName Health\nrequires var owner: Instance?\nrequires func Die(reason: string): boolean\nvar hp: number = 100\n",
+        );
+        let host = source(
+            "Host.mint",
+            "use Health\nvar owner: Instance? = nil\nfunc Die(reason: string): boolean\n    return true\nend\n",
+        );
+        assert!(index_sources(&[host, health.clone()], Some(Side::Shared)).is_ok());
+        for (host, code) in [
+            (
+                "use Health\nvar owner: string = \"x\"\nfunc Die(reason: string): boolean\n return true\nend\n",
+                "MINT1308",
+            ),
+            (
+                "use Health\nvar owner: Instance? = nil\nfunc Die(reason: number): boolean\n return true\nend\n",
+                "MINT1308",
+            ),
+            (
+                "use Health\nvar hp: number = 1\nvar owner: Instance? = nil\nfunc Die(reason: string): boolean\n return true\nend\n",
+                "MINT1307",
+            ),
+        ] {
+            let errors = index_sources(
+                &[source("Host.mint", host), health.clone()],
+                Some(Side::Shared),
+            )
+            .unwrap_err();
+            assert_eq!(
+                (
+                    errors.0[0].code,
+                    errors.0[0].span.line,
+                    errors.0[0].span.column
+                ),
+                (code, 1, 5)
+            );
+            assert!(!errors.0[0].related.is_empty());
+        }
+        let base = source(
+            "Base.mint",
+            "className Base\nvar owner: Instance? = nil\nfunc Die(reason: string): boolean\n return true\nend\n",
+        );
+        let host = source("Host.mint", "extends Base\nuse Health\n");
+        assert!(index_sources(&[host, health.clone(), base], Some(Side::Shared)).is_ok());
+        let sibling = source(
+            "Other.mint",
+            "extends Component\nclassName Other\nvar hp: number = 10\n",
+        );
+        let host = source(
+            "Host.mint",
+            "use Health, Other\nvar owner: Instance? = nil\nfunc Die(reason: string): boolean\n return true\nend\n",
+        );
+        assert_eq!(
+            index_sources(&[host, health, sibling], Some(Side::Shared))
+                .unwrap_err()
+                .0[0]
+                .code,
+            "MINT1307"
+        );
+    }
+
     #[test]
     fn component_graph_reports_bad_targets_context_cycles_and_depth() {
         let tests: &[(&[(&str, &str)], &str, usize, usize)] = &[

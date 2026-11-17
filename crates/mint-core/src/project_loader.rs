@@ -627,6 +627,26 @@ pub fn index_sources_with_plugins(
                         index.resolve(&reference.name, &schema.side)
                     };
                     if let Some(target) = target {
+                        if parsed[target].header.schema.is_component() {
+                            let column = reference
+                                .location
+                                .column
+                                .saturating_sub("return ".len())
+                                .max(1);
+                            let root = Span::at_line_column(&lowered.text, 1, column).start;
+                            if let Some(member) = system_instance_member(&words, root) {
+                                let start = base + lowered.original_offset(member.span.start);
+                                return Err(Diagnostic::error(
+                                    "MINT1312",
+                                    &inputs[id].0,
+                                    &inputs[id].1,
+                                    Span::new(&inputs[id].1, start, start + member.text.len()),
+                                    "a Component cannot be constructed or destroyed directly",
+                                    "compose it with use and construct or destroy its host",
+                                )
+                                .into());
+                            }
+                        }
                         if parsed[target].header.schema.is_system() {
                             let column = reference
                                 .location

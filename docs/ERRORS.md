@@ -859,6 +859,26 @@ Components cannot form a use cycle or nest more than two levels.
 use A  -- A uses this component
 ```
 
+## MINT1307 — Component member collision
+
+Flattened public component members must not collide with host, parent, or sibling members.
+
+**Fix:** Rename one of the conflicting members.
+
+```
+use Health  -- both Health and host declare hp
+```
+
+## MINT1308 — Unsatisfied Component requirement
+
+A host must provide every component requirement with its declared signature.
+
+**Fix:** Provide a public member with the required type and signature.
+
+```
+requires var owner: Instance
+```
+
 ## MINT1312 — Component cannot be subclassed
 
 A Component is composed with use, not inherited as a parent.
@@ -985,10 +1005,10 @@ Coverage of location assertions: whether a test checks *which line* a
 diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
 rebuilds both lists from the test sources, so they cannot drift.
 
-56 of 92 codes have a location fixture:
+58 of 94 codes have a location fixture:
 
 ```
-MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0710 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0901 MINT0904 MINT0905 MINT1207 MINT1208 MINT1209 MINT1301 MINT1302 MINT1303 MINT1304 MINT1305 MINT1306 MINT1312 MINT1401 MINT1402 MINT1403 MINT1404 MINT1405 MINT1406 MINT1407 MINT1408 MINT1409 MINT9001
+MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0710 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0901 MINT0904 MINT0905 MINT1207 MINT1208 MINT1209 MINT1301 MINT1302 MINT1303 MINT1304 MINT1305 MINT1306 MINT1307 MINT1308 MINT1312 MINT1401 MINT1402 MINT1403 MINT1404 MINT1405 MINT1406 MINT1407 MINT1408 MINT1409 MINT9001
 ```
 
 The remaining 36 codes have no location assertion yet. Many

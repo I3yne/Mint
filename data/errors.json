@@ -567,6 +567,20 @@
     "example": "use A  -- A uses this component"
   },
   {
+    "code": "MINT1307",
+    "title": "Component member collision",
+    "explanation": "Flattened public component members must not collide with host, parent, or sibling members.",
+    "fix": "Rename one of the conflicting members.",
+    "example": "use Health  -- both Health and host declare hp"
+  },
+  {
+    "code": "MINT1308",
+    "title": "Unsatisfied Component requirement",
+    "explanation": "A host must provide every component requirement with its declared signature.",
+    "fix": "Provide a public member with the required type and signature.",
+    "example": "requires var owner: Instance"
+  },
+  {
     "code": "MINT1312",
     "title": "Component cannot be subclassed",
     "explanation": "A Component is composed with use, not inherited as a parent.",
