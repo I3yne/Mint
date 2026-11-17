@@ -1,0 +1,273 @@
+//! System module emitter, developed separately from instance-class lowering.
+//! The build pipeline deliberately does not call this until all System features
+//! and lifecycle wiring have been integrated.
+use super::*;
+
+#[allow(dead_code, reason = "System emitter is being integrated incrementally")]
+pub(super) fn emit_basic(
+    path: &Path,
+    source: &str,
+    class: &ParsedClass,
+) -> Result<(String, Vec<usize>)> {
+    let schema = &class.header.schema;
+    let name = &schema.name;
+    let unsupported =
+        class.functions.iter().any(|f| {
+            f.handler || f.name == "_ready" || f.params.iter().any(|p| p.default.is_some())
+        }) || !schema.signals.is_empty()
+            || schema
+                .fields
+                .iter()
+                .any(|f| f.reactive || f.ready || !f.annotations.is_empty())
+            || !class.passthrough.is_empty()
+            || !class.header.services.is_empty();
+    if unsupported {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "System feature not yet supported by the incremental emitter",
+            "wait for System lifecycle and member support",
+        ));
+    }
+    let fields = schema
+        .fields
+        .iter()
+        .map(|f| f.name.clone())
+        .collect::<Vec<_>>();
+    let methods = schema
+        .methods
+        .iter()
+        .filter(|m| m.kind != MethodKind::Private)
+        .map(|m| m.name.clone())
+        .collect::<Vec<_>>();
+    let private = schema
+        .methods
+        .iter()
+        .filter(|m| m.kind == MethodKind::Private)
+        .map(|m| m.name.clone())
+        .collect::<Vec<_>>();
+    let globals = known_globals_for(false);
+    let context = ResolveContext {
+        static_fields: &fields,
+        static_methods: &methods,
+        file_locals: &private,
+        known_globals: &globals,
+        class_name: name,
+        static_context: true,
+        check_unknown: true,
+        ..Default::default()
+    };
+    let mut edits = Vec::<Edit>::new();
+    let tokens = tokenize(path, source)?;
+    let header_lines = tokens
+        .iter()
+        .filter(|t| !t.trivia && !t.text.is_empty() && t.span.start < class.header.member_offset)
+        .map(|t| t.span.line)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut offset = 0;
+    for (line, text) in source.split_inclusive('\n').enumerate() {
+        let end = offset + text.trim_end_matches('\n').len();
+        if header_lines.contains(&(line + 1)) {
+            edits.push(Edit {
+                start: offset,
+                end,
+                text: String::new(),
+                mapping: None,
+            });
+        }
+        offset += text.len();
+    }
+    for (field, decl) in schema.fields.iter().zip(&class.fields) {
+        let value = if let Some(value) = &decl.initializer {
+            let base = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
+            resolve_expression(path, source, base, field.line, value, &context)?
+        } else {
+            "nil".to_owned()
+        };
+        edits.push(Edit {
+            start: decl.range.start,
+            end: decl.range.end,
+            text: format!("{name}.{} = {value}", field.name),
+            mapping: None,
+        });
+    }
+    for f in &class.functions {
+        let params = f
+            .params
+            .iter()
+            .map(|p| ParamSpec {
+                name: p.name.clone(),
+                source_location: None,
+            })
+            .collect::<Vec<_>>();
+        let lowered = prepass::transform(path, &source[f.body.clone()], source, f.body.start)?;
+        let wrapped = format!("\n{}", lowered.text);
+        let (output, body_edits) = resolve_body_with_context_edits(
+            &wrapped, &context, &params, f.line,
+        )
+        .map_err(|errors| {
+            Diagnostics(
+                errors
+                    .into_iter()
+                    .map(|d| {
+                        Diagnostic::error(
+                            d.code,
+                            path,
+                            source,
+                            lowered.original_span(
+                                source,
+                                f.body.start,
+                                d.location.line.saturating_sub(f.line).max(1),
+                                d.location.column,
+                            ),
+                            d.message,
+                            "use a valid System member or local name",
+                        )
+                    })
+                    .collect(),
+            )
+        })?;
+        let prefix = format!(
+            "{}local function __mint_body({}) ",
+            "\n".repeat(f.line.saturating_sub(1)),
+            f.params
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let body = output
+            .strip_prefix(&prefix)
+            .and_then(|s| s.strip_suffix("\nend\n"))
+            .and_then(|s| s.strip_prefix('\n'))
+            .expect("resolver wrapper");
+        let mut mapping = (0..lowered.text.len())
+            .map(|offset| f.body.start + lowered.original_offset(offset))
+            .collect::<Vec<_>>();
+        for edit in body_edits.iter().rev() {
+            let start = edit.start - 1;
+            let end = edit.end - 1;
+            mapping.splice(
+                start..end,
+                std::iter::repeat_n(
+                    f.body.start + lowered.original_offset(start),
+                    edit.replacement.len(),
+                ),
+            );
+        }
+        assert_eq!(body.len(), mapping.len());
+        edits.push(Edit {
+            start: f.body.start,
+            end: f.body.end,
+            text: body.to_owned(),
+            mapping: Some(mapping),
+        });
+        let target = if f.kind == MethodKind::Private {
+            f.name.clone()
+        } else {
+            format!("{name}.{}", f.name)
+        };
+        let returns = f
+            .returns
+            .as_ref()
+            .map(|s| format!(": {s}"))
+            .unwrap_or_default();
+        edits.push(Edit {
+            start: f.header.start,
+            end: f.header.end,
+            text: format!("function {target}({}){returns}", param_decl(&f.params)),
+            mapping: None,
+        });
+    }
+    edits.sort_by_key(|edit| edit.start);
+    if edits.windows(2).any(|w| w[0].end > w[1].start) {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "overlapping System edits",
+            "report this compiler bug",
+        ));
+    }
+    let mut out = source.to_owned();
+    let mut mapping = (0..source.len()).collect::<Vec<_>>();
+    for edit in edits.iter().rev() {
+        if source[edit.start..edit.end].matches('\n').count() != edit.text.matches('\n').count() {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, edit.start, edit.end),
+                "MINT0101",
+                "System edit changed line count",
+                "report this compiler bug",
+            ));
+        }
+        out.replace_range(edit.start..edit.end, &edit.text);
+        mapping.splice(
+            edit.start..edit.end,
+            edit.mapping
+                .clone()
+                .unwrap_or_else(|| vec![edit.start; edit.text.len()]),
+        );
+    }
+    let mut insert = 0;
+    for line in out.split_inclusive('\n') {
+        if line.trim_start().starts_with("--!") {
+            insert += line.len()
+        } else {
+            break;
+        }
+    }
+    let forwards = private
+        .iter()
+        .map(|p| format!("local {p} = nil :: any; "))
+        .collect::<String>();
+    let prologue = format!("local {name} = {{}} :: any; {forwards}");
+    out.insert_str(insert, &prologue);
+    mapping.splice(insert..insert, std::iter::repeat_n(insert, prologue.len()));
+    let init = if methods.iter().any(|method| method == "_init") {
+        format!("\n{name}._init()")
+    } else if private.iter().any(|method| method == "_init") {
+        "\n_init()".to_owned()
+    } else {
+        String::new()
+    };
+    let end = format!("{init}\nreturn {name}\n");
+    out.push_str(&end);
+    mapping.extend(std::iter::repeat_n(source.len(), end.len()));
+    Ok((out, mapping))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn basic_system_emission_rewrites_bare_members_and_preserves_mapping() {
+        let source = "--!strict\nextends System\nvar count: number = 1\nprivate func Bump()\n    count += 1\nend\nfunc Add(value: number)\n    Bump()\n    count += value\nend\nfunc _init()\n    Add(2)\nend\n";
+        let path = Path::new("Score.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let (output, offsets) = emit_basic(path, source, &class).unwrap();
+        for fragment in [
+            "Score.count = 1",
+            "function Bump()",
+            "Score.count += 1",
+            "function Score.Add(value: number)",
+            "Bump()",
+            "Score.count += value",
+            "Score.Add(2)",
+            "Score._init()",
+            "return Score",
+        ] {
+            assert!(output.contains(fragment), "{fragment}: {output}");
+        }
+        assert!(!output.contains("self"));
+        assert!(!output.contains("Score.new"));
+        assert_eq!(offsets.len(), output.len());
+        let at = output.find("count += value").unwrap();
+        assert_eq!(&source[offsets[at]..offsets[at] + 5], "count");
+        assert!(full_moon::parse(&output).is_ok(), "{output}");
+    }
+}

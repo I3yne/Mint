@@ -1526,3 +1526,11 @@ preserve declared privacy/modifiers, reactive static syntax parses for Systems, 
 MINT1408 rejects override with location (mutation control fails). System parser
 fixtures passed. Next: sub-step 2, implement guarded System code generation; open:
 no System module or lifecycle integration, and later acceptance tests remain.
+
+T1 sub-step 2 in progress: added a deliberately **unwired** basic System emitter
+with static field/method resolution, private-function forwards, `_init` placement,
+line-preserving edits and byte source mapping. Targeted emitter fixture passes;
+removing static-field resolution fails its negative control. Last finished: basic
+emitter skeleton. Next: add imports/services, typed facade, signals, reactive writes
+and guarded no-yield initialization before integrating it. Open: no production
+System builds yet; lifecycle, generated bootstrap and e2e remain unimplemented.
