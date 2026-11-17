@@ -2520,6 +2520,15 @@ NEXT: add target/side/constructor validation and inject protected replica field
 before resolution; implement generated registration and runtime before removing
 the temporary guard. T5 acceptance and full gate remain outstanding.
 
+Resume point: T5 sub-step 1 ongoing; T4 full gate passed. Last finished: enabled
+replication recognizes @bind and preserves its argument while a temporary guard
+prevents incomplete builds; disabled plugin reports MINT0121. Inspected D037,
+plugin field injection and annotation parser. NEXT: implement MINT15xx validation
+for one class argument, client Object/non-pooled host and parameterless _init;
+resolve replicated target and inject protected typed `target` before lexical
+resolution, with tests. Then constructor/registration and Binding runtime.
+T5 acceptance/full gate not yet met; no Studio until after T9.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
