@@ -1647,3 +1647,12 @@ server Shutdown is explicitly guarded until the new BindToClose path exists, so 
 cannot silently register an unrun phase. Last finished: config/phase metadata. Next:
 emit and wire System `_ready`/phase/static registrations and bootstrap shutdown.
 Open: generated lifecycle remains guarded; T1 acceptance/gate not yet reached.
+
+T1 sub-step 3: isolated System emitter now classifies phase/RunService handlers,
+emits hidden per-phase hooks with private/public `_ready` before own Startup, and
+exposes static-handler metadata; cleanup is attempted even after Shutdown errors.
+Lune emitter lifecycle fixture and omitted-ready mutation pass/fail; debug/release
+basic project still passes both solvers. Project builds deliberately reject these
+hooks until bootstrap and scheduler wiring is ready. Last finished: isolated lifecycle
+codegen. Next: connect graph layers, phases, scheduler and BindToClose in real builds;
+add real integration and error-path cleanup tests. Open: hooks are not registered.

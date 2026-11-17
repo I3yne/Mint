@@ -62,9 +62,7 @@ pub(super) fn emit_basic(
             ));
         }
     }
-    let unsupported = class.functions.iter().any(|f| {
-        (f.handler && crate::schedule::event_kind(&f.name).is_some()) || f.name == "_ready"
-    }) || schema
+    let unsupported = schema
         .fields
         .iter()
         .any(|f| f.ready || !f.annotations.is_empty())
@@ -275,6 +273,8 @@ pub(super) fn emit_basic(
         });
     }
     let mut connections = Vec::new();
+    let mut lifecycle_handlers: Vec<(String, String)> = Vec::new();
+    let mut scheduled_handlers: Vec<(String, String)> = Vec::new();
     for (handler_index, f) in class.functions.iter().enumerate() {
         let mut scoped_locals = locals.clone();
         scoped_locals.extend(file_locals_before(class, source, f.header.start));
@@ -487,21 +487,33 @@ pub(super) fn emit_basic(
         });
         let target = if f.handler {
             let handler = format!("__mint_handler_{handler_index}");
-            let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
-            let event = resolve_expression(path, source, base, f.line, &f.name, &function_context)?;
-            let reactive_field = reactive
-                .iter()
-                .find(|field| reactive_signal_name(field) == f.name);
-            let callback = if let Some(field) = reactive_field {
-                format!(
-                    "{name}.__reactive_{field} = true; local __ok, __error = pcall({name}.{handler}, ...); {name}.__reactive_{field} = nil; if not __ok then error(__error, 0) end"
-                )
-            } else {
-                format!("{name}.{handler}(...)")
-            };
-            connections.push(format!(
-                "{name}.maid:Connect(({event} :: any), function(...) {callback} end)"
-            ));
+            let event_name = f.name.strip_prefix("RunService.").unwrap_or(&f.name);
+            match crate::schedule::event_kind(event_name) {
+                Some(crate::schedule::EventKind::Phase) => {
+                    lifecycle_handlers.push((event_name.to_owned(), handler.clone()))
+                }
+                Some(crate::schedule::EventKind::RunService) => {
+                    scheduled_handlers.push((event_name.to_owned(), handler.clone()))
+                }
+                None => {
+                    let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
+                    let event =
+                        resolve_expression(path, source, base, f.line, &f.name, &function_context)?;
+                    let reactive_field = reactive
+                        .iter()
+                        .find(|field| reactive_signal_name(field) == f.name);
+                    let callback = if let Some(field) = reactive_field {
+                        format!(
+                            "{name}.__reactive_{field} = true; local __ok, __error = pcall({name}.{handler}, ...); {name}.__reactive_{field} = nil; if not __ok then error(__error, 0) end"
+                        )
+                    } else {
+                        format!("{name}.{handler}(...)")
+                    };
+                    connections.push(format!(
+                        "{name}.maid:Connect(({event} :: any), function(...) {callback} end)"
+                    ));
+                }
+            }
             format!("{name}.{handler}")
         } else if f.kind == MethodKind::Private {
             f.name.clone()
@@ -705,6 +717,55 @@ pub(super) fn emit_basic(
     } else {
         String::new()
     };
+    // Expose compiler-only lifecycle entry points outside the typed public facade.
+    // Bootstrap invokes ready before this System's Startup handlers; independent
+    // Systems are run concurrently by Mint.runSystemLayers.
+    let ready_target = if methods.iter().any(|method| method == "_ready") {
+        Some(format!("{name}._ready"))
+    } else if private.iter().any(|method| method == "_ready") {
+        Some("_ready".to_owned())
+    } else {
+        None
+    };
+    let mut lifecycle = String::new();
+    for phase in ["PreStartup", "Startup", "PostStartup", "Shutdown"] {
+        let mut calls = Vec::new();
+        if phase == "Startup"
+            && let Some(target) = &ready_target
+        {
+            calls.push(format!("{target}()"));
+        }
+        calls.extend(
+            lifecycle_handlers
+                .iter()
+                .filter(|(event, _)| event == phase)
+                .map(|(_, handler)| format!("{name}.{handler}()")),
+        );
+        if phase == "Shutdown" && schema.uses_maid {
+            let body = calls.join("; ");
+            calls = vec![format!(
+                "local __mint_ok, __mint_error = pcall(function() {body} end); {name}.__mint_cleanup(); if not __mint_ok then error(__mint_error, 0) end"
+            )];
+        }
+        if !calls.is_empty() {
+            lifecycle.push_str(&format!(
+                "\nfunction {name}.__mint_phase_{phase}() {} end",
+                calls.join("; ")
+            ));
+        }
+    }
+    if !scheduled_handlers.is_empty() {
+        lifecycle.push_str(&format!(
+            "\n{name}.__mint_static_handlers = {{ {} }}",
+            scheduled_handlers
+                .iter()
+                .map(|(event, handler)| format!(
+                    "{{ event = \"{event}\", run = {name}.{handler} }}"
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     let connections = connections
         .into_iter()
         .map(|connection| format!("\n{connection}"))
@@ -713,7 +774,7 @@ pub(super) fn emit_basic(
         .map(|alias| format!("\nexport type {alias} = {name}"))
         .unwrap_or_default();
     let end = format!(
-        "\nexport type {name} = {{ {public} }}{alias_type}{cleanup}{connections}{init}\nreturn {name} :: {name}\n"
+        "\nexport type {name} = {{ {public} }}{alias_type}{cleanup}{lifecycle}{connections}{init}\nreturn {name} :: {name}\n"
     );
     out.push_str(&end);
     mapping.extend(std::iter::repeat_n(source.len(), end.len()));
@@ -1007,6 +1068,10 @@ mod tests {
             (
                 "handlers",
                 "extends System\nreactive var count: number = 1\nvar handled: number = 0\non CountChanged(new: number, old: number)\n    handled += 1\n    if new == 9 then\n        error(\"expected handler failure\")\n    end\n    if new == 4 then\n        count = 5\n    end\nend\nfunc Add(value: number)\n    count += value\nend\n",
+            ),
+            (
+                "lifecycle",
+                "@server\nextends System\nvar state: number = 0\nprivate func _ready()\n    state += 1\nend\non Startup()\n    state *= 10\nend\non Heartbeat(deltaTime: number)\n    state += deltaTime\nend\non Shutdown()\n    state += 2\nend\n",
             ),
             (
                 "reactive",

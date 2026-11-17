@@ -55,6 +55,11 @@ local function run(name)
         source, count = string.gsub(source, 'Score%.maid:Destroy%(%)', 'print("cleanup omitted")')
         assert(count == 1, "cleanup mutation must apply exactly once")
     end
+    if process.env.MINT_SYSTEM_EMIT_CONTROL == "ready" and name == "lifecycle" then
+        local count
+        source, count = string.gsub(source, "_ready%(%)%; Score%.__mint_handler_", "Score.__mint_handler_")
+        assert(count == 1, "ready mutation must apply exactly once")
+    end
     local chunk = assert(loadstring(source, "System-" .. name))
     setfenv(chunk, setmetatable({ __mockSignal = mockSignal, __mockMaid = mockMaid, __other = other }, { __index = getfenv() }))
     return pcall(chunk)
@@ -104,3 +109,17 @@ system.Touch(2); system.Touch(0)
 local shadow = { hp = 20 }; system.Shadow(shadow)
 assert(other.hp == 5 and table.concat(observed, ",") == "5:3" and shadow.hp == 21, "cross-System reactive write must notify and respect shadowing")
 print("System emitter: cross-System reactive write passes")
+
+-- These internal hooks are deliberately not exposed in the public type; project
+-- builds keep them guarded until bootstrap and scheduler registration are wired.
+ok, system = run("lifecycle")
+assert(ok, tostring(system))
+assert(system.state == 0 and system.__mint_phase_Startup, "startup must be deferred")
+system.__mint_phase_Startup()
+assert(system.state == 10, "private _ready must precede own Startup handler")
+assert(#system.__mint_static_handlers == 1 and system.__mint_static_handlers[1].event == "Heartbeat", "scheduled handler metadata")
+system.__mint_static_handlers[1].run(3)
+assert(system.state == 13, "static handler receives event arguments")
+system.__mint_phase_Shutdown()
+assert(system.state == 15, "shutdown handler must run")
+print("System emitter: lifecycle hooks and static handler metadata pass")

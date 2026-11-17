@@ -43,3 +43,9 @@ if MINT_SYSTEM_EMIT_CONTROL=cleanup ./tools/lune run tests/runtime/system_emitte
 fi
 grep -F 'cleanup must disconnect System handlers' "$tmp/cleanup" >/dev/null || { cat "$tmp/cleanup" >&2; exit 1; }
 echo 'System emitter cleanup: omitted cleanup mutation fails as expected'
+
+if MINT_SYSTEM_EMIT_CONTROL=ready ./tools/lune run tests/runtime/system_emitter.test.luau >"$tmp/ready" 2>&1; then
+    echo 'System ready control unexpectedly passed' >&2; exit 1
+fi
+grep -F 'private _ready must precede own Startup handler' "$tmp/ready" >/dev/null || { cat "$tmp/ready" >&2; exit 1; }
+echo 'System emitter lifecycle: omitted _ready mutation fails as expected'
