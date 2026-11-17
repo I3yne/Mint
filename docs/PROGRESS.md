@@ -2621,6 +2621,16 @@ NEXT: create permanent generated runtime/analyzer tests, cover existing remote
 loader and two-client/late join behavior, remove valid-bind guard only after
 safe startup integration; T5 full gate after acceptance.
 
+Resume point: T5 integration ongoing; T4 gate passed. Removed valid-bind guard
+now that constructor, registration and startup wiring exist; permanent generated
+build test passes for Lune/Roblox, debug/release and automatic/manual bootstrap,
+including loader-before-phases/Ready ordering. Added Destroyed and typed Changed
+signals to per-object exported replica types (previously missing). Root Object,
+no-component and protected write restrictions remain explicit (D112/D113).
+NEXT: generated runtime e2e with real Replication (two clients and late join),
+per-replica debug Destroyed, handler disconnect, existing remote-loader coexistence,
+both Roblox analyzers, leak and negative controls. T5 acceptance/gate still open.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

@@ -651,7 +651,8 @@ pub fn render_replica_facade(class: &str, replicated: &ReplicatedClass, shared: 
     out.push('\n');
     out.push_str(&format!(
         "export type {class}Replica = {{\n\
-         \x20   Id: number,\n"
+         \x20   Id: number,\n\
+         \x20   Destroyed: {{ Connect: (self: any, fn: (any) -> ()) -> any }},\n"
     ));
     for field in &replicated.fields {
         let mut ty = field.type_name.clone();
@@ -660,7 +661,17 @@ pub fn render_replica_facade(class: &str, replicated: &ReplicatedClass, shared: 
             // annotation has to name it through the module.
             ty = replace_word(&ty, name, &format!("{name}.{name}"));
         }
-        out.push_str(&format!("    {}: {},\n", field.name, ty));
+        let signal = format!(
+            "{}{}Changed",
+            field
+                .name
+                .chars()
+                .next()
+                .unwrap_or_default()
+                .to_ascii_uppercase(),
+            field.name.chars().skip(1).collect::<String>()
+        );
+        out.push_str(&format!("    {}: {},\n    {signal}: {{ Connect: (self: any, fn: ({ty}, {ty}) -> ()) -> any }},\n", field.name, ty));
     }
     out.push_str("}\n\n");
     // Every entry point takes the class key from the descriptor the server

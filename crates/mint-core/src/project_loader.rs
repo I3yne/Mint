@@ -416,15 +416,6 @@ pub fn index_sources_with_plugins(
         index
             .add_value_import(id, target_id.expect("validated target"))
             .expect("replica facade visible to client");
-        return Err(Diagnostic::error(
-            "MINT0120",
-            path,
-            source,
-            span,
-            "@bind is not implemented yet",
-            "remove @bind until binding support is available",
-        )
-        .into());
     }
     crate::owned::resolve(inputs, &mut parsed, &mut index)?;
     crate::component::resolve_uses(inputs, &parsed, &mut index)?;
@@ -2268,12 +2259,16 @@ mod tests {
             "Enemy.mint",
             "@server\nclassName Enemy\n@replicated var hp: number = 1\n",
         );
-        assert_eq!(
-            index_sources_with_plugins(&[view, target], Some(Side::Shared), &plugins)
-                .unwrap_err()
-                .0[0]
-                .code,
-            "MINT0120"
+        let (index, parsed) =
+            index_sources_with_plugins(&[view, target], Some(Side::Shared), &plugins).unwrap();
+        assert!(index.value_imports_from(0).any(|id| id == 1));
+        assert!(
+            parsed[0]
+                .header
+                .schema
+                .fields
+                .iter()
+                .any(|field| field.name == "target" && field.type_name.as_deref() == Some("Enemy"))
         );
     }
 

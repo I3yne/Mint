@@ -525,7 +525,7 @@ mod binding_annotation_tests {
             None,
             &plugins,
         );
-        assert_eq!(result.unwrap_err().0[0].code, "MINT0120");
+        assert!(result.is_ok());
         let disabled = crate::project_loader::index_sources(
             &[(
                 "View.mint".into(),
