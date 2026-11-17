@@ -2,6 +2,7 @@ pub mod body;
 pub mod build;
 pub mod builtins;
 pub mod codegen;
+mod component;
 pub mod config;
 pub mod data_file;
 pub mod diagnostics;

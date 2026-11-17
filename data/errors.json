@@ -546,6 +546,34 @@
     "example": "extends Component\n@replicated var hp: number = 100"
   },
   {
+    "code": "MINT1304",
+    "title": "Invalid component use",
+    "explanation": "A use target must name a visible Component mixin or a relative path to one.",
+    "fix": "Use a visible extends Component file.",
+    "example": "use NotAComponent"
+  },
+  {
+    "code": "MINT1305",
+    "title": "Requirement outside a Component",
+    "explanation": "Only Component mixins may declare requires var or requires func.",
+    "fix": "Move the requirement into a Component.",
+    "example": "requires var owner: Instance"
+  },
+  {
+    "code": "MINT1306",
+    "title": "Component cycle or nesting limit",
+    "explanation": "Components cannot form a use cycle or nest more than two levels.",
+    "fix": "Break the cycle or flatten the use graph.",
+    "example": "use A  -- A uses this component"
+  },
+  {
+    "code": "MINT1312",
+    "title": "Component cannot be subclassed",
+    "explanation": "A Component is composed with use, not inherited as a parent.",
+    "fix": "Use the component in a use header.",
+    "example": "extends Health"
+  },
+  {
     "code": "MINT1401",
     "title": "System cannot be pooled",
     "explanation": "A System is a singleton, not a pool of class instances.",

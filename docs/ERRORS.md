@@ -829,6 +829,46 @@ extends Component
 @replicated var hp: number = 100
 ```
 
+## MINT1304 — Invalid component use
+
+A use target must name a visible Component mixin or a relative path to one.
+
+**Fix:** Use a visible extends Component file.
+
+```
+use NotAComponent
+```
+
+## MINT1305 — Requirement outside a Component
+
+Only Component mixins may declare requires var or requires func.
+
+**Fix:** Move the requirement into a Component.
+
+```
+requires var owner: Instance
+```
+
+## MINT1306 — Component cycle or nesting limit
+
+Components cannot form a use cycle or nest more than two levels.
+
+**Fix:** Break the cycle or flatten the use graph.
+
+```
+use A  -- A uses this component
+```
+
+## MINT1312 — Component cannot be subclassed
+
+A Component is composed with use, not inherited as a parent.
+
+**Fix:** Use the component in a use header.
+
+```
+extends Health
+```
+
 ## MINT1401 — System cannot be pooled
 
 A System is a singleton, not a pool of class instances.
@@ -945,10 +985,10 @@ Coverage of location assertions: whether a test checks *which line* a
 diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
 rebuilds both lists from the test sources, so they cannot drift.
 
-52 of 88 codes have a location fixture:
+56 of 92 codes have a location fixture:
 
 ```
-MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0710 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0901 MINT0904 MINT0905 MINT1207 MINT1208 MINT1209 MINT1301 MINT1302 MINT1303 MINT1401 MINT1402 MINT1403 MINT1404 MINT1405 MINT1406 MINT1407 MINT1408 MINT1409 MINT9001
+MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0710 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0901 MINT0904 MINT0905 MINT1207 MINT1208 MINT1209 MINT1301 MINT1302 MINT1303 MINT1304 MINT1305 MINT1306 MINT1312 MINT1401 MINT1402 MINT1403 MINT1404 MINT1405 MINT1406 MINT1407 MINT1408 MINT1409 MINT9001
 ```
 
 The remaining 36 codes have no location assertion yet. Many

@@ -800,6 +800,18 @@ pub fn compile_project(
     if let Some(runtime) = &runtime {
         runtime.plugins.apply_fields(path, source, &mut class)?;
     }
+    // Never emit a misleading ordinary class while Component lowering is being
+    // implemented; the project graph can already validate these declarations.
+    if class.header.schema.is_component() || !class.header.schema.components.is_empty() {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "Component code generation is not yet available",
+            "wait for Component lowering",
+        ));
+    }
     if class.header.schema.is_system()
         && let Some(runtime) = &runtime
     {

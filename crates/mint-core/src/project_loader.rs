@@ -279,9 +279,10 @@ pub fn index_sources_with_plugins(
         }
         parsed.push(class);
     }
+    crate::component::resolve_uses(inputs, &parsed, &mut index)?;
     for (id, class) in parsed.iter().enumerate() {
         let parent = &class.header.schema.parent;
-        if parent == "Object" || parent == "System" {
+        if parent == "Object" || parent == "System" || parent == "Component" {
             // System is a compiler-owned base, not an importable class file.
             continue;
         }
@@ -322,6 +323,27 @@ pub fn index_sources_with_plugins(
             )
             .into());
         };
+        if parsed[target].header.schema.is_component() {
+            let tokens = crate::lexer::tokenize(&inputs[id].0, &inputs[id].1)?;
+            let span = tokens
+                .iter()
+                .find(|token| {
+                    !token.trivia
+                        && token.text == parent
+                        && token.span.start < class.header.member_offset
+                })
+                .map(|token| token.span.clone())
+                .unwrap_or_default();
+            return Err(Diagnostic::error(
+                "MINT1312",
+                &inputs[id].0,
+                &inputs[id].1,
+                span,
+                format!("Component '{}' cannot be subclassed", parent),
+                "use it with a use header instead of extends",
+            )
+            .into());
+        }
         if parsed[target].header.schema.parent == "System" {
             let tokens = crate::lexer::tokenize(&inputs[id].0, &inputs[id].1)?;
             let span = tokens
@@ -376,7 +398,7 @@ pub fn index_sources_with_plugins(
     // Bodies that need the Mint prepass are deferred to the M2 parser gate.
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
-        let inherited = if matches!(schema.parent.as_str(), "Object" | "System") {
+        let inherited = if matches!(schema.parent.as_str(), "Object" | "System" | "Component") {
             None
         } else {
             let relative = inputs[id]
@@ -2139,15 +2161,12 @@ mod tests {
         assert_eq!(errors.0[0].span.line, 2);
         assert_eq!(errors.0[0].span.column, 1);
         assert!(errors.0[0].fix.contains("requires func"));
-        // A reactive member itself is not forbidden: until T3 implements the
-        // builtin base this advances to the ordinary unknown-parent diagnostic.
+        // A reactive field is legal on a separately compiled Component.
         let reactive = vec![input(
             "Health.mint",
             "extends Component\nreactive var hp: number = 100\n",
         )];
-        let errors =
-            index_sources_with_plugins(&reactive, Some(Side::Shared), &plugins).unwrap_err();
-        assert_eq!(errors.0[0].code, "MINT0202");
+        assert!(index_sources_with_plugins(&reactive, Some(Side::Shared), &plugins).is_ok());
     }
     #[test]
     fn component_name_is_reserved_at_its_declaration() {

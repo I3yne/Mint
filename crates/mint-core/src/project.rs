@@ -21,6 +21,7 @@ pub struct ProjectIndex {
     named: BTreeMap<String, Vec<usize>>,
     imports: BTreeMap<usize, BTreeSet<usize>>,
     value_imports: BTreeMap<usize, BTreeSet<usize>>,
+    component_uses: BTreeMap<usize, Vec<usize>>,
     services: BTreeMap<usize, BTreeSet<String>>,
     /// Classes with at least one `@remote` member, by index. Their facade is the
     /// only thing the opposite side may see.
@@ -153,6 +154,23 @@ impl ProjectIndex {
         }
         self.imports.entry(from).or_default().insert(to);
         Ok(())
+    }
+    /// Ordered composition edges also participate in build dependencies.
+    pub fn add_component_use(
+        &mut self,
+        from: usize,
+        to: usize,
+    ) -> std::result::Result<(), &'static str> {
+        self.add_import(from, to)?;
+        self.component_uses.entry(from).or_default().push(to);
+        Ok(())
+    }
+    pub fn components_from(&self, from: usize) -> impl Iterator<Item = usize> + '_ {
+        self.component_uses
+            .get(&from)
+            .into_iter()
+            .flatten()
+            .copied()
     }
     pub fn add_value_import(
         &mut self,

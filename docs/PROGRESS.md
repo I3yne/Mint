@@ -1985,3 +1985,15 @@ emission exists yet, and `requires` context validation belongs to sub-step 2.
 Next: resolve name/path use edges and depth/cycles, validate typed requirements,
 collisions, construction and host-replicated writes under D099. No T3 full gate
 until its acceptance criteria are met.
+
+Resume point: T3 sub-step 2 is IN PROGRESS (last complete sub-step 1).
+The ordered name/path Component use graph now resolves visible Component targets,
+rejects wrong targets, non-component requirements, subclassing mixins, cycles
+and nesting beyond depth two with source locations. Targeted graph tests pass;
+a depth mutation fails. Components and hosts using them are deliberately blocked
+from codegen until emission is implemented. Diagnostics generated in ERRORS.md.
+NEXT: complete sub-step 2: check requirement types and collisions (including
+nested components), direct Component construction, and D099 writes to required
+host-replicated fields, with targeted tests/negative controls; then implement
+Component module lowering, runtime composition and lifecycle in checklist order.
+Open problem: no runtime Component emitter or type merging yet; no T3 gate run.
