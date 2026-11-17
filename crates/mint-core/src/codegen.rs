@@ -697,6 +697,58 @@ pub fn compile_project(
     if let Some(runtime) = &runtime {
         runtime.plugins.apply_fields(path, source, &mut class)?;
     }
+    if class.header.schema.is_system()
+        && let Some(runtime) = &runtime
+    {
+        // System maid cleanup is not safe until BindToClose wiring exists.
+        // Keep this explicit rather than silently leaking signal connections.
+        if class.header.schema.uses_maid {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, 0, 0),
+                "MINT0101",
+                "System maid and event handlers need shutdown integration",
+                "wait for System lifecycle support",
+            ));
+        }
+        let mut system_imports = imports
+            .iter()
+            .map(|import| Import {
+                name: import.name,
+                require: import.require,
+                facade: import.facade,
+                replica: import.replica,
+            })
+            .collect::<Vec<_>>();
+        system_imports.extend(runtime.builtins.iter().map(|import| Import {
+            name: import.name,
+            require: import.require,
+            facade: true,
+            replica: false,
+        }));
+        if let Some(require) = runtime.mint_require {
+            system_imports.push(Import {
+                name: "Mint",
+                require,
+                facade: true,
+                replica: false,
+            });
+        }
+        let (output, offsets) = system::emit_basic(
+            path,
+            source,
+            &class,
+            &system_imports,
+            inferred_services,
+            runtime.signal_require,
+            runtime.maid_require,
+            runtime.reactive_systems,
+            runtime.enums,
+            runtime.debug,
+        )?;
+        return Ok((output, class, offsets));
+    }
     let schema = &class.header.schema;
     let parent_dynamic_tags = parent
         .as_ref()

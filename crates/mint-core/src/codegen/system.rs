@@ -22,6 +22,7 @@ pub(super) fn emit_basic(
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
     let name = &schema.name;
+    let alias = schema.class_name.as_deref().filter(|alias| *alias != name);
     let unsupported = class.functions.iter().any(|f| {
         (f.handler && crate::schedule::event_kind(&f.name).is_some()) || f.name == "_ready"
     }) || schema
@@ -29,7 +30,8 @@ pub(super) fn emit_basic(
         .iter()
         .any(|f| f.ready || !f.annotations.is_empty())
         || (!schema.signals.is_empty() && signal_require.is_none())
-        || (schema.uses_maid && maid_require.is_none());
+        || (schema.uses_maid && maid_require.is_none())
+        || !schema.annotations.is_empty();
     if unsupported {
         return Err(err(
             path,
@@ -98,6 +100,9 @@ pub(super) fn emit_basic(
     let globals = known_globals_for(false);
     let mut reserved_bindings = private.clone();
     reserved_bindings.push(name.clone());
+    if let Some(alias) = alias {
+        reserved_bindings.push(alias.to_owned());
+    }
     if let Some(conflicting) = file_locals(class, source)
         .into_iter()
         .find(|local| reserved_bindings.contains(local))
@@ -117,6 +122,9 @@ pub(super) fn emit_basic(
         ));
     }
     let mut locals = private.clone();
+    if let Some(alias) = alias {
+        locals.push(alias.to_owned());
+    }
     locals.extend(imports.iter().map(|import| import.name.to_owned()));
     let mut services = class.header.services.clone();
     for service in inferred_services {
@@ -341,6 +349,30 @@ pub(super) fn emit_basic(
                 "use separate named field assignments",
             )
         })?;
+        if let Some(alias) = alias {
+            let alias_inserts = crate::body::reactive::instrument_for_root(
+                body,
+                &reactive,
+                &enum_reactive,
+                debug,
+                alias,
+            )
+            .map_err(|(offset, dynamic)| {
+                err(
+                    path,
+                    source,
+                    Span::new(
+                        source,
+                        mapping.get(offset).copied().unwrap_or(f.body.start),
+                        mapping.get(offset).copied().unwrap_or(f.body.start) + 1,
+                    ),
+                    if dynamic { "MINT0722" } else { "MINT0720" },
+                    "unsupported reactive System assignment",
+                    "use separate named field assignments",
+                )
+            })?;
+            inserts.extend(alias_inserts);
+        }
         let source_locals = file_locals_before(class, source, f.header.start);
         for system in reactive_systems {
             if f.params
@@ -535,8 +567,11 @@ pub(super) fn emit_basic(
     } else {
         String::new()
     };
+    let alias_prologue = alias
+        .map(|alias| format!("local {alias} = {name}; "))
+        .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{import_prologue}{signal_prologue}{maid_prologue}local {name} = {{}} :: any; {signal_init}{maid_init}{forwards}"
+        "{service_prologue}{import_prologue}{signal_prologue}{maid_prologue}local {name} = {{}} :: any; {alias_prologue}{signal_init}{maid_init}{forwards}"
     );
     out.insert_str(insert, &prologue);
     mapping.splice(insert..insert, std::iter::repeat_n(insert, prologue.len()));
@@ -610,8 +645,11 @@ pub(super) fn emit_basic(
         .into_iter()
         .map(|connection| format!("\n{connection}"))
         .collect::<String>();
+    let alias_type = alias
+        .map(|alias| format!("\nexport type {alias} = {name}"))
+        .unwrap_or_default();
     let end = format!(
-        "\nexport type {name} = {{ {public} }}{connections}{init}\nreturn {name} :: {name}\n"
+        "\nexport type {name} = {{ {public} }}{alias_type}{connections}{init}\nreturn {name} :: {name}\n"
     );
     out.push_str(&end);
     mapping.extend(std::iter::repeat_n(source.len(), end.len()));
@@ -689,6 +727,29 @@ mod tests {
         assert!(!facade.contains("secret") && !facade.contains("Hide"));
         assert_eq!(offsets.len(), output.len());
         assert!(full_moon::parse(&output).is_ok(), "{output}");
+    }
+    #[test]
+    fn system_class_name_alias_is_exported_and_writes_are_instrumented() {
+        let path = Path::new("Internal.mint");
+        let source = "extends System\nclassName Score\nreactive var hp: number = 0\nfunc Go()\n    Score.hp += 1\nend\n";
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let (output, _) = emit_basic(
+            path,
+            source,
+            &class,
+            &[],
+            &[],
+            Some("Signal"),
+            None,
+            &[],
+            &[],
+            false,
+        )
+        .unwrap();
+        assert!(output.contains("local Score = Internal;"));
+        assert!(output.contains("Score.HpChanged:Fire"));
+        assert!(output.contains("export type Score = Internal"));
+        assert!(full_moon::parse(&output).is_ok());
     }
     #[test]
     fn system_reactive_type_validation_and_enum_cast() {

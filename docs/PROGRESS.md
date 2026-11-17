@@ -1589,3 +1589,11 @@ passes and disabling validation fails its negative control; the Lune harness rem
 green. Last finished: reactive type validation/enum casts. Next: fix className aliases
 and connect the guarded emitter to project builds. Open: phase and scheduler wiring,
 maid cleanup and complete analyzer/e2e coverage remain.
+
+T1 sub-step 2: connected the guarded emitter to project builds. A real two-module
+project with differing file/className builds and runs in debug and release, and
+cross-write mutation controls fail in each. Imports, className aliases, static fields,
+methods, `_init`, signals and reactive writes work in this subset. Last finished:
+basic build integration. Next: finish sub-step 2 (benchmark, analyzer/diagnostic and
+missing static semantics), then lifecycle. Open: `_ready`, phase handlers and maid
+users deliberately error until shutdown wiring exists; full T1 is not accepted.
