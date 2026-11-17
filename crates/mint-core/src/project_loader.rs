@@ -386,13 +386,18 @@ pub fn index_sources_with_plugins(
             .map(|range| Span::new(source, range.start, range.end))
             .unwrap_or_default();
         let target = schema.annotation_args["bind"].trim();
-        let valid = index.classes().iter().enumerate().any(|(target_id, item)| {
-            item.schema.class_name.as_deref() == Some(target)
-                && item.schema.side == Side::Server
-                && !item.schema.is_system()
-                && index.has_replicas(target_id)
-        });
-        if !valid {
+        let target_id = index
+            .classes()
+            .iter()
+            .enumerate()
+            .find_map(|(target_id, item)| {
+                (item.schema.class_name.as_deref() == Some(target)
+                    && item.schema.side == Side::Server
+                    && !item.schema.is_system()
+                    && index.has_replicas(target_id))
+                .then_some(target_id)
+            });
+        if target_id.is_none() {
             return Err(Diagnostic::error(
                 "MINT1501",
                 path,
@@ -406,6 +411,9 @@ pub fn index_sources_with_plugins(
             )
             .into());
         }
+        index
+            .add_value_import(id, target_id.expect("validated target"))
+            .expect("replica facade visible to client");
         return Err(Diagnostic::error(
             "MINT0120",
             path,

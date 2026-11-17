@@ -2585,6 +2585,14 @@ audit alias escapes and inherited/component target writes/collisions, add facade
 dependency, registration and startup/manual bootstrap, leak report and real e2e;
 valid @bind remains guarded. T5 full gate only after acceptance.
 
+Resume point: T5 integration ongoing. Prepared binding target validation to add
+a value import edge to the replicated server facade (forward targets supported);
+valid bindings remain behind the temporary guard, so import behavior still needs
+a generated project test when guard is lifted. Binding-target tests and clippy
+pass. NEXT: wire Binding runtime require and class epilogue, bootstrap and manual
+load, then protect inherited/component/alias cases and run full T5 e2e before
+gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
