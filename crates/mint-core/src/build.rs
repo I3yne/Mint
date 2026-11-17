@@ -1403,6 +1403,16 @@ pub fn build_report_with_mode(
                 ));
             }
             contents.push_str(&format!("local Mint = {mint}\n"));
+            if !replicated.is_empty() {
+                let replication = require_for(
+                    &out.join("shared/Mint/Replication.luau"),
+                    &crate::config::Side::Shared,
+                )?;
+                contents.push_str(&format!("local Replication = {replication}\n"));
+                if config.mode == crate::config::Mode::Debug {
+                    contents.push_str("Replication.setDebug(true)\n");
+                }
+            }
             // Net's debug flag gates everything a developer needs in Studio and
             // nothing a player should pay for: client-side validation that raises
             // at the call site (so the traceback names the .mint line), the
@@ -1565,12 +1575,8 @@ pub fn build_report_with_mode(
             // Replication starts after the phases, so a client's `onEach` and
             // `Added` connections made in a Startup handler are in place before
             // the first snapshot chunk arrives (3.7.1).
+            let mut replication_start = None;
             if !replicated.is_empty() && config.bootstrap {
-                let replication = require_for(
-                    &out.join("shared/Mint/Replication.luau"),
-                    &crate::config::Side::Shared,
-                )?;
-                contents.push_str(&format!("local Replication = {replication}\n"));
                 // Every replicated class's client facade, loaded *before* the runtime
                 // starts. The facade is what calls `describe`, and `describe` is what
                 // makes a class key resolvable -- so a client that only required the
@@ -1607,13 +1613,10 @@ pub fn build_report_with_mode(
                         contents.push_str(&format!("local _ = {require}\n"));
                     }
                 }
-                if config.mode == crate::config::Mode::Debug {
-                    contents.push_str("Replication.setDebug(true)\n");
-                }
                 // The config value is the project-wide default; a class-level
                 // `@replicated(chunk = n)` overrides it per class, which the
                 // runtime applies from each class's own descriptor.
-                contents.push_str(&format!(
+                replication_start = Some(format!(
                     "Replication.start({{ folder = \"{folder}\", chunk = {chunk}, \
                      rate = {rate}, maxBatchValues = {max_values}, audit = {audit} }})\n",
                     folder = remote_config.folder,
@@ -1633,6 +1636,9 @@ pub fn build_report_with_mode(
                         ", __mint_startup_layers"
                     }
                 ));
+                if let Some(start) = replication_start {
+                    contents.push_str(&start);
+                }
             } else {
                 if !system_ids.is_empty() {
                     contents.push_str("Mint.setSystemLayers(__mint_startup_layers)\n");
@@ -1705,7 +1711,56 @@ pub fn build_report_with_mode(
                     .join(&below)
                     .join(format!("{name}Replica.luau"))
             };
-            let contents = crate::replication::render_replica_facade(&name, class, &shared);
+            let contents = if class.singleton {
+                let source_class = parsed
+                    .iter()
+                    .find(|candidate| {
+                        candidate
+                            .header
+                            .schema
+                            .class_name
+                            .as_deref()
+                            .unwrap_or(&candidate.header.schema.name)
+                            == name
+                            && candidate.header.schema.is_system()
+                    })
+                    .expect("singleton source class");
+                let enums = parsed
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, candidate)| candidate.header.kind == crate::parser::FileKind::Enum)
+                    .map(|(i, _)| {
+                        crate::data_file::parse(&inputs[i].0, &inputs[i].1).map(|data| {
+                            (
+                                data.name,
+                                data.members.into_iter().map(|member| member.name).collect(),
+                            )
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let defaults = source_class
+                    .fields
+                    .iter()
+                    .filter_map(|field| {
+                        let value = field.initializer.as_ref()?;
+                        (class
+                            .fields
+                            .iter()
+                            .any(|replicated| replicated.name == field.name)
+                            && crate::codegen::constant_initializer(value, &enums))
+                        .then(|| (field.name.clone(), value.clone()))
+                    })
+                    .collect::<Vec<_>>();
+                crate::replication::render_singleton_facade(
+                    &name,
+                    class,
+                    &shared,
+                    &defaults,
+                    config.mode == crate::config::Mode::Debug,
+                )
+            } else {
+                crate::replication::render_replica_facade(&name, class, &shared)
+            };
             outputs.push((target, contents.into_bytes()));
         }
     }

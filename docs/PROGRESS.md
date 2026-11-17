@@ -1853,7 +1853,7 @@ replicated singleton support is not implemented. No T2 full gate before acceptan
 - [x] 1. Version replication IR and add collision-safe singleton metadata/reserved ids without changing ordinary class semantics.
 - [x] 2. Runtime singleton registration, unique ids, singleton-first snapshots, pre-flush and multi-client race controls.
 - [x] 3. Server System registration and static write instrumentation, including cross-class writes and debug auditing.
-- [ ] 4. Client singleton facade at require time, defaults, readiness/signals, debug read/write protection and MINT1209.
+- [x] 4. Client singleton facade at require time, defaults, readiness/signals, debug read/write protection and MINT1209.
 - [ ] 5. Generated debug/release server + two-client/late-join e2e, both analyzer solvers, goldens, docs and mutation controls.
 
 Resume point: T2 sub-step 1, T1 last completed. Next: inspect IR construction and
@@ -1924,3 +1924,18 @@ known SignalPlus diagnostics. Targeted core System/replication tests pass.
 Next: implement eager singleton facade/spec/signals/readiness/defaults/debug proxy,
 Startup-before-runtime tests, and client direct-write MINT1209. Open: generic
 instance facade is still emitted for singleton; T2 acceptance and full gate pending.
+
+Resume point: T2 sub-step 5 (full generated two-client/late-join e2e, goldens,
+docs and acceptance); sub-step 4 last complete. Singleton facade eagerly
+describes, allocates per-field signals/readiness at require and uses literal/enum
+defaults, snapshot-complete readiness and a debug caller-line proxy/release local
+write policy. Generated Hud Startup connects before actual Replication.start;
+corrected bootstrap to start replication after phases and initialize debug before
+registry. Debug/release generated startup and real-bootstrap ordering controls,
+server/client runtime controls, both-solver mapped analyzers, default/reserved
+names, and MINT1209 real-build line/column tests pass; a MINT1209 mutation fails.
+Added debug auditor baseline on late setDebug and pre-registration debug setup.
+T1 lifecycle regression harness passes. Next: connect generated server + two
+independent generated client facades/Huds in one Lune transport (including late
+join, signal order, debug/release), generate/check goldens and maps, document T2
+and add targeted scripts to gate. No full gate until all T2 acceptance is met.

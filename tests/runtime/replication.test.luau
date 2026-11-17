@@ -1090,16 +1090,70 @@ for _, isDebug in { false, true } do
     end
 end
 
+print("R3 manual debug activation establishes singleton audit baseline")
+do
+    local server = loadRuntime(true, false)
+    server.reset()
+    server.setDebug(false)
+    server.describe(11, "LateDebug", { "score" }, 20)
+    local object = { score = 1 }
+    server.registerSingleton(11, object)
+    server.setDebug(true)
+    object.score = 2
+    equal(server.audit(), 1, "late debug activation audits registered singleton")
+end
+
+print("R3 singleton facade exists before start and signals after snapshot")
+for _, isDebug in { false, true } do
+    local client, env = loadRuntime(false, isDebug)
+    client.reset()
+    client.setDebug(isDebug)
+    client.describe(7, "World", { "score", "name" }, 20)
+    local facade = client.singleton(7, { score = 5 }, isDebug)
+    check(facade == client.singleton(7, {}, isDebug), "singleton facade is stable")
+    local events = {}
+    check(type(facade.isReady) == "function" and type(facade.onReady) == "function", "readiness API exists before start")
+    check(facade.ScoreChanged ~= nil and facade.NameChanged ~= nil, "all signals exist before start")
+    check(not facade.isReady(), "facade is not initially ready")
+    equal(facade.score, 5, "constant default is visible before readiness")
+    equal(facade.score, 5, "repeated early read preserves default")
+    equal(facade.name, nil, "nonconstant default is nil before readiness")
+    equal(#env.warnings, if isDebug then 2 else 0, "early read warns once per field only in debug")
+    facade.onReady(function() table.insert(events, "ready:" .. tostring(facade.score)) end)
+    facade.ScoreChanged:Connect(function(new, old) table.insert(events, "score:" .. tostring(new) .. ":" .. tostring(old)) end)
+    local ok = pcall(function() facade.score = 99 end)
+    equal(ok, not isDebug, "debug guards direct write and release is local-only")
+    client.start({ chunk = 1 }) -- Startup subscriptions were connected above
+    local id = 4294967303
+    client.apply({ 1, 7, id, 3, 2, 10 })
+    check(not facade.isReady(), "Create alone is not whole-snapshot readiness")
+    equal(facade.score, 10, "Create replaces local default or release-only write")
+    client.apply({ 4 })
+    check(facade.isReady(), "snapshot completion sets readiness")
+    equal(table.concat(events, ","), "ready:10", "onReady fires after initial fields are applied")
+    client.apply({ 2, id, 1, 0, 12 })
+    equal(facade.score, 12, "facade reflects update")
+    equal(table.concat(events, ","), "ready:10,score:12:10", "Changed follows onReady with new and old")
+    local called = false
+    facade.onReady(function() called = true end)
+    check(called, "late onReady subscriber runs immediately")
+end
+
 if process.env.MINT_SINGLETON_PROJECT then
     print("R3 generated server singleton writes use actual runtime")
     local dir = process.env.MINT_SINGLETON_PROJECT
     local isDebug = process.env.MINT_SINGLETON_MODE == "debug"
-    local server, env = loadRuntime(true, isDebug)
+    local server, env = loadRuntime(true, false)
     server.reset()
-    server.setDebug(isDebug)
+    server.setDebug(false) -- generated debug System must enable auditing before registration
     local worldText = fs.readFile(dir .. "/out/server/World.luau")
     local workerText = fs.readFile(dir .. "/out/server/Worker.luau")
     local mutation = process.env.MINT_SINGLETON_MUTATION
+    if mutation == "server-debug" then
+        local count
+        worldText, count = string.gsub(worldText, "__mint_Rep%.setDebug%(true%); ", "", 1)
+        assert(count == 1, "server debug mutation applies")
+    end
     if mutation == "own" or mutation == "cross" or mutation == "explicit" then
         local text = if mutation ~= "cross" then worldText else workerText
         local count
@@ -1119,6 +1173,7 @@ if process.env.MINT_SINGLETON_PROJECT then
         error("unexpected World require: " .. path)
     end }, { __index = getfenv() }))
     local World = worldChunk()
+    equal(server.isDebug(), isDebug, "generated server configures debug before registration")
     equal(World.score, 2, "generated singleton init ran before replication start")
     equal(World.__mintReplicated, 4294967296 + 3714116915, "generated singleton has reserved id")
     server.start({ chunk = 50, audit = 0 })
@@ -1183,6 +1238,132 @@ if process.env.MINT_SINGLETON_PROJECT then
     equal(#remote.sent, before + 1, "cross-System write sends update")
     World.score = 42 -- alias/dynamic write: no generated marker
     equal(server.audit(), if isDebug then 1 else 0, "debug auditor catches uninstrumented singleton alias write")
+end
+
+if process.env.MINT_SINGLETON_PROJECT then
+    print("R3 generated client Startup uses singleton facade before Replication.start")
+    local dir = process.env.MINT_SINGLETON_PROJECT
+    local isDebug = process.env.MINT_SINGLETON_MODE == "debug"
+    local mutation = process.env.MINT_SINGLETON_MUTATION
+    local facadeText = fs.readFile(dir .. "/out/shared/WorldReplica.luau")
+    if mutation == "facade-spec" then
+        local count
+        facadeText, count = string.gsub(facadeText, "Replication%.describe%([^\n]*%)", "-- omitted descriptor")
+        assert(count == 1, "descriptor mutation applies")
+    elseif mutation == "facade-default" then
+        local count
+        facadeText, count = string.gsub(facadeText, '%["score"%] = 1', '["score"] = 123')
+        assert(count == 1, "default mutation applies")
+    elseif mutation == "facade-protection" then
+        local count
+        if isDebug then facadeText, count = string.gsub(facadeText, "}, true%)", "}, false)")
+        else facadeText, count = string.gsub(facadeText, "}, false%)", "}, true)") end
+        assert(count == 1, "facade protection mutation applies")
+    end
+    for _, label in { "first", "late" } do
+        local client, env = loadRuntime(false, isDebug)
+        client.reset()
+        client.setDebug(isDebug)
+        local token = {}
+        local game = { GetService = function(_, name)
+            assert(name == "ReplicatedStorage")
+            return { Shared = { Mint = { Replication = token } } }
+        end }
+        local facadeChunk = assert(loadstring(facadeText, "@WorldReplica.generated"))
+        setfenv(facadeChunk, setmetatable({ game = game, require = function(path)
+            assert(path == token, "facade requires actual runtime")
+            return client
+        end }, { __index = getfenv() }))
+        local World = facadeChunk() -- spec and API are established here
+        local hudChunk = assert(loadstring(fs.readFile(dir .. "/out/client/Hud.luau"), "@Hud.generated"))
+        setfenv(hudChunk, setmetatable({ require = function(path)
+            assert(string.find(path, "WorldReplica", 1, true), "Hud requires replica facade")
+            return World
+        end }, { __index = getfenv() }))
+        local Hud = hudChunk()
+        Hud.__mint_phase_Startup() -- explicitly before client.start
+        equal(Hud.initial, 1, label .. " Startup sees literal default")
+        check(not Hud.ready and not World.isReady(), label .. " Startup connects readiness before start")
+        check(World.ScoreChanged ~= nil and World.ItemsChanged ~= nil, label .. " eager field signals")
+        equal(World.items, nil, label .. " nonconstant table default is nil")
+        local assignment = assert(loadstring("return function(f)\n f.score = 99\nend", "@FacadeCaller"))()
+        local ok, issue = pcall(assignment, World)
+        equal(ok, not isDebug, label .. " generated facade debug/write policy")
+        if isDebug then check(string.find(tostring(issue), "FacadeCaller:2", 1, true) ~= nil, "debug guard points at caller line") end
+        client.start({ chunk = 1 })
+        client.apply({ 1, 3714116915, 4294967296 + 3714116915, 3, 0, 7, { 8 } })
+        check(not World.isReady() and not Hud.ready, label .. " no readiness before snapshot done")
+        client.apply({ 4 })
+        check(World.isReady() and Hud.ready, label .. " generated Startup onReady ran after snapshot")
+        equal(World.score, 7, label .. " generated facade receives snapshot")
+        client.apply({ 2, 4294967296 + 3714116915, 1, 0, 9 })
+        equal(World.score, 9, label .. " generated facade receives update")
+        equal(Hud.latest, 9, label .. " generated Startup Changed callback receives new")
+        equal(Hud.previous, 7, label .. " generated Startup Changed callback receives old")
+        local called = false
+        World.onReady(function() called = true end)
+        check(called, label .. " late subscriber is invoked")
+    end
+end
+
+if process.env.MINT_SINGLETON_BOOTSTRAP == "1" then
+    print("R3 generated client bootstrap starts replication after Startup")
+    local dir = assert(process.env.MINT_SINGLETON_PROJECT)
+    local isDebug = process.env.MINT_SINGLETON_MODE == "debug"
+    local client, env = loadRuntime(false, isDebug)
+    client.reset()
+    local started = false
+    local originalStart = client.start
+    client.start = function(options)
+        started = true
+        return originalStart(options)
+    end
+    local token = {}
+    local shared = { Mint = { Replication = token } }
+    local replicatedStorage = { Shared = shared, FindFirstChild = function() return shared end }
+    local game = { GetService = function(_, service) assert(service == "ReplicatedStorage"); return replicatedStorage end }
+    local facadeChunk = assert(loadstring(fs.readFile(dir .. "/out/shared/WorldReplica.luau"), "@WorldReplica.generated"))
+    setfenv(facadeChunk, setmetatable({ game = game, require = function(path) assert(path == token); return client end }, { __index = getfenv() }))
+    local World = facadeChunk()
+    local hudChunk = assert(loadstring(fs.readFile(dir .. "/out/client/Hud.luau"), "@Hud.generated"))
+    setfenv(hudChunk, setmetatable({ require = function() return World end }, { __index = getfenv() }))
+    local Hud = hudChunk()
+    local mint = {
+        configure = function() end,
+        setStartupTrace = function() end,
+        registerPhase = function() end,
+        runPhases = function(_, layers)
+            assert(not started, "generated bootstrap ran replication before Startup")
+            for _, layer in layers do for _, entry in layer do entry.run() end end
+        end,
+    }
+    local text = fs.readFile(dir .. "/out/client/MintBootstrap.client.luau")
+    if process.env.MINT_SINGLETON_MUTATION == "bootstrap-order" then
+        local call = assert(string.match(text, "Replication%.start%([^\n]+%)[\n]"))
+        local count
+        text, count = string.gsub(text, "Replication%.start%([^\n]+%)[\n]", "", 1)
+        assert(count == 1)
+        text, count = string.gsub(text, "Mint%.runPhases", call .. "Mint.runPhases", 1)
+        assert(count == 1)
+    end
+    local chunk = assert(loadstring(text, "@ClientBootstrap.generated"))
+    setfenv(chunk, setmetatable({ game = game, require = function(path)
+        if string.find(path, "WorldReplica", 1, true) then return World end
+        if string.find(path, "Replication", 1, true) then return client end
+        if string.find(path, "MintSchedule", 1, true) then return {} end
+        if string.find(path, "/Mint/Mint", 1, true) then return mint end
+        if string.find(path, "Classes", 1, true) then return { Hud = Hud } end
+        if string.find(path, "Hud", 1, true) then return Hud end
+        error("unexpected bootstrap require " .. path)
+    end }, { __index = getfenv() }))
+    chunk()
+    check(started, "generated bootstrap eventually starts replication")
+    equal(Hud.initial, 1, "actual bootstrap Startup observed default before runtime")
+    check(not Hud.ready, "actual bootstrap Startup registered readiness before snapshot")
+    client.apply({ 1, 3714116915, 4294967296 + 3714116915, 3, 0, 7, {8}, 4 })
+    check(Hud.ready and World.isReady(), "actual bootstrap Startup receives snapshot readiness")
+    client.apply({ 2, 4294967296 + 3714116915, 1, 0, 8 })
+    equal(Hud.latest, 8, "actual bootstrap Startup receives Changed")
 end
 
 print(string.format("%d checks, %d failed", checks, failures))

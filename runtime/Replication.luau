@@ -825,6 +825,16 @@ type Replica = {
 }
 local replicas: { [number]: { [number]: Replica } } = {}
 local replicaById: { [number]: any } = {}
+type SingletonState = {
+    values: { [string]: any },
+    fieldSignals: { [string]: any },
+    readySignal: any,
+    arrived: boolean,
+    ready: boolean,
+    facade: any,
+}
+local singletonFacades: { [number]: SingletonState } = {}
+local clientSnapshotDone = false
 -- Fired with `(replica, spec)`: a facade forwards the replica and ignores the
 -- descriptor, while an internal subscriber (the per-class lists below) uses it.
 local clientSignals: {
@@ -1029,6 +1039,8 @@ function Replication.apply(ops: { any })
             else
                 local replica = makeReplica(spec, id)
                 applyValues(replica, spec, values, mask)
+                local singleton = singletonFacades[classKey]
+                if singleton and id == SINGLETON_ID_BASE + classKey then singleton.arrived = true end
                 replicaById[id] = { replica = replica, spec = spec }
                 local bucket = replicas[classKey]
                 if not bucket then
@@ -1101,6 +1113,7 @@ function Replication.apply(ops: { any })
             end
             index += 2
         elseif op == SNAPSHOT_DONE then
+            clientSnapshotDone = true
             index += 1
         else
             if debug then
@@ -1110,6 +1123,14 @@ function Replication.apply(ops: { any })
         end
     end
     flushSignals()
+    if clientSnapshotDone then
+        for _, state in pairs(singletonFacades) do
+            if state.arrived and not state.ready then
+                state.ready = true;
+                (state.readySignal :: any):Fire()
+            end
+        end
+    end
 end
 
 --- Write values into a replica and fire the `<Field>Changed` signals after.
@@ -1121,6 +1142,15 @@ function applyValues(replica: any, spec: ClassSpec, values: { [number]: any }, m
             local old = readField(replica, field)
             local new = values[fieldIndex]
             writeField(replica, field, new)
+            local singleton = singletonFacades[spec.id]
+            if singleton and replica.Id == SINGLETON_ID_BASE + spec.id then
+                local previous = singleton.values[field]
+                singleton.values[field] = new
+                if signal then
+                    local changed = singleton.fieldSignals[field]
+                    if changed then fireLater(function() (changed :: any):Fire(new, previous) end) end
+                end
+            end
             if signal then
                 local name = field:sub(1, 1):upper() .. field:sub(2) .. "Changed"
                 -- Raw, not `readField`: the signal tables live on the replica itself
@@ -1182,6 +1212,65 @@ end
 function Replication.idOf(object: any): number?
     local record = byObject[object]
     return record and record.id or nil
+end
+
+--- Create the direct singleton facade before replication starts. Its proxy stores
+--- values separately even in release, so local writes never reach the server.
+function Replication.singleton(classKey: number, defaults: { [string]: any }, protect: boolean): any
+    local existing = singletonFacades[classKey]
+    if existing then return existing.facade end
+    local spec = specs[classKey]
+    if not spec then error("singleton class must be described before facade creation", 2) end
+    local values = table.clone(defaults)
+    local fields: { [string]: boolean } = {}
+    local warnedEarly: { [string]: boolean } = {}
+    local api: { [string]: any } = {}
+    local state: SingletonState = {
+        values = values, fieldSignals = {}, readySignal = Signal.new(),
+        arrived = false, ready = false, facade = nil,
+    }
+    for _, field in ipairs(spec.fields) do
+        fields[field] = true
+        local name = field:sub(1, 1):upper() .. field:sub(2) .. "Changed"
+        local signal = Signal.new()
+        state.fieldSignals[field] = signal
+        api[name] = signal
+    end
+    api.isReady = function(): boolean return state.ready end
+    api.onReady = function(callback: () -> ()): any
+        if state.ready then
+            callback()
+            return { Disconnect = function() end }
+        end
+        return (state.readySignal :: any):Connect(callback)
+    end
+    local facade = setmetatable({}, {
+        __index = function(_self: any, key: string): any
+            if fields[key] then
+                if protect and not state.ready and not warnedEarly[key] then
+                    warnedEarly[key] = true
+                    warn("Mint: reading replicated singleton " .. spec.name .. "." .. key .. " before onReady")
+                end
+                return values[key]
+            end
+            return api[key]
+        end,
+        __newindex = function(_self: any, key: string, value: any)
+            if protect then
+                error("replicated singleton fields are read-only: cannot assign " .. spec.name .. "." .. tostring(key), 2)
+            end
+            if fields[key] then values[key] = value else api[key] = value end
+        end,
+    })
+    state.facade = facade
+    singletonFacades[classKey] = state
+    local entry = replicaById[SINGLETON_ID_BASE + classKey]
+    if entry then
+        for _, field in ipairs(spec.fields) do values[field] = readField(entry.replica, field) end
+        state.arrived = true
+        state.ready = clientSnapshotDone
+    end
+    return facade
 end
 
 --- Every live replica of a class, as an array snapshot.
@@ -1251,6 +1340,8 @@ function Replication.reset()
     players = setmetatable({}, { __mode = "k" }) :: any
     replicas = {}
     replicaById = {}
+    singletonFacades = {}
+    clientSnapshotDone = false
     clientSignals = { Added = {}, Removed = {} }
     classSignals = {}
     pendingSignals = {}
@@ -1278,6 +1369,16 @@ function Replication.reset()
 end
 
 function Replication.setDebug(value: boolean)
+    if value and not debug then
+        -- Manual setup can enable debugging after modules already registered.
+        for _, record in ipairs(registered) do
+            local shadow: { [number]: any } = {}
+            for index, field in ipairs(record.class.fields) do shadow[index] = snapshot(record.value[field]) end
+            record.shadow = shadow
+        end
+    elseif not value and debug then
+        for _, record in ipairs(registered) do record.shadow = nil end
+    end
     debug = value
 end
 

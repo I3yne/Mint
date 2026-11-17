@@ -423,3 +423,91 @@ fn system_diagnostics_report_real_build_locations() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn replicated_system_client_writes_report_mint1209_at_source() {
+    let root =
+        std::env::temp_dir().join(format!("mint-system-replica-diag-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\nplugins = replication\n").unwrap();
+    fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
+    fs::write(root.join("src/World.mint"), "@server\nextends System\nclassName World\n@replicated var score: number = 1\n@replicated var items: {number} = {}\n").unwrap();
+    for write in [
+        "World.score = 2",
+        "World.score += 1",
+        "World['score'] = 4",
+        "World.items[1] = 2",
+        "table.insert(World.items, 2)",
+    ] {
+        let text =
+            format!("@client\nextends System\nclassName Hud\non Startup()\n    {write}\nend\n");
+        fs::write(root.join("src/Hud.mint"), text).unwrap();
+        let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
+            .err()
+            .expect("expected MINT1209");
+        let diag = &errors.0[0];
+        assert_eq!(
+            (diag.code, diag.span.line, diag.span.column),
+            ("MINT1209", 5, 5),
+            "{write}: {errors:?}"
+        );
+    }
+    // Reads, comparisons and a lexically shadowed name are not replica writes.
+    fs::write(root.join("src/Hud.mint"), "@client\nextends System\nclassName Hud\nfunc Read(): boolean\n    return World.score == 1\nend\nfunc Shadow()\n    do\n        local World = { score = 0 }\n        World.score = 2\n    end\nend\n").unwrap();
+    build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug)).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn replicated_system_facade_defaults_and_reserved_names() {
+    let root = std::env::temp_dir().join(format!(
+        "mint-system-replica-defaults-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\nplugins = replication\n").unwrap();
+    fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
+    fs::write(
+        root.join("src/State.mint"),
+        "enum State\n    Idle\n    Running\nend\n",
+    )
+    .unwrap();
+    let source = "@server\nextends System\nclassName World\n@replicated var points: number = -2\n@replicated var active: boolean = true\n@replicated var title: string = \"hello\"\n@replicated var phase: State = State.Idle\n@replicated var items: {number} = {}\n";
+    fs::write(root.join("src/World.mint"), source).unwrap();
+    for mode in [Mode::Debug, Mode::Release] {
+        build_report_with_mode(&root, BuildTarget::Lune, Some(mode)).unwrap();
+        let facade = fs::read_to_string(root.join("out/shared/WorldReplica.luau")).unwrap();
+        for expected in [
+            "[\"points\"] = -2",
+            "[\"active\"] = true",
+            "[\"title\"] = \"hello\"",
+            "[\"phase\"] = State.Idle",
+            "Replication.describe(CLASS",
+            "Replication.singleton(CLASS",
+        ] {
+            assert!(
+                facade.contains(expected),
+                "{mode:?} missing {expected}: {facade}"
+            );
+        }
+        assert!(
+            !facade.contains("[\"items\"] ="),
+            "nonconstant defaults must not run on clients"
+        );
+        assert!(!facade.contains("getAll"));
+    }
+    for (field, other) in [
+        ("onReady", ""),
+        ("isReady", ""),
+        ("ScoreChanged", "@replicated var score: number = 0\n"),
+    ] {
+        fs::write(root.join("src/World.mint"), format!("@server\nextends System\nclassName World\n{other}@replicated var {field}: number = 0\n")).unwrap();
+        let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
+            .err()
+            .expect("reserved name must fail");
+        assert_eq!(errors.0[0].code, "MINT1210", "{field}: {errors:?}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}

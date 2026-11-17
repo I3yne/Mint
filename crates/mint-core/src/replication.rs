@@ -286,6 +286,19 @@ fn field_rules(
             "`@ready var` waits for a server call before it exists; replication needs a value at construction. Use a plain `@replicated var`",
         ));
     }
+    if schema.is_system() && matches!(field.name.as_str(), "onReady" | "isReady") {
+        return Err(err(
+            path,
+            source,
+            span,
+            "MINT1210",
+            format!(
+                "`{}` is reserved by the singleton readiness API",
+                field.name
+            ),
+            "rename the replicated field",
+        ));
+    }
     if RESERVED_NAMES.contains(&field.name.as_str()) {
         return Err(err(
             path,
@@ -727,6 +740,68 @@ end
 return {class}
 "#
     ));
+    out
+}
+
+/// The eagerly-created direct client view of a replicated System.
+pub fn render_singleton_facade(
+    class: &str,
+    replicated: &ReplicatedClass,
+    shared: &str,
+    defaults: &[(String, String)],
+    debug: bool,
+) -> String {
+    let mut out = format!(
+        "--!strict\n-- Generated replicated System facade.\nlocal Replication = require(game:GetService(\"ReplicatedStorage\").{shared}.Mint.Replication)\n"
+    );
+    let mut imported = Vec::<&str>::new();
+    for field in &replicated.fields {
+        for (name, dir) in &field.data_types {
+            if imported.contains(&name.as_str()) {
+                continue;
+            }
+            imported.push(name);
+            let folder = if dir.is_empty() {
+                shared.to_owned()
+            } else {
+                format!("{shared}.{}", dir.replace('/', "."))
+            };
+            out.push_str(&format!(
+                "local {name} = require(game:GetService(\"ReplicatedStorage\").{folder}.{name})\n"
+            ));
+        }
+    }
+    out.push_str(&format!("export type {class}Replica = {{\n"));
+    for field in &replicated.fields {
+        let mut ty = field.type_name.clone();
+        for (name, _) in &field.data_types {
+            ty = replace_word(&ty, name, &format!("{name}.{name}"));
+        }
+        let signal = format!(
+            "{}{}Changed",
+            field
+                .name
+                .chars()
+                .next()
+                .unwrap_or_default()
+                .to_ascii_uppercase(),
+            field.name.chars().skip(1).collect::<String>()
+        );
+        out.push_str(&format!("    {}: {ty},\n    {signal}: {{ Connect: (self: any, fn: ({ty}, {ty}) -> ()) -> any }},\n", field.name));
+    }
+    out.push_str("    onReady: (fn: () -> ()) -> any,\n    isReady: () -> boolean,\n}\n");
+    let fields = replicated
+        .fields
+        .iter()
+        .map(|field| format!("{:?}", field.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let values = defaults
+        .iter()
+        .map(|(name, value)| format!("[{name:?}] = {value}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    out.push_str(&format!("local CLASS = {}\nReplication.describe(CLASS, {class:?}, {{ {fields} }}, {})\nlocal {class} = Replication.singleton(CLASS, {{ {values} }}, {debug})\nreturn {class} :: {class}Replica\n", replicated.id, replicated.rate));
     out
 }
 

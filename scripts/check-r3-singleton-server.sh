@@ -10,11 +10,17 @@ cargo build -q -j1 -p mint-cli
 for mode in debug release; do
   "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --target lune --mode "$mode" >/dev/null
   MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" tools/lune run tests/runtime/replication.test.luau
-  for mutation in own cross explicit system; do
+  for mutation in own cross explicit system facade-spec facade-default facade-protection; do
     if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_MUTATION="$mutation" tools/lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
       echo "$mode $mutation marker mutation unexpectedly passed" >&2; exit 1
     fi
-    if [[ "$mutation" == system ]]; then
+    if [[ "$mutation" == facade-spec ]]; then
+      grep -q 'singleton class must be described' "$tmp/control.log" || { cat "$tmp/control.log"; exit 1; }
+    elif [[ "$mutation" == facade-default ]]; then
+      grep -q 'Startup sees literal default' "$tmp/control.log" || { cat "$tmp/control.log"; exit 1; }
+    elif [[ "$mutation" == facade-protection ]]; then
+      grep -q 'generated facade debug/write policy' "$tmp/control.log" || { cat "$tmp/control.log"; exit 1; }
+    elif [[ "$mutation" == system ]]; then
       grep -q 'cross-System write sends update' "$tmp/control.log" || { cat "$tmp/control.log"; exit 1; }
     elif [[ "$mutation" == explicit ]]; then
       grep -q 'explicit replicate marks aliased table write' "$tmp/control.log" || { cat "$tmp/control.log"; exit 1; }
@@ -22,13 +28,28 @@ for mode in debug release; do
       grep -q 'scalar and table fields both marked' "$tmp/control.log" || { cat "$tmp/control.log"; exit 1; }
     fi
   done
+  if [[ "$mode" == debug ]]; then
+    if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_MUTATION=server-debug tools/lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
+      echo 'debug server initialization mutation unexpectedly passed' >&2; exit 1
+    fi
+    grep -q 'generated server configures debug before registration' "$tmp/control.log" || { cat "$tmp/control.log"; exit 1; }
+  fi
   echo "$mode singleton own/cross/explicit/System mark mutations detected"
+  sed -i 's/bootstrap = false/bootstrap = true/' "$tmp/mint.config"
+  "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --target lune --mode "$mode" >/dev/null
+  MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_BOOTSTRAP=1 tools/lune run tests/runtime/replication.test.luau >"$tmp/bootstrap.log" 2>&1 || { cat "$tmp/bootstrap.log"; exit 1; }
+  if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_BOOTSTRAP=1 MINT_SINGLETON_MUTATION=bootstrap-order tools/lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
+    echo "$mode bootstrap order mutation unexpectedly passed" >&2; exit 1
+  fi
+  grep -q 'generated bootstrap ran replication before Startup' "$tmp/control.log" || { cat "$tmp/control.log"; exit 1; }
+  echo "$mode real bootstrap Startup ordering and mutation control pass"
+  sed -i 's/bootstrap = true/bootstrap = false/' "$tmp/mint.config"
   # Analyze the real Roblox-target output with its Rojo sourcemap.
   "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --mode "$mode" >/dev/null
   tools/rojo sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null
   for solver in true false; do
     status=0
-    (cd "$tmp" && "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/server/World.luau" "$tmp/out/server/Worker.luau" "$tmp/out/server/Helper.luau") >"$tmp/analyze.log" 2>&1 || status=$?
+    (cd "$tmp" && "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/server/World.luau" "$tmp/out/server/Worker.luau" "$tmp/out/server/Helper.luau" "$tmp/out/client/Hud.luau" "$tmp/out/shared/WorldReplica.luau") >"$tmp/analyze.log" 2>&1 || status=$?
     diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/analyze.log" || true)
     unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/SignalPlus.luau( .*|):(69|73|97|107)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
     if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze.log" >&2; exit 1; fi

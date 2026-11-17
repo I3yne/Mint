@@ -7,7 +7,7 @@ cp "$ROOT"/runtime/{Replication,Services,Signal}.luau "$tmp/runtime/"
 cp "$ROOT/tests/runtime/replication.test.luau" "$tmp/tests/runtime/"
 cp "$ROOT/vendor/signalplus/source/init.luau" "$tmp/vendor/signalplus/source/"
 (cd "$tmp" && "$ROOT/tools/lune" run tests/runtime/replication.test.luau)
-for mutation in order update ready heartbeat id; do
+for mutation in order update ready heartbeat id eager-signals snapshot-ready guard early-warning forwarding late-audit ready-api; do
   cp "$ROOT/runtime/Replication.luau" "$tmp/runtime/Replication.luau"
   python3 - "$tmp/runtime/Replication.luau" "$mutation" <<'PY'
 from pathlib import Path
@@ -19,6 +19,13 @@ changes = {
     'ready': ('if players[player] then return end', 'if false then return end'),
     'heartbeat': ('if state.syncing then sendSnapshotChunk(player, state) end', 'if false then sendSnapshotChunk(player, state) end'),
     'id': ('local SINGLETON_ID_BASE = 4294967296', 'local SINGLETON_ID_BASE = 2147483648'),
+    'eager-signals': ('api[name] = signal', 'api[name] = nil'),
+    'snapshot-ready': ('clientSnapshotDone = true\n            index += 1', 'clientSnapshotDone = false\n            index += 1'),
+    'guard': ('if protect then\n                error("replicated singleton fields are read-only', 'if false then\n                error("replicated singleton fields are read-only'),
+    'early-warning': ('if protect and not state.ready and not warnedEarly[key] then', 'if false then'),
+    'forwarding': ('singleton.values[field] = new', 'singleton.values[field] = previous'),
+    'late-audit': ('if value and not debug then\n        -- Manual setup', 'if false then\n        -- Manual setup'),
+    'ready-api': ('api.isReady = function(): boolean return state.ready end', 'api.isReady = nil'),
 }
 a, b = changes[mutation]
 assert s.count(a) == 1, mutation

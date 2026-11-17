@@ -1816,6 +1816,37 @@ fn check_replica_writes(
     if replicated.is_empty() {
         return Ok(());
     }
+    if target.is_system() {
+        let fields = replicated
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>();
+        for function in &class.functions {
+            if function.params.iter().any(|param| param.name == name) {
+                continue;
+            }
+            let range = &function.body;
+            let lowered = prepass::transform(path, &source[range.clone()], source, range.start)?;
+            if let Some(write) =
+                crate::body::replication::collect_for_root(&lowered.text, &fields, name).first()
+            {
+                let at = range.start + lowered.original_offset(write.start);
+                return Err(Diagnostic::error(
+                    "MINT1209",
+                    path,
+                    source,
+                    Span::new(source, at, at + name.len()),
+                    format!(
+                        "'{name}.{}' is replicated, so a client cannot assign to it",
+                        write.field
+                    ),
+                    "the server owns the field; send a request to the server instead",
+                )
+                .into());
+            }
+        }
+        return Ok(());
+    }
     let mut regions: Vec<std::ops::Range<usize>> = class.passthrough.clone();
     regions.extend(schema.methods.iter().filter_map(|method| {
         class

@@ -65,6 +65,26 @@ fn literal(expression: &full_moon::ast::Expression) -> bool {
         _ => false,
     }
 }
+pub(crate) fn constant_initializer(text: &str, enums: &[(String, Vec<String>)]) -> bool {
+    let Some(value) = expression(text) else {
+        return false;
+    };
+    if literal(&value) {
+        return true;
+    }
+    if let full_moon::ast::Expression::Var(full_moon::ast::Var::Expression(var)) = value {
+        let suffixes = var.suffixes().collect::<Vec<_>>();
+        if let [suffix] = suffixes.as_slice()
+            && let Some((name, member)) = dot_name(var.prefix(), suffix)
+        {
+            return enums
+                .iter()
+                .any(|(enum_name, variants)| enum_name == &name && variants.contains(&member));
+        }
+    }
+    false
+}
+
 fn instance_class_exists(class: &str) -> bool {
     static CLASSES: std::sync::OnceLock<std::collections::BTreeSet<String>> =
         std::sync::OnceLock::new();

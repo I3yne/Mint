@@ -736,7 +736,8 @@ pub(super) fn emit_basic(
         .unwrap_or_default();
     let replication_prologue = replication.map(|(replicated, require)| {
         let fields = replicated.fields.iter().map(|field| format!("{:?}", field.name)).collect::<Vec<_>>().join(", ");
-        format!("local __mint_Rep = {require}; __mint_Rep.describe({}, {:?}, {{ {fields} }}, {}); {name}.__repId = {}; {name}.__mint_repmark = __mint_Rep.mark({name}); ", replicated.id, replicated.qualified_name, replicated.rate, replicated.id)
+        let debug_setup = if debug { "__mint_Rep.setDebug(true); " } else { "" };
+        format!("local __mint_Rep = {require}; {debug_setup}__mint_Rep.describe({}, {:?}, {{ {fields} }}, {}); {name}.__repId = {}; {name}.__mint_repmark = __mint_Rep.mark({name}); ", replicated.id, replicated.qualified_name, replicated.rate, replicated.id)
     }).unwrap_or_default();
     let prologue = format!(
         "{service_prologue}{import_prologue}{signal_prologue}{maid_prologue}local {name} = {{}} :: any; {alias_prologue}{signal_init}{maid_init}{forwards}{replication_prologue}"
