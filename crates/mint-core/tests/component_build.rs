@@ -30,7 +30,7 @@ fn component_modules_build_with_nested_imports_and_maps() {
         "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\n",
     )
     .unwrap();
-    fs::write(root.join("src/Inner.mint"), "extends Component\nclassName Inner\nrequires var trace: {string}\nreactive var hp: number = 100\non PreStartup()\n    print(\"inner phase\")\nend\nfunc Hit()\n    hp -= 1\nend\nfunc Explode()\n    error(\"component traceback probe\")\nend\non Heartbeat(dt)\n    table.insert(trace, \"inner tick\")\nend\nfunc _init()\n    table.insert(trace, \"inner init\")\nend\nfunc _ready()\n    table.insert(trace, \"inner ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"inner destroy\")\nend\n").unwrap();
+    fs::write(root.join("src/Inner.mint"), "extends Component\nclassName Inner\ntags Vital\nrequires var trace: {string}\nreactive var hp: number = 100\non PreStartup()\n    print(\"inner phase\")\nend\nfunc Hit()\n    hp -= 1\nend\nfunc Explode()\n    error(\"component traceback probe\")\nend\non Heartbeat(dt)\n    table.insert(trace, \"inner tick\")\nend\nfunc _init()\n    table.insert(trace, \"inner init\")\nend\nfunc _ready()\n    table.insert(trace, \"inner ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"inner destroy\")\nend\n").unwrap();
     fs::write(
         root.join("src/Outer.mint"),
         "extends Component\nclassName Outer\nuse Inner\nrequires var trace: {string}\non PreStartup()\n    print(\"outer phase\")\nend\nfunc Read(): number\n    return hp\nend\non Heartbeat(dt)\n    table.insert(trace, \"outer tick\")\nend\nfunc _init()\n    table.insert(trace, \"outer init\")\nend\nfunc _ready()\n    table.insert(trace, \"outer ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"outer destroy\")\nend\n",
@@ -65,7 +65,7 @@ fn component_modules_build_with_nested_imports_and_maps() {
             .find(|(_, line)| line.contains("self.hp -= 1"))
             .unwrap();
         let column = body.find("self.hp -= 1").unwrap() + 1;
-        assert_eq!(map.lookup(line + 1, column).unwrap().0, 9);
+        assert_eq!(map.lookup(line + 1, column).unwrap().0, 10);
         let (line, body) = inner
             .lines()
             .enumerate()
@@ -75,7 +75,7 @@ fn component_modules_build_with_nested_imports_and_maps() {
             map.lookup(line + 1, body.find("error").unwrap() + 1)
                 .unwrap()
                 .0,
-            12
+            13
         );
         if persistent.is_some() {
             let dir = root.join(format!("{mode:?}"));

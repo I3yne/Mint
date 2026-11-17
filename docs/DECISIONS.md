@@ -1484,3 +1484,11 @@ non-scalar values are conservatively rejected, rather than silently allowing
 untracked in-place writes. Scalar value reads and host-required functions remain
 available. This is intentionally stricter than D099's intended read permission;
 proper alias/escape analysis should allow provably read-only table access later.
+
+## D110: Component tag and deferred descriptor forms
+
+Static component tags merge into a host's tag set, cloning inherited tables to
+avoid mutating parent classes. Dynamic/tracked tags on mixins are explicitly
+rejected rather than silently dropped; declare them on hosts until integration
+is implemented. Descriptor static methods and static/ready fields likewise
+remain guarded rather than emitting incorrect semantics.

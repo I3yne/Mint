@@ -179,6 +179,24 @@ Use `else` when the alternatives are not exhaustive. Exhaustive enum matches are
 
 Mint imports built-ins when referenced: `Timer.after(seconds, callback)`, `Timer.every(seconds, callback)` (handles support `Cancel`/`Destroy`); `Spring.new(initial, stiffness, damping)` with `Target`, `Position` and `Step(dt)`; `TweenHelper.play(instance, info, goals, maid?)`; `TableUtil` clone/merge/freeze/deepClone/deepFreeze. Timers use a shared Heartbeat, fire on the first frame at or after their delay (never before it), and repeating callbacks run at most once per frame. Timer deadlines are measured with `os.clock`, so a slow frame delays a callback but never makes it fire early. Note that Roblox Studio starves Heartbeat for the first few seconds of a Play session (gaps of 1–2 s), which delays *any* frame-driven timer, including `task.delay`; measure after Play has settled.
 
+### Component mixins
+
+A reusable mixin declares `extends Component`; a host composes it with `use Health`
+(or `use "./Health"`). Components can use other components, to depth two.
+Declare `requires var hp: number` or `requires func Die()` for host members;
+types must match and public member collisions are errors. Component defaults,
+signals and static tags belong to each host; private fields are namespaced.
+Component init/ready hooks run before the host in use order; destruction runs
+host-first and components in reverse. RunService handlers share the host batch,
+with component callbacks first. Phase handlers are module-level, not per-instance.
+Components cannot be constructed, subclassed, or declare replicated fields.
+A component may read a scalar required replicated field but must call a host
+function to write it; mutable required replicated values and escaping `self` are
+conservatively rejected to prevent untracked alias writes (D109). Static/ready
+component fields, static methods, and dynamic/tracked component tags are not yet
+supported; declare them on the host instead. This mixin is distinct from the
+`@component` tagged-instance plugin below.
+
 Enable `plugins = input, component` in `mint.config`. Client-only `Input.bind(action, inputs, touchButton?)` accepts `{EnumItem}`, with `rebind`, `unbind`, `getBindings`, `touchButton`, `keyLabel`, `clear`, and action signals such as `on Input.Attack(pressed: boolean)`. An action's signal fires `true` once per observed press and `false` once per press that ends, so presses and releases always pair: binding emits nothing, a `Cancel` with no press behind it (unbind, focus loss, a `None` input) emits nothing, and rebind/unbind/clear while pressed emit one release before the binding goes away (D050). `@component("Tag")` on a class with public `_init(instance: Instance)` creates and destroys objects with CollectionService tags; `ComponentService.get(class, instance)` retrieves one. Plugin descriptors can add annotations, fields, modules and lifecycle templates; see `plugins/` and D036–D041. `@remote` and `@replicated` need `plugins = replication`; see the replicated fields section for the supported rules.
 
 ## Remotes

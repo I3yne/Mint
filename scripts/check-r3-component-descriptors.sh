@@ -26,6 +26,11 @@ if R3_SCHEDULER_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_generat
 fi
 grep -E 'assertion failed|attempt to' "$tmp/scheduler-control.log" >/dev/null || { cat "$tmp/scheduler-control.log" >&2; exit 1; }
 echo 'generated scheduler join mutation detected'
+if R3_TAG_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_generated.test.luau >"$tmp/tag-control.log" 2>&1; then
+  echo 'generated component tag mutation unexpectedly passed' >&2; exit 1
+fi
+grep -F 'nested component tag is merged' "$tmp/tag-control.log" >/dev/null || { cat "$tmp/tag-control.log" >&2; exit 1; }
+echo 'generated tag mutation detected'
 if R3_PHASE_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_generated.test.luau >"$tmp/phase-control.log" 2>&1; then
   echo 'generated phase registration mutation unexpectedly passed' >&2; exit 1
 fi

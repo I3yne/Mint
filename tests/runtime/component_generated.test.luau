@@ -32,6 +32,9 @@ for _, mode in { "Debug", "Release" } do
         innerSource, count = string.gsub(innerSource, "%.HpChanged:Fire", ".HpChanged:Ignore")
         assert(count == 1, "reactive mutation must apply once")
     end
+    if process.env.R3_TAG_CONTROL == "1" then
+        local n; innerSource, n = string.gsub(innerSource, '%["Vital"%] = true, ', ''); assert(n == 1)
+    end
     local inner = loadModule(innerSource, {}, "@Inner.luau")
     local outer = loadModule(fs.readFile(root .. "/" .. mode .. "/Outer.luau"), { ["./Inner"] = inner })
     local host = Mint.class("Host", nil)
@@ -92,6 +95,7 @@ for _, mode in { "Debug", "Release" } do
     assert(table.concat(phaseTrace, ",") == "inner phase,outer phase,host phase")
     table.clear(phaseTrace)
     local unit = hero.new()
+    assert(unit:HasTag("Vital"), "nested component tag is merged into host")
     assert(table.concat(unit.trace, ",") == "inner init,outer init,host init,inner ready,outer ready,host ready")
     assert(unit:Read() == 100)
     unit:Damage()

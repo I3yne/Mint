@@ -90,6 +90,12 @@ end
 function Mint.use(host: any, component: any)
     assert(type(host) == "table" and type(component) == "table", "Mint.use expects a host and component descriptor")
     for _, child in component.__components or {} do Mint.use(host, child) end
+    if component.__tags and next(component.__tags) then
+        local tags = table.clone((rawget(host, "__tags") :: any) or {})
+        for tag in component.__tags do tags[tag] = true end
+        host.__tags = tags
+    end
+
     local components: any = rawget(host, "__components")
     if not components then components = {}; rawset(host, "__components", components) end
     local methods: any = rawget(host, "__methods")

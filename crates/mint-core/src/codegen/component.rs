@@ -148,6 +148,16 @@ pub(super) fn emit_basic(
         .filter(|m| m.kind == MethodKind::Private)
         .map(|m| m.name.clone())
         .collect();
+    if schema.dynamic_tags || !schema.tracked_tags.is_empty() {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "dynamic or tracked tags are not supported on Component mixins",
+            "declare dynamic or tracked tags on the host instead",
+        ));
+    }
     if class.functions.iter().any(|f| f.kind == MethodKind::Static)
         || schema.fields.iter().any(|f| f.ready || f.is_static)
         || (!schema.signals.is_empty() && signal_require.is_none())
@@ -632,6 +642,14 @@ pub(super) fn emit_basic(
         }
         tail.push_str("end\n");
     }
+    tail.push_str("__component.__tags = { ");
+    for tag in &schema.tags {
+        tail.push_str(&format!(
+            "[{}] = true, ",
+            serde_json::to_string(tag).expect("tag string")
+        ));
+    }
+    tail.push_str("}\n");
     tail.push_str("__component.__phases = { ");
     for (phase, callback) in &phases {
         tail.push_str(&format!("{phase} = __component.{callback}, "));

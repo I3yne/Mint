@@ -2267,6 +2267,16 @@ is already rejected MINT0201 by existing language rules. NEXT: finish T3
 acceptance checklist (include generated traceback-map control and documentation),
 run full milestone gate only after criteria met, and immediately start T4.
 
+Resume point: T3 sub-step 2 in progress; sub-step 1 last complete. Static
+component tags now merge onto hosts (including nested components) and survive
+inheritance safely; generated debug/release tests and tag-deletion control pass
+along with both analyzers. Unsupported dynamic/tracked component tags are now
+rejected rather than silently ignored (D110); static/ready fields and static
+methods remain explicitly guarded. Component checks added to check-all, not yet
+run as T3 acceptance remains incomplete. NEXT: add goldens and arena replicated
+host/function example; check guarded forms and inheritance/phase behavior, then
+close T3 checklist and full gate before starting T4.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
@@ -2275,3 +2285,6 @@ run full milestone gate only after criteria met, and immediately start T4.
 - Simplified: Component reads of non-scalar required replicated fields are
   rejected to prevent undetected mutation via aliases (D109). Implement sound
   alias/escape analysis and allow provably read-only table access after T9.
+- Deferred: component dynamic/tracked tags, static methods, static/ready fields
+  are explicitly rejected (D110); implement descriptor and host lifecycle/type
+  integration with tests after T9. Static tags already work.
