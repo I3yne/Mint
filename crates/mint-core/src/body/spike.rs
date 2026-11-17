@@ -1108,3 +1108,190 @@ pub fn free_references(
     }
     Ok(unique.into_values().collect())
 }
+
+/// Locate safe statement-branch narrowing insertions in a preprocessed body.
+/// All assignments in nested closures/blocks count conservatively: introducing a
+/// shadow when a closure writes the outer binding would change program behavior.
+pub(crate) fn narrowing_edits(
+    lowered: &crate::body::prepass::Prepass,
+    params: &[ParamSpec],
+    types: &[&str],
+) -> (Vec<crate::body::prepass::Edit>, Vec<usize>) {
+    use full_moon::ast::{Assignment, Block, CompoundAssignment, Expression, If, Var};
+    #[derive(Default)]
+    struct Scan {
+        branches: Vec<(usize, usize, usize, usize)>,
+        writes: Vec<(String, usize)>,
+    }
+    fn branch(
+        out: &mut Vec<(usize, usize, usize, usize)>,
+        condition: &Expression,
+        then_token: &TokenReference,
+        block: &Block,
+    ) {
+        if let (Some((start, end)), Some((_, block_end))) = (range_of(condition), range_of(block)) {
+            out.push((
+                start,
+                end,
+                then_token.token().end_position().bytes(),
+                block_end,
+            ));
+        }
+    }
+    impl Visitor for Scan {
+        fn visit_if(&mut self, node: &If) {
+            branch(
+                &mut self.branches,
+                node.condition(),
+                node.then_token(),
+                node.block(),
+            );
+            for other in node.else_if().into_iter().flatten() {
+                branch(
+                    &mut self.branches,
+                    other.condition(),
+                    other.then_token(),
+                    other.block(),
+                );
+            }
+        }
+        fn visit_assignment(&mut self, node: &Assignment) {
+            for var in node.variables() {
+                if let Var::Name(name) = var {
+                    self.writes.push((
+                        name.token().to_string(),
+                        name.token().start_position().bytes(),
+                    ));
+                }
+            }
+        }
+        fn visit_function_declaration(&mut self, node: &ast::FunctionDeclaration) {
+            let name = node.name();
+            if name.names().len() == 1 && name.method_name().is_none() {
+                if let Some(token) = name.names().iter().next() {
+                    self.writes.push((
+                        token.token().to_string(),
+                        token.token().start_position().bytes(),
+                    ));
+                }
+            }
+        }
+        fn visit_compound_assignment(&mut self, node: &CompoundAssignment) {
+            if let Var::Name(name) = node.lhs() {
+                self.writes.push((
+                    name.token().to_string(),
+                    name.token().start_position().bytes(),
+                ));
+            }
+        }
+    }
+    let header = format!(
+        "local function __mint_body({}) ",
+        params
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let wrapped = format!("{header}{}\nend\n", lowered.text);
+    let Ok(ast) = parse(&wrapped) else {
+        return (vec![], vec![]);
+    };
+    let mut collector = ResolverCollector::default();
+    collector.visit_ast(&ast);
+    let mut scan = Scan::default();
+    scan.visit_ast(&ast);
+    let mut edits = Vec::new();
+    let mut warnings = Vec::new();
+    for (start, end, insert, block_end) in scan.branches {
+        let Some(relative) = start.checked_sub(header.len()) else {
+            continue;
+        };
+        let original_start = lowered.original_offset(relative);
+        let Some(is_edit) = lowered
+            .stages
+            .first()
+            .and_then(|stage| stage.iter().find(|e| e.start == original_start))
+        else {
+            continue;
+        };
+        let Some((class, operand)) = is_edit.replacement.split_once(".is(") else {
+            continue;
+        };
+        let Some(name) = operand.strip_suffix(')') else {
+            continue;
+        };
+        if !crate::config::valid_identifier(name)
+            || !types.contains(&class)
+            || wrapped[start..end] != is_edit.replacement
+        {
+            continue;
+        }
+        let local = collector.bindings.iter().any(|b| {
+            b.name == name
+                && b.scope_start <= start
+                && start <= b.scope_end
+                && b.activation <= start
+        });
+        let type_shadowed = collector.bindings.iter().any(|b| {
+            b.name == class
+                && b.scope_start <= start
+                && start <= b.scope_end
+                && b.activation <= start
+        });
+        if !local || type_shadowed {
+            continue;
+        }
+        if scan
+            .writes
+            .iter()
+            .any(|(n, pos)| n == name && insert <= *pos && *pos <= block_end)
+        {
+            warnings.push(original_start);
+        } else if let Some(pos) = insert.checked_sub(header.len()) {
+            edits.push(crate::body::prepass::Edit {
+                start: pos,
+                end: pos,
+                replacement: format!(" local {name} = {name} :: {class};"),
+            });
+        }
+    }
+    edits.sort_by_key(|e| e.start);
+    (edits, warnings)
+}
+
+#[cfg(test)]
+mod narrowing_tests {
+    use super::*;
+    #[test]
+    fn unsafe_and_unavailable_narrowing_is_skipped() {
+        let body = "\nif x is Enemy then\n local f = function() x += 1 end\nend\nif x is Replica then print(x) end\nif y is Enemy then print(y) end\n";
+        let lowered =
+            crate::body::prepass::transform(std::path::Path::new("a.mint"), body, body, 0).unwrap();
+        let params = [ParamSpec {
+            name: "x".into(),
+            source_location: None,
+        }];
+        let (edits, warnings) = narrowing_edits(&lowered, &params, &["Enemy"]);
+        assert!(edits.is_empty());
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn recognizes_scoped_is_and_rejects_writes_and_ordinary_calls() {
+        let body = "\nif x is Enemy then\n print(x)\nelseif x is Damageable then\n x = nil\nend\nif Enemy.is(x) then print(x) end\nif y is Enemy then print(y) end\n";
+        let mut lowered =
+            crate::body::prepass::transform(std::path::Path::new("a.mint"), body, body, 0).unwrap();
+        let params = [ParamSpec {
+            name: "x".into(),
+            source_location: None,
+        }];
+        let (edits, warnings) = narrowing_edits(&lowered, &params, &["Enemy", "Damageable"]);
+        assert_eq!(edits.len(), 1, "{edits:?}");
+        assert_eq!(warnings.len(), 1);
+        lowered.append_edits(edits);
+        assert!(lowered.text.contains("then local x = x :: Enemy;"));
+        assert!(!lowered.text.contains("local x = x :: Damageable"));
+        assert_eq!(lowered.text.lines().count(), body.lines().count());
+    }
+}

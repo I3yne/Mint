@@ -8,7 +8,7 @@ use super::*;
     clippy::too_many_arguments,
     reason = "System emitter is being integrated incrementally"
 )]
-pub(super) fn emit_basic(
+pub(super) fn emit_basic_with_types(
     path: &Path,
     source: &str,
     class: &ParsedClass,
@@ -20,6 +20,7 @@ pub(super) fn emit_basic(
     enums: &[(String, Vec<String>)],
     debug: bool,
     replication: Option<(&crate::replication::ReplicatedClass, &str)>,
+    narrow_types: &[&str],
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
     let name = &schema.name;
@@ -341,7 +342,7 @@ pub(super) fn emit_basic(
             .filter(|(name, _)| !shadowed.contains(name))
             .cloned()
             .collect::<Vec<_>>();
-        let lowered = prepass::transform_with_enums(
+        let mut lowered = prepass::transform_with_enums(
             path,
             body_source,
             source,
@@ -349,6 +350,8 @@ pub(super) fn emit_basic(
             &visible_enums,
             debug,
         )?;
+        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &params, narrow_types);
+        lowered.append_edits(narrowing);
         let wrapped = format!("\n{}", lowered.text);
         let (output, body_edits) = resolve_body_with_context_edits(
             &wrapped,
@@ -880,6 +883,37 @@ pub(super) fn emit_basic(
     out.push_str(&end);
     mapping.extend(std::iter::repeat_n(source.len(), end.len()));
     Ok((out, mapping))
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn emit_basic(
+    path: &Path,
+    source: &str,
+    class: &ParsedClass,
+    imports: &[Import<'_>],
+    inferred_services: &[&str],
+    signal_require: Option<&str>,
+    maid_require: Option<&str>,
+    reactive_systems: &[ReactiveSystem<'_>],
+    enums: &[(String, Vec<String>)],
+    debug: bool,
+    replication: Option<(&crate::replication::ReplicatedClass, &str)>,
+) -> Result<(String, Vec<usize>)> {
+    emit_basic_with_types(
+        path,
+        source,
+        class,
+        imports,
+        inferred_services,
+        signal_require,
+        maid_require,
+        reactive_systems,
+        enums,
+        debug,
+        replication,
+        &[],
+    )
 }
 
 #[cfg(test)]

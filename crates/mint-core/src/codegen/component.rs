@@ -86,7 +86,7 @@ pub struct ComponentImport<'a> {
     clippy::too_many_arguments,
     reason = "descriptor emitter is integrated incrementally with explicit project context"
 )]
-pub(super) fn emit_basic(
+pub(super) fn emit_basic_with_types(
     path: &Path,
     source: &str,
     class: &ParsedClass,
@@ -96,6 +96,7 @@ pub(super) fn emit_basic(
     signal_require: Option<&str>,
     enums: &[(String, Vec<String>)],
     debug: bool,
+    narrow_types: &[&str],
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
     let component_name = schema.class_name.as_deref().unwrap_or(&schema.name);
@@ -273,7 +274,9 @@ pub(super) fn emit_basic(
             static_context: is_phase,
             ..context
         };
-        let lowered = prepass::transform(path, &source[f.body.clone()], source, f.body.start)?;
+        let mut lowered = prepass::transform(path, &source[f.body.clone()], source, f.body.start)?;
+        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &params, narrow_types);
+        lowered.append_edits(narrowing);
         let (wrapped, body_edits) = resolve_body_with_context_edits(
             &format!("\n{}", lowered.text),
             &function_context,
@@ -678,6 +681,33 @@ pub(super) fn emit_basic(
     out.push_str(&tail);
     mapping.extend(std::iter::repeat_n(source.len(), tail.len()));
     Ok((out, mapping))
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn emit_basic(
+    path: &Path,
+    source: &str,
+    class: &ParsedClass,
+    imports: &[Import<'_>],
+    components: &[ComponentImport<'_>],
+    inferred_services: &[&str],
+    signal_require: Option<&str>,
+    enums: &[(String, Vec<String>)],
+    debug: bool,
+) -> Result<(String, Vec<usize>)> {
+    emit_basic_with_types(
+        path,
+        source,
+        class,
+        imports,
+        components,
+        inferred_services,
+        signal_require,
+        enums,
+        debug,
+        &[],
+    )
 }
 
 #[cfg(test)]

@@ -147,6 +147,13 @@
     "example": "f(x) is Character"
   },
   {
+    "code": "MINT0331",
+    "title": "Narrowing skipped for assigned variable",
+    "explanation": "A branch assigns to the tested local or parameter, so introducing a narrowed shadow could change program behavior.",
+    "fix": "Use a separate local for the narrowed value or avoid assigning the tested variable in the branch.",
+    "example": "if x is Enemy then x = nil end"
+  },
+  {
     "code": "MINT0401",
     "title": "Field type cannot be inferred",
     "explanation": "Mint cannot infer a field\u2019s exported type from its initializer.",

@@ -2764,6 +2764,16 @@ tests. No open analyzer failures; T7 remains wholly unfinished and no T7 gate
 has run. Afterwards perform remaining T7 sections and proceed through T9; Studio
 remains deferred by explicit owner instruction.
 
+T7 narrowing sub-step substantially implemented (uncommitted at time of this
+note): same-line mapped class/interface shadows for if/elseif in class, System
+and component emitters; conservative branch and nested closure assignment scan,
+MINT0331 warning/catalog, source-map and position tests, debug/release goldens,
+both Roblox solvers and analyzer mutation control. Replica/system/component
+*targets* excluded. Targeted interface/binding suites and clippy pass. NEXT:
+finish narrowing safety review (file-scope type shadowing and replica generated
+negative fixture), rerun targeted tests, then T7 error-code catalog audit, Windows,
+extension and docs; do not run full gate until all T7 acceptance is met.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

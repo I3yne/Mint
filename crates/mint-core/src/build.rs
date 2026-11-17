@@ -1234,6 +1234,26 @@ pub fn build_report_with_mode(
                 })
             })
             .collect::<Vec<_>>();
+        let mut narrow_types = import_ids
+            .iter()
+            .filter_map(|&other| {
+                let candidate = &parsed[other];
+                ((candidate.header.kind == crate::parser::FileKind::Interface
+                    || (candidate.header.kind == crate::parser::FileKind::Class
+                        && !candidate.header.schema.is_system()
+                        && !candidate.header.schema.is_component()))
+                    && opposite_module(other, class.header.schema.side).is_none())
+                .then_some(candidate.header.schema.class_name.as_deref())
+                .flatten()
+            })
+            .collect::<Vec<_>>();
+        narrow_types.extend(interfaces.iter().map(|import| import.name));
+        if !class.header.schema.is_system()
+            && !class.header.schema.is_component()
+            && let Some(name) = class.header.schema.class_name.as_deref()
+        {
+            narrow_types.push(name);
+        }
         let target = output_path(id);
         let mut map_path = cache
             .join("maps")
@@ -1296,6 +1316,7 @@ pub fn build_report_with_mode(
                             builtins: &builtin_imports,
                             components: &components,
                             interfaces: &interfaces,
+                            narrow_types: &narrow_types,
                             parent_has_interfaces,
                             resolved_schema: Some(&parsed[id].header.schema),
                             component_members: &component_members,
@@ -1401,6 +1422,12 @@ pub fn build_report_with_mode(
                 map,
             }
         };
+        warnings.extend(codegen::narrowing_warnings(
+            path,
+            source,
+            class,
+            &narrow_types,
+        ));
         warnings.extend(codegen::initialization_warnings(path, source, class));
         let artifact = serde_json::to_vec(&entry).expect("artifact serializes");
         outputs.push((target, entry.output.into_bytes()));

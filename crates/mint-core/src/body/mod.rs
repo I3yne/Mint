@@ -1,7 +1,7 @@
 //! Body parsing and name resolution. The original spike remains in spikes/.
 pub(crate) mod reactive;
 pub(crate) mod replication;
-mod spike;
+pub(crate) mod spike;
 mod syntax;
 mod type_refs;
 pub use spike::{

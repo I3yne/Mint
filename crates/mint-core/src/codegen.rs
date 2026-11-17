@@ -455,6 +455,47 @@ fn resolve_expression(
 
 /// Warn when a non-optional instance field has neither a default nor a
 /// syntactically visible assignment in its own `_init` body.
+pub fn narrowing_warnings(
+    path: &Path,
+    source: &str,
+    class: &ParsedClass,
+    types: &[&str],
+) -> Vec<Diagnostic> {
+    let mut warnings = Vec::new();
+    for function in &class.functions {
+        let body = &source[function.body.clone()];
+        let params = function
+            .params
+            .iter()
+            .map(|p| ParamSpec {
+                name: p.name.clone(),
+                source_location: None,
+            })
+            .collect::<Vec<_>>();
+        if let Ok(lowered) = prepass::transform(path, body, source, function.body.start) {
+            let (_, offsets) = crate::body::spike::narrowing_edits(&lowered, &params, types);
+            for offset in offsets {
+                warnings.push(
+                    Diagnostic::error(
+                        "MINT0331",
+                        path,
+                        source,
+                        Span::new(
+                            source,
+                            function.body.start + offset,
+                            function.body.start + offset + 1,
+                        ),
+                        "narrowing skipped because the branch assigns to the tested variable",
+                        "use a separate local for the value or avoid assigning the tested variable",
+                    )
+                    .warning(),
+                );
+            }
+        }
+    }
+    warnings
+}
+
 pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -> Vec<Diagnostic> {
     use full_moon::{
         ast::{Assignment, Var},
@@ -771,6 +812,7 @@ pub struct Runtime<'a> {
     pub builtins: &'a [Import<'a>],
     pub components: &'a [ComponentImport<'a>],
     pub interfaces: &'a [Import<'a>],
+    pub narrow_types: &'a [&'a str],
     pub parent_has_interfaces: bool,
     pub resolved_schema: Option<&'a crate::schema::ClassSchema>,
     pub component_members: &'a [&'a ParsedClass],
@@ -856,7 +898,7 @@ pub fn compile_project(
             facade: item.facade,
             replica: item.replica,
         }));
-        let (output, offsets) = component::emit_basic(
+        let (output, offsets) = component::emit_basic_with_types(
             path,
             source,
             &class,
@@ -866,6 +908,7 @@ pub fn compile_project(
             runtime.signal_require,
             runtime.enums,
             runtime.debug,
+            runtime.narrow_types,
         )?;
         return Ok((output, class, offsets));
     }
@@ -908,7 +951,7 @@ pub fn compile_project(
                 replica: false,
             });
         }
-        let (output, offsets) = system::emit_basic(
+        let (output, offsets) = system::emit_basic_with_types(
             path,
             source,
             &class,
@@ -920,6 +963,7 @@ pub fn compile_project(
             runtime.enums,
             runtime.debug,
             runtime.replicated.zip(runtime.replication_require),
+            runtime.narrow_types,
         )?;
         return Ok((output, class, offsets));
     }
@@ -1919,7 +1963,7 @@ pub fn compile_project(
             });
         }
         let preliminary = prepass::transform(path, body, source, f.body.start)?;
-        let lowered = if let Some(runtime) = &runtime {
+        let mut lowered = if let Some(runtime) = &runtime {
             let mut shadowed = file_locals_before(&class, source, f.header.start);
             if let Ok(bound) =
                 crate::body::bound_names(&format!("\n{}", preliminary.text), &specs, f.line)
@@ -1936,6 +1980,12 @@ pub fn compile_project(
         } else {
             preliminary
         };
+        let mut narrow_types = vec![name.as_str()];
+        if let Some(runtime) = &runtime {
+            narrow_types.extend(runtime.narrow_types.iter().copied());
+        }
+        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &specs, &narrow_types);
+        lowered.append_edits(narrowing);
         let wrapped_body = format!("\n{}", lowered.text);
         if !dynamic_tags
             && let Ok(calls) = crate::body::self_method_calls(&wrapped_body, &specs, f.line)
@@ -3617,6 +3667,7 @@ mod tests {
             builtins: &[],
             components: &[],
             interfaces: &[],
+            narrow_types: &[],
             parent_has_interfaces: false,
             resolved_schema: None,
             component_members: &[],
@@ -3705,6 +3756,7 @@ mod tests {
             builtins: &[],
             components: &[],
             interfaces: &[],
+            narrow_types: &[],
             parent_has_interfaces: false,
             resolved_schema: None,
             component_members: &[],
