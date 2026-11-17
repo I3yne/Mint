@@ -86,6 +86,7 @@ pub struct Config {
     pub replication_snapshot_chunk: usize,
     pub replication_max_batch_values: usize,
     pub replication_audit: f64,
+    pub replication_report: f64,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -121,6 +122,7 @@ impl Default for Config {
             replication_snapshot_chunk: 50,
             replication_max_batch_values: 2000,
             replication_audit: 5.0,
+            replication_report: 0.0,
         }
     }
 }
@@ -342,6 +344,13 @@ impl Config {
                         "use a positive value count",
                     ),
                 },
+                "replicationReport" => match value.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n >= 0.0 => c.replication_report = n,
+                    _ => bad(
+                        "replicationReport must be zero or positive".into(),
+                        "use seconds, or 0 to disable reporting",
+                    ),
+                },
                 "replicationAudit" => match value.parse::<f64>() {
                     // 0 disables the auditor, which is a legitimate choice for a
                     // debug build that wants the cost measurement without it.
@@ -517,6 +526,23 @@ mod tests {
             assert_eq!((errors.0[0].span.line, errors.0[0].span.column), (1, 1));
         }
     }
+    #[test]
+    fn replication_report_interval_defaults_off_and_rejects_invalid_values() {
+        let path = Path::new("mint.config");
+        assert_eq!(Config::parse(path, "").unwrap().0.replication_report, 0.0);
+        assert_eq!(
+            Config::parse(path, "replicationReport = 2.5\n")
+                .unwrap()
+                .0
+                .replication_report,
+            2.5
+        );
+        for value in ["-1", "NaN", "inf"] {
+            let error = Config::parse(path, &format!("replicationReport = {value}\n")).unwrap_err();
+            assert_eq!((error.0[0].code, error.0[0].span.line), ("MINT0001", 1));
+        }
+    }
+
     #[test]
     fn native_scheduler_is_opt_in_and_parsed() {
         let (c, d) = Config::parse(Path::new("mint.config"), "nativeScheduler = true\n").unwrap();

@@ -2712,6 +2712,16 @@ NEXT: test mixed/snapshot/destroy/report-clock edges and costs, implement valida
 replicationReport config and debug timer, document approximation, Studio probe;
 T6 acceptance/full gate remain outstanding.
 
+Resume point: T6 sub-step 2 ongoing. Added validated `replicationReport` config
+(default 0), generated bootstrap option only in debug when enabled, and a debug
+Heartbeat report printer. Config invalid-value/default test, generated debug vs
+release bootstrap test, timer off/release/debug tests and 742 replication checks
+pass. Both Roblox analyzer solvers pass T5 fixture after resolving a Luau
+`string.format` type issue; core clippy clean. NEXT: verify report snapshot and
+multiple-player counts, cost accounting accuracy and mutation controls, document
+estimator/rate semantics and build Studio measurement probe; T6 full gate only
+when acceptance is met.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

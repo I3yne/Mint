@@ -20,7 +20,7 @@ fn binding_project_builds_in_both_modes() {
     for target in [BuildTarget::Lune, BuildTarget::Roblox] {
         for mode in [Mode::Debug, Mode::Release] {
             for bootstrap in [false, true] {
-                fs::write(root.join("mint.config"), format!("src = src\nout = out\ncache = .mint\nbootstrap = {bootstrap}\ndefaultSide = shared\nplugins = replication\n")).unwrap();
+                fs::write(root.join("mint.config"), format!("src = src\nout = out\ncache = .mint\nbootstrap = {bootstrap}\ndefaultSide = shared\nplugins = replication\nreplicationReport = 2.5\n")).unwrap();
                 build_report_with_mode(&root, target, Some(mode))
                     .unwrap_or_else(|e| panic!("{target:?} {mode:?} {bootstrap}: {e:?}"));
                 let view = fs::read_to_string(root.join("out/client/View.luau")).unwrap();
@@ -44,6 +44,7 @@ fn binding_project_builds_in_both_modes() {
                         boot.find("Mint.runPhases").unwrap()
                             < boot.find("Replication.start").unwrap()
                     );
+                    assert_eq!(boot.contains("report = 2.5"), mode == Mode::Debug);
                 }
                 if persistent.is_some() && !bootstrap {
                     let dir = root.join(format!("{target:?}{mode:?}"));

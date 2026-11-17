@@ -80,7 +80,7 @@ end
 -- its own `require`, `script`, `warn` and `task`, so module state cannot leak
 -- between cases and every warning can be captured.
 local function loadRuntime(isServer, debug)
-    local state = { warnings = {}, fired = {}, now = 0 }
+    local state = { warnings = {}, fired = {}, reports = {}, now = 0 }
     local Services = (function()
         local chunk = assert(loadstring(fs.readFile("runtime/Services.luau"), "@Services"))
         setfenv(chunk, setmetatable({}, { __index = getfenv() }))
@@ -181,6 +181,7 @@ local function loadRuntime(isServer, debug)
             end,
             task = Task,
             time = function() return state.now end,
+            print = function(message) table.insert(state.reports, message) end,
             warn = warnFn,
             -- Lune has no Instance global; the fake tree is what the runtime
             -- parents its remote into.
@@ -1521,6 +1522,18 @@ do
     equal(cr.opsPerSecond, 1, "client counts create and update")
     equal(cr.estimatedBytesPerSecond, 44, "client estimates create plus update bytes")
     check(cr.applyMicros >= 0, "client apply cost is recorded")
+end
+
+print("R3 debug report timer is opt-in")
+for _, enabled in { false, true } do
+    local server, env = loadRuntime(true, enabled)
+    server.describe(7, "Enemy", {"hp"}, 20)
+    server.start({audit = 0, report = 1})
+    env.now = 0.5; env.flush(0.5)
+    equal(#env.reports, 0, "report waits for interval")
+    env.now = 1; env.flush(0.5)
+    equal(#env.reports, if enabled then 1 else 0, "only debug emits periodic report")
+    if enabled then check(string.find(env.reports[1], "Enemy objects=0", 1, true) ~= nil, "report prints class and counters") end
 end
 
 print(string.format("%d checks, %d failed", checks, failures))

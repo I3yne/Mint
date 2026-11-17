@@ -1871,9 +1871,16 @@ pub fn build_report_with_mode(
                 // The config value is the project-wide default; a class-level
                 // `@replicated(chunk = n)` overrides it per class, which the
                 // runtime applies from each class's own descriptor.
+                let report = if config.mode == crate::config::Mode::Debug
+                    && config.replication_report > 0.0
+                {
+                    format!(", report = {}", config.replication_report)
+                } else {
+                    String::new()
+                };
                 replication_start = Some(format!(
                     "Replication.start({{ folder = \"{folder}\", chunk = {chunk}, \
-                     rate = {rate}, maxBatchValues = {max_values}, audit = {audit} }})\n",
+                     rate = {rate}, maxBatchValues = {max_values}, audit = {audit}{report} }})\n",
                     folder = remote_config.folder,
                     chunk = config.replication_snapshot_chunk,
                     rate = config.replication_rate,

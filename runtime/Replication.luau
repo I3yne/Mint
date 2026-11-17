@@ -887,6 +887,19 @@ function Replication.start(options: any?)
         end)
         Replication.sendReady()
     end
+    local reportInterval = if options then options.report or 0 else 0
+    if debug and reportInterval > 0 then
+        local elapsed = 0
+        connections[#connections + 1] = RunService.Heartbeat:Connect(function(dt: number)
+            elapsed += dt or 0
+            if elapsed < reportInterval then return end
+            elapsed %= reportInterval
+            local report: {[string]: any} = (Replication :: any).report()
+            for name, row in report do
+                print((string.format :: any)("[mint replication] %s objects=%d ops/s=%.2f values/s=%.2f estimatedBytes/s=%.2f flush_us=%.2f apply_us=%.2f", name, row.objects, row.opsPerSecond, row.valuesPerSecond, row.estimatedBytesPerSecond, row.flushMicros, row.applyMicros))
+            end
+        end)
+    end
 end
 
 ---------------------------------------------------------------------------
