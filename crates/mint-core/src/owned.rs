@@ -18,7 +18,47 @@ pub(crate) fn resolve(
         .filter_map(|c| c.schema.class_name.clone())
         .collect();
     let class_refs: Vec<&str> = class_names.iter().map(String::as_str).collect();
-    for id in 0..parsed.len() {
+    // Resolve delegate providers before dependents, independent of file order.
+    // A direct ownership cycle would recursively construct forever at runtime.
+    let mut waiting: Vec<usize> = (0..parsed.len())
+        .filter(|id| {
+            !parsed[*id].header.schema.owned_fields.is_empty()
+                && !parsed[*id].header.schema.is_system()
+                && !parsed[*id].header.schema.is_component()
+        })
+        .collect();
+    let mut ordered = Vec::new();
+    while !waiting.is_empty() {
+        let next = waiting.iter().position(|id| {
+            let schema = &parsed[*id].header.schema;
+            !schema.owned_fields.iter().any(|owned| {
+                let init = parsed[*id]
+                    .fields
+                    .iter()
+                    .find(|field| field.name == owned.name)
+                    .and_then(|field| field.initializer.as_deref());
+                let target = init
+                    .and_then(|init| crate::codegen::infer_type(init, &class_refs, &[]))
+                    .and_then(|name| index.resolve(&name, &schema.side));
+                target.is_some_and(|target| waiting.contains(&target))
+            })
+        });
+        let Some(next) = next else {
+            let id = waiting[0];
+            let owned = &parsed[id].header.schema.owned_fields[0];
+            return Err(Diagnostic::error(
+                "MINT1315",
+                &inputs[id].0,
+                &inputs[id].1,
+                Span::at_line_column(&inputs[id].1, owned.line, owned.column),
+                "owned field construction cycle",
+                "break the ownership cycle",
+            )
+            .into());
+        };
+        ordered.push(waiting.remove(next));
+    }
+    for id in ordered {
         let schema = &parsed[id].header.schema;
         if schema.is_system() || schema.is_component() {
             continue;
@@ -144,6 +184,28 @@ mod tests {
     fn source(path: &str, text: &str) -> (std::path::PathBuf, String) {
         (path.into(), text.into())
     }
+    #[test]
+    fn nested_delegates_resolve_regardless_of_file_order_and_cycles_fail() {
+        let outer = source(
+            "Outer.mint",
+            "className Outer\nhas middle := Middle.new() delegates Add\n",
+        );
+        let middle = source(
+            "Middle.mint",
+            "className Middle\nhas inventory := Inventory.new() delegates Add\n",
+        );
+        let inventory = source(
+            "Inventory.mint",
+            "className Inventory\nfunc Add(item: string): number\n return 1\nend\n",
+        );
+        let (_, parsed) = index_sources(&[outer, middle, inventory], Some(Side::Shared)).unwrap();
+        assert_eq!(parsed[0].header.schema.methods[0].name, "Add");
+        let first = source("A.mint", "className A\nhas other := B.new()\n");
+        let second = source("B.mint", "className B\nhas other := A.new()\n");
+        let error = index_sources(&[first, second], Some(Side::Shared)).unwrap_err();
+        assert_eq!(error.0[0].code, "MINT1315");
+    }
+
     #[test]
     fn delegate_types_are_imported_and_inherited_conflicts_rejected() {
         let item = source("Item.mint", "struct Item\nvalue: number\nend\n");

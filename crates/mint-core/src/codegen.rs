@@ -772,6 +772,7 @@ pub struct Runtime<'a> {
     pub components: &'a [ComponentImport<'a>],
     pub interfaces: &'a [Import<'a>],
     pub parent_has_interfaces: bool,
+    pub resolved_schema: Option<&'a crate::schema::ClassSchema>,
     pub component_members: &'a [&'a ParsedClass],
     pub own_component_members: &'a [&'a ParsedClass],
     pub parent_component_scheduler: bool,
@@ -807,6 +808,26 @@ pub fn compile_project(
     };
     if let Some(runtime) = &runtime {
         runtime.plugins.apply_fields(path, source, &mut class)?;
+    }
+    if let Some(resolved) = runtime.as_ref().and_then(|runtime| runtime.resolved_schema)
+        && !resolved.owned_fields.is_empty()
+    {
+        for field in &mut class.header.schema.fields {
+            if let Some(other) = resolved
+                .fields
+                .iter()
+                .find(|other| other.name == field.name)
+            {
+                field.type_name = other.type_name.clone();
+            }
+        }
+        for owned in &resolved.owned_fields {
+            for name in &owned.delegates {
+                if let Some(method) = resolved.methods.iter().find(|method| method.name == *name) {
+                    class.header.schema.methods.push(method.clone());
+                }
+            }
+        }
     }
     if class.header.schema.is_component() {
         let Some(runtime) = &runtime else {
@@ -1377,6 +1398,13 @@ pub fn compile_project(
             decl.initializer
                 .as_deref()
                 .and_then(|value| infer_type(value, &project_classes, &local_type_aliases))
+        });
+        let ty = ty.or_else(|| {
+            schema
+                .owned_fields
+                .iter()
+                .any(|owned| owned.name == field.name && owned.delegates.is_empty())
+                .then(|| "any".to_owned())
         });
         let Some(ty) = ty else {
             return Err(err(
@@ -3003,6 +3031,34 @@ pub fn compile_project(
             out.push_str(&format!("local __mint_batch_{index} = __mint_Scheduler.register(\"{event}\", 0, {name}, \"{method}\", {}, \"{schedule_identity}\")\n", runtime.as_ref().is_some_and(|runtime| runtime.debug)));
         }
     }
+    for owned in &schema.owned_fields {
+        for method_name in &owned.delegates {
+            let method = schema
+                .methods
+                .iter()
+                .find(|method| method.name == *method_name)
+                .expect("resolved delegated method");
+            let decl = param_decl(&method.params);
+            let comma = if decl.is_empty() { "" } else { ", " };
+            let args = method
+                .params
+                .iter()
+                .map(|parameter| parameter.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let returns = method.returns.as_deref().unwrap_or("()");
+            out.push_str(&format!("function {name}.{method_name}(self: {name}Internal{comma}{decl}): {returns}\n    return self.{}:{method_name}({args})\nend\n", owned.name));
+        }
+    }
+    if !schema.owned_fields.is_empty() {
+        let owned = schema
+            .owned_fields
+            .iter()
+            .map(|owned| format!("\"{}\"", owned.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("{name}.__ownedFields = {{ {owned} }}\n"));
+    }
     if used_as_parent {
         out.push_str(&format!(
             "function {name}.__fields(): any\n    return {{ {values} }}\nend\n"
@@ -3501,6 +3557,7 @@ mod tests {
             components: &[],
             interfaces: &[],
             parent_has_interfaces: false,
+            resolved_schema: None,
             component_members: &[],
             own_component_members: &[],
             parent_component_scheduler: false,

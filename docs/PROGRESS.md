@@ -2435,6 +2435,18 @@ forwarders and per-instance owned initializer/destruction (host hook first,
 owned before maid), handle inheritance/pooling/components, add real generated
 debug/release e2e and analyzer tests; only then T4 full gate.
 
+Resume point: T4 sub-steps 2/3 in progress; T3 full offline gate complete.
+Owned field build guard removed for ordinary classes. Typed delegate forwarders
+are emitted from resolved schemas, owned values are destroyed after all host
+hooks and before signal/maid cleanup, derived objects clean child then parent
+owned fields, and nested delegates resolve independent of file order; direct
+ownership cycles fail MINT1315. Generated debug/release host/subclass Lune tests,
+default parameters, cleanup mutation and both Roblox analyzers pass; interface
+and component runtime regressions pass. NEXT: test pooled+component composition,
+unknown signature aliases and cross-side errors, nested/default owner cases,
+error fixtures/goldens/docs, then T4 acceptance/full gate. `has` on Component or
+System still rejected; D111 records the delegated initializer restriction.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

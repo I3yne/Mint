@@ -234,22 +234,6 @@ pub fn build_report_with_mode(
     // side violations and inheritance cycles are detected before emitting files.
     let (mut index, parsed) =
         project_loader::index_sources_with_plugins(&inputs, config.default_side, &plugins)?;
-    if let Some((id, class)) = parsed
-        .iter()
-        .enumerate()
-        .find(|(_, class)| !class.header.schema.owned_fields.is_empty())
-    {
-        let owned = &class.header.schema.owned_fields[0];
-        return Err(Diagnostic::error(
-            "MINT0101",
-            &inputs[id].0,
-            &inputs[id].1,
-            crate::diagnostics::Span::at_line_column(&inputs[id].1, owned.line, owned.column),
-            "owned field code generation is not yet implemented",
-            "wait for has code generation before building",
-        )
-        .into());
-    }
     // Replication: build the transport-independent IR before emitting anything,
     // so a bad `@remote` fails the build without half-written output.
     let remote_enabled = config.plugins.iter().any(|name| name == "replication");
@@ -1282,6 +1266,7 @@ pub fn build_report_with_mode(
                             components: &components,
                             interfaces: &interfaces,
                             parent_has_interfaces,
+                            resolved_schema: Some(&parsed[id].header.schema),
                             component_members: &component_members,
                             own_component_members: &own_component_members,
                             parent_component_scheduler,

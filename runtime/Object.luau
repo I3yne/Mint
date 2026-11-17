@@ -62,6 +62,21 @@ function Object.Destroy(self: any)
     local parentHook: any = if type(parent) == "table" then rawget(parent :: any, "_destroy") else nil
     if type(parentHook) == "function" and parentHook ~= hook and not rawget(self, "__parentDestroyCalled") then (parentHook :: (any) -> ())(self) end
     rawset(self, "__parentDestroyCalled", nil)
+    -- Owned objects are destroyed after all class hooks, before signal/maid cleanup.
+    -- Clear each slot before invoking user code, so reentrant Destroy is safe.
+    local ownerClass: any = class
+    while type(ownerClass) == "table" do
+        local fields: any = rawget(ownerClass, "__ownedFields")
+        if fields then
+            for index = #fields, 1, -1 do
+                local field = fields[index]
+                local value: any = rawget(self, field)
+                rawset(self, field, nil)
+                if value ~= nil then value:Destroy() end
+            end
+        end
+        ownerClass = rawget(ownerClass, "__parent")
+    end
     local untrack: any = rawget(self, "__tagUnregister")
     if type(untrack) == "function" then (untrack :: (any) -> ())(self) end
     local unregister: any = rawget(self, "__unregister")
