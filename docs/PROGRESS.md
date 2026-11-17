@@ -1723,3 +1723,12 @@ Next: verify shutdown edge cases, scheduling override and bootstrap-disabled
 semantics; then finish lifecycle sub-step. Open: client Destroying-on-disconnect
 needs Studio verification and manual bootstrap lifecycle remains unsupported.
 Full T1 acceptance and gate remain pending.
+
+Resume point: T1 sub-step 3 lifecycle bootstrap; sub-step 2 last completed.
+Last finished: generated server integration now tests a System static Heartbeat
+handler ordered after an ordinary instance handler using real scheduler ranks;
+reversing emitted ranks fails the control. Debug/release, vendor-backed Lune
+execution and both analyzer solvers pass. Next: cover exception/time-limit cases
+through the real generated bootstrap, and decide how to support manual bootstrap
+without dropping lifecycle handlers before closing sub-step 3. Open: client script
+Destroying delivery needs Studio evidence; full T1 acceptance/gate remain pending.

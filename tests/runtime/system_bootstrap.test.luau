@@ -35,10 +35,14 @@ local function load(name)
     elseif name == "First" then path = root .. "/first-" .. mode .. ".luau"
     elseif name == "Last" then path = root .. "/last-" .. mode .. ".luau"
     elseif name == "Final" then path = root .. "/final-" .. mode .. ".luau"
+    elseif name == "Ticker" then path = root .. "/ticker-" .. mode .. ".luau"
     elseif name == "Classes" then path = root .. "/out/server/Classes.luau"
     elseif name == "SignalPlus" or name == "Trove" then path = root .. "/out/shared/Mint/vendor/" .. name .. ".luau"
     else path = root .. "/out/shared/Mint/" .. name .. ".luau" end
     local source = fs.readFile(path)
+    if name == "MintSchedule" and process.env.MINT_SYSTEM_BUILD_CONTROL == "rank" then
+        local count; source, count = string.gsub(source, "Ticker = 1, First = 2", "Ticker = 2, First = 1"); assert(count == 1)
+    end
     if name == "Bootstrap" and process.env.MINT_SYSTEM_BUILD_CONTROL == "scheduler" then
         local count; source, count = string.gsub(source, "__mint_scheduler%.registerStatic%(", "__mint_scheduler.registerStatic_DISABLED(")
         assert(count == 1)
@@ -60,8 +64,9 @@ load("Bootstrap")
 local first = load("First")
 assert(first.trace == "init,pre,ready,ready-end,startup,dependent,post,", "startup ordering: " .. first.trace)
 assert(close, "BindToClose must be registered")
+local ticker = load("Ticker").new()
 heartbeat:Fire(7)
-assert(string.find(first.trace, "expr,7,", 1, true), "expression and static scheduler handlers must dispatch")
+assert(string.find(first.trace, "expr,ticker,7,", 1, true), "expression and static scheduler handlers must dispatch in configured order")
 first.Ping:Fire()
 assert(string.find(first.trace, "ping,", 1, true), "signal handler connected")
 close()
@@ -70,6 +75,7 @@ local before = first.trace
 first.Ping:Fire()
 assert(first.trace == before, "shutdown must disconnect maid")
 heartbeat:Fire(9)
-assert(first.trace == before .. "9,", "shutdown must disconnect expression handler")
+assert(first.trace == before .. "ticker,9,", "shutdown must disconnect expression handler")
+ticker:Destroy()
 assert(#warnings == 0, table.concat(warnings, ","))
 print("generated System lifecycle passes " .. mode)

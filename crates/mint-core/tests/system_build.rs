@@ -129,8 +129,9 @@ fn system_lifecycle_project_fixture() {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\nbootstrap = true\ndefaultSide = shared\nshutdownTimeout = 12\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();
-    fs::write(root.join("src/First.mint"), "@server\nextends System\nclassName First\nvar trace: string = \"\"\nsignal Ping()\non Ping()\n    trace ..= \"ping,\"\nend\nfunc _init()\n    trace ..= \"init,\"\nend\non PreStartup()\n    trace ..= \"pre,\"\nend\nprivate func _ready()\n    trace ..= \"ready,\"\n    task.wait()\n    trace ..= \"ready-end,\"\nend\non Startup()\n    trace ..= \"startup,\"\nend\non Heartbeat(deltaTime)\n    trace ..= tostring(deltaTime) .. \",\"\nend\non RunService.Heartbeat(deltaTime)\n    trace ..= \"expr,\"\nend\non Shutdown()\n    trace ..= \"shutdown,\"\nend\n").unwrap();
+    fs::write(root.join("src/First.mint"), "@server\nextends System\nclassName First\nvar trace: string = \"\"\nsignal Ping()\non Ping()\n    trace ..= \"ping,\"\nend\nfunc _init()\n    trace ..= \"init,\"\nend\non PreStartup()\n    trace ..= \"pre,\"\nend\nprivate func _ready()\n    trace ..= \"ready,\"\n    task.wait()\n    trace ..= \"ready-end,\"\nend\non Startup()\n    trace ..= \"startup,\"\nend\non Heartbeat(deltaTime) after Ticker\n    trace ..= tostring(deltaTime) .. \",\"\nend\non RunService.Heartbeat(deltaTime)\n    trace ..= \"expr,\"\nend\non Shutdown()\n    trace ..= \"shutdown,\"\nend\n").unwrap();
     fs::write(root.join("src/Last.mint"), "@server\nextends System\nclassName Last\nfunc _ready()\n    First.trace ..= \"dependent,\"\nend\non PostStartup()\n    First.trace ..= \"post,\"\nend\non Shutdown()\n    First.trace ..= \"last-shutdown,\"\nend\n").unwrap();
+    fs::write(root.join("src/Ticker.mint"), "@server\nclassName Ticker\non Heartbeat(deltaTime: number)\n    First.trace ..= \"ticker,\"\nend\n").unwrap();
     fs::write(root.join("src/ClientSystem.mint"), "@client\nextends System\nclassName ClientSystem\nvar count: number = 0\nsignal Ping()\non Ping()\n    count += 1\nend\nfunc _ready()\n    count += 10\nend\n").unwrap();
     fs::write(root.join("src/Final.mint"), "@server\nclassName Final\non Shutdown()\n    if false then Last._ready() end\n    First.trace ..= \"ordinary-shutdown,\"\nend\n").unwrap();
     for mode in [Mode::Debug, Mode::Release] {
@@ -159,6 +160,11 @@ fn system_lifecycle_project_fixture() {
         fs::copy(
             root.join("out/server/Last.luau"),
             root.join(format!("last-{mode:?}.luau")),
+        )
+        .unwrap();
+        fs::copy(
+            root.join("out/server/Ticker.luau"),
+            root.join(format!("ticker-{mode:?}.luau")),
         )
         .unwrap();
         fs::copy(
