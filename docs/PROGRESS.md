@@ -2072,6 +2072,16 @@ nested imports, or private-field references inside default expressions. NEXT:
 finish these safely, wire descriptors into host constructor/lifecycle, then T3
 end-to-end acceptance. Do not run full gate or lift build guard prematurely.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+D099 now catches string-indexed and computed `self` writes (including nested
+table mutators), while named reads remain valid; targeted regression and
+computed-write mutation control pass. D107 records the conservative computed
+write rule. Standalone descriptor emitter now mangles private fields in body,
+literal indices, initializer and parameter-default expressions; tests pass.
+NEXT: audit alias mutations, finish reactive/handler support and exports, wire
+component modules and host lifecycle into build, then T3 acceptance. The build
+guard still prevents incomplete component output; no T3 full gate has run.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

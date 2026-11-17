@@ -1,6 +1,76 @@
 //! Component descriptor emitter. Kept separate while host wiring is integrated.
 use super::*;
 
+/// Locate private instance accesses without touching strings or comments.
+fn private_accesses(
+    path: &Path,
+    text: &str,
+    schema: &crate::schema::ClassSchema,
+    component_name: &str,
+) -> Result<Vec<(usize, usize, String)>> {
+    let tokens = tokenize(path, text)?;
+    let words = tokens
+        .iter()
+        .filter(|t| !t.trivia && !t.text.is_empty())
+        .collect::<Vec<_>>();
+    let mut replacements = vec![];
+    for (index, token) in words.iter().enumerate() {
+        if token.text != "self" {
+            continue;
+        }
+        let Some(separator) = words.get(index + 1) else {
+            continue;
+        };
+        let Some(member) = words.get(index + 2) else {
+            continue;
+        };
+        let bracket = separator.text == "["
+            && member.kind == full_moon::tokenizer::TokenKind::StringLiteral
+            && words.get(index + 3).is_some_and(|end| end.text == "]");
+        if separator.text != "." && !bracket {
+            continue;
+        }
+        let name = if bracket {
+            member.text.trim_matches(['\"', '\''])
+        } else {
+            member.text
+        };
+        if schema
+            .fields
+            .iter()
+            .any(|field| field.private && field.name == name)
+        {
+            let value = format!("{component_name}__{name}");
+            replacements.push((
+                member.span.start,
+                member.span.end,
+                if bracket {
+                    format!("\"{value}\"")
+                } else {
+                    value
+                },
+            ));
+        }
+    }
+    Ok(replacements)
+}
+
+fn mangle_expression(
+    path: &Path,
+    text: &str,
+    schema: &crate::schema::ClassSchema,
+    component_name: &str,
+) -> Result<String> {
+    let mut result = text.to_owned();
+    for (start, end, replacement) in private_accesses(path, text, schema, component_name)?
+        .into_iter()
+        .rev()
+    {
+        result.replace_range(start..end, &replacement);
+    }
+    Ok(result)
+}
+
 #[allow(dead_code, reason = "descriptor emitter is integrated incrementally")]
 pub(super) fn emit_basic(
     path: &Path,
@@ -101,7 +171,8 @@ pub(super) fn emit_basic(
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
         let value = if let Some(value) = &decl.initializer {
             let base = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
-            resolve_expression(path, source, base, field.line, value, &context)?
+            let resolved = resolve_expression(path, source, base, field.line, value, &context)?;
+            mangle_expression(path, &resolved, schema, component_name)?
         } else {
             "nil".to_owned()
         };
@@ -177,30 +248,7 @@ pub(super) fn emit_basic(
                 ),
             );
         }
-        // Mangle only tokenized `self.<private>` occurrences, never strings or comments.
-        let tokens = tokenize(path, &body)?;
-        let words = tokens
-            .iter()
-            .filter(|t| !t.trivia && !t.text.is_empty())
-            .collect::<Vec<_>>();
-        let mut replacements = vec![];
-        for triple in words.windows(3) {
-            if triple[0].text == "self"
-                && triple[1].text == "."
-                && schema
-                    .fields
-                    .iter()
-                    .any(|field| field.private && field.name == triple[2].text)
-            {
-                replacements.push((
-                    triple[2].span.start,
-                    triple[2].span.end,
-                    format!("{}__{}", component_name, triple[2].text),
-                ));
-            }
-        }
-        drop(words);
-        drop(tokens);
+        let replacements = private_accesses(path, &body, schema, component_name)?;
         for (start, end, replacement) in replacements.into_iter().rev() {
             body.replace_range(start..end, &replacement);
             let original = mapping.get(start).copied().unwrap_or(f.body.start);
@@ -237,6 +285,7 @@ pub(super) fn emit_basic(
                     value,
                     &context,
                 )?;
+                let resolved = mangle_expression(path, &resolved, schema, component_name)?;
                 let arg = argument_name(&f.params, i);
                 let ty = p.type_name.as_deref().unwrap_or("any");
                 defaults.push_str(&format!(
@@ -366,6 +415,28 @@ pub(super) fn emit_basic(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn descriptor_mangles_private_accesses_in_defaults_and_literal_indexes() {
+        let source = "extends Component\nclassName Health\nprivate var lastHit: number = 1\nvar copy: number = lastHit\nfunc Hit(value: number = lastHit)\n    self[\"lastHit\"] = value\n    print(\"self.lastHit\")\nend\n";
+        let path = Path::new("Health.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let (output, _) = emit_basic(path, source, &class, &[], &[], None).unwrap();
+        assert!(
+            output.contains("return self.Health__lastHit end"),
+            "{output}"
+        );
+        assert!(
+            output.contains("__mint_arg_0 = self.Health__lastHit"),
+            "{output}"
+        );
+        assert!(
+            output.contains("self[\"Health__lastHit\"] = value"),
+            "{output}"
+        );
+        assert!(output.contains("print(\"self.lastHit\")"));
+        full_moon::parse(&output).unwrap();
+    }
+
     #[test]
     fn descriptor_preserves_methods_private_fields_and_source_mapping() {
         let source = "extends Component\nclassName Health\nrequires func Die()\nprivate var lastHit: number = 0\nvar hp: number = 100\nfunc Hit(amount: number)\n    hp -= amount\n    lastHit = hp\n    if hp <= 0 then Die() end\nend\n";

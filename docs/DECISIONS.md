@@ -1455,3 +1455,12 @@ session. Continue using the documented headless Lune, analyzer and mutation
 checks as milestone gates; they do not establish actual Roblox network timing or
 client-disconnect behavior. Record those Studio observations as deferred and run
 the Round 3 session recipes after T9 when a Studio environment is available.
+
+## D107: Computed component writes to replicated requirements
+
+A separately compiled Component cannot prove what `self[key]` writes when a
+host supplies a replicated requirement. Reject computed self assignments and
+mutating table calls at that use site, rather than risk silent replication
+loss. Named reads remain permitted; literal-string indices are resolved as field
+names. More precise flow-sensitive key analysis could relax this conservative
+check later without weakening the safety rule.

@@ -185,6 +185,69 @@ pub(crate) fn resolve_uses(
     Ok(())
 }
 
+/// A computed self index can name any required host field. Reject writes rather
+/// than guessing the field and silently missing a replicated mutation.
+fn has_dynamic_self_write(body: &str) -> bool {
+    use full_moon::{
+        ast::{
+            Assignment, CompoundAssignment, Expression, FunctionArgs, FunctionCall, Index, Prefix,
+            Suffix, Var,
+        },
+        visitors::Visitor,
+    };
+    fn dynamic(var: &Var) -> bool {
+        let Var::Expression(expr) = var else {
+            return false;
+        };
+        if !matches!(expr.prefix(), Prefix::Name(name) if name.token().to_string() == "self") {
+            return false;
+        }
+        matches!(expr.suffixes().next(), Some(Suffix::Index(Index::Brackets { expression, .. })) if !matches!(expression.as_ref(), Expression::String(token) if matches!(token.token().token_type(), full_moon::tokenizer::TokenType::StringLiteral { literal, .. } if !literal.contains('\\'))))
+    }
+    struct Scan(bool);
+    impl Visitor for Scan {
+        fn visit_assignment(&mut self, node: &Assignment) {
+            self.0 |= node.variables().iter().any(dynamic);
+        }
+        fn visit_compound_assignment(&mut self, node: &CompoundAssignment) {
+            self.0 |= dynamic(node.lhs());
+        }
+        fn visit_function_call(&mut self, node: &FunctionCall) {
+            let Prefix::Name(root) = node.prefix() else {
+                return;
+            };
+            if root.token().to_string() != "table" {
+                return;
+            }
+            let suffixes = node.suffixes().collect::<Vec<_>>();
+            if let [
+                Suffix::Index(Index::Dot { name, .. }),
+                Suffix::Call(full_moon::ast::Call::AnonymousCall(args)),
+                ..,
+            ] = suffixes.as_slice()
+            {
+                if !matches!(
+                    name.token().to_string().as_str(),
+                    "insert" | "remove" | "clear" | "sort" | "move"
+                ) {
+                    return;
+                }
+                if let FunctionArgs::Parentheses { arguments, .. } = args.as_ref() {
+                    if let Some(Expression::Var(var)) = arguments.iter().next() {
+                        self.0 |= dynamic(var);
+                    }
+                }
+            }
+        }
+    }
+    let Ok(ast) = full_moon::parse(body) else {
+        return true;
+    };
+    let mut scan = Scan(false);
+    scan.visit_ast(&ast);
+    scan.0
+}
+
 /// Validate each concrete host against the complete flattened component set.
 /// Requirements are contracts, not members; lifecycle hooks are intentionally
 /// chained rather than treated as conflicting names.
@@ -383,6 +446,22 @@ fn validate_members(
                                     )
                                 },
                             )?;
+                        if has_dynamic_self_write(&resolved.0) {
+                            let mut diagnostic = Diagnostic::error(
+                                "MINT1309",
+                                &inputs[host].0,
+                                &inputs[host].1,
+                                at(),
+                                "component has a computed self write that may target a required replicated field",
+                                "use a named non-replicated field or a requires func implemented by the host",
+                            );
+                            diagnostic.related.push(format!(
+                                "computed write in {} near line {}",
+                                inputs[id].0.display(),
+                                function.line
+                            ));
+                            return Err(diagnostic.into());
+                        }
                         if let Some(write) =
                             crate::body::replication::collect(&resolved.0, &fields).first()
                         {
@@ -569,7 +648,7 @@ mod tests {
             "Host.mint",
             "use Health\n@replicated var hp: number = 100\n",
         );
-        for body in ["hp -= 1", "self.hp = 0"] {
+        for body in ["hp -= 1", "self.hp = 0", "self[\"hp\"] = 0"] {
             let comp = source(
                 "Health.mint",
                 &format!(
@@ -595,7 +674,12 @@ mod tests {
             "Outer.mint",
             "extends Component\nclassName Outer\nuse Health\n",
         );
-        for body in ["items[1] = 3", "table.insert(items, 3)"] {
+        for body in [
+            "items[1] = 3",
+            "table.insert(items, 3)",
+            "table.insert(self[\"items\"], 3)",
+            "table.insert(self[key], 3)",
+        ] {
             let comp = source(
                 "Health.mint",
                 &format!(

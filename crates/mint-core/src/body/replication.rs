@@ -58,6 +58,24 @@ fn is_self(prefix: &Prefix) -> bool {
     matches!(prefix, Prefix::Name(name) if name.token().to_string() == "self")
 }
 
+fn literal_index_name(index: &Index) -> Option<String> {
+    match index {
+        Index::Dot { name, .. } => Some(name.token().to_string()),
+        Index::Brackets { expression, .. } => match expression.as_ref() {
+            Expression::String(token) => match token.token().token_type() {
+                full_moon::tokenizer::TokenType::StringLiteral { literal, .. }
+                    if !literal.contains('\\') =>
+                {
+                    Some(literal.to_string())
+                }
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The replicated field named by `self.<field>`, if the expression is exactly
 /// that (one suffix, a dot, and the field is in `fields`).
 fn direct_field(var: &Var, fields: &[String]) -> Option<String> {
@@ -68,10 +86,10 @@ fn direct_field(var: &Var, fields: &[String]) -> Option<String> {
         return None;
     }
     let suffixes = expr.suffixes().collect::<Vec<_>>();
-    let [Suffix::Index(Index::Dot { name, .. })] = suffixes.as_slice() else {
+    let [Suffix::Index(index)] = suffixes.as_slice() else {
         return None;
     };
-    let field = name.token().to_string();
+    let field = literal_index_name(index)?;
     fields.iter().find(|f| **f == field).cloned()
 }
 
@@ -85,13 +103,13 @@ fn in_place_field(expr: &Var, fields: &[String]) -> Option<String> {
         return None;
     }
     let suffixes = value.suffixes().collect::<Vec<_>>();
-    let [Suffix::Index(Index::Dot { name, .. }), ..] = suffixes.as_slice() else {
+    let [Suffix::Index(index), ..] = suffixes.as_slice() else {
         return None;
     };
     if suffixes.len() < 2 {
         return None;
     }
-    let field = name.token().to_string();
+    let field = literal_index_name(index)?;
     fields.iter().find(|f| **f == field).cloned()
 }
 
