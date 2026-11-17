@@ -2631,6 +2631,20 @@ NEXT: generated runtime e2e with real Replication (two clients and late join),
 per-replica debug Destroyed, handler disconnect, existing remote-loader coexistence,
 both Roblox analyzers, leak and negative controls. T5 acceptance/gate still open.
 
+Resume point: T5 integration ongoing; T4 gate passed. Generated Lune view,
+facade and loader are exercised with three isolated real client Replication
+runtimes (two clients and a pre-existing replica for late join), debug/release;
+verifies Startup-before-start registration, exactly-once creation/destruction,
+per-replica Destroyed, Changed and post-destroy disconnect, debug leak report.
+This is deterministic headless apply-level coverage, not yet full server wire or
+actual Ready handshake e2e. Found/fixed debug Changed proxy rawget bug; a mutation
+restoring rawget fails the new test, existing Replication test reports 715 checks
+0 failed. Fixed binding/runtime loader analyzer errors; both solvers pass these
+files with known vendor diagnostics excluded. Core clippy passes. NEXT: wire
+repeatable script/controls and actual server two-client/late join Ready e2e,
+remote-loader coexistence, analyzer both modes, diagnostics/docs; T5 gate only
+after acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

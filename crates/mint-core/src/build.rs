@@ -1503,7 +1503,7 @@ pub fn build_report_with_mode(
                 .into_bytes();
         } else {
             let source = format!(
-                "--!strict\n-- [mint] generated binding loader\nlocal MintRemotes = {{ loaded = false }}\nfunction MintRemotes.load()\n    if MintRemotes.loaded then return MintRemotes end\n    MintRemotes.loaded = true\n{binding_load}    return MintRemotes\nend\nreturn MintRemotes\n"
+                "--!strict\n-- [mint] generated binding loader\ntype Loader = {{ loaded: boolean, load: () -> Loader }}\nlocal MintRemotes: Loader = {{ loaded = false, load = nil :: any }}\nfunction MintRemotes.load(): Loader\n    if MintRemotes.loaded then return MintRemotes end\n    MintRemotes.loaded = true\n{binding_load}    return MintRemotes\nend\nreturn MintRemotes\n"
             );
             outputs.push((loader, source.into_bytes()));
         }

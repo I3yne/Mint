@@ -68,7 +68,7 @@ function Binding.leakReport(): {{ object: any, class: string, trace: string }}
         for _, entry in registration.entries do
             if entry.view then
                 local view = entry.view
-                table.insert(result, { object = view, class = registration.className, trace = rawget(view, "__creationTrace") or "" })
+                table.insert(result, { object = view, class = registration.className, trace = tostring(rawget(view, "__creationTrace") or "") })
             end
         end
     end

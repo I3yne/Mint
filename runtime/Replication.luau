@@ -1155,11 +1155,10 @@ function applyValues(replica: any, spec: ClassSpec, values: { [number]: any }, m
             end
             if signal then
                 local name = field:sub(1, 1):upper() .. field:sub(2) .. "Changed"
-                -- Raw, not `readField`: the signal tables live on the replica itself
-                -- while `readField` resolves *values* through `__fields` (the debug
-                -- proxy's store). Reading the signal through `readField` found nil in
-                -- a debug build and fired nothing.
-                local fieldSignal = rawget(replica, name)
+                -- Signals are visible through the debug proxy as well as the
+                -- release table. rawget(proxy, name) bypasses __index and loses
+                -- every per-replica Changed listener in debug mode.
+                local fieldSignal = replica[name]
                 local handlers: { (any, any) -> () }? = fieldSignal and fieldSignal._handlers
                 -- The class-level `<Field>Changed` (from `Replication.changed`)
                 -- fires alongside the per-replica one, so a class handler sees
