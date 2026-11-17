@@ -1510,7 +1510,7 @@ Open: lifecycle bootstrap, singleton replication and Component mixins are not wi
 
 ### T1 ordered sub-checklist (current run)
 - [x] 1. Parser and class model for `extends System` (including implicit static semantics and instance-only diagnostics).
-- [ ] 2. Generate static members and run `_init` at module load; module-level signals, reactive writes, handlers, maid and benchmarks.
+- [x] 2. Generate static members and run `_init` at module load; module-level signals, reactive writes, handlers, maid and benchmarks.
 - [ ] 3. Wire `_ready` and server `on Shutdown` into generated bootstrap, including phase semantics, ordering, error isolation and timeout; schedule static RunService handlers.
 - [ ] 4. Derive startup order from the import graph, print it with `mint build --verbose`, and store it in the build manifest.
 - [ ] 5. MINT0601 cycle path and location fixture (existing foundation; verify against completed integration).
@@ -1621,3 +1621,12 @@ disabled-enum control pass/fail respectively. Lune tests check real cleanup with
 omitted-cleanup control. Last finished: emitter cleanup hook and enum-aware match.
 Next: finish the remaining static emission safety checks, then tick sub-step 2 and
 wire lifecycle in sub-step 3. Open: maid/phase builds remain guarded until wiring.
+
+T1 sub-step 2 complete for static emission: guarded project builds cover public/private
+static members, synchronous `_init`, module signals, reactive instrumentation, enum
+match, source maps, imports/services, generated non-phase handlers/maid cleanup hook,
+and benchmark rows. Targeted unit, Lune, debug/release project and both-solver checks
+pass. Last finished: sub-step 2. Next: sub-step 3, integrate `_ready`/phase handlers,
+static RunService registration and server shutdown/maid cleanup into bootstrap. Open:
+handler/maid emitter output is still guarded until its lifecycle is connected; full
+T1 acceptance and full gate are pending.
