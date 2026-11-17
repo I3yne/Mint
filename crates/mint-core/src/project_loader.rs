@@ -233,7 +233,8 @@ pub fn index_sources_with_plugins(
     }
     for (id, class) in parsed.iter().enumerate() {
         let parent = &class.header.schema.parent;
-        if parent == "Object" {
+        if parent == "Object" || parent == "System" {
+            // System is a compiler-owned base, not an importable class file.
             continue;
         }
         let side = &class.header.schema.side;
@@ -273,6 +274,27 @@ pub fn index_sources_with_plugins(
             )
             .into());
         };
+        if parsed[target].header.schema.parent == "System" {
+            let tokens = crate::lexer::tokenize(&inputs[id].0, &inputs[id].1)?;
+            let span = tokens
+                .iter()
+                .find(|token| {
+                    !token.trivia
+                        && token.text == parent
+                        && token.span.start < class.header.member_offset
+                })
+                .map(|token| token.span.clone())
+                .unwrap_or_default();
+            return Err(Diagnostic::error(
+                "MINT1405",
+                &inputs[id].0,
+                &inputs[id].1,
+                span,
+                format!("System '{parent}' cannot be subclassed"),
+                "declare an independent System or share state through a separate System or signal",
+            )
+            .into());
+        }
         if parsed[target].header.kind != crate::parser::FileKind::Class {
             return Err(Diagnostic::error(
                 "MINT0202",
@@ -306,7 +328,7 @@ pub fn index_sources_with_plugins(
     // Bodies that need the Mint prepass are deferred to the M2 parser gate.
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
-        let inherited = if schema.parent == "Object" {
+        let inherited = if matches!(schema.parent.as_str(), "Object" | "System") {
             None
         } else {
             let relative = inputs[id]
@@ -581,7 +603,7 @@ pub fn index_sources_with_plugins(
                 type_expression(ty, at);
             }
         }
-        if schema.parent != "Object" {
+        if !matches!(schema.parent.as_str(), "Object" | "System") {
             let relative = inputs[id]
                 .0
                 .parent()
@@ -738,7 +760,7 @@ pub fn index_sources_with_plugins(
                 type_expression(ty, at);
             }
         }
-        if schema.parent != "Object" {
+        if !matches!(schema.parent.as_str(), "Object" | "System") {
             let relative = inputs[id]
                 .0
                 .parent()
@@ -1303,7 +1325,8 @@ pub fn index_sources_with_plugins(
     index.check_cycles().finish()?;
     for (id, class) in parsed.iter().enumerate() {
         let parent = &class.header.schema.parent;
-        if parent == "Object" {
+        if parent == "Object" || parent == "System" {
+            // System is a compiler-owned base, not an importable class file.
             continue;
         }
         let side = &class.header.schema.side;
@@ -1333,7 +1356,7 @@ pub fn index_sources_with_plugins(
     // parent before any output is emitted.
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
-        let parent_id = if schema.parent == "Object" {
+        let parent_id = if matches!(schema.parent.as_str(), "Object" | "System") {
             None
         } else {
             let relative = inputs[id]
@@ -1768,13 +1791,53 @@ mod tests {
             "Service.mint",
             "extends System\nfunc Tick(obj: any)\n    print(obj.self)\nend\n",
         );
+        assert!(index_sources(&[property], Some(Side::Shared)).is_ok());
+    }
+    #[test]
+    fn systems_resolve_graph_and_reject_subclassing() {
+        let sources = vec![
+            input(
+                "Score.mint",
+                "@server\nextends System\nclassName Score\nfunc Ping()\nend\n",
+            ),
+            input(
+                "Wave.mint",
+                "@server\nextends System\nclassName Wave\nfunc Tick()\n    Score.Ping()\nend\n",
+            ),
+        ];
+        let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
         assert_eq!(
-            index_sources(&[property], Some(Side::Shared))
-                .unwrap_err()
-                .0[0]
-                .code,
-            "MINT0202"
+            index.dependency_layers(&[0, 1]).unwrap(),
+            vec![vec![0], vec![1]]
         );
+        let reserved = vec![input("Any.mint", "className System\n")];
+        let errors = index_sources(&reserved, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1406");
+        assert_eq!(errors.0[0].span.line, 1);
+        assert_eq!(errors.0[0].span.column, 11);
+        let child = vec![
+            sources[0].clone(),
+            input("Child.mint", "@server\nextends Score\n"),
+        ];
+        let errors = index_sources(&child, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1405");
+        assert_eq!(errors.0[0].span.line, 2);
+        assert_eq!(errors.0[0].span.column, 9);
+        let cycle = vec![
+            input(
+                "A.mint",
+                "extends System\nclassName A\nfunc Tick()\n    B.Ping()\nend\n",
+            ),
+            input(
+                "B.mint",
+                "extends System\nclassName B\nfunc Ping()\n    A.Tick()\nend\n",
+            ),
+        ];
+        let errors = index_sources(&cycle, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT0601");
+        assert_eq!(errors.0[0].span.line, 2);
+        assert_eq!(errors.0[0].span.column, 11);
+        assert!(errors.0[0].message.contains("A.mint -> B.mint -> A.mint"));
     }
     #[test]
     fn component_replication_and_tag_annotation_are_rejected_with_locations() {

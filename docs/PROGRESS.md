@@ -1469,3 +1469,12 @@ Startup warnings use wall time rather than CPU time (D103); negative control fre
 CPU time and fails when the old clock is restored. Lifecycle checks and the existing
 startup suite pass headlessly. Next: actual System compiler lowering and generated
 bootstrap wiring; T1–T9 remain open and no new Studio run is claimed.
+
+### T1 — System graph indexing (partial)
+After sandbox reset, restored offline tools and verified local HEAD equals the remote.
+The project index now treats `System` as a built-in base, resolves System dependencies
+and reports real MINT0601 cycles with locations. MINT1405 rejects subclassing Systems;
+MINT1406 reserves their base name. Unit tests, clippy and three mutation controls pass.
+Last finished: graph indexing and its safety diagnostics. Next: System code generation
+and lifecycle integration. Open: System builds still intentionally fail rather than
+emit an instance class; T1–T9 remain incomplete.

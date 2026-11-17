@@ -30,6 +30,17 @@ pub struct ProjectIndex {
 impl ProjectIndex {
     pub fn insert(&mut self, class: ProjectClass) -> std::result::Result<usize, Diagnostics> {
         if let Some(name) = class.schema.class_name.as_ref() {
+            if name == "System" {
+                return Err(Diagnostic::error(
+                    "MINT1406",
+                    &class.schema.file,
+                    &class.source,
+                    class.declaration.clone(),
+                    "'System' is reserved as the singleton base class",
+                    "choose a different className",
+                )
+                .into());
+            }
             if name == "Component" {
                 return Err(Diagnostic::error(
                     "MINT1301",

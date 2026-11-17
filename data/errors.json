@@ -574,6 +574,20 @@
     "example": "extends System\nfunc Tick()\n    print(self.hp)\nend"
   },
   {
+    "code": "MINT1405",
+    "title": "System cannot be subclassed",
+    "explanation": "A System is a singleton, not an inheritable class.",
+    "fix": "Declare an independent System or share state through a separate System or signal.",
+    "example": "extends ScoreSystem"
+  },
+  {
+    "code": "MINT1406",
+    "title": "System is a reserved base name",
+    "explanation": "System is reserved as the singleton base and cannot be a project className.",
+    "fix": "Choose a different className.",
+    "example": "className System"
+  },
+  {
     "code": "MINT9001",
     "title": "Runtime or vendor unavailable",
     "explanation": "A required runtime module or owner-supplied vendor library is missing.",

@@ -877,6 +877,26 @@ func Tick()
 end
 ```
 
+## MINT1405 — System cannot be subclassed
+
+A System is a singleton, not an inheritable class.
+
+**Fix:** Declare an independent System or share state through a separate System or signal.
+
+```
+extends ScoreSystem
+```
+
+## MINT1406 — System is a reserved base name
+
+System is reserved as the singleton base and cannot be a project className.
+
+**Fix:** Choose a different className.
+
+```
+className System
+```
+
 ## MINT9001 — Runtime or vendor unavailable
 
 A required runtime module or owner-supplied vendor library is missing.
@@ -893,10 +913,10 @@ Coverage of location assertions: whether a test checks *which line* a
 diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
 rebuilds both lists from the test sources, so they cannot drift.
 
-44 of 83 codes have a location fixture:
+46 of 85 codes have a location fixture:
 
 ```
-MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT1301 MINT1302 MINT1303 MINT1401 MINT1402 MINT1403 MINT1404 MINT9001
+MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT1301 MINT1302 MINT1303 MINT1401 MINT1402 MINT1403 MINT1404 MINT1405 MINT1406 MINT9001
 ```
 
 The remaining 39 codes have no location assertion yet. Many

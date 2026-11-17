@@ -387,7 +387,7 @@ pub fn build_report_with_mode(
         .enumerate()
         .map(|(id, class)| {
             let schema = &class.header.schema;
-            if schema.parent == "Object" {
+            if matches!(schema.parent.as_str(), "Object" | "System") {
                 None
             } else {
                 let relative = inputs[id]
