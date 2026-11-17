@@ -2557,6 +2557,17 @@ protected target write/inherited collision checks and constructor initialization
 then registration and Binding runtime; only remove guard after integration.
 T5 acceptance and full gate remain outstanding.
 
+Resume point: T5 sub-steps 1/3 in progress; T4 full gate passed. Added isolated
+Binding runtime to bundled manifest: idempotent register/start, existing and
+future replicas, one view per pair, per-replica Destroyed cleanup, constructor
+and destroy error isolation, race when removal occurs during construction, and
+liveViews enumeration. Focused Lune lifecycle test passes; cleanup-removal
+mutation fails as intended; core clippy passes. This runtime is NOT wired into
+generated projects yet, and valid @bind remains guarded. NEXT: target write and
+inherited collision protection, facade import and constructor integration; wire
+registration, startup/manual bootstrap, leak reporting and full e2e. T5 gate is
+not eligible until acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
