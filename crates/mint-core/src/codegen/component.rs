@@ -414,7 +414,16 @@ pub(super) fn emit_basic(
     }
     let import_prologue = imports
         .iter()
-        .map(|import| format!("local {} = {}; ", import.name, import.require))
+        .map(|import| {
+            let alias = if import.replica {
+                format!("type {0} = {0}.{0}Replica; ", import.name)
+            } else if import.facade {
+                String::new()
+            } else {
+                format!("type {0} = {0}.{0}; ", import.name)
+            };
+            format!("local {} = {}; {alias}", import.name, import.require)
+        })
         .collect::<String>();
     let mut services = class.header.services.clone();
     for service in inferred_services {
@@ -451,7 +460,55 @@ pub(super) fn emit_basic(
     }
     out.insert_str(insert, &prefix);
     mapping.splice(insert..insert, std::iter::repeat_n(insert, prefix.len()));
-    let mut tail = String::from("\n__component.__fields = function(self: any)\n");
+    let type_name = &schema.name;
+    let project_classes = imports.iter().map(|import| import.name).collect::<Vec<_>>();
+    let aliases = file_type_aliases(class, source);
+    let mut public = Vec::new();
+    for (field, declaration) in schema
+        .fields
+        .iter()
+        .zip(&class.fields)
+        .filter(|(field, _)| !field.private && !field.is_static)
+    {
+        let ty = field
+            .type_name
+            .clone()
+            .or_else(|| field.inferred_type.clone())
+            .or_else(|| {
+                declaration
+                    .initializer
+                    .as_deref()
+                    .and_then(|value| infer_type(value, &project_classes, &aliases))
+            })
+            .unwrap_or_else(|| "any".to_owned());
+        public.push(format!("{}: {ty}", field.name));
+    }
+    for signal in &schema.signals {
+        let params = signal
+            .params
+            .iter()
+            .map(|param| param.type_name.as_deref().unwrap_or("any"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        public.push(format!("{}: __mint_Signal.Signal<{params}>", signal.name));
+    }
+    for method in schema.methods.iter().filter(|method| {
+        matches!(method.kind, MethodKind::Public | MethodKind::Override)
+            && !matches!(method.name.as_str(), "_init" | "_ready" | "_destroy")
+    }) {
+        let args = param_decl(&method.params);
+        let comma = if args.is_empty() { "" } else { ", " };
+        public.push(format!(
+            "{}: (self: {type_name}{comma}{args}) -> {}",
+            method.name,
+            method.returns.as_deref().unwrap_or("()")
+        ));
+    }
+    let mut tail = format!(
+        "\nexport type {type_name} = {{ {} }}\n__component.__fields = function(self: any)\n",
+        public.join(", ")
+    );
+
     for field in &schema.fields {
         let key = if field.private {
             format!("{}__{}", component_name, field.name)
@@ -497,6 +554,33 @@ pub(super) fn emit_basic(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn descriptor_exports_only_public_component_surface() {
+        let source = "extends Component\nclassName Health\nprivate var hidden: number = 1\nvar hp: number = 100\nsignal Damaged(amount: number)\nfunc Hit(amount: number): boolean\n    return true\nend\n";
+        let path = Path::new("Health.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let (output, _) = emit_basic(
+            path,
+            source,
+            &class,
+            &[],
+            &[],
+            Some("require(\"Signal\")"),
+            &[],
+            false,
+        )
+        .unwrap();
+        let ty = output
+            .lines()
+            .find(|line| line.starts_with("export type Health ="))
+            .unwrap();
+        assert!(ty.contains("hp: number"));
+        assert!(ty.contains("Damaged: __mint_Signal.Signal<number>"));
+        assert!(ty.contains("Hit: (self: Health, amount: number) -> boolean"));
+        assert!(!ty.contains("hidden"));
+        full_moon::parse(&output).unwrap();
+    }
+
     #[test]
     fn descriptor_connects_signal_handlers_during_ready() {
         let source = "extends Component\nclassName Health\nsignal Damaged(amount: number)\non Damaged(amount: number)\n    print(amount)\nend\n";

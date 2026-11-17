@@ -2107,6 +2107,15 @@ fixed. NEXT: scheduled handlers, descriptor type exports, nested/host imports
 and constructor/lifecycle integration, D099 alias safety, e2e and analyzers.
 The generated-build guard remains until complete; no T3 full gate yet.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+Standalone descriptor emitter now exports a public structural type with fields,
+signals and method signatures, excludes private members, and supports imported
+type aliases. Targeted test and core clippy pass; deleting signal types fails
+the mutation control. Host type intersection and actual analyzer validation are
+not yet wired. NEXT: scheduler handlers, nested component module imports, build
+return path and host constructors/lifecycle, D099 alias audit, then T3 e2e.
+No T3 full gate until milestone acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
