@@ -1837,7 +1837,7 @@ mod tests {
         assert_eq!(errors.0[0].code, "MINT0601");
         assert_eq!(errors.0[0].span.line, 2);
         assert_eq!(errors.0[0].span.column, 11);
-        assert!(errors.0[0].message.contains("A.mint -> B.mint -> A.mint"));
+        assert!(errors.0[0].message.contains("A -> B -> A"));
     }
     #[test]
     fn component_replication_and_tag_annotation_are_rejected_with_locations() {

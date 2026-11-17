@@ -1478,3 +1478,9 @@ MINT1406 reserves their base name. Unit tests, clippy and three mutation control
 Last finished: graph indexing and its safety diagnostics. Next: System code generation
 and lifecycle integration. Open: System builds still intentionally fail rather than
 emit an instance class; T1–T9 remain incomplete.
+
+T1 resume: System-only cycle diagnostics now print the class-name path `A -> B -> A`
+while ordinary cycles keep file paths; the real source fixture checks MINT0601 and
+line/column. All 126 core library tests, core clippy and the cycle-format mutation
+control pass. Last finished: cycle wording. Next: System code generation and lifecycle
+integration. Open: System builds remain deliberately rejected; T1–T9 are incomplete.

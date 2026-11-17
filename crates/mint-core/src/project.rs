@@ -237,10 +237,20 @@ impl ProjectIndex {
                                 .iter()
                                 .position(|n| *n == next)
                                 .expect("active node is on the stack");
+                            let system_cycle = stack[start..]
+                                .iter()
+                                .all(|id| index.classes[*id].schema.parent == "System");
                             let cycle = stack[start..]
                                 .iter()
                                 .chain(std::iter::once(&next))
-                                .map(|id| index.classes[*id].schema.file.as_str())
+                                .map(|id| {
+                                    let schema = &index.classes[*id].schema;
+                                    if system_cycle {
+                                        schema.class_name.as_deref().unwrap_or(&schema.name)
+                                    } else {
+                                        &schema.file
+                                    }
+                                })
                                 .collect::<Vec<_>>()
                                 .join(" -> ");
                             let class = &index.classes[node];
