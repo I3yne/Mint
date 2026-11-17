@@ -146,6 +146,39 @@ function Mint.componentDestroy(host: any, self: any)
     end
 end
 
+-- One combined scheduler batch per host/event: component handlers run in use
+-- order, followed by the host handler. Sharing a batch also avoids duplicate
+-- per-object scheduler slots for the same host and event.
+function Mint.componentSchedule(host: any, scheduler: any, debugMode: boolean, name: string, ownHandlers: {[string]: any}): {any}
+    local callbacks: {[string]: {any}} = {}
+    for _, component in rawget(host, "__components") or {} do
+        for event, callback in component.__scheduled or {} do
+            local list = callbacks[event]
+            if not list then list = {}; callbacks[event] = list end
+            table.insert(list, callback)
+        end
+    end
+    for event, callback in ownHandlers do
+        local list = callbacks[event]
+        if not list then list = {}; callbacks[event] = list end
+        table.insert(list, callback)
+    end
+    local batches = {}
+    for event, list in callbacks do
+        local slot = "__mint_component_event_" .. event
+        assert(rawget(host, slot) == nil, "component scheduler slot collision")
+        host[slot] = function(self: any, ...: any)
+            for _, callback in list do callback(self, ...) end
+        end
+        table.insert(batches, scheduler.register(event, 0, host, slot, debugMode, name))
+    end
+    return batches
+end
+
+function Mint.componentJoin(scheduler: any, batches: {any}, self: any)
+    for _, batch in batches do scheduler.add(batch, self) end
+end
+
 -- Destruction runs most-derived components first after all host hooks.
 function Mint.componentDestroyAll(host: any, self: any)
     Mint.componentDestroy(host, self)

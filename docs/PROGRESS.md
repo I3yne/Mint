@@ -2194,6 +2194,15 @@ inherited-cleanup mutations still fail. NEXT: component RunService/phase
 handler scheduling, D099 alias safety and multi-level inheritance audit, then
 Roblox analyzer/e2e T3 acceptance. No full T3 gate yet.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+Started the upstream RunService integration: runtime can combine component
+callbacks in use order followed by the host callback into one Scheduler batch
+per host/event and join instances once. Lune primitive tests pass; both reverse
+destroy and scheduler-order mutations fail. This is not yet emitted or wired
+into the project schedule graph. NEXT: build a composition-aware host schedule
+graph, emit/attach scheduler callbacks, handle phase events, audit D099 aliases
+and run T3 e2e/analyzers before its full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
