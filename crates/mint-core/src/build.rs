@@ -579,11 +579,12 @@ pub fn build_report_with_mode(
         .collect();
     let uses_phase: Vec<bool> = parsed
         .iter()
-        .map(|class| {
+        .enumerate()
+        .map(|(id, class)| {
             class.header.schema.ons.iter().any(|handler| {
                 crate::schedule::event_kind(&handler.target)
                     == Some(crate::schedule::EventKind::Phase)
-            })
+            }) || components_have_event(&index, &parsed, id, crate::schedule::EventKind::Phase)
         })
         .collect();
     let pooled_descendants: Vec<bool> = (0..parsed.len())
@@ -688,8 +689,9 @@ pub fn build_report_with_mode(
         ));
     }
     let manual_lifecycle = !config.bootstrap
-        && parsed.iter().any(|class| {
+        && parsed.iter().enumerate().any(|(id, class)| {
             class.header.schema.is_system()
+                || components_have_event(&index, &parsed, id, crate::schedule::EventKind::Phase)
                 || class
                     .header
                     .schema
@@ -1394,9 +1396,17 @@ pub fn build_report_with_mode(
             };
         for side in [crate::config::Side::Server, crate::config::Side::Client] {
             if !config.bootstrap
-                && !parsed.iter().any(|class| {
+                && !parsed.iter().enumerate().any(|(id, class)| {
                     side.sees(&class.header.schema.side)
                         && (class.header.schema.is_system()
+                            || (side == crate::config::Side::Server
+                                && !class.header.schema.is_component()
+                                && components_have_event(
+                                    &index,
+                                    &parsed,
+                                    id,
+                                    crate::schedule::EventKind::Phase,
+                                ))
                             || (side == crate::config::Side::Server
                                 && class
                                     .header
@@ -1551,9 +1561,17 @@ pub fn build_report_with_mode(
             let shutdown_ids: Vec<usize> = parsed
                 .iter()
                 .enumerate()
-                .filter(|(_, class)| {
+                .filter(|(id, class)| {
                     side.sees(&class.header.schema.side)
+                        && !class.header.schema.is_component()
                         && (class.header.schema.is_system()
+                            || (side == crate::config::Side::Server
+                                && components_have_event(
+                                    &index,
+                                    &parsed,
+                                    *id,
+                                    crate::schedule::EventKind::Phase,
+                                ))
                             || (side == crate::config::Side::Server
                                 && class
                                     .header

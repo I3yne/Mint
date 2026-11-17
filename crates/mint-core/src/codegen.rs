@@ -2947,10 +2947,20 @@ pub fn compile_project(
         values.push_str(&format!("{} = __mint_Signal.new()", signal.name));
     }
     let schedule_identity = schema.class_name.as_deref().unwrap_or(name);
-    for (phase, method) in &phase_handlers {
-        out.push_str(&format!(
-            "__mint_Mint.registerPhase(\"{phase}\", \"{schedule_identity}\", {name}.{method})\n"
-        ));
+    let has_component_phases = runtime.as_ref().is_some_and(|runtime| {
+        runtime.own_component_members.iter().any(|component| {
+            component.header.schema.ons.iter().any(|handler| {
+                crate::schedule::event_kind(&handler.target)
+                    == Some(crate::schedule::EventKind::Phase)
+            })
+        })
+    });
+    if !has_component_phases {
+        for (phase, method) in &phase_handlers {
+            out.push_str(&format!(
+                "__mint_Mint.registerPhase(\"{phase}\", \"{schedule_identity}\", {name}.{method})\n"
+            ));
+        }
     }
     let has_component_schedule = runtime.as_ref().is_some_and(|runtime| {
         runtime.own_component_members.iter().any(|component| {
@@ -3056,6 +3066,16 @@ pub fn compile_project(
         for (id, _) in runtime.components.iter().enumerate() {
             out.push_str(&format!("__mint_Mint.use({name}, __mint_component_{id})\n"));
         }
+    }
+    if has_component_phases {
+        let own = phase_handlers
+            .iter()
+            .map(|(phase, method)| format!("{phase} = {name}.{method}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!(
+            "__mint_Mint.componentPhases({name}, \"{schedule_identity}\", {{ {own} }})\n"
+        ));
     }
     if has_component_schedule {
         let own = scheduled_handlers

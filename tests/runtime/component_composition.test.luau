@@ -71,4 +71,10 @@ batches[1].handler(a, 3)
 assert(table.concat(calls, ",") == "leaf tick 3,parent tick,host tick")
 local ok = pcall(Mint.use, host, { __methods = { Leaf = function() end } })
 assert(not ok, "runtime must not silently replace a method")
+local phaseHost = {}
+local phaseTrace = {}
+Mint.use(phaseHost, { __phases = { Shutdown = function() table.insert(phaseTrace, "component") end } })
+Mint.componentPhases(phaseHost, "PhaseHost", { Shutdown = function() table.insert(phaseTrace, "host") end })
+Mint.shutdownHandler("PhaseHost")()
+assert(table.concat(phaseTrace, ",") == "component,host")
 print("component descriptor primitives passed")

@@ -2222,6 +2222,17 @@ phase handlers remain guarded, D099 alias safety and both Roblox analyzers remai
 open. NEXT: implement phase handling, audit aliases and multilevel/super cases,
 run T3 acceptance then full gate.
 
+Resume point: T3 sub-step 2 in progress; sub-step 1 last complete. Phase
+handler implementation is experimental and NOT accepted: descriptors emit
+module-level phase functions; host registration combines component then host
+callbacks, and the runtime primitive passes. Build lifecycle selection has only
+preliminary changes and currently checks any phase rather than specifically
+Shutdown; refine it. NEXT: add real generated phase debug/release tests (including
+manual lifecycle, ordering, static-context diagnostics and mutation controls),
+fix lifecycle selection and inheritance semantics, then D099 alias safety,
+analyzers and T3 acceptance before the milestone full gate. Existing targeted
+component runtime/descriptor tests, schedule tests and core clippy passed.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

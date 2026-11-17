@@ -179,6 +179,27 @@ function Mint.componentJoin(scheduler: any, batches: {any}, self: any)
     for _, batch in batches do scheduler.add(batch, self) end
 end
 
+-- Phase callbacks are module-level, as in ordinary Mint classes; they run
+-- once per host definition, not once per instance.
+function Mint.componentPhases(host: any, name: string, ownHandlers: {[string]: any})
+    local callbacks: {[string]: {any}} = {}
+    for _, component in rawget(host, "__components") or {} do
+        for phase, callback in component.__phases or {} do
+            local list = callbacks[phase]
+            if not list then list = {}; callbacks[phase] = list end
+            table.insert(list, callback)
+        end
+    end
+    for phase, callback in ownHandlers do
+        local list = callbacks[phase]
+        if not list then list = {}; callbacks[phase] = list end
+        table.insert(list, callback)
+    end
+    for phase, list in callbacks do
+        Mint.registerPhase(phase, name, function() for _, callback in list do callback() end end)
+    end
+end
+
 -- Destruction runs most-derived components first after all host hooks.
 function Mint.componentDestroyAll(host: any, self: any)
     Mint.componentDestroy(host, self)
