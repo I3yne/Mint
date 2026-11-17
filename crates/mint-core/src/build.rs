@@ -647,8 +647,10 @@ pub fn build_report_with_mode(
                 .any(|module| module.source.contains(&format!("__MINT_REQUIRE_{name}__")))
         })
         .collect();
-    let server_schedule = crate::schedule::build(crate::config::Side::Server, &inputs, &parsed)?;
-    let client_schedule = crate::schedule::build(crate::config::Side::Client, &inputs, &parsed)?;
+    let server_schedule =
+        crate::schedule::build_composed(crate::config::Side::Server, &inputs, &parsed, &index)?;
+    let client_schedule =
+        crate::schedule::build_composed(crate::config::Side::Client, &inputs, &parsed, &index)?;
     if uses_scheduler.iter().any(|used| *used) || uses_phase.iter().any(|used| *used) {
         outputs.push((
             out.join("server/MintSchedule.luau"),

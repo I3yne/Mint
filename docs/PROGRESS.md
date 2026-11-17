@@ -2203,6 +2203,15 @@ into the project schedule graph. NEXT: build a composition-aware host schedule
 graph, emit/attach scheduler callbacks, handle phase events, audit D099 aliases
 and run T3 e2e/analyzers before its full gate.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+The project scheduler now groups component handler constraints under the concrete
+host identity, merges before/after edges and rejects conflicting explicit
+priorities (D108). Targeted schedule tests pass and a removed-edge mutation
+fails. Component RunService emitter/host wiring is still guarded/incomplete.
+NEXT: emit scheduled descriptor callbacks, connect one combined Scheduler batch
+per host/event and join/remove, cover real generated host behavior, then phase
+handlers, D099 alias safety, Roblox analyzers and T3 acceptance before full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

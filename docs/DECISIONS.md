@@ -1464,3 +1464,13 @@ mutating table calls at that use site, rather than risk silent replication
 loss. Named reads remain permitted; literal-string indices are resolved as field
 names. More precise flow-sensitive key analysis could relax this conservative
 check later without weakening the safety rule.
+
+## D108: Component scheduler identity
+
+Component RunService handlers are grouped with the concrete host's handler in
+one batch per event. Component callbacks run in use order, then the host callback;
+all before/after constraints are merged onto the host's schedule identity.
+Explicit priorities within the same combined batch must agree (MINT0701), since
+one batch cannot occupy multiple ranks. Component declarations do not create
+independent phantom schedule identities. Inherited class batches retain the
+existing parent/child lifecycle and scheduler treatment.
