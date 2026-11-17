@@ -2404,6 +2404,17 @@ is still guarded. NEXT: implement component-provided interface propagation and
 contract validation, test signature imports/marker isolation, then implement has
 forwarders and destruction, T4 goldens/e2e before full gate.
 
+Resume point: T4 sub-steps 2/3 remain in progress; T3 full offline gate passed.
+Last finished: real generated interface modules and ordinary host/subclass marker
+propagation pass debug/release Lune, both Roblox analyzers, conformance parser
+tests and marker mutation. Component `implements` and all `has` uses are still
+explicitly guarded, not completed or deferred. NEXT: remove component guard only
+after collecting nested component interface requirements onto concrete hosts,
+validating their signatures against the full host, propagating interface types
+and marker inheritance, and testing generated output. Then implement owned
+field resolution, typed delegates and destroy ordering; T4 acceptance/full gate
+remain unrun. Studio tests remain deferred until after T9.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
