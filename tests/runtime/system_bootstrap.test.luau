@@ -40,6 +40,15 @@ local function load(name)
     elseif name == "SignalPlus" or name == "Trove" then path = root .. "/out/shared/Mint/vendor/" .. name .. ".luau"
     else path = root .. "/out/shared/Mint/" .. name .. ".luau" end
     local source = fs.readFile(path)
+    if name == "Last" and process.env.MINT_SYSTEM_BUILD_CONTROL == "timeout" then
+        local count; source, count = string.gsub(source, 'First%.trace %.%.= "last%-shutdown,"', 'First.trace ..= "last-shutdown,"; task.wait(0.2)'); assert(count == 1)
+    end
+    if name == "Bootstrap" and process.env.MINT_SYSTEM_BUILD_CONTROL == "timeout" then
+        local count; source, count = string.gsub(source, 'Mint%.runSystemShutdown%(__mint_shutdown_layers, 12%)', 'Mint.runSystemShutdown(__mint_shutdown_layers, 0.001)'); assert(count == 1)
+    end
+    if name == "First" and process.env.MINT_SYSTEM_BUILD_CONTROL == "shutdown-error" then
+        local count; source, count = string.gsub(source, 'First%.trace %.%.= "shutdown,"', 'First.trace ..= "shutdown,"; error("expected shutdown failure")'); assert(count == 1)
+    end
     if name == "MintSchedule" and process.env.MINT_SYSTEM_BUILD_CONTROL == "rank" then
         local count; source, count = string.gsub(source, "Ticker = 1, First = 2", "Ticker = 2, First = 1"); assert(count == 1)
     end
@@ -70,6 +79,13 @@ assert(string.find(first.trace, "expr,ticker,7,", 1, true), "expression and stat
 first.Ping:Fire()
 assert(string.find(first.trace, "ping,", 1, true), "signal handler connected")
 close()
+if process.env.MINT_SYSTEM_BUILD_CONTROL == "timeout" then
+    assert(string.find(first.trace, "ordinary-shutdown,last-shutdown,", 1, true), "shutdown must start dependent layers")
+    assert(not string.find(first.trace, "last-shutdown,shutdown,", 1, true), "timeout must not start prerequisites")
+    assert(#warnings == 1 and string.find(warnings[1], "timed out", 1, true), "timeout must warn")
+    print("generated shutdown timeout passes " .. mode)
+    return
+end
 assert(string.find(first.trace, "ordinary-shutdown,last-shutdown,shutdown,", 1, true), "reverse shutdown: " .. first.trace)
 local before = first.trace
 first.Ping:Fire()
@@ -77,5 +93,9 @@ assert(first.trace == before, "shutdown must disconnect maid")
 heartbeat:Fire(9)
 assert(first.trace == before .. "ticker,9,", "shutdown must disconnect expression handler")
 ticker:Destroy()
-assert(#warnings == 0, table.concat(warnings, ","))
+if process.env.MINT_SYSTEM_BUILD_CONTROL == "shutdown-error" then
+    assert(#warnings == 1 and string.find(warnings[1], "expected shutdown failure", 1, true), "shutdown failure must be isolated and reported")
+else
+    assert(#warnings == 0, table.concat(warnings, ","))
+end
 print("generated System lifecycle passes " .. mode)

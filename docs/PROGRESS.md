@@ -1732,3 +1732,12 @@ execution and both analyzer solvers pass. Next: cover exception/time-limit cases
 through the real generated bootstrap, and decide how to support manual bootstrap
 without dropping lifecycle handlers before closing sub-step 3. Open: client script
 Destroying delivery needs Studio evidence; full T1 acceptance/gate remain pending.
+
+Resume point: T1 sub-step 3 lifecycle bootstrap; sub-step 2 last completed.
+Last finished: real generated server bootstrap now tests shutdown errors with
+real bundled Trove/SignalPlus, proving warning isolation and maid cleanup, plus
+a yielding dependent and short shared deadline proving prerequisites do not start
+after timeout. Debug/release and both analyzer solvers pass. Next: address manual
+bootstrap lifecycle support and remaining side/race cases; then close sub-step 3.
+Open: generated client Destroying cleanup needs Studio verification; T1 acceptance
+and full gate remain pending.
