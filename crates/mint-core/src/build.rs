@@ -412,20 +412,36 @@ pub fn build_report_with_mode(
                         )
                         .is_some())
             }) || class.header.schema.uses_maid;
-            if (has_lifecycle && !config.bootstrap)
-                || (class.header.schema.uses_maid
-                    && class.header.schema.side != crate::config::Side::Server)
-            {
+            if has_lifecycle && !config.bootstrap {
                 return Err(crate::diagnostics::Diagnostic::error(
                     "MINT0101",
                     &inputs[id].0,
                     &inputs[id].1,
                     crate::diagnostics::Span::new(&inputs[id].1, 0, 0),
-                    "System lifecycle requires generated bootstrap and server-side maid cleanup",
-                    "enable bootstrap; use a server System for maid-backed handlers",
+                    "System lifecycle requires generated bootstrap",
+                    "enable bootstrap to register lifecycle handlers",
                 )
                 .into());
             }
+        }
+        if !config.bootstrap
+            && !class.header.schema.is_system()
+            && class
+                .header
+                .schema
+                .ons
+                .iter()
+                .any(|handler| handler.target == "Shutdown")
+        {
+            return Err(crate::diagnostics::Diagnostic::error(
+                "MINT0101",
+                &inputs[id].0,
+                &inputs[id].1,
+                crate::diagnostics::Span::new(&inputs[id].1, 0, 0),
+                "Shutdown requires generated bootstrap",
+                "enable bootstrap to register BindToClose",
+            )
+            .into());
         }
         plugins.validate_component_init(
             &inputs[id].0,
@@ -1385,6 +1401,23 @@ pub fn build_report_with_mode(
                 .map(|(id, _)| id)
                 .collect();
             let system_layers = index.dependency_layers(&system_ids)?;
+            let shutdown_ids: Vec<usize> = parsed
+                .iter()
+                .enumerate()
+                .filter(|(_, class)| {
+                    side.sees(&class.header.schema.side)
+                        && (class.header.schema.is_system()
+                            || (side == crate::config::Side::Server
+                                && class
+                                    .header
+                                    .schema
+                                    .ons
+                                    .iter()
+                                    .any(|handler| handler.target == "Shutdown")))
+                })
+                .map(|(id, _)| id)
+                .collect();
+            let shutdown_layers = index.dependency_layers(&shutdown_ids)?;
             for (id, class) in parsed
                 .iter()
                 .enumerate()
@@ -1397,7 +1430,7 @@ pub fn build_report_with_mode(
                     contents.push_str(&format!("local _ = {require}\n"));
                 }
             }
-            if !system_ids.is_empty() {
+            if !system_ids.is_empty() || !shutdown_ids.is_empty() {
                 if uses_phase.iter().any(|used| *used) || uses_scheduler.iter().any(|used| *used) {
                     let schedule = require_for(
                         &out.join("shared/Mint/MintSchedule.luau"),
@@ -1424,12 +1457,28 @@ pub fn build_report_with_mode(
                         contents.push_str(&format!("for _, entry in __mint_system_{id}.__mint_static_handlers do __mint_scheduler.registerStatic(entry.event, 0, entry.run, {}, {identity}) end\n", config.mode == crate::config::Mode::Debug));
                     }
                 }
+                let needs_shutdown = (side == crate::config::Side::Server
+                    && !shutdown_ids.is_empty())
+                    || (side == crate::config::Side::Client
+                        && system_ids
+                            .iter()
+                            .any(|id| parsed[*id].header.schema.uses_maid));
                 for (phase, local_name) in [
                     ("Startup", "__mint_startup_layers"),
                     ("Shutdown", "__mint_shutdown_layers"),
                 ] {
+                    if (phase == "Startup" && system_ids.is_empty())
+                        || (phase == "Shutdown" && !needs_shutdown)
+                    {
+                        continue;
+                    }
                     contents.push_str(&format!("local {local_name} = {{\n"));
-                    for layer in &system_layers {
+                    let layers = if phase == "Startup" {
+                        &system_layers
+                    } else {
+                        &shutdown_layers
+                    };
+                    for layer in layers {
                         contents.push_str("    { ");
                         for id in layer {
                             let schema = &parsed[*id].header.schema;
@@ -1437,14 +1486,27 @@ pub fn build_report_with_mode(
                                 schema.class_name.as_deref().unwrap_or(&schema.name),
                             )
                             .unwrap();
-                            contents.push_str(&format!("{{ name = {identity}, run = __mint_system_{id}.__mint_phase_{phase} or function() end }}, "));
+                            let callback = if schema.is_system() {
+                                format!("__mint_system_{id}.__mint_phase_{phase}")
+                            } else {
+                                format!("Mint.shutdownHandler({identity})")
+                            };
+                            contents.push_str(&format!(
+                                "{{ name = {identity}, run = {callback} or function() end }}, "
+                            ));
                         }
                         contents.push_str("},\n");
                     }
                     contents.push_str("}\n");
                 }
-                if side == crate::config::Side::Server {
+                if side == crate::config::Side::Server && !shutdown_ids.is_empty() {
                     contents.push_str(&format!("game:BindToClose(function() Mint.runSystemShutdown(__mint_shutdown_layers, {}) end)\n", config.shutdown_timeout));
+                } else if side == crate::config::Side::Client
+                    && system_ids
+                        .iter()
+                        .any(|id| parsed[*id].header.schema.uses_maid)
+                {
+                    contents.push_str(&format!("script.Destroying:Connect(function() Mint.runSystemShutdown(__mint_shutdown_layers, {}) end)\n", config.shutdown_timeout));
                 }
             }
             // Debug builds trace every phase/handler so a Studio startup stall

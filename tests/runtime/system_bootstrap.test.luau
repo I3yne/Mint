@@ -33,6 +33,7 @@ local function load(name)
     if name == "Bootstrap" then path = root .. "/bootstrap-" .. mode .. ".luau"
     elseif name == "First" then path = root .. "/first-" .. mode .. ".luau"
     elseif name == "Last" then path = root .. "/last-" .. mode .. ".luau"
+    elseif name == "Final" then path = root .. "/final-" .. mode .. ".luau"
     elseif name == "Classes" then path = root .. "/out/server/Classes.luau"
     else path = root .. "/out/shared/Mint/" .. name .. ".luau" end
     local source = fs.readFile(path)
@@ -62,7 +63,7 @@ assert(string.find(first.trace, "7,", 1, true), "static scheduler must dispatch"
 first.Ping:Fire()
 assert(string.find(first.trace, "ping,", 1, true), "signal handler connected")
 close()
-assert(string.find(first.trace, "last-shutdown,shutdown,", 1, true), "reverse shutdown: " .. first.trace)
+assert(string.find(first.trace, "ordinary-shutdown,last-shutdown,shutdown,", 1, true), "reverse shutdown: " .. first.trace)
 local before = first.trace
 first.Ping:Fire()
 assert(first.trace == before, "shutdown must disconnect maid")

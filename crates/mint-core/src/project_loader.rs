@@ -185,26 +185,6 @@ pub fn index_sources_with_plugins(
                 }
             }
         }
-        // Ordinary class shutdown handlers must not silently register into a
-        // phase that the startup runner never executes. They remain guarded
-        // until the generated BindToClose runner supports them.
-        if !class.header.schema.is_system()
-            && class.header.schema.side == Side::Server
-            && let Some(handler) = class
-                .functions
-                .iter()
-                .find(|function| function.handler && function.name == "Shutdown")
-        {
-            return Err(Diagnostic::error(
-                "MINT0101",
-                path,
-                source,
-                Span::new(source, handler.header.start, handler.header.end),
-                "ordinary class Shutdown is not wired yet",
-                "wait for shutdown lifecycle integration",
-            )
-            .into());
-        }
         // Validate composition-specific prohibitions before parent resolution:
         // the mixin base is compiler-owned and must not be mistaken for the
         // unrelated tagged-instance plugin, nor own host-indexed wire fields.
@@ -2013,13 +1993,6 @@ mod tests {
         assert_eq!(errors.0[0].span.line, 2);
         assert_eq!(errors.0[0].span.column, 11);
         assert!(errors.0[0].message.contains("A -> B -> A"));
-    }
-    #[test]
-    fn system_shutdown_never_silently_accepts_unwired_ordinary_classes() {
-        let source = input("Hero.mint", "@server\non Shutdown()\nend\n");
-        let error = index_sources(&[source], Some(Side::Shared)).unwrap_err();
-        assert_eq!(error.0[0].code, "MINT0101");
-        assert_eq!((error.0[0].span.line, error.0[0].span.column), (2, 1));
     }
     #[test]
     fn system_instance_operations_rejected_without_flagging_shadowed_names() {

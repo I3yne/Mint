@@ -8,12 +8,18 @@ export MINT_SYSTEM_LIFECYCLE_FIXTURES="$tmp"
 cargo test -q -j1 -p mint-core system_lifecycle_project_fixture
 for mode in Debug Release; do
   MINT_SYSTEM_BUILD_MODE="$mode" ./tools/lune run tests/runtime/system_bootstrap.test.luau
+  MINT_SYSTEM_BUILD_MODE="$mode" ./tools/lune run tests/runtime/system_client_bootstrap.test.luau
+  if MINT_SYSTEM_BUILD_MODE="$mode" MINT_SYSTEM_BUILD_CONTROL=cleanup ./tools/lune run tests/runtime/system_client_bootstrap.test.luau >"$tmp/client-control" 2>&1; then echo 'client cleanup control passed' >&2; exit 1; fi
+  grep -F 'client bootstrap destruction must disconnect maid' "$tmp/client-control" >/dev/null || { cat "$tmp/client-control" >&2; exit 1; }
+  cp "$tmp/client-system-$mode.luau" "$tmp/out/client/ClientSystem.luau"
+  cp "$tmp/client-bootstrap-$mode.luau" "$tmp/out/client/MintBootstrap.client.luau"
   cp "$tmp/first-$mode.luau" "$tmp/out/server/First.luau"
   cp "$tmp/last-$mode.luau" "$tmp/out/server/Last.luau"
+  cp "$tmp/final-$mode.luau" "$tmp/out/server/Final.luau"
   cp "$tmp/bootstrap-$mode.luau" "$tmp/out/server/MintBootstrap.server.luau"
   for solver in true false; do
     status=0
-    ./tools/luau-lsp analyze --platform=roblox --defs="$PWD/spikes/analyze/globalTypes.d.luau" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/server/First.luau" "$tmp/out/server/Last.luau" "$tmp/out/server/MintBootstrap.server.luau" >"$tmp/analyze" 2>&1 || status=$?
+    ./tools/luau-lsp analyze --platform=roblox --defs="$PWD/spikes/analyze/globalTypes.d.luau" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/server/First.luau" "$tmp/out/server/Last.luau" "$tmp/out/server/Final.luau" "$tmp/out/server/MintBootstrap.server.luau" "$tmp/out/client/ClientSystem.luau" "$tmp/out/client/MintBootstrap.client.luau" >"$tmp/analyze" 2>&1 || status=$?
     diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/analyze" || true)
     unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/SignalPlus.luau( .*|):(69|73|97|107)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:|/Mint/vendor/Trove.luau( .*|):489\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
     if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze" >&2; exit 1; fi

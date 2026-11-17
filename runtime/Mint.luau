@@ -107,6 +107,15 @@ function Mint.registerPhase(phase: string, name: string, callback: () -> ())
     sort(entries)
 end
 
+-- Bootstrap builds shutdown graph entries after all class modules register.
+function Mint.shutdownHandler(name: string): (() -> ())?
+    local entries: {PhaseHandler} = handlers.Shutdown or {}
+    for _, entry in entries do
+        if entry.name == name then return entry.run end
+    end
+    return nil
+end
+
 function Mint.onStarted(callback: () -> ())
     if Mint.started then task.spawn(callback) else Mint.Started:Once(callback) end
 end

@@ -1689,3 +1689,16 @@ Systems needing lifecycle still require generated bootstrap; client/shared maid
 remains guarded rather than silently leaking. Next: address client/shared cleanup,
 ordinary-class Shutdown and bootstrap=false semantics, expand concurrency/side and
 real-runtime integration checks, then finish sub-step 3. Full T1 gate is pending.
+
+Resume point: T1 sub-step 3 lifecycle bootstrap; sub-step 2 last completed.
+Last finished: server ordinary-class Shutdown is included in reverse import-graph
+layers with System shutdown, and client/shared System maids are disconnected when
+the generated client bootstrap script is destroyed. Bootstrap=false rejects
+lifecycle/Shutdown rather than silently dropping hooks. Generated debug/release
+server and client Lune tests cover phases, scheduler, ordinary+System reverse
+shutdown, client destruction, signal disconnection and mutation controls; both
+solver modes accept generated modules excluding known vendor diagnostics.
+Next: check ordinary-only/bootstrap-disabled cases, real vendor runtime and
+concurrency/error paths, and assess client destruction semantics in Studio before
+considering sub-step 3 complete. Open: client Destroying delivery at disconnect
+requires Studio verification; full T1 acceptance and gate remain pending.
