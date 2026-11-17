@@ -215,7 +215,7 @@ function Mint.runSystemShutdown(layers: {{SystemStartupHandler}}, timeout: numbe
     return true
 end
 
-function Mint.runPhases(warnSeconds: number)
+function Mint.runPhases(warnSeconds: number, systemLayers: {{SystemStartupHandler}}?)
     if Mint.started then
         trace("runPhases ignored: startup already completed")
         return
@@ -225,6 +225,15 @@ function Mint.runPhases(warnSeconds: number)
     trace("startup begin")
     for _, phase in { "PreStartup", "Startup", "PostStartup" } do
         local entries: {PhaseHandler} = handlers[phase] or {}
+        if phase == "Startup" and systemLayers and #systemLayers > 0 then
+            -- Run the dependency graph as one concurrent Startup participant;
+            -- ordinary Startup handlers must not wait for a yielding System.
+            local layers: {{SystemStartupHandler}} = systemLayers
+            entries = table.clone(entries)
+            table.insert(entries, { name = "__mint_system_startup", rank = 0, run = function()
+                Mint.runSystemLayers(layers, warnSeconds)
+            end })
+        end
         trace(string.format("%s begin (%d handler%s)", phase, #entries, if #entries == 1 then "" else "s"))
         -- Each handler gets its own thread; a handler that yields must not
         -- prevent the remaining ones from starting, so all are spawned before

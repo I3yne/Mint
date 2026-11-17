@@ -1630,3 +1630,12 @@ pass. Last finished: sub-step 2. Next: sub-step 3, integrate `_ready`/phase hand
 static RunService registration and server shutdown/maid cleanup into bootstrap. Open:
 handler/maid emitter output is still guarded until its lifecycle is connected; full
 T1 acceptance and full gate are pending.
+
+T1 sub-step 3 in progress: `Mint.runPhases` accepts optional System dependency
+layers as one concurrent Startup participant, preserving ordinary Startup concurrency
+and waiting before PostStartup. Targeted fake-clock Lune test proves Pre/Startup/Post
+order, yielding peers/dependencies and isolated failure; omitting layers fails its
+control. Existing layer/shutdown/static-scheduler harnesses pass; runtime Mint has no
+analyzer diagnostics in either solver. Last finished: runtime phase integration.
+Next: generate System lifecycle/phase and static scheduler registrations, then wire
+graph layers and BindToClose in bootstrap. Open: no generated System lifecycle yet.
