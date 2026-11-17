@@ -67,6 +67,26 @@ pub(super) fn emit_basic(
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
     let globals = known_globals_for(false);
+    let mut reserved_bindings = private.clone();
+    reserved_bindings.push(name.clone());
+    if let Some(conflicting) = file_locals(class, source)
+        .into_iter()
+        .find(|local| reserved_bindings.contains(local))
+    {
+        let token = tokenize(path, source)?.into_iter().find(|token| {
+            !token.trivia
+                && token.text == conflicting
+                && token.span.start >= class.header.member_offset
+        });
+        return Err(err(
+            path,
+            source,
+            token.map(|token| token.span).unwrap_or_default(),
+            "MINT0311",
+            format!("file-local binding '{conflicting}' conflicts with a generated System binding"),
+            "rename the binding",
+        ));
+    }
     let mut locals = private.clone();
     locals.extend(imports.iter().map(|import| import.name.to_owned()));
     let mut services = class.header.services.clone();
@@ -79,6 +99,7 @@ pub(super) fn emit_basic(
     let context = ResolveContext {
         static_fields: &fields,
         static_methods: &methods,
+        reserved_bindings: &reserved_bindings,
         file_locals: &locals,
         known_globals: &globals,
         class_name: name,
@@ -185,41 +206,62 @@ pub(super) fn emit_basic(
             file_locals: &scoped_locals,
             ..context
         };
+        let signature_tokens = tokenize(path, &source[f.header.clone()])?;
         let params = f
             .params
             .iter()
             .map(|p| ParamSpec {
                 name: p.name.clone(),
-                source_location: None,
+                source_location: signature_tokens
+                    .iter()
+                    .find(|token| !token.trivia && token.text == p.name)
+                    .map(|token| {
+                        let span = Span::new(
+                            source,
+                            f.header.start + token.span.start,
+                            f.header.start + token.span.end,
+                        );
+                        SourceLocation {
+                            line: span.line,
+                            column: span.column,
+                        }
+                    }),
             })
             .collect::<Vec<_>>();
         let lowered = prepass::transform(path, &source[f.body.clone()], source, f.body.start)?;
         let wrapped = format!("\n{}", lowered.text);
-        let (output, body_edits) =
-            resolve_body_with_context_edits(&wrapped, &function_context, &params, f.line).map_err(
-                |errors| {
-                    Diagnostics(
-                        errors
-                            .into_iter()
-                            .map(|d| {
-                                Diagnostic::error(
-                                    d.code,
-                                    path,
+        let (output, body_edits) = resolve_body_with_context_edits(
+            &wrapped,
+            &function_context,
+            &params,
+            f.line,
+        )
+        .map_err(|errors| {
+            Diagnostics(
+                errors
+                    .into_iter()
+                    .map(|d| {
+                        Diagnostic::error(
+                            d.code,
+                            path,
+                            source,
+                            if d.location.line <= f.line {
+                                Span::at_line_column(source, d.location.line, d.location.column)
+                            } else {
+                                lowered.original_span(
                                     source,
-                                    lowered.original_span(
-                                        source,
-                                        f.body.start,
-                                        d.location.line.saturating_sub(f.line).max(1),
-                                        d.location.column,
-                                    ),
-                                    d.message,
-                                    "use a valid System member or local name",
+                                    f.body.start,
+                                    d.location.line - f.line,
+                                    d.location.column,
                                 )
-                            })
-                            .collect(),
-                    )
-                },
-            )?;
+                            },
+                            d.message,
+                            "use a valid System member or local name",
+                        )
+                    })
+                    .collect(),
+            )
+        })?;
         let prefix = format!(
             "{}local function __mint_body({}) ",
             "\n".repeat(f.line.saturating_sub(1)),
@@ -613,6 +655,31 @@ mod tests {
         assert!(!facade.contains("secret") && !facade.contains("Hide"));
         assert_eq!(offsets.len(), output.len());
         assert!(full_moon::parse(&output).is_ok(), "{output}");
+    }
+    #[test]
+    fn system_generated_bindings_cannot_be_shadowed() {
+        for (source, line, column) in [
+            (
+                "extends System\nvar count: number = 0\nfunc Add(Score: any)\n    count += 1\nend\n",
+                3,
+                10,
+            ),
+            (
+                "extends System\nprivate func Bump()\nend\nfunc Add()\n    local Bump = 2\nend\n",
+                5,
+                11,
+            ),
+        ] {
+            let path = Path::new("Score.mint");
+            let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+            let errors =
+                emit_basic(path, source, &class, &[], &[], None, None, &[], false).unwrap_err();
+            assert_eq!(errors.0[0].code, "MINT0311");
+            assert_eq!(
+                (errors.0[0].span.line, errors.0[0].span.column),
+                (line, column)
+            );
+        }
     }
     #[test]
     fn system_passthrough_helper_cannot_capture_bare_member() {

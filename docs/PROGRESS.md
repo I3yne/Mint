@@ -1575,3 +1575,10 @@ reactive write slice. Next: prevent shadowing of generated System receiver/priva
 forwards, support enum reactive writes, then wire the guarded emitter into builds.
 Open: production System build remains disabled; lifecycle/maid cleanup, static event
 registration, benchmark and both-solvers acceptance remain undone.
+
+T1 sub-step 2: added resolver reserved-binding checks so System receiver names and
+private function forwards cannot be shadowed by parameters or locals; diagnostics
+retain exact locations. Targeted fixture and the disabled-check mutation pass/fail
+as intended, and the emitter Lune harness still passes. Last finished: System binding
+shadow safety. Next: validate reactive types and enum casts, then wire the emitter;
+open: no production System build, lifecycle and analyzer acceptance remain.

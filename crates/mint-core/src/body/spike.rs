@@ -579,6 +579,8 @@ pub struct ResolveContext<'a> {
     pub private_methods: &'a [String],
     pub static_fields: &'a [String],
     pub static_methods: &'a [String],
+    /// Names that may be referenced as locals but cannot be shadowed by body bindings.
+    pub reserved_bindings: &'a [String],
     pub file_locals: &'a [String],
     pub known_globals: &'a [String],
     pub class_name: &'a str,
@@ -667,6 +669,10 @@ pub fn resolve_body_with_context_edits(
             || private_set.contains(name)
             || static_field_set.contains(name)
             || static_method_set.contains(name)
+            || context
+                .reserved_bindings
+                .iter()
+                .any(|reserved| reserved == name)
         {
             diagnostics.push(ResolveDiagnostic { code: "MINT0311", location: binding.location.clone(),
                 message: format!("Mint forbids {} '{}' from shadowing class member '{}'; rename the binding or use the member directly",binding.kind,name,name) });
