@@ -1800,3 +1800,13 @@ checks reactive, match and handler lines, and altered generated assignment fails
 the golden comparison. Next: real build diagnostic fixtures for MINT1401–1409
 with code/line/column and tracebacks, then finish T1 acceptance e2e. Open: Studio
 client destruction is unverified; full T1 gate remains pending.
+
+Resume point: T1 sub-step 6 diagnostics/goldens/e2e; sub-step 5 last completed.
+Last finished: real project builds now assert MINT1401–1409 and MINT0721 codes,
+source files, lines and columns; replacing MINT1408 with another code fails the
+control. Debug/release generated System runtime tests verify a thrown method
+traceback names module First and function Explode; source maps remain checked
+by golden harness. Next: close remaining acceptance gaps, particularly real
+project reactive cross-writes/side errors and full targeted fixture coverage,
+then tick sub-step 6 and document sub-step 7. Open: client Destroying on actual
+disconnect still requires Studio; full T1 gate remains pending.

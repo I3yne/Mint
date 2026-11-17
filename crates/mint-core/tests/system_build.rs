@@ -140,7 +140,7 @@ fn system_lifecycle_project_fixture() {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\nbootstrap = true\ndefaultSide = shared\nshutdownTimeout = 12\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();
-    fs::write(root.join("src/First.mint"), "@server\nextends System\nclassName First\nvar trace: string = \"\"\nsignal Ping()\non Ping()\n    trace ..= \"ping,\"\nend\nfunc _init()\n    trace ..= \"init,\"\nend\non PreStartup()\n    trace ..= \"pre,\"\nend\nprivate func _ready()\n    trace ..= \"ready,\"\n    task.wait()\n    trace ..= \"ready-end,\"\nend\non Startup()\n    trace ..= \"startup,\"\nend\non Heartbeat(deltaTime) after Ticker\n    trace ..= tostring(deltaTime) .. \",\"\nend\non RunService.Heartbeat(deltaTime)\n    trace ..= \"expr,\"\nend\non Shutdown()\n    trace ..= \"shutdown,\"\nend\n").unwrap();
+    fs::write(root.join("src/First.mint"), "@server\nextends System\nclassName First\nvar trace: string = \"\"\nsignal Ping()\non Ping()\n    trace ..= \"ping,\"\nend\nfunc _init()\n    trace ..= \"init,\"\nend\non PreStartup()\n    trace ..= \"pre,\"\nend\nprivate func _ready()\n    trace ..= \"ready,\"\n    task.wait()\n    trace ..= \"ready-end,\"\nend\non Startup()\n    trace ..= \"startup,\"\nend\non Heartbeat(deltaTime) after Ticker\n    trace ..= tostring(deltaTime) .. \",\"\nend\non RunService.Heartbeat(deltaTime)\n    trace ..= \"expr,\"\nend\non Shutdown()\n    trace ..= \"shutdown,\"\nend\nfunc Explode()\n    error(\"traceback probe\")\nend\n").unwrap();
     fs::write(root.join("src/Last.mint"), "@server\nextends System\nclassName Last\nfunc _ready()\n    First.trace ..= \"dependent,\"\nend\non PostStartup()\n    First.trace ..= \"post,\"\nend\non Shutdown()\n    First.trace ..= \"last-shutdown,\"\nend\n").unwrap();
     fs::write(root.join("src/Ticker.mint"), "@server\nclassName Ticker\non Heartbeat(deltaTime: number)\n    First.trace ..= \"ticker,\"\nend\n").unwrap();
     fs::write(root.join("src/SharedSystem.mint"), "extends System\nclassName SharedSystem\nvar count: number = 0\nsignal Ping()\non Ping()\n    count += 1\nend\nfunc _ready()\n    count += 10\nend\n").unwrap();
@@ -265,5 +265,137 @@ fn system_shutdown_only_and_manual_bootstrap_safety() {
             .to_string()
             .contains("source output collides with generated MintLifecycle module")
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn system_diagnostics_report_real_build_locations() {
+    let root = std::env::temp_dir().join(format!(
+        "mint-system-diags-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let cases: &[(&str, &[(&str, &str)], &str, usize, usize)] = &[
+        (
+            "MINT1401",
+            &[("Bad.mint", "extends System\npooled 5\n")],
+            "Bad.mint",
+            2,
+            1,
+        ),
+        (
+            "MINT1402",
+            &[("Bad.mint", "extends System\ntags Enemy\n")],
+            "Bad.mint",
+            2,
+            1,
+        ),
+        (
+            "MINT1403",
+            &[("Bad.mint", "@client\nextends System\non Shutdown()\nend\n")],
+            "Bad.mint",
+            3,
+            1,
+        ),
+        (
+            "MINT1404",
+            &[(
+                "Bad.mint",
+                "extends System\nfunc Tick()\n    print(self.hp)\nend\n",
+            )],
+            "Bad.mint",
+            3,
+            11,
+        ),
+        (
+            "MINT1405",
+            &[
+                ("Score.mint", "@server\nextends System\nclassName Score\n"),
+                ("Child.mint", "@server\nextends Score\n"),
+            ],
+            "Child.mint",
+            2,
+            9,
+        ),
+        (
+            "MINT1406",
+            &[("Bad.mint", "className System\n")],
+            "Bad.mint",
+            1,
+            11,
+        ),
+        (
+            "MINT1407",
+            &[
+                (
+                    "Score.mint",
+                    "extends System\nclassName Score\nfunc Ping()\nend\n",
+                ),
+                (
+                    "Wave.mint",
+                    "extends System\nfunc _init()\n    Score.Ping()\nend\n",
+                ),
+            ],
+            "Wave.mint",
+            3,
+            5,
+        ),
+        (
+            "MINT1408",
+            &[("Bad.mint", "extends System\noverride func Run()\nend\n")],
+            "Bad.mint",
+            2,
+            1,
+        ),
+        (
+            "MINT1409",
+            &[("Bad.mint", "extends System\nfunc Destroy()\nend\n")],
+            "Bad.mint",
+            2,
+            6,
+        ),
+        (
+            "MINT0721",
+            &[(
+                "Bad.mint",
+                "extends System\nreactive var values: {number} = {}\n",
+            )],
+            "Bad.mint",
+            2,
+            1,
+        ),
+    ];
+    for (code, sources, filename, line, column) in cases {
+        let project = root.join(code);
+        fs::create_dir_all(project.join("src")).unwrap();
+        fs::write(
+            project.join("mint.config"),
+            "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\n",
+        )
+        .unwrap();
+        for (name, source) in *sources {
+            fs::write(project.join("src").join(name), source).unwrap();
+        }
+        let errors = build_report_with_mode(&project, BuildTarget::Lune, Some(Mode::Debug))
+            .err()
+            .expect("expected diagnostic");
+        let d = &errors.0[0];
+        assert_eq!(
+            (d.code, d.span.line, d.span.column),
+            (*code, *line, *column),
+            "{code}: {errors:?}"
+        );
+        assert_eq!(
+            std::path::Path::new(&d.file)
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            *filename
+        );
+    }
     fs::remove_dir_all(root).unwrap();
 }
