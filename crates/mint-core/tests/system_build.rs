@@ -358,6 +358,29 @@ fn system_diagnostics_report_real_build_locations() {
             6,
         ),
         (
+            "MINT0901",
+            &[
+                (
+                    "Score.mint",
+                    "@server\nextends System\nclassName Score\nfunc Ping()\nend\n",
+                ),
+                ("Bad.mint", "@client\nfunc Tick()\n    Score.Ping()\nend\n"),
+            ],
+            "Bad.mint",
+            3,
+            5,
+        ),
+        (
+            "MINT0710",
+            &[(
+                "Bad.mint",
+                "@server\nextends System\non RenderStepped(dt: number)\nend\n",
+            )],
+            "Bad.mint",
+            3,
+            1,
+        ),
+        (
             "MINT0721",
             &[(
                 "Bad.mint",

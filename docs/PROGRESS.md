@@ -1514,7 +1514,7 @@ Open: lifecycle bootstrap, singleton replication and Component mixins are not wi
 - [x] 3. Wire `_ready` and server `on Shutdown` into generated bootstrap, including phase semantics, ordering, error isolation and timeout; schedule static RunService handlers.
 - [x] 4. Derive startup order from the import graph, print it with `mint build --verbose`, and store it in the build manifest.
 - [x] 5. MINT0601 cycle path and location fixture (existing foundation; verify against completed integration).
-- [ ] 6. Compile fixtures with diagnostic code/line/column, analyzer-clean goldens in both solvers, Lune e2e debug and release with yielding order, shutdown and isolation.
+- [x] 6. Compile fixtures with diagnostic code/line/column, analyzer-clean goldens in both solvers, Lune e2e debug and release with yielding order, shutdown and isolation.
 - [ ] 7. Document Systems in LANGUAGE.md and regenerate ERRORS.md.
 
 Resume: T1 sub-step 1; last finished: foundational graph/diagnostic work. Next: complete
@@ -1819,3 +1819,13 @@ returns true for the generic runner. Targeted emitter/basic/phase/bootstrap chec
 all pass after the move. Next: verify remaining acceptance and full diagnostic
 coverage; then tick sub-step 6 and document sub-step 7. Open: client disconnect
 Destroying requires Studio verification; the full gate has not been run.
+
+Resume point: T1 sub-step 7 (LANGUAGE.md and regenerated ERRORS.md); sub-step 6
+just completed. Last finished: real-build diagnostic fixtures now include cross-side
+System access and client-only event rejection with precise code/line/column; T1
+focused basic reactive cross-write, cycle, verbose/manifest, debug/release goldens,
+both solvers, source maps, automatic/manual Lune lifecycle and mutation controls
+all pass. Next: document System syntax, lifecycle/manual setup, side rules,
+Shutdown bounds and diagnostics; regenerate ERRORS.md, then assess all T1 acceptance
+before a single full gate. Open: client Destroying at disconnect and Studio timing
+are explicitly unverified, not silently counted as Studio results.
