@@ -1474,3 +1474,13 @@ Explicit priorities within the same combined batch must agree (MINT0701), since
 one batch cannot occupy multiple ranks. Component declarations do not create
 independent phantom schedule identities. Inherited class batches retain the
 existing parent/child lifecycle and scheduler treatment.
+
+## D109: Conservative component replicated-state aliases
+
+A component that requires a host replicated field cannot let `self` escape;
+MINT1309 rejects bare uses of `self`. Because mutable table aliases can escape
+through arbitrary calls, closures, or returns, accesses to required replicated
+non-scalar values are conservatively rejected, rather than silently allowing
+untracked in-place writes. Scalar value reads and host-required functions remain
+available. This is intentionally stricter than D099's intended read permission;
+proper alias/escape analysis should allow provably read-only table access later.

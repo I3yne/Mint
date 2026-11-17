@@ -2249,8 +2249,18 @@ instance access correctly fails MINT0313. Targeted descriptor/runtime harnesses
 and core test clippy pass. NEXT: audit/fix multilevel inherited scheduling and
 phase cases, D099 aliases, both analyzers and T3 acceptance before full gate.
 
+Resume point: T3 sub-step 2 still in progress; sub-step 1 last complete. D099
+alias audit added MINT1309 conservative self/table escape guard (D109); direct
+scalar reads still pass, tested self and table aliases fail, and deleting guard
+is detected. This is intentionally simplified and recorded below. NEXT: audit
+multilevel inherited scheduler/phase behavior, analyzers and component traceback
+acceptance; run T3 full gate only once all criteria met.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
   Complete with the documented Studio recipes after T9; headless results are not
   a substitute for actual client disconnect and network timing.
+- Simplified: Component reads of non-scalar required replicated fields are
+  rejected to prevent undetected mutation via aliases (D109). Implement sound
+  alias/escape analysis and allow provably read-only table access after T9.

@@ -248,6 +248,57 @@ fn has_dynamic_self_write(body: &str) -> bool {
     scan.0
 }
 
+/// Conservative alias guard: a component cannot let `self` escape while it
+/// requires replicated state. Non-scalar required values cannot safely be
+/// exposed at all without interprocedural alias analysis.
+fn has_unsafe_replication_alias(body: &str, field: &str, type_name: Option<&str>) -> bool {
+    let scalar = matches!(
+        type_name.map(str::trim),
+        Some("number" | "string" | "boolean" | "Vector2" | "Vector3" | "CFrame" | "Color3")
+    );
+    let Ok(tokens) = crate::lexer::tokenize(Path::new("component"), body) else {
+        return true;
+    };
+    let tokens: Vec<_> = tokens
+        .iter()
+        .filter(|token| !token.trivia && !token.text.is_empty())
+        .collect();
+    for (i, token) in tokens.iter().enumerate() {
+        if token.text != "self" {
+            continue;
+        }
+        let Some(next) = tokens.get(i + 1) else {
+            return true;
+        };
+        if !matches!(next.text, "." | "[" | ":") {
+            return true;
+        }
+        if !scalar {
+            if next.text == "." && tokens.get(i + 2).is_some_and(|name| name.text == field) {
+                return true;
+            }
+            if next.text == "[" {
+                let Some(name) = tokens.get(i + 2) else {
+                    return true;
+                };
+                let literal = name
+                    .text
+                    .strip_prefix('"')
+                    .and_then(|x| x.strip_suffix('"'))
+                    .or_else(|| {
+                        name.text
+                            .strip_prefix('\'')
+                            .and_then(|x| x.strip_suffix('\''))
+                    });
+                if literal.is_none() || literal == Some(field) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Validate each concrete host against the complete flattened component set.
 /// Requirements are contracts, not members; lifecycle hooks are intentionally
 /// chained rather than treated as conflicting names.
@@ -446,6 +497,26 @@ fn validate_members(
                                     )
                                 },
                             )?;
+                        if has_unsafe_replication_alias(
+                            &resolved.0,
+                            &req.name,
+                            req.type_name.as_deref(),
+                        ) {
+                            let mut diagnostic = Diagnostic::error(
+                                "MINT1309",
+                                &inputs[host].0,
+                                &inputs[host].1,
+                                at(),
+                                "component may alias required replicated state",
+                                "read scalar fields directly; access mutable replicated values through host functions",
+                            );
+                            diagnostic.related.push(format!(
+                                "potential alias in {} near line {}",
+                                inputs[id].0.display(),
+                                function.line
+                            ));
+                            return Err(diagnostic.into());
+                        }
                         if has_dynamic_self_write(&resolved.0) {
                             let mut diagnostic = Diagnostic::error(
                                 "MINT1309",
@@ -693,6 +764,45 @@ mod tests {
             )
             .unwrap_err();
             assert_eq!(e.0[0].code, "MINT1309", "{body}: {e:?}");
+        }
+        for body in [
+            "local other = self; other.hp = 0",
+            "local other = (self); other.hp = 0",
+            "return self",
+        ] {
+            let comp = source(
+                "Health.mint",
+                &format!(
+                    "extends Component\nclassName Health\nrequires var hp: number\nfunc Hit()\n    {body}\nend\n"
+                ),
+            );
+            let error = crate::project_loader::index_sources_with_plugins(
+                &[host.clone(), comp],
+                Some(Side::Shared),
+                &plugins,
+            )
+            .unwrap_err();
+            assert_eq!(error.0[0].code, "MINT1309", "{body}");
+        }
+        for body in [
+            "local alias = items; alias[1] = 3",
+            "local alias = items; table.insert(alias, 3)",
+            "return items",
+            "local alias = self[key]; table.insert(alias, 3)",
+        ] {
+            let comp = source(
+                "Health.mint",
+                &format!(
+                    "extends Component\nclassName Health\nrequires var items: {{number}}\nfunc Hit()\n    {body}\nend\n"
+                ),
+            );
+            let error = crate::project_loader::index_sources_with_plugins(
+                &[nested_host.clone(), outer.clone(), comp],
+                Some(Side::Shared),
+                &plugins,
+            )
+            .unwrap_err();
+            assert_eq!(error.0[0].code, "MINT1309", "{body}");
         }
         let comp = source(
             "Health.mint",
