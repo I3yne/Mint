@@ -30,6 +30,23 @@ fn system_instance_member<'a>(
     ((dot || literal_index) && matches!(name, "new" | "Destroy")).then_some(member)
 }
 
+/// A composed member is resolved through self, never as a same-named class.
+fn composed_member(index: &ProjectIndex, parsed: &[ParsedClass], host: usize, name: &str) -> bool {
+    index.components_from(host).any(|id| {
+        let schema = &parsed[id].header.schema;
+        schema
+            .fields
+            .iter()
+            .any(|field| !field.private && field.name == name)
+            || schema.signals.iter().any(|signal| signal.name == name)
+            || schema
+                .methods
+                .iter()
+                .any(|method| method.kind != MethodKind::Private && method.name == name)
+            || composed_member(index, parsed, id, name)
+    })
+}
+
 /// Parse every class, then resolve inheritance edges only after the complete
 /// name table exists. Callers can use this without touching the filesystem.
 pub fn index_sources(
@@ -444,6 +461,8 @@ pub fn index_sources_with_plugins(
                             .iter()
                             .any(|signal| signal.name == reference.name)
                         || schema.methods.iter().any(|m| m.name == reference.name)
+                        || schema.requirements.iter().any(|r| r.name == reference.name)
+                        || composed_member(&index, &parsed, id, &reference.name)
                         || inherited.is_some_and(|parent| {
                             parent
                                 .signals
@@ -618,6 +637,8 @@ pub fn index_sources_with_plugins(
                         || file_locals.contains(&reference.name)
                         || schema.fields.iter().any(|f| f.name == reference.name)
                         || schema.methods.iter().any(|m| m.name == reference.name)
+                        || schema.requirements.iter().any(|r| r.name == reference.name)
+                        || composed_member(&index, &parsed, id, &reference.name)
                     {
                         continue;
                     }
@@ -724,6 +745,8 @@ pub fn index_sources_with_plugins(
                         || crate::sides::is_service(&reference.name)
                         || schema.fields.iter().any(|f| f.name == reference.name)
                         || schema.methods.iter().any(|m| m.name == reference.name)
+                        || schema.requirements.iter().any(|r| r.name == reference.name)
+                        || composed_member(&index, &parsed, id, &reference.name)
                     {
                         continue;
                     }

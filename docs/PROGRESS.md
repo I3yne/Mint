@@ -2062,6 +2062,16 @@ NEXT: finish emitter support and actual host/build integration, then complete
 validation, analyzer/e2e/traceback acceptance. Do not remove build guard until
 all supported forms are safe; no T3 full gate yet. Toolchain restored via setup.
 
+Resume point: T3 sub-step 2 in progress, last completed sub-step 1; emitter and
+runtime primitives are underway upstream. Fixed project import discovery so
+composed members/requirements are not mistaken for same-named project classes,
+with targeted regression test. Incremental descriptor emitter now handles
+require imports, services and default-argument lowering; it remains disconnected
+from build and does not yet support reactive fields, handlers, exported types,
+nested imports, or private-field references inside default expressions. NEXT:
+finish these safely, wire descriptors into host constructor/lifecycle, then T3
+end-to-end acceptance. Do not run full gate or lift build guard prematurely.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

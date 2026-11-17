@@ -441,6 +441,23 @@ mod tests {
         assert!(index.imports_from(0).any(|id| id == 2));
     }
     #[test]
+    fn component_members_do_not_create_spurious_class_imports() {
+        let host = source(
+            "Host.mint",
+            "className Host\nuse Health\nfunc Die()\nend\nfunc Act()\n    Hit()\nend\n",
+        );
+        let health = source(
+            "Health.mint",
+            "extends Component\nclassName Health\nrequires func Die()\nfunc Hit()\n    Die()\nend\n",
+        );
+        let die = source("Die.mint", "className Die\n");
+        let hit = source("Hit.mint", "className Hit\n");
+        let (index, _) = index_sources(&[host, health, die, hit], Some(Side::Shared)).unwrap();
+        assert!(!index.value_imports_from(1).any(|id| id == 2));
+        assert!(!index.value_imports_from(0).any(|id| id == 3));
+    }
+
+    #[test]
     fn component_construction_is_rejected_without_rejecting_shadowed_names() {
         let component = source("Health.mint", "extends Component\nclassName Health\n");
         let host = source("Host.mint", "func Make()\n    Health.new()\nend\n");

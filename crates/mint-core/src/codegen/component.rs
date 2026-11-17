@@ -6,6 +6,8 @@ pub(super) fn emit_basic(
     path: &Path,
     source: &str,
     class: &ParsedClass,
+    imports: &[Import<'_>],
+    inferred_services: &[&str],
     signal_require: Option<&str>,
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
@@ -97,12 +99,17 @@ pub(super) fn emit_basic(
         });
     }
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
-        let value = decl.initializer.as_deref().unwrap_or("nil");
+        let value = if let Some(value) = &decl.initializer {
+            let base = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
+            resolve_expression(path, source, base, field.line, value, &context)?
+        } else {
+            "nil".to_owned()
+        };
         edits.push(Edit {
             start: decl.range.start,
             end: decl.range.end,
             text: format!(
-                "local function __component_default_{}() return {} end",
+                "local function __component_default_{}(self: any) return {} end",
                 field.name, value
             ),
             mapping: None,
@@ -212,6 +219,32 @@ pub(super) fn emit_basic(
             .as_ref()
             .map(|s| format!(": {s}"))
             .unwrap_or_default();
+        let mut defaults = String::new();
+        let mut search_offset = 0;
+        for (i, p) in f.params.iter().enumerate() {
+            if let Some(value) = &p.default {
+                let header = &source[f.header.clone()];
+                let found = header[search_offset..]
+                    .find(value)
+                    .map(|n| n + search_offset)
+                    .unwrap_or(0);
+                search_offset = found + value.len();
+                let resolved = resolve_expression(
+                    path,
+                    source,
+                    f.header.start + found,
+                    f.line,
+                    value,
+                    &context,
+                )?;
+                let arg = argument_name(&f.params, i);
+                let ty = p.type_name.as_deref().unwrap_or("any");
+                defaults.push_str(&format!(
+                    " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
+                    p.name
+                ));
+            }
+        }
         let target = if f.kind == MethodKind::Private {
             f.name.clone()
         } else {
@@ -220,7 +253,7 @@ pub(super) fn emit_basic(
         edits.push(Edit {
             start: f.header.start,
             end: f.header.end,
-            text: format!("function {target}(self: any{comma}{signature}){ret}"),
+            text: format!("function {target}(self: any{comma}{signature}){ret}{defaults}"),
             mapping: None,
         });
     }
@@ -256,8 +289,22 @@ pub(super) fn emit_basic(
                 .unwrap_or_else(|| vec![edit.start; edit.text.len()]),
         );
     }
+    let import_prologue = imports
+        .iter()
+        .map(|import| format!("local {} = {}; ", import.name, import.require))
+        .collect::<String>();
+    let mut services = class.header.services.clone();
+    for service in inferred_services {
+        if !services.iter().any(|existing| existing == service) {
+            services.push((*service).to_owned());
+        }
+    }
+    let services = services
+        .iter()
+        .map(|name| format!("local {name} = game:GetService(\"{name}\"); "))
+        .collect::<String>();
     let prefix = format!(
-        "local __component: any = {{}}; {}{}",
+        "local __component: any = {{}}; {import_prologue}{services}{}{}",
         private
             .iter()
             .map(|p| format!("local {p}: any; "))
@@ -289,7 +336,7 @@ pub(super) fn emit_basic(
             field.name.clone()
         };
         tail.push_str(&format!(
-            "    self.{key} = __component_default_{}()\n",
+            "    self.{key} = __component_default_{}(self)\n",
             field.name
         ));
     }
@@ -324,10 +371,10 @@ mod tests {
         let source = "extends Component\nclassName Health\nrequires func Die()\nprivate var lastHit: number = 0\nvar hp: number = 100\nfunc Hit(amount: number)\n    hp -= amount\n    lastHit = hp\n    if hp <= 0 then Die() end\nend\n";
         let path = Path::new("Health.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let (output, mapping) = emit_basic(path, source, &class, None).unwrap();
+        let (output, mapping) = emit_basic(path, source, &class, &[], &[], None).unwrap();
         assert!(output.contains("self.Health__lastHit = self.hp"));
         assert!(output.contains("self:Die()"));
-        assert!(output.contains("self.Health__lastHit = __component_default_lastHit()"));
+        assert!(output.contains("self.Health__lastHit = __component_default_lastHit(self)"));
         assert_eq!(mapping.len(), output.len());
         let pos = output.find("self.hp -= amount").unwrap();
         assert_eq!(Span::new(source, mapping[pos], mapping[pos]).line, 7);
