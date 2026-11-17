@@ -9,7 +9,38 @@ cp -R tests/fixtures/r3-singleton/. "$tmp/"
 cargo build -q -j1 -p mint-cli
 for mode in debug release; do
   "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --target lune --mode "$mode" >/dev/null
-  MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" tools/lune run tests/runtime/replication.test.luau
+  while IFS= read -r -d '' expected; do
+    rel=${expected#"$tmp/golden/$mode/"}
+    cmp "$expected" "$tmp/out/$rel"
+  done < <(find "$tmp/golden/$mode" -type f -name '*.luau' -print0)
+  python3 - "$tmp" "$CARGO_TARGET_DIR/debug/mint" <<'PY_MAP'
+from pathlib import Path
+import subprocess, sys
+root, mint = Path(sys.argv[1]), sys.argv[2]
+for name, line, column, text in [('World', 8, 5, 'World.score += 1'), ('Worker', 5, 11, 'World.score += 2'), ('Helper', 6, 11, 'World.score += 3')]:
+    output = (root / f'out/server/{name}.luau').read_text().splitlines()
+    i = next(i for i, value in enumerate(output) if text in value)
+    at = output[i].index(text) + len('World.') + 1
+    result = subprocess.check_output([mint, 'map', f'{root}/out/server/{name}.luau:{i+1}:{at}'], text=True).strip()
+    assert result == f'{root}/src/{name}.mint:{line}:{column}', (name, result)
+PY_MAP
+  # Mutation proves checked-in emitted goldens detect lost instrumentation.
+  cp "$tmp/out/server/Worker.luau" "$tmp/worker.original"
+  python3 - "$tmp/out/server/Worker.luau" <<'PY_GOLDEN'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1]); s=p.read_text(); assert '__mint_repmark' in s
+p.write_text(s.replace('__mint_repmark', '__mint_repignore', 1))
+PY_GOLDEN
+  if cmp -s "$tmp/golden/$mode/server/Worker.luau" "$tmp/out/server/Worker.luau"; then echo 'golden mutation unexpectedly passed' >&2; exit 1; fi
+  cp "$tmp/worker.original" "$tmp/out/server/Worker.luau"
+  MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_E2E=1 tools/lune run tests/runtime/replication.test.luau
+  for mutation in cross duplicate-changed; do
+    if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_E2E=1 MINT_SINGLETON_E2E_MUTATION="$mutation" tools/lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
+      echo "$mode e2e $mutation mutation unexpectedly passed" >&2; exit 1
+    fi
+    if [[ "$mutation" == cross ]]; then grep -q 'e2e generated cross-class write reaches first client' "$tmp/control.log"; else grep -q 'e2e snapshot then unchanged flush emits only readiness' "$tmp/control.log"; fi || { cat "$tmp/control.log"; exit 1; }
+  done
   for mutation in own cross explicit system facade-spec facade-default facade-protection; do
     if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_MUTATION="$mutation" tools/lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
       echo "$mode $mutation marker mutation unexpectedly passed" >&2; exit 1

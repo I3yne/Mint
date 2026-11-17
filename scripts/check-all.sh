@@ -35,6 +35,8 @@ bash scripts/check-r3-system-bootstrap.sh
 bash scripts/check-r3-system-report.sh
 bash scripts/check-r3-system-cycle.sh
 bash scripts/check-r3-system-golden.sh
+bash scripts/check-r3-singleton-runtime.sh
+bash scripts/check-r3-singleton-server.sh
 bash scripts/check-schedule-e2e.sh
 bash scripts/check-startup.sh
 bash scripts/check-tags.sh

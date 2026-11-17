@@ -122,7 +122,13 @@ local function loadRuntime(isServer, debug)
         table.insert(state.warnings, message)
     end
     local Replication = (function()
-        local chunk = assert(loadstring(fs.readFile("runtime/Replication.luau"), "@Replication"))
+        local runtimeText = fs.readFile("runtime/Replication.luau")
+        if process.env.MINT_SINGLETON_E2E_MUTATION == "duplicate-changed" then
+            local count
+            runtimeText, count = string.gsub(runtimeText, 'if signal and %(type%(new%) == "table" or previous ~= new%) then', 'if signal then')
+            assert(count == 1, "duplicate Changed mutation applies")
+        end
+        local chunk = assert(loadstring(runtimeText, "@Replication"))
         setfenv(chunk, setmetatable({
             script = { Parent = { Services = "Services", Signal = "Signal" } },
             -- `Replication` requires `Services` and `Signal` (the replica facade's
@@ -1304,6 +1310,95 @@ if process.env.MINT_SINGLETON_PROJECT then
         World.onReady(function() called = true end)
         check(called, label .. " late subscriber is invoked")
     end
+end
+
+if process.env.MINT_SINGLETON_E2E == "1" then
+    print("R3 generated server and two generated clients over one transport")
+    local dir = assert(process.env.MINT_SINGLETON_PROJECT)
+    local isDebug = process.env.MINT_SINGLETON_MODE == "debug"
+    local server, serverEnv = loadRuntime(true, false)
+    server.reset()
+    local worldText = fs.readFile(dir .. "/out/server/World.luau")
+    local workerText = fs.readFile(dir .. "/out/server/Worker.luau")
+    local helperText = fs.readFile(dir .. "/out/server/Helper.luau")
+    if process.env.MINT_SINGLETON_E2E_MUTATION == "cross" then
+        local count
+        workerText, count = string.gsub(workerText, "%(%s*World%s*::%s*any%s*%)%.__mint_repmark%(World,%s*0%)", "tostring(World)")
+        assert(count == 1, "e2e cross marker mutation applies")
+    end
+    local function generatedServer(text, name, dependencies)
+        local chunk = assert(loadstring(text, "@" .. name .. ".generated"))
+        setfenv(chunk, setmetatable({ require = function(path)
+            if string.find(path, "Replication", 1, true) then return server end
+            if string.find(path, "Signal", 1, true) then return serverEnv.signal end
+            if string.find(path, "Object", 1, true) then return { Destroy = function() end, HasTag = function() end } end
+            if string.find(path, "World", 1, true) then return dependencies end
+            error("unexpected server dependency " .. path)
+        end }, { __index = getfenv() }))
+        return chunk()
+    end
+    local World = generatedServer(worldText, "World")
+    local Worker = generatedServer(workerText, "Worker", World)
+    local Helper = generatedServer(helperText, "Helper", World)
+    server.start({ chunk = 1, audit = 0 })
+    local remote = serverEnv.remote()
+    local players, clients, messages = { {}, {} }, {}, {}
+    local function clone(value)
+        if type(value) ~= "table" then return value end
+        local copy = {}
+        for k, v in pairs(value) do copy[clone(k)] = clone(v) end
+        return copy
+    end
+    remote.FireClient = function(_, player, ops)
+        local copy = clone(ops) -- RemoteEvent serializes; never share mutable tables.
+        table.insert(messages[player], copy)
+        clients[player].runtime.apply(copy)
+    end
+    local function setup(player)
+        local runtime, env = loadRuntime(false, isDebug)
+        runtime.reset()
+        runtime.setDebug(isDebug)
+        local token = {}
+        local game = { GetService = function() return { Shared = { Mint = { Replication = token } } } end }
+        local facadeChunk = assert(loadstring(fs.readFile(dir .. "/out/shared/WorldReplica.luau"), "@WorldReplica.generated"))
+        setfenv(facadeChunk, setmetatable({ game = game, require = function(path) assert(path == token); return runtime end }, { __index = getfenv() }))
+        local facade = facadeChunk()
+        local hudChunk = assert(loadstring(fs.readFile(dir .. "/out/client/Hud.luau"), "@Hud.generated"))
+        setfenv(hudChunk, setmetatable({ require = function() return facade end }, { __index = getfenv() }))
+        local hud = hudChunk()
+        local events = {}
+        facade.onReady(function() table.insert(events, "ready:" .. tostring(facade.score)) end)
+        facade.ScoreChanged:Connect(function(new, old) table.insert(events, "changed:" .. tostring(new) .. ":" .. tostring(old)) end)
+        hud.__mint_phase_Startup() -- actual generated Startup before start/Ready
+        equal(hud.initial, 1, "e2e Startup reads constant default")
+        clients[player], messages[player] = { runtime = runtime, facade = facade, hud = hud, events = events }, {}
+        runtime.start({ chunk = 1 })
+    end
+    local a, b = players[1], players[2]
+    setup(a)
+    remote.onServerEvent(a) -- first joins before the singleton's initial broadcast
+    equal(clients[a].facade.score, 2, "e2e first client sees _init snapshot")
+    server.flush() -- must not generate a spurious Changed(2, 2)
+    equal(table.concat(clients[a].events, ","), "ready:2", "e2e snapshot then unchanged flush emits only readiness")
+    Worker.Run()
+    server.flush()
+    equal(clients[a].facade.score, 4, "e2e generated cross-class write reaches first client")
+    setup(b)
+    remote.onServerEvent(b) -- late join after state changed
+    equal(clients[b].facade.score, 4, "e2e late client sees current state")
+    equal(table.concat(clients[b].events, ","), "ready:4", "e2e late client readiness sees current state")
+    Helper.Run()
+    server.flush()
+    for _, player in players do
+        equal(clients[player].facade.score, 7, "e2e both independent facades receive update")
+        equal(clients[player].hud.latest, 7, "e2e both generated Huds receive Changed")
+        equal(clients[player].hud.previous, 4, "e2e both Huds receive old value")
+        local creates = 0
+        for _, batch in messages[player] do if batch[1] == 1 then creates += 1 end end
+        equal(creates, 1, "e2e each client receives exactly one singleton Create")
+    end
+    equal(table.concat(clients[a].events, ","), "ready:2,changed:4:2,changed:7:4", "e2e first client's signal order")
+    equal(table.concat(clients[b].events, ","), "ready:4,changed:7:4", "e2e late client's signal order")
 end
 
 if process.env.MINT_SINGLETON_BOOTSTRAP == "1" then

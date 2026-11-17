@@ -1427,3 +1427,23 @@ manual replication startup responsibilities remain. This explicit setup is neede
 because requiring only an arbitrary subset of Systems cannot reliably construct a
 whole-project dependency graph. Client destruction behavior is headlessly tested but
 still requires Studio confirmation.
+
+
+## D105: Replicated System readiness and phase ordering
+
+A replicated System uses the disjoint `2^32 + classKey` id and IR/runtime spec
+version 3. Its facade describes the class and allocates all signals at require
+time, before replication starts. Create fills the direct view; readiness fires
+once the singleton has arrived and the join snapshot has completed. A duplicate
+pending Create converted to an Update must not emit a scalar Changed for an
+unchanged value. Debug guards all facade writes and warns once per early-read
+field; release writes stay local until the next server update. Literal and shared
+enum defaults are available early, other defaults are nil.
+
+The generated bootstrap now calls `Mint.runPhases` before `Replication.start`,
+matching the original handshake contract: Startup subscribers exist before any
+Ready is sent. Debug replication is enabled before registry modules register,
+and enabling it later establishes an audit baseline for existing records. The
+Lune tests execute generated client Startup and bootstrap, server plus two client
+runtimes, late join, debug proxy, release and mutation controls. Real Studio
+delivery/timing is not claimed.

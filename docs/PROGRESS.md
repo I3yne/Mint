@@ -1939,3 +1939,17 @@ T1 lifecycle regression harness passes. Next: connect generated server + two
 independent generated client facades/Huds in one Lune transport (including late
 join, signal order, debug/release), generate/check goldens and maps, document T2
 and add targeted scripts to gate. No full gate until all T2 acceptance is met.
+
+Resume point: T2 sub-step 5 acceptance passed; full T2 gate is next. The generated
+server and two independent generated client facades/Huds communicate over one
+Lune transport in debug/release; client B joins late and receives current state,
+each receives one Create, and ready/Changed ordering is asserted. Unchanged
+pre-flush Create-to-Update no longer spuriously fires scalar Changed. Both e2e
+cross-write and redundant-Changed mutations fail. Checked-in debug/release
+server/client/facade goldens and source maps pass, mapped analyzer covers both
+solvers (known vendor diagnostics only), Startup-before-start real generated
+bootstrap mutation fails, and debug/release facade/server controls pass. T2 docs,
+D105 and unrun Studio recipe added; ERRORS regenerated; singleton scripts are in
+check-all. Next: run the single T2 full gate with MINT_SANDBOX_OFFLINE=1, fix any
+failures and rerun, then mark T2 complete and immediately start T3. Open: actual
+Studio network timing and disconnect behavior remain unverified.

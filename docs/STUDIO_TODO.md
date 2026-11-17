@@ -2117,3 +2117,18 @@ its managed connection disconnects; separately disconnect the player and observe
 whether `Destroying` is delivered before the client VM exits. Repeat in debug and
 release and paste the output, Studio version and timing. This is a recipe, **not a
 pass**; platform timing and client-disconnect delivery remain unverified.
+
+
+## Round 3 replicated System probe — not yet run
+
+Build a disposable project containing a server `ScoreSystem` with a replicated
+`score` and a client Startup handler that connects `ScoreChanged` and `onReady`
+before reading the value. Start the server and client A, change the score on the
+server, then join client B after the change; change it again. Record Studio version,
+debug/release mode and timestamped server/client output. Each client should print
+one readiness event after the snapshot with its current score, then Changed events
+with the new and old values in order; B's first value should be the late-join score.
+Check an early debug read warns once per field, a debug client write errors at the
+caller, and a release write remains local and is overwritten by the next server
+update. A client must never change the server or the other client. This is an
+unrun recipe, not evidence of engine behavior.

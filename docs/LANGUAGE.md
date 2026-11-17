@@ -89,8 +89,8 @@ members do not appear in the public type. Module signals and expression handlers
 are supported; the module-level `maid` owns their connections. Reactive changes in
 compiled Mint methods and handlers, including `Matchmaker.queued = ...` from another
 class or System, fire `QueuedChanged(new, old)` only when the value changes. Writes
-in ordinary Luau are not instrumented. Replicated System singletons are **not yet
-implemented**; see the Round 3 plan's T2, not the ordinary replicated-class API.
+in ordinary Luau are not instrumented. Systems may expose server-authoritative
+singleton fields using `@replicated` (see **Replicated Systems** below).
 
 `_init` runs synchronously at require time and may not yield or directly reference
 another System. During Startup, `_ready` may yield; dependencies' startup completes
@@ -232,8 +232,8 @@ Configuration: `remoteBackend = remoteevent` (the only backend; `buffer` reports
 
 With `plugins = replication`, annotate a field in a `@server` class with `@replicated`
 and every client receives a read-only copy of it. The class must be explicitly
-`@server` (`MINT1202`), the field must not be `private`, `static` or `@ready`
-(`MINT1201`, `MINT1205`), and its type must be one a remote could carry
+`@server` (`MINT1202`), the field must not be `private` or `@ready`, and ordinary
+instance classes cannot replicate `static` fields (`MINT1201`, `MINT1205`), and its type must be one a remote could carry
 (`MINT1203`) — the same set, so a project has one answer to "what can cross the wire".
 
 ```
@@ -298,6 +298,53 @@ is sent whole; at most 32 replicated fields per class including inherited ones
 (`MINT1204`); transport is one reliable ordered `RemoteEvent` with no prediction or
 rollback; ids are server-session local. See [REPLICATION_R2.md](REPLICATION_R2.md) and
 `examples/combat` for a worked enemy.
+
+## Replicated Systems
+
+A `@server` System may declare `@replicated var` with `plugins = replication`.
+There is one server value and a direct client facade, not an instance collection:
+
+```luau
+-- server
+@server
+extends System
+className ScoreSystem
+@replicated var score: number = 0
+func Add(points: number)
+    score += points
+end
+
+-- client: Startup can subscribe before replication starts
+on Startup()
+    ScoreSystem.ScoreChanged:Connect(function(new, old)
+        print(new, old)
+    end)
+    ScoreSystem.onReady(function()
+        print(ScoreSystem.score)
+    end)
+end
+```
+
+`ScoreSystem.isReady()` becomes true when its initial Create has arrived and the
+join snapshot completes. `onReady` calls a late subscriber immediately. All fields,
+signals and readiness methods exist at require time. Before readiness, literal and
+shared enum defaults are available; other initializers yield `nil` even when their
+field is typed non-nil. Wait for `onReady` before relying on a value. Debug warns
+once per field for an early read. Initial Create does not fire `Changed`; subsequent
+changes fire `(new, old)` in wire order. Singleton IDs occupy the reserved range
+`2^32 + classKey`; instances use IDs below that range. IR version 3 carries
+`singleton` and `singletonId` and matches the runtime spec version.
+
+The server instruments visible System writes, including `ScoreSystem.score += 1`
+from another server class or System, and table mutations; `replicate(field)` marks
+an otherwise invisible alias mutation. Arbitrary writes through aliases are not
+instrumented automatically: debug auditing warns, release cannot detect them.
+Obvious client assignments are MINT1209. Debug proxy writes raise at the caller;
+in release they modify only that client's local view until the next server update.
+Neither the server nor another client sees the local write. No `getAll`, `new` or
+`Destroy` exists for a singleton. As with ordinary replicas, clients must not be
+trusted and table values are sent in full. Debug and release paths are tested in
+Lune; actual Studio network timing remains a Studio verification.
 
 ## Configuration and diagnostics
 

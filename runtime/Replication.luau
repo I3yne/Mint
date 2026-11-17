@@ -1146,7 +1146,9 @@ function applyValues(replica: any, spec: ClassSpec, values: { [number]: any }, m
             if singleton and replica.Id == SINGLETON_ID_BASE + spec.id then
                 local previous = singleton.values[field]
                 singleton.values[field] = new
-                if signal then
+                -- Snapshot-before-first-flush may turn a pending Create into a
+                -- redundant Update. Scalar Changed only fires for real changes.
+                if signal and (type(new) == "table" or previous ~= new) then
                     local changed = singleton.fieldSignals[field]
                     if changed then fireLater(function() (changed :: any):Fire(new, previous) end) end
                 end
