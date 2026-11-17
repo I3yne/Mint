@@ -71,6 +71,16 @@ fn mangle_expression(
     Ok(result)
 }
 
+/// An ordered child descriptor and its exported type name.
+#[allow(
+    dead_code,
+    reason = "nested descriptor imports are wired by the build step"
+)]
+pub(super) struct ComponentImport<'a> {
+    pub require: &'a str,
+    pub class: &'a ParsedClass,
+}
+
 #[allow(
     dead_code,
     clippy::too_many_arguments,
@@ -81,6 +91,7 @@ pub(super) fn emit_basic(
     source: &str,
     class: &ParsedClass,
     imports: &[Import<'_>],
+    components: &[ComponentImport<'_>],
     inferred_services: &[&str],
     signal_require: Option<&str>,
     enums: &[(String, Vec<String>)],
@@ -110,6 +121,27 @@ pub(super) fn emit_basic(
             .filter(|r| r.kind == crate::schema::RequirementKind::Func)
             .map(|r| r.name.clone()),
     );
+    for child in components {
+        let schema = &child.class.header.schema;
+        fields.extend(
+            schema
+                .fields
+                .iter()
+                .filter(|field| !field.private && !field.is_static)
+                .map(|field| field.name.clone()),
+        );
+        fields.extend(schema.signals.iter().map(|signal| signal.name.clone()));
+        methods.extend(
+            schema
+                .methods
+                .iter()
+                .filter(|method| {
+                    matches!(method.kind, MethodKind::Public | MethodKind::Override)
+                        && !matches!(method.name.as_str(), "_init" | "_ready" | "_destroy")
+                })
+                .map(|method| method.name.clone()),
+        );
+    }
     let private: Vec<String> = schema
         .methods
         .iter()
@@ -435,8 +467,13 @@ pub(super) fn emit_basic(
         .iter()
         .map(|name| format!("local {name} = game:GetService(\"{name}\"); "))
         .collect::<String>();
+    let nested_prologue = components
+        .iter()
+        .enumerate()
+        .map(|(id, component)| format!("local __mint_component_{id} = {}; ", component.require))
+        .collect::<String>();
     let prefix = format!(
-        "local __component: any = {{}}; {import_prologue}{services}{}{}",
+        "local __component: any = {{}}; {import_prologue}{services}{nested_prologue}{}{}",
         private
             .iter()
             .map(|p| format!("local {p}: any; "))
@@ -504,9 +541,23 @@ pub(super) fn emit_basic(
             method.returns.as_deref().unwrap_or("()")
         ));
     }
+    let nested_types = components
+        .iter()
+        .enumerate()
+        .map(|(id, component)| {
+            format!(
+                "__mint_component_{id}.{} & ",
+                component.class.header.schema.name
+            )
+        })
+        .collect::<String>();
     let mut tail = format!(
-        "\nexport type {type_name} = {{ {} }}\n__component.__fields = function(self: any)\n",
-        public.join(", ")
+        "\nexport type {type_name} = {nested_types}{{ {} }}\n__component.__components = {{ {} }}\n__component.__fields = function(self: any)\n",
+        public.join(", "),
+        (0..components.len())
+            .map(|id| format!("__mint_component_{id}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
 
     for field in &schema.fields {
@@ -555,6 +606,30 @@ pub(super) fn emit_basic(
 mod tests {
     use super::*;
     #[test]
+    fn descriptor_imports_nested_components_and_intersects_types() {
+        let source = "extends Component\nclassName Outer\nuse Inner\nvar speed: number = 5\nfunc Read(): number\n    return hp\nend\n";
+        let path = Path::new("Outer.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let inner = parse_class(
+            Path::new("Inner.mint"),
+            "extends Component\nclassName Inner\nvar hp: number = 1\n",
+            Some(Side::Shared),
+        )
+        .unwrap();
+        let nested = [ComponentImport {
+            require: "require(\"./Inner\")",
+            class: &inner,
+        }];
+        let (output, _) =
+            emit_basic(path, source, &class, &[], &nested, &[], None, &[], false).unwrap();
+        assert!(output.contains("local __mint_component_0 = require(\"./Inner\")"));
+        assert!(output.contains("export type Outer = __mint_component_0.Inner & { speed: number,"));
+        assert!(output.contains("__component.__components = { __mint_component_0 }"));
+        assert!(output.contains("return self.hp"));
+        full_moon::parse(&output).unwrap();
+    }
+
+    #[test]
     fn descriptor_exports_only_public_component_surface() {
         let source = "extends Component\nclassName Health\nprivate var hidden: number = 1\nvar hp: number = 100\nsignal Damaged(amount: number)\nfunc Hit(amount: number): boolean\n    return true\nend\n";
         let path = Path::new("Health.mint");
@@ -563,6 +638,7 @@ mod tests {
             path,
             source,
             &class,
+            &[],
             &[],
             &[],
             Some("require(\"Signal\")"),
@@ -590,6 +666,7 @@ mod tests {
             path,
             source,
             &class,
+            &[],
             &[],
             &[],
             Some("require(\"Signal\")"),
@@ -620,6 +697,7 @@ mod tests {
             &class,
             &[],
             &[],
+            &[],
             Some("require(\"Signal\")"),
             &[],
             false,
@@ -642,7 +720,8 @@ mod tests {
         let source = "extends Component\nclassName Health\nprivate var lastHit: number = 1\nvar copy: number = lastHit\nfunc Hit(value: number = lastHit)\n    self[\"lastHit\"] = value\n    print(\"self.lastHit\")\nend\n";
         let path = Path::new("Health.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let (output, _) = emit_basic(path, source, &class, &[], &[], None, &[], false).unwrap();
+        let (output, _) =
+            emit_basic(path, source, &class, &[], &[], &[], None, &[], false).unwrap();
         assert!(
             output.contains("return self.Health__lastHit end"),
             "{output}"
@@ -665,7 +744,7 @@ mod tests {
         let path = Path::new("Health.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
         let (output, mapping) =
-            emit_basic(path, source, &class, &[], &[], None, &[], false).unwrap();
+            emit_basic(path, source, &class, &[], &[], &[], None, &[], false).unwrap();
         assert!(output.contains("self.Health__lastHit = self.hp"));
         assert!(output.contains("self:Die()"));
         assert!(output.contains("self.Health__lastHit = __component_default_lastHit(self)"));

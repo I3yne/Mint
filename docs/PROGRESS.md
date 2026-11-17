@@ -2116,6 +2116,15 @@ not yet wired. NEXT: scheduler handlers, nested component module imports, build
 return path and host constructors/lifecycle, D099 alias audit, then T3 e2e.
 No T3 full gate until milestone acceptance.
 
+Resume point: T3 sub-step 2 still in progress; sub-step 1 last complete.
+Standalone emitter accepts ordered nested descriptor imports, includes nested
+types in its exported intersection and resolves direct child public members.
+Targeted descriptor tests and core clippy pass. An initial new test assertion
+wrongly assumed the type contained no methods; corrected it and reran green.
+NEXT: build wiring for nested descriptors and concrete hosts, scheduler/phase
+handlers, lifecycle integration, D099 alias audit and T3 e2e/analyzer checks.
+No T3 full gate and no removal of the host build guard until safe.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
