@@ -1848,3 +1848,25 @@ a focused T2 implementation checklist, then implement fixed singleton ids and
 snapshots before facade/readiness and two-client debug/release acceptance. Open:
 T1 client Destroying-on-disconnect and real Studio timing remain unverified; T2
 replicated singleton support is not implemented. No T2 full gate before acceptance.
+
+### T2 focused checklist (in progress)
+- [x] 1. Version replication IR and add collision-safe singleton metadata/reserved ids without changing ordinary class semantics.
+- [ ] 2. Runtime singleton registration, unique ids, singleton-first snapshots, pre-flush and multi-client race controls.
+- [ ] 3. Server System registration and static write instrumentation, including cross-class writes and debug auditing.
+- [ ] 4. Client singleton facade at require time, defaults, readiness/signals, debug read/write protection and MINT1209.
+- [ ] 5. Generated debug/release server + two-client/late-join e2e, both analyzer solvers, goldens, docs and mutation controls.
+
+Resume point: T2 sub-step 1, T1 last completed. Next: inspect IR construction and
+existing replication tests, then add IR v3 singleton metadata and stable reserved
+id with focused tests. Open: runtime, server instrumentation and client facade are
+not yet implemented; no T2 gate before all acceptance criteria.
+
+Resume point: T2 sub-step 2 (singleton runtime and snapshots); sub-step 1 last
+completed. Replication IR v3 now marks Systems with `singleton: true` and an
+exact u64 `singletonId = 2^32 + classKey`; ordinary entries are false/no id.
+Runtime advertises matching IR_VERSION=3. Unit tests pin both bounds, IR JSON,
+ordinary distinction and an actual FNV collision rejected by MINT1213; changing
+the reserved base fails its control. System replication emission remains guarded.
+Next: add runtime singleton registration and enforce ordinary id bound, then
+implement singleton-first join snapshots with pre-flush/multi-client controls.
+Open: runtime, server instrumentation and client facade are incomplete; no T2 gate.

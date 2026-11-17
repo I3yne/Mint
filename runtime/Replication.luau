@@ -49,7 +49,8 @@ local auditSeconds = 5
 local READY_INTERVAL = 3
 local READY_ATTEMPTS = 10
 
-local Replication = {}
+-- Must match the compiler's replication IR revision.
+local Replication = { IR_VERSION = 3 }
 
 --- Per-class signals, created the first time anyone asks for them -- from the
 --- generated facade, at *require* time -- so a Startup handler that connects

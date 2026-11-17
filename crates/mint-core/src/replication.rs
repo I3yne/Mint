@@ -24,6 +24,13 @@ use std::path::Path;
 
 /// Replicated fields per class, inherited included. The wire mask is 32 bits.
 pub const MAX_FIELDS: usize = 32;
+/// IR/spec revision introducing reserved singleton identities.
+pub const IR_VERSION: u32 = 3;
+/// Instance IDs occupy 1..2^32; singleton IDs use this disjoint range.
+pub const SINGLETON_ID_BASE: u64 = 1u64 << 32;
+pub fn singleton_id(class_key: u32) -> u64 {
+    SINGLETON_ID_BASE + u64::from(class_key)
+}
 
 /// Field names that the replica API reserves for itself.
 ///
@@ -75,6 +82,10 @@ pub struct ReplicatedClass {
     /// when a class is added (D056's rule, applied here for the same reason).
     pub id: u32,
     pub qualified_name: String,
+    /// True only for `extends System` with replicated fields.
+    pub singleton: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub singleton_id: Option<u64>,
     pub file: String,
     pub line: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,7 +113,7 @@ pub struct ReplicationManifest {
 impl ReplicationManifest {
     pub fn empty() -> Self {
         Self {
-            ir_version: 2,
+            ir_version: IR_VERSION,
             replicated_classes: Vec::new(),
         }
     }
@@ -255,7 +266,7 @@ fn field_rules(
             "a replicated field is part of the public replica; drop `private` or drop `@replicated`",
         ));
     }
-    if field.is_static {
+    if field.is_static && !schema.is_system() {
         return Err(err(
             path,
             source,
@@ -530,6 +541,8 @@ pub fn collect(
         classes.push(ReplicatedClass {
             id,
             qualified_name: name,
+            singleton: schema.is_system(),
+            singleton_id: schema.is_system().then(|| singleton_id(id)),
             file: schema.file.clone(),
             line: schema
                 .fields
@@ -546,7 +559,7 @@ pub fn collect(
 
     classes.sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name));
     Ok(ReplicationManifest {
-        ir_version: 2,
+        ir_version: IR_VERSION,
         replicated_classes: classes,
     })
 }
@@ -759,6 +772,78 @@ mod tests {
         assert_eq!(class_key("Enemy"), 0x3be6_834b);
     }
 
+    #[test]
+    fn replicated_system_ir_v3_uses_stable_disjoint_singleton_ids() {
+        let plugins = crate::plugins::PluginSet::load(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .as_path(),
+            &["replication".into()],
+        )
+        .unwrap();
+        let sources = vec![
+            (
+                "GameState.mint".into(),
+                "@server\nextends System\nclassName GameState\n@replicated var score: number = 0\n"
+                    .into(),
+            ),
+            (
+                "Enemy.mint".into(),
+                "@server\nclassName Enemy\n@replicated var hp: number = 10\n".into(),
+            ),
+        ];
+        let (index, _) = crate::project_loader::index_sources_with_plugins(
+            &sources,
+            Some(Side::Shared),
+            &plugins,
+        )
+        .unwrap();
+        let config = RemoteConfig::from_config(&crate::config::Config::default());
+        let manifest = collect(&index, &config, &[], true).unwrap();
+        assert_eq!(manifest.ir_version, 3);
+        let game = manifest.for_class("GameState").unwrap();
+        let enemy = manifest.for_class("Enemy").unwrap();
+        assert!(game.singleton);
+        assert_eq!(game.singleton_id, Some((1u64 << 32) + u64::from(game.id)));
+        assert!(!enemy.singleton && enemy.singleton_id.is_none());
+        assert_eq!(singleton_id(0), 1u64 << 32);
+        assert_eq!(singleton_id(u32::MAX), (1u64 << 33) - 1);
+        assert_ne!(singleton_id(game.id), singleton_id(enemy.id));
+        let json = serde_json::to_value(&manifest).unwrap();
+        let entry = json["replicatedClasses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["qualifiedName"] == "GameState")
+            .unwrap();
+        assert_eq!(entry["singleton"], true);
+        assert_eq!(entry["singletonId"], game.singleton_id.unwrap());
+        assert_eq!(ReplicationManifest::empty().ir_version, 3);
+        assert!(
+            include_str!("../../../runtime/Replication.luau")
+                .contains("local Replication = { IR_VERSION = 3 }"),
+            "runtime and compiler spec versions must agree"
+        );
+    }
+    #[test]
+    fn singleton_class_key_collisions_are_diagnosed() {
+        let plugins =
+            crate::plugins::PluginSet::load(Path::new("."), &["replication".into()]).unwrap();
+        let a = "CbwdZ1SwoZ";
+        let b = "C6CASoW4A3";
+        assert_eq!(class_key(a), class_key(b));
+        let sources = [a, b].into_iter().map(|name| (format!("{name}.mint").into(), format!("@server\nextends System\nclassName {name}\n@replicated var value: number = 0\n"))).collect::<Vec<_>>();
+        let (index, _) = crate::project_loader::index_sources_with_plugins(
+            &sources,
+            Some(Side::Shared),
+            &plugins,
+        )
+        .unwrap();
+        let config = RemoteConfig::from_config(&crate::config::Config::default());
+        let errors = collect(&index, &config, &[], true).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1213");
+        assert!(errors.0[0].message.contains(a) && errors.0[0].message.contains(b));
+    }
     #[test]
     fn options_accept_each_key_and_reject_unknown_ones() {
         let path = Path::new("a.mint");
