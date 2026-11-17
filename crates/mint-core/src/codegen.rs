@@ -13,6 +13,7 @@ use crate::{
 };
 use std::path::Path;
 
+mod component;
 mod system;
 
 struct Edit {

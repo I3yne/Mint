@@ -2051,6 +2051,17 @@ through the project graph, wire constructors/lifecycle and types, then full T3
 acceptance. T3 full gate not run. Tool restoration is running in background;
 Lune 0.10.5 mirror verified, Rust /tmp/mint-rust/prefix.
 
+Resume point: T3 sub-step 2 is still in progress (last complete sub-step 1);
+component runtime and descriptor emitter have been started ahead of final
+validation as internal dependencies. Standalone emitter rewrites methods and
+required members, preserves source maps, emits scoped defaults/signals and
+mangles private fields; targeted test passes and mangling mutation fails. It is
+NOT connected to build, deliberately rejects reactive/handlers/static and has
+not yet implemented imports, nested descriptors, defaults and type exports.
+NEXT: finish emitter support and actual host/build integration, then complete
+validation, analyzer/e2e/traceback acceptance. Do not remove build guard until
+all supported forms are safe; no T3 full gate yet. Toolchain restored via setup.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

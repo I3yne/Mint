@@ -1,0 +1,336 @@
+//! Component descriptor emitter. Kept separate while host wiring is integrated.
+use super::*;
+
+#[allow(dead_code, reason = "descriptor emitter is integrated incrementally")]
+pub(super) fn emit_basic(
+    path: &Path,
+    source: &str,
+    class: &ParsedClass,
+    signal_require: Option<&str>,
+) -> Result<(String, Vec<usize>)> {
+    let schema = &class.header.schema;
+    let component_name = schema.class_name.as_deref().unwrap_or(&schema.name);
+    let mut fields: Vec<String> = schema.fields.iter().map(|f| f.name.clone()).collect();
+    fields.extend(schema.signals.iter().map(|s| s.name.clone()));
+    fields.extend(
+        schema
+            .requirements
+            .iter()
+            .filter(|r| r.kind == crate::schema::RequirementKind::Var)
+            .map(|r| r.name.clone()),
+    );
+    let mut methods: Vec<String> = schema
+        .methods
+        .iter()
+        .filter(|m| m.kind != MethodKind::Private)
+        .map(|m| m.name.clone())
+        .collect();
+    methods.extend(
+        schema
+            .requirements
+            .iter()
+            .filter(|r| r.kind == crate::schema::RequirementKind::Func)
+            .map(|r| r.name.clone()),
+    );
+    let private: Vec<String> = schema
+        .methods
+        .iter()
+        .filter(|m| m.kind == MethodKind::Private)
+        .map(|m| m.name.clone())
+        .collect();
+    if class
+        .functions
+        .iter()
+        .any(|f| f.handler || f.kind == MethodKind::Static)
+        || schema
+            .fields
+            .iter()
+            .any(|f| f.reactive || f.ready || f.is_static)
+        || (!schema.signals.is_empty() && signal_require.is_none())
+    {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "component feature is not yet supported by this incremental descriptor emitter",
+            "wait for the full component emitter",
+        ));
+    }
+    let context = ResolveContext {
+        fields: &fields,
+        methods: &methods,
+        private_methods: &private,
+        class_name: component_name,
+        ..Default::default()
+    };
+    let mut edits = Vec::<Edit>::new();
+    let tokens = tokenize(path, source)?;
+    let header_lines = tokens
+        .iter()
+        .filter(|t| !t.trivia && !t.text.is_empty() && t.span.start < class.header.member_offset)
+        .map(|t| t.span.line)
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut offset = 0;
+    for (line, text) in source.split_inclusive('\n').enumerate() {
+        let end = offset + text.trim_end_matches('\n').len();
+        if header_lines.contains(&(line + 1)) {
+            edits.push(Edit {
+                start: offset,
+                end,
+                text: String::new(),
+                mapping: None,
+            });
+        }
+        offset += text.len();
+    }
+    for range in class
+        .requirement_ranges
+        .iter()
+        .chain(class.signal_ranges.iter().flatten())
+    {
+        edits.push(Edit {
+            start: range.start,
+            end: range.end,
+            text: String::new(),
+            mapping: None,
+        });
+    }
+    for (field, decl) in schema.fields.iter().zip(&class.fields) {
+        let value = decl.initializer.as_deref().unwrap_or("nil");
+        edits.push(Edit {
+            start: decl.range.start,
+            end: decl.range.end,
+            text: format!(
+                "local function __component_default_{}() return {} end",
+                field.name, value
+            ),
+            mapping: None,
+        });
+    }
+    for f in &class.functions {
+        let params = f
+            .params
+            .iter()
+            .map(|p| ParamSpec {
+                name: p.name.clone(),
+                source_location: None,
+            })
+            .collect::<Vec<_>>();
+        let lowered = prepass::transform(path, &source[f.body.clone()], source, f.body.start)?;
+        let (wrapped, body_edits) = resolve_body_with_context_edits(
+            &format!("\n{}", lowered.text),
+            &context,
+            &params,
+            f.line,
+        )
+        .map_err(|errors| {
+            Diagnostics(
+                errors
+                    .into_iter()
+                    .map(|d| {
+                        Diagnostic::error(
+                            d.code,
+                            path,
+                            source,
+                            Span::at_line_column(source, d.location.line, d.location.column),
+                            d.message,
+                            "correct the component body",
+                        )
+                    })
+                    .collect(),
+            )
+        })?;
+        let prefix = format!(
+            "{}local function __mint_body({}) ",
+            "\n".repeat(f.line.saturating_sub(1)),
+            f.params
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let mut body = wrapped
+            .strip_prefix(&prefix)
+            .and_then(|s| s.strip_suffix("\nend\n"))
+            .and_then(|s| s.strip_prefix('\n'))
+            .expect("resolver wrapper")
+            .to_owned();
+        let mut mapping = (0..lowered.text.len())
+            .map(|at| f.body.start + lowered.original_offset(at))
+            .collect::<Vec<_>>();
+        for edit in body_edits.iter().rev() {
+            let start = edit.start - 1;
+            let end = edit.end - 1;
+            mapping.splice(
+                start..end,
+                std::iter::repeat_n(
+                    f.body.start + lowered.original_offset(start),
+                    edit.replacement.len(),
+                ),
+            );
+        }
+        // Mangle only tokenized `self.<private>` occurrences, never strings or comments.
+        let tokens = tokenize(path, &body)?;
+        let words = tokens
+            .iter()
+            .filter(|t| !t.trivia && !t.text.is_empty())
+            .collect::<Vec<_>>();
+        let mut replacements = vec![];
+        for triple in words.windows(3) {
+            if triple[0].text == "self"
+                && triple[1].text == "."
+                && schema
+                    .fields
+                    .iter()
+                    .any(|field| field.private && field.name == triple[2].text)
+            {
+                replacements.push((
+                    triple[2].span.start,
+                    triple[2].span.end,
+                    format!("{}__{}", component_name, triple[2].text),
+                ));
+            }
+        }
+        drop(words);
+        drop(tokens);
+        for (start, end, replacement) in replacements.into_iter().rev() {
+            body.replace_range(start..end, &replacement);
+            let original = mapping.get(start).copied().unwrap_or(f.body.start);
+            mapping.splice(start..end, std::iter::repeat_n(original, replacement.len()));
+        }
+        edits.push(Edit {
+            start: f.body.start,
+            end: f.body.end,
+            text: body,
+            mapping: Some(mapping),
+        });
+        let signature = signature_decl(&f.params);
+        let comma = if signature.is_empty() { "" } else { ", " };
+        let ret = f
+            .returns
+            .as_ref()
+            .map(|s| format!(": {s}"))
+            .unwrap_or_default();
+        let target = if f.kind == MethodKind::Private {
+            f.name.clone()
+        } else {
+            format!("__component.{}", f.name)
+        };
+        edits.push(Edit {
+            start: f.header.start,
+            end: f.header.end,
+            text: format!("function {target}(self: any{comma}{signature}){ret}"),
+            mapping: None,
+        });
+    }
+    edits.sort_by_key(|edit| edit.start);
+    if edits.windows(2).any(|w| w[0].end > w[1].start) {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "overlapping component edits",
+            "report this compiler bug",
+        ));
+    }
+    let mut out = source.to_owned();
+    let mut mapping: Vec<_> = (0..source.len()).collect();
+    for edit in edits.iter().rev() {
+        if source[edit.start..edit.end].matches('\n').count() != edit.text.matches('\n').count() {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, edit.start, edit.end),
+                "MINT0101",
+                "component edit changed line count",
+                "report this compiler bug",
+            ));
+        }
+        out.replace_range(edit.start..edit.end, &edit.text);
+        mapping.splice(
+            edit.start..edit.end,
+            edit.mapping
+                .clone()
+                .unwrap_or_else(|| vec![edit.start; edit.text.len()]),
+        );
+    }
+    let prefix = format!(
+        "local __component: any = {{}}; {}{}",
+        private
+            .iter()
+            .map(|p| format!("local {p}: any; "))
+            .collect::<String>(),
+        signal_require
+            .map(|r| format!("local __mint_Signal = {r}; "))
+            .unwrap_or_default()
+    );
+    let mut insert = 0;
+    for line in out.split_inclusive('\n') {
+        if line.trim_start().starts_with("--!") {
+            insert += line.len();
+        } else {
+            break;
+        }
+    }
+    if insert == out.len() && insert > 0 && !out.ends_with('\n') {
+        out.push('\n');
+        mapping.push(source.len());
+        insert += 1;
+    }
+    out.insert_str(insert, &prefix);
+    mapping.splice(insert..insert, std::iter::repeat_n(insert, prefix.len()));
+    let mut tail = String::from("\n__component.__fields = function(self: any)\n");
+    for field in &schema.fields {
+        let key = if field.private {
+            format!("{}__{}", component_name, field.name)
+        } else {
+            field.name.clone()
+        };
+        tail.push_str(&format!(
+            "    self.{key} = __component_default_{}()\n",
+            field.name
+        ));
+    }
+    for signal in &schema.signals {
+        tail.push_str(&format!("    self.{} = __mint_Signal.new()\n", signal.name));
+    }
+    tail.push_str("end\n__component.__methods = { ");
+    for method in &schema.methods {
+        if matches!(method.kind, MethodKind::Public | MethodKind::Override)
+            && !matches!(method.name.as_str(), "_init" | "_ready" | "_destroy")
+        {
+            tail.push_str(&format!("{} = __component.{}, ", method.name, method.name));
+        }
+    }
+    tail.push_str("}\n");
+    for hook in ["_init", "_ready", "_destroy"] {
+        if schema.methods.iter().any(|m| m.name == hook) {
+            tail.push_str(&format!("__component._{hook} = __component.{hook}\n"));
+        }
+    }
+    tail.push_str("return __component\n");
+    out.push_str(&tail);
+    mapping.extend(std::iter::repeat_n(source.len(), tail.len()));
+    Ok((out, mapping))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn descriptor_preserves_methods_private_fields_and_source_mapping() {
+        let source = "extends Component\nclassName Health\nrequires func Die()\nprivate var lastHit: number = 0\nvar hp: number = 100\nfunc Hit(amount: number)\n    hp -= amount\n    lastHit = hp\n    if hp <= 0 then Die() end\nend\n";
+        let path = Path::new("Health.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let (output, mapping) = emit_basic(path, source, &class, None).unwrap();
+        assert!(output.contains("self.Health__lastHit = self.hp"));
+        assert!(output.contains("self:Die()"));
+        assert!(output.contains("self.Health__lastHit = __component_default_lastHit()"));
+        assert_eq!(mapping.len(), output.len());
+        let pos = output.find("self.hp -= amount").unwrap();
+        assert_eq!(Span::new(source, mapping[pos], mapping[pos]).line, 7);
+        full_moon::parse(&output).unwrap();
+    }
+}
