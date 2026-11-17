@@ -82,7 +82,7 @@ for _, mode in { "Debug", "Release" } do
     assert(table.concat(inherited.trace, ",") == "inner init,outer init,armor init,host init,inner ready,outer ready,armor ready,host ready")
     local inheritedTrace, inheritedSignal = inherited.trace, inherited.HpChanged
     inherited:Destroy()
-    assert(table.concat(inheritedTrace, ",") == "inner init,outer init,armor init,host init,inner ready,outer ready,armor ready,host ready,host destroy,armor destroy,outer destroy,inner destroy")
+    assert(table.concat(inheritedTrace, ",") == "inner init,outer init,armor init,host init,inner ready,outer ready,armor ready,host ready,knight destroy,host destroy,armor destroy,outer destroy,inner destroy")
     assert(inheritedSignal.destroyed)
     local pooledClass = loadModule(fs.readFile(root .. "/" .. mode .. "/Pooled.luau"), {
         ["./Outer"] = outer, ["./Mint/Object"] = Object, ["./Mint/Mint"] = Mint, ["./Mint/Pool"] = Pool,

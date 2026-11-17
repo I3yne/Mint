@@ -37,7 +37,7 @@ fn component_modules_build_with_nested_imports_and_maps() {
     fs::write(root.join("src/Hero.mint"), "className Hero\nuse Outer\nvar trace: {string} = {}\nfunc _init()\n    table.insert(trace, \"host init\")\nend\nfunc _ready()\n    table.insert(trace, \"host ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"host destroy\")\nend\nfunc Damage()\n    hp -= 2\nend\n").unwrap();
     fs::write(
         root.join("src/Knight.mint"),
-        "extends Hero\nclassName Knight\nuse Armor\nfunc Special(): number\n    return hp + armor\nend\n",
+        "extends Hero\nclassName Knight\nuse Armor\nfunc Special(): number\n    return hp + armor\nend\noverride func _destroy()\n    table.insert(trace, \"knight destroy\")\n    super._destroy()\nend\n",
     )
     .unwrap();
     fs::write(root.join("src/Armor.mint"), "extends Component\nclassName Armor\nrequires var trace: {string}\nvar armor: number = 3\nfunc _init()\n    table.insert(trace, \"armor init\")\nend\nfunc _ready()\n    table.insert(trace, \"armor ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"armor destroy\")\nend\n").unwrap();

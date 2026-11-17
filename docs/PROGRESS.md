@@ -2186,6 +2186,14 @@ NEXT: audit explicit super destruction and multi-level inheritance, implement
 scheduler/phase handlers and D099 alias safety, then Roblox analyzer/e2e T3
 acceptance. No full T3 gate yet.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+Added actual generated subclass override with explicit `super._destroy()` to the
+debug/release Lune host fixture; host and descendant/ancestor component hooks
+fire exactly once in the required order. Existing reactive, lifecycle and
+inherited-cleanup mutations still fail. NEXT: component RunService/phase
+handler scheduling, D099 alias safety and multi-level inheritance audit, then
+Roblox analyzer/e2e T3 acceptance. No full T3 gate yet.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
