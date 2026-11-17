@@ -1499,3 +1499,11 @@ and full regression gate. Next: implement System module lowering, then integrate
 `Mint.runSystemLayers` into the Startup phase and wire reverse shutdown from the
 bootstrap, preserving ordinary phase concurrency. Open: Systems still cannot build;
 replicated Systems, Component mixins, T1–T9 and Studio verification remain undone.
+
+T1 implementation note: the existing body resolver already rewrites bare names in
+`static_fields`/`static_methods` to `Class.member`; System private funcs need local
+forward declarations and must not enter instance `private_methods` (which inserts
+`self`). For phase wiring, keep ordinary Startup handlers concurrent and run each
+System's `_ready` before its own Startup handlers. Last finished: full headless
+regression gate on partial T1. Next: implement the guarded System-specific emitter.
+Open: lifecycle bootstrap, singleton replication and Component mixins are not wired.
