@@ -3561,7 +3561,9 @@ pub fn compile_project(
             .as_ref()
             .is_some_and(|runtime| runtime.binding_require.is_some())
     {
-        out.push_str(&format!("__mint_Binding.register({name}, {target})\n"));
+        out.push_str(&format!(
+            "__mint_Binding.register({name}, {target}, \"{name}\")\n"
+        ));
     }
     out.push_str(&format!(
         "type {name}Class = {{ {} }}\nreturn {name} :: {name}Class\n",
@@ -3626,7 +3628,7 @@ mod tests {
         .unwrap();
         assert!(output.contains("function View.new(__mint_target: Enemy): View"));
         assert!(output.contains("type Enemy = Enemy.EnemyReplica"));
-        assert!(output.contains("__mint_Binding.register(View, Enemy)"));
+        assert!(output.contains("__mint_Binding.register(View, Enemy, \"View\")"));
         assert!(
             output.find("self.target = __mint_target").unwrap()
                 < output.find("self:_init()").unwrap()

@@ -37,11 +37,11 @@ local function activate(registration: any)
     end)
 end
 
-function Binding.register(viewClass: any, replicaClass: any)
+function Binding.register(viewClass: any, replicaClass: any, className: string?)
     for _, registration in registrations do
         if registration.viewClass == viewClass and registration.replicaClass == replicaClass then return end
     end
-    local registration = { viewClass = viewClass, replicaClass = replicaClass, entries = {}, connection = nil }
+    local registration = { viewClass = viewClass, replicaClass = replicaClass, className = className or "binding view", entries = {}, connection = nil }
     table.insert(registrations, registration)
     if started then activate(registration) end
 end
@@ -60,6 +60,19 @@ function Binding.liveViews(): {any}
         end
     end
     return views
+end
+
+function Binding.leakReport(): {{ object: any, class: string, trace: string }}
+    local result = {}
+    for _, registration in registrations do
+        for _, entry in registration.entries do
+            if entry.view then
+                local view = entry.view
+                table.insert(result, { object = view, class = registration.className, trace = rawget(view, "__creationTrace") or "" })
+            end
+        end
+    end
+    return result
 end
 
 return Binding

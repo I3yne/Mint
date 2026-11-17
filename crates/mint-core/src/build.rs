@@ -772,6 +772,9 @@ pub fn build_report_with_mode(
             .any(|class| class.header.schema.annotations.iter().any(|a| a == "bind"))
         {
             modules.push("Binding");
+            if config.mode == crate::config::Mode::Debug && !modules.contains(&"Mint") {
+                modules.push("Mint");
+            }
         }
 
         for names in &builtin_uses {
@@ -1441,6 +1444,70 @@ pub fn build_report_with_mode(
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         let contents = crate::registry::emit(config.registry, &entries);
         outputs.push((registry_path, contents.into_bytes()));
+    }
+    // Manual and automatic startup share the same idempotent client loader.
+    // Explicit requires are needed even with a lazy registry.
+    let binding_ids: Vec<_> = parsed
+        .iter()
+        .enumerate()
+        .filter(|(_, class)| class.header.schema.annotations.iter().any(|a| a == "bind"))
+        .map(|(id, _)| id)
+        .collect();
+    if !binding_ids.is_empty() {
+        let loader = out.join("client/MintRemotes.luau");
+        let rojo = if target_kind == BuildTarget::Roblox {
+            Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
+        } else {
+            None
+        };
+        let require_for = |target: &Path, side: &crate::config::Side| -> Result<String> {
+            if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &loader,
+                    target,
+                    &crate::config::Side::Client,
+                    side,
+                    config.client_wait_for_child,
+                )
+            } else {
+                Ok(lune_require(&loader, target))
+            }
+        };
+        let mut binding_load = String::new();
+        for id in binding_ids {
+            let require = require_for(&output_path(id), &crate::config::Side::Client)?;
+            binding_load.push_str(&format!("    local _ = {require}\n"));
+        }
+        let binding = require_for(
+            &out.join("shared/Mint/Binding.luau"),
+            &crate::config::Side::Shared,
+        )?;
+        binding_load.push_str(&format!(
+            "    local Binding = {binding}\n    Binding.start()\n"
+        ));
+        if config.mode == crate::config::Mode::Debug {
+            let mint = require_for(
+                &out.join("shared/Mint/Mint.luau"),
+                &crate::config::Side::Shared,
+            )?;
+            binding_load.push_str(&format!(
+                "    local Mint = {mint}\n    Mint.addLeakReporter(Binding.leakReport)\n"
+            ));
+        }
+        if let Some((_, bytes)) = outputs.iter_mut().find(|(path, _)| *path == loader) {
+            let existing = String::from_utf8(bytes.clone()).expect("generated loader utf8");
+            let marker = "    return MintRemotes\nend\n\nreturn MintRemotes\n";
+            assert!(existing.contains(marker), "remote loader marker");
+            *bytes = existing
+                .replacen(marker, &format!("{binding_load}{marker}"), 1)
+                .into_bytes();
+        } else {
+            let source = format!(
+                "--!strict\n-- [mint] generated binding loader\nlocal MintRemotes = {{ loaded = false }}\nfunction MintRemotes.load()\n    if MintRemotes.loaded then return MintRemotes end\n    MintRemotes.loaded = true\n{binding_load}    return MintRemotes\nend\nreturn MintRemotes\n"
+            );
+            outputs.push((loader, source.into_bytes()));
+        }
+        remote_sides.1 = true;
     }
     let mut system_layer_ids = std::collections::BTreeMap::new();
     let mut system_startup = std::collections::BTreeMap::new();

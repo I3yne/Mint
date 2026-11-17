@@ -2601,6 +2601,18 @@ paths have not yet run as generated projects. NEXT: wire auto/manual loading and
 startup before Ready, leak reporting, protection for aliases and inheritance;
 then remove guard with generated debug/release e2e and mutation controls.
 
+Resume point: T5 integration ongoing; T4 gate passed. Prepared an idempotent
+client MintRemotes loader that explicitly requires views and starts Binding,
+including projects without remote handlers, and automatic bootstrap loads it
+before phases/Replication.start. Debug loader attaches Binding.leakReport without
+overwriting scheduler leak reporting. Isolated Lune lifecycle and clippy pass;
+temporarily lifting the index guard in a scratch test verified generated manual
+and automatic debug/release loader order, registration and debug-only leak wiring;
+guard restored and temporary probe removed. NEXT: permanent project/e2e tests,
+existing remote-loader integration and Roblox analyzers; audit protected target
+alias, parent/component collisions/writes and initialization, remove guard only
+once safe. T5 acceptance/full gate remain unmet.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

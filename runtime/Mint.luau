@@ -65,13 +65,22 @@ function Mint.trackObject(object: any)
 end
 local starting = false
 local leakReporter: (() -> {{ object: any, class: string, trace: string }})? = nil
+local extraLeakReporters: {() -> {{ object: any, class: string, trace: string }}} = {}
 
 function Mint.setLeakReporter(reporter: () -> {{ object: any, class: string, trace: string }})
     leakReporter = reporter
 end
 
+function Mint.addLeakReporter(reporter: () -> {{ object: any, class: string, trace: string }})
+    if not table.find(extraLeakReporters, reporter) then table.insert(extraLeakReporters, reporter) end
+end
+
 function Mint.leakReport(): {{ object: any, class: string, trace: string }}
-    return if leakReporter then leakReporter() else {}
+    local result = if leakReporter then leakReporter() else {}
+    for _, reporter in extraLeakReporters do
+        for _, entry in reporter() do table.insert(result, entry) end
+    end
+    return result
 end
 
 function Mint.class(name: string, parent: any?): any
