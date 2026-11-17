@@ -340,6 +340,73 @@ fn validate_members(
                     ));
                     return Err(diagnostic.into());
                 }
+                if req.kind == RequirementKind::Var
+                    && providers.iter().any(|&provider| {
+                        parsed[provider].header.schema.fields.iter().any(|field| {
+                            field.name == req.name
+                                && field.annotations.iter().any(|a| a == "replicated")
+                        })
+                    })
+                {
+                    let fields = vec![req.name.clone()];
+                    for function in &parsed[id].functions {
+                        let source = &inputs[id].1;
+                        let body = &source[function.body.clone()];
+                        let lowered = crate::body::prepass::transform(
+                            &inputs[id].0,
+                            body,
+                            source,
+                            function.body.start,
+                        )?;
+                        let params = function
+                            .params
+                            .iter()
+                            .map(|p| crate::body::ParamSpec {
+                                name: p.name.clone(),
+                                source_location: None,
+                            })
+                            .collect::<Vec<_>>();
+                        let resolved =
+                            crate::body::resolve_body(&lowered.text, &fields, &params, 1).map_err(
+                                |errors| {
+                                    let first = &errors[0];
+                                    Diagnostic::error(
+                                        first.code,
+                                        &inputs[id].0,
+                                        source,
+                                        Span::line(
+                                            source,
+                                            function.line + first.location.line.saturating_sub(1),
+                                        ),
+                                        first.message.clone(),
+                                        "rename a shadowing binding or correct this component body",
+                                    )
+                                },
+                            )?;
+                        if let Some(write) =
+                            crate::body::replication::collect(&resolved.0, &fields).first()
+                        {
+                            let resolved_line = Span::new(&resolved.0, write.start, write.end).line;
+                            let mut diagnostic = Diagnostic::error(
+                                "MINT1309",
+                                &inputs[host].0,
+                                &inputs[host].1,
+                                at(),
+                                format!(
+                                    "component writes required replicated field '{}'",
+                                    req.name
+                                ),
+                                "read the field freely, but perform writes through a requires func implemented by the host",
+                            );
+                            diagnostic.related.push(format!(
+                                "write in {} near line {}",
+                                inputs[id].0.display(),
+                                function.line + resolved_line.saturating_sub(2)
+                            ));
+                            return Err(diagnostic.into());
+                        }
+                    }
+                }
             }
         }
     }
@@ -462,6 +529,47 @@ mod tests {
                 .0[0]
                 .code,
             "MINT1307"
+        );
+    }
+
+    #[test]
+    fn component_required_replicated_fields_are_read_only() {
+        let plugins =
+            crate::plugins::PluginSet::load(std::path::Path::new("."), &["replication".into()])
+                .unwrap();
+        let host = source(
+            "Host.mint",
+            "use Health\n@replicated var hp: number = 100\n",
+        );
+        for body in ["hp -= 1", "self.hp = 0"] {
+            let comp = source(
+                "Health.mint",
+                &format!(
+                    "extends Component\nclassName Health\nrequires var hp: number\nfunc Hit()\n    {body}\nend\n"
+                ),
+            );
+            let e = crate::project_loader::index_sources_with_plugins(
+                &[host.clone(), comp],
+                Some(Side::Shared),
+                &plugins,
+            )
+            .unwrap_err();
+            assert_eq!(
+                (e.0[0].code, e.0[0].span.line, e.0[0].span.column),
+                ("MINT1309", 1, 5)
+            );
+        }
+        let comp = source(
+            "Health.mint",
+            "extends Component\nclassName Health\nrequires var hp: number\nfunc Peek(): number\n    return hp\nend\n",
+        );
+        assert!(
+            crate::project_loader::index_sources_with_plugins(
+                &[host, comp],
+                Some(Side::Shared),
+                &plugins
+            )
+            .is_ok()
         );
     }
 

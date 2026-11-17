@@ -581,6 +581,13 @@
     "example": "requires var owner: Instance"
   },
   {
+    "code": "MINT1309",
+    "title": "Component writes a host replicated field",
+    "explanation": "Separately compiled component writes cannot mark a host-specific replication bit safely.",
+    "fix": "Use a requires func implemented by the host to update its replicated field.",
+    "example": "requires var hp: number  -- do not write hp if the host replicates it"
+  },
+  {
     "code": "MINT1312",
     "title": "Component cannot be subclassed",
     "explanation": "A Component is composed with use, not inherited as a parent.",

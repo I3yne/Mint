@@ -879,6 +879,16 @@ A host must provide every component requirement with its declared signature.
 requires var owner: Instance
 ```
 
+## MINT1309 — Component writes a host replicated field
+
+Separately compiled component writes cannot mark a host-specific replication bit safely.
+
+**Fix:** Use a requires func implemented by the host to update its replicated field.
+
+```
+requires var hp: number  -- do not write hp if the host replicates it
+```
+
 ## MINT1312 — Component cannot be subclassed
 
 A Component is composed with use, not inherited as a parent.
@@ -1005,10 +1015,10 @@ Coverage of location assertions: whether a test checks *which line* a
 diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
 rebuilds both lists from the test sources, so they cannot drift.
 
-58 of 94 codes have a location fixture:
+59 of 95 codes have a location fixture:
 
 ```
-MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0710 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0901 MINT0904 MINT0905 MINT1207 MINT1208 MINT1209 MINT1301 MINT1302 MINT1303 MINT1304 MINT1305 MINT1306 MINT1307 MINT1308 MINT1312 MINT1401 MINT1402 MINT1403 MINT1404 MINT1405 MINT1406 MINT1407 MINT1408 MINT1409 MINT9001
+MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0710 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0901 MINT0904 MINT0905 MINT1207 MINT1208 MINT1209 MINT1301 MINT1302 MINT1303 MINT1304 MINT1305 MINT1306 MINT1307 MINT1308 MINT1309 MINT1312 MINT1401 MINT1402 MINT1403 MINT1404 MINT1405 MINT1406 MINT1407 MINT1408 MINT1409 MINT9001
 ```
 
 The remaining 36 codes have no location assertion yet. Many

@@ -2024,6 +2024,14 @@ to the emitter/runtime integration, types, tests and T3 acceptance. No T3 gate.
 Toolchain: offline Rust restored to /tmp/mint-rust/prefix, cargo target
 /tmp/mint-target. T2's explicit Lune acceptance is met; Studio is deferred.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+D099 use-site checks now reject direct and bare writes to required replicated
+fields, with read-only positive control and failing mutation; collision and
+typed requirement tests passed. NEXT: extend D099 tests to in-place/table writes
+and nested requirements; validate passthrough construction and finish remaining
+sub-step 2 cases, then component emitter and runtime. No T3 gate before full
+acceptance. Offline Rust /tmp/mint-rust/prefix, cargo target /tmp/mint-target.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

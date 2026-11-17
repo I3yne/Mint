@@ -1447,3 +1447,11 @@ and enabling it later establishes an audit baseline for existing records. The
 Lune tests execute generated client Startup and bootstrap, server plus two client
 runtimes, late join, debug proxy, release and mutation controls. Real Studio
 delivery/timing is not claimed.
+
+## D106: Studio verification after Round 3
+
+The owner requires all Round 3 milestones to be completed before any Studio
+session. Continue using the documented headless Lune, analyzer and mutation
+checks as milestone gates; they do not establish actual Roblox network timing or
+client-disconnect behavior. Record those Studio observations as deferred and run
+the Round 3 session recipes after T9 when a Studio environment is available.
