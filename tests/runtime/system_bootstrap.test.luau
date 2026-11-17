@@ -8,7 +8,7 @@ local function signal()
     return { Connect = function(_, callback)
         local entry = { active = true, callback = callback }; table.insert(listeners, entry)
         return { Disconnect = function() entry.active = false end }
-    end, Fire = function(_, ...) for _, entry in listeners do if entry.active then entry.callback(...) end end end }
+    end, Once = function() error("not used") end, Fire = function(_, ...) for _, entry in listeners do if entry.active then entry.callback(...) end end end }
 end
 local mockSignal = { new = signal }
 local mockMaid = { new = function()
@@ -61,7 +61,7 @@ local first = load("First")
 assert(first.trace == "init,pre,ready,ready-end,startup,dependent,post,", "startup ordering: " .. first.trace)
 assert(close, "BindToClose must be registered")
 heartbeat:Fire(7)
-assert(string.find(first.trace, "7,", 1, true), "static scheduler must dispatch")
+assert(string.find(first.trace, "expr,7,", 1, true), "expression and static scheduler handlers must dispatch")
 first.Ping:Fire()
 assert(string.find(first.trace, "ping,", 1, true), "signal handler connected")
 close()
@@ -69,5 +69,7 @@ assert(string.find(first.trace, "ordinary-shutdown,last-shutdown,shutdown,", 1, 
 local before = first.trace
 first.Ping:Fire()
 assert(first.trace == before, "shutdown must disconnect maid")
+heartbeat:Fire(9)
+assert(first.trace == before .. "9,", "shutdown must disconnect expression handler")
 assert(#warnings == 0, table.concat(warnings, ","))
 print("generated System lifecycle passes " .. mode)

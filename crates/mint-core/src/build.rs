@@ -405,12 +405,7 @@ pub fn build_report_with_mode(
     for (id, class) in parsed.iter().enumerate() {
         if class.header.schema.is_system() {
             let has_lifecycle = class.functions.iter().any(|f| {
-                f.name == "_ready"
-                    || (f.handler
-                        && crate::schedule::event_kind(
-                            f.name.strip_prefix("RunService.").unwrap_or(&f.name),
-                        )
-                        .is_some())
+                f.name == "_ready" || (f.handler && crate::schedule::event_kind(&f.name).is_some())
             }) || class.header.schema.uses_maid;
             if has_lifecycle && !config.bootstrap {
                 return Err(crate::diagnostics::Diagnostic::error(

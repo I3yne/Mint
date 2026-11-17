@@ -276,6 +276,29 @@ pub(super) fn emit_basic(
     let mut lifecycle_handlers: Vec<(String, String)> = Vec::new();
     let mut scheduled_handlers: Vec<(String, String)> = Vec::new();
     for (handler_index, f) in class.functions.iter().enumerate() {
+        let mut effective_params = f.params.clone();
+        if f.handler {
+            if let Some(signal) = schema.signals.iter().find(|signal| signal.name == f.name) {
+                for (parameter, original) in effective_params.iter_mut().zip(&signal.params) {
+                    if parameter.type_name.is_none() {
+                        parameter.type_name = original.type_name.clone();
+                    }
+                }
+            }
+            let event_name = f.name.as_str();
+            if crate::schedule::event_kind(event_name)
+                == Some(crate::schedule::EventKind::RunService)
+            {
+                for (parameter, ty) in effective_params
+                    .iter_mut()
+                    .zip(crate::schedule::event_parameter_types(event_name))
+                {
+                    if parameter.type_name.is_none() {
+                        parameter.type_name = Some(ty);
+                    }
+                }
+            }
+        }
         let mut scoped_locals = locals.clone();
         scoped_locals.extend(file_locals_before(class, source, f.header.start));
         let function_context = ResolveContext {
@@ -487,7 +510,7 @@ pub(super) fn emit_basic(
         });
         let target = if f.handler {
             let handler = format!("__mint_handler_{handler_index}");
-            let event_name = f.name.strip_prefix("RunService.").unwrap_or(&f.name);
+            let event_name = f.name.as_str();
             match crate::schedule::event_kind(event_name) {
                 Some(crate::schedule::EventKind::Phase) => {
                     lifecycle_handlers.push((event_name.to_owned(), handler.clone()))
@@ -543,8 +566,8 @@ pub(super) fn emit_basic(
                     value,
                     &function_context,
                 )?;
-                let arg = argument_name(&f.params, i);
-                let ty = parameter.type_name.as_deref().unwrap_or("any");
+                let arg = argument_name(&effective_params, i);
+                let ty = effective_params[i].type_name.as_deref().unwrap_or("any");
                 defaults.push_str(&format!(
                     " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
                     parameter.name
@@ -556,7 +579,7 @@ pub(super) fn emit_basic(
             end: f.header.end,
             text: format!(
                 "function {target}({}){returns}{defaults}",
-                signature_decl(&f.params)
+                signature_decl(&effective_params)
             ),
             mapping: None,
         });
@@ -852,6 +875,33 @@ mod tests {
         assert!(!facade.contains("secret") && !facade.contains("Hide"));
         assert_eq!(offsets.len(), output.len());
         assert!(full_moon::parse(&output).is_ok(), "{output}");
+    }
+    #[test]
+    fn system_handler_parameters_infer_signal_and_event_types() {
+        let source = "extends System\nsignal Ping(value: string)\non Ping(value)\n    print(value)\nend\non Heartbeat(dt)\n    print(dt)\nend\n";
+        let path = Path::new("Score.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let (output, _) = emit_basic(
+            path,
+            source,
+            &class,
+            &[],
+            &[],
+            Some("__mockSignal"),
+            Some("__mockMaid"),
+            &[],
+            &[],
+            false,
+        )
+        .unwrap();
+        assert!(
+            output.contains("function Score.__mint_handler_0(value: string)"),
+            "{output}"
+        );
+        assert!(
+            output.contains("function Score.__mint_handler_1(dt: number)"),
+            "{output}"
+        );
     }
     #[test]
     fn system_match_checks_visible_enum_exhaustiveness() {

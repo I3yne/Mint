@@ -1712,3 +1712,14 @@ check side-specific and graph/error cases, System handler parameter typing and
 scheduling edge cases; address any gaps before closing lifecycle sub-step. Open:
 client Destroying-on-disconnect requires Studio evidence, manual bootstrap currently
 rejects lifecycle rather than wiring it; full T1 acceptance/gate remain pending.
+
+Resume point: T1 sub-step 3 lifecycle bootstrap; sub-step 2 last completed.
+Last finished: System handler parameters inherit signal and RunService event types;
+omitting event inference fails its unit control. Generated debug/release fixtures
+exercise bare scheduled Heartbeat alongside expression-style RunService.Heartbeat,
+with real Trove and cleanup after Shutdown; both solvers and Lune controls pass.
+Expression targets remain normal maid-backed connections, not static batches.
+Next: verify shutdown edge cases, scheduling override and bootstrap-disabled
+semantics; then finish lifecycle sub-step. Open: client Destroying-on-disconnect
+needs Studio verification and manual bootstrap lifecycle remains unsupported.
+Full T1 acceptance and gate remain pending.

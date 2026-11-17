@@ -27,7 +27,7 @@ for mode in Debug Release; do
   done
   for control in layers scheduler; do
     if MINT_SYSTEM_BUILD_MODE="$mode" MINT_SYSTEM_BUILD_CONTROL="$control" ./tools/lune run tests/runtime/system_bootstrap.test.luau >"$tmp/control" 2>&1; then echo "control $control passed" >&2; exit 1; fi
-    if [[ "$control" == layers ]]; then grep -F 'startup ordering:' "$tmp/control" >/dev/null; else grep -F 'static scheduler must dispatch' "$tmp/control" >/dev/null; fi || { cat "$tmp/control" >&2; exit 1; }
+    if [[ "$control" == layers ]]; then grep -F 'startup ordering:' "$tmp/control" >/dev/null; else grep -F 'expression and static scheduler handlers must dispatch' "$tmp/control" >/dev/null; fi || { cat "$tmp/control" >&2; exit 1; }
   done
 done
 echo 'Generated System lifecycle: debug/release and negative controls pass'
