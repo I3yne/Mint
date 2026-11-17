@@ -60,6 +60,11 @@ local function run(name)
         source, count = string.gsub(source, "_ready%(%)%; Score%.__mint_handler_", "Score.__mint_handler_")
         assert(count == 1, "ready mutation must apply exactly once")
     end
+    if process.env.MINT_SYSTEM_EMIT_CONTROL == "shutdown-cleanup" and name == "shutdown_cleanup" then
+        local count
+        source, count = string.gsub(source, "; Score%.__mint_cleanup%(%)", "; print(\"cleanup omitted\")")
+        assert(count == 1, "shutdown cleanup mutation must apply exactly once")
+    end
     local chunk = assert(loadstring(source, "System-" .. name))
     setfenv(chunk, setmetatable({ __mockSignal = mockSignal, __mockMaid = mockMaid, __other = other }, { __index = getfenv() }))
     return pcall(chunk)
@@ -123,3 +128,13 @@ assert(system.state == 13, "static handler receives event arguments")
 system.__mint_phase_Shutdown()
 assert(system.state == 15, "shutdown handler must run")
 print("System emitter: lifecycle hooks and static handler metadata pass")
+
+ok, system = run("shutdown_cleanup")
+assert(ok, tostring(system))
+system.Ping:Fire()
+assert(system.handled == 1, "handler connected before shutdown")
+local shutdownOk, shutdownError = pcall(system.__mint_phase_Shutdown)
+assert(not shutdownOk and string.find(tostring(shutdownError), "shutdown failed", 1, true), "shutdown error must propagate")
+system.Ping:Fire()
+assert(system.handled == 1, "shutdown error must still clean up")
+print("System emitter: shutdown cleans up after errors")

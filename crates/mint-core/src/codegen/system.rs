@@ -1070,6 +1070,10 @@ mod tests {
                 "extends System\nreactive var count: number = 1\nvar handled: number = 0\non CountChanged(new: number, old: number)\n    handled += 1\n    if new == 9 then\n        error(\"expected handler failure\")\n    end\n    if new == 4 then\n        count = 5\n    end\nend\nfunc Add(value: number)\n    count += value\nend\n",
             ),
             (
+                "shutdown_cleanup",
+                "@server\nextends System\nsignal Ping()\nvar handled: number = 0\non Ping()\n    handled += 1\nend\non Shutdown()\n    error(\"shutdown failed\")\nend\n",
+            ),
+            (
                 "lifecycle",
                 "@server\nextends System\nvar state: number = 0\nprivate func _ready()\n    state += 1\nend\non Startup()\n    state *= 10\nend\non Heartbeat(deltaTime: number)\n    state += deltaTime\nend\non Shutdown()\n    state += 2\nend\n",
             ),
@@ -1097,12 +1101,12 @@ mod tests {
                 &class,
                 if name == "cross" { &imports } else { &[] },
                 &[],
-                if name == "reactive" || name == "handlers" {
+                if name == "reactive" || name == "handlers" || name == "shutdown_cleanup" {
                     Some("__mockSignal")
                 } else {
                     None
                 },
-                if name == "handlers" {
+                if name == "handlers" || name == "shutdown_cleanup" {
                     Some("__mockMaid")
                 } else {
                     None

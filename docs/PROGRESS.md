@@ -1656,3 +1656,13 @@ basic project still passes both solvers. Project builds deliberately reject thes
 hooks until bootstrap and scheduler wiring is ready. Last finished: isolated lifecycle
 codegen. Next: connect graph layers, phases, scheduler and BindToClose in real builds;
 add real integration and error-path cleanup tests. Open: hooks are not registered.
+
+Resume point: T1 sub-step 3 (lifecycle bootstrap), sub-step 2 last completed.
+Last finished: isolated lifecycle/static hook emission and Lune error-path cleanup
+fixture (omitting cleanup fails control). Next: wire side-specific System graph
+layers into generated bootstrap, register PreStartup/PostStartup and Scheduler
+static handlers, connect server BindToClose with configured shared deadline, then
+remove the project guard and add debug/release end-to-end tests. Open: indirect
+graph dependencies must not violate startup ordering; client/shared maid cleanup
+and ordinary-class Shutdown semantics need a deliberate safe treatment. No full
+gate until all T1 acceptance is satisfied.
