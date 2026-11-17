@@ -9,8 +9,8 @@ local function fakeSignal()
 end
 local Signal = fakeSignal()
 local phaseTrace = {}
-local function loadModule(source, imports)
-    local chunk = assert(loadstring(source))
+local function loadModule(source, imports, name)
+    local chunk = assert(loadstring(source, name))
     setfenv(chunk, setmetatable({
         print = function(value) table.insert(phaseTrace, value) end,
         script = { Parent = { Signal = "Signal", Services = "Services" } },
@@ -32,7 +32,7 @@ for _, mode in { "Debug", "Release" } do
         innerSource, count = string.gsub(innerSource, "%.HpChanged:Fire", ".HpChanged:Ignore")
         assert(count == 1, "reactive mutation must apply once")
     end
-    local inner = loadModule(innerSource, {})
+    local inner = loadModule(innerSource, {}, "@Inner.luau")
     local outer = loadModule(fs.readFile(root .. "/" .. mode .. "/Outer.luau"), { ["./Inner"] = inner })
     local host = Mint.class("Host", nil)
     Mint.use(host, outer)
@@ -44,6 +44,9 @@ for _, mode in { "Debug", "Release" } do
     Mint.componentSignals(host, first, signals)
     assert(#signals == 1 and signals[1] == first.HpChanged)
     assert(first:Read() == 100 and second:Read() == 100)
+    local ok, traceback = xpcall(function() first:Explode() end, debug.traceback)
+    assert(not ok and string.find(traceback, "Inner.luau:", 1, true) and string.find(traceback, "component traceback probe", 1, true), traceback)
+
     first:Hit()
     assert(first:Read() == 99 and second:Read() == 100)
     assert(#first.HpChanged.calls == 1 and first.HpChanged.calls[1][1] == 99 and first.HpChanged.calls[1][2] == 100)

@@ -37,3 +37,15 @@ if R3_SHUTDOWN_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_shutdown
 fi
 grep -F 'generated shutdown ordering' "$tmp/shutdown-control.log" >/dev/null || { cat "$tmp/shutdown-control.log" >&2; exit 1; }
 echo 'generated shutdown mutation detected'
+"$ROOT/tools/rojo" sourcemap "$tmp/default.project.json" --absolute -o "$tmp/sourcemap.json" >/dev/null
+for mode in Debug Release; do
+  cp "$tmp/Roblox$mode/"*.luau "$tmp/out/shared/"
+  for solver in true false; do
+    status=0
+    (cd "$tmp" && "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap=sourcemap.json --formatter=gnu --flag:LuauSolverV2="$solver" out/shared/{Inner,Outer,Hero,Armor,Knight,Pooled}.luau) >"$tmp/analyze" 2>&1 || status=$?
+    diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/analyze" || true)
+    unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/SignalPlus.luau( .*|):(69|73|97|107)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
+    if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze" >&2; exit 1; fi
+  done
+done
+echo 'generated Roblox component hosts pass both analyzers in debug/release'

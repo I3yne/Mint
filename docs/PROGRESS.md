@@ -2256,6 +2256,17 @@ is detected. This is intentionally simplified and recorded below. NEXT: audit
 multilevel inherited scheduler/phase behavior, analyzers and component traceback
 acceptance; run T3 full gate only once all criteria met.
 
+Resume point: T3 sub-step 2 still in progress; sub-step 1 last complete.
+Real Roblox-generated nested/plain/inherited/pooled component fixtures pass both
+luau-lsp solvers in debug/release with Rojo sourcemap, filtering only existing
+SignalPlus vendor diagnostics. Fixed Mint runtime typing and duplicate destroy
+function lint. Actual component traceback identifies generated Inner.luau and
+its generated error location maps back to Inner.mint line 12. Targeted runtime,
+descriptor, mutation tests and core test clippy pass. A third inheritance level
+is already rejected MINT0201 by existing language rules. NEXT: finish T3
+acceptance checklist (include generated traceback-map control and documentation),
+run full milestone gate only after criteria met, and immediately start T4.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

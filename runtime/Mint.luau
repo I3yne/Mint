@@ -90,9 +90,9 @@ end
 function Mint.use(host: any, component: any)
     assert(type(host) == "table" and type(component) == "table", "Mint.use expects a host and component descriptor")
     for _, child in component.__components or {} do Mint.use(host, child) end
-    local components = rawget(host, "__components")
+    local components: any = rawget(host, "__components")
     if not components then components = {}; rawset(host, "__components", components) end
-    local methods = rawget(host, "__methods")
+    local methods: any = rawget(host, "__methods")
     if not methods then methods = {}; rawset(host, "__methods", methods) end
     for name, method in component.__methods or {} do
         assert(rawget(host, name) == nil, "component method collision: " .. tostring(name))
@@ -139,10 +139,11 @@ function Mint.componentReady(host: any, self: any)
 end
 
 function Mint.componentDestroy(host: any, self: any)
-    local components = rawget(host, "__components") or {}
+    local components: {any} = rawget(host, "__components") or {}
     for index = #components, 1, -1 do
-        local component = components[index]
-        if component.__destroy then component.__destroy(self) end
+        local component: any = components[index]
+        local destroy: ((any) -> ())? = component.__destroy
+        if destroy then destroy(self) end
     end
 end
 
@@ -150,7 +151,7 @@ end
 -- order, followed by the host handler. Sharing a batch also avoids duplicate
 -- per-object scheduler slots for the same host and event.
 function Mint.componentSchedule(host: any, scheduler: any, debugMode: boolean, name: string, ownHandlers: {[string]: any}): {any}
-    local callbacks: {[string]: {any}} = {}
+    local callbacks: {[string]: {(any, ...any) -> ()}} = {}
     for _, component in rawget(host, "__components") or {} do
         for event, callback in component.__scheduled or {} do
             local list = callbacks[event]
@@ -163,14 +164,15 @@ function Mint.componentSchedule(host: any, scheduler: any, debugMode: boolean, n
         if not list then list = {}; callbacks[event] = list end
         table.insert(list, callback)
     end
-    local batches = {}
+    local batches: {any} = {}
     for event, list in callbacks do
         local slot = "__mint_component_event_" .. event
         assert(rawget(host, slot) == nil, "component scheduler slot collision")
         host[slot] = function(self: any, ...: any)
             for _, callback in list do callback(self, ...) end
         end
-        table.insert(batches, scheduler.register(event, 0, host, slot, debugMode, name))
+        local batch: any = scheduler.register(event, 0, host, slot, debugMode, name)
+        table.insert(batches, batch)
     end
     return batches
 end
@@ -182,7 +184,7 @@ end
 -- Phase callbacks are module-level, as in ordinary Mint classes; they run
 -- once per host definition, not once per instance.
 function Mint.componentPhases(host: any, name: string, ownHandlers: {[string]: any})
-    local callbacks: {[string]: {any}} = {}
+    local callbacks: {[string]: {() -> ()}} = {}
     for _, component in rawget(host, "__components") or {} do
         for phase, callback in component.__phases or {} do
             local list = callbacks[phase]

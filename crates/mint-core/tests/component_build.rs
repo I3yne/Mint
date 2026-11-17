@@ -23,12 +23,14 @@ fn component_modules_build_with_nested_imports_and_maps() {
         ))
     });
     fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();
+
     fs::write(
         root.join("mint.config"),
         "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\n",
     )
     .unwrap();
-    fs::write(root.join("src/Inner.mint"), "extends Component\nclassName Inner\nrequires var trace: {string}\nreactive var hp: number = 100\non PreStartup()\n    print(\"inner phase\")\nend\nfunc Hit()\n    hp -= 1\nend\non Heartbeat(dt)\n    table.insert(trace, \"inner tick\")\nend\nfunc _init()\n    table.insert(trace, \"inner init\")\nend\nfunc _ready()\n    table.insert(trace, \"inner ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"inner destroy\")\nend\n").unwrap();
+    fs::write(root.join("src/Inner.mint"), "extends Component\nclassName Inner\nrequires var trace: {string}\nreactive var hp: number = 100\non PreStartup()\n    print(\"inner phase\")\nend\nfunc Hit()\n    hp -= 1\nend\nfunc Explode()\n    error(\"component traceback probe\")\nend\non Heartbeat(dt)\n    table.insert(trace, \"inner tick\")\nend\nfunc _init()\n    table.insert(trace, \"inner init\")\nend\nfunc _ready()\n    table.insert(trace, \"inner ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"inner destroy\")\nend\n").unwrap();
     fs::write(
         root.join("src/Outer.mint"),
         "extends Component\nclassName Outer\nuse Inner\nrequires var trace: {string}\non PreStartup()\n    print(\"outer phase\")\nend\nfunc Read(): number\n    return hp\nend\non Heartbeat(dt)\n    table.insert(trace, \"outer tick\")\nend\nfunc _init()\n    table.insert(trace, \"outer init\")\nend\nfunc _ready()\n    table.insert(trace, \"outer ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"outer destroy\")\nend\n",
@@ -64,6 +66,17 @@ fn component_modules_build_with_nested_imports_and_maps() {
             .unwrap();
         let column = body.find("self.hp -= 1").unwrap() + 1;
         assert_eq!(map.lookup(line + 1, column).unwrap().0, 9);
+        let (line, body) = inner
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains("component traceback probe"))
+            .unwrap();
+        assert_eq!(
+            map.lookup(line + 1, body.find("error").unwrap() + 1)
+                .unwrap()
+                .0,
+            12
+        );
         if persistent.is_some() {
             let dir = root.join(format!("{mode:?}"));
             fs::create_dir_all(&dir).unwrap();
@@ -73,6 +86,20 @@ fn component_modules_build_with_nested_imports_and_maps() {
             fs::copy(root.join("out/shared/Armor.luau"), dir.join("Armor.luau")).unwrap();
             fs::copy(root.join("out/shared/Knight.luau"), dir.join("Knight.luau")).unwrap();
             fs::copy(root.join("out/shared/Pooled.luau"), dir.join("Pooled.luau")).unwrap();
+        }
+    }
+    if persistent.is_some() {
+        for mode in [Mode::Debug, Mode::Release] {
+            build_report_with_mode(&root, BuildTarget::Roblox, Some(mode)).unwrap();
+            let dir = root.join(format!("Roblox{mode:?}"));
+            fs::create_dir_all(&dir).unwrap();
+            for name in ["Inner", "Outer", "Hero", "Armor", "Knight", "Pooled"] {
+                fs::copy(
+                    root.join(format!("out/shared/{name}.luau")),
+                    dir.join(format!("{name}.luau")),
+                )
+                .unwrap();
+            }
         }
     }
     if persistent.is_none() {

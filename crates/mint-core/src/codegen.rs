@@ -3095,7 +3095,7 @@ pub fn compile_project(
         } else {
             "nil".to_owned()
         };
-        out.push_str(&format!("local __mint_host_destroy: any = {own_destroy}\nfunction {name}._destroy(self: any)\n    local root = not rawget(self, \"__mintCompositionDestroy\")\n    if root then rawset(self, \"__mintCompositionDestroy\", true) end\n    if __mint_host_destroy then __mint_host_destroy(self) end\n    local parent = rawget({name}, \"__parent\")\n    local parent_destroy = if parent then rawget(parent, \"_destroy\") else nil\n    if parent_destroy and not rawget(self, \"__parentDestroyCalled\") then parent_destroy(self); rawset(self, \"__parentDestroyCalled\", true) end\n    if root then __mint_Mint.componentDestroyAll({name}, self); rawset(self, \"__mintCompositionDestroy\", nil) end\nend\nif {name}.__methods then {name}.__methods._destroy = {name}._destroy end\n"));
+        out.push_str(&format!("local __mint_host_destroy: any = {own_destroy}\n{name}._destroy = function(self: any)\n    local root = not rawget(self, \"__mintCompositionDestroy\")\n    if root then rawset(self, \"__mintCompositionDestroy\", true) end\n    if __mint_host_destroy then __mint_host_destroy(self) end\n    local parent = rawget({name}, \"__parent\")\n    local parent_destroy = if parent then rawget(parent, \"_destroy\") else nil\n    if parent_destroy and not rawget(self, \"__parentDestroyCalled\") then parent_destroy(self); rawset(self, \"__parentDestroyCalled\", true) end\n    if root then __mint_Mint.componentDestroyAll({name}, self); rawset(self, \"__mintCompositionDestroy\", nil) end\nend\nif {name}.__methods then {name}.__methods._destroy = {name}._destroy end\n"));
     }
     let initialization = if parent.is_some() {
         let mut assignments = class
