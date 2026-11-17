@@ -843,14 +843,9 @@ pub fn compile_project(
         )?;
         return Ok((output, class, offsets));
     }
-    // Inherited and pooled hosts require additional lifecycle wiring; reject
-    // those shapes until their construction and cleanup paths are integrated.
+    // Systems have singleton, not instance, lifecycle semantics.
     if !class.header.schema.components.is_empty()
-        && (parent.is_some()
-            || used_as_parent
-            || class.header.pooled
-            || class.header.schema.is_system()
-            || runtime.is_none())
+        && (class.header.schema.is_system() || runtime.is_none() || parent.is_some())
     {
         return Err(err(
             path,
@@ -3038,14 +3033,23 @@ pub fn compile_project(
     }
     let has_components = runtime
         .as_ref()
-        .is_some_and(|runtime| !runtime.components.is_empty());
+        .is_some_and(|runtime| !runtime.component_members.is_empty());
     if let Some(runtime) = &runtime {
         for (id, _) in runtime.components.iter().enumerate() {
             out.push_str(&format!("__mint_Mint.use({name}, __mint_component_{id})\n"));
         }
     }
     if has_components {
-        out.push_str(&format!("local __mint_host_destroy = rawget({name}, \"_destroy\")\nfunction {name}._destroy(self: any)\n    if __mint_host_destroy then __mint_host_destroy(self) end\n    __mint_Mint.componentDestroy({name}, self)\nend\n"));
+        let own_destroy = if class
+            .functions
+            .iter()
+            .any(|function| !function.handler && function.name == "_destroy")
+        {
+            format!("rawget({name}, \"_destroy\")")
+        } else {
+            "nil".to_owned()
+        };
+        out.push_str(&format!("local __mint_host_destroy: any = {own_destroy}\nfunction {name}._destroy(self: any)\n    if __mint_host_destroy then __mint_host_destroy(self) end\n    __mint_Mint.componentDestroy({name}, self)\nend\nif {name}.__methods then {name}.__methods._destroy = {name}._destroy end\n"));
     }
     let initialization = if parent.is_some() {
         let mut assignments = class

@@ -35,6 +35,16 @@ fn component_modules_build_with_nested_imports_and_maps() {
     )
     .unwrap();
     fs::write(root.join("src/Hero.mint"), "className Hero\nuse Outer\nvar trace: {string} = {}\nfunc _init()\n    table.insert(trace, \"host init\")\nend\nfunc _ready()\n    table.insert(trace, \"host ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"host destroy\")\nend\nfunc Damage()\n    hp -= 2\nend\n").unwrap();
+    fs::write(
+        root.join("src/Knight.mint"),
+        "extends Hero\nclassName Knight\nfunc Special(): number\n    return hp\nend\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/Pooled.mint"),
+        "className Pooled\nuse Outer\npooled 1\nvar trace: {string} = {}\n",
+    )
+    .unwrap();
     for mode in [Mode::Debug, Mode::Release] {
         build_report_with_mode(&root, BuildTarget::Lune, Some(mode))
             .unwrap_or_else(|error| panic!("{mode:?}: {error:?}"));
@@ -59,6 +69,8 @@ fn component_modules_build_with_nested_imports_and_maps() {
             fs::copy(root.join("out/shared/Inner.luau"), dir.join("Inner.luau")).unwrap();
             fs::copy(root.join("out/shared/Outer.luau"), dir.join("Outer.luau")).unwrap();
             fs::copy(root.join("out/shared/Hero.luau"), dir.join("Hero.luau")).unwrap();
+            fs::copy(root.join("out/shared/Knight.luau"), dir.join("Knight.luau")).unwrap();
+            fs::copy(root.join("out/shared/Pooled.luau"), dir.join("Pooled.luau")).unwrap();
         }
     }
     if persistent.is_none() {

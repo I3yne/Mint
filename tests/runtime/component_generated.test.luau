@@ -12,7 +12,7 @@ local function loadModule(source, imports)
     local chunk = assert(loadstring(source))
     setfenv(chunk, setmetatable({
         script = { Parent = { Signal = "Signal" } },
-        task = { spawn = function(fn) fn() end },
+        task = { spawn = function(fn) local thread = coroutine.create(fn); assert(coroutine.resume(thread)); return thread end, cancel = function() end },
         require = function(name)
             if name == "Signal" or string.find(name, "Signal", 1, true) then return Signal end
             return assert(imports[name], "missing import " .. tostring(name))
@@ -22,6 +22,7 @@ local function loadModule(source, imports)
 end
 local Mint = loadModule(fs.readFile("runtime/Mint.luau"), {})
 local Object = loadModule(fs.readFile("runtime/Object.luau"), {})
+local Pool = loadModule(fs.readFile("runtime/Pool.luau"), {})
 for _, mode in { "Debug", "Release" } do
     local innerSource = fs.readFile(root .. "/" .. mode .. "/Inner.luau")
     if process.env.R3_COMPONENT_CONTROL == "1" then
@@ -65,5 +66,27 @@ for _, mode in { "Debug", "Release" } do
     unit:Destroy()
     assert(table.concat(trace, ",") == "inner init,outer init,host init,inner ready,outer ready,host ready,host destroy,outer destroy,inner destroy")
     assert(signal.destroyed, "component signals must be cleaned by Object.Destroy")
+    local knight = loadModule(fs.readFile(root .. "/" .. mode .. "/Knight.luau"), {
+        ["./Hero"] = hero, ["./Mint/Object"] = Object, ["./Mint/Mint"] = Mint,
+    })
+    local inherited = knight.new()
+    assert(inherited:Special() == 100)
+    assert(table.concat(inherited.trace, ",") == "inner init,outer init,host init,inner ready,outer ready,host ready")
+    local inheritedTrace, inheritedSignal = inherited.trace, inherited.HpChanged
+    inherited:Destroy()
+    assert(table.concat(inheritedTrace, ",") == "inner init,outer init,host init,inner ready,outer ready,host ready,host destroy,outer destroy,inner destroy")
+    assert(inheritedSignal.destroyed)
+    local pooledClass = loadModule(fs.readFile(root .. "/" .. mode .. "/Pooled.luau"), {
+        ["./Outer"] = outer, ["./Mint/Object"] = Object, ["./Mint/Mint"] = Mint, ["./Mint/Pool"] = Pool,
+    })
+    local pooled = pooledClass.new()
+    assert(pooled:Read() == 100)
+    local pooledSignal = pooled.HpChanged
+    pooled:Hit(); pooled:Destroy()
+    assert(pooledSignal.destroyed)
+    local reused = pooledClass.new()
+    assert(reused == pooled and reused:Read() == 100 and reused.HpChanged ~= pooledSignal)
+    reused:Destroy()
+
 end
 print("generated component descriptors passed in both modes")

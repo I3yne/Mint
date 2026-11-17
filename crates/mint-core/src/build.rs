@@ -403,6 +403,14 @@ pub fn build_report_with_mode(
             }
         })
         .collect();
+    fn has_composition(
+        index: &crate::project::ProjectIndex,
+        parents: &[Option<usize>],
+        id: usize,
+    ) -> bool {
+        index.components_from(id).next().is_some()
+            || parents[id].is_some_and(|parent| has_composition(index, parents, parent))
+    }
     for (id, class) in parsed.iter().enumerate() {
         plugins.validate_component_init(
             &inputs[id].0,
@@ -529,6 +537,7 @@ pub fn build_report_with_mode(
         .map(|(id, class)| {
             class.header.schema.uses_maid
                 || components_need_maid(&index, &parsed, id)
+                || parents[id].is_some_and(|parent| components_need_maid(&index, &parsed, parent))
                 || parents[id].is_some_and(|parent| {
                     parsed[parent].header.schema.uses_maid
                         || class.header.schema.ons.iter().any(|handler| {
@@ -593,7 +602,7 @@ pub fn build_report_with_mode(
         .enumerate()
         .map(|(id, (path, source))| {
             (uses_phase[id] && !parsed[id].header.schema.is_system())
-                || index.components_from(id).next().is_some()
+                || has_composition(&index, &parents, id)
                 || !parsed[id].header.schema.tracked_tags.is_empty()
                 || parents[id]
                     .is_some_and(|parent| !parsed[parent].header.schema.tracked_tags.is_empty())
@@ -826,6 +835,15 @@ pub fn build_report_with_mode(
             }
         }
         let mut component_members = Vec::new();
+        let mut ancestors = Vec::new();
+        let mut ancestor = parents[id];
+        while let Some(parent) = ancestor {
+            ancestors.push(parent);
+            ancestor = parents[parent];
+        }
+        for parent in ancestors.into_iter().rev() {
+            flattened_components(&index, &parsed, parent, &mut component_members);
+        }
         flattened_components(&index, &parsed, id, &mut component_members);
         let components = component_ids
             .iter()

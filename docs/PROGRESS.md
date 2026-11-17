@@ -2165,6 +2165,17 @@ NEXT: remove the *temporary* guard for parent/pooled hosts by implementing and
 testing those lifecycle paths; add scheduled/phase handlers, D099 alias audit,
 Roblox build/analyzers and T3 acceptance. No full T3 gate yet.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+Inherited composition (child inherits parent's components) and pooled reuse now
+run against actual debug/release generated modules in Lune: field reset, fresh
+signals, cleanup and lifecycle ordering pass; core clippy and mutations pass.
+Component callbacks capture pool generation. A temporary guard still rejects a
+subclass that also declares its own `use`: parent host-destroy versus child and
+parent component-destroy ordering needs correct coordinated chaining, not a
+silent order change. NEXT: implement that chain and remove the guard; add
+scheduler/phase handlers and D099 alias audit, analyzer/e2e acceptance, then
+full T3 gate. T3 remains incomplete.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

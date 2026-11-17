@@ -398,7 +398,7 @@ pub(super) fn emit_basic(
             } else {
                 format!("__component.{name}(self, ...)")
             };
-            connections.push(format!("    self.maid:Connect(({target} :: any), function(...) if rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\") then return end; {callback} end)\n"));
+            connections.push(format!("    do local generation = rawget(self :: any, \"__mintGeneration\"); self.maid:Connect(({target} :: any), function(...) if rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\") or rawget(self :: any, \"__mintGeneration\") ~= generation then return end; {callback} end) end\n"));
             format!("__component.{name}")
         } else if f.kind == MethodKind::Private {
             f.name.clone()

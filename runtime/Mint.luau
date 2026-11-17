@@ -103,6 +103,8 @@ function Mint.use(host: any, component: any)
 end
 
 function Mint.componentFields(host: any, self: any)
+    local parent = rawget(host, "__parent")
+    if parent then Mint.componentFields(parent, self) end
     for _, component in rawget(host, "__components") or {} do
         if component.__fields then component.__fields(self) end
     end
@@ -110,6 +112,8 @@ end
 
 -- Component signals share Object's normal destruction path with host signals.
 function Mint.componentSignals(host: any, self: any, signals: {any})
+    local parent = rawget(host, "__parent")
+    if parent then Mint.componentSignals(parent, self, signals) end
     for _, component in rawget(host, "__components") or {} do
         for _, name in component.__signalNames or {} do
             table.insert(signals, self[name])
@@ -118,12 +122,16 @@ function Mint.componentSignals(host: any, self: any, signals: {any})
 end
 
 function Mint.componentInit(host: any, self: any, ...: any)
+    local parent = rawget(host, "__parent")
+    if parent then Mint.componentInit(parent, self, ...) end
     for _, component in rawget(host, "__components") or {} do
         if component.__init then component.__init(self, ...) end
     end
 end
 
 function Mint.componentReady(host: any, self: any)
+    local parent = rawget(host, "__parent")
+    if parent then Mint.componentReady(parent, self) end
     for _, component in rawget(host, "__components") or {} do
         if component.__connect then component.__connect(self) end
         if component.__ready then component.__ready(self) end
