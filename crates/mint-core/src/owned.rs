@@ -7,6 +7,39 @@ use crate::{
 };
 use std::path::PathBuf;
 
+fn builtin_type(name: &str) -> bool {
+    use std::{collections::BTreeSet, sync::OnceLock};
+    static GLOBALS: OnceLock<BTreeSet<String>> = OnceLock::new();
+    matches!(
+        name,
+        "number"
+            | "string"
+            | "boolean"
+            | "nil"
+            | "any"
+            | "unknown"
+            | "never"
+            | "thread"
+            | "buffer"
+            | "table"
+            | "function"
+            | "RBXScriptSignal"
+            | "RBXScriptConnection"
+    ) || GLOBALS
+        .get_or_init(|| {
+            serde_json::from_str::<serde_json::Value>(include_str!(
+                "../../../data/reserved-globals.json"
+            ))
+            .expect("global names")["names"]
+                .as_array()
+                .expect("names")
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_owned))
+                .collect()
+        })
+        .contains(name)
+}
+
 pub(crate) fn resolve(
     inputs: &[(PathBuf, String)],
     parsed: &mut [ParsedClass],
@@ -159,8 +192,10 @@ pub(crate) fn resolve(
                                         .add_value_import(id, dependency)
                                         .expect("visible delegate type");
                                 }
-                            } else if class_names.contains(&reference.name) {
-                                return Err(Diagnostic::error("MINT1315", &inputs[id].0, &inputs[id].1, Span::at_line_column(&inputs[id].1, field.line, field.column), format!("delegate '{}' requires type '{}' that is not visible to the host", name, reference.name), "move the type to a visible module").into());
+                            } else if class_names.contains(&reference.name)
+                                || !builtin_type(&reference.name)
+                            {
+                                return Err(Diagnostic::error("MINT1315", &inputs[id].0, &inputs[id].1, Span::at_line_column(&inputs[id].1, field.line, field.column), format!("delegate '{}' requires type '{}' that is not visible to the host", name, reference.name), "export the type from a visible project module or use a Roblox type").into());
                             }
                         }
                     }
@@ -184,6 +219,30 @@ mod tests {
     fn source(path: &str, text: &str) -> (std::path::PathBuf, String) {
         (path.into(), text.into())
     }
+    #[test]
+    fn delegate_rejects_unimportable_signature_types() {
+        let inventory = source(
+            "Inventory.mint",
+            "className Inventory\ntype Hidden = {n: number}\nfunc Add(item: Hidden)\nend\n",
+        );
+        let host = source(
+            "Hero.mint",
+            "className Hero\nhas inventory := Inventory.new() delegates Add\n",
+        );
+        let error = index_sources(&[inventory, host], Some(Side::Shared)).unwrap_err();
+        assert_eq!(error.0[0].code, "MINT1315");
+        assert!(error.0[0].message.contains("Hidden"));
+        let inventory = source(
+            "Inventory.mint",
+            "className Inventory\nfunc Add(item: Vector3, signal: RBXScriptSignal)\nend\n",
+        );
+        let host = source(
+            "Hero.mint",
+            "className Hero\nhas inventory := Inventory.new() delegates Add\n",
+        );
+        assert!(index_sources(&[inventory, host], Some(Side::Shared)).is_ok());
+    }
+
     #[test]
     fn nested_delegates_resolve_regardless_of_file_order_and_cycles_fail() {
         let outer = source(

@@ -2447,6 +2447,15 @@ unknown signature aliases and cross-side errors, nested/default owner cases,
 error fixtures/goldens/docs, then T4 acceptance/full gate. `has` on Component or
 System still rejected; D111 records the delegated initializer restriction.
 
+Resume point: T4 sub-steps 2/3 ongoing; T3 full gate complete. Owned fields now
+pass generated pooled+component host reuse in both modes: fresh owned objects,
+host/component/owned hook order and both analyzers, plus cleanup mutation.
+Unimportable delegate signature types now fail MINT1315 with the type named;
+recognized Roblox and project types pass/import. Existing interface and T3
+component regressions and core test clippy pass. NEXT: audit delegated inheritance
+ordering and ownership errors, add T4 goldens/error fixtures/docs and full gate
+only after milestone acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

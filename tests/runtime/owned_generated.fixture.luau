@@ -9,7 +9,7 @@ local Maid = { new = function() return {
 } end }
 local function load(source, imports)
     local chunk = assert(loadstring(source))
-    setfenv(chunk, setmetatable({ task = { spawn = function(fn) fn() end },
+    setfenv(chunk, setmetatable({ script = { Parent = { Signal = "Signal" } }, task = { spawn = function(fn) fn() end },
         print = function(value) table.insert(trace, value) end,
         require = function(name) return assert(imports[name], name) end,
     }, { __index = getfenv() }))
@@ -20,6 +20,8 @@ if process.env.R4_OWNED_CONTROL == "1" then
     local n; objectSource, n = string.gsub(objectSource, "value:Destroy%(%)", "print('owned skipped')"); assert(n == 1)
 end
 local Object = load(objectSource, {})
+local Mint = load(fs.readFile("runtime/Mint.luau"), { Signal = Signal })
+local Pool = load(fs.readFile("runtime/Pool.luau"), {})
 for _, mode in { "Debug", "Release" } do
     table.clear(trace)
     local dir = root .. "/" .. mode .. "/"
@@ -36,6 +38,19 @@ for _, mode in { "Debug", "Release" } do
     assert(knight:Add("item", 5) == 5 and knight.inventory ~= knight.extra)
     knight:Destroy()
     assert(table.concat(trace, ",") == "child destroy,host destroy,owned destroy,owned destroy,signal cleanup,maid cleanup", "inherited owned destroy ordering: " .. table.concat(trace, ","))
+    table.clear(trace)
+    local marker = load(fs.readFile(dir .. "Marker.luau"), {})
+    local pooled = load(fs.readFile(dir .. "Pooled.luau"), { ["./Inventory"] = Inventory, ["./Marker"] = marker, ["./Mint/Object"] = Object, ["./Mint/Mint"] = Mint, ["./Mint/Pool"] = Pool })
+    local first = pooled.new()
+    local owned = first.inventory
+    assert(first:Add("item") == 2)
+    first:Destroy()
+    assert(table.concat(trace, ",") == "pooled destroy,component destroy,owned destroy", "pooled owned cleanup order: " .. table.concat(trace, ","))
+    table.clear(trace)
+    local second = pooled.new()
+    assert(second == first and second.inventory ~= owned, "pool reuse creates a fresh owned object")
+    second:Destroy()
+    assert(table.concat(trace, ",") == "pooled destroy,component destroy,owned destroy")
     other:Destroy()
 end
 print("generated owned fields and delegates passed")

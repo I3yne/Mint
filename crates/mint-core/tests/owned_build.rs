@@ -19,6 +19,8 @@ fn owned_host_build_fixture() {
     fs::write(root.join("src/Inventory.mint"), "className Inventory\nfunc Add(item: string, count: number = 2): number\n return count\nend\nfunc _destroy()\n print(\"owned destroy\")\nend\n").unwrap();
     fs::write(root.join("src/Hero.mint"), "className Hero\nhas inventory := Inventory.new() delegates Add\nsignal Ping()\non Ping()\n print(\"ping\")\nend\nfunc _destroy()\n print(\"host destroy\")\nend\n").unwrap();
     fs::write(root.join("src/Knight.mint"), "extends Hero\nclassName Knight\nhas extra := Inventory.new()\noverride func _destroy()\n print(\"child destroy\")\n super._destroy()\nend\n").unwrap();
+    fs::write(root.join("src/Marker.mint"), "extends Component\nclassName Marker\nfunc _destroy()\n print(\"component destroy\")\nend\n").unwrap();
+    fs::write(root.join("src/Pooled.mint"), "className Pooled\nuse Marker\npooled 1\nhas inventory := Inventory.new() delegates Add\nfunc _destroy()\n print(\"pooled destroy\")\nend\n").unwrap();
     for mode in [Mode::Debug, Mode::Release] {
         build_report_with_mode(&root, BuildTarget::Lune, Some(mode))
             .unwrap_or_else(|error| panic!("{mode:?}: {error:?}"));
@@ -28,7 +30,7 @@ fn owned_host_build_fixture() {
         if persistent.is_some() {
             let dir = root.join(format!("{mode:?}"));
             fs::create_dir_all(&dir).unwrap();
-            for name in ["Inventory", "Hero", "Knight"] {
+            for name in ["Inventory", "Hero", "Knight", "Marker", "Pooled"] {
                 fs::copy(
                     root.join(format!("out/shared/{name}.luau")),
                     dir.join(format!("{name}.luau")),
@@ -42,7 +44,7 @@ fn owned_host_build_fixture() {
             build_report_with_mode(&root, BuildTarget::Roblox, Some(mode)).unwrap();
             let dir = root.join(format!("Roblox{mode:?}"));
             fs::create_dir_all(&dir).unwrap();
-            for name in ["Inventory", "Hero", "Knight"] {
+            for name in ["Inventory", "Hero", "Knight", "Marker", "Pooled"] {
                 fs::copy(
                     root.join(format!("out/shared/{name}.luau")),
                     dir.join(format!("{name}.luau")),
