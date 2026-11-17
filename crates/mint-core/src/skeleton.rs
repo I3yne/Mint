@@ -82,7 +82,7 @@ fn parts<'a>(ts: &'a [&'a Token<'a>], separator: &str) -> Vec<&'a [&'a Token<'a>
     result.push(&ts[start..]);
     result
 }
-fn parameters(path: &Path, source: &str, ts: &[&Token<'_>]) -> Result<Vec<Parameter>> {
+pub(crate) fn parameters(path: &Path, source: &str, ts: &[&Token<'_>]) -> Result<Vec<Parameter>> {
     if ts.is_empty() {
         return Ok(vec![]);
     }
@@ -1378,6 +1378,7 @@ mod tests {
 pub enum ParsedFile {
     Class(Box<ParsedClass>),
     Data(crate::data_file::DataFile),
+    Interface(crate::interface_file::InterfaceFile),
 }
 pub fn parse_file(path: &Path, source: &str, default_side: Option<Side>) -> Result<ParsedFile> {
     let header = parse_header(path, source, default_side)?;
@@ -1387,6 +1388,9 @@ pub fn parse_file(path: &Path, source: &str, default_side: Option<Side>) -> Resu
         }
         FileKind::Enum | FileKind::Struct => {
             crate::data_file::parse(path, source).map(ParsedFile::Data)
+        }
+        FileKind::Interface => {
+            crate::interface_file::parse(path, source).map(ParsedFile::Interface)
         }
     }
 }

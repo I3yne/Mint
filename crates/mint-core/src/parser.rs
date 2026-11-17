@@ -13,6 +13,7 @@ pub enum FileKind {
     Class,
     Enum,
     Struct,
+    Interface,
 }
 #[derive(Debug)]
 pub struct Header {
@@ -130,11 +131,13 @@ pub fn parse_header_with_plugins(
                 .push(line[0].span.start..line.last().unwrap().span.end);
             continue;
         }
-        if matches!(first, "enum" | "struct") && seen.is_empty() {
+        if matches!(first, "enum" | "struct" | "interface") && seen.is_empty() {
             header.kind = if first == "enum" {
                 FileKind::Enum
-            } else {
+            } else if first == "struct" {
                 FileKind::Struct
+            } else {
+                FileKind::Interface
             };
             header.member_offset = line[0].span.start;
             break;

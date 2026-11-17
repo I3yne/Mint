@@ -2327,6 +2327,16 @@ clippy passes. NEXT: parse interface module declarations; then resolve owned
 initializer/delegate type signatures and interface conformance, replace guards,
 emit destroy/delegation/is/cast, test T4 acceptance before full gate.
 
+Resume point: T4 sub-step 1 has a standalone interface parser and owned/header
+models; T3 full gate complete. `interface Name` files parse typed function/signal
+signatures with spans and reject fields, bodies, duplicate members, missing end,
+invalid types and defaults. The project loader validates then deliberately
+rejects interface modules until codegen/conformance is wired; `has` and
+`implements` remain guarded too. Targeted parser tests and core test clippy pass.
+NEXT: add interface schemas to the project index, resolve and validate contracts
+against own/parent/component members, then codegen/runtime; independently resolve
+owned delegate signatures and lifecycle. Do not run full gate until T4 acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

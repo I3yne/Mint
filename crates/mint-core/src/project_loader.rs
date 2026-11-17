@@ -65,6 +65,18 @@ pub fn index_sources_with_plugins(
     let mut parsed = Vec::new();
     for (path, source) in inputs {
         let header = crate::parser::parse_header_with_plugins(path, source, default_side, plugins)?;
+        if header.kind == crate::parser::FileKind::Interface {
+            crate::interface_file::parse(path, source)?;
+            return Err(Diagnostic::error(
+                "MINT0101",
+                path,
+                source,
+                Span::new(source, header.member_offset, header.member_offset),
+                "interface module integration is not yet implemented",
+                "wait for interface support before building this module",
+            )
+            .into());
+        }
         let mut class = if header.kind == crate::parser::FileKind::Class {
             skeleton::parse_class_with_plugins(path, source, default_side, plugins)?
         } else {

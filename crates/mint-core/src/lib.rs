@@ -6,6 +6,7 @@ mod component;
 pub mod config;
 pub mod data_file;
 pub mod diagnostics;
+pub mod interface_file;
 pub mod lexer;
 pub mod parser;
 pub mod paths;
