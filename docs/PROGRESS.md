@@ -1881,3 +1881,14 @@ and broadcast Create must not duplicate a snapshot or overtake a pending singlet
 chunk. Add two-client/chunk/pre-flush race controls before ticking sub-step 2.
 Open: snapshot behavior, server instrumentation and client facade are incomplete;
 no T2 full gate until milestone acceptance.
+
+Resume point: T2 sub-step 2 still in progress; sub-step 1 last completed. Added
+singleton-first snapshot queues, heartbeat chunk advancement (previously only the
+first chunk was sent), singleton pre-flush Create-to-Update conversion per synced
+player, deferral for pending singleton chunks, and idempotent Ready even with no
+instance id 1. Targeted Lune suite passes 660 checks, including two-player,
+chunk=1 pre-flush/intervening-write tests in debug and release. Next: add actual
+client-runtime late-join/apply and mutation controls for these snapshot changes,
+check both Luau analyzers and assess fast-path/performance; then tick sub-step 2.
+Open: server instrumentation and client facade remain incomplete. Do not run full
+gate before all T2 acceptance criteria.

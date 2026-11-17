@@ -981,6 +981,64 @@ for _, isDebug in { false, true } do
     equal(runtime.registerSingleton(7, {}), 4294967303, "reset preserves deterministic id")
 end
 
+print("R3 singleton snapshots lead and survive pre-flush joins")
+for _, isDebug in { false, true } do
+    local server, env = loadRuntime(true, isDebug)
+    server.reset()
+    server.describe(8, "Enemy", { "hp" }, 20)
+    server.describe(7, "World", { "score" }, 20)
+    server.describe(9, "Clock", { "tick" }, 20)
+    server.start({ chunk = 1 })
+    local enemy = setmetatable({ hp = 3 }, { __repId = 8 })
+    server.register(enemy)
+    server.flush() -- ordinary snapshot material
+    local world, clock = { score = 1 }, { tick = 2 }
+    local wid = server.registerSingleton(7, world)
+    local cid = server.registerSingleton(9, clock)
+    local mark = server.mark({ __repId = 7 })
+    local remote = env.remote()
+    local a, b = {}, {}
+    remote.onServerEvent(a)
+    remote.onServerEvent(b)
+    remote.onServerEvent(a) -- Ready retries must not restart a singleton snapshot
+    equal(#remote.sent, 2, "duplicate Ready does not restart snapshot")
+    equal(remote.sent[1].ops[3], wid, "first snapshot starts with singleton")
+    equal(remote.sent[2].ops[3], wid, "second client also sees singleton first")
+    world.score = 10
+    mark(world, 0)
+    server.flush() -- snapshot must not suppress this intervening change
+    env.flush() -- second singleton chunk
+    env.flush() -- ordinary object chunk and done
+    for _, player in { a, b } do
+        local creates, updates, seen = {}, 0, {}
+        for _, msg in remote.sent do
+            if msg.player == player then
+                local ops = msg.ops
+                local i = 1
+                while i <= #ops do
+                    local op = ops[i]
+                    if op == 1 then
+                        local id, mask, nilmask = ops[i+2], ops[i+3], ops[i+4]
+                        creates[id] = (creates[id] or 0) + 1
+                        table.insert(seen, id)
+                        i += 5 + (if bit32.band(mask, bit32.bnot(nilmask)) ~= 0 then 1 else 0)
+                    elseif op == 2 then
+                        if ops[i+1] == wid and ops[i+4] == 10 then updates += 1 end
+                        i += 5
+                    elseif op == 4 then i += 1
+                    else error("unexpected test op " .. tostring(op)) end
+                end
+            end
+        end
+        equal(creates[wid], 1, "world Create exactly once")
+        equal(creates[cid], 1, "clock Create exactly once")
+        equal(seen[1], wid, "world precedes ordinary objects")
+        equal(seen[2], cid, "clock precedes ordinary objects")
+        equal(seen[3], enemy.__mintReplicated, "ordinary snapshot follows singleton snapshots")
+        equal(updates, 1, "intervening singleton write is delivered as update")
+    end
+end
+
 print(string.format("%d checks, %d failed", checks, failures))
 if failures > 0 then
     error(string.format("%d replication checks failed", failures))

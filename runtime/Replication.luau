@@ -204,10 +204,14 @@ type PlayerState = {
 }
 local players: { [any]: PlayerState } = setmetatable({}, { __mode = "k" }) :: any
 
+local sendSnapshotChunk: (any, PlayerState) -> ()
 local function ensureFlush()
     if flushConnection or not started then return end
     flushConnection = RunService.Heartbeat:Connect(function()
         Replication.flush()
+        for player, state in pairs(players) do
+            if state.syncing then sendSnapshotChunk(player, state) end
+        end
     end)
 end
 
@@ -531,12 +535,23 @@ local function filterFor(state: PlayerState, ops: { any }): { any }
             local id = ops[index + 2]
             local mask, nilMask = ops[index + 3], ops[index + 4]
             local count = popcount(bit32.band(mask, bit32.bnot(nilMask)))
-            for offset = 0, 4 + count do
-                out[#out + 1] = ops[index + offset]
+            local singleton = id >= SINGLETON_ID_BASE
+            -- A pending singleton snapshot takes precedence over its broadcast.
+            -- It will carry the latest values when that chunk is sent.
+            local awaitingSnapshot = false
+            if singleton and state.pending then
+                for cursor = state.chunkCursor, #state.pending do
+                    if state.pending[cursor] == id then awaitingSnapshot = true; break end
+                end
             end
-            if state.synced[id] then
-                -- Already had it (a duplicate Create): harmless, values apply.
-            else
+            if singleton and state.synced[id] then
+                -- The snapshot may have preceded intervening writes. Convert the
+                -- pending Create to an Update, never a second Create.
+                out[#out + 1] = UPDATE
+                out[#out + 1] = id
+                for offset = 3, 4 + count do out[#out + 1] = ops[index + offset] end
+            elseif not awaitingSnapshot then
+                for offset = 0, 4 + count do out[#out + 1] = ops[index + offset] end
                 state.synced[id] = true
             end
             index += 5 + count
@@ -544,7 +559,7 @@ local function filterFor(state: PlayerState, ops: { any }): { any }
             local id = ops[index + 1]
             local mask, nilMask = ops[index + 2], ops[index + 3]
             local count = popcount(bit32.band(mask, bit32.bnot(nilMask)))
-            if state.synced[id] then
+            if not state.syncing or state.synced[id] then
                 for offset = 0, 3 + count do
                     out[#out + 1] = ops[index + offset]
                 end
@@ -554,7 +569,7 @@ local function filterFor(state: PlayerState, ops: { any }): { any }
             index += 4 + count
         elseif op == DESTROY then
             local id = ops[index + 1]
-            if state.synced[id] then
+            if not state.syncing or state.synced[id] then
                 out[#out + 1] = op
                 out[#out + 1] = id
             else
@@ -593,21 +608,14 @@ local function flushQueued(): (number, number)
     end
     if #ops == 0 then return #queue, 0 end
     stats.ops += #queue
-    -- Split once for every player who gets the whole batch.
-    local shared: { { any } } = {}
-    local splitDone = false
+    local shared: { { any } }? = nil
     for player, state in pairs(players) do
-        if not state.syncing then
-            if not splitDone then
-                shared = split(ops)
-                splitDone = true
-            end
+        if not state.syncing and next(singletonByClass) == nil then
+            if not shared then shared = split(ops) end
             sendPieces(player, shared)
         else
             local filtered = filterFor(state, ops)
-            if #filtered > 0 then
-                send(player, filtered)
-            end
+            if #filtered > 0 then send(player, filtered) end
         end
     end
     return #queue, #ops
@@ -644,7 +652,7 @@ end
 ---------------------------------------------------------------------------
 -- Snapshot (join)
 ---------------------------------------------------------------------------
-local function sendSnapshotChunk(player: any, state: PlayerState)
+sendSnapshotChunk = function(player: any, state: PlayerState)
     if not state.pending then return end
     local ops = {}
     local sent = 0
@@ -661,8 +669,6 @@ local function sendSnapshotChunk(player: any, state: PlayerState)
         -- An object destroyed while its chunk was still pending is skipped: its
         -- Destroy will arrive through the normal path.
         if record and not record.destroyed then
-            record.isNew = false
-            record.createSent = true
             local mask, nilMask = 0, 0
             local values = {}
             for index = 1, #record.class.fields do
@@ -689,10 +695,6 @@ local function sendSnapshotChunk(player: any, state: PlayerState)
             -- Deliberately not clearing `record.dirty`: this Create satisfies one
             -- joining player, while the same pending write still has to reach
             -- everybody else at the next flush (3.7.3).
-            if record.isNew then
-                record.isNew = false
-                record.createSent = true
-            end
             state.synced[id] = true
             sent += 1
         end
@@ -710,18 +712,17 @@ local function sendSnapshotChunk(player: any, state: PlayerState)
 end
 
 local function onReady(player: any)
-    local state = players[player]
-    if state and (state.syncing or state.pending == nil) and state.synced[1] ~= nil then
-        -- Already synced: Ready is idempotent, so a duplicate is ignored rather
-        -- than starting a second snapshot.
-        return
-    end
-    if state and state.syncing then return end
+    -- Every tracked player already started its one snapshot, even when it has
+    -- no instance with id 1 (for example a singleton-only project).
+    if players[player] then return end
     local pending = {}
+    -- Singletons always lead, including those whose first broadcast is pending.
     for _, record in ipairs(registered) do
-        -- Objects created but not yet flushed reach this player through the
-        -- normal broadcast Create, so they are not snapshot material (3.7.2).
-        if record.createSent and not record.destroyed then
+        if record.singleton and not record.destroyed then pending[#pending + 1] = record.id end
+    end
+    for _, record in ipairs(registered) do
+        -- Ordinary pending Creates arrive through the normal broadcast (D081).
+        if not record.singleton and record.createSent and not record.destroyed then
             pending[#pending + 1] = record.id
         end
     end
