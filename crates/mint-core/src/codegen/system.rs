@@ -23,6 +23,45 @@ pub(super) fn emit_basic(
     let schema = &class.header.schema;
     let name = &schema.name;
     let alias = schema.class_name.as_deref().filter(|alias| *alias != name);
+    for (member, span) in class
+        .fields
+        .iter()
+        .map(|field| (&field.name, &field.range))
+        .chain(
+            class
+                .functions
+                .iter()
+                .filter(|function| !function.handler)
+                .map(|function| (&function.name, &function.header)),
+        )
+    {
+        if member.starts_with("__mint_") {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, span.start, span.end),
+                "MINT0101",
+                format!("'{member}' is reserved for generated System machinery"),
+                "rename the member",
+            ));
+        }
+    }
+    for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
+        if signal.name.starts_with("__mint_") {
+            let range = range.clone().unwrap_or(0..0);
+            return Err(err(
+                path,
+                source,
+                Span::new(source, range.start, range.end),
+                "MINT0101",
+                format!(
+                    "'{}' is reserved for generated System machinery",
+                    signal.name
+                ),
+                "rename the signal",
+            ));
+        }
+    }
     let unsupported = class.functions.iter().any(|f| {
         (f.handler && crate::schedule::event_kind(&f.name).is_some()) || f.name == "_ready"
     }) || schema
@@ -105,7 +144,7 @@ pub(super) fn emit_basic(
     }
     if let Some(conflicting) = file_locals(class, source)
         .into_iter()
-        .find(|local| reserved_bindings.contains(local))
+        .find(|local| reserved_bindings.contains(local) || local.starts_with("__mint_"))
     {
         let token = tokenize(path, source)?.into_iter().find(|token| {
             !token.trivia
@@ -265,7 +304,27 @@ pub(super) fn emit_basic(
                     }),
             })
             .collect::<Vec<_>>();
-        let lowered = prepass::transform(path, &source[f.body.clone()], source, f.body.start)?;
+        let body_source = &source[f.body.clone()];
+        let preliminary = prepass::transform(path, body_source, source, f.body.start)?;
+        let mut shadowed = file_locals_before(class, source, f.header.start);
+        if let Ok(bound) =
+            crate::body::bound_names(&format!("\n{}", preliminary.text), &params, f.line)
+        {
+            shadowed.extend(bound);
+        }
+        let visible_enums = enums
+            .iter()
+            .filter(|(name, _)| !shadowed.contains(name))
+            .cloned()
+            .collect::<Vec<_>>();
+        let lowered = prepass::transform_with_enums(
+            path,
+            body_source,
+            source,
+            f.body.start,
+            &visible_enums,
+            debug,
+        )?;
         let wrapped = format!("\n{}", lowered.text);
         let (output, body_edits) = resolve_body_with_context_edits(
             &wrapped,
@@ -641,6 +700,11 @@ pub(super) fn emit_basic(
         ));
     }
     let public = members.join(", ");
+    let cleanup = if schema.uses_maid {
+        format!("\nfunction {name}.__mint_cleanup() {name}.maid:Destroy() end")
+    } else {
+        String::new()
+    };
     let connections = connections
         .into_iter()
         .map(|connection| format!("\n{connection}"))
@@ -649,7 +713,7 @@ pub(super) fn emit_basic(
         .map(|alias| format!("\nexport type {alias} = {name}"))
         .unwrap_or_default();
     let end = format!(
-        "\nexport type {name} = {{ {public} }}{alias_type}{connections}{init}\nreturn {name} :: {name}\n"
+        "\nexport type {name} = {{ {public} }}{alias_type}{cleanup}{connections}{init}\nreturn {name} :: {name}\n"
     );
     out.push_str(&end);
     mapping.extend(std::iter::repeat_n(source.len(), end.len()));
@@ -729,6 +793,60 @@ mod tests {
         assert!(full_moon::parse(&output).is_ok(), "{output}");
     }
     #[test]
+    fn system_match_checks_visible_enum_exhaustiveness() {
+        let source = "extends System\nfunc Go(value: any)\n    match value\n    case Phase.Idle\n        print(value)\n    end\nend\n";
+        let path = Path::new("Score.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let imports = [Import {
+            name: "Phase",
+            require: "Phase",
+            facade: false,
+            replica: false,
+        }];
+        let enums = [(
+            "Phase".to_owned(),
+            vec!["Idle".to_owned(), "Live".to_owned()],
+        )];
+        let error = emit_basic(
+            path,
+            source,
+            &class,
+            &imports,
+            &[],
+            None,
+            None,
+            &[],
+            &enums,
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(
+            (
+                error.0[0].code,
+                error.0[0].span.line,
+                error.0[0].span.column
+            ),
+            ("MINT0810", 3, 5)
+        );
+        let shadow = source.replace("value: any", "value: any, Phase: any");
+        let class = parse_class(path, &shadow, Some(Side::Shared)).unwrap();
+        assert!(
+            emit_basic(
+                path,
+                &shadow,
+                &class,
+                &imports,
+                &[],
+                None,
+                None,
+                &[],
+                &enums,
+                false
+            )
+            .is_ok()
+        );
+    }
+    #[test]
     fn system_class_name_alias_is_exported_and_writes_are_instrumented() {
         let path = Path::new("Internal.mint");
         let source = "extends System\nclassName Score\nreactive var hp: number = 0\nfunc Go()\n    Score.hp += 1\nend\n";
@@ -797,6 +915,33 @@ mod tests {
         )
         .unwrap();
         assert!(output.contains("__mint_old :: Phase"), "{output}");
+    }
+    #[test]
+    fn system_reserves_generated_member_names() {
+        for source in [
+            "extends System\nvar __mint_handler_1: number = 1\n",
+            "extends System\nfunc __mint_cleanup()\nend\n",
+            "extends System\nsignal __mint_handler_1()\n",
+            "extends System\nlocal __mint_Signal = 1\n",
+        ] {
+            let path = Path::new("Score.mint");
+            let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+            let error = emit_basic(
+                path,
+                source,
+                &class,
+                &[],
+                &[],
+                Some("Signal"),
+                None,
+                &[],
+                &[],
+                false,
+            )
+            .unwrap_err();
+            assert!(matches!(error.0[0].code, "MINT0101" | "MINT0311"));
+            assert_eq!(error.0[0].span.line, 2);
+        }
     }
     #[test]
     fn system_generated_bindings_cannot_be_shadowed() {

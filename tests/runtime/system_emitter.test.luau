@@ -5,13 +5,21 @@ local dir = assert(process.env.MINT_SYSTEM_EMIT_FIXTURES)
 local mockSignal = { new = function()
     local callbacks = {}
     return {
-        Connect = function(_, callback) table.insert(callbacks, callback) end,
-        Fire = function(_, ...) for _, callback in callbacks do callback(...) end end,
+        Connect = function(_, callback)
+            local entry = { callback = callback, active = true }
+            table.insert(callbacks, entry)
+            return { Disconnect = function() entry.active = false end }
+        end,
+        Fire = function(_, ...) for _, entry in callbacks do if entry.active then entry.callback(...) end end end,
         Ignored = function() end,
     }
 end }
 local mockMaid = { new = function()
-    return { Connect = function(_, signal, callback) return signal:Connect(callback) end }
+    local connections = {}
+    return {
+        Connect = function(_, signal, callback) local conn = signal:Connect(callback); table.insert(connections, conn); return conn end,
+        Destroy = function() for _, conn in connections do conn:Disconnect() end end,
+    }
 end }
 local other = { hp = 3, HpChanged = mockSignal.new() }
 local function run(name)
@@ -41,6 +49,11 @@ local function run(name)
         local count
         source, count = string.gsub(source, "Other%.HpChanged:Fire%(", "Other.HpChanged:Ignored(")
         assert(count == 1, "cross-system mutation must apply exactly once")
+    end
+    if process.env.MINT_SYSTEM_EMIT_CONTROL == "cleanup" and name == "handlers" then
+        local count
+        source, count = string.gsub(source, 'Score%.maid:Destroy%(%)', 'print("cleanup omitted")')
+        assert(count == 1, "cleanup mutation must apply exactly once")
     end
     local chunk = assert(loadstring(source, "System-" .. name))
     setfenv(chunk, setmetatable({ __mockSignal = mockSignal, __mockMaid = mockMaid, __other = other }, { __index = getfenv() }))
@@ -78,6 +91,9 @@ local handlerOk, handlerError = pcall(function() system.Add(4) end)
 assert(not handlerOk and string.find(tostring(handlerError), "expected handler failure", 1, true), "handler error must propagate")
 system.Add(1)
 assert(system.count == 10 and system.handled == 3, "reactive guard must reset after handler errors")
+system.__mint_cleanup()
+system.Add(1)
+assert(system.count == 11 and system.handled == 3, "cleanup must disconnect System handlers")
 print("System emitter: signal handler and reentrancy guard pass")
 
 ok, system = run("cross")

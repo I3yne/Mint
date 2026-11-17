@@ -1613,3 +1613,11 @@ misidentified. Code/line/column tests pass; independently disabling declaration
 and use checks fails. Last finished: instance-operation diagnostics. Next: finish
 static emission safety and benchmark coverage, then lifecycle (sub-step 3). Open:
 System phase/maid code is guarded; T1 acceptance and final full gate remain pending.
+
+T1 sub-step 2: emitter produces a reserved internal maid-cleanup hook (not yet
+connected to shutdown) and protects generated member names. System `match` now uses
+visible-enum exhaustiveness with lexical shadowing; MINT0810 location fixture and
+disabled-enum control pass/fail respectively. Lune tests check real cleanup with an
+omitted-cleanup control. Last finished: emitter cleanup hook and enum-aware match.
+Next: finish the remaining static emission safety checks, then tick sub-step 2 and
+wire lifecycle in sub-step 3. Open: maid/phase builds remain guarded until wiring.

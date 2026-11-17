@@ -38,3 +38,8 @@ if MINT_SYSTEM_EMIT_CONTROL=cross ./tools/lune run tests/runtime/system_emitter.
 fi
 grep -F 'cross-System reactive write must notify' "$tmp/cross" >/dev/null || { cat "$tmp/cross" >&2; exit 1; }
 echo 'System emitter cross-write: omitted-notification mutation fails as expected'
+if MINT_SYSTEM_EMIT_CONTROL=cleanup ./tools/lune run tests/runtime/system_emitter.test.luau >"$tmp/cleanup" 2>&1; then
+    echo 'System cleanup control unexpectedly passed' >&2; exit 1
+fi
+grep -F 'cleanup must disconnect System handlers' "$tmp/cleanup" >/dev/null || { cat "$tmp/cleanup" >&2; exit 1; }
+echo 'System emitter cleanup: omitted cleanup mutation fails as expected'
