@@ -2548,6 +2548,15 @@ facade dependency, reject target writes and inherited conflicts, test them befor
 implementing constructors, registration, lifecycle and removing guard. T5
 acceptance/full gate remain outstanding.
 
+Resume point: T5 sub-step 1 ongoing; T4 full gate passed. Plugin field mechanism
+now injects a synthetic public `target` with the selected replica class type in
+both indexing and codegen parse paths; isolated field-injection test, binding
+validation tests and clippy pass. Temporary valid-bind guard remains in project
+index, so no incomplete view can build. NEXT: add facade value dependency,
+protected target write/inherited collision checks and constructor initialization,
+then registration and Binding runtime; only remove guard after integration.
+T5 acceptance and full gate remain outstanding.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
