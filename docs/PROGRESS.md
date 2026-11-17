@@ -2415,6 +2415,16 @@ and marker inheritance, and testing generated output. Then implement owned
 field resolution, typed delegates and destroy ordering; T4 acceptance/full gate
 remain unrun. Studio tests remain deferred until after T9.
 
+Resume point: T4 sub-steps 2/3 remain in progress; T3 full gate passed.
+Component `implements` guard removed: nested component contracts resolve and
+are checked against concrete host/parent/composed members; host intersections
+and marker inheritance include nested component interfaces. Generated debug/
+release host and child tests, both Roblox analyzers, missing-member rejection,
+and marker mutation pass. Fresh sandbox restored tools via offline bootstrap
+and setup-tools; core test clippy passes. NEXT: audit cross-side/duplicate and
+inherited override interface cases, implement owned `has` resolution, typed
+forwarders and cleanup. No T4 full gate before acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

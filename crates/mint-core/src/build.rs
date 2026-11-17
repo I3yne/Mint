@@ -635,8 +635,9 @@ pub fn build_report_with_mode(
         .enumerate()
         .map(|(id, (path, source))| {
             !parsed[id].header.schema.implements.is_empty()
-                || parents[id]
-                    .is_some_and(|parent| !parsed[parent].header.schema.implements.is_empty())
+                || parents[id].is_some_and(|parent| {
+                    !crate::interface_file::composed_interfaces(&index, &parsed, parent).is_empty()
+                })
                 || (uses_phase[id] && !parsed[id].header.schema.is_system())
                 || has_composition(&index, &parents, id)
                 || !parsed[id].header.schema.tracked_tags.is_empty()
@@ -861,13 +862,19 @@ pub fn build_report_with_mode(
             class: &parsed[parent],
             require: require.as_deref().unwrap(),
         });
-        let interface_ids = class
-            .header
-            .schema
-            .implements
-            .iter()
-            .filter_map(|usage| index.resolve(&usage.name, &class.header.schema.side))
-            .collect::<Vec<_>>();
+        let interface_ids = if class.header.schema.is_component() {
+            Vec::new()
+        } else {
+            let mut ids = Vec::new();
+            for (_, usage) in crate::interface_file::composed_interfaces(&index, &parsed, id) {
+                if let Some(target) = index.resolve(&usage.name, &class.header.schema.side)
+                    && !ids.contains(&target)
+                {
+                    ids.push(target);
+                }
+            }
+            ids
+        };
         let interface_requires = interface_ids
             .iter()
             .map(|&other| require_for(other))
@@ -887,8 +894,9 @@ pub fn build_report_with_mode(
                 replica: false,
             })
             .collect::<Vec<_>>();
-        let parent_has_interfaces =
-            parents[id].is_some_and(|parent| !parsed[parent].header.schema.implements.is_empty());
+        let parent_has_interfaces = parents[id].is_some_and(|parent| {
+            !crate::interface_file::composed_interfaces(&index, &parsed, parent).is_empty()
+        });
         let component_ids = index.components_from(id).collect::<Vec<_>>();
         let component_requires = component_ids
             .iter()

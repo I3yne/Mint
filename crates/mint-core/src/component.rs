@@ -36,18 +36,6 @@ pub(crate) fn resolve_uses(
     let mut edges: Vec<Vec<usize>> = vec![vec![]; parsed.len()];
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
-        if schema.is_component() && !schema.implements.is_empty() {
-            let usage = &schema.implements[0];
-            return Err(Diagnostic::error(
-                "MINT0101",
-                &inputs[id].0,
-                &inputs[id].1,
-                Span::at_line_column(&inputs[id].1, usage.line, usage.column),
-                "interface markers on Component mixins are not yet supported",
-                "declare implements on the concrete host",
-            )
-            .into());
-        }
         if let Some(owned) = schema.owned_fields.first() {
             return Err(Diagnostic::error(
                 "MINT0101",
