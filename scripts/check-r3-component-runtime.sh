@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+"$ROOT/tools/lune" run tests/runtime/component_composition.test.luau
+if R3_COMPONENT_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_composition.test.luau >"$tmp/control.log" 2>&1; then
+  echo 'component reverse destroy control unexpectedly passed' >&2; exit 1
+fi
+grep -F 'assertion failed' "$tmp/control.log" >/dev/null || { cat "$tmp/control.log" >&2; exit 1; }
+echo 'component runtime: reverse-destroy mutation detected'

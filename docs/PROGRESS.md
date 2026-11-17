@@ -2040,6 +2040,17 @@ sub-step 2 remaining edge cases and move to Component emitter/runtime, using
 existing Mint.class, Object lifecycle and constructor hooks; the codegen guard
 remains in place until those are sound. No T3 acceptance or full gate yet.
 
+Resume point: T3 sub-step 2 not yet complete (last complete sub-step 1);
+reordered the upstream runtime descriptor primitives ahead of emitter integration.
+`Mint.use` now flattens nested descriptor methods, applies module-scoped per-object
+field closures, and exposes ordered init/ready and reverse destroy helpers. A
+standalone Lune harness passes and its reverse-destroy mutation fails. These
+helpers are NOT wired into emitted hosts yet. NEXT: complete remaining validation
+edge cases, build a real source-mapped Component descriptor emitter, import it
+through the project graph, wire constructors/lifecycle and types, then full T3
+acceptance. T3 full gate not run. Tool restoration is running in background;
+Lune 0.10.5 mirror verified, Rust /tmp/mint-rust/prefix.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

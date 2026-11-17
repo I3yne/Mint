@@ -84,6 +84,50 @@ function Mint.class(name: string, parent: any?): any
     return class
 end
 
+-- Compiler-generated component descriptors are installed once at host definition
+-- time. Calls are flattened into the host table; no per-method dispatch layer is
+-- added. Field initializers remain closures in the declaring module.
+function Mint.use(host: any, component: any)
+    assert(type(host) == "table" and type(component) == "table", "Mint.use expects a host and component descriptor")
+    for _, child in component.__components or {} do Mint.use(host, child) end
+    local components = rawget(host, "__components")
+    if not components then components = {}; rawset(host, "__components", components) end
+    local methods = rawget(host, "__methods")
+    if not methods then methods = {}; rawset(host, "__methods", methods) end
+    for name, method in component.__methods or {} do
+        assert(rawget(host, name) == nil, "component method collision: " .. tostring(name))
+        host[name] = method
+        methods[name] = method
+    end
+    table.insert(components, component)
+end
+
+function Mint.componentFields(host: any, self: any)
+    for _, component in rawget(host, "__components") or {} do
+        if component.__fields then component.__fields(self) end
+    end
+end
+
+function Mint.componentInit(host: any, self: any, ...: any)
+    for _, component in rawget(host, "__components") or {} do
+        if component.__init then component.__init(self, ...) end
+    end
+end
+
+function Mint.componentReady(host: any, self: any)
+    for _, component in rawget(host, "__components") or {} do
+        if component.__ready then component.__ready(self) end
+    end
+end
+
+function Mint.componentDestroy(host: any, self: any)
+    local components = rawget(host, "__components") or {}
+    for index = #components, 1, -1 do
+        local component = components[index]
+        if component.__destroy then component.__destroy(self) end
+    end
+end
+
 local function sort(entries: {PhaseHandler})
     table.sort(entries, function(a: PhaseHandler, b: PhaseHandler): boolean
         return if a.rank == b.rank then a.name < b.name else a.rank < b.rank
