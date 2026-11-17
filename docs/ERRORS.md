@@ -907,6 +907,18 @@ A System _init runs at module load and cannot reference another System.
 func _init() OtherSystem.Start() end
 ```
 
+## MINT1408 — System override
+
+Systems have no inherited instance methods to override.
+
+**Fix:** Remove override or use an ordinary class.
+
+```
+extends System
+override func Run()
+end
+```
+
 ## MINT9001 — Runtime or vendor unavailable
 
 A required runtime module or owner-supplied vendor library is missing.
@@ -923,10 +935,10 @@ Coverage of location assertions: whether a test checks *which line* a
 diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
 rebuilds both lists from the test sources, so they cannot drift.
 
-47 of 86 codes have a location fixture:
+48 of 87 codes have a location fixture:
 
 ```
-MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT1301 MINT1302 MINT1303 MINT1401 MINT1402 MINT1403 MINT1404 MINT1405 MINT1406 MINT1407 MINT9001
+MINT0001 MINT0002 MINT0101 MINT0102 MINT0111 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0601 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT1301 MINT1302 MINT1303 MINT1401 MINT1402 MINT1403 MINT1404 MINT1405 MINT1406 MINT1407 MINT1408 MINT9001
 ```
 
 The remaining 39 codes have no location assertion yet. Many

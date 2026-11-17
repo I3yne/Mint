@@ -628,6 +628,17 @@ pub fn parse_class_with_plugins(
             } else {
                 MethodKind::Public
             };
+            if kind == "func" && header.schema.is_system() && method_kind == MethodKind::Override {
+                return Err(Diagnostic::error(
+                    "MINT1408",
+                    path,
+                    source,
+                    ts[start].span.clone(),
+                    "a System has no superclass method to override",
+                    "remove override or use an ordinary class",
+                )
+                .into());
+            }
             if kind == "func" {
                 header.schema.methods.push(Method {
                     name: name.clone(),
@@ -775,7 +786,7 @@ pub fn parse_class_with_plugins(
             chars.as_str()
         );
         let span = Span::new(source, decl.range.start, decl.range.end);
-        if field.is_static {
+        if field.is_static && !header.schema.is_system() {
             return Err(Diagnostic::error(
                 "MINT0721",
                 path,
@@ -900,6 +911,61 @@ pub fn parse_class_with_plugins(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn system_class_model_has_effectively_static_members() {
+        let source = "extends System\nclassName Clock\nvar count: number = 0\nprivate var hidden: number = 1\nstatic reactive var elapsed: number = 0\nfunc Tick()\nend\nprivate func Helper()\nend\nsignal Changed(value: number)\n";
+        let parsed = parse_class(Path::new("Clock.mint"), source, Some(Side::Shared)).unwrap();
+        let schema = &parsed.header.schema;
+        assert!(schema.is_system());
+        assert!(
+            schema
+                .fields
+                .iter()
+                .all(|field| schema.field_is_static(field))
+        );
+        assert!(!schema.fields[0].is_static); // retain the source modifier
+        assert!(schema.fields[1].private);
+        assert!(schema.fields[2].reactive);
+        assert!(
+            schema
+                .methods
+                .iter()
+                .all(|method| schema.method_is_static(method))
+        );
+        assert_eq!(schema.methods[1].kind, MethodKind::Private);
+        assert!(
+            schema
+                .signals
+                .iter()
+                .any(|signal| signal.name == "ElapsedChanged")
+        );
+        let regular = parse_class(
+            Path::new("Clock.mint"),
+            "var count: number = 0\nfunc Tick()\nend\n",
+            Some(Side::Shared),
+        )
+        .unwrap();
+        assert!(!regular.header.schema.is_system());
+        assert!(
+            !regular
+                .header
+                .schema
+                .field_is_static(&regular.header.schema.fields[0])
+        );
+        assert!(
+            !regular
+                .header
+                .schema
+                .method_is_static(&regular.header.schema.methods[0])
+        );
+    }
+    #[test]
+    fn system_rejects_override_with_location() {
+        let source = "extends System\noverride func Run()\nend\n";
+        let errors = parse_class(Path::new("Clock.mint"), source, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1408");
+        assert_eq!((errors.0[0].span.line, errors.0[0].span.column), (2, 1));
+    }
     #[test]
     fn fields_methods_and_nested_blocks() {
         let s = "className Warrior\nvar hp := 100\nprivate var secret: number = 0\nfunc Damage(amount: number)\n if amount > 0 then\n  hp -= amount\n end\nend\n";

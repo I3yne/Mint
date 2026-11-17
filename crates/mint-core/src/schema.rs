@@ -30,6 +30,21 @@ pub struct ClassSchema {
     pub uses_maid: bool,
 }
 impl ClassSchema {
+    /// Systems share the class syntax, but their members belong to the module,
+    /// not to an object instance. Keep declared modifiers intact so privacy and
+    /// annotation validation can still distinguish what the author wrote.
+    pub fn is_system(&self) -> bool {
+        self.parent == "System"
+    }
+
+    pub fn field_is_static(&self, field: &Field) -> bool {
+        self.is_system() || field.is_static
+    }
+
+    pub fn method_is_static(&self, method: &Method) -> bool {
+        self.is_system() || matches!(method.kind, MethodKind::Static)
+    }
+
     pub fn new(name: impl Into<String>, file: impl Into<String>, side: Side) -> Self {
         Self {
             schema_version: 1,

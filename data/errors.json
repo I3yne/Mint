@@ -595,6 +595,13 @@
     "example": "func _init() OtherSystem.Start() end"
   },
   {
+    "code": "MINT1408",
+    "title": "System override",
+    "explanation": "Systems have no inherited instance methods to override.",
+    "fix": "Remove override or use an ordinary class.",
+    "example": "extends System\noverride func Run()\nend"
+  },
+  {
     "code": "MINT9001",
     "title": "Runtime or vendor unavailable",
     "explanation": "A required runtime module or owner-supplied vendor library is missing.",

@@ -1507,3 +1507,22 @@ forward declarations and must not enter instance `private_methods` (which insert
 System's `_ready` before its own Startup handlers. Last finished: full headless
 regression gate on partial T1. Next: implement the guarded System-specific emitter.
 Open: lifecycle bootstrap, singleton replication and Component mixins are not wired.
+
+### T1 ordered sub-checklist (current run)
+- [x] 1. Parser and class model for `extends System` (including implicit static semantics and instance-only diagnostics).
+- [ ] 2. Generate static members and run `_init` at module load; module-level signals, reactive writes, handlers, maid and benchmarks.
+- [ ] 3. Wire `_ready` and server `on Shutdown` into generated bootstrap, including phase semantics, ordering, error isolation and timeout; schedule static RunService handlers.
+- [ ] 4. Derive startup order from the import graph, print it with `mint build --verbose`, and store it in the build manifest.
+- [ ] 5. MINT0601 cycle path and location fixture (existing foundation; verify against completed integration).
+- [ ] 6. Compile fixtures with diagnostic code/line/column, analyzer-clean goldens in both solvers, Lune e2e debug and release with yielding order, shutdown and isolation.
+- [ ] 7. Document Systems in LANGUAGE.md and regenerate ERRORS.md.
+
+Resume: T1 sub-step 1; last finished: foundational graph/diagnostic work. Next: complete
+parser and class-model semantics. Open: System emission and lifecycle do not exist;
+replicated singleton behavior is T2, not T1. Do not run the full gate until T1 accepts.
+
+T1 resume: sub-step 1 finished: System identity and effective-static member accessors
+preserve declared privacy/modifiers, reactive static syntax parses for Systems, and
+MINT1408 rejects override with location (mutation control fails). System parser
+fixtures passed. Next: sub-step 2, implement guarded System code generation; open:
+no System module or lifecycle integration, and later acceptance tests remain.
