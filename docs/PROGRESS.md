@@ -2082,6 +2082,15 @@ NEXT: audit alias mutations, finish reactive/handler support and exports, wire
 component modules and host lifecycle into build, then T3 acceptance. The build
 guard still prevents incomplete component output; no T3 full gate has run.
 
+Resume point: T3 sub-step 2 remains in progress (last complete sub-step 1);
+source-mapped standalone descriptor emitter now instruments reactive fields and
+allocates their signals; focused test passes and a removed-instrumentation
+mutation fails. Private reads in default expressions and literal indices are
+mangled. This emitter is not wired to build and must not be treated as T3
+acceptance. NEXT: add Component handlers, type exports and nested descriptor
+imports, audit D099 alias writes, wire runtime/host lifecycle and source maps,
+then run targeted e2e and analyzers before any full T3 gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

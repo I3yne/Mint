@@ -79,6 +79,8 @@ pub(super) fn emit_basic(
     imports: &[Import<'_>],
     inferred_services: &[&str],
     signal_require: Option<&str>,
+    enums: &[(String, Vec<String>)],
+    debug: bool,
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
     let component_name = schema.class_name.as_deref().unwrap_or(&schema.name);
@@ -114,10 +116,7 @@ pub(super) fn emit_basic(
         .functions
         .iter()
         .any(|f| f.handler || f.kind == MethodKind::Static)
-        || schema
-            .fields
-            .iter()
-            .any(|f| f.reactive || f.ready || f.is_static)
+        || schema.fields.iter().any(|f| f.ready || f.is_static)
         || (!schema.signals.is_empty() && signal_require.is_none())
     {
         return Err(err(
@@ -128,6 +127,33 @@ pub(super) fn emit_basic(
             "component feature is not yet supported by this incremental descriptor emitter",
             "wait for the full component emitter",
         ));
+    }
+    let mut reactive = Vec::new();
+    let mut enum_reactive = Vec::new();
+    for field in schema.fields.iter().filter(|f| f.reactive) {
+        let ty = field
+            .type_name
+            .as_deref()
+            .or(field.inferred_type.as_deref())
+            .unwrap_or("");
+        if !matches!(
+            ty.trim(),
+            "number" | "string" | "boolean" | "Vector2" | "Vector3"
+        ) && !enums.iter().any(|(name, _)| name == ty.trim())
+        {
+            return Err(err(
+                path,
+                source,
+                Span::line(source, field.line),
+                "MINT0721",
+                format!("reactive field '{}' has an unsupported type", field.name),
+                "use a supported reactive type",
+            ));
+        }
+        reactive.push(field.name.clone());
+        if enums.iter().any(|(name, _)| name == ty.trim()) {
+            enum_reactive.push((field.name.clone(), ty.to_owned()));
+        }
     }
     let context = ResolveContext {
         fields: &fields,
@@ -246,6 +272,26 @@ pub(super) fn emit_basic(
                     f.body.start + lowered.original_offset(start),
                     edit.replacement.len(),
                 ),
+            );
+        }
+        let inserts = crate::body::reactive::instrument(&body, &reactive, &enum_reactive, debug)
+            .map_err(|(at, dynamic)| {
+                let original = mapping.get(at).copied().unwrap_or(f.body.start);
+                err(
+                    path,
+                    source,
+                    Span::new(source, original, original + 1),
+                    if dynamic { "MINT0722" } else { "MINT0720" },
+                    "unsupported reactive component assignment",
+                    "use a single named field assignment",
+                )
+            })?;
+        for insert in inserts.into_iter().rev() {
+            let original = mapping.get(insert.offset).copied().unwrap_or(f.body.end);
+            body.insert_str(insert.offset, &insert.text);
+            mapping.splice(
+                insert.offset..insert.offset,
+                std::iter::repeat_n(original, insert.text.len()),
             );
         }
         let replacements = private_accesses(path, &body, schema, component_name)?;
@@ -416,11 +462,39 @@ pub(super) fn emit_basic(
 mod tests {
     use super::*;
     #[test]
+    fn descriptor_instruments_reactive_fields_and_initializes_signals() {
+        let source = "extends Component\nclassName Health\nreactive var hp: number = 100\nfunc Hit()\n    hp -= 1\nend\n";
+        let path = Path::new("Health.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let (output, mapping) = emit_basic(
+            path,
+            source,
+            &class,
+            &[],
+            &[],
+            Some("require(\"Signal\")"),
+            &[],
+            false,
+        )
+        .unwrap();
+        assert!(
+            output.contains("self.HpChanged = __mint_Signal.new()"),
+            "{output}"
+        );
+        assert!(
+            output.contains("self.HpChanged:Fire(self.hp, __mint_old)"),
+            "{output}"
+        );
+        assert_eq!(mapping.len(), output.len());
+        full_moon::parse(&output).unwrap();
+    }
+
+    #[test]
     fn descriptor_mangles_private_accesses_in_defaults_and_literal_indexes() {
         let source = "extends Component\nclassName Health\nprivate var lastHit: number = 1\nvar copy: number = lastHit\nfunc Hit(value: number = lastHit)\n    self[\"lastHit\"] = value\n    print(\"self.lastHit\")\nend\n";
         let path = Path::new("Health.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let (output, _) = emit_basic(path, source, &class, &[], &[], None).unwrap();
+        let (output, _) = emit_basic(path, source, &class, &[], &[], None, &[], false).unwrap();
         assert!(
             output.contains("return self.Health__lastHit end"),
             "{output}"
@@ -442,7 +516,8 @@ mod tests {
         let source = "extends Component\nclassName Health\nrequires func Die()\nprivate var lastHit: number = 0\nvar hp: number = 100\nfunc Hit(amount: number)\n    hp -= amount\n    lastHit = hp\n    if hp <= 0 then Die() end\nend\n";
         let path = Path::new("Health.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let (output, mapping) = emit_basic(path, source, &class, &[], &[], None).unwrap();
+        let (output, mapping) =
+            emit_basic(path, source, &class, &[], &[], None, &[], false).unwrap();
         assert!(output.contains("self.Health__lastHit = self.hp"));
         assert!(output.contains("self:Die()"));
         assert!(output.contains("self.Health__lastHit = __component_default_lastHit(self)"));
