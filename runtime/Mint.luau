@@ -116,6 +116,7 @@ end
 
 function Mint.componentReady(host: any, self: any)
     for _, component in rawget(host, "__components") or {} do
+        if component.__connect then component.__connect(self) end
         if component.__ready then component.__ready(self) end
     end
 end

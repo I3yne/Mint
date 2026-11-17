@@ -2091,6 +2091,15 @@ acceptance. NEXT: add Component handlers, type exports and nested descriptor
 imports, audit D099 alias writes, wire runtime/host lifecycle and source maps,
 then run targeted e2e and analyzers before any full T3 gate.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+Standalone Component descriptors now emit signal/event handler connection code;
+Mint.componentReady connects in component order before each ready hook. Targeted
+Rust and Lune tests pass (reverse-destroy control still fails). Scheduled and
+phase handlers, lifecycle wiring, inheritance, type exports and build imports
+remain incomplete; emitter remains behind the build guard. NEXT: implement
+scheduled handler integration and full host/build wiring; audit D099 alias
+writes, then debug/release e2e and analyzers. No T3 gate before acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

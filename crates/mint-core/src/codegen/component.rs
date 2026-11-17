@@ -112,11 +112,10 @@ pub(super) fn emit_basic(
         .filter(|m| m.kind == MethodKind::Private)
         .map(|m| m.name.clone())
         .collect();
-    if class
-        .functions
-        .iter()
-        .any(|f| f.handler || f.kind == MethodKind::Static)
-        || schema.fields.iter().any(|f| f.ready || f.is_static)
+    if class.functions.iter().any(|f| {
+        f.kind == MethodKind::Static
+            || (f.handler && crate::schedule::event_kind(&f.name).is_some())
+    }) || schema.fields.iter().any(|f| f.ready || f.is_static)
         || (!schema.signals.is_empty() && signal_require.is_none())
     {
         return Err(err(
@@ -212,6 +211,7 @@ pub(super) fn emit_basic(
             mapping: None,
         });
     }
+    let mut connections = Vec::new();
     for f in &class.functions {
         let params = f
             .params
@@ -340,7 +340,31 @@ pub(super) fn emit_basic(
                 ));
             }
         }
-        let target = if f.kind == MethodKind::Private {
+        let target = if f.handler {
+            let name = format!("__on_{}", connections.len());
+            let signal = schema.signals.iter().any(|signal| signal.name == f.name);
+            let target = if signal {
+                format!("self.{}", f.name)
+            } else {
+                let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
+                let resolved = resolve_expression(path, source, base, f.line, &f.name, &context)?;
+                mangle_expression(path, &resolved, schema, component_name)?
+            };
+            let callback = if let Some(field) = schema
+                .fields
+                .iter()
+                .find(|field| field.reactive && reactive_signal_name(&field.name) == f.name)
+            {
+                format!(
+                    "(self :: any).__reactive_{} = true; local ok, problem = pcall(__component.{name}, self, ...); (self :: any).__reactive_{} = nil; if not ok then error(problem, 0) end",
+                    field.name, field.name
+                )
+            } else {
+                format!("__component.{name}(self, ...)")
+            };
+            connections.push(format!("    self.maid:Connect(({target} :: any), function(...) if rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\") then return end; {callback} end)\n"));
+            format!("__component.{name}")
+        } else if f.kind == MethodKind::Private {
             f.name.clone()
         } else {
             format!("__component.{}", f.name)
@@ -438,7 +462,15 @@ pub(super) fn emit_basic(
     for signal in &schema.signals {
         tail.push_str(&format!("    self.{} = __mint_Signal.new()\n", signal.name));
     }
-    tail.push_str("end\n__component.__methods = { ");
+    tail.push_str("end\n");
+    if !connections.is_empty() {
+        tail.push_str("__component.__connect = function(self: any)\n");
+        for connection in &connections {
+            tail.push_str(connection);
+        }
+        tail.push_str("end\n");
+    }
+    tail.push_str("__component.__methods = { ");
     for method in &schema.methods {
         if matches!(method.kind, MethodKind::Public | MethodKind::Override)
             && !matches!(method.name.as_str(), "_init" | "_ready" | "_destroy")
@@ -461,6 +493,34 @@ pub(super) fn emit_basic(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn descriptor_connects_signal_handlers_during_ready() {
+        let source = "extends Component\nclassName Health\nsignal Damaged(amount: number)\non Damaged(amount: number)\n    print(amount)\nend\n";
+        let path = Path::new("Health.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let (output, _) = emit_basic(
+            path,
+            source,
+            &class,
+            &[],
+            &[],
+            Some("require(\"Signal\")"),
+            &[],
+            false,
+        )
+        .unwrap();
+        assert!(
+            output.contains("function __component.__on_0(self: any, amount: number)"),
+            "{output}"
+        );
+        assert!(
+            output.contains("self.maid:Connect((self.Damaged :: any)"),
+            "{output}"
+        );
+        assert!(output.contains("__component.__on_0(self, ...)"), "{output}");
+        full_moon::parse(&output).unwrap();
+    }
+
     #[test]
     fn descriptor_instruments_reactive_fields_and_initializes_signals() {
         let source = "extends Component\nclassName Health\nreactive var hp: number = 100\nfunc Hit()\n    hp -= 1\nend\n";

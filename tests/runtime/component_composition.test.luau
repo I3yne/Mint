@@ -20,6 +20,7 @@ local leaf = {
     __methods = { Leaf = function(self) return self.x end },
     __fields = function(self) self.x = {}; table.insert(self.x, 5) end,
     __init = function(_, value) table.insert(calls, "leaf init " .. value) end,
+    __connect = function() table.insert(calls, "leaf connect") end,
     __ready = function() table.insert(calls, "leaf ready") end,
     __destroy = function() table.insert(calls, "leaf destroy") end,
 }
@@ -41,7 +42,7 @@ local b = setmetatable({}, host)
 Mint.componentFields(host, a); Mint.componentFields(host, b)
 assert(a:Parent() == 5 and a.y == 6 and a.x ~= b.x)
 Mint.componentInit(host, a, 7); Mint.componentReady(host, a); Mint.componentDestroy(host, a)
-assert(table.concat(calls, ",") == "leaf init 7,parent init,leaf ready,parent ready,parent destroy,leaf destroy")
+assert(table.concat(calls, ",") == "leaf init 7,parent init,leaf connect,leaf ready,parent ready,parent destroy,leaf destroy")
 local ok = pcall(Mint.use, host, { __methods = { Leaf = function() end } })
 assert(not ok, "runtime must not silently replace a method")
 print("component descriptor primitives passed")
