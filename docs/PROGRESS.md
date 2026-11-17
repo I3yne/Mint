@@ -1997,3 +1997,12 @@ nested components), direct Component construction, and D099 writes to required
 host-replicated fields, with targeted tests/negative controls; then implement
 Component module lowering, runtime composition and lifecycle in checklist order.
 Open problem: no runtime Component emitter or type merging yet; no T3 gate run.
+
+Resume point: T3 sub-step 2 remains IN PROGRESS; last fully complete is sub-step
+1. Graph checks and direct Component.new/Destroy checks inside method bodies now
+have targeted tests (including lexical-shadowing control). NEXT: cover direct
+construction in initializer/passthrough contexts, typed requirements, public
+collisions and D099 host-replicated required-field writes; then implement module
+emission, runtime composition, lifecycle and type intersections. Component and
+host codegen remains deliberately blocked until implemented. T3 acceptance and
+full gate have not been run; Studio timing/disconnect remains unverified.

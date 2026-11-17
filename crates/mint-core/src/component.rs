@@ -212,6 +212,25 @@ mod tests {
         assert!(index.imports_from(0).any(|id| id == 2));
     }
     #[test]
+    fn component_construction_is_rejected_without_rejecting_shadowed_names() {
+        let component = source("Health.mint", "extends Component\nclassName Health\n");
+        let host = source("Host.mint", "func Make()\n    Health.new()\nend\n");
+        let error = index_sources(&[component.clone(), host], Some(Side::Shared)).unwrap_err();
+        assert_eq!(
+            (
+                error.0[0].code,
+                error.0[0].span.line,
+                error.0[0].span.column
+            ),
+            ("MINT1312", 2, 12)
+        );
+        let host = source(
+            "Host.mint",
+            "func Make(Health: any)\n    Health.new()\nend\n",
+        );
+        assert!(index_sources(&[component, host], Some(Side::Shared)).is_ok());
+    }
+    #[test]
     fn component_graph_reports_bad_targets_context_cycles_and_depth() {
         let tests: &[(&[(&str, &str)], &str, usize, usize)] = &[
             (&[("Hero.mint", "use Missing\n")], "MINT1304", 1, 5),
