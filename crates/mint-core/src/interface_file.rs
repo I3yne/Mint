@@ -206,7 +206,7 @@ pub fn emit(
         })
         .collect::<String>();
     Ok(format!(
-        "--!strict\n{signal}{imports}export type {name} = {{ {} }}\nlocal {name} = {{}}\nfunction {name}.is(value: any): boolean\n    if type(value) ~= \"table\" then return false end\n    local class = getmetatable(value)\n    return type(class) == \"table\" and (rawget(class, \"__implements\") or {{}})[\"{name}\"] == true\nend\nfunction {name}.cast(value: any): {name}?\n    return if {name}.is(value) then value :: {name} else nil\nend\nreturn {name}\n",
+        "--!strict\n{signal}{imports}export type {name} = {{ {} }}\nlocal {name} = {{}}\nfunction {name}.is(value: any): boolean\n    if type(value) ~= \"table\" then return false end\n    local class = getmetatable(value)\n    return type(class) == \"table\" and ((rawget(class, \"__implements\") :: any) or {{}})[\"{name}\"] == true\nend\nfunction {name}.cast(value: any): {name}?\n    return if {name}.is(value) then value :: {name} else nil\nend\nreturn {name}\n",
         members.join(", ")
     ))
 }

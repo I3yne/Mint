@@ -234,21 +234,6 @@ pub fn build_report_with_mode(
     // side violations and inheritance cycles are detected before emitting files.
     let (mut index, parsed) =
         project_loader::index_sources_with_plugins(&inputs, config.default_side, &plugins)?;
-    if let Some((id, _)) = parsed
-        .iter()
-        .enumerate()
-        .find(|(_, class)| class.header.kind == crate::parser::FileKind::Interface)
-    {
-        return Err(crate::diagnostics::Diagnostic::error(
-            "MINT0101",
-            &inputs[id].0,
-            &inputs[id].1,
-            crate::diagnostics::Span::new(&inputs[id].1, 0, 0),
-            "interface module emission is not yet implemented",
-            "wait for interface support before building this module",
-        )
-        .into());
-    }
     // Replication: build the transport-independent IR before emitting anything,
     // so a bad `@remote` fails the build without half-written output.
     let remote_enabled = config.plugins.iter().any(|name| name == "replication");

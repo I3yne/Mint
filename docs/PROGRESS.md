@@ -2395,6 +2395,15 @@ NEXT: cover component-provided interface propagation and move/remove the guard,
 then run actual generated interface is/cast debug/release and analyzer tests;
 complete `has` resolution/forwarders/destruction before T4 acceptance/full gate.
 
+Resume point: T4 sub-step 2/3 ongoing; T3 full gate complete. Interface module
+build guard removed for ordinary hosts: real debug/release generated interface,
+host and subclass execute is/cast, inherited markers, and marker-removal control;
+both Roblox analyzers pass with the normal SignalPlus vendor filter. Components
+that declare implements are still explicitly guarded pending propagation; `has`
+is still guarded. NEXT: implement component-provided interface propagation and
+contract validation, test signature imports/marker isolation, then implement has
+forwarders and destruction, T4 goldens/e2e before full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
