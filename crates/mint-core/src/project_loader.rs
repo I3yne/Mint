@@ -389,6 +389,30 @@ pub fn index_sources_with_plugins(
                         continue;
                     }
                     if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                        if id != target
+                            && schema.parent == "System"
+                            && function.name == "_init"
+                            && !function.handler
+                            && parsed[target].header.schema.parent == "System"
+                        {
+                            return Err(Diagnostic::error(
+                                "MINT1407",
+                                &inputs[id].0,
+                                &inputs[id].1,
+                                lowered.original_span(
+                                    &inputs[id].1,
+                                    function.body.start,
+                                    reference.location.line.saturating_sub(function.line).max(1),
+                                    reference.location.column,
+                                ),
+                                format!(
+                                    "System _init cannot reference System '{}'",
+                                    reference.name
+                                ),
+                                "move cross-System work to _ready, which runs in dependency order",
+                            )
+                            .into());
+                        }
                         if id != target {
                             index
                                 .add_value_import(id, target)
@@ -1838,6 +1862,25 @@ mod tests {
         assert_eq!(errors.0[0].span.line, 2);
         assert_eq!(errors.0[0].span.column, 11);
         assert!(errors.0[0].message.contains("A -> B -> A"));
+    }
+    #[test]
+    fn system_init_rejects_other_system_references_but_respects_scope() {
+        let other = input(
+            "Score.mint",
+            "extends System\nclassName Score\nfunc Ping()\nend\n",
+        );
+        let bad = input(
+            "Wave.mint",
+            "extends System\nfunc _init()\n    Score.Ping()\nend\n",
+        );
+        let error = index_sources(&[other.clone(), bad], Some(Side::Shared)).unwrap_err();
+        assert_eq!(error.0[0].code, "MINT1407");
+        assert_eq!((error.0[0].span.line, error.0[0].span.column), (3, 5));
+        let shadow = input(
+            "Wave.mint",
+            "extends System\nfunc _init(Score: any)\n    Score.Ping()\nend\nfunc _ready()\n    Score.Ping()\nend\n",
+        );
+        assert!(index_sources(&[other, shadow], Some(Side::Shared)).is_ok());
     }
     #[test]
     fn component_replication_and_tag_annotation_are_rejected_with_locations() {

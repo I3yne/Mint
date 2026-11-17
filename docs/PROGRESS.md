@@ -1484,3 +1484,10 @@ while ordinary cycles keep file paths; the real source fixture checks MINT0601 a
 line/column. All 126 core library tests, core clippy and the cycle-format mutation
 control pass. Last finished: cycle wording. Next: System code generation and lifecycle
 integration. Open: System builds remain deliberately rejected; T1–T9 are incomplete.
+
+T1 resume: MINT1407 now rejects direct cross-System references in `_init`, with
+source location and lexical-shadowing control; `_ready` references remain valid.
+127 core library tests, clippy, error-doc generation and a disabled-check mutation
+control pass. Last finished: `_init` cross-System reference diagnostic. Next: System
+code generation and lifecycle integration; open: indirect/yielding calls are not yet
+checked, System builds remain rejected, T1–T9 and final gate are incomplete.

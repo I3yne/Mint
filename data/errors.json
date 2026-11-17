@@ -588,6 +588,13 @@
     "example": "className System"
   },
   {
+    "code": "MINT1407",
+    "title": "System initialization dependency",
+    "explanation": "A System _init runs at module load and cannot reference another System.",
+    "fix": "Move cross-System work into _ready, which runs in dependency order.",
+    "example": "func _init() OtherSystem.Start() end"
+  },
+  {
     "code": "MINT9001",
     "title": "Runtime or vendor unavailable",
     "explanation": "A required runtime module or owner-supplied vendor library is missing.",
