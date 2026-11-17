@@ -2784,6 +2784,15 @@ are documented but have no compiler implementation anywhere. This is an upstream
 dependency of the catalog-fixture criterion: investigate and implement safe
 external-write diagnostics before claiming its coverage. T7 gate not run.
 
+T7 catalog prerequisite: implemented previously missing MINT1206 typed external
+replicated-field assignment error and MINT1214 unknown/union receiver warning,
+with AST binding-aware parameter/local and lexical-shadow handling, bracket and
+compound assignment support. Added code/line/column fixtures, documented limits;
+replication build 37 tests, binding analyzers/controls and clippy pass. NEXT:
+complete catalog-wide code/line/column fixtures and a real coverage enforcement
+(no synthetic/fabricated fixtures), then Windows, extension and docs. T7 gate
+still not eligible. Narrowing follow-up was committed at 10f5076.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

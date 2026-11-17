@@ -1260,6 +1260,116 @@ pub(crate) fn narrowing_edits(
     (edits, warnings)
 }
 
+/// Syntactically visible external field assignments, retaining receiver binding
+/// types. Unknown receiver types are not errors: callers may issue a warning.
+pub(crate) fn external_field_writes(
+    body: &str,
+    params: &[crate::schema::Parameter],
+) -> Vec<(usize, String, String, Option<String>)> {
+    use full_moon::ast::{Assignment, CompoundAssignment, Index, Prefix, Suffix, Var};
+    #[derive(Default)]
+    struct Scan {
+        writes: Vec<(usize, String, String)>,
+        types: BTreeMap<usize, String>,
+    }
+    impl Scan {
+        fn inspect(&mut self, var: &Var) {
+            let Var::Expression(expr) = var else { return };
+            let Prefix::Name(root) = expr.prefix() else {
+                return;
+            };
+            let receiver = root.token().to_string();
+            if receiver == "self" {
+                return;
+            }
+            let Some(Suffix::Index(index)) = expr.suffixes().next() else {
+                return;
+            };
+            let field = match index {
+                Index::Dot { name, .. } => name.token().to_string(),
+                Index::Brackets { expression, .. } => match expression.as_ref() {
+                    ast::Expression::String(token) => match token.token().token_type() {
+                        full_moon::tokenizer::TokenType::StringLiteral { literal, .. }
+                            if !literal.contains('\\') =>
+                        {
+                            literal.to_string()
+                        }
+                        _ => return,
+                    },
+                    _ => return,
+                },
+                _ => return,
+            };
+            self.writes
+                .push((root.token().start_position().bytes(), receiver, field));
+        }
+    }
+    impl Visitor for Scan {
+        fn visit_assignment(&mut self, node: &Assignment) {
+            for var in node.variables() {
+                self.inspect(var);
+            }
+        }
+        fn visit_compound_assignment(&mut self, node: &CompoundAssignment) {
+            self.inspect(node.lhs());
+        }
+        fn visit_local_assignment(&mut self, node: &ast::LocalAssignment) {
+            for (name, spec) in node.names().iter().zip(node.type_specifiers()) {
+                if let Some(spec) = spec {
+                    self.types.insert(
+                        name.token().start_position().bytes(),
+                        spec.type_info().to_string().trim().to_owned(),
+                    );
+                }
+            }
+        }
+    }
+    let header = format!(
+        "local function __mint_body({}) ",
+        params
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let wrapped = format!("{header}{body}\nend\n");
+    let Ok(ast) = parse(&wrapped) else {
+        return vec![];
+    };
+    let mut collector = ResolverCollector::default();
+    collector.visit_ast(&ast);
+    let mut scan = Scan::default();
+    scan.visit_ast(&ast);
+    let mut out = Vec::new();
+    for (pos, receiver, field) in scan.writes {
+        let binding = collector
+            .bindings
+            .iter()
+            .filter(|b| {
+                b.name == receiver
+                    && b.scope_start <= pos
+                    && pos <= b.scope_end
+                    && b.activation <= pos
+            })
+            .max_by_key(|b| (b.scope_start, b.activation));
+        let ty = binding.and_then(|b| {
+            if b.kind == "parameter" && b.token_start < header.len() {
+                params
+                    .iter()
+                    .find(|p| p.name == receiver)
+                    .and_then(|p| p.type_name.clone())
+            } else {
+                scan.types.get(&b.token_start).cloned()
+            }
+        });
+        if let Some(offset) = pos.checked_sub(header.len()) {
+            out.push((offset, receiver, field, ty));
+        }
+    }
+    out.sort_by_key(|entry| entry.0);
+    out
+}
+
 #[cfg(test)]
 mod narrowing_tests {
     use super::*;

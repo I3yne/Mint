@@ -200,6 +200,16 @@ changes the field again the client shows the server's value.
 | MINT1213 | two replicated classes share a `classKey` |
 | MINT1214 | possible external write to a replicated field name (warning) |
 
+External-write checks cover syntactically visible assignments (including compound
+assignments and literal-string indices) through simple local or parameter receivers.
+An explicitly typed replicated class produces MINT1206; an unknown/union receiver
+with a matching field name produces the conservative MINT1214 warning. Lexically
+shadowed locals and explicitly unrelated receiver types are distinguished. This is
+not general alias, escape or interprocedural analysis: complex receiver expressions,
+in-place mutation through a nested alias, and writes in plain Luau modules may still
+escape. Use methods on the owning object; the debug auditor remains a fallback.
+
+
 ## 8. Limits
 
 - **Secrets are public.** Every replicated field reaches every client.

@@ -353,6 +353,43 @@ pub fn build_report_with_mode(
         remote_enabled,
         (config.replication_rate, config.replication_snapshot_chunk),
     )?;
+    // A write through another object cannot trigger that object's generated
+    // replication marker. Diagnose typed receivers and warn for unknown ones.
+    for (id, class) in parsed.iter().enumerate() {
+        let (path, source) = &inputs[id];
+        for function in &class.functions {
+            let body = &source[function.body.clone()];
+            let lowered = crate::body::prepass::transform(path, body, source, function.body.start)?;
+            for (offset, receiver, field, ty) in
+                crate::body::spike::external_field_writes(&lowered.text, &function.params)
+            {
+                let matching = replicated
+                    .replicated_classes
+                    .iter()
+                    .filter(|candidate| candidate.fields.iter().any(|f| f.name == field))
+                    .collect::<Vec<_>>();
+                if matching.is_empty() {
+                    continue;
+                }
+                let known = ty
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|ty| !matches!(*ty, "any" | "unknown") && !ty.contains('|'));
+                let matching_type = known.and_then(|ty| {
+                    matching
+                        .iter()
+                        .find(|candidate| candidate.qualified_name == ty.trim_end_matches('?'))
+                });
+                let at = function.body.start + lowered.original_offset(offset);
+                if matching_type.is_some() {
+                    return Err(Diagnostic::error("MINT1206", path, source, Span::new(source, at, at + receiver.len()), format!("external write to replicated field '{receiver}.{field}' is not instrumented"), "move the write into a method on the replicated object").into());
+                }
+                if known.is_none() {
+                    warnings.push(Diagnostic::error("MINT1214", path, source, Span::new(source, at, at + receiver.len()), format!("'{receiver}.{field}' may be an external write to a replicated field"), "write through a method of the replicated class, or verify that this is an unrelated object").warning());
+                }
+            }
+        }
+    }
     crate::replication::annotate_schemas(&mut index, &replicated);
     crate::replication::write_ir(&root, &config.cache, &replicated)
         .map_err(|e| io_error(&root.join(&config.cache), e))?;
