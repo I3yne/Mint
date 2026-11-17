@@ -2834,3 +2834,9 @@ until that acceptance is met. Native Windows and all Studio runs remain unverifi
 - Simplified: binding views currently must be root Objects without components
   (D113); validate inherited/composed target safety and constructor contracts,
   add inheritance/component runtime and analyzer tests, then lift after T9.
+
+### Round 3 T7 diagnostic audit — resume checkpoint
+- Last completed sub-step: added genuine project-graph, component/System, parser/body and replication-spec fixtures with exact code/file/line/column assertions in `crates/mint-core/tests/round3_diagnostic_matrix.rs`; strengthened remote fixture column checks. Corrected empty-function parameter shadow detection, mixed annotation parsing, and diagnostic locations for duplicate remotes, remote limit warnings and synthetic runtime/I/O failures.
+- Targeted checks passed: diagnostic matrix (5 tests), replication (23), front_end (5), and core clippy. No T7 full gate has been run; acceptance remains incomplete.
+- Next sub-step: finish actual code/line/column fixtures for all remaining catalog entries (especially build-only, remote edge cases, warnings and synthetic errors), add a truthful catalog coverage enforcement mechanism tied to exercised fixtures, review narrowing edge cases, then run T7 acceptance and only afterward the full gate. T8/T9 and the deferred list follow. Studio remains deferred.
+- Open problem: catalog coverage is not yet established; existing tests that merely mention a code or assert only a line do not satisfy the requirement. Mixed-annotation change should receive additional parser regression coverage.

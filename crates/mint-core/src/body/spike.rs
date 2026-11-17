@@ -260,9 +260,6 @@ impl Visitor for ResolverCollector {
     }
 
     fn visit_function_body(&mut self, body: &ast::FunctionBody) {
-        let Some((block_start, _block_end)) = range_of(body.block()) else {
-            return;
-        };
         let activation = body
             .parameters_parentheses()
             .tokens()
@@ -271,6 +268,7 @@ impl Visitor for ResolverCollector {
             .end_position()
             .bytes();
         let end = body.end_token().token().end_position().bytes();
+        let block_start = range_of(body.block()).map_or(activation, |(start, _)| start);
         let scope = Some((activation.min(block_start), end));
         for parameter in body.parameters().iter() {
             if let ast::Parameter::Name(token) = parameter {

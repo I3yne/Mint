@@ -31,7 +31,7 @@ fn error(name: &str) -> Diagnostics {
         "MINT9001",
         Path::new("runtime/manifest.json"),
         "",
-        Span::default(),
+        Span::new("", 0, 0),
         format!("missing or invalid runtime module '{name}'"),
         "restore the runtime and vendor sources or reinstall Mint",
     )

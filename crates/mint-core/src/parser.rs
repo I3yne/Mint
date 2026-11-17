@@ -91,7 +91,7 @@ pub fn parse_header_with_plugins(
                         && !line.get(2).is_some_and(|token| {
                             matches!(
                                 token.text,
-                                "var" | "func" | "private" | "static" | "reactive"
+                                "var" | "func" | "private" | "static" | "reactive" | "@"
                             )
                         }))
             })

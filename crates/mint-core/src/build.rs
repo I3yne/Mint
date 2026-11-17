@@ -16,7 +16,7 @@ fn io_error(path: &Path, error: impl std::fmt::Display) -> Diagnostics {
         "MINT0002",
         path,
         "",
-        Span::default(),
+        Span::new("", 0, 0),
         format!("I/O error: {error}"),
         "check the project paths and permissions",
     )
