@@ -12,8 +12,8 @@ for mode in debug release; do
   grep -F '__rmark(self, 0)' "$tmp/arena/out/server/Enemy.luau" >/dev/null
   grep -F 'self:SetHp(math.max(0, self.hp - amount))' "$tmp/arena/out/server/Health.luau" >/dev/null
   if grep -F '__rmark' "$tmp/arena/out/server/Health.luau" >/dev/null; then echo 'component must not mark host field' >&2; exit 1; fi
-  MINT_ARENA_ROOT="$tmp/arena" "$ROOT/tools/lune" run tests/runtime/component_arena.test.luau
-  if MINT_ARENA_ROOT="$tmp/arena" R3_ARENA_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_arena.test.luau >"$tmp/mark-control" 2>&1; then echo 'arena mark mutation escaped' >&2; exit 1; fi
+  MINT_ARENA_ROOT="$tmp/arena" "$ROOT/tools/lune" run tests/runtime/component_arena.fixture.luau
+  if MINT_ARENA_ROOT="$tmp/arena" R3_ARENA_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_arena.fixture.luau >"$tmp/mark-control" 2>&1; then echo 'arena mark mutation escaped' >&2; exit 1; fi
   grep -F 'component damage must trigger host replication mark' "$tmp/mark-control" >/dev/null || { cat "$tmp/mark-control" >&2; exit 1; }
 done
 sed -i 's/SetHp(math.max(0, hp - amount))/hp = math.max(0, hp - amount)/' "$tmp/arena/src/Health.mint"

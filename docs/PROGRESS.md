@@ -2294,6 +2294,16 @@ traceback map wrong-line mutation was detected. T3 full gate has NOT run yet.
 NEXT: run full offline scripts/check-all.sh, fix any regression and rerun; once
 green, mark T3 complete and immediately start T4 (read only its plan section).
 
+T3 COMPLETE: full offline scripts/check-all.sh passed after all supported
+targeted acceptance, including component goldens, debug/release e2e, both
+analyzers, mapped traceback, arena replication and negative controls. First
+gate failed stale generated errors reference; updated the catalog and
+regenerated. Second failed because fixture-only scripts matched the standalone
+test glob; renamed them .fixture and updated targeted scripts. Third gate passed.
+Resume point: T4 next; last completed T3 full gate. NEXT: read T4 and its
+dependent decision, plan substeps and implement; no T4 full gate until T4
+acceptance. Deferred/simplified list remains below; Studio only after T9.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
