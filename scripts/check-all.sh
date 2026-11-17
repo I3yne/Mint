@@ -28,6 +28,13 @@ bash scripts/check-scheduler.sh
 bash scripts/check-r3-static-scheduler.sh
 bash scripts/check-r3-system-layers.sh
 bash scripts/check-r3-system-shutdown.sh
+bash scripts/check-r3-system-phase.sh
+bash scripts/check-r3-system-emitter.sh
+bash scripts/check-r3-system-basic-build.sh
+bash scripts/check-r3-system-bootstrap.sh
+bash scripts/check-r3-system-report.sh
+bash scripts/check-r3-system-cycle.sh
+bash scripts/check-r3-system-golden.sh
 bash scripts/check-schedule-e2e.sh
 bash scripts/check-startup.sh
 bash scripts/check-tags.sh

@@ -55,3 +55,5 @@ assert(where("B-start") > 0 and where("B-start") < where("post"), "PostStartup m
 assert(#warnings == 1 and string.find(warnings[1], "peer failure", 1, true), "System failure must be isolated and reported")
 assert(Mint.started, "phase runner must finish")
 print("System phase integration: dependency order, concurrency and isolation pass")
+
+return true

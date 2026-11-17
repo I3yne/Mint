@@ -1810,3 +1810,12 @@ by golden harness. Next: close remaining acceptance gaps, particularly real
 project reactive cross-writes/side errors and full targeted fixture coverage,
 then tick sub-step 6 and document sub-step 7. Open: client Destroying on actual
 disconnect still requires Studio; full T1 gate remains pending.
+
+Resume point: T1 sub-step 6 diagnostics/goldens/e2e; sub-step 5 last completed.
+Last finished: added all T1-targeted scripts to the future full gate; moved the
+environment-dependent Lune programs to `.fixture.luau` so the generic runtime test
+runner cannot execute them without their generated projects. Standalone phase test
+returns true for the generic runner. Targeted emitter/basic/phase/bootstrap checks
+all pass after the move. Next: verify remaining acceptance and full diagnostic
+coverage; then tick sub-step 6 and document sub-step 7. Open: client disconnect
+Destroying requires Studio verification; the full gate has not been run.
