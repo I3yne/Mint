@@ -1491,3 +1491,11 @@ source location and lexical-shadowing control; `_ready` references remain valid.
 control pass. Last finished: `_init` cross-System reference diagnostic. Next: System
 code generation and lifecycle integration; open: indirect/yielding calls are not yet
 checked, System builds remain rejected, T1–T9 and final gate are incomplete.
+
+T1 resume: `MINT_SANDBOX_OFFLINE=1 bash scripts/check-all.sh` passed on the current
+partial implementation (fallback tools and Git-source crate vendor override); this
+is not Round 3 completion. Last finished: `_init` cross-System reference diagnostic
+and full regression gate. Next: implement System module lowering, then integrate
+`Mint.runSystemLayers` into the Startup phase and wire reverse shutdown from the
+bootstrap, preserving ordinary phase concurrency. Open: Systems still cannot build;
+replicated Systems, Component mixins, T1–T9 and Studio verification remain undone.
