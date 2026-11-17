@@ -24,6 +24,7 @@ local function load(name)
     local path
     if name == "Bootstrap" then path = root .. (if process.env.MINT_SYSTEM_MANUAL == "1" then "/manual-client-" else "/client-bootstrap-") .. mode .. ".luau"
     elseif name == "ClientSystem" then path = root .. "/client-system-" .. mode .. ".luau"
+    elseif name == "SharedSystem" then path = root .. "/shared-system-" .. mode .. ".luau"
     elseif name == "Classes" then path = root .. "/out/client/Classes.luau"
     else path = root .. "/out/shared/Mint/" .. name .. ".luau" end
     local source = fs.readFile(path)
@@ -46,7 +47,11 @@ if process.env.MINT_SYSTEM_MANUAL == "1" then
 end
 local system = load("ClientSystem")
 assert(system.count == 10, "client ready must run")
+local shared = load("SharedSystem")
+assert(shared.count == 10, "shared System must be ready on client")
+shared.Ping:Fire(); assert(shared.count == 11, "shared signal fires on client")
 system.Ping:Fire(); assert(system.count == 11, "client signal must work")
 destroyed:Fire(); system.Ping:Fire()
 assert(system.count == 11, "client bootstrap destruction must disconnect maid")
+shared.Ping:Fire(); assert(shared.count == 11, "shared maid must disconnect on client")
 print("generated client System lifecycle passes " .. mode)

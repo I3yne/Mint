@@ -1511,7 +1511,7 @@ Open: lifecycle bootstrap, singleton replication and Component mixins are not wi
 ### T1 ordered sub-checklist (current run)
 - [x] 1. Parser and class model for `extends System` (including implicit static semantics and instance-only diagnostics).
 - [x] 2. Generate static members and run `_init` at module load; module-level signals, reactive writes, handlers, maid and benchmarks.
-- [ ] 3. Wire `_ready` and server `on Shutdown` into generated bootstrap, including phase semantics, ordering, error isolation and timeout; schedule static RunService handlers.
+- [x] 3. Wire `_ready` and server `on Shutdown` into generated bootstrap, including phase semantics, ordering, error isolation and timeout; schedule static RunService handlers.
 - [ ] 4. Derive startup order from the import graph, print it with `mint build --verbose`, and store it in the build manifest.
 - [ ] 5. MINT0601 cycle path and location fixture (existing foundation; verify against completed integration).
 - [ ] 6. Compile fixtures with diagnostic code/line/column, analyzer-clean goldens in both solvers, Lune e2e debug and release with yielding order, shutdown and isolation.
@@ -1762,3 +1762,13 @@ passes. Next: complete lifecycle sub-step once remaining race/side review is don
 then graph startup reporting/manifest sub-step 4. Open: Studio must verify client
 Destroying-on-disconnect; manual setup failure deliberately cannot be retried after
 partial side effects. T1 acceptance and full gate remain pending.
+
+Resume point: T1 sub-step 4 (graph startup reporting/manifest); sub-step 3 just
+completed. Last finished: automatic and manual lifecycle integration, including
+shared Systems on both sides, phase ordering, static scheduler, bounded reverse
+shutdown, error isolation and maid cleanup. Debug/release Lune projects run with
+real server vendor runtime, mocked client environment and both analyzer solvers;
+focused lifecycle and mutation controls pass. Next: expose dependency layers in
+`mint build --verbose` and manifest, then verify MINT0601 fixture in sub-step 5.
+Open: client Destroying-on-disconnect requires Studio confirmation; full acceptance
+fixtures/docs and T1 gate remain pending.

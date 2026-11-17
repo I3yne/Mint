@@ -36,6 +36,7 @@ local function load(name)
     elseif name == "Last" then path = root .. "/last-" .. mode .. ".luau"
     elseif name == "Final" then path = root .. "/final-" .. mode .. ".luau"
     elseif name == "Ticker" then path = root .. "/ticker-" .. mode .. ".luau"
+    elseif name == "SharedSystem" then path = root .. "/shared-system-" .. mode .. ".luau"
     elseif name == "Classes" then path = root .. "/out/server/Classes.luau"
     elseif name == "SignalPlus" or name == "Trove" then path = root .. "/out/shared/Mint/vendor/" .. name .. ".luau"
     else path = root .. "/out/shared/Mint/" .. name .. ".luau" end
@@ -92,6 +93,9 @@ end
 local first = load("First")
 assert(first.trace == "init,pre,ready,ready-end,startup,dependent,post,", "startup ordering: " .. first.trace)
 assert(close, "BindToClose must be registered")
+local shared = load("SharedSystem")
+assert(shared.count == 10, "shared System must be ready on server")
+shared.Ping:Fire(); assert(shared.count == 11, "shared signal fires on server")
 local ticker = load("Ticker").new()
 heartbeat:Fire(7)
 assert(string.find(first.trace, "expr,ticker,7,", 1, true), "expression and static scheduler handlers must dispatch in configured order")
@@ -106,6 +110,7 @@ if process.env.MINT_SYSTEM_BUILD_CONTROL == "timeout" then
     return
 end
 assert(string.find(first.trace, "ordinary-shutdown,last-shutdown,shutdown,", 1, true), "reverse shutdown: " .. first.trace)
+shared.Ping:Fire(); assert(shared.count == 11, "shared System maid cleans up on server shutdown")
 local before = first.trace
 first.Ping:Fire()
 assert(first.trace == before, "shutdown must disconnect maid")
