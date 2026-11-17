@@ -309,10 +309,14 @@ pub(crate) fn validate_implementations(
         } else {
             let mut result = composed_interfaces(index, classes, host);
             let mut parent = &schema.parent;
+            let mut ancestors = BTreeSet::new();
             while !matches!(parent.as_str(), "Object" | "System" | "Component") {
                 let Some(id) = index.resolve(parent, &schema.side) else {
                     break;
                 };
+                if !ancestors.insert(id) {
+                    break;
+                }
                 result.extend(composed_interfaces(index, classes, id));
                 parent = &classes[id].header.schema.parent;
             }

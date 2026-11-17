@@ -193,7 +193,11 @@ pub(crate) fn resolve(
                     }
                     let mut current = Some(target);
                     let mut method = None;
+                    let mut visited = std::collections::BTreeSet::new();
                     while let Some(candidate) = current {
+                        if !visited.insert(candidate) {
+                            break;
+                        }
                         let schema = &parsed[candidate].header.schema;
                         if let Some(found) = schema.methods.iter().find(|m| m.name == *name) {
                             method = Some(found.clone());

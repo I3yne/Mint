@@ -2488,6 +2488,13 @@ run. NEXT: run offline scripts/check-all.sh, fix failures and rerun as necessary
 once it passes mark T4 complete and immediately begin T5. Studio remains
 post-T9 per owner instruction.
 
+Resume point: T4 full gate attempted after acceptance, timed out while the
+existing parent-cycle test hung in new interface ancestor traversal. Stopped
+orphaned gate processes; added visited guards to interface traversal and owned
+delegate lookup. The existing parent-cycle regression now passes and core clippy
+is clean. NEXT: rerun full offline T4 gate (prior attempt did not pass); once
+passing mark complete and immediately start T5. No Studio tests before T9.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
