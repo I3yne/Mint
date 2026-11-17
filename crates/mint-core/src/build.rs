@@ -1272,6 +1272,21 @@ pub fn build_report_with_mode(
                     .replicated_storage_child_for(&out.join("shared"))
             };
         for side in [crate::config::Side::Server, crate::config::Side::Client] {
+            if !config.bootstrap
+                && !parsed.iter().any(|class| {
+                    side.sees(&class.header.schema.side)
+                        && (class.header.schema.is_system()
+                            || (side == crate::config::Side::Server
+                                && class
+                                    .header
+                                    .schema
+                                    .ons
+                                    .iter()
+                                    .any(|handler| handler.target == "Shutdown")))
+                })
+            {
+                continue;
+            }
             let suffix = if side == crate::config::Side::Server {
                 "server"
             } else {
@@ -1282,6 +1297,22 @@ pub fn build_report_with_mode(
             } else {
                 "MintLifecycle.luau".to_owned()
             });
+            if !config.bootstrap
+                && let Some((id, _)) = parsed
+                    .iter()
+                    .enumerate()
+                    .find(|(id, _)| output_path(*id) == bootstrap)
+            {
+                return Err(crate::diagnostics::Diagnostic::error(
+                    "MINT0101",
+                    &inputs[id].0,
+                    &inputs[id].1,
+                    crate::diagnostics::Span::new(&inputs[id].1, 0, 0),
+                    "source output collides with generated MintLifecycle module",
+                    "rename this source file",
+                )
+                .into());
+            }
             let rojo = if target_kind == BuildTarget::Roblox {
                 Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
             } else {
@@ -1314,7 +1345,7 @@ pub fn build_report_with_mode(
                 String::from("--!strict\n-- [mint] generated bootstrap\n")
             } else {
                 String::from(
-                    "--!strict\n-- [mint] generated manual lifecycle setup\nlocal loaded = false\nlocal function load()\nif loaded then return end\nloaded = true\n",
+                    "--!strict\n-- [mint] generated manual lifecycle setup\nlocal state = 0\nlocal function setup()\n",
                 )
             };
             // The server never blocks on `game.Loaded`: server phase handlers
@@ -1574,7 +1605,7 @@ pub fn build_report_with_mode(
                 if !system_ids.is_empty() {
                     contents.push_str("Mint.setSystemLayers(__mint_startup_layers)\n");
                 }
-                contents.push_str("end\nreturn { load = load }\n");
+                contents.push_str("end\nlocal function load()\nif state == 2 then return end\nif state ~= 0 then error(\"Mint lifecycle setup already running or failed; do not retry\", 2) end\nstate = 1\nlocal ok, message = (pcall :: any)(setup)\nif not ok then state = -1; error(message, 0) end\nstate = 2\nend\nreturn { load = load }\n");
             }
 
             outputs.push((bootstrap, contents.into_bytes()));

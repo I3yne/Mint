@@ -235,5 +235,18 @@ fn system_shutdown_only_and_manual_bootstrap_safety() {
     build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug)).unwrap();
     let manual = fs::read_to_string(root.join("out/server/MintLifecycle.luau")).unwrap();
     assert!(manual.contains("Mint.setSystemLayers(__mint_startup_layers)"));
+    fs::write(
+        root.join("src/MintLifecycle.mint"),
+        "@server\nclassName UserFile\n",
+    )
+    .unwrap();
+    let error = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
+        .err()
+        .expect("must reject generated output collision");
+    assert!(
+        error
+            .to_string()
+            .contains("source output collides with generated MintLifecycle module")
+    );
     fs::remove_dir_all(root).unwrap();
 }

@@ -1752,3 +1752,13 @@ and module code pass both solvers except known vendor diagnostics. Next: verify
 manual loader failure/retry behavior and no-System/ordinary-only cases, add user
 docs in prescribed documentation sub-step, and finish lifecycle sub-step. Open:
 client Destroying delivery requires Studio confirmation; T1 full gate remains pending.
+
+Resume point: T1 sub-step 3 lifecycle bootstrap; sub-step 2 last completed.
+Last finished: manual lifecycle loader emits only for sides that need it, rejects
+source-output collision, and reports failed/reentrant setup instead of falsely
+succeeding on retry. Debug/release generated manual failure, idempotence and normal
+server/client tests pass in Lune and both solver modes; ordinary-only collision test
+passes. Next: complete lifecycle sub-step once remaining race/side review is done,
+then graph startup reporting/manifest sub-step 4. Open: Studio must verify client
+Destroying-on-disconnect; manual setup failure deliberately cannot be retried after
+partial side effects. T1 acceptance and full gate remain pending.

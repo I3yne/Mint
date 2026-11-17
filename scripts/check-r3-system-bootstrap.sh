@@ -13,6 +13,7 @@ for mode in Debug Release; do
   MINT_SYSTEM_BUILD_MODE="$mode" MINT_SYSTEM_REAL_VENDOR=1 MINT_SYSTEM_BUILD_CONTROL=timeout ./tools/lune run tests/runtime/system_bootstrap.test.luau
   MINT_SYSTEM_BUILD_MODE="$mode" ./tools/lune run tests/runtime/system_client_bootstrap.test.luau
   MINT_SYSTEM_BUILD_MODE="$mode" MINT_SYSTEM_MANUAL=1 MINT_SYSTEM_REAL_VENDOR=1 ./tools/lune run tests/runtime/system_bootstrap.test.luau
+  MINT_SYSTEM_BUILD_MODE="$mode" MINT_SYSTEM_MANUAL=1 MINT_SYSTEM_BUILD_CONTROL=manual-failure ./tools/lune run tests/runtime/system_bootstrap.test.luau
   MINT_SYSTEM_BUILD_MODE="$mode" MINT_SYSTEM_MANUAL=1 ./tools/lune run tests/runtime/system_client_bootstrap.test.luau
   if MINT_SYSTEM_BUILD_MODE="$mode" MINT_SYSTEM_MANUAL=1 MINT_SYSTEM_BUILD_CONTROL=manual-layers ./tools/lune run tests/runtime/system_bootstrap.test.luau >"$tmp/manual-control" 2>&1; then echo 'manual layers control passed' >&2; exit 1; fi
   grep -F 'startup ordering:' "$tmp/manual-control" >/dev/null || { cat "$tmp/manual-control" >&2; exit 1; }

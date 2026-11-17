@@ -57,6 +57,9 @@ local function load(name)
         assert(count == 1)
         source = string.gsub(source, "__mint_scheduler%.registerStatic_DISABLED%([^\n]+ end", "print('scheduler omitted') end")
     end
+    if name == "Bootstrap" and process.env.MINT_SYSTEM_BUILD_CONTROL == "manual-failure" then
+        local count; source, count = string.gsub(source, 'Mint%.configure%(__mint_schedule :: any%)', 'error("expected setup failure")'); assert(count == 1)
+    end
     if name == "Bootstrap" and process.env.MINT_SYSTEM_BUILD_CONTROL == "manual-layers" then
         local count; source, count = string.gsub(source, 'Mint%.setSystemLayers%(__mint_startup_layers%)', 'print("manual layers omitted")'); assert(count == 1)
     end
@@ -73,6 +76,14 @@ local function load(name)
     local value = chunk(); loaded[name] = if value == nil then true else value; return loaded[name]
 end
 local bootstrap = load("Bootstrap")
+if process.env.MINT_SYSTEM_BUILD_CONTROL == "manual-failure" then
+    local ok, err = pcall(bootstrap.load)
+    assert(not ok and string.find(tostring(err), "expected setup failure", 1, true), "first setup error must propagate")
+    ok, err = pcall(bootstrap.load)
+    assert(not ok and string.find(tostring(err), "already running or failed", 1, true), "failed setup cannot silently succeed on retry")
+    print("manual setup failure remains visible")
+    return
+end
 if process.env.MINT_SYSTEM_MANUAL == "1" then
     bootstrap.load(); bootstrap.load()
     assert(not load("Mint").started, "manual load must not start phases")

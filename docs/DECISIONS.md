@@ -1418,7 +1418,7 @@ helpers are not yet wired into generated bootstraps or Studio probes.
 ## D104: Manual System lifecycle setup
 
 With `bootstrap = false`, a project containing Systems or Shutdown handlers emits
-`out/server/MintLifecycle.luau` and `out/client/MintLifecycle.luau`. Before the
+a `MintLifecycle.luau` module in each side that needs one. Before the
 usual manual `Mint.runPhases(...)`, call the side's `MintLifecycle.load()`; it is
 idempotent and loads the relevant modules, configures the schedule and dependency
 layers, and registers server BindToClose (client maid cleanup is tied to lifecycle
