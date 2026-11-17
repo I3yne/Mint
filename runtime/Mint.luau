@@ -108,6 +108,15 @@ function Mint.componentFields(host: any, self: any)
     end
 end
 
+-- Component signals share Object's normal destruction path with host signals.
+function Mint.componentSignals(host: any, self: any, signals: {any})
+    for _, component in rawget(host, "__components") or {} do
+        for _, name in component.__signalNames or {} do
+            table.insert(signals, self[name])
+        end
+    end
+end
+
 function Mint.componentInit(host: any, self: any, ...: any)
     for _, component in rawget(host, "__components") or {} do
         if component.__init then component.__init(self, ...) end

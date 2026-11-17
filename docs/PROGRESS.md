@@ -2135,6 +2135,15 @@ reactive mutation fails. Core clippy passes. NEXT: wire hosts and type
 intersections, scheduled/phase handlers and inherited composition; audit D099
 alias safety, then full T3 acceptance. No full T3 gate yet.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+For upcoming host wiring, builds now compute flattened component schemas and
+include Mint runtime for `use` hosts; descriptors expose signal names and the
+new `Mint.componentSignals` puts their signals on Object's cleanup list.
+Generated debug/release descriptor Lune tests, mutation control and core clippy
+pass. NEXT: connect host resolver/type intersection/constructor and lifecycle,
+implement scheduler/phase support and inherited composition, audit D099 alias
+writes, then full T3 acceptance. Host build guard remains; no full gate yet.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

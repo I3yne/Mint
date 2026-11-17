@@ -582,6 +582,7 @@ pub fn build_report_with_mode(
         .enumerate()
         .map(|(id, (path, source))| {
             (uses_phase[id] && !parsed[id].header.schema.is_system())
+                || index.components_from(id).next().is_some()
                 || !parsed[id].header.schema.tracked_tags.is_empty()
                 || parents[id]
                     .is_some_and(|parent| !parsed[parent].header.schema.tracked_tags.is_empty())
@@ -802,6 +803,19 @@ pub fn build_report_with_mode(
             .iter()
             .map(|&other| require_for(other))
             .collect::<Result<Vec<_>>>()?;
+        fn flattened_components<'a>(
+            index: &crate::project::ProjectIndex,
+            parsed: &'a [crate::skeleton::ParsedClass],
+            id: usize,
+            output: &mut Vec<&'a crate::skeleton::ParsedClass>,
+        ) {
+            for component in index.components_from(id) {
+                flattened_components(index, parsed, component, output);
+                output.push(&parsed[component]);
+            }
+        }
+        let mut component_members = Vec::new();
+        flattened_components(&index, &parsed, id, &mut component_members);
         let components = component_ids
             .iter()
             .zip(&component_requires)
@@ -1132,6 +1146,7 @@ pub fn build_report_with_mode(
                             enums: &enums,
                             builtins: &builtin_imports,
                             components: &components,
+                            component_members: &component_members,
                             reactive_systems: &reactive_systems,
                             read_modifier: config.use_read_modifier,
                             debug: config.mode == crate::config::Mode::Debug,

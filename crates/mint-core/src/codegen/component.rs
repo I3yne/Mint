@@ -575,6 +575,15 @@ pub(super) fn emit_basic(
         tail.push_str(&format!("    self.{} = __mint_Signal.new()\n", signal.name));
     }
     tail.push_str("end\n");
+    tail.push_str(&format!(
+        "__component.__signalNames = {{ {} }}\n",
+        schema
+            .signals
+            .iter()
+            .map(|signal| format!("\"{}\"", signal.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
     if !connections.is_empty() {
         tail.push_str("__component.__connect = function(self: any)\n");
         for connection in &connections {

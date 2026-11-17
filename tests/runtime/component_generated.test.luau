@@ -35,6 +35,9 @@ for _, mode in { "Debug", "Release" } do
     local second = setmetatable({}, host)
     Mint.componentFields(host, first)
     Mint.componentFields(host, second)
+    local signals = {}
+    Mint.componentSignals(host, first, signals)
+    assert(#signals == 1 and signals[1] == first.HpChanged)
     assert(first:Read() == 100 and second:Read() == 100)
     first:Hit()
     assert(first:Read() == 99 and second:Read() == 100)

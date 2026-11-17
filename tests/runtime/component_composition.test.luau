@@ -18,7 +18,8 @@ local Mint = chunk()
 local calls = {}
 local leaf = {
     __methods = { Leaf = function(self) return self.x end },
-    __fields = function(self) self.x = {}; table.insert(self.x, 5) end,
+    __fields = function(self) self.x = {}; table.insert(self.x, 5); self.Damaged = {} end,
+    __signalNames = {"Damaged"},
     __init = function(_, value) table.insert(calls, "leaf init " .. value) end,
     __connect = function() table.insert(calls, "leaf connect") end,
     __ready = function() table.insert(calls, "leaf ready") end,
@@ -41,6 +42,9 @@ local a = setmetatable({}, host)
 local b = setmetatable({}, host)
 Mint.componentFields(host, a); Mint.componentFields(host, b)
 assert(a:Parent() == 5 and a.y == 6 and a.x ~= b.x)
+local signals = {}
+Mint.componentSignals(host, a, signals)
+assert(#signals == 1 and signals[1] == a.Damaged)
 Mint.componentInit(host, a, 7); Mint.componentReady(host, a); Mint.componentDestroy(host, a)
 assert(table.concat(calls, ",") == "leaf init 7,parent init,leaf connect,leaf ready,parent ready,parent destroy,leaf destroy")
 local ok = pcall(Mint.use, host, { __methods = { Leaf = function() end } })
