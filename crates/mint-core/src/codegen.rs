@@ -2201,6 +2201,20 @@ pub fn compile_project(
                     "do not assign to target or mutate replica fields",
                 ));
             }
+            if crate::component::has_unsafe_replication_alias(
+                rewritten_body,
+                "target",
+                Some("number"),
+            ) {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, f.body.start, f.body.start + 1),
+                    "MINT1501",
+                    "binding self cannot escape while target is protected",
+                    "avoid passing or storing self outside member access",
+                ));
+            }
             if crate::component::has_dynamic_self_write(rewritten_body) {
                 return Err(err(
                     path,
@@ -3639,6 +3653,7 @@ mod tests {
             "self[\"target\"] = nil",
             "target.Hp = 1",
             "self[key] = nil",
+            "local alias = self",
         ] {
             let bad = format!(
                 "@client\n@bind(Enemy)\nclassName View\nfunc Break(key: string)\n {statement}\nend\n"

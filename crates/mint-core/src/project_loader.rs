@@ -255,6 +255,8 @@ pub fn index_sources_with_plugins(
                 Some("a binding view must explicitly declare @client")
             } else if schema.is_system() || schema.is_component() {
                 Some("a binding view must be an Object class")
+            } else if schema.parent != "Object" || !schema.components.is_empty() {
+                Some("binding views currently require a root Object without components")
             } else if class.header.pooled {
                 Some("a binding view cannot be pooled")
             } else if class
@@ -2222,6 +2224,8 @@ mod tests {
             "@client\n@bind(Enemy, Other)\nclassName View\n",
             "@server\n@bind(Enemy)\nclassName View\n",
             "@client\n@bind(Enemy)\nextends Component\n",
+            "@client\n@bind(Enemy)\nextends Base\n",
+            "@client\n@bind(Enemy)\nuse Trait\n",
             "@client\n@bind(Enemy)\npooled 2\n",
             "@client\n@bind(Enemy)\nfunc _init(value: number)\nend\n",
             "@client\n@bind(Enemy)\nvar target: number = 1\n",

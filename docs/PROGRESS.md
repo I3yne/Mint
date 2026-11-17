@@ -2613,6 +2613,14 @@ existing remote-loader integration and Roblox analyzers; audit protected target
 alias, parent/component collisions/writes and initialization, remove guard only
 once safe. T5 acceptance/full gate remain unmet.
 
+Resume point: T5 integration ongoing; T4 full gate passed. Root binding views
+now reject escaping self, subclasses and component use (MINT1501), avoiding
+unvalidated inherited/composed target mutation; D113 records the temporary
+restriction and after-T9 work. Targeted binding tests and core clippy pass.
+NEXT: create permanent generated runtime/analyzer tests, cover existing remote
+loader and two-client/late join behavior, remove valid-bind guard only after
+safe startup integration; T5 full gate after acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
@@ -2629,3 +2637,6 @@ once safe. T5 acceptance/full gate remain unmet.
   declarations after T9. `has` without delegates accepts other initializers.
 - Simplified: binding views reject computed `self[key]` writes to protect
   `target` (D112). Add sound key and alias analysis after T9, with tests.
+- Simplified: binding views currently must be root Objects without components
+  (D113); validate inherited/composed target safety and constructor contracts,
+  add inheritance/component runtime and analyzer tests, then lift after T9.

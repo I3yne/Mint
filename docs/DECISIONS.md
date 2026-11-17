@@ -1510,3 +1510,14 @@ rejected with MINT1501 because the key could be `target`. Named writes to other
 view fields remain allowed. Replace this conservatism with proven-safe alias and
 key analysis after T9; guard bypasses through escaped aliases still need audit
 before T5 acceptance.
+
+## D113: Binding views initially use root Object only
+
+Until inherited and component-provided code can be checked against the binding's
+protected `target`, T5 rejects `@bind` on subclasses and classes using components
+with MINT1501. Root Object views remain supported. Binding bodies also reject an
+escaping `self` (D112) so callers cannot replace target through an alias. After
+T9, implement inter-class protected-field/escape validation, inherited
+constructor checks and component-aware verification, then remove this restriction
+with positive/negative runtime and analyzer tests. This avoids silently generating
+unsafe behavior while proceeding with the remaining milestones.

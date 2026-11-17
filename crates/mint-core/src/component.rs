@@ -264,7 +264,11 @@ pub(crate) fn has_dynamic_self_write(body: &str) -> bool {
 /// Conservative alias guard: a component cannot let `self` escape while it
 /// requires replicated state. Non-scalar required values cannot safely be
 /// exposed at all without interprocedural alias analysis.
-fn has_unsafe_replication_alias(body: &str, field: &str, type_name: Option<&str>) -> bool {
+pub(crate) fn has_unsafe_replication_alias(
+    body: &str,
+    field: &str,
+    type_name: Option<&str>,
+) -> bool {
     let scalar = matches!(
         type_name.map(str::trim),
         Some("number" | "string" | "boolean" | "Vector2" | "Vector3" | "CFrame" | "Color3")
