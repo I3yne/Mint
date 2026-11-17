@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 /** Public, versioned subset of `mint schema` consumed by editor features. */
 export interface Parameter { name: string; type: string | null; default?: string | null }
 export interface Signal { name: string; params: Parameter[]; line: number }
@@ -79,8 +80,18 @@ export function composedSchema(own: MintSchema, candidates: MintSchema[]): MintS
     const find = (name: string): MintSchema | undefined => candidates.find(c => c.className === name && visible(own.side, c.side));
     if (!['Object', 'System', 'Component'].includes(schema.parent)) { const parent = find(schema.parent); if (parent) add(parent, true); }
     for (const component of schema.components ?? []) {
-      const name = component.isPath ? component.target.replace(/\\/g, '/').split('/').pop()?.replace(/\.mint$/, '') : component.target;
-      const target = name ? find(name) : undefined;
+      let target: MintSchema | undefined;
+      if (component.isPath) {
+        const current = schema.file.replace(/\\/g, '/');
+        let relative = component.target.replace(/\\/g, '/');
+        if (!path.posix.extname(relative)) relative += '.mint';
+        if (!path.posix.isAbsolute(relative) && !/^[A-Za-z]:/.test(relative)) {
+          const expected = path.posix.normalize(path.posix.join(path.posix.dirname(current), relative));
+          target = candidates.find(candidate => path.posix.normalize(candidate.file.replace(/\\/g, '/')) === expected && visible(own.side, candidate.side));
+        }
+      } else {
+        target = find(component.target);
+      }
       if (target?.parent === 'Component') add(target, true);
     }
     for (const field of schema.fields) if (!inherited || !field.private) fields.set(field.name, field);

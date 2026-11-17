@@ -1521,3 +1521,13 @@ T9, implement inter-class protected-field/escape validation, inherited
 constructor checks and component-aware verification, then remove this restriction
 with positive/negative runtime and analyzer tests. This avoids silently generating
 unsafe behavior while proceeding with the remaining milestones.
+
+## D114: Per-class snapshot chunk annotation is not yet enforced
+
+The compiler records `@replicated(chunk = N)` in IR, but the current snapshot
+sender uses the project-wide `replicationSnapshotChunk` only; it does not enforce
+per-class chunk values. Do not represent this annotation as operational in user
+documentation. Per-class chunk scheduling is outside T6's rate/report acceptance;
+return to it after T9 by tracking per-class snapshot budgets without violating
+snapshot ordering/Ready or per-player synchronization, and add mixed-class,
+late-join and disconnect tests in both modes. Until then configure the global limit.

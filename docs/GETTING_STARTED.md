@@ -17,6 +17,20 @@ rojo build examples/combat/default.project.json -o combat.rbxlx
 
 Open `combat.rbxlx` in Studio or sync `examples/combat/default.project.json` with Rojo. The project puts shared modules in ReplicatedStorage, server code in ServerScriptService and client code in StarterPlayerScripts. The generated bootstrap starts registered phases. Follow `STUDIO_TODO.md` S24 for an interactive test. The headless `examples/combat/run.luau` uses mocks; it is not a Roblox integration test.
 
+## Round 3 arena flow
+
+`examples/arena/src/Enemy.mint` composes `Health` using `use Health`.
+The component declares the host's `hp` and `SetHp` requirements; its `Damage`
+method calls the host method rather than writing the replicated field directly.
+Build the example with `mint build examples/arena` and inspect
+`out/server/Enemy.luau`, `Health.luau`, and `out/shared/EnemyReplica.luau`.
+The Rojo project maps these into the normal Roblox services. The example's
+`bootstrap = false` makes it a small library, not an automatically running game:
+provide your own bootstrap, start replication and create an `Enemy` before
+expecting a client replica. The generated classes and lifecycle behavior are
+exercised by the headless arena fixture, not yet in Studio. For a complete
+playable startup and client view, continue with `examples/combat` below.
+
 For state that every client should see, annotate a field in a `@server` class with
 `@replicated` (same plugin). `examples/combat` is the worked example: a pooled `Enemy`
 with hit points, a state enum, a position and a loot list, and a client view built on

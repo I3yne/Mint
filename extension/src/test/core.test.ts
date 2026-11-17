@@ -680,6 +680,12 @@ test('component members, nested dependencies and interface parameters feed compl
   assert.deepEqual(plan?.items.map(item => item.name), ['Hit']);
   assert.equal(memberCompletion('target:Hi', 9, composed, [contract], 'func Tick(target: Damageable)\n local target = {}\n target:Hi'), undefined);
   assert.equal(memberCompletion('missing:Hi', 10, composed, [contract], 'func Tick(target: Damageable)\n missing:Hi'), undefined);
+  const pathHost = {...host, file:'/project/src/Host.mint', components:[{target:'components/Health', isPath:true}]};
+  const wrong = {...inner, file:'/project/other/Health.mint', fields:[{...inner.fields[0], name:'wrong'}]};
+  const right = {...inner, file:'/project/src/components/Health.mint'};
+  const byPath = composedSchema(pathHost, [wrong, right]);
+  assert.ok(byPath.fields.some(field => field.name === 'stamina'));
+  assert.ok(!byPath.fields.some(field => field.name === 'wrong'));
   outer.components = [{target:'Outer', isPath:false}];
   assert.doesNotThrow(() => composedSchema(host, [host, outer]));
 });

@@ -46,7 +46,7 @@ The example illustrates forms, not a complete game. `className` (or `name`) sets
 
 Use `Player.new(...)`; arguments come from `_init`, including inherited `_init` if not overridden. Bare field reads and assignments mean `self.Health`; bare method calls mean `self:Damage(...)`. Locals, parameters and loop variables cannot shadow members. Static members work from static functions; instance members cannot. Use `super.Method(...)` (not `super:Method(...)`) for parent calls. A bare method cannot be used as a value; wrap it in a closure. Automatic imports resolve uniquely named project classes and known services; dependencies and sides are checked. A server-only class cannot be referenced from shared/client code and vice versa.
 
-`_init` runs synchronously. `_ready` and `@ready var` run in the asynchronous ready phase; `Destroy()` calls `_destroy`, disconnects managed handlers and cleans the maid. Call `Destroy` on every object. `maid` is available when needed; add cleanup tasks to it. The generated `Class.is(value)` checks class ancestry; `Class.cast(value)` asserts and returns it. In bodies `value is Class` is equivalent to `Class.is(value)` (complex operands need parentheses). The compiler does not promise automatic type narrowing after `is`.
+`_init` runs synchronously. `_ready` and `@ready var` run in the asynchronous ready phase; `Destroy()` calls `_destroy`, disconnects managed handlers and cleans the maid. Call `Destroy` on every object. `maid` is available when needed; add cleanup tasks to it. The generated `Class.is(value)` checks class ancestry; `Class.cast(value)` returns the value or nil. In bodies `value is Class` is equivalent to `Class.is(value)` (complex operands need parentheses). For `if x is Class then` and `elseif` with a simple local or parameter and a visible class/interface, Mint also inserts a same-line typed shadow in that branch. A branch that assigns `x` (including in a nested closure) skips the shadow and warns MINT0331 so assignment semantics stay unchanged. Replica facades do not provide `is` or narrowing. Other expression forms do not narrow.
 
 `pooled` optionally specifies capacity. A destroyed object can be reused and its defaults and lifecycle state reset. Never retain or use a reference after Destroy: it can alias a new occupant. Existing running callbacks may still hold a stale reference. Debug mode detects some misuse but cannot make stale references safe.
 
@@ -368,14 +368,16 @@ update overwrites it). Never trust client memory for server state (see
 
 Ids are positive integers assigned by the server. A recycled pooled instance gets a
 new id, so a client never sees the old object's updates arrive on the new one.
-Annotation options: `@replicated(rate = 20, chunk = 50)` per class; project-wide
+Annotation option: `@replicated(rate = 20)` per class. `chunk` is accepted in the
+class annotation and recorded in IR but is **not enforced per class** (D114); use
+the project-wide snapshot chunk setting instead. Project-wide
 `replicationRate = 20`, `replicationReport = 0` (debug report interval in seconds), `replicationSnapshotChunk = 50`, `replicationMaxBatchValues =
 2000`, `replicationAudit = 5` (see `REPLICATION_R2.md` §10). Batches larger than the
 value limit are split on op boundaries, so a message can exceed it only when a single
 op does.
 
 Limits, in full: replicated fields are public to every client; there is no interest
-filtering; alias and external writes are undetectable in release; a replicated table
+filtering; some alias and external writes evade the syntactic diagnostics and are undetectable in release; a replicated table
 is sent whole; at most 32 replicated fields per class including inherited ones
 (`MINT1204`); transport is one reliable ordered `RemoteEvent` with no prediction or
 rollback; ids are server-session local. See [REPLICATION_R2.md](REPLICATION_R2.md) and

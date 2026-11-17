@@ -2804,7 +2804,18 @@ validate extension completion on actual interface schemas and Roblox mapping,
 finish T7 docs, then complete catalog-wide diagnostic fixtures/coverage. T7
 acceptance/full gate not met; Windows and Studio runs remain pending.
 
+T7 docs and extension follow-up: `LANGUAGE` now describes actual mapped `is`
+narrowing and limitations; getting-started arena flow and architecture/security
+updated. Component relative paths now resolve against the containing file (including
+omitted .mint) instead of an ambiguous basename; Node tests pass. D114 records a
+pre-existing per-class snapshot chunk limitation, to revisit after T9. NEXT:
+T7 catalog-wide code/line/column fixture coverage and enforcement; no full gate
+until that acceptance is met. Native Windows and all Studio runs remain unverified.
+
 ### Deferred / simplified
+- Deferred: class `@replicated(chunk=N)` is stored but not enforced (D114);
+  project-wide `replicationSnapshotChunk` is honored. Implement per-class snapshot
+  budgets with mixed-class/late-join/Ready/disconnect tests after T9.
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
   Complete with the documented Studio recipes after T9; headless results are not
