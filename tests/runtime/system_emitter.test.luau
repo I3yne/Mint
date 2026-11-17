@@ -18,6 +18,11 @@ local function run(name)
     if process.env.MINT_SYSTEM_EMIT_CONTROL == "reactive" then
         source = string.gsub(source, ":Fire%(", ":Ignored(")
     end
+    if process.env.MINT_SYSTEM_EMIT_CONTROL == "defaults" and name == "defaults" then
+        local count
+        source, count = string.gsub(source, "__mint_arg_0 = seed", "__mint_arg_0 = 0")
+        assert(count == 1, "default mutation must apply exactly once")
+    end
     local chunk = assert(loadstring(source, "System-" .. name))
     setfenv(chunk, setmetatable({ __mockSignal = mockSignal }, { __index = getfenv() }))
     return pcall(chunk)
@@ -39,3 +44,9 @@ system.Add(3); system.Add(0); system.PingNow(7)
 assert(table.concat(changes, ",") == "4:1", "reactive events must fire only on change")
 assert(pings[1] == 7, "module-level signal must fire")
 print("System emitter: module signal and reactive write pass")
+
+ok, system = run("defaults")
+assert(ok and system.count == 3, "local initializer must run")
+system.Add(); system.Add(2)
+assert(system.count == 8, "default argument uses lexical local and explicit argument overrides it")
+print("System emitter: lexical locals and default arguments pass")

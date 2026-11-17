@@ -1551,3 +1551,10 @@ notifications fails its control. Last finished: local static reactive/signal sli
 Next: cross-System writes, handler/maid/default support and build integration. Open:
 System builds remain rejected; reentrancy, enum instrumentation, both build modes
 and full lifecycle require additional work before sub-step 2 can be checked off.
+
+T1 sub-step 2: isolated emitter now preserves lexical file locals and lowers default
+arguments with the same optional-argument semantics as classes; it rejects bare
+member captures in unrewritten local helpers (MINT0310 with line/column). Actual
+emitted Luau and a mutated-default negative control pass. Last finished: locals and
+defaults. Next: System handlers/maid, cross-System reactive writes, then integrate
+the emitter. Open: emitter still unwired; no lifecycle or complete analyzer coverage.

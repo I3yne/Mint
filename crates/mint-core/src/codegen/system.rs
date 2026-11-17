@@ -15,15 +15,15 @@ pub(super) fn emit_basic(
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
     let name = &schema.name;
-    let unsupported =
-        class.functions.iter().any(|f| {
-            f.handler || f.name == "_ready" || f.params.iter().any(|p| p.default.is_some())
-        }) || schema
+    let unsupported = class
+        .functions
+        .iter()
+        .any(|f| f.handler || f.name == "_ready")
+        || schema
             .fields
             .iter()
             .any(|f| f.ready || !f.annotations.is_empty())
-            || (!schema.signals.is_empty() && signal_require.is_none())
-            || !class.passthrough.is_empty();
+        || (!schema.signals.is_empty() && signal_require.is_none());
     if unsupported {
         return Err(err(
             path,
@@ -78,6 +78,49 @@ pub(super) fn emit_basic(
         check_unknown: true,
         ..Default::default()
     };
+    // Plain Luau helpers are preserved verbatim, so reject bare member captures
+    // instead of emitting accidental globals inside them.
+    for range in &class.passthrough {
+        let declaration = &source[range.clone()];
+        let tokens = tokenize(path, declaration)?;
+        let words = tokens
+            .iter()
+            .filter(|token| !token.trivia && !token.text.is_empty())
+            .collect::<Vec<_>>();
+        if words.first().is_some_and(|token| token.text == "local")
+            && words.get(1).is_some_and(|token| token.text == "function")
+        {
+            let line = Span::new(source, range.start, range.end).line;
+            let body = if line == 1 {
+                declaration.to_owned()
+            } else {
+                format!("\n{declaration}")
+            };
+            if let Err(errors) =
+                resolve_body_with_methods(&body, &fields, &methods, &[], line.saturating_sub(1))
+            {
+                return Err(Diagnostics(
+                    errors
+                        .into_iter()
+                        .map(|diagnostic| {
+                            Diagnostic::error(
+                                "MINT0310",
+                                path,
+                                source,
+                                Span::at_line_column(
+                                    source,
+                                    diagnostic.location.line,
+                                    diagnostic.location.column,
+                                ),
+                                diagnostic.message,
+                                "use a private func or pass values explicitly",
+                            )
+                        })
+                        .collect(),
+                ));
+            }
+        }
+    }
     let mut edits = Vec::<Edit>::new();
     let tokens = tokenize(path, source)?;
     let header_lines = tokens
@@ -109,7 +152,13 @@ pub(super) fn emit_basic(
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
         let value = if let Some(value) = &decl.initializer {
             let base = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
-            resolve_expression(path, source, base, field.line, value, &context)?
+            let mut scoped_locals = locals.clone();
+            scoped_locals.extend(file_locals_before(class, source, decl.range.start));
+            let field_context = ResolveContext {
+                file_locals: &scoped_locals,
+                ..context
+            };
+            resolve_expression(path, source, base, field.line, value, &field_context)?
         } else {
             "nil".to_owned()
         };
@@ -121,6 +170,12 @@ pub(super) fn emit_basic(
         });
     }
     for f in &class.functions {
+        let mut scoped_locals = locals.clone();
+        scoped_locals.extend(file_locals_before(class, source, f.header.start));
+        let function_context = ResolveContext {
+            file_locals: &scoped_locals,
+            ..context
+        };
         let params = f
             .params
             .iter()
@@ -131,31 +186,31 @@ pub(super) fn emit_basic(
             .collect::<Vec<_>>();
         let lowered = prepass::transform(path, &source[f.body.clone()], source, f.body.start)?;
         let wrapped = format!("\n{}", lowered.text);
-        let (output, body_edits) = resolve_body_with_context_edits(
-            &wrapped, &context, &params, f.line,
-        )
-        .map_err(|errors| {
-            Diagnostics(
-                errors
-                    .into_iter()
-                    .map(|d| {
-                        Diagnostic::error(
-                            d.code,
-                            path,
-                            source,
-                            lowered.original_span(
-                                source,
-                                f.body.start,
-                                d.location.line.saturating_sub(f.line).max(1),
-                                d.location.column,
-                            ),
-                            d.message,
-                            "use a valid System member or local name",
-                        )
-                    })
-                    .collect(),
-            )
-        })?;
+        let (output, body_edits) =
+            resolve_body_with_context_edits(&wrapped, &function_context, &params, f.line).map_err(
+                |errors| {
+                    Diagnostics(
+                        errors
+                            .into_iter()
+                            .map(|d| {
+                                Diagnostic::error(
+                                    d.code,
+                                    path,
+                                    source,
+                                    lowered.original_span(
+                                        source,
+                                        f.body.start,
+                                        d.location.line.saturating_sub(f.line).max(1),
+                                        d.location.column,
+                                    ),
+                                    d.message,
+                                    "use a valid System member or local name",
+                                )
+                            })
+                            .collect(),
+                    )
+                },
+            )?;
         let prefix = format!(
             "{}local function __mint_body({}) ",
             "\n".repeat(f.line.saturating_sub(1)),
@@ -225,10 +280,39 @@ pub(super) fn emit_basic(
             .as_ref()
             .map(|s| format!(": {s}"))
             .unwrap_or_default();
+        let mut defaults = String::new();
+        let mut search_offset = 0;
+        for (i, parameter) in f.params.iter().enumerate() {
+            if let Some(value) = &parameter.default {
+                let header = &source[f.header.clone()];
+                let found = header[search_offset..]
+                    .find(value)
+                    .map(|n| n + search_offset)
+                    .unwrap_or(0);
+                search_offset = found + value.len();
+                let resolved = resolve_expression(
+                    path,
+                    source,
+                    f.header.start + found,
+                    f.line,
+                    value,
+                    &function_context,
+                )?;
+                let arg = argument_name(&f.params, i);
+                let ty = parameter.type_name.as_deref().unwrap_or("any");
+                defaults.push_str(&format!(
+                    " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
+                    parameter.name
+                ));
+            }
+        }
         edits.push(Edit {
             start: f.header.start,
             end: f.header.end,
-            text: format!("function {target}({}){returns}", param_decl(&f.params)),
+            text: format!(
+                "function {target}({}){returns}{defaults}",
+                signature_decl(&f.params)
+            ),
             mapping: None,
         });
     }
@@ -334,9 +418,9 @@ pub(super) fn emit_basic(
             .type_name
             .clone()
             .or_else(|| {
-                decl.initializer
-                    .as_deref()
-                    .and_then(|value| infer_type(value, &class_names, &[]))
+                decl.initializer.as_deref().and_then(|value| {
+                    infer_type(value, &class_names, &file_type_aliases(class, source))
+                })
             })
             .ok_or_else(|| {
                 err(
@@ -439,6 +523,15 @@ mod tests {
         assert!(full_moon::parse(&output).is_ok(), "{output}");
     }
     #[test]
+    fn system_passthrough_helper_cannot_capture_bare_member() {
+        let source = "extends System\nvar count: number = 1\nlocal function helper()\n    return count\nend\n";
+        let path = Path::new("Score.mint");
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let error = emit_basic(path, source, &class, &[], &[], None, false).unwrap_err();
+        assert_eq!(error.0[0].code, "MINT0310");
+        assert_eq!((error.0[0].span.line, error.0[0].span.column), (4, 12));
+    }
+    #[test]
     fn basic_system_emit_runtime_fixtures() {
         let Ok(dir) = std::env::var("MINT_SYSTEM_EMIT_FIXTURES") else {
             return;
@@ -455,6 +548,10 @@ mod tests {
             (
                 "yield",
                 "extends System\nfunc _init()\n    coroutine.yield()\nend\n",
+            ),
+            (
+                "defaults",
+                "extends System\nlocal seed = 3\nvar count: number = seed\nfunc Add(value: number = seed)\n    count += value\nend\n",
             ),
             (
                 "reactive",
