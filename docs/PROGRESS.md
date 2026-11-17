@@ -2362,6 +2362,14 @@ clippy passes. Build still rejects interface emission, and `has` remains guarded
 NEXT: implement interface module output and host type intersections/markers,
 then owned delegation and cleanup, real debug/release e2e/goldens and T4 gate.
 
+Resume point: T4 sub-step 2 in progress; T3 gate complete. An isolated interface
+module emitter now produces typed function/signal contracts plus metatable-based
+is/cast functions; source parser/emitter tests and core test clippy pass. It is
+NOT wired into builds; the build guard remains. NEXT: wire interface module
+emission, signature type imports and host intersections/merged __implements;
+exercise actual generated debug/release is/cast, analyzers, mutation controls;
+then implement owned delegate resolution and destruction before T4 gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
