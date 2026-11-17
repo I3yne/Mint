@@ -2474,6 +2474,12 @@ inherited delegate provider ordering. NEXT: test inherited ownership cycles and
 collisions, run golden negative controls and diagnostic fixture audit; then
 establish T4 acceptance before running its full gate and immediately start T5.
 
+Resume point: T4 acceptance still open. Last finished: inherited ownership cycle
+and inherited delegate collision MINT1315 regression tests pass; debug golden
+mutation controls for both interface and owned comparisons fail as intended;
+core clippy passes. NEXT: complete diagnostic fixture/acceptance audit, then run
+T4 full gate only once acceptance is met and start T5 immediately.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

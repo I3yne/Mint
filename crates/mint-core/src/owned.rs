@@ -305,6 +305,26 @@ mod tests {
     }
 
     #[test]
+    fn inherited_ownership_cycles_and_collisions_are_rejected() {
+        let parent = source("Parent.mint", "className Parent\nhas item := Child.new()\n");
+        let child = source("Child.mint", "extends Parent\nclassName Child\n");
+        let error = index_sources(&[parent, child], Some(Side::Shared)).unwrap_err();
+        assert_eq!(error.0[0].code, "MINT1315");
+        assert!(error.0[0].message.contains("cycle"));
+        let child = source(
+            "Child.mint",
+            "extends Parent\nclassName Child\nhas other := Inventory.new() delegates Add\n",
+        );
+        let parent = source(
+            "Parent.mint",
+            "className Parent\nhas inventory := Inventory.new() delegates Add\n",
+        );
+        let inventory = source("Inventory.mint", "className Inventory\nfunc Add()\nend\n");
+        let error = index_sources(&[child, parent, inventory], Some(Side::Shared)).unwrap_err();
+        assert_eq!(error.0[0].code, "MINT1315");
+    }
+
+    #[test]
     fn inherited_delegate_provider_resolves_before_dependent() {
         let host = source(
             "Host.mint",
