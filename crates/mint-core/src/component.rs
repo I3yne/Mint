@@ -232,10 +232,10 @@ fn has_dynamic_self_write(body: &str) -> bool {
                 ) {
                     return;
                 }
-                if let FunctionArgs::Parentheses { arguments, .. } = args.as_ref() {
-                    if let Some(Expression::Var(var)) = arguments.iter().next() {
-                        self.0 |= dynamic(var);
-                    }
+                if let FunctionArgs::Parentheses { arguments, .. } = args.as_ref()
+                    && let Some(Expression::Var(var)) = arguments.iter().next()
+                {
+                    self.0 |= dynamic(var);
                 }
             }
         }

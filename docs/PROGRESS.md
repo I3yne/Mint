@@ -2100,6 +2100,13 @@ remain incomplete; emitter remains behind the build guard. NEXT: implement
 scheduled handler integration and full host/build wiring; audit D099 alias
 writes, then debug/release e2e and analyzers. No T3 gate before acceptance.
 
+Resume point: T3 sub-step 2 still in progress; sub-step 1 last complete.
+Targeted `cargo test -p mint-core component_` and core-only clippy now pass;
+clippy issues in the new incremental emitter and dynamic-write scanner were
+fixed. NEXT: scheduled handlers, descriptor type exports, nested/host imports
+and constructor/lifecycle integration, D099 alias safety, e2e and analyzers.
+The generated-build guard remains until complete; no T3 full gate yet.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

@@ -71,7 +71,11 @@ fn mangle_expression(
     Ok(result)
 }
 
-#[allow(dead_code, reason = "descriptor emitter is integrated incrementally")]
+#[allow(
+    dead_code,
+    clippy::too_many_arguments,
+    reason = "descriptor emitter is integrated incrementally with explicit project context"
+)]
 pub(super) fn emit_basic(
     path: &Path,
     source: &str,
