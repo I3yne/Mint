@@ -17,6 +17,7 @@ pub(super) fn emit_basic(
     signal_require: Option<&str>,
     maid_require: Option<&str>,
     reactive_systems: &[ReactiveSystem<'_>],
+    enums: &[(String, Vec<String>)],
     debug: bool,
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
@@ -54,6 +55,34 @@ pub(super) fn emit_basic(
         .filter(|field| field.reactive)
         .map(|field| field.name.clone())
         .collect::<Vec<_>>();
+    let mut enum_reactive = Vec::new();
+    for field in schema.fields.iter().filter(|field| field.reactive) {
+        let signal = reactive_signal_name(&field.name);
+        let ty = schema
+            .signals
+            .iter()
+            .find(|item| item.name == signal)
+            .and_then(|item| item.params.first())
+            .and_then(|param| param.type_name.as_deref());
+        if !ty.is_some_and(|ty| {
+            matches!(
+                ty.trim(),
+                "number" | "string" | "boolean" | "Vector2" | "Vector3"
+            ) || enums.iter().any(|(name, _)| name == ty.trim())
+        }) {
+            return Err(err(
+                path,
+                source,
+                Span::line(source, field.line),
+                "MINT0721",
+                format!("reactive field '{}' has an unsupported type", field.name),
+                "use number, string, boolean, Vector2, Vector3, or a supported enum",
+            ));
+        }
+        if let Some(ty) = ty.filter(|ty| enums.iter().any(|(name, _)| name == ty.trim())) {
+            enum_reactive.push((field.name.clone(), ty.to_owned()));
+        }
+    }
     let methods = schema
         .methods
         .iter()
@@ -291,23 +320,27 @@ pub(super) fn emit_basic(
             );
         }
         assert_eq!(body.len(), mapping.len());
-        let mut inserts =
-            crate::body::reactive::instrument_for_root(body, &reactive, &[], debug, name).map_err(
-                |(offset, dynamic)| {
-                    err(
-                        path,
-                        source,
-                        Span::new(
-                            source,
-                            mapping.get(offset).copied().unwrap_or(f.body.start),
-                            mapping.get(offset).copied().unwrap_or(f.body.start) + 1,
-                        ),
-                        if dynamic { "MINT0722" } else { "MINT0720" },
-                        "unsupported reactive System assignment",
-                        "use separate named field assignments",
-                    )
-                },
-            )?;
+        let mut inserts = crate::body::reactive::instrument_for_root(
+            body,
+            &reactive,
+            &enum_reactive,
+            debug,
+            name,
+        )
+        .map_err(|(offset, dynamic)| {
+            err(
+                path,
+                source,
+                Span::new(
+                    source,
+                    mapping.get(offset).copied().unwrap_or(f.body.start),
+                    mapping.get(offset).copied().unwrap_or(f.body.start) + 1,
+                ),
+                if dynamic { "MINT0722" } else { "MINT0720" },
+                "unsupported reactive System assignment",
+                "use separate named field assignments",
+            )
+        })?;
         let source_locals = file_locals_before(class, source, f.header.start);
         for system in reactive_systems {
             if f.params
@@ -594,7 +627,7 @@ mod tests {
         let path = Path::new("Score.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
         let (output, offsets) =
-            emit_basic(path, source, &class, &[], &[], None, None, &[], false).unwrap();
+            emit_basic(path, source, &class, &[], &[], None, None, &[], &[], false).unwrap();
         for fragment in [
             "Score.count = 1",
             "function Bump()",
@@ -638,6 +671,7 @@ mod tests {
             None,
             None,
             &[],
+            &[],
             false,
         )
         .unwrap();
@@ -657,6 +691,53 @@ mod tests {
         assert!(full_moon::parse(&output).is_ok(), "{output}");
     }
     #[test]
+    fn system_reactive_type_validation_and_enum_cast() {
+        let path = Path::new("Score.mint");
+        let bad = "extends System\nreactive var values: {number} = {}\n";
+        let class = parse_class(path, bad, Some(Side::Shared)).unwrap();
+        let error = emit_basic(
+            path,
+            bad,
+            &class,
+            &[],
+            &[],
+            Some("Signal"),
+            None,
+            &[],
+            &[],
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(
+            (
+                error.0[0].code,
+                error.0[0].span.line,
+                error.0[0].span.column
+            ),
+            ("MINT0721", 2, 1)
+        );
+        let source = "extends System\nreactive var phase: Phase = \"Idle\"\nfunc Go()\n    phase = \"Live\"\nend\n";
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let enums = [(
+            "Phase".to_owned(),
+            vec!["Idle".to_owned(), "Live".to_owned()],
+        )];
+        let (output, _) = emit_basic(
+            path,
+            source,
+            &class,
+            &[],
+            &[],
+            Some("Signal"),
+            None,
+            &[],
+            &enums,
+            false,
+        )
+        .unwrap();
+        assert!(output.contains("__mint_old :: Phase"), "{output}");
+    }
+    #[test]
     fn system_generated_bindings_cannot_be_shadowed() {
         for (source, line, column) in [
             (
@@ -672,8 +753,8 @@ mod tests {
         ] {
             let path = Path::new("Score.mint");
             let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-            let errors =
-                emit_basic(path, source, &class, &[], &[], None, None, &[], false).unwrap_err();
+            let errors = emit_basic(path, source, &class, &[], &[], None, None, &[], &[], false)
+                .unwrap_err();
             assert_eq!(errors.0[0].code, "MINT0311");
             assert_eq!(
                 (errors.0[0].span.line, errors.0[0].span.column),
@@ -686,7 +767,8 @@ mod tests {
         let source = "extends System\nvar count: number = 1\nlocal function helper()\n    return count\nend\n";
         let path = Path::new("Score.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let error = emit_basic(path, source, &class, &[], &[], None, None, &[], false).unwrap_err();
+        let error =
+            emit_basic(path, source, &class, &[], &[], None, None, &[], &[], false).unwrap_err();
         assert_eq!(error.0[0].code, "MINT0310");
         assert_eq!((error.0[0].span.line, error.0[0].span.column), (4, 12));
     }
@@ -755,6 +837,7 @@ mod tests {
                     None
                 },
                 if name == "cross" { &systems } else { &[] },
+                &[],
                 false,
             )
             .unwrap();

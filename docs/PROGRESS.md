@@ -1582,3 +1582,10 @@ retain exact locations. Targeted fixture and the disabled-check mutation pass/fa
 as intended, and the emitter Lune harness still passes. Last finished: System binding
 shadow safety. Next: validate reactive types and enum casts, then wire the emitter;
 open: no production System build, lifecycle and analyzer acceptance remain.
+
+T1 sub-step 2: isolated System emitter now checks reactive field types (MINT0721
+with location) and casts enum old-values for typed signal delivery. Targeted fixture
+passes and disabling validation fails its negative control; the Lune harness remains
+green. Last finished: reactive type validation/enum casts. Next: fix className aliases
+and connect the guarded emitter to project builds. Open: phase and scheduler wiring,
+maid cleanup and complete analyzer/e2e coverage remain.
