@@ -2125,6 +2125,16 @@ NEXT: build wiring for nested descriptors and concrete hosts, scheduler/phase
 handlers, lifecycle integration, D099 alias audit and T3 e2e/analyzer checks.
 No T3 full gate and no removal of the host build guard until safe.
 
+Resume point: T3 sub-step 2 still in progress; sub-step 1 last complete.
+Component source modules are now emitted through the real build (including
+ordered nested require paths and maps), while concrete host `use` remains
+explicitly guarded until constructor/lifecycle integration. Generated Inner and
+Outer descriptors build debug/release, run with real Mint.use in Lune, preserve
+separate instance state/reactive signal order, and map to original source;
+reactive mutation fails. Core clippy passes. NEXT: wire hosts and type
+intersections, scheduled/phase handlers and inherited composition; audit D099
+alias safety, then full T3 acceptance. No full T3 gate yet.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

@@ -1,0 +1,65 @@
+//! Incremental descriptor build tests; hosts remain guarded until integration.
+use mint_core::{
+    build::{BuildTarget, build_report_with_mode},
+    config::Mode,
+};
+use std::{
+    fs,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[test]
+fn component_modules_build_with_nested_imports_and_maps() {
+    let persistent =
+        std::env::var_os("MINT_COMPONENT_BUILD_FIXTURES").map(std::path::PathBuf::from);
+    let root = persistent.clone().unwrap_or_else(|| {
+        std::env::temp_dir().join(format!(
+            "mint-component-build-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    });
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("mint.config"),
+        "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\n",
+    )
+    .unwrap();
+    fs::write(root.join("src/Inner.mint"), "extends Component\nclassName Inner\nreactive var hp: number = 100\nfunc Hit()\n    hp -= 1\nend\n").unwrap();
+    fs::write(
+        root.join("src/Outer.mint"),
+        "extends Component\nclassName Outer\nuse Inner\nfunc Read(): number\n    return hp\nend\n",
+    )
+    .unwrap();
+    for mode in [Mode::Debug, Mode::Release] {
+        build_report_with_mode(&root, BuildTarget::Lune, Some(mode))
+            .unwrap_or_else(|error| panic!("{mode:?}: {error:?}"));
+        let inner = fs::read_to_string(root.join("out/shared/Inner.luau")).unwrap();
+        let outer = fs::read_to_string(root.join("out/shared/Outer.luau")).unwrap();
+        assert!(inner.contains("self.HpChanged:Fire"));
+        assert!(outer.contains("export type Outer = __mint_component_0.Inner &"));
+        assert!(outer.contains("return self.hp"));
+        let map_path = root.join(".mint/maps/shared/Inner.mintmap");
+        let map: mint_core::sourcemap::SourceMap =
+            serde_json::from_slice(&fs::read(map_path).unwrap()).unwrap();
+        let (line, body) = inner
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains("self.hp -= 1"))
+            .unwrap();
+        let column = body.find("self.hp -= 1").unwrap() + 1;
+        assert_eq!(map.lookup(line + 1, column).unwrap().0, 5);
+        if persistent.is_some() {
+            let dir = root.join(format!("{mode:?}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::copy(root.join("out/shared/Inner.luau"), dir.join("Inner.luau")).unwrap();
+            fs::copy(root.join("out/shared/Outer.luau"), dir.join("Outer.luau")).unwrap();
+        }
+    }
+    if persistent.is_none() {
+        fs::remove_dir_all(root).unwrap();
+    }
+}

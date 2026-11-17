@@ -15,6 +15,7 @@ use std::path::Path;
 
 mod component;
 mod system;
+pub use component::ComponentImport;
 
 struct Edit {
     start: usize,
@@ -768,6 +769,7 @@ pub struct Runtime<'a> {
     pub tag_classes: &'a [(&'a str, bool)],
     pub enums: &'a [(String, Vec<String>)],
     pub builtins: &'a [Import<'a>],
+    pub components: &'a [ComponentImport<'a>],
     pub reactive_systems: &'a [ReactiveSystem<'a>],
     pub read_modifier: bool,
     pub debug: bool,
@@ -801,9 +803,47 @@ pub fn compile_project(
     if let Some(runtime) = &runtime {
         runtime.plugins.apply_fields(path, source, &mut class)?;
     }
-    // Never emit a misleading ordinary class while Component lowering is being
-    // implemented; the project graph can already validate these declarations.
-    if class.header.schema.is_component() || !class.header.schema.components.is_empty() {
+    if class.header.schema.is_component() {
+        let Some(runtime) = &runtime else {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, 0, 0),
+                "MINT0101",
+                "component compilation needs a project runtime",
+                "build the component in a Mint project",
+            ));
+        };
+        let mut component_imports = imports
+            .iter()
+            .map(|item| Import {
+                name: item.name,
+                require: item.require,
+                facade: item.facade,
+                replica: item.replica,
+            })
+            .collect::<Vec<_>>();
+        component_imports.extend(runtime.builtins.iter().map(|item| Import {
+            name: item.name,
+            require: item.require,
+            facade: item.facade,
+            replica: item.replica,
+        }));
+        let (output, offsets) = component::emit_basic(
+            path,
+            source,
+            &class,
+            &component_imports,
+            runtime.components,
+            inferred_services,
+            runtime.signal_require,
+            runtime.enums,
+            runtime.debug,
+        )?;
+        return Ok((output, class, offsets));
+    }
+    // Hosts stay guarded until constructor/lifecycle/type wiring is complete.
+    if !class.header.schema.components.is_empty() {
         return Err(err(
             path,
             source,
@@ -3235,6 +3275,7 @@ mod tests {
             tag_classes: &[],
             enums: &[],
             builtins: &[],
+            components: &[],
             reactive_systems: &systems,
             read_modifier: false,
             debug: false,

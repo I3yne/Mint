@@ -388,7 +388,7 @@ pub fn build_report_with_mode(
         .enumerate()
         .map(|(id, class)| {
             let schema = &class.header.schema;
-            if matches!(schema.parent.as_str(), "Object" | "System") {
+            if matches!(schema.parent.as_str(), "Object" | "System" | "Component") {
                 None
             } else {
                 let relative = inputs[id]
@@ -797,6 +797,19 @@ pub fn build_report_with_mode(
             class: &parsed[parent],
             require: require.as_deref().unwrap(),
         });
+        let component_ids = index.components_from(id).collect::<Vec<_>>();
+        let component_requires = component_ids
+            .iter()
+            .map(|&other| require_for(other))
+            .collect::<Result<Vec<_>>>()?;
+        let components = component_ids
+            .iter()
+            .zip(&component_requires)
+            .map(|(&other, require)| codegen::ComponentImport {
+                class: &parsed[other],
+                require,
+            })
+            .collect::<Vec<_>>();
         let import_requires: Vec<_> = import_ids
             .iter()
             .map(|other| require_for(*other))
@@ -1079,7 +1092,7 @@ pub fn build_report_with_mode(
         let key = serde_json::to_string(&serde_json::json!({
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config, "plugins": plugins,
             "source": source, "path": path, "dependencies": dependencies,
-            "parentRequire": require, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
+            "parentRequire": require, "components": component_requires, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
             "usedAsParent": parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
         }))
         .expect("cache key serializes");
@@ -1118,6 +1131,7 @@ pub fn build_report_with_mode(
                             tag_classes: &tag_classes,
                             enums: &enums,
                             builtins: &builtin_imports,
+                            components: &components,
                             reactive_systems: &reactive_systems,
                             read_modifier: config.use_read_modifier,
                             debug: config.mode == crate::config::Mode::Debug,

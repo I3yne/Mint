@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+export MINT_COMPONENT_BUILD_FIXTURES="$tmp" CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-1}
+cargo test -q -p mint-core --test component_build
+"$ROOT/tools/lune" run tests/runtime/component_generated.test.luau
+if R3_COMPONENT_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_generated.test.luau >"$tmp/control.log" 2>&1; then
+  echo 'generated reactive mutation unexpectedly passed' >&2; exit 1
+fi
+grep -F 'Ignore' "$tmp/control.log" >/dev/null || { cat "$tmp/control.log" >&2; exit 1; }
+echo 'generated reactive mutation detected'

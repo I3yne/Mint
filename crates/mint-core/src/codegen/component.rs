@@ -76,7 +76,7 @@ fn mangle_expression(
     dead_code,
     reason = "nested descriptor imports are wired by the build step"
 )]
-pub(super) struct ComponentImport<'a> {
+pub struct ComponentImport<'a> {
     pub require: &'a str,
     pub class: &'a ParsedClass,
 }
