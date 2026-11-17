@@ -2659,6 +2659,15 @@ NEXT: final T5 acceptance audit (including goldens/remaining error and cleanup
 edge cases); only then full offline gate, immediately start T6 after pass.
 D112/D113 simplifications are listed below for post-T9 completion.
 
+Resume point: T5 acceptance met headlessly, subject to D112/D113 simplifications
+listed below for after T9. Debug/release generated goldens (View, facade, loader)
+match with negative mutation, binding runtime/error fixture and mock server plus
+two clients/late join Ready e2e, Startup creation, debug per-replica Destroyed,
+Changed disconnect and leak report, constructor failure isolation, remote loader
+coexistence, both Roblox solvers, three runtime mutations, and core clippy pass.
+No Studio verification attempted per owner. NEXT: run full offline T5 gate, fix
+failures and rerun; on pass mark T5 complete and immediately start T6.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

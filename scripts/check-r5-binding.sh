@@ -4,6 +4,11 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export MINT_BINDING_FIXTURES="$tmp"
 cargo test -q -p mint-core --test binding_build
+for mode in Debug Release; do
+  lower=$(printf '%s' "$mode" | tr '[:upper:]' '[:lower:]')
+  for name in View MintRemotes EnemyReplica; do diff -u "$ROOT/tests/fixtures/r5-binding-golden/$lower/$name.luau" "$tmp/Lune$mode/$name.luau"; done
+done
+echo 'generated binding goldens match'
 "$ROOT/tools/lune" run tests/runtime/binding.test.luau
 "$ROOT/tools/lune" run tests/runtime/binding_generated.fixture.luau
 for control in debug-changed ready cleanup; do
