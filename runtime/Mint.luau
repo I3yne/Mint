@@ -224,7 +224,14 @@ function Mint.runSystemShutdown(layers: {{SystemStartupHandler}}, timeout: numbe
     return true
 end
 
+local configuredSystemLayers: {{SystemStartupHandler}}? = nil
+function Mint.setSystemLayers(layers: {{SystemStartupHandler}})
+    if starting or Mint.started then error("Mint startup has already begun", 2) end
+    configuredSystemLayers = layers
+end
+
 function Mint.runPhases(warnSeconds: number, systemLayers: {{SystemStartupHandler}}?)
+    systemLayers = systemLayers or configuredSystemLayers
     if Mint.started then
         trace("runPhases ignored: startup already completed")
         return

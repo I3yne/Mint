@@ -22,7 +22,7 @@ end } }
 local function load(name)
     if loaded[name] then return loaded[name] end
     local path
-    if name == "Bootstrap" then path = root .. "/client-bootstrap-" .. mode .. ".luau"
+    if name == "Bootstrap" then path = root .. (if process.env.MINT_SYSTEM_MANUAL == "1" then "/manual-client-" else "/client-bootstrap-") .. mode .. ".luau"
     elseif name == "ClientSystem" then path = root .. "/client-system-" .. mode .. ".luau"
     elseif name == "Classes" then path = root .. "/out/client/Classes.luau"
     else path = root .. "/out/shared/Mint/" .. name .. ".luau" end
@@ -38,7 +38,12 @@ local function load(name)
     }, { __index = getfenv() }))
     local value = chunk(); loaded[name] = if value == nil then true else value; return loaded[name]
 end
-load("Bootstrap")
+local bootstrap = load("Bootstrap")
+if process.env.MINT_SYSTEM_MANUAL == "1" then
+    bootstrap.load(); bootstrap.load()
+    assert(not load("Mint").started, "manual load must not run phases")
+    load("Mint").runPhases(10)
+end
 local system = load("ClientSystem")
 assert(system.count == 10, "client ready must run")
 system.Ping:Fire(); assert(system.count == 11, "client signal must work")

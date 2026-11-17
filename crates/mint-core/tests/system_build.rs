@@ -173,6 +173,21 @@ fn system_lifecycle_project_fixture() {
         )
         .unwrap();
     }
+    fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\nshutdownTimeout = 12\n").unwrap();
+    for mode in [Mode::Debug, Mode::Release] {
+        build_report_with_mode(&root, BuildTarget::Lune, Some(mode))
+            .unwrap_or_else(|e| panic!("manual {mode:?}: {e:?}"));
+        fs::copy(
+            root.join("out/server/MintLifecycle.luau"),
+            root.join(format!("manual-server-{mode:?}.luau")),
+        )
+        .unwrap();
+        fs::copy(
+            root.join("out/client/MintLifecycle.luau"),
+            root.join(format!("manual-client-{mode:?}.luau")),
+        )
+        .unwrap();
+    }
 }
 
 #[test]
@@ -208,27 +223,17 @@ fn system_shutdown_only_and_manual_bootstrap_safety() {
         format!("{config}bootstrap = false\n"),
     )
     .unwrap();
-    let error = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-        .err()
-        .expect("expected build error");
-    assert!(
-        error
-            .to_string()
-            .contains("Shutdown requires generated bootstrap")
-    );
+    build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug)).unwrap();
+    let manual = fs::read_to_string(root.join("out/server/MintLifecycle.luau")).unwrap();
+    assert!(manual.contains("Mint.shutdownHandler(\"Handler\")") && manual.contains("BindToClose"));
     fs::remove_file(root.join("src/Handler.mint")).unwrap();
     fs::write(
         root.join("src/Singleton.mint"),
         "extends System\nfunc _ready()\nend\n",
     )
     .unwrap();
-    let error = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-        .err()
-        .expect("expected build error");
-    assert!(
-        error
-            .to_string()
-            .contains("System lifecycle requires generated bootstrap")
-    );
+    build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug)).unwrap();
+    let manual = fs::read_to_string(root.join("out/server/MintLifecycle.luau")).unwrap();
+    assert!(manual.contains("Mint.setSystemLayers(__mint_startup_layers)"));
     fs::remove_dir_all(root).unwrap();
 }

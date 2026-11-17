@@ -1741,3 +1741,14 @@ after timeout. Debug/release and both analyzer solvers pass. Next: address manua
 bootstrap lifecycle support and remaining side/race cases; then close sub-step 3.
 Open: generated client Destroying cleanup needs Studio verification; T1 acceptance
 and full gate remain pending.
+
+Resume point: T1 sub-step 3 lifecycle bootstrap; sub-step 2 last completed.
+Last finished: bootstrap=false now generates side-specific idempotent
+`MintLifecycle.load()` setup modules; callers load them before manual
+`Mint.runPhases`, which uses registered dependency layers (D104). Server shutdown,
+client cleanup, scheduler and graph ordering are exercised through real debug/release
+manual and automatic builds; omitting manual layers fails control. Generated loader
+and module code pass both solvers except known vendor diagnostics. Next: verify
+manual loader failure/retry behavior and no-System/ordinary-only cases, add user
+docs in prescribed documentation sub-step, and finish lifecycle sub-step. Open:
+client Destroying delivery requires Studio confirmation; T1 full gate remains pending.

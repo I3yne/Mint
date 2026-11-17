@@ -31,7 +31,7 @@ local warnings = {}
 local function load(name)
     if loaded[name] then return loaded[name] end
     local path
-    if name == "Bootstrap" then path = root .. "/bootstrap-" .. mode .. ".luau"
+    if name == "Bootstrap" then path = root .. (if process.env.MINT_SYSTEM_MANUAL == "1" then "/manual-server-" else "/bootstrap-") .. mode .. ".luau"
     elseif name == "First" then path = root .. "/first-" .. mode .. ".luau"
     elseif name == "Last" then path = root .. "/last-" .. mode .. ".luau"
     elseif name == "Final" then path = root .. "/final-" .. mode .. ".luau"
@@ -57,6 +57,9 @@ local function load(name)
         assert(count == 1)
         source = string.gsub(source, "__mint_scheduler%.registerStatic_DISABLED%([^\n]+ end", "print('scheduler omitted') end")
     end
+    if name == "Bootstrap" and process.env.MINT_SYSTEM_BUILD_CONTROL == "manual-layers" then
+        local count; source, count = string.gsub(source, 'Mint%.setSystemLayers%(__mint_startup_layers%)', 'print("manual layers omitted")'); assert(count == 1)
+    end
     if name == "Bootstrap" and process.env.MINT_SYSTEM_BUILD_CONTROL == "layers" then
         local count; source, count = string.gsub(source, "Mint%.runPhases%(10, __mint_startup_layers%)", "Mint.runPhases(10)")
         assert(count == 1)
@@ -69,7 +72,12 @@ local function load(name)
     setfenv(chunk, setmetatable(globals, { __index = getfenv() }))
     local value = chunk(); loaded[name] = if value == nil then true else value; return loaded[name]
 end
-load("Bootstrap")
+local bootstrap = load("Bootstrap")
+if process.env.MINT_SYSTEM_MANUAL == "1" then
+    bootstrap.load(); bootstrap.load()
+    assert(not load("Mint").started, "manual load must not start phases")
+    load("Mint").runPhases(10)
+end
 local first = load("First")
 assert(first.trace == "init,pre,ready,ready-end,startup,dependent,post,", "startup ordering: " .. first.trace)
 assert(close, "BindToClose must be registered")

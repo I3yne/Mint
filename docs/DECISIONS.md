@@ -1414,3 +1414,16 @@ The new System layer helpers use Roblox `time()` for startup warnings and the sh
 shutdown deadline; CPU-time `os.clock()` need not advance while a handler yields. The
 mock-clock controls hold CPU time fixed and prove replacing wall time fails. These
 helpers are not yet wired into generated bootstraps or Studio probes.
+
+## D104: Manual System lifecycle setup
+
+With `bootstrap = false`, a project containing Systems or Shutdown handlers emits
+`out/server/MintLifecycle.luau` and `out/client/MintLifecycle.luau`. Before the
+usual manual `Mint.runPhases(...)`, call the side's `MintLifecycle.load()`; it is
+idempotent and loads the relevant modules, configures the schedule and dependency
+layers, and registers server BindToClose (client maid cleanup is tied to lifecycle
+module destruction). It does **not** run phases or start replication; the existing
+manual replication startup responsibilities remain. This explicit setup is needed
+because requiring only an arbitrary subset of Systems cannot reliably construct a
+whole-project dependency graph. Client destruction behavior is headlessly tested but
+still requires Studio confirmation.

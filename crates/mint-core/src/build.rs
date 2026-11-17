@@ -403,41 +403,6 @@ pub fn build_report_with_mode(
         })
         .collect();
     for (id, class) in parsed.iter().enumerate() {
-        if class.header.schema.is_system() {
-            let has_lifecycle = class.functions.iter().any(|f| {
-                f.name == "_ready" || (f.handler && crate::schedule::event_kind(&f.name).is_some())
-            }) || class.header.schema.uses_maid;
-            if has_lifecycle && !config.bootstrap {
-                return Err(crate::diagnostics::Diagnostic::error(
-                    "MINT0101",
-                    &inputs[id].0,
-                    &inputs[id].1,
-                    crate::diagnostics::Span::new(&inputs[id].1, 0, 0),
-                    "System lifecycle requires generated bootstrap",
-                    "enable bootstrap to register lifecycle handlers",
-                )
-                .into());
-            }
-        }
-        if !config.bootstrap
-            && !class.header.schema.is_system()
-            && class
-                .header
-                .schema
-                .ons
-                .iter()
-                .any(|handler| handler.target == "Shutdown")
-        {
-            return Err(crate::diagnostics::Diagnostic::error(
-                "MINT0101",
-                &inputs[id].0,
-                &inputs[id].1,
-                crate::diagnostics::Span::new(&inputs[id].1, 0, 0),
-                "Shutdown requires generated bootstrap",
-                "enable bootstrap to register BindToClose",
-            )
-            .into());
-        }
         plugins.validate_component_init(
             &inputs[id].0,
             &inputs[id].1,
@@ -681,12 +646,23 @@ pub fn build_report_with_mode(
             .into_bytes(),
         ));
     }
+    let manual_lifecycle = !config.bootstrap
+        && parsed.iter().any(|class| {
+            class.header.schema.is_system()
+                || class
+                    .header
+                    .schema
+                    .ons
+                    .iter()
+                    .any(|handler| handler.target == "Shutdown")
+        });
     let uses_signal: Vec<bool> = parsed
         .iter()
         .map(|class| !class.header.schema.signals.is_empty())
         .collect();
     if uses_runtime.iter().any(|used| *used)
         || config.bootstrap
+        || manual_lifecycle
         || uses_mint.iter().any(|used| *used)
         || builtin_uses.iter().any(|names| !names.is_empty())
     {
@@ -694,7 +670,7 @@ pub fn build_report_with_mode(
         if uses_runtime.iter().any(|used| *used) {
             modules.push("Object");
         }
-        if config.bootstrap || uses_mint.iter().any(|used| *used) {
+        if config.bootstrap || manual_lifecycle || uses_mint.iter().any(|used| *used) {
             modules.push("Mint");
         }
         if uses_scheduler.iter().any(|used| *used) || uses_phase.iter().any(|used| *used) {
@@ -1282,22 +1258,30 @@ pub fn build_report_with_mode(
         let contents = crate::registry::emit(config.registry, &entries);
         outputs.push((registry_path, contents.into_bytes()));
     }
-    if config.bootstrap {
+    if config.bootstrap || manual_lifecycle {
         // Whether any class declares a remote, i.e. whether the replication
         // facades (and the `Net` they need) exist in this build. The bootstrap
         // uses it to decide whether it may touch `Net` at all.
         let has_remotes = index.has_remotes_at_least_one();
-        let shared_root = crate::rojo::RojoMap::load(&root.join(&config.project))?
-            .replicated_storage_child_for(&out.join("shared"));
+        let project_path = root.join(&config.project);
+        let shared_root =
+            if !config.bootstrap && target_kind == BuildTarget::Lune && !project_path.exists() {
+                None
+            } else {
+                crate::rojo::RojoMap::load(&project_path)?
+                    .replicated_storage_child_for(&out.join("shared"))
+            };
         for side in [crate::config::Side::Server, crate::config::Side::Client] {
             let suffix = if side == crate::config::Side::Server {
                 "server"
             } else {
                 "client"
             };
-            let bootstrap = out
-                .join(side.as_str())
-                .join(format!("MintBootstrap.{suffix}.luau"));
+            let bootstrap = out.join(side.as_str()).join(if config.bootstrap {
+                format!("MintBootstrap.{suffix}.luau")
+            } else {
+                "MintLifecycle.luau".to_owned()
+            });
             let rojo = if target_kind == BuildTarget::Roblox {
                 Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
             } else {
@@ -1326,7 +1310,13 @@ pub fn build_report_with_mode(
                     .join(format!("{}.luau", config.registry_name)),
                 &side,
             )?;
-            let mut contents = String::from("--!strict\n-- [mint] generated bootstrap\n");
+            let mut contents = if config.bootstrap {
+                String::from("--!strict\n-- [mint] generated bootstrap\n")
+            } else {
+                String::from(
+                    "--!strict\n-- [mint] generated manual lifecycle setup\nlocal loaded = false\nlocal function load()\nif loaded then return end\nloaded = true\n",
+                )
+            };
             // The server never blocks on `game.Loaded`: server phase handlers
             // create the world, and a server started before any client joins
             // must not stall waiting for a load event (S07/D046).
@@ -1512,7 +1502,7 @@ pub fn build_report_with_mode(
             // Replication starts after the phases, so a client's `onEach` and
             // `Added` connections made in a Startup handler are in place before
             // the first snapshot chunk arrives (3.7.1).
-            if !replicated.is_empty() {
+            if !replicated.is_empty() && config.bootstrap {
                 let replication = require_for(
                     &out.join("shared/Mint/Replication.luau"),
                     &crate::config::Side::Shared,
@@ -1570,15 +1560,22 @@ pub fn build_report_with_mode(
                     audit = config.replication_audit,
                 ));
             }
-            contents.push_str(&format!(
-                "Mint.runPhases({}{})\n",
-                config.startup_warn_seconds,
-                if system_ids.is_empty() {
-                    ""
-                } else {
-                    ", __mint_startup_layers"
+            if config.bootstrap {
+                contents.push_str(&format!(
+                    "Mint.runPhases({}{})\n",
+                    config.startup_warn_seconds,
+                    if system_ids.is_empty() {
+                        ""
+                    } else {
+                        ", __mint_startup_layers"
+                    }
+                ));
+            } else {
+                if !system_ids.is_empty() {
+                    contents.push_str("Mint.setSystemLayers(__mint_startup_layers)\n");
                 }
-            ));
+                contents.push_str("end\nreturn { load = load }\n");
+            }
 
             outputs.push((bootstrap, contents.into_bytes()));
         }
