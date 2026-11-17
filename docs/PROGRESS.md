@@ -2212,6 +2212,16 @@ NEXT: emit scheduled descriptor callbacks, connect one combined Scheduler batch
 per host/event and join/remove, cover real generated host behavior, then phase
 handlers, D099 alias safety, Roblox analyzers and T3 acceptance before full gate.
 
+Resume point: T3 sub-step 2 still in progress; sub-step 1 last complete.
+RunService handlers now emit in component descriptors and are combined with host
+handlers into one actual Scheduler batch per host/event. Real generated nested
+components + host, inherited child and pooled reuse pass debug/release Heartbeat
+ordering, join/removal and lifecycle tests; scheduler-join mutation fails, as do
+prior controls. Composition-aware rank tests and core clippy pass. Component
+phase handlers remain guarded, D099 alias safety and both Roblox analyzers remain
+open. NEXT: implement phase handling, audit aliases and multilevel/super cases,
+run T3 acceptance then full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

@@ -21,3 +21,8 @@ if R3_INHERIT_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_generated
 fi
 grep -F 'assertion failed' "$tmp/inherit-control.log" >/dev/null || { cat "$tmp/inherit-control.log" >&2; exit 1; }
 echo 'inherited component cleanup mutation detected'
+if R3_SCHEDULER_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_generated.test.luau >"$tmp/scheduler-control.log" 2>&1; then
+  echo 'generated scheduler join mutation unexpectedly passed' >&2; exit 1
+fi
+grep -E 'assertion failed|attempt to' "$tmp/scheduler-control.log" >/dev/null || { cat "$tmp/scheduler-control.log" >&2; exit 1; }
+echo 'generated scheduler join mutation detected'

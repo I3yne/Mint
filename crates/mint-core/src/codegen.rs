@@ -771,6 +771,8 @@ pub struct Runtime<'a> {
     pub builtins: &'a [Import<'a>],
     pub components: &'a [ComponentImport<'a>],
     pub component_members: &'a [&'a ParsedClass],
+    pub own_component_members: &'a [&'a ParsedClass],
+    pub parent_component_scheduler: bool,
     pub reactive_systems: &'a [ReactiveSystem<'a>],
     pub read_modifier: bool,
     pub debug: bool,
@@ -2950,8 +2952,20 @@ pub fn compile_project(
             "__mint_Mint.registerPhase(\"{phase}\", \"{schedule_identity}\", {name}.{method})\n"
         ));
     }
-    for (index, (event, method)) in scheduled_handlers.iter().enumerate() {
-        out.push_str(&format!("local __mint_batch_{index} = __mint_Scheduler.register(\"{event}\", 0, {name}, \"{method}\", {}, \"{schedule_identity}\")\n", runtime.as_ref().is_some_and(|runtime| runtime.debug)));
+    let has_component_schedule = runtime.as_ref().is_some_and(|runtime| {
+        runtime.own_component_members.iter().any(|component| {
+            component.header.schema.ons.iter().any(|handler| {
+                crate::schedule::event_kind(&handler.target)
+                    == Some(crate::schedule::EventKind::RunService)
+            })
+        })
+    });
+    if has_component_schedule {
+        out.push_str("local __mint_component_batches: any = nil\n");
+    } else {
+        for (index, (event, method)) in scheduled_handlers.iter().enumerate() {
+            out.push_str(&format!("local __mint_batch_{index} = __mint_Scheduler.register(\"{event}\", 0, {name}, \"{method}\", {}, \"{schedule_identity}\")\n", runtime.as_ref().is_some_and(|runtime| runtime.debug)));
+        }
     }
     if used_as_parent {
         out.push_str(&format!(
@@ -2992,14 +3006,18 @@ pub fn compile_project(
             }
             out.push_str("end\n");
         }
-        if !scheduled_handlers.is_empty() {
+        if !scheduled_handlers.is_empty() || has_component_schedule {
             out.push_str(&format!(
                 "function {name}.__scheduleJoin(self: {name}Internal)\n"
             ));
-            for index in 0..scheduled_handlers.len() {
-                out.push_str(&format!(
-                    "    __mint_Scheduler.add(__mint_batch_{index}, self)\n"
-                ));
+            if has_component_schedule {
+                out.push_str("    __mint_Mint.componentJoin(__mint_Scheduler, __mint_component_batches, self)\n");
+            } else {
+                for index in 0..scheduled_handlers.len() {
+                    out.push_str(&format!(
+                        "    __mint_Scheduler.add(__mint_batch_{index}, self)\n"
+                    ));
+                }
             }
             out.push_str("end\n");
         }
@@ -3038,6 +3056,14 @@ pub fn compile_project(
         for (id, _) in runtime.components.iter().enumerate() {
             out.push_str(&format!("__mint_Mint.use({name}, __mint_component_{id})\n"));
         }
+    }
+    if has_component_schedule {
+        let own = scheduled_handlers
+            .iter()
+            .map(|(event, method)| format!("{event} = {name}.{method}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("__mint_component_batches = __mint_Mint.componentSchedule({name}, __mint_Scheduler, {}, \"{schedule_identity}\", {{ {own} }})\n", runtime.as_ref().is_some_and(|runtime| runtime.debug)));
     }
     if has_components {
         let own_destroy = if class
@@ -3219,7 +3245,9 @@ pub fn compile_project(
             crate::schedule::event_kind(&handler.target)
                 == Some(crate::schedule::EventKind::RunService)
         })
-    });
+    }) || runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.parent_component_scheduler);
     if has_ready_hook
         || has_components
         || !ready_hooks.is_empty()
@@ -3267,10 +3295,14 @@ pub fn compile_project(
         if parent_scheduler {
             out.push_str("        (__mint_parent :: any).__scheduleJoin(self)\n");
         }
-        for index in 0..scheduled_handlers.len() {
-            out.push_str(&format!(
-                "        __mint_Scheduler.add(__mint_batch_{index}, self)\n"
-            ));
+        if has_component_schedule {
+            out.push_str("        __mint_Mint.componentJoin(__mint_Scheduler, __mint_component_batches, self)\n");
+        } else {
+            for index in 0..scheduled_handlers.len() {
+                out.push_str(&format!(
+                    "        __mint_Scheduler.add(__mint_batch_{index}, self)\n"
+                ));
+            }
         }
         if !ready_hooks.is_empty() {
             out.push_str(&format!("        {name}.__plugin_ready(self)\n"));
@@ -3411,6 +3443,8 @@ mod tests {
             builtins: &[],
             components: &[],
             component_members: &[],
+            own_component_members: &[],
+            parent_component_scheduler: false,
             reactive_systems: &systems,
             read_modifier: false,
             debug: false,

@@ -551,13 +551,30 @@ pub fn build_report_with_mode(
                 })
         })
         .collect();
+    fn components_have_event(
+        index: &crate::project::ProjectIndex,
+        parsed: &[crate::skeleton::ParsedClass],
+        id: usize,
+        kind: crate::schedule::EventKind,
+    ) -> bool {
+        index.components_from(id).any(|child| {
+            parsed[child]
+                .header
+                .schema
+                .ons
+                .iter()
+                .any(|handler| crate::schedule::event_kind(&handler.target) == Some(kind))
+                || components_have_event(index, parsed, child, kind)
+        })
+    }
     let uses_scheduler: Vec<bool> = parsed
         .iter()
-        .map(|class| {
+        .enumerate()
+        .map(|(id, class)| {
             class.header.schema.ons.iter().any(|handler| {
                 crate::schedule::event_kind(&handler.target)
                     == Some(crate::schedule::EventKind::RunService)
-            })
+            }) || components_have_event(&index, &parsed, id, crate::schedule::EventKind::RunService)
         })
         .collect();
     let uses_phase: Vec<bool> = parsed
@@ -846,7 +863,17 @@ pub fn build_report_with_mode(
         for parent in ancestors.into_iter().rev() {
             flattened_components(&index, &parsed, parent, &mut component_members);
         }
-        flattened_components(&index, &parsed, id, &mut component_members);
+        let mut own_component_members = Vec::new();
+        flattened_components(&index, &parsed, id, &mut own_component_members);
+        component_members.extend(own_component_members.iter().copied());
+        let parent_component_scheduler = parents[id].is_some_and(|parent| {
+            components_have_event(
+                &index,
+                &parsed,
+                parent,
+                crate::schedule::EventKind::RunService,
+            )
+        });
         let components = component_ids
             .iter()
             .zip(&component_requires)
@@ -1178,6 +1205,8 @@ pub fn build_report_with_mode(
                             builtins: &builtin_imports,
                             components: &components,
                             component_members: &component_members,
+                            own_component_members: &own_component_members,
+                            parent_component_scheduler,
                             reactive_systems: &reactive_systems,
                             read_modifier: config.use_read_modifier,
                             debug: config.mode == crate::config::Mode::Debug,

@@ -150,7 +150,8 @@ pub(super) fn emit_basic(
         .collect();
     if class.functions.iter().any(|f| {
         f.kind == MethodKind::Static
-            || (f.handler && crate::schedule::event_kind(&f.name).is_some())
+            || (f.handler
+                && crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::Phase))
     }) || schema.fields.iter().any(|f| f.ready || f.is_static)
         || (!schema.signals.is_empty() && signal_require.is_none())
     {
@@ -248,7 +249,8 @@ pub(super) fn emit_basic(
         });
     }
     let mut connections = Vec::new();
-    for f in &class.functions {
+    let mut scheduled = Vec::new();
+    for (function_index, f) in class.functions.iter().enumerate() {
         let params = f
             .params
             .iter()
@@ -342,7 +344,28 @@ pub(super) fn emit_basic(
             text: body,
             mapping: Some(mapping),
         });
-        let signature = signature_decl(&f.params);
+        let mut effective_params = f.params.clone();
+        if f.handler
+            && crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::RunService)
+        {
+            for (parameter, ty) in effective_params
+                .iter_mut()
+                .zip(crate::schedule::event_parameter_types(&f.name))
+            {
+                if parameter.type_name.is_none() {
+                    parameter.type_name = Some(ty);
+                }
+            }
+        } else if f.handler
+            && let Some(signal) = schema.signals.iter().find(|signal| signal.name == f.name)
+        {
+            for (parameter, original) in effective_params.iter_mut().zip(&signal.params) {
+                if parameter.type_name.is_none() {
+                    parameter.type_name = original.type_name.clone();
+                }
+            }
+        }
+        let signature = signature_decl(&effective_params);
         let comma = if signature.is_empty() { "" } else { ", " };
         let ret = f
             .returns
@@ -376,8 +399,14 @@ pub(super) fn emit_basic(
                 ));
             }
         }
-        let target = if f.handler {
-            let name = format!("__on_{}", connections.len());
+        let target = if f.handler
+            && crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::RunService)
+        {
+            let name = format!("__on_{function_index}");
+            scheduled.push((f.name.clone(), name.clone()));
+            format!("__component.{name}")
+        } else if f.handler {
+            let name = format!("__on_{function_index}");
             let signal = schema.signals.iter().any(|signal| signal.name == f.name);
             let target = if signal {
                 format!("self.{}", f.name)
@@ -591,6 +620,11 @@ pub(super) fn emit_basic(
         }
         tail.push_str("end\n");
     }
+    tail.push_str("__component.__scheduled = { ");
+    for (event, callback) in &scheduled {
+        tail.push_str(&format!("{event} = __component.{callback}, "));
+    }
+    tail.push_str("}\n");
     tail.push_str("__component.__methods = { ");
     for method in &schema.methods {
         if matches!(method.kind, MethodKind::Public | MethodKind::Override)
