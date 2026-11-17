@@ -19,6 +19,7 @@ pub(super) fn emit_basic(
     reactive_systems: &[ReactiveSystem<'_>],
     enums: &[(String, Vec<String>)],
     debug: bool,
+    replication: Option<(&crate::replication::ReplicatedClass, &str)>,
 ) -> Result<(String, Vec<usize>)> {
     let schema = &class.header.schema;
     let name = &schema.name;
@@ -65,10 +66,10 @@ pub(super) fn emit_basic(
     let unsupported = schema
         .fields
         .iter()
-        .any(|f| f.ready || !f.annotations.is_empty())
+        .any(|f| f.ready || f.annotations.iter().any(|a| a != "replicated"))
         || (!schema.signals.is_empty() && signal_require.is_none())
         || (schema.uses_maid && maid_require.is_none())
-        || !schema.annotations.is_empty();
+        || schema.annotations.iter().any(|a| a != "replicated");
     if unsupported {
         return Err(err(
             path,
@@ -134,7 +135,7 @@ pub(super) fn emit_basic(
         .filter(|m| m.kind == MethodKind::Private)
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
-    let globals = known_globals_for(false);
+    let globals = known_globals_for(replication.is_some());
     let mut reserved_bindings = private.clone();
     reserved_bindings.push(name.clone());
     if let Some(alias) = alias {
@@ -455,6 +456,63 @@ pub(super) fn emit_basic(
             })?;
             inserts.extend(alias_inserts);
         }
+        if let Some((replicated, _)) = replication {
+            let names = replicated
+                .fields
+                .iter()
+                .map(|field| field.name.clone())
+                .collect::<Vec<_>>();
+            let mut roots = vec![name.as_str()];
+            if let Some(alias) = alias {
+                roots.push(alias);
+            }
+            let (marks, misuse) =
+                crate::body::replication::explicit_marks_for_roots(body, &names, &roots);
+            if let Some(offset) = misuse {
+                let at = mapping.get(offset).copied().unwrap_or(f.body.start);
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, at, at + 1),
+                    "MINT1208",
+                    "`replicate(...)` takes one replicated field of this System",
+                    "write `replicate(items)` for a replicated field",
+                ));
+            }
+            for (field, start, end) in marks {
+                let bit = replicated
+                    .fields
+                    .iter()
+                    .find(|known| known.name == field)
+                    .unwrap()
+                    .index;
+                inserts.push(crate::body::reactive::Insertion {
+                    offset: start,
+                    replace_end: Some(end),
+                    text: format!("do ({name} :: any).__mint_repmark({name}, {bit}) end"),
+                });
+            }
+            inserts.extend(system_replication_inserts(
+                body,
+                name,
+                replicated,
+                path,
+                source,
+                &mapping,
+                f.body.start,
+            )?);
+            if let Some(alias) = alias {
+                inserts.extend(system_replication_inserts(
+                    body,
+                    alias,
+                    replicated,
+                    path,
+                    source,
+                    &mapping,
+                    f.body.start,
+                )?);
+            }
+        }
         let source_locals = file_locals_before(class, source, f.header.start);
         for system in reactive_systems {
             if f.params
@@ -491,14 +549,26 @@ pub(super) fn emit_basic(
                 )
             })?;
             inserts.extend(extra);
+            if let Some(replicated) = system.replicated {
+                inserts.extend(system_replication_inserts(
+                    body,
+                    system.name,
+                    replicated,
+                    path,
+                    source,
+                    &mapping,
+                    f.body.start,
+                )?);
+            }
         }
-        inserts.sort_by_key(|insertion| insertion.offset);
+        sort_instrumentation(&mut inserts);
         let mut body_text = body.to_owned();
         for insertion in inserts.iter().rev() {
             let mapped = mapping.get(insertion.offset).copied().unwrap_or(f.body.end);
-            body_text.insert_str(insertion.offset, &insertion.text);
+            let end = insertion.replace_end.unwrap_or(insertion.offset);
+            body_text.replace_range(insertion.offset..end, &insertion.text);
             mapping.splice(
-                insertion.offset..insertion.offset,
+                insertion.offset..end,
                 std::iter::repeat_n(mapped, insertion.text.len()),
             );
         }
@@ -664,8 +734,12 @@ pub(super) fn emit_basic(
     let alias_prologue = alias
         .map(|alias| format!("local {alias} = {name}; "))
         .unwrap_or_default();
+    let replication_prologue = replication.map(|(replicated, require)| {
+        let fields = replicated.fields.iter().map(|field| format!("{:?}", field.name)).collect::<Vec<_>>().join(", ");
+        format!("local __mint_Rep = {require}; __mint_Rep.describe({}, {:?}, {{ {fields} }}, {}); {name}.__repId = {}; {name}.__mint_repmark = __mint_Rep.mark({name}); ", replicated.id, replicated.qualified_name, replicated.rate, replicated.id)
+    }).unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{import_prologue}{signal_prologue}{maid_prologue}local {name} = {{}} :: any; {alias_prologue}{signal_init}{maid_init}{forwards}"
+        "{service_prologue}{import_prologue}{signal_prologue}{maid_prologue}local {name} = {{}} :: any; {alias_prologue}{signal_init}{maid_init}{forwards}{replication_prologue}"
     );
     out.insert_str(insert, &prologue);
     mapping.splice(insert..insert, std::iter::repeat_n(insert, prologue.len()));
@@ -796,8 +870,11 @@ pub(super) fn emit_basic(
     let alias_type = alias
         .map(|alias| format!("\nexport type {alias} = {name}"))
         .unwrap_or_default();
+    let registration = replication
+        .map(|(replicated, _)| format!("\n__mint_Rep.registerSingleton({}, {name})", replicated.id))
+        .unwrap_or_default();
     let end = format!(
-        "\nexport type {name} = {{ {public} }}{alias_type}{cleanup}{lifecycle}{connections}{init}\nreturn {name} :: {name}\n"
+        "\nexport type {name} = {{ {public} }}{alias_type}{cleanup}{lifecycle}{connections}{registration}{init}\nreturn {name} :: {name}\n"
     );
     out.push_str(&end);
     mapping.extend(std::iter::repeat_n(source.len(), end.len()));
@@ -812,8 +889,20 @@ mod tests {
         let source = "--!strict\nextends System\nvar count: number = 1\nprivate func Bump()\n    count += 1\nend\nfunc Add(value: number)\n    Bump()\n    count += value\nend\nfunc _init()\n    Add(2)\nend\n";
         let path = Path::new("Score.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let (output, offsets) =
-            emit_basic(path, source, &class, &[], &[], None, None, &[], &[], false).unwrap();
+        let (output, offsets) = emit_basic(
+            path,
+            source,
+            &class,
+            &[],
+            &[],
+            None,
+            None,
+            &[],
+            &[],
+            false,
+            None,
+        )
+        .unwrap();
         for fragment in [
             "Score.count = 1",
             "function Bump()",
@@ -859,6 +948,7 @@ mod tests {
             &[],
             &[],
             false,
+            None,
         )
         .unwrap();
         assert!(output.contains("local Players = game:GetService(\"Players\")"));
@@ -892,6 +982,7 @@ mod tests {
             &[],
             &[],
             false,
+            None,
         )
         .unwrap();
         assert!(
@@ -929,6 +1020,7 @@ mod tests {
             &[],
             &enums,
             false,
+            None,
         )
         .unwrap_err();
         assert_eq!(
@@ -952,7 +1044,8 @@ mod tests {
                 None,
                 &[],
                 &enums,
-                false
+                false,
+                None
             )
             .is_ok()
         );
@@ -973,6 +1066,7 @@ mod tests {
             &[],
             &[],
             false,
+            None,
         )
         .unwrap();
         assert!(output.contains("local Score = Internal;"));
@@ -996,6 +1090,7 @@ mod tests {
             &[],
             &[],
             false,
+            None,
         )
         .unwrap_err();
         assert_eq!(
@@ -1023,6 +1118,7 @@ mod tests {
             &[],
             &enums,
             false,
+            None,
         )
         .unwrap();
         assert!(output.contains("__mint_old :: Phase"), "{output}");
@@ -1048,6 +1144,7 @@ mod tests {
                 &[],
                 &[],
                 false,
+                None,
             )
             .unwrap_err();
             assert!(matches!(error.0[0].code, "MINT0101" | "MINT0311"));
@@ -1070,8 +1167,20 @@ mod tests {
         ] {
             let path = Path::new("Score.mint");
             let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-            let errors = emit_basic(path, source, &class, &[], &[], None, None, &[], &[], false)
-                .unwrap_err();
+            let errors = emit_basic(
+                path,
+                source,
+                &class,
+                &[],
+                &[],
+                None,
+                None,
+                &[],
+                &[],
+                false,
+                None,
+            )
+            .unwrap_err();
             assert_eq!(errors.0[0].code, "MINT0311");
             assert_eq!(
                 (errors.0[0].span.line, errors.0[0].span.column),
@@ -1084,8 +1193,20 @@ mod tests {
         let source = "extends System\nvar count: number = 1\nlocal function helper()\n    return count\nend\n";
         let path = Path::new("Score.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
-        let error =
-            emit_basic(path, source, &class, &[], &[], None, None, &[], &[], false).unwrap_err();
+        let error = emit_basic(
+            path,
+            source,
+            &class,
+            &[],
+            &[],
+            None,
+            None,
+            &[],
+            &[],
+            false,
+            None,
+        )
+        .unwrap_err();
         assert_eq!(error.0[0].code, "MINT0310");
         assert_eq!((error.0[0].span.line, error.0[0].span.column), (4, 12));
     }
@@ -1144,6 +1265,7 @@ mod tests {
                 name: "Other",
                 fields: vec!["hp".into()],
                 enum_fields: vec![],
+                replicated: None,
             }];
             let (output, _) = emit_basic(
                 path,
@@ -1164,6 +1286,7 @@ mod tests {
                 if name == "cross" { &systems } else { &[] },
                 &[],
                 false,
+                None,
             )
             .unwrap();
             std::fs::write(Path::new(&dir).join(format!("{name}.luau")), output).unwrap();

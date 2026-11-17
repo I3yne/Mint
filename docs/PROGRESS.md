@@ -1851,8 +1851,8 @@ replicated singleton support is not implemented. No T2 full gate before acceptan
 
 ### T2 focused checklist (in progress)
 - [x] 1. Version replication IR and add collision-safe singleton metadata/reserved ids without changing ordinary class semantics.
-- [ ] 2. Runtime singleton registration, unique ids, singleton-first snapshots, pre-flush and multi-client race controls.
-- [ ] 3. Server System registration and static write instrumentation, including cross-class writes and debug auditing.
+- [x] 2. Runtime singleton registration, unique ids, singleton-first snapshots, pre-flush and multi-client race controls.
+- [x] 3. Server System registration and static write instrumentation, including cross-class writes and debug auditing.
 - [ ] 4. Client singleton facade at require time, defaults, readiness/signals, debug read/write protection and MINT1209.
 - [ ] 5. Generated debug/release server + two-client/late-join e2e, both analyzer solvers, goldens, docs and mutation controls.
 
@@ -1906,3 +1906,21 @@ analysis in a built project and retain targeted mutation script, then tick sub-s
 Open: facade and compiler integration incomplete; no T2 gate before acceptance.
 Toolchain restored via offline bootstrap, Lune 0.10.5/Rojo 7.7.0 fallback and
 luau-lsp 1.70.1 source build; cargo target /tmp/mint-target, jobs=1.
+
+T2 sub-step 2 completed: mapped combat Replication runtime analyzed clean with
+both Luau solvers, independent client and late-join tests pass in both modes,
+mutation controls detect id/order/pre-flush/Ready/chunk regressions, and shared
+batch fast path remains for ordinary steady-state updates. Starting sub-step 3:
+server System registration and lexically scoped static write instrumentation.
+
+Resume point: T2 sub-step 4 (client singleton facade); sub-step 3 last complete.
+Generated server Systems describe/register before _init and instrument scalar,
+indexed table and mutating-call writes, including writes from ordinary classes
+and other Systems, lexical shadow controls, reactive combination, explicit
+replicate(items), and debug alias auditing. Debug/release actual generated server
++ actual runtime/client tests pass (696 checks); own/cross/explicit/System marker
+mutations fail; generated Roblox server modules analyze in both solvers excluding
+known SignalPlus diagnostics. Targeted core System/replication tests pass.
+Next: implement eager singleton facade/spec/signals/readiness/defaults/debug proxy,
+Startup-before-runtime tests, and client direct-write MINT1209. Open: generic
+instance facade is still emitted for singleton; T2 acceptance and full gate pending.

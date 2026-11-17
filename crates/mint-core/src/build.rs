@@ -1054,6 +1054,7 @@ pub fn build_report_with_mode(
                         .map(|field| field.name.clone())
                         .collect(),
                     enum_fields,
+                    replicated: replicated.for_class(name),
                 })
             })
             .collect::<Vec<_>>();

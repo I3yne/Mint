@@ -1090,6 +1090,101 @@ for _, isDebug in { false, true } do
     end
 end
 
+if process.env.MINT_SINGLETON_PROJECT then
+    print("R3 generated server singleton writes use actual runtime")
+    local dir = process.env.MINT_SINGLETON_PROJECT
+    local isDebug = process.env.MINT_SINGLETON_MODE == "debug"
+    local server, env = loadRuntime(true, isDebug)
+    server.reset()
+    server.setDebug(isDebug)
+    local worldText = fs.readFile(dir .. "/out/server/World.luau")
+    local workerText = fs.readFile(dir .. "/out/server/Worker.luau")
+    local mutation = process.env.MINT_SINGLETON_MUTATION
+    if mutation == "own" or mutation == "cross" or mutation == "explicit" then
+        local text = if mutation ~= "cross" then worldText else workerText
+        local count
+        local bit = if mutation == "explicit" then "1" else "0"
+        if mutation == "explicit" then
+            text, count = string.gsub(text, "do %(%s*World%s*::%s*any%s*%)%.__mint_repmark%(World,%s*1%) end\nend", "do tostring(World) end\nend", 1)
+        else
+            text, count = string.gsub(text, "%(%s*World%s*::%s*any%s*%)%.__mint_repmark%(World,%s*" .. bit .. "%)", "tostring(World)")
+        end
+        assert(count == 1, "mark mutation must replace exactly one generated write")
+        if mutation ~= "cross" then worldText = text else workerText = text end
+    end
+    local worldChunk = assert(loadstring(worldText, "@World.generated"))
+    setfenv(worldChunk, setmetatable({ require = function(path)
+        if string.find(path, "Replication", 1, true) then return server end
+        if string.find(path, "Signal", 1, true) then return env.signal end
+        error("unexpected World require: " .. path)
+    end }, { __index = getfenv() }))
+    local World = worldChunk()
+    equal(World.score, 2, "generated singleton init ran before replication start")
+    equal(World.__mintReplicated, 4294967296 + 3714116915, "generated singleton has reserved id")
+    server.start({ chunk = 50, audit = 0 })
+    server.flush()
+    local player = {}
+    local remote = env.remote()
+    remote.onServerEvent(player)
+    local client = loadRuntime(false, isDebug)
+    client.reset()
+    client.describe(3714116915, "World", { "score", "items" }, 20)
+    for _, msg in remote.sent do client.apply(msg.ops) end
+    local replica = client.getById(World.__mintReplicated)
+    equal(replica.score, 2, "generated singleton snapshot contains _init write")
+    local signalCount = 0
+    World.ScoreChanged:Connect(function() signalCount += 1 end)
+    local before = #remote.sent
+    World.Add()
+    server.flush()
+    equal(#remote.sent, before + 1, "own System write sends update")
+    local own = remote.sent[#remote.sent].ops
+    equal(own[3], 3, "own scalar and table fields both marked")
+    client.apply(own)
+    equal(replica.score, 3, "own scalar write arrives on client")
+    local workerChunk = assert(loadstring(workerText, "@Worker.generated"))
+    setfenv(workerChunk, setmetatable({ require = function(path)
+        if string.find(path, "World", 1, true) then return World end
+        if string.find(path, "Object", 1, true) then return { Destroy = function() end, HasTag = function() end } end
+        error("unexpected Worker require: " .. path)
+    end }, { __index = getfenv() }))
+    local Worker = workerChunk()
+    before = #remote.sent
+    Worker.Run()
+    server.flush()
+    equal(#remote.sent, before + 1, "cross-class write sends update")
+    local cross = remote.sent[#remote.sent].ops
+    equal(cross[3], 3, "cross scalar and table fields both marked")
+    client.apply(cross)
+    equal(replica.score, 5, "cross scalar write arrives on client")
+    equal(signalCount, 2, "reactive and replication instrumentation both run")
+    before = #remote.sent
+    Worker.Shadow()
+    server.flush()
+    equal(#remote.sent, before, "lexically shadowed World does not mark singleton")
+    World.AliasWrite()
+    server.flush()
+    equal(#remote.sent, before + 1, "explicit replicate marks aliased table write")
+    local helperText = fs.readFile(dir .. "/out/server/Helper.luau")
+    if mutation == "system" then
+        local count
+        helperText, count = string.gsub(helperText, "%(%s*World%s*::%s*any%s*%)%.__mint_repmark%(World,%s*0%)", "tostring(World)")
+        assert(count == 1, "System marker mutation must apply")
+    end
+    local helperChunk = assert(loadstring(helperText, "@Helper.generated"))
+    setfenv(helperChunk, setmetatable({ require = function(path)
+        if string.find(path, "World", 1, true) then return World end
+        error("unexpected Helper require: " .. path)
+    end }, { __index = getfenv() }))
+    local Helper = helperChunk()
+    before = #remote.sent
+    Helper.Run()
+    server.flush()
+    equal(#remote.sent, before + 1, "cross-System write sends update")
+    World.score = 42 -- alias/dynamic write: no generated marker
+    equal(server.audit(), if isDebug then 1 else 0, "debug auditor catches uninstrumented singleton alias write")
+end
+
 print(string.format("%d checks, %d failed", checks, failures))
 if failures > 0 then
     error(string.format("%d replication checks failed", failures))

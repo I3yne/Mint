@@ -648,6 +648,89 @@ pub struct ReactiveSystem<'a> {
     pub name: &'a str,
     pub fields: Vec<String>,
     pub enum_fields: Vec<(String, String)>,
+    pub replicated: Option<&'a crate::replication::ReplicatedClass>,
+}
+
+/// Insert line-preserving marks for statically resolved System writes.
+fn system_replication_inserts(
+    body: &str,
+    root: &str,
+    replicated: &crate::replication::ReplicatedClass,
+    path: &Path,
+    source: &str,
+    mapping: &[usize],
+    fallback: usize,
+) -> Result<Vec<crate::body::reactive::Insertion>> {
+    let names = replicated
+        .fields
+        .iter()
+        .map(|field| field.name.clone())
+        .collect::<Vec<_>>();
+    let writes = crate::body::replication::collect_for_root(body, &names, root);
+    let mut inserts = vec![];
+    for (unique, write) in writes.into_iter().enumerate() {
+        if write.multiple {
+            let at = mapping.get(write.start).copied().unwrap_or(fallback);
+            return Err(err(
+                path,
+                source,
+                Span::new(source, at, at + 1),
+                "MINT1207",
+                "multiple assignment to a replicated field is unsupported",
+                "split it into separate assignments",
+            ));
+        }
+        let bit = replicated
+            .fields
+            .iter()
+            .find(|field| field.name == write.field)
+            .unwrap()
+            .index;
+        let mark = format!("({root} :: any).__mint_repmark({root}, {bit})");
+        if write.form == crate::body::replication::WriteForm::Direct {
+            let mut old = format!("__mint_repold{unique}");
+            while body.contains(&old) {
+                old.push('_');
+            }
+            inserts.push(crate::body::reactive::Insertion {
+                offset: write.start,
+                text: format!("do local {old} = {root}.{}; ", write.field),
+                replace_end: None,
+            });
+            inserts.push(crate::body::reactive::Insertion {
+                offset: write.end,
+                text: format!("; if {root}.{} ~= {old} then {mark} end end", write.field),
+                replace_end: None,
+            });
+        } else {
+            inserts.push(crate::body::reactive::Insertion {
+                offset: write.start,
+                text: format!("do {mark} end; "),
+                replace_end: None,
+            });
+        }
+    }
+    Ok(inserts)
+}
+
+fn sort_instrumentation(inserts: &mut [crate::body::reactive::Insertion]) {
+    fn priority(text: &str) -> u8 {
+        if text.starts_with("do local __mint_repold") {
+            1
+        } else if text.starts_with("; if ") && text.contains("__mint_repmark") {
+            0
+        } else if text.starts_with("; if ") {
+            1
+        } else {
+            0
+        }
+    }
+    inserts.sort_by(|a, b| {
+        a.offset
+            .cmp(&b.offset)
+            .then_with(|| b.replace_end.is_some().cmp(&a.replace_end.is_some()))
+            .then_with(|| priority(&a.text).cmp(&priority(&b.text)))
+    });
 }
 
 pub struct Runtime<'a> {
@@ -734,6 +817,7 @@ pub fn compile_project(
             runtime.reactive_systems,
             runtime.enums,
             runtime.debug,
+            runtime.replicated.zip(runtime.replication_require),
         )?;
         return Ok((output, class, offsets));
     }
@@ -2025,6 +2109,17 @@ pub fn compile_project(
                     )
                 })?;
                 inserts.extend(system_inserts);
+                if let Some(replicated) = system.replicated {
+                    inserts.extend(system_replication_inserts(
+                        rewritten_body,
+                        system.name,
+                        replicated,
+                        path,
+                        source,
+                        &body_map,
+                        f.body.start,
+                    )?);
+                }
             }
         }
         if let Some(replicated) = runtime.as_ref().and_then(|runtime| runtime.replicated) {
@@ -2122,11 +2217,7 @@ pub fn compile_project(
         // order is not guaranteed. Sorting by offset — with a replacement ahead
         // of anything else at the same offset — is what makes the reverse walk
         // below keep earlier offsets valid.
-        inserts.sort_by(|a, b| {
-            a.offset
-                .cmp(&b.offset)
-                .then_with(|| b.replace_end.is_some().cmp(&a.replace_end.is_some()))
-        });
+        sort_instrumentation(&mut inserts);
         let mut body_text = rewritten_body.to_owned();
         for insert in inserts.iter().rev() {
             let mapped = body_map.get(insert.offset).copied().unwrap_or(f.body.end);
@@ -3089,6 +3180,7 @@ mod tests {
             name: "Score",
             fields: vec!["hp".into()],
             enum_fields: vec![],
+            replicated: None,
         }];
         let imports = [Import {
             name: "Score",
