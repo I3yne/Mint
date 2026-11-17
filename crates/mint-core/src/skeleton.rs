@@ -16,6 +16,8 @@ pub struct ParsedClass {
     pub signal_ranges: Vec<Option<Range<usize>>>,
     pub passthrough: Vec<Range<usize>>,
     pub annotation_ranges: Vec<Range<usize>>,
+    /// Original lines occupied by `requires` declarations (not runtime members).
+    pub requirement_ranges: Vec<Range<usize>>,
 }
 #[derive(Debug)]
 pub struct FieldDecl {
@@ -291,6 +293,7 @@ pub fn parse_class_with_plugins(
     let mut pending_annotations: Vec<String> = Vec::new();
     let mut pending_args = std::collections::BTreeMap::new();
     let mut annotation_ranges = Vec::new();
+    let mut requirement_ranges = Vec::new();
     while i < ts.len() {
         let start = i;
         let current_line = ts[i].span.line;
@@ -418,6 +421,136 @@ pub fn parse_class_with_plugins(
                 "invalid modifier order",
                 "use annotations, private, static, reactive, then var or func",
             ));
+        }
+        if kind == "requires" {
+            if !modifiers.is_empty() || !annotations.is_empty() {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[start].span.clone(),
+                    "requirements cannot have modifiers or annotations",
+                    "write requires var or requires func",
+                ));
+            }
+            let rest = &ts[i + 1..line_stop];
+            if rest.len() < 2
+                || !matches!(rest[0].text, "var" | "func")
+                || !valid_identifier(rest[1].text)
+            {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "invalid component requirement",
+                    "write requires var name: Type or requires func name(...)",
+                ));
+            }
+            let name = rest[1].text;
+            if !names.insert(name.to_owned()) {
+                return Err(diag(
+                    path,
+                    source,
+                    rest[1].span.clone(),
+                    format!("duplicate member '{name}'"),
+                    "rename one declaration",
+                ));
+            }
+            let (requirement_kind, type_name, params, returns) = if rest[0].text == "var" {
+                if rest.len() < 4
+                    || rest[2].text != ":"
+                    || rest[3..].iter().any(|token| token.text == "=")
+                {
+                    return Err(diag(
+                        path,
+                        source,
+                        rest[0].span.clone(),
+                        "required field needs a type and no initializer",
+                        "write requires var name: Type",
+                    ));
+                }
+                (
+                    crate::schema::RequirementKind::Var,
+                    Some(text(source, &rest[3..])),
+                    vec![],
+                    None,
+                )
+            } else {
+                if rest.len() < 4 || rest[2].text != "(" {
+                    return Err(diag(
+                        path,
+                        source,
+                        rest[0].span.clone(),
+                        "required function needs a signature",
+                        "write requires func name(args): ReturnType",
+                    ));
+                }
+                let mut depth = 0usize;
+                let mut close = None;
+                for (pos, token) in rest.iter().enumerate().skip(2) {
+                    match token.text {
+                        "(" => depth += 1,
+                        ")" => {
+                            depth -= 1;
+                            if depth == 0 {
+                                close = Some(pos);
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let close = close.ok_or_else(|| {
+                    diag(
+                        path,
+                        source,
+                        rest[2].span.clone(),
+                        "unterminated required function",
+                        "close the parameter list",
+                    )
+                })?;
+                let params = parameters(path, source, &rest[3..close])?;
+                if params
+                    .iter()
+                    .any(|param| param.type_name.is_none() || param.default.is_some())
+                {
+                    return Err(diag(
+                        path,
+                        source,
+                        rest[0].span.clone(),
+                        "required function parameters must have types and no defaults",
+                        "write requires func name(arg: Type)",
+                    ));
+                }
+                let returns = if close + 1 == rest.len() {
+                    None
+                } else if rest[close + 1].text == ":" && close + 2 < rest.len() {
+                    Some(text(source, &rest[close + 2..]))
+                } else {
+                    return Err(diag(
+                        path,
+                        source,
+                        rest[close].span.clone(),
+                        "invalid required function return type",
+                        "write requires func name(...): Type",
+                    ));
+                };
+                (crate::schema::RequirementKind::Func, None, params, returns)
+            };
+            header
+                .schema
+                .requirements
+                .push(crate::schema::ComponentRequirement {
+                    name: name.to_owned(),
+                    kind: requirement_kind,
+                    type_name,
+                    params,
+                    returns,
+                    line: current_line,
+                    column: rest[1].span.column,
+                });
+            requirement_ranges.push(ts[start].span.start..line_end(source, ts[start].span.start));
+            i = line_stop;
+            continue;
         }
         if kind == "var" {
             if i + 1 >= line_stop || !valid_identifier(ts[i + 1].text) {
@@ -905,12 +1038,88 @@ pub fn parse_class_with_plugins(
         signal_ranges,
         passthrough,
         annotation_ranges,
+        requirement_ranges,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn component_requirements_keep_signatures_and_source_spans() {
+        let source = "extends Component\nclassName Health\nrequires var owner: Instance?\nrequires func Die(reason: string, force: boolean): boolean\nvar hp: number = 100\nfunc TakeDamage(amount: number)\n    hp -= amount\nend\n";
+        let class = parse_class(Path::new("Health.mint"), source, Some(Side::Shared)).unwrap();
+        assert!(class.header.schema.is_component());
+        let reqs = &class.header.schema.requirements;
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(
+            (
+                reqs[0].name.as_str(),
+                reqs[0].kind,
+                reqs[0].type_name.as_deref(),
+                reqs[0].line,
+                reqs[0].column
+            ),
+            (
+                "owner",
+                crate::schema::RequirementKind::Var,
+                Some("Instance?"),
+                3,
+                14
+            )
+        );
+        assert_eq!(
+            (
+                reqs[1].name.as_str(),
+                reqs[1].kind,
+                reqs[1].returns.as_deref(),
+                reqs[1].line,
+                reqs[1].column
+            ),
+            (
+                "Die",
+                crate::schema::RequirementKind::Func,
+                Some("boolean"),
+                4,
+                15
+            )
+        );
+        assert_eq!(reqs[1].params.len(), 2);
+        assert_eq!(reqs[1].params[0].type_name.as_deref(), Some("string"));
+        assert_eq!(
+            &source[class.requirement_ranges[0].clone()],
+            "requires var owner: Instance?"
+        );
+        assert_eq!(
+            class.header.schema.fields.len(),
+            1,
+            "requirements are not own fields"
+        );
+        assert_eq!(
+            class.header.schema.methods.len(),
+            1,
+            "requirements are not own methods"
+        );
+    }
+
+    #[test]
+    fn malformed_component_requirements_report_the_declaration() {
+        for declaration in [
+            "requires var owner",
+            "requires var owner: number = 2",
+            "requires func Die(",
+            "requires func Die(arg)",
+            "requires func Die(x: number = 1)",
+        ] {
+            let source = format!("extends Component\n{declaration}\n");
+            let errors =
+                parse_class(Path::new("Health.mint"), &source, Some(Side::Shared)).unwrap_err();
+            assert_eq!(errors.0[0].code, "MINT0101", "{declaration}: {errors:?}");
+            assert_eq!(errors.0[0].span.line, 2);
+        }
+    }
+
     #[test]
     fn system_class_model_has_effectively_static_members() {
         let source = "extends System\nclassName Clock\nvar count: number = 0\nprivate var hidden: number = 1\nstatic reactive var elapsed: number = 0\nfunc Tick()\nend\nprivate func Helper()\nend\nsignal Changed(value: number)\n";

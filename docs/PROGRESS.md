@@ -1962,3 +1962,26 @@ plan section and dependent decisions, write a focused T3 checklist, then impleme
 component parser/model before runtime/codegen. Open: T1 client-disconnect cleanup
 and T2 real Studio network/timing probes remain unverified; no T3 full gate before
 T3 acceptance.
+
+### T3 focused checklist (in progress)
+- [x] 1. Parse/model `use` (names and paths) and `requires var/func`, preserving declaration spans and line mapping; distinguish Component mixins from tagged binding.
+- [ ] 2. Resolve component graph (depth/cycles), host/parent/component collisions and typed requirements; reject construction, replication and writes to host-replicated requirements per D099.
+- [ ] 3. Component module emitter with scoped defaults, private mangling, reactive/signals, hooks and own source maps.
+- [ ] 4. `Mint.use` runtime flattening and host constructor/scheduler/lifecycle integration, ordered hooks and intersection types.
+- [ ] 5. Debug/release Lune e2e, mapped tracebacks, both analyzers and goldens; diagnostic fixtures, mutation controls, docs.
+
+Resume point: T3 sub-step 1; T2 completed with full gate. Last finished: read T3
+section 5.1 and D098/D099. Next: inspect header/skeleton/schema parser and build
+focused parser/model with targeted tests. Open: Component implementation absent,
+T1/T2 Studio probes unrun; no T3 full gate before acceptance.
+
+Resume point: T3 sub-step 2 (component graph and use-site validation); sub-step 1
+last complete. Header parser records ordered component name/relative-path uses
+with source line/column; Component requirements preserve typed var/function
+signatures and exact source ranges without becoming own fields or methods.
+Malformed declarations and serialization controls pass; path and requirement-type
+mutations fail. This is parsing/model only: no component graph resolution or
+emission exists yet, and `requires` context validation belongs to sub-step 2.
+Next: resolve name/path use edges and depth/cycles, validate typed requirements,
+collisions, construction and host-replicated writes under D099. No T3 full gate
+until its acceptance criteria are met.

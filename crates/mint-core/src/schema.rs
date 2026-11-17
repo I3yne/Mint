@@ -20,6 +20,10 @@ pub struct ClassSchema {
     pub tracked_tags: Vec<String>,
     pub annotations: Vec<String>,
     pub annotation_args: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<ComponentUse>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requirements: Vec<ComponentRequirement>,
     /// Wire class key when this class replicates; absent otherwise.
     #[serde(rename = "replicationId", skip_serializing_if = "Option::is_none")]
     pub replication_id: Option<u32>,
@@ -35,6 +39,10 @@ impl ClassSchema {
     /// annotation validation can still distinguish what the author wrote.
     pub fn is_system(&self) -> bool {
         self.parent == "System"
+    }
+
+    pub fn is_component(&self) -> bool {
+        self.parent == "Component"
     }
 
     pub fn field_is_static(&self, field: &Field) -> bool {
@@ -59,6 +67,8 @@ impl ClassSchema {
             tracked_tags: vec![],
             annotations: vec![],
             annotation_args: Default::default(),
+            components: vec![],
+            requirements: vec![],
             replication_id: None,
             fields: vec![],
             methods: vec![],
@@ -68,6 +78,39 @@ impl ClassSchema {
         }
     }
 }
+/// A component reference, preserving its site for graph diagnostics.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentUse {
+    pub target: String,
+    pub is_path: bool,
+    pub line: usize,
+    pub column: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RequirementKind {
+    Var,
+    Func,
+}
+
+/// A host-provided field or function used by a separately compiled component.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentRequirement {
+    pub name: String,
+    pub kind: RequirementKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub type_name: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<Parameter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub returns: Option<String>,
+    pub line: usize,
+    pub column: usize,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Parameter {
     pub name: String,

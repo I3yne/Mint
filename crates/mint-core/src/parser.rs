@@ -144,10 +144,10 @@ pub fn parse_header_with_plugins(
                 ("side", &line[1..])
             } else if matches!(
                 first,
-                "extends" | "className" | "name" | "tags" | "service" | "pooled"
+                "extends" | "className" | "name" | "tags" | "service" | "pooled" | "use"
             ) && (line.len() == 1
                 || (first == "pooled" && line[1].text.parse::<usize>().is_ok())
-                || (first == "extends"
+                || (matches!(first, "extends" | "use")
                     && matches!(line[1].kind, full_moon::tokenizer::TokenKind::StringLiteral))
                 || (first != "pooled" && valid_identifier(line[1].text)))
             {
@@ -253,6 +253,51 @@ pub fn parse_header_with_plugins(
                     "write names separated by commas",
                 ),
             },
+            "use" => {
+                if args.is_empty() || args.len().is_multiple_of(2) {
+                    error(
+                        "'use' expects a comma-separated component list".into(),
+                        "write use Health, Movement or a relative path string",
+                    );
+                } else {
+                    let mut references = Vec::new();
+                    let mut valid = true;
+                    for (index, token) in args.iter().enumerate() {
+                        if index % 2 == 1 {
+                            valid &= token.text == ",";
+                            continue;
+                        }
+                        let is_path = token.kind == full_moon::tokenizer::TokenKind::StringLiteral;
+                        if !is_path && !valid_identifier(token.text) {
+                            valid = false;
+                            break;
+                        }
+                        let target = if is_path {
+                            token.text.trim_matches(['\"', '\'']).to_owned()
+                        } else {
+                            token.text.to_owned()
+                        };
+                        if target.is_empty() || (is_path && target.contains('\\')) {
+                            valid = false;
+                            break;
+                        }
+                        references.push(crate::schema::ComponentUse {
+                            target,
+                            is_path,
+                            line: token.span.line,
+                            column: token.span.column,
+                        });
+                    }
+                    if valid {
+                        schema.components = references;
+                    } else {
+                        error(
+                            "invalid component list".into(),
+                            "write names or relative path strings separated by commas",
+                        );
+                    }
+                }
+            }
             "pooled" => {
                 header.pooled = true;
                 if args.is_empty() {
@@ -315,6 +360,42 @@ fn parse_name_list(tokens: &[&Token<'_>]) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn component_use_header_records_names_paths_and_sites() {
+        let source =
+            "extends Object\nuse Health, \"./components/Movement.mint\"\nvar hp: number = 2\n";
+        let header = parse_header(Path::new("Hero.mint"), source, Some(Side::Shared)).unwrap();
+        assert_eq!(header.schema.components.len(), 2);
+        let a = &header.schema.components[0];
+        let b = &header.schema.components[1];
+        assert_eq!(
+            (&*a.target, a.is_path, a.line, a.column),
+            ("Health", false, 2, 5)
+        );
+        assert_eq!(
+            (&*b.target, b.is_path, b.line, b.column),
+            ("./components/Movement.mint", true, 2, 13)
+        );
+        assert_eq!(
+            &source[header.member_offset..header.member_offset + 3],
+            "var"
+        );
+        let json = serde_json::to_value(&header.schema).unwrap();
+        assert_eq!(json["components"][1]["isPath"], true);
+        assert!(json.get("requirements").is_none());
+        for bad in [
+            "use\n",
+            "use Health,\n",
+            "use Health Movement\n",
+            "use \"\"\n",
+            "use Health,, Other\n",
+        ] {
+            let error = parse_header(Path::new("Hero.mint"), bad, Some(Side::Shared)).unwrap_err();
+            assert_eq!(error.0[0].code, "MINT0101", "{bad:?}");
+            assert_eq!((error.0[0].span.line, error.0[0].span.column), (1, 1));
+        }
+    }
+
     #[test]
     fn parses_headers_after_comments() {
         let source = "--!strict\n--[[ header ]]\n@server\nextends Character\nclassName Warrior\ntags Enemy, Boss\ndynamic tags\ntracked tags Enemy\nservice Players, RunService\npooled 100\nvar hp: number = 10\n";

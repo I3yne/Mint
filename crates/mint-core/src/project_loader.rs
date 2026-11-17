@@ -62,6 +62,7 @@ pub fn index_sources_with_plugins(
                 signal_ranges: vec![],
                 passthrough: vec![],
                 annotation_ranges: vec![],
+                requirement_ranges: vec![],
             }
         };
         // Reject instance-only System headers before resolving the builtin base.
