@@ -1790,3 +1790,13 @@ layers. Next: complete diagnostic code/line/column fixtures, analyzer-clean
 goldens in both solvers and end-to-end debug/release acceptance, including maps.
 Open: client Destroying at disconnect requires Studio confirmation; full T1 gate
 remains prohibited until all acceptance criteria, including docs, are met.
+
+Resume point: T1 sub-step 6 diagnostics, goldens and e2e; sub-step 5 last completed.
+Last finished: committed debug/release project goldens for server/client/shared
+Systems, ordinary handlers and enum data, covering private `_ready`, signals,
+reactive writes, expression/RunService/phase handlers, service and match. Both
+Luau solvers accept emitted files apart from known vendor diagnostics; `mint map`
+checks reactive, match and handler lines, and altered generated assignment fails
+the golden comparison. Next: real build diagnostic fixtures for MINT1401–1409
+with code/line/column and tracebacks, then finish T1 acceptance e2e. Open: Studio
+client destruction is unverified; full T1 gate remains pending.

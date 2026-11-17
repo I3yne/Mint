@@ -1,0 +1,28 @@
+local First = require("./First"); type First = First.First; local __mint_Object = require("../shared/Mint/Object"); local __mint_Schedule = require("../shared/Mint/MintSchedule"); local __mint_Scheduler = require("../shared/Mint/Scheduler"); __mint_Scheduler.configure(__mint_Schedule :: any); local Ticker = {} :: any; Ticker.__index = Ticker; Ticker.__mint = true; Ticker.Destroy = __mint_Object.Destroy; Ticker.HasTag = __mint_Object.HasTag;
+
+function Ticker.__on_Heartbeat_0(self: TickerInternal, deltaTime: number)
+    First.trace ..= "ticker,"
+end
+-- [mint] generated
+export type Ticker = { Destroy: (self: Ticker) -> (), HasTag: (self: Ticker, tag: string) -> boolean }
+type TickerInternal = Ticker & {  }
+local __mint_batch_0 = __mint_Scheduler.register("Heartbeat", 0, Ticker, "__on_Heartbeat_0", false, "Ticker")
+function Ticker.new(): Ticker
+    local self = (setmetatable({  } :: any, Ticker) :: any) :: TickerInternal
+    task.spawn(function()
+        if not __mint_Object.is(self) or rawget(self :: any, "__destroyed") then return end
+        __mint_Scheduler.add(__mint_batch_0, self)
+    end)
+    return self
+end
+function Ticker.is(obj: any): boolean
+    if type(obj) ~= "table" then return false end
+    local mt = getmetatable(obj) :: any
+    return mt == Ticker or (type(mt) == "table" and mt.__parent == Ticker)
+end
+function Ticker.cast(obj: any): Ticker?
+    if Ticker.is(obj) then return obj :: Ticker end
+    return nil
+end
+type TickerClass = { new: () -> Ticker, is: (obj: any) -> boolean, cast: (obj: any) -> Ticker?, Destroy: (self: Ticker) -> (), HasTag: (self: Ticker, tag: string) -> boolean }
+return Ticker :: TickerClass
