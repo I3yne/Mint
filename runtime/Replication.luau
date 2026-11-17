@@ -90,6 +90,7 @@ export type Stats = {
     desyncs: number,
     -- Server only. Players with sync state now (joined and not yet gone). Computed on
     -- each `stats()` call, so it is the live count, not a counter that can drift.
+    classes: {[string]: any},
     trackedPlayers: number,
     syncingPlayers: number,
     -- Players that left while their join snapshot was still in progress. Each one had
@@ -103,6 +104,30 @@ local folderName = "MintRemotes"
 local started = false
 
 -- Shared by both halves; a side only reads the half it runs.
+type ClassMeasure = { ops: number, values: number, bytes: number, flushMicros: number, applyMicros: number }
+local measurements: {[number]: ClassMeasure} = {}
+local objectClasses: {[number]: number} = {}
+local wallClock: () -> number = if type(time) == "function" then time else os.clock
+local measurementStart = wallClock()
+
+-- Estimate serialized value sizes, not Roblox's actual compressed wire bytes.
+local function estimate(value: any, depth: number): number
+    local kind = typeof(value)
+    if kind == "number" then return 8 end
+    if kind == "boolean" then return 1 end
+    if kind == "string" then return #value + 4 end
+    if kind == "Vector2" then return 8 end
+    if kind == "Vector3" then return 12 end
+    if kind == "CFrame" then return 48 end
+    if kind == "Color3" then return 12 end
+    if kind == "table" and depth < 8 then
+        local size = 4
+        for key, inner in value do size += estimate(key, depth + 1) + estimate(inner, depth + 1) end
+        return size
+    end
+    return 0
+end
+
 local specs: { [number]: ClassSpec } = {}
 local specById: { [number]: ClassSpec } = {}
 local remote: any = nil
@@ -120,6 +145,7 @@ local stats: Stats = {
     audits = 0,
     desyncs = 0,
     trackedPlayers = 0,
+    classes = {},
     syncingPlayers = 0,
     droppedWhileSyncing = 0,
 }
@@ -265,6 +291,21 @@ end
 local function sendPieces(player: any, pieces: { { any } })
     for _, piece in ipairs(pieces) do
         stats.batches += 1
+        local cursor = 1
+        while cursor <= #piece do
+            local op = piece[cursor]
+            local id = if op == CREATE then piece[cursor + 2] else piece[cursor + 1]
+            local classId = if op == CREATE then piece[cursor + 1] else objectClasses[id]
+            local count = if op == CREATE then popcount(bit32.band(piece[cursor + 3], bit32.bnot(piece[cursor + 4]))) elseif op == UPDATE then popcount(bit32.band(piece[cursor + 2], bit32.bnot(piece[cursor + 3]))) else 0
+            local length = if op == CREATE then 5 + count elseif op == UPDATE then 4 + count elseif op == DESTROY then 2 else 1
+            local metric = measurements[classId]
+            if metric and (op == CREATE or op == UPDATE or op == DESTROY) then
+                metric.ops += 1
+                metric.values += count
+                for index = cursor, cursor + length - 1 do metric.bytes += estimate(piece[index], 0) end
+            end
+            cursor += length
+        end
         remote:FireClient(player, piece)
     end
 end
@@ -325,6 +366,7 @@ end
 --- facade is the only thing that knows the key -- resolved no class at all
 --- (D088).
 function Replication.describe(id: number, name: string, fields: { string }, rate: number?)
+    if not measurements[id] then measurements[id] = { ops = 0, values = 0, bytes = 0, flushMicros = 0, applyMicros = 0 } end
     specs[id] = { id = id, name = name, fields = fields }
     specById[id] = specs[id]
     classRate[id] = rate or DEFAULT_RATE
@@ -379,6 +421,7 @@ local function registerRecord(object: any, spec: ClassSpec, objectId: number, si
         for index, field in record.class.fields do shadow[index] = snapshot(object[field]) end
     end
     byObject[object] = record
+    objectClasses[objectId] = spec.id
     registered[#registered + 1] = record
     dirtyQueue[#dirtyQueue + 1] = record
     stats.objects += 1
@@ -436,6 +479,7 @@ function Replication.unregister(object: any)
     if record.createSent then
         broadcastDestroy(record)
     end
+    objectClasses[record.id] = nil
 end
 
 ---------------------------------------------------------------------------
@@ -596,7 +640,10 @@ local function flushQueued(due: {[number]: boolean}?): (number, number)
             dirtyQueue[#dirtyQueue + 1] = record
         elseif not record.destroyed then
             if record.singleton and record.isNew then singletonCreate = true end
+            local before = os.clock()
             local piece = objectOps(record)
+            local metric = measurements[record.class.id]
+            if metric then metric.flushMicros += (os.clock() - before) * 1e6 end
             if piece then
                 for index = 1, #piece do
                     ops[#ops + 1] = piece[index]
@@ -1022,6 +1069,9 @@ function Replication.apply(ops: { any })
     local index = 1
     while index <= #ops do
         local op = ops[index]
+        local opStart, before = index, os.clock()
+        local oldEntry = replicaById[ops[index + 1]]
+        local metricId = if op == CREATE then ops[index + 1] else if oldEntry then oldEntry.spec.id else nil
         if op == CREATE then
             local classKey, id = ops[index + 1], ops[index + 2]
             local mask, nilMask = ops[index + 3], ops[index + 4]
@@ -1147,6 +1197,14 @@ function Replication.apply(ops: { any })
                 warn("Mint: unknown replication op " .. tostring(op))
             end
             break
+        end
+        local metric = measurements[metricId]
+        if metric and (op == CREATE or op == UPDATE or op == DESTROY) then
+            metric.ops += 1
+            local count = if op == CREATE then popcount(bit32.band(ops[opStart + 3], bit32.bnot(ops[opStart + 4]))) elseif op == UPDATE then popcount(bit32.band(ops[opStart + 2], bit32.bnot(ops[opStart + 3]))) else 0
+            metric.values += count
+            for slot = opStart, index - 1 do metric.bytes += estimate(ops[slot], 0) end
+            metric.applyMicros += (os.clock() - before) * 1e6
         end
     end
     flushSignals()
@@ -1356,7 +1414,27 @@ function Replication.stats(): Stats
     end
     copy.trackedPlayers = tracked
     copy.syncingPlayers = syncing
+    local elapsed = math.max(wallClock() - measurementStart, 0.000001)
+    local classes: {[string]: any} = {}
+    for id, metric in measurements do
+        local spec = specs[id]
+        if spec then
+            local objects = 0
+            if server then
+                for _, record in registered do if record.class.id == id and not record.destroyed then objects += 1 end end
+            else
+                local bucket: {[number]: Replica} = replicas[id] or {}
+                for _ in bucket do objects += 1 end
+            end
+            classes[spec.name] = { objects = objects, opsPerSecond = metric.ops / elapsed, valuesPerSecond = metric.values / elapsed, estimatedBytesPerSecond = metric.bytes / elapsed, flushMicros = metric.flushMicros, applyMicros = metric.applyMicros, elapsedSeconds = elapsed }
+        end
+    end
+    copy.classes = classes
     return copy
+end
+
+function Replication.report(): {[string]: any}
+    return Replication.stats().classes
 end
 
 function Replication.reset()
@@ -1380,6 +1458,9 @@ function Replication.reset()
     specById = {}
     classRate = {}
     classElapsed = {}
+    measurements = {}
+    objectClasses = {}
+    measurementStart = wallClock()
     if flushConnection then
         flushConnection:Disconnect()
         flushConnection = nil
@@ -1391,7 +1472,7 @@ function Replication.reset()
     stats = {
         objects = 0, batches = 0, ops = 0, values = 0,
         droppedForSyncing = 0, audits = 0, desyncs = 0,
-        trackedPlayers = 0, syncingPlayers = 0, droppedWhileSyncing = 0,
+        trackedPlayers = 0, syncingPlayers = 0, droppedWhileSyncing = 0, classes = {},
     }
     started = false
     remote = nil

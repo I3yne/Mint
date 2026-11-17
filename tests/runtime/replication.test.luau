@@ -80,7 +80,7 @@ end
 -- its own `require`, `script`, `warn` and `task`, so module state cannot leak
 -- between cases and every warning can be captured.
 local function loadRuntime(isServer, debug)
-    local state = { warnings = {}, fired = {} }
+    local state = { warnings = {}, fired = {}, now = 0 }
     local Services = (function()
         local chunk = assert(loadstring(fs.readFile("runtime/Services.luau"), "@Services"))
         setfenv(chunk, setmetatable({}, { __index = getfenv() }))
@@ -180,6 +180,7 @@ local function loadRuntime(isServer, debug)
                 assert(false, "unexpected require " .. name)
             end,
             task = Task,
+            time = function() return state.now end,
             warn = warnFn,
             -- Lune has no Instance global; the fake tree is what the runtime
             -- parents its remote into.
@@ -1492,6 +1493,34 @@ do
     server.register(newSlow); server.unregister(newSlow)
     table.clear(remote.sent); env.flush(0.5)
     equal(#remote.sent, 0, "destroy before due create suppresses both operations")
+end
+
+print("R3 replication measurement counts player sends and client apply")
+do
+    local server, env = loadRuntime(true, false)
+    server.describe(7, "Enemy", {"hp"}, 20)
+    server.start({audit = 0})
+    local remote = env.remote(); remote.onServerEvent({}); remote.onServerEvent({})
+    local object = setmetatable({hp = 10}, {__repId = 7})
+    server.register(object); server.flush()
+    env.now = 2
+    local report = server.report().Enemy
+    equal(report.objects, 1, "report counts live server objects")
+    equal(report.opsPerSecond, 1, "one create sent to two players over two seconds")
+    equal(report.valuesPerSecond, 1, "one value per create per player")
+    equal(report.estimatedBytesPerSecond, 48, "estimated create bytes include numeric header and value")
+    check(report.flushMicros >= 0 and report.applyMicros == 0, "server reports flush cost")
+    server.unregister(object)
+    equal(server.report().Enemy.objects, 0, "destroy updates object gauge")
+    local client, clientEnv = loadRuntime(false, true)
+    client.describe(7, "Enemy", {"hp"}, 20)
+    client.apply({1, 7, 11, 1, 0, 10}); client.apply({2, 11, 1, 0, 20})
+    clientEnv.now = 2
+    local cr = client.stats().classes.Enemy
+    equal(cr.objects, 1, "client report counts replicas")
+    equal(cr.opsPerSecond, 1, "client counts create and update")
+    equal(cr.estimatedBytesPerSecond, 44, "client estimates create plus update bytes")
+    check(cr.applyMicros >= 0, "client apply cost is recorded")
 end
 
 print(string.format("%d checks, %d failed", checks, failures))

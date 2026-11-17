@@ -2700,6 +2700,18 @@ measurement counters and printable report (actual per-player sends and snapshot,
 flush/apply costs, documented byte estimates), wall-time rates, config-driven
 debug reporting and tests; then Studio probe and docs before T6 acceptance/gate.
 
+Resume point: T6 sub-step 2 in progress; T5 gate passed. Added Replication.stats
+per-class object gauges and wall-time average ops/values/estimated bytes per
+second, accounting per-player actual sends including snapshots and client applies;
+report returns those class rows, with separately measured class encoding and
+client apply CPU micros. Byte estimator covers scalars, strings, Roblox values and
+bounded nested tables; documentation and report timer still missing. Targeted
+measurement test verifies 2-player multiplication and client application,
+737 replication checks pass, T5 binding check passes both analyzers, clippy clean.
+NEXT: test mixed/snapshot/destroy/report-clock edges and costs, implement validated
+replicationReport config and debug timer, document approximation, Studio probe;
+T6 acceptance/full gate remain outstanding.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
