@@ -512,10 +512,16 @@ mod binding_annotation_tests {
         assert!(header.schema.annotation_args["bind"].contains("Enemy"));
         assert_eq!(header.schema.side, crate::config::Side::Client);
         let result = crate::project_loader::index_sources_with_plugins(
-            &[(
-                "View.mint".into(),
-                "@client\n@bind(Enemy)\nclassName View\n".into(),
-            )],
+            &[
+                (
+                    "View.mint".into(),
+                    "@client\n@bind(Enemy)\nclassName View\n".into(),
+                ),
+                (
+                    "Enemy.mint".into(),
+                    "@server\nclassName Enemy\n@replicated var hp: number = 1\n".into(),
+                ),
+            ],
             None,
             &plugins,
         );

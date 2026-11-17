@@ -274,15 +274,6 @@ pub fn index_sources_with_plugins(
             if let Some(problem) = problem {
                 return Err(Diagnostic::error("MINT1501", path, source, span, problem, "use @client @bind(ReplicatedClass) on an unpooled Object with parameterless _init and no target member").into());
             }
-            return Err(Diagnostic::error(
-                "MINT0120",
-                path,
-                source,
-                span,
-                "@bind is not implemented yet",
-                "remove @bind until binding support is available",
-            )
-            .into());
         }
         // Validate composition-specific prohibitions before parent resolution:
         // the mixin base is compiler-owned and must not be mistaken for the
@@ -378,6 +369,52 @@ pub fn index_sources_with_plugins(
             index.mark_replica(index_of);
         }
         parsed.push(class);
+    }
+    // All classes are indexed now, so a binding may refer forward to its
+    // replicated server target. Keep valid views guarded until lowering exists.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        if !schema.annotations.iter().any(|a| a == "bind") {
+            continue;
+        }
+        let (path, source) = &inputs[id];
+        let span = class
+            .header
+            .annotation_ranges
+            .iter()
+            .find(|range| source[(*range).clone()].starts_with("@bind"))
+            .map(|range| Span::new(source, range.start, range.end))
+            .unwrap_or_default();
+        let target = schema.annotation_args["bind"].trim();
+        let valid = index.classes().iter().enumerate().any(|(target_id, item)| {
+            item.schema.class_name.as_deref() == Some(target)
+                && item.schema.side == Side::Server
+                && !item.schema.is_system()
+                && index.has_replicas(target_id)
+        });
+        if !valid {
+            return Err(Diagnostic::error(
+                "MINT1501",
+                path,
+                source,
+                span,
+                format!(
+                    "binding target '{}' is not a replicated server class",
+                    target
+                ),
+                "bind to a server Object class with replicated fields",
+            )
+            .into());
+        }
+        return Err(Diagnostic::error(
+            "MINT0120",
+            path,
+            source,
+            span,
+            "@bind is not implemented yet",
+            "remove @bind until binding support is available",
+        )
+        .into());
     }
     crate::owned::resolve(inputs, &mut parsed, &mut index)?;
     crate::component::resolve_uses(inputs, &parsed, &mut index)?;
@@ -2189,6 +2226,43 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.0[0].code, "MINT1501", "{text}");
         }
+    }
+
+    #[test]
+    fn binding_target_must_be_a_replicated_server_class() {
+        let plugins =
+            crate::plugins::PluginSet::load(std::path::Path::new("."), &["replication".into()])
+                .unwrap();
+        let view = input("View.mint", "@client\n@bind(Enemy)\nclassName View\n");
+        for target in [
+            None,
+            Some("@server\nclassName Enemy\n"),
+            Some("@client\nclassName Enemy\n@replicated var hp: number = 1\n"),
+            Some("@server\nextends System\nclassName Enemy\n@replicated var hp: number = 1\n"),
+        ] {
+            let mut inputs = vec![view.clone()];
+            if let Some(source) = target {
+                inputs.push(input("Enemy.mint", source));
+            }
+            assert_eq!(
+                index_sources_with_plugins(&inputs, Some(Side::Shared), &plugins)
+                    .unwrap_err()
+                    .0[0]
+                    .code,
+                "MINT1501"
+            );
+        }
+        let target = input(
+            "Enemy.mint",
+            "@server\nclassName Enemy\n@replicated var hp: number = 1\n",
+        );
+        assert_eq!(
+            index_sources_with_plugins(&[view, target], Some(Side::Shared), &plugins)
+                .unwrap_err()
+                .0[0]
+                .code,
+            "MINT0120"
+        );
     }
 
     #[test]

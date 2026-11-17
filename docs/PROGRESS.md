@@ -2539,6 +2539,15 @@ inject protected typed target before resolution, validate writes and inherited
 collisions; then implement constructor/registration and runtime before removing
 the guard. T5 acceptance/full gate outstanding; Studio postponed until T9.
 
+Resume point: T5 sub-step 1 in progress; T4 full gate passed. @bind now resolves
+forward references against the complete project index and rejects unknown,
+non-replicated, client-side and System targets with MINT1501; a valid replicated
+server target still reaches the temporary MINT0120 guard. Targeted binding and
+annotation tests and core clippy pass. NEXT: inject typed protected target and
+facade dependency, reject target writes and inherited conflicts, test them before
+implementing constructors, registration, lifecycle and removing guard. T5
+acceptance/full gate remain outstanding.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
