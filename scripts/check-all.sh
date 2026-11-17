@@ -58,6 +58,7 @@ if [[ -f scripts/check-replication.sh ]]; then bash scripts/check-replication.sh
 bash scripts/check-r3-component-spike.sh
 bash scripts/check-r3-component-runtime.sh
 bash scripts/check-r3-component-descriptors.sh
+bash scripts/check-r3-arena.sh
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
 # The probe's synchronisation, including the negative control that proves a fixed

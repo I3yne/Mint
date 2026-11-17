@@ -2277,6 +2277,15 @@ run as T3 acceptance remains incomplete. NEXT: add goldens and arena replicated
 host/function example; check guarded forms and inheritance/phase behavior, then
 close T3 checklist and full gate before starting T4.
 
+Resume point: T3 sub-step 2 in progress; sub-step 1 last complete. Generated
+debug/release component host/descriptor goldens are now compared in the targeted
+harness. Added examples/arena: replicated Enemy hp is read by Health and written
+through host SetHp; generated debug/release runtime tests verify the real host
+mark, unchanged value, cleanup, and removed-mark/direct-write controls. Added
+arena check to check-all. NEXT: verify remaining T3 acceptance, in particular
+guarded forms/inherited phases and map control, then run full milestone gate and
+immediately begin T4. No full T3 gate has run yet.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
