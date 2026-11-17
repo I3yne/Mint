@@ -59,6 +59,12 @@ fn binding_project_builds_in_both_modes() {
             }
         }
     }
+    fs::write(root.join("src/Hud.mint"), "@client\nclassName Hud\n@remote(to = all)\nstatic func Announce(text: string)\n print(text)\nend\n").unwrap();
+    build_report_with_mode(&root, BuildTarget::Roblox, Some(Mode::Debug)).unwrap();
+    let loader = fs::read_to_string(root.join("out/client/MintRemotes.luau")).unwrap();
+    assert!(loader.contains("__HudFacade.register"));
+    assert!(loader.contains("Binding.start()"));
+    assert_eq!(loader.matches("Binding.start()").count(), 1);
     if persistent.is_none() {
         fs::remove_dir_all(root).unwrap();
     }

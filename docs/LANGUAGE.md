@@ -232,6 +232,37 @@ supported; declare them on the host instead. This mixin is distinct from the
 
 Enable `plugins = input, component` in `mint.config`. Client-only `Input.bind(action, inputs, touchButton?)` accepts `{EnumItem}`, with `rebind`, `unbind`, `getBindings`, `touchButton`, `keyLabel`, `clear`, and action signals such as `on Input.Attack(pressed: boolean)`. An action's signal fires `true` once per observed press and `false` once per press that ends, so presses and releases always pair: binding emits nothing, a `Cancel` with no press behind it (unbind, focus loss, a `None` input) emits nothing, and rebind/unbind/clear while pressed emit one release before the binding goes away (D050). `@component("Tag")` on a class with public `_init(instance: Instance)` creates and destroys objects with CollectionService tags; `ComponentService.get(class, instance)` retrieves one. Plugin descriptors can add annotations, fields, modules and lifecycle templates; see `plugins/` and D036–D041. `@remote` and `@replicated` need `plugins = replication`; see the replicated fields section for the supported rules.
 
+## Client replica bindings
+
+With the `replication` plugin enabled, a client view can bind to each instance of
+a replicated server class:
+
+```luau
+@client
+@bind(Enemy)
+className EnemyView
+
+func _init()
+    print(target.Id)
+end
+on target.HpChanged(new, old)
+    print(new, old)
+end
+func _destroy()
+    print("view removed")
+end
+```
+
+`target` is a protected, typed replica; `_init` takes no arguments. Each replica
+gets one view, including replicas present before registration. Removal destroys
+the view and disconnects its managed handlers. Automatic bootstrap registers
+bindings before Startup and the replication Ready handshake. With
+`bootstrap = false`, call the client `MintRemotes.load()` to register and start
+bindings. Debug leak reports include live views. `MINT1501` reports invalid bind
+declarations and writes to the protected target. Binding views currently must be
+unpooled root Object classes without components; computed writes to `self` and
+escaping `self` are also rejected pending protected-field analysis (D112/D113).
+
 ## Remotes
 
 With `plugins = replication`, annotate a `static func` in a `@server` or `@client` class with `@remote`. The class's side decides the direction:

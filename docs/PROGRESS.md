@@ -2645,6 +2645,20 @@ repeatable script/controls and actual server two-client/late join Ready e2e,
 remote-loader coexistence, analyzer both modes, diagnostics/docs; T5 gate only
 after acceptance.
 
+Resume point: T5 acceptance audit in progress. Added repeatable T5 check script,
+source fixture for MINT1501, language docs and check-all wiring. The generated
+Lune fixture now uses a server Replication runtime and two client runtimes plus
+late joiner over a mocked RemoteEvent: client Startup registration precedes
+actual start/Ready, CREATE/UPDATE/DESTROY and snapshot work in debug/release,
+per-replica debug Destroyed fires, Changed handlers disconnect, live debug views
+appear in leak report. It also runs a real Mint Startup handler creating a view
+for a pre-existing replica. Ready, cleanup and debug Changed mutations fail.
+Existing remote loader coexistence is covered, as are both Roblox analyzers in
+both modes and constructor failure isolation; targeted checks/clippy pass.
+NEXT: final T5 acceptance audit (including goldens/remaining error and cleanup
+edge cases); only then full offline gate, immediately start T6 after pass.
+D112/D113 simplifications are listed below for post-T9 completion.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

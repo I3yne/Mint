@@ -61,6 +61,7 @@ bash scripts/check-r3-component-descriptors.sh
 bash scripts/check-r3-arena.sh
 bash scripts/check-r4-interface.sh
 bash scripts/check-r4-owned.sh
+bash scripts/check-r5-binding.sh
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
 # The probe's synchronisation, including the negative control that proves a fixed

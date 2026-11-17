@@ -115,3 +115,23 @@ fn t4_error_fixtures_pin_codes_and_locations() {
         );
     }
 }
+
+#[test]
+fn binding_error_fixture_pins_code_and_location() {
+    let plugins =
+        mint_core::plugins::PluginSet::load(Path::new("."), &["replication".into()]).unwrap();
+    let inputs = [(
+        PathBuf::from("View.mint"),
+        include_str!("fixtures/t5-errors/bad-side.mint").to_owned(),
+    )];
+    let error = project_loader::index_sources_with_plugins(&inputs, Some(Side::Shared), &plugins)
+        .unwrap_err();
+    assert_eq!(
+        (
+            error.0[0].code,
+            error.0[0].span.line,
+            error.0[0].span.column
+        ),
+        ("MINT1501", 2, 1)
+    );
+}
