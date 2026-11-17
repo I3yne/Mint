@@ -84,12 +84,22 @@ function Mint.class(name: string, parent: any?): any
     return class
 end
 
+-- Own a fresh marker table so subclass additions never mutate their parent.
+function Mint.implement(host: any, interfaces: {[string]: boolean})
+    local parent: any = rawget(host, "__parent")
+    local inherited: any = if parent then rawget(parent, "__implements") else nil
+    local markers: {[string]: boolean} = table.clone((rawget(host, "__implements") :: any) or inherited or {})
+    for name, enabled in interfaces do if enabled then markers[name] = true end end
+    host.__implements = markers
+end
+
 -- Compiler-generated component descriptors are installed once at host definition
 -- time. Calls are flattened into the host table; no per-method dispatch layer is
 -- added. Field initializers remain closures in the declaring module.
 function Mint.use(host: any, component: any)
     assert(type(host) == "table" and type(component) == "table", "Mint.use expects a host and component descriptor")
     for _, child in component.__components or {} do Mint.use(host, child) end
+    if component.__implements then Mint.implement(host, component.__implements) end
     if component.__tags and next(component.__tags) then
         local tags = table.clone((rawget(host, "__tags") :: any) or {})
         for tag in component.__tags do tags[tag] = true end

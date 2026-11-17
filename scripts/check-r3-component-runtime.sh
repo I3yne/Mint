@@ -14,3 +14,8 @@ if R3_COMPONENT_SCHEDULE_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/componen
 fi
 grep -F 'assertion failed' "$tmp/schedule-control.log" >/dev/null || { cat "$tmp/schedule-control.log" >&2; exit 1; }
 echo 'component scheduler-order mutation detected'
+if R4_INTERFACE_CONTROL=1 "$ROOT/tools/lune" run tests/runtime/component_composition.fixture.luau >"$tmp/interface-control.log" 2>&1; then
+  echo 'interface marker isolation control unexpectedly passed' >&2; exit 1
+fi
+grep -F 'subclass markers must not mutate parent' "$tmp/interface-control.log" >/dev/null || { cat "$tmp/interface-control.log" >&2; exit 1; }
+echo 'interface marker isolation mutation detected'

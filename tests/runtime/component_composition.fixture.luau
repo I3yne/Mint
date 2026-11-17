@@ -12,6 +12,11 @@ if process.env.R3_COMPONENT_SCHEDULE_CONTROL == "1" then
     source, count = string.gsub(source, "for event, callback in ownHandlers do(.-)table.insert%(list, callback%)", function(prefix) return "for event, callback in ownHandlers do" .. prefix .. "table.insert(list, 1, callback)" end)
     assert(count == 1, "scheduler-order control must apply once")
 end
+if process.env.R4_INTERFACE_CONTROL == "1" then
+    local count
+    source, count = string.gsub(source, 'table%.clone%(%(rawget%(host, "__implements"%) :: any%) or inherited or {}%)', '(rawget(host, "__implements") :: any) or inherited or {}')
+    assert(count == 1, "interface marker isolation control must apply once")
+end
 local chunk = assert(loadstring(source))
 setfenv(chunk, setmetatable({
     script = { Parent = { Signal = "Signal" } },
@@ -77,4 +82,10 @@ Mint.use(phaseHost, { __phases = { Shutdown = function() table.insert(phaseTrace
 Mint.componentPhases(phaseHost, "PhaseHost", { Shutdown = function() table.insert(phaseTrace, "host") end })
 Mint.shutdownHandler("PhaseHost")()
 assert(table.concat(phaseTrace, ",") == "component,host")
+local interfaceParent = { __implements = { ParentContract = true } }
+local interfaceChild = { __parent = interfaceParent }
+Mint.implement(interfaceChild, { ChildContract = true })
+Mint.use(interfaceChild, { __implements = { ComponentContract = true } })
+assert(interfaceChild.__implements.ParentContract and interfaceChild.__implements.ChildContract and interfaceChild.__implements.ComponentContract)
+assert(not interfaceParent.__implements.ChildContract and not interfaceParent.__implements.ComponentContract, "subclass markers must not mutate parent")
 print("component descriptor primitives passed")

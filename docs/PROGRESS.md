@@ -2370,6 +2370,14 @@ emission, signature type imports and host intersections/merged __implements;
 exercise actual generated debug/release is/cast, analyzers, mutation controls;
 then implement owned delegate resolution and destruction before T4 gate.
 
+Resume point: T4 sub-step 2 still in progress, T3 full gate complete. Runtime
+`Mint.implement` now clones/merges parent and component interface markers without
+mutating ancestor tables. Primitive tests pass, and deleting the clone fails the
+isolation control. Existing T3 descriptor analyzers/e2e still pass. Interface
+emitter and marker helper are NOT wired into build/codegen; guards remain. NEXT:
+wire interface output, signature imports and host type intersections/markers,
+then owned delegate resolution/destruction and T4 acceptance.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
