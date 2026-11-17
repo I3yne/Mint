@@ -2693,6 +2693,13 @@ binding regression pass, core clippy clean. NEXT: further snapshot/destroy/rate
 edge audit and persistent rate mutation control, then implement per-class
 measurement/report and config, Studio probe/docs. T6 full gate remains ineligible.
 
+Resume point: T6 sub-step 1 near completion. The per-class rate mutation is now
+part of the permanent singleton runtime control script and is detected; cadence,
+coalescing and destroyed-before-create tests pass. NEXT: implement per-class
+measurement counters and printable report (actual per-player sends and snapshot,
+flush/apply costs, documented byte estimates), wall-time rates, config-driven
+debug reporting and tests; then Studio probe and docs before T6 acceptance/gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
