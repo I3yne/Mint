@@ -193,8 +193,8 @@ local function loadRuntime(isServer, debug)
     -- Let tests reach the remote and fire the flush by hand; the Heartbeat
     -- callback list is what the runtime registered.
     state.replicatedStorage = ReplicatedStorage
-    state.flush = function()
-        for _, callback in heartbeatCallbacks do callback() end
+    state.flush = function(dt)
+        for _, callback in heartbeatCallbacks do callback(dt or 0.05) end
     end
     state.remote = function()
         local folder = ReplicatedStorage:FindFirstChild("MintRemotes")
@@ -1459,6 +1459,29 @@ if process.env.MINT_SINGLETON_BOOTSTRAP == "1" then
     check(Hud.ready and World.isReady(), "actual bootstrap Startup receives snapshot readiness")
     client.apply({ 2, 4294967296 + 3714116915, 1, 0, 8 })
     equal(Hud.latest, 8, "actual bootstrap Startup receives Changed")
+end
+
+print("R3 per-class heartbeat rates coalesce into one due batch")
+do
+    local server, env = loadRuntime(true, false)
+    server.describe(7, "Fast", {"hp"}, 10)
+    server.describe(8, "Slow", {"hp"}, 2)
+    server.start({audit = 0})
+    local fastClass, slowClass = {__repId = 7}, {__repId = 8}
+    local fast, slow = setmetatable({hp = 1}, fastClass), setmetatable({hp = 2}, slowClass)
+    server.register(fast); server.register(slow)
+    local remote = env.remote(); remote.onServerEvent({})
+    table.clear(remote.sent)
+    env.flush(0.09); equal(#remote.sent, 0, "nothing sent before either period")
+    env.flush(0.01); equal(#remote.sent, 1, "fast due at 100ms")
+    equal(remote.sent[1].ops[2], 7, "only fast class is due")
+    local mark = server.mark(fastClass); fast.hp = 3; mark(fast, 0)
+    env.flush(0.4); equal(#remote.sent, 2, "both due classes share one batch")
+    local ops = remote.sent[2].ops
+    check(table.find(ops, 8) ~= nil, "slow create present in shared batch")
+    equal(ops[1], 1, "older slow create remains first")
+    equal(ops[7], 2, "fast update follows slow create")
+    equal(ops[11], 3, "fast update carries latest value")
 end
 
 print(string.format("%d checks, %d failed", checks, failures))

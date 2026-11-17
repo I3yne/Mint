@@ -35,14 +35,7 @@ local DEFAULT_MAX_VALUES = 2000
 -- Overridable through `start`, which the generated bootstrap fills from
 -- mint.config, so these are project settings rather than constants.
 --
--- There is deliberately no `defaultRate` here. `@replicated(rate=N)` is accepted by
--- the compiler, passed to `describe`, and recorded in `classRate` -- and then never
--- read by `flush`: every class currently flushes at the server's Heartbeat. Keeping a
--- variable that nothing consults made the setting look implemented. The gap is
--- recorded in docs/DECISIONS.md (D084) and the pack tells the owner to expect
--- per-tick flushes. Implementing it properly needs a due-ness check that does not
--- use `os.clock` (CPU time, see Net.luau) and that preserves the coalescing the
--- Lune suite asserts on.
+-- Class cadence advances from Heartbeat delta time, not os.clock CPU time.
 local chunkSizeConfig = DEFAULT_CHUNK
 local maxBatchValues = DEFAULT_MAX_VALUES
 local auditSeconds = 5
@@ -191,6 +184,7 @@ local byObject: { [any]: ServerObject } = setmetatable({}, { __mode = "k" }) :: 
 local registered: { ServerObject } = {}
 -- classKey -> { rate, objects needing a flush this tick }
 local classRate: { [number]: number } = {}
+local classElapsed: { [number]: number } = {}
 local dirtyQueue: { ServerObject } = {}
 local flushConnection: any = nil
 -- Debug: shadow copies, and which (class, field) pairs already warned.
@@ -207,8 +201,8 @@ local players: { [any]: PlayerState } = setmetatable({}, { __mode = "k" }) :: an
 local sendSnapshotChunk: (any, PlayerState) -> ()
 local function ensureFlush()
     if flushConnection or not started then return end
-    flushConnection = RunService.Heartbeat:Connect(function()
-        Replication.flush()
+    flushConnection = RunService.Heartbeat:Connect(function(dt: number)
+        Replication.step(dt)
         for player, state in pairs(players) do
             if state.syncing then sendSnapshotChunk(player, state) end
         end
@@ -592,13 +586,15 @@ end
 --- Flush every class that is due this tick, as one batch per player.
 --- Build and send everything queued since the last flush. Returns the number of
 --- queued records and the number of wire values sent (0 when nothing was sent).
-local function flushQueued(): (number, number)
+local function flushQueued(due: {[number]: boolean}?): (number, number)
     local queue = dirtyQueue
     dirtyQueue = {}
     local ops = {}
     local singletonCreate = false
     for _, record in ipairs(queue) do
-        if not record.destroyed then
+        if not record.destroyed and due and not due[record.class.id] then
+            dirtyQueue[#dirtyQueue + 1] = record
+        elseif not record.destroyed then
             if record.singleton and record.isNew then singletonCreate = true end
             local piece = objectOps(record)
             if piece then
@@ -623,16 +619,40 @@ local function flushQueued(): (number, number)
     return #queue, #ops
 end
 
-function Replication.flush()
+local function flushDue(due: {[number]: boolean}?)
     if not started or #dirtyQueue == 0 then return end
     local began = os.clock()
-    local dirty, values = flushQueued()
+    local dirty, values = flushQueued(due)
     local micros = (os.clock() - began) * 1e6
     flushWindow.flushes += 1
     flushWindow.micros += micros
     if micros > flushWindow.maxMicros then flushWindow.maxMicros = micros end
     flushWindow.dirty += dirty
     flushWindow.values += values
+end
+
+-- Explicit flush remains an immediate administrative/test operation. Normal
+-- heartbeat scheduling batches only classes whose configured period is due.
+function Replication.flush()
+    flushDue(nil)
+end
+
+function Replication.step(dt: number)
+    if not started then return end
+    local due: {[number]: boolean}? = nil
+    for id, rate in classRate do
+        local period = 1 / rate
+        local elapsed = (classElapsed[id] or 0) + math.max(dt or 0, 0)
+        if elapsed + 1e-9 >= period then
+            elapsed %= period
+            if #dirtyQueue > 0 then
+                if not due then due = {} end
+                (due :: {[number]: boolean})[id] = true
+            end
+        end
+        classElapsed[id] = elapsed
+    end
+    if due then flushDue(due) end
 end
 
 --- The flush cost since the last call, then reset. `meanMicros` and `maxMicros` are
@@ -1352,6 +1372,7 @@ function Replication.reset()
     specs = {}
     specById = {}
     classRate = {}
+    classElapsed = {}
     if flushConnection then
         flushConnection:Disconnect()
         flushConnection = nil

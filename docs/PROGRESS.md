@@ -2499,11 +2499,11 @@ T4 complete: full offline `scripts/check-all.sh` passed at 487e748 (all enabled
 checks passed, including owned/interface debug/release goldens, e2e, analyzers,
 error fixtures and controls). Studio/network timing remains deferred.
 
-### T5 focused checklist (in progress)
-- [ ] Parse/validate replication plugin `@bind`, protected typed target and constructor constraints.
-- [ ] Generate binding constructor/registration, startup ordering and manual bootstrap integration.
-- [ ] Runtime Binding lifecycle, constructor isolation, cleanup and debug leak reporting.
-- [ ] Debug/release two-client + late-join e2e, Startup ordering, signals, errors and controls; full gate only after acceptance.
+### T5 focused checklist (complete)
+- [x] Parse/validate replication plugin `@bind`, protected typed target and constructor constraints.
+- [x] Generate binding constructor/registration, startup ordering and manual bootstrap integration.
+- [x] Runtime Binding lifecycle, constructor isolation, cleanup and debug leak reporting.
+- [x] Debug/release two-client + late-join e2e, Startup ordering, signals, errors and controls; full gate only after acceptance.
 
 Resume point: T5 sub-step 1 in progress. Read plan §6 and D037. Embedded
 replication plugin recognizes class `@bind` and retains arguments; project
@@ -2667,6 +2667,23 @@ Changed disconnect and leak report, constructor failure isolation, remote loader
 coexistence, both Roblox solvers, three runtime mutations, and core clippy pass.
 No Studio verification attempted per owner. NEXT: run full offline T5 gate, fix
 failures and rerun; on pass mark T5 complete and immediately start T6.
+
+T5 complete: full offline `scripts/check-all.sh` passed at c5e58b2, including
+binding generated wire/Ready tests and both analyzers. Studio remains deferred.
+
+### T6 focused checklist (in progress)
+- [ ] Per-class Heartbeat accumulators, coalescing, snapshot/destroy and mixed-rate tests.
+- [ ] Per-class per-second traffic/cost stats and printable report, config/debug timer.
+- [ ] Studio measurement probe/recipe and `docs/REPLICATION_NEXT.md` decision update.
+- [ ] T6 e2e/controls/analyzers and MINT1205 docs; then full gate.
+
+Resume point: T6 sub-step 1 in progress. Read plan §7, Round 2 §3.8 and D084.
+Added Heartbeat-delta per-class accumulators with a single due-class batch and
+immediate explicit flush, preserving queue order and deferred changes. Two-class
+rate/coalescing test passes (723 replication checks); mutation removing due filter
+fails as intended, binding regression and core clippy pass. NEXT: audit cadence
+phase, snapshot, duplicate/destroy and no-dirty behavior and analyze runtime;
+then per-class counters/report/config, Studio probe/docs, acceptance before gate.
 
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
