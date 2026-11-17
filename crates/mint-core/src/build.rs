@@ -649,7 +649,10 @@ pub fn build_report_with_mode(
         .iter()
         .enumerate()
         .map(|(id, (path, source))| {
-            (uses_phase[id] && !parsed[id].header.schema.is_system())
+            !parsed[id].header.schema.implements.is_empty()
+                || parents[id]
+                    .is_some_and(|parent| !parsed[parent].header.schema.implements.is_empty())
+                || (uses_phase[id] && !parsed[id].header.schema.is_system())
                 || has_composition(&index, &parents, id)
                 || !parsed[id].header.schema.tracked_tags.is_empty()
                 || parents[id]
@@ -843,6 +846,8 @@ pub fn build_report_with_mode(
         let needs_require = parents[id].is_some()
             || !import_ids.is_empty()
             || uses_runtime[id]
+            || uses_signal[id]
+            || !class.header.schema.implements.is_empty()
             || !builtin_uses[id].is_empty();
         let rojo = if target_kind == BuildTarget::Roblox && needs_require {
             Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
@@ -871,6 +876,34 @@ pub fn build_report_with_mode(
             class: &parsed[parent],
             require: require.as_deref().unwrap(),
         });
+        let interface_ids = class
+            .header
+            .schema
+            .implements
+            .iter()
+            .filter_map(|usage| index.resolve(&usage.name, &class.header.schema.side))
+            .collect::<Vec<_>>();
+        let interface_requires = interface_ids
+            .iter()
+            .map(|&other| require_for(other))
+            .collect::<Result<Vec<_>>>()?;
+        let interfaces = interface_ids
+            .iter()
+            .zip(&interface_requires)
+            .map(|(&other, require)| codegen::Import {
+                name: parsed[other]
+                    .header
+                    .schema
+                    .class_name
+                    .as_deref()
+                    .expect("named interface"),
+                require,
+                facade: false,
+                replica: false,
+            })
+            .collect::<Vec<_>>();
+        let parent_has_interfaces =
+            parents[id].is_some_and(|parent| !parsed[parent].header.schema.implements.is_empty());
         let component_ids = index.components_from(id).collect::<Vec<_>>();
         let component_requires = component_ids
             .iter()
@@ -1238,6 +1271,8 @@ pub fn build_report_with_mode(
                             enums: &enums,
                             builtins: &builtin_imports,
                             components: &components,
+                            interfaces: &interfaces,
+                            parent_has_interfaces,
                             component_members: &component_members,
                             own_component_members: &own_component_members,
                             parent_component_scheduler,

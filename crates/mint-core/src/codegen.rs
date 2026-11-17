@@ -770,6 +770,8 @@ pub struct Runtime<'a> {
     pub enums: &'a [(String, Vec<String>)],
     pub builtins: &'a [Import<'a>],
     pub components: &'a [ComponentImport<'a>],
+    pub interfaces: &'a [Import<'a>],
+    pub parent_has_interfaces: bool,
     pub component_members: &'a [&'a ParsedClass],
     pub own_component_members: &'a [&'a ParsedClass],
     pub parent_component_scheduler: bool,
@@ -2707,8 +2709,21 @@ pub fn compile_project(
                 .collect::<String>()
         })
         .unwrap_or_default();
+    let interface_prologue = runtime
+        .as_ref()
+        .map(|runtime| {
+            runtime
+                .interfaces
+                .iter()
+                .enumerate()
+                .map(|(id, interface)| {
+                    format!("local __mint_interface_{id} = {}; ", interface.require)
+                })
+                .collect::<String>()
+        })
+        .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{component_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
+        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{component_prologue}{interface_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -2870,7 +2885,18 @@ pub fn compile_project(
                 .collect::<String>()
         })
         .unwrap_or_default();
-    out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{component_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
+    let interface_intersection = runtime
+        .as_ref()
+        .map(|runtime| {
+            runtime
+                .interfaces
+                .iter()
+                .enumerate()
+                .map(|(id, interface)| format!("__mint_interface_{id}.{} & ", interface.name))
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{component_intersection}{interface_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
     if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
         out.push_str(&format!("-- [mint:debug]\n{name}.__debug = true\n"));
         // Timer and Input tracing are per-build, not per-class: enable them from
@@ -3066,6 +3092,17 @@ pub fn compile_project(
         for (id, _) in runtime.components.iter().enumerate() {
             out.push_str(&format!("__mint_Mint.use({name}, __mint_component_{id})\n"));
         }
+    }
+    if let Some(runtime) = &runtime
+        && (!runtime.interfaces.is_empty() || runtime.parent_has_interfaces)
+    {
+        let entries = runtime
+            .interfaces
+            .iter()
+            .map(|interface| format!("[\"{}\"] = true", interface.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("__mint_Mint.implement({name}, {{ {entries} }})\n"));
     }
     if has_component_phases {
         let own = phase_handlers
@@ -3462,6 +3499,8 @@ mod tests {
             enums: &[],
             builtins: &[],
             components: &[],
+            interfaces: &[],
+            parent_has_interfaces: false,
             component_members: &[],
             own_component_members: &[],
             parent_component_scheduler: false,

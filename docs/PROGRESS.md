@@ -2378,6 +2378,15 @@ emitter and marker helper are NOT wired into build/codegen; guards remain. NEXT:
 wire interface output, signature imports and host type intersections/markers,
 then owned delegate resolution/destruction and T4 acceptance.
 
+Resume point: T4 sub-step 2/3 in progress; T3 full gate complete. Host codegen
+now has preliminary interface requires/intersection types and marker emission
+for direct declarations and direct parent; build gathers their dependencies and
+Mint runtime. These paths remain untested in real builds because interface module
+emission is still guarded. T3 descriptor/analyzer regression and conformance
+tests, core test clippy pass. NEXT: implement interface module build dispatch,
+resolve signature-type imports and component-provided interface propagation,
+then run real debug/release e2e/is/cast and both analyzers; implement has.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
