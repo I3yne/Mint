@@ -2750,6 +2750,20 @@ exist yet. NEXT T7 sub-step 1: design same-line if/elseif narrowing with safe
 assignment detection and diagnostics, classes/interfaces, replica exclusions,
 source map shadows, analyzer/golden/line tests. T7 acceptance and gate pending.
 
+Exact resume: T7 narrowing rewrite, no implementation yet. T6 accepted and full
+headless gate passed at 7652e84. Research: `body/prepass.rs` first lowers `is`,
+`codegen.rs` calls it twice before lexical resolver; warnings currently come via
+`initialization_warnings`, while `sourcemap::SourceMap::from_offsets` maps
+synthetic edits. full-moon `If`/`ElseIf` expose condition, then token and block;
+assignment and compound-assignment visitors are demonstrated in
+`body/replication.rs`. NEXT implement branch-aware conservative assignment scan,
+only simple bound locals/parameters and visible class/interface targets (never
+replicas), same-line insertion as mapped prepass stage, MINT0331 warning path,
+then targeted debug/release two-solver, goldens, warning position and source-map
+tests. No open analyzer failures; T7 remains wholly unfinished and no T7 gate
+has run. Afterwards perform remaining T7 sections and proceed through T9; Studio
+remains deferred by explicit owner instruction.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
