@@ -8,9 +8,11 @@ local function fakeSignal()
     end }
 end
 local Signal = fakeSignal()
+local phaseTrace = {}
 local function loadModule(source, imports)
     local chunk = assert(loadstring(source))
     setfenv(chunk, setmetatable({
+        print = function(value) table.insert(phaseTrace, value) end,
         script = { Parent = { Signal = "Signal", Services = "Services" } },
         task = { spawn = function(fn) local thread = coroutine.create(fn); assert(coroutine.resume(thread)); return thread end, cancel = function() end },
         require = function(name)
@@ -59,10 +61,21 @@ for _, mode in { "Debug", "Release" } do
         heroSource, count = string.gsub(heroSource, "__mint_Mint%.componentInit%(", "__mint_Mint.componentReady(")
         assert(count == 1, "host lifecycle mutation must apply once")
     end
+    if process.env.R3_PHASE_CONTROL == "1" then
+        local count
+        heroSource, count = string.gsub(heroSource, "__mint_Mint%.componentPhases%(", "__mint_Mint.componentSignals(")
+        assert(count == 1, "phase registration mutation must apply once")
+    end
     if process.env.R3_SCHEDULER_CONTROL == "1" then
         local count
         heroSource, count = string.gsub(heroSource, "__mint_Mint%.componentJoin%(", "__mint_Mint.componentSignals(")
         assert(count >= 1, "scheduler-join mutation must apply")
+    end
+    local phaseCallback
+    local originalRegisterPhase = Mint.registerPhase
+    Mint.registerPhase = function(phase, name, callback)
+        if phase == "PreStartup" and name == "Hero" then phaseCallback = callback end
+        originalRegisterPhase(phase, name, callback)
     end
     local hero = loadModule(heroSource, {
         ["./Outer"] = outer,
@@ -70,6 +83,11 @@ for _, mode in { "Debug", "Release" } do
         ["./Mint/Mint"] = Mint,
         ["./Mint/Scheduler"] = scheduler, ["./Mint/MintSchedule"] = schedule,
     })
+    assert(phaseCallback, "generated component phase registered")
+    phaseCallback()
+    Mint.registerPhase = originalRegisterPhase
+    assert(table.concat(phaseTrace, ",") == "inner phase,outer phase,host phase")
+    table.clear(phaseTrace)
     local unit = hero.new()
     assert(table.concat(unit.trace, ",") == "inner init,outer init,host init,inner ready,outer ready,host ready")
     assert(unit:Read() == 100)

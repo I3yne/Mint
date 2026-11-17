@@ -567,6 +567,21 @@ pub fn build_report_with_mode(
                 || components_have_event(index, parsed, child, kind)
         })
     }
+    fn components_have_shutdown(
+        index: &crate::project::ProjectIndex,
+        parsed: &[crate::skeleton::ParsedClass],
+        id: usize,
+    ) -> bool {
+        index.components_from(id).any(|child| {
+            parsed[child]
+                .header
+                .schema
+                .ons
+                .iter()
+                .any(|handler| handler.target == "Shutdown")
+                || components_have_shutdown(index, parsed, child)
+        })
+    }
     let uses_scheduler: Vec<bool> = parsed
         .iter()
         .enumerate()
@@ -691,13 +706,15 @@ pub fn build_report_with_mode(
     let manual_lifecycle = !config.bootstrap
         && parsed.iter().enumerate().any(|(id, class)| {
             class.header.schema.is_system()
-                || components_have_event(&index, &parsed, id, crate::schedule::EventKind::Phase)
-                || class
-                    .header
-                    .schema
-                    .ons
-                    .iter()
-                    .any(|handler| handler.target == "Shutdown")
+                || (!class.header.schema.is_component()
+                    && components_have_shutdown(&index, &parsed, id))
+                || (!class.header.schema.is_component()
+                    && class
+                        .header
+                        .schema
+                        .ons
+                        .iter()
+                        .any(|handler| handler.target == "Shutdown"))
         });
     let uses_signal: Vec<bool> = parsed
         .iter()
@@ -1401,12 +1418,7 @@ pub fn build_report_with_mode(
                         && (class.header.schema.is_system()
                             || (side == crate::config::Side::Server
                                 && !class.header.schema.is_component()
-                                && components_have_event(
-                                    &index,
-                                    &parsed,
-                                    id,
-                                    crate::schedule::EventKind::Phase,
-                                ))
+                                && components_have_shutdown(&index, &parsed, id))
                             || (side == crate::config::Side::Server
                                 && class
                                     .header
@@ -1566,12 +1578,7 @@ pub fn build_report_with_mode(
                         && !class.header.schema.is_component()
                         && (class.header.schema.is_system()
                             || (side == crate::config::Side::Server
-                                && components_have_event(
-                                    &index,
-                                    &parsed,
-                                    *id,
-                                    crate::schedule::EventKind::Phase,
-                                ))
+                                && components_have_shutdown(&index, &parsed, *id))
                             || (side == crate::config::Side::Server
                                 && class
                                     .header

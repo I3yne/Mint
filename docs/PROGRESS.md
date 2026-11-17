@@ -2233,6 +2233,15 @@ fix lifecycle selection and inheritance semantics, then D099 alias safety,
 analyzers and T3 acceptance before the milestone full gate. Existing targeted
 component runtime/descriptor tests, schedule tests and core clippy passed.
 
+Resume point: T3 sub-step 2 in progress; sub-step 1 last complete. Generated
+nested Component and host PreStartup callbacks execute in order in debug and
+release, with a failing registration mutation. Lifecycle selection now checks
+actual component Shutdown rather than any phase, and excludes component modules
+from shutdown graph. Core clippy and targeted descriptor tests pass. NEXT: add
+real generated server Shutdown/manual lifecycle integration and negative static
+context tests; audit inherited phase and multi-level cases, D099 aliases, both
+analyzers and T3 acceptance before full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

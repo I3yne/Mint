@@ -28,13 +28,13 @@ fn component_modules_build_with_nested_imports_and_maps() {
         "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\n",
     )
     .unwrap();
-    fs::write(root.join("src/Inner.mint"), "extends Component\nclassName Inner\nrequires var trace: {string}\nreactive var hp: number = 100\nfunc Hit()\n    hp -= 1\nend\non Heartbeat(dt)\n    table.insert(trace, \"inner tick\")\nend\nfunc _init()\n    table.insert(trace, \"inner init\")\nend\nfunc _ready()\n    table.insert(trace, \"inner ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"inner destroy\")\nend\n").unwrap();
+    fs::write(root.join("src/Inner.mint"), "extends Component\nclassName Inner\nrequires var trace: {string}\nreactive var hp: number = 100\non PreStartup()\n    print(\"inner phase\")\nend\nfunc Hit()\n    hp -= 1\nend\non Heartbeat(dt)\n    table.insert(trace, \"inner tick\")\nend\nfunc _init()\n    table.insert(trace, \"inner init\")\nend\nfunc _ready()\n    table.insert(trace, \"inner ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"inner destroy\")\nend\n").unwrap();
     fs::write(
         root.join("src/Outer.mint"),
-        "extends Component\nclassName Outer\nuse Inner\nrequires var trace: {string}\nfunc Read(): number\n    return hp\nend\non Heartbeat(dt)\n    table.insert(trace, \"outer tick\")\nend\nfunc _init()\n    table.insert(trace, \"outer init\")\nend\nfunc _ready()\n    table.insert(trace, \"outer ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"outer destroy\")\nend\n",
+        "extends Component\nclassName Outer\nuse Inner\nrequires var trace: {string}\non PreStartup()\n    print(\"outer phase\")\nend\nfunc Read(): number\n    return hp\nend\non Heartbeat(dt)\n    table.insert(trace, \"outer tick\")\nend\nfunc _init()\n    table.insert(trace, \"outer init\")\nend\nfunc _ready()\n    table.insert(trace, \"outer ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"outer destroy\")\nend\n",
     )
     .unwrap();
-    fs::write(root.join("src/Hero.mint"), "className Hero\nuse Outer\nvar trace: {string} = {}\nfunc _init()\n    table.insert(trace, \"host init\")\nend\nfunc _ready()\n    table.insert(trace, \"host ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"host destroy\")\nend\nfunc Damage()\n    hp -= 2\nend\non Heartbeat(dt)\n    table.insert(trace, \"host tick\")\nend\n").unwrap();
+    fs::write(root.join("src/Hero.mint"), "className Hero\nuse Outer\nvar trace: {string} = {}\non PreStartup()\n    print(\"host phase\")\nend\nfunc _init()\n    table.insert(trace, \"host init\")\nend\nfunc _ready()\n    table.insert(trace, \"host ready\")\nend\nfunc _destroy()\n    table.insert(trace, \"host destroy\")\nend\nfunc Damage()\n    hp -= 2\nend\non Heartbeat(dt)\n    table.insert(trace, \"host tick\")\nend\n").unwrap();
     fs::write(
         root.join("src/Knight.mint"),
         "extends Hero\nclassName Knight\nuse Armor\nfunc Special(): number\n    return hp + armor\nend\noverride func _destroy()\n    table.insert(trace, \"knight destroy\")\n    super._destroy()\nend\n",
@@ -63,7 +63,7 @@ fn component_modules_build_with_nested_imports_and_maps() {
             .find(|(_, line)| line.contains("self.hp -= 1"))
             .unwrap();
         let column = body.find("self.hp -= 1").unwrap() + 1;
-        assert_eq!(map.lookup(line + 1, column).unwrap().0, 6);
+        assert_eq!(map.lookup(line + 1, column).unwrap().0, 9);
         if persistent.is_some() {
             let dir = root.join(format!("{mode:?}"));
             fs::create_dir_all(&dir).unwrap();
