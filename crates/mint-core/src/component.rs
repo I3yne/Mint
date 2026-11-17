@@ -453,6 +453,17 @@ mod tests {
             ),
             ("MINT1312", 2, 12)
         );
+        let passthrough = source("Host.mint", "local item = Health.new()\n");
+        let error =
+            index_sources(&[component.clone(), passthrough], Some(Side::Shared)).unwrap_err();
+        assert_eq!(
+            (
+                error.0[0].code,
+                error.0[0].span.line,
+                error.0[0].span.column
+            ),
+            ("MINT1312", 1, 21)
+        );
         let host = source("Host.mint", "var item = Health.new()\n");
         let error = index_sources(&[component.clone(), host], Some(Side::Shared)).unwrap_err();
         assert_eq!(
@@ -558,6 +569,29 @@ mod tests {
                 (e.0[0].code, e.0[0].span.line, e.0[0].span.column),
                 ("MINT1309", 1, 5)
             );
+        }
+        let nested_host = source(
+            "Host.mint",
+            "use Outer\n@replicated var items: {number} = {}\n",
+        );
+        let outer = source(
+            "Outer.mint",
+            "extends Component\nclassName Outer\nuse Health\n",
+        );
+        for body in ["items[1] = 3", "table.insert(items, 3)"] {
+            let comp = source(
+                "Health.mint",
+                &format!(
+                    "extends Component\nclassName Health\nrequires var items: {{number}}\nfunc Hit()\n    {body}\nend\n"
+                ),
+            );
+            let e = crate::project_loader::index_sources_with_plugins(
+                &[nested_host.clone(), outer.clone(), comp],
+                Some(Side::Shared),
+                &plugins,
+            )
+            .unwrap_err();
+            assert_eq!(e.0[0].code, "MINT1309", "{body}: {e:?}");
         }
         let comp = source(
             "Health.mint",

@@ -2032,6 +2032,14 @@ and nested requirements; validate passthrough construction and finish remaining
 sub-step 2 cases, then component emitter and runtime. No T3 gate before full
 acceptance. Offline Rust /tmp/mint-rust/prefix, cargo target /tmp/mint-target.
 
+Resume point: T3 sub-step 2 remains in progress; sub-step 1 last complete.
+D099 coverage now includes nested component table mutations and bare/indexed/
+self writes with reads allowed. Direct construction in passthrough, field
+initializer and methods is rejected; targeted tests pass. NEXT: finish
+sub-step 2 remaining edge cases and move to Component emitter/runtime, using
+existing Mint.class, Object lifecycle and constructor hooks; the codegen guard
+remains in place until those are sound. No T3 acceptance or full gate yet.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
