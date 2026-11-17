@@ -2513,6 +2513,13 @@ NEXT: validate target and sides, inject protected target before resolution, desi
 constructor and lifecycle integration, remove guard only after implementation.
 No T5 full gate before all acceptance criteria are met.
 
+Resume point: T5 sub-step 1 ongoing; T4 full gate passed. `@bind` is reserved
+to replication and disabled-plugin use reports MINT0121, with targeted test and
+core clippy passing; enabled use remains explicitly blocked by temporary MINT0120.
+NEXT: add target/side/constructor validation and inject protected replica field
+before resolution; implement generated registration and runtime before removing
+the temporary guard. T5 acceptance and full gate remain outstanding.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

@@ -306,7 +306,8 @@ pub fn parse_class_with_plugins(
         while i + 1 < line_stop && ts[i].text == "@" {
             let name = ts[i + 1].text;
             if name != "ready" && plugins.annotation(name).is_none() {
-                let (code, fix) = if matches!(name, "remote" | "replicated" | "component") {
+                let (code, fix) = if matches!(name, "remote" | "replicated" | "component" | "bind")
+                {
                     ("MINT0121", "enable the required plugin in mint.config")
                 } else {
                     ("MINT0120", "remove or correct the annotation")

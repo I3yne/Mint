@@ -520,5 +520,14 @@ mod binding_annotation_tests {
             &plugins,
         );
         assert_eq!(result.unwrap_err().0[0].code, "MINT0120");
+        let disabled = crate::project_loader::index_sources(
+            &[(
+                "View.mint".into(),
+                "@client\n@bind(Enemy)\nclassName View\n".into(),
+            )],
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(disabled.0[0].code, "MINT0121");
     }
 }
