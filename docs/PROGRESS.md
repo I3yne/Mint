@@ -1513,7 +1513,7 @@ Open: lifecycle bootstrap, singleton replication and Component mixins are not wi
 - [x] 2. Generate static members and run `_init` at module load; module-level signals, reactive writes, handlers, maid and benchmarks.
 - [x] 3. Wire `_ready` and server `on Shutdown` into generated bootstrap, including phase semantics, ordering, error isolation and timeout; schedule static RunService handlers.
 - [x] 4. Derive startup order from the import graph, print it with `mint build --verbose`, and store it in the build manifest.
-- [ ] 5. MINT0601 cycle path and location fixture (existing foundation; verify against completed integration).
+- [x] 5. MINT0601 cycle path and location fixture (existing foundation; verify against completed integration).
 - [ ] 6. Compile fixtures with diagnostic code/line/column, analyzer-clean goldens in both solvers, Lune e2e debug and release with yielding order, shutdown and isolation.
 - [ ] 7. Document Systems in LANGUAGE.md and regenerate ERRORS.md.
 
@@ -1781,3 +1781,12 @@ output, old-manifest migration and reversed-layer control pass; lifecycle harnes
 continues to pass. Next: verify System cycle path and location against completed
 build/bootstrap, then diagnostic/golden/e2e acceptance in sub-step 6. Open: Studio
 client destruction needs confirmation; full T1 acceptance and gate remain pending.
+
+Resume point: T1 sub-step 6 (diagnostic fixtures, analyzer goldens and Lune
+end-to-end); sub-step 5 just completed. Last finished: real `mint build --verbose`
+cycle fixture verifies MINT0601, `Alpha -> Beta -> Alpha`, Beta.mint:2:11 and
+third-System/signal advice; deleting one edge compiles and reports dependency-first
+layers. Next: complete diagnostic code/line/column fixtures, analyzer-clean
+goldens in both solvers and end-to-end debug/release acceptance, including maps.
+Open: client Destroying at disconnect requires Studio confirmation; full T1 gate
+remains prohibited until all acceptance criteria, including docs, are met.
