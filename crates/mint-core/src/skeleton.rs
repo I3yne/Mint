@@ -552,6 +552,123 @@ pub fn parse_class_with_plugins(
             i = line_stop;
             continue;
         }
+        if kind == "has" {
+            if !modifiers.is_empty()
+                || !annotations.is_empty()
+                || i + 4 >= line_stop
+                || !valid_identifier(ts[i + 1].text)
+                || ts[i + 2].text != ":"
+                || ts[i + 3].text != "="
+            {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "invalid owned field",
+                    "write has name := expression, optionally followed by delegates Method",
+                ));
+            }
+            let name = ts[i + 1].text;
+            if !names.insert(name.to_owned()) {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i + 1].span.clone(),
+                    format!("duplicate member '{name}'"),
+                    "rename one declaration",
+                ));
+            }
+            let mut depth = 0i32;
+            let mut delegates_at = None;
+            for (position, token) in ts.iter().enumerate().take(line_stop).skip(i + 4) {
+                match token.text {
+                    "(" | "[" | "{" => depth += 1,
+                    ")" | "]" | "}" => depth -= 1,
+                    "delegates"
+                        if depth == 0
+                            && position > i + 4
+                            && !matches!(ts[position - 1].text, "." | ":") =>
+                    {
+                        delegates_at = Some(position);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let end = delegates_at.unwrap_or(line_stop);
+            if end == i + 4 {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "owned field needs an initializer",
+                    "provide an object expression",
+                ));
+            }
+            let initializer = text(source, &ts[i + 4..end]);
+            let mut delegates = Vec::new();
+            if let Some(position) = delegates_at {
+                let list = &ts[position + 1..line_stop];
+                if list.is_empty()
+                    || list.len().is_multiple_of(2)
+                    || list.iter().enumerate().any(|(n, token)| {
+                        if n % 2 == 0 {
+                            !valid_identifier(token.text)
+                        } else {
+                            token.text != ","
+                        }
+                    })
+                {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[position].span.clone(),
+                        "invalid delegation list",
+                        "write delegates Add, Remove",
+                    ));
+                }
+                for token in list.iter().step_by(2) {
+                    if !names.insert(token.text.to_owned()) {
+                        return Err(diag(
+                            path,
+                            source,
+                            token.span.clone(),
+                            format!("duplicate member '{}'", token.text),
+                            "rename or remove the delegation",
+                        ));
+                    }
+                    delegates.push(token.text.to_owned());
+                }
+            }
+            header.schema.owned_fields.push(crate::schema::OwnedField {
+                name: name.to_owned(),
+                delegates,
+                line: current_line,
+                column: ts[i + 1].span.column,
+            });
+            header.schema.fields.push(Field {
+                name: name.into(),
+                type_name: None,
+                private: false,
+                is_static: false,
+                reactive: false,
+                ready: false,
+                annotations,
+                annotation_args,
+                line: current_line,
+                replication_index: None,
+                inferred_type: crate::codegen::infer_type(&initializer, &[], &[]),
+            });
+            fields.push(FieldDecl {
+                name: name.into(),
+                initializer: Some(initializer),
+                inferred: true,
+                synthetic: false,
+                range: ts[start].span.start..line_end(source, ts[start].span.start),
+            });
+            i = line_stop;
+            continue;
+        }
         if kind == "var" {
             if i + 1 >= line_stop || !valid_identifier(ts[i + 1].text) {
                 return Err(diag(
@@ -1045,6 +1162,36 @@ pub fn parse_class_with_plugins(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owned_field_parses_initializer_delegates_and_conflicts() {
+        let path = Path::new("Hero.mint");
+        let source = "className Hero\nhas inventory := Inventory.new(Factory.delegates) delegates Add, Remove, Has\nhas helper := Factory.delegates\n";
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        assert_eq!(class.header.schema.owned_fields.len(), 2);
+        let owned = &class.header.schema.owned_fields[0];
+        assert_eq!(
+            (&*owned.name, owned.line, owned.column),
+            ("inventory", 2, 5)
+        );
+        assert_eq!(owned.delegates, ["Add", "Remove", "Has"]);
+        assert_eq!(
+            class.fields[0].initializer.as_deref(),
+            Some("Inventory.new(Factory.delegates)")
+        );
+        assert_eq!(
+            class.fields[1].initializer.as_deref(),
+            Some("Factory.delegates")
+        );
+        for bad in [
+            "has inventory := Inventory.new() delegates Add,\n",
+            "has inventory := \n",
+            "has inventory := Inventory.new() delegates Add, Add\n",
+            "has inventory := Inventory.new() delegates Add\nfunc Add()\nend\n",
+        ] {
+            assert!(parse_class(path, bad, Some(Side::Shared)).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn component_requirements_keep_signatures_and_source_spans() {

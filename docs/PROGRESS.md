@@ -2317,6 +2317,16 @@ prevents builds silently ignoring interface contracts. Parser test and core test
 clippy pass. NEXT: parse `has`/delegates and interface module declarations,
 replace guard with conformance validation, then integrate emit/runtime.
 
+Resume point: T4 sub-step 1 in progress; T3 full gate complete. `has name :=
+expression delegates A, B` and no-delegate form now parse into owned-field schema
+and ordinary field metadata with line/column; balanced nested expressions and
+contextual `delegates` member access are tested. Duplicate/malformed declarations
+fail, and deleting duplicate check is caught. Builds still reject owned fields
+with a temporary MINT0101 guard so ownership is never silently lost. Core test
+clippy passes. NEXT: parse interface module declarations; then resolve owned
+initializer/delegate type signatures and interface conformance, replace guards,
+emit destroy/delegation/is/cast, test T4 acceptance before full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

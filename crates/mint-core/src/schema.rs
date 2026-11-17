@@ -25,6 +25,8 @@ pub struct ClassSchema {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub implements: Vec<InterfaceUse>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owned_fields: Vec<OwnedField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requirements: Vec<ComponentRequirement>,
     /// Wire class key when this class replicates; absent otherwise.
     #[serde(rename = "replicationId", skip_serializing_if = "Option::is_none")]
@@ -71,6 +73,7 @@ impl ClassSchema {
             annotation_args: Default::default(),
             components: vec![],
             implements: vec![],
+            owned_fields: vec![],
             requirements: vec![],
             replication_id: None,
             fields: vec![],
@@ -81,6 +84,16 @@ impl ClassSchema {
         }
     }
 }
+/// Owned object field and optional delegate names.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnedField {
+    pub name: String,
+    pub delegates: Vec<String>,
+    pub line: usize,
+    pub column: usize,
+}
+
 /// Interface reference and source location for conformance diagnostics.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
