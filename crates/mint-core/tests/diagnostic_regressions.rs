@@ -13,16 +13,26 @@ fn additional_catalog_diagnostics_have_codes_and_locations() {
         .err()
         .unwrap();
     assert_eq!(bad_config.0[0].code, "MINT0001");
-    assert_eq!(bad_config.0[0].span.line, 1);
+    assert_eq!(
+        (bad_config.0[0].span.line, bad_config.0[0].span.column),
+        (1, 1)
+    );
     let missing_config = Config::load(Path::new("/this-mint-test-path-does-not-exist"))
         .err()
         .unwrap();
-    assert_eq!(missing_config.0[0].code, "MINT0002");
+    assert_eq!(
+        (
+            missing_config.0[0].code,
+            missing_config.0[0].span.line,
+            missing_config.0[0].span.column
+        ),
+        ("MINT0002", 1, 1)
+    );
     let side = skeleton::parse_class(path, "className Sample\n", None)
         .err()
         .unwrap();
     assert_eq!(side.0[0].code, "MINT0905");
-    assert_eq!(side.0[0].span.line, 1);
+    assert_eq!((side.0[0].span.line, side.0[0].span.column), (1, 1));
     let parent = project_loader::index_sources(
         &[(
             PathBuf::from("Sample.mint"),
@@ -46,7 +56,14 @@ fn additional_catalog_diagnostics_have_codes_and_locations() {
     let missing_runtime = runtime_assets::collect(&["nonexistent-module"], false)
         .err()
         .unwrap();
-    assert_eq!(missing_runtime.0[0].code, "MINT9001");
+    assert_eq!(
+        (
+            missing_runtime.0[0].code,
+            missing_runtime.0[0].span.line,
+            missing_runtime.0[0].span.column
+        ),
+        ("MINT9001", 1, 1)
+    );
 }
 
 #[test]

@@ -135,7 +135,7 @@ impl Config {
                 "MINT0002",
                 &path,
                 "",
-                Span::default(),
+                Span::new("", 0, 0),
                 format!("cannot read config: {e}"),
                 "run mint init or select a project containing mint.config",
             ))
