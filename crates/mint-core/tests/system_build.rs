@@ -278,7 +278,8 @@ fn system_diagnostics_report_real_build_locations() {
             .unwrap()
             .as_nanos()
     ));
-    let cases: &[(&str, &[(&str, &str)], &str, usize, usize)] = &[
+    type DiagnosticCase<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, usize, usize);
+    let cases: &[DiagnosticCase<'_>] = &[
         (
             "MINT1401",
             &[("Bad.mint", "extends System\npooled 5\n")],

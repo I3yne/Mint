@@ -1839,3 +1839,12 @@ cycle, manifest, source maps, diagnostics and controls passed. Next: run the ful
 T1 gate once, fix any gate failures and rerun as needed; immediately begin T2 on
 success. Open: client Destroying delivery and timing require Studio confirmation;
 no owner Studio result is claimed.
+
+Resume point: T2 Replicated Systems; T1 completed. Last finished: T1 full headless
+gate passed after fixing one clippy type-complexity warning (initial gate stopped
+at clippy; rerun passed all enabled checks). The fallback offline Rust/tool suite
+was used. Next: read T2 singleton rules and replication runtime/IR/facade, write
+a focused T2 implementation checklist, then implement fixed singleton ids and
+snapshots before facade/readiness and two-client debug/release acceptance. Open:
+T1 client Destroying-on-disconnect and real Studio timing remain unverified; T2
+replicated singleton support is not implemented. No T2 full gate before acceptance.

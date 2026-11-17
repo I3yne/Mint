@@ -244,7 +244,7 @@ These ranges are proposals; see 0.1 for the codes already used, pick free ranges
 **Accept:** `scripts/check-all.sh` green on the base; plan reconciled and committed. Current state and decisions are recorded in D098–D100; 13xx/14xx are free, and binding diagnostics should use available 12xx replication codes rather than the proposed 15xx range.
 
 ### T1: System (compiler)
-- [ ] `extends System`, all-static lowering, startup ordering from the import graph, `Shutdown` phase and BindToClose runner, `Scheduler.registerStatic`, static-field instrumentation for `reactive`, signals as module-level, goldens and Lune e2e (ordering with yields, shutdown order, error isolation), benchmarks.
+- [x] `extends System`, all-static lowering, startup ordering from the import graph, `Shutdown` phase and BindToClose runner, `Scheduler.registerStatic`, static-field instrumentation for `reactive`, signals as module-level, goldens and Lune e2e (ordering with yields, shutdown order, error isolation), benchmarks.
 **Accept:** goldens analyzer-clean in both solvers; e2e green debug and release.
 
 ### T2: Replicated Systems
