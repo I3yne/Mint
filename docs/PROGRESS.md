@@ -2529,6 +2529,16 @@ resolve replicated target and inject protected typed `target` before lexical
 resolution, with tests. Then constructor/registration and Binding runtime.
 T5 acceptance/full gate not yet met; no Studio until after T9.
 
+Resume point: T5 sub-step 1 ongoing; T4 full gate passed. Reconciled restored
+workspace against remote b9da554 and rebuilt offline toolchain. Added MINT1501
+and tests rejecting invalid @bind argument, non-client side, Component, pooled
+view, parameterized _init and target member collision; valid declarations still
+hit the explicit temporary guard. Targeted tests and core clippy pass.
+NEXT: resolve that target to a replicated server class with side-safe facade,
+inject protected typed target before resolution, validate writes and inherited
+collisions; then implement constructor/registration and runtime before removing
+the guard. T5 acceptance/full gate outstanding; Studio postponed until T9.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

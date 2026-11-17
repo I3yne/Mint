@@ -93,7 +93,7 @@
   {
     "code": "MINT0301",
     "title": "Luau parser gap",
-    "explanation": "The body cannot be parsed by Mint’s pinned full-moon parser.",
+    "explanation": "The body cannot be parsed by Mint\u2019s pinned full-moon parser.",
     "fix": "Fix syntax or move supported newer Luau syntax to a passthrough .luau file.",
     "example": "func F()\n  local x =\nend"
   },
@@ -149,7 +149,7 @@
   {
     "code": "MINT0401",
     "title": "Field type cannot be inferred",
-    "explanation": "Mint cannot infer a field’s exported type from its initializer.",
+    "explanation": "Mint cannot infer a field\u2019s exported type from its initializer.",
     "fix": "Add an explicit type annotation.",
     "example": "var value := someComplexCall()"
   },
@@ -677,6 +677,13 @@
     "explanation": "Systems are module-level singletons and do not have new or Destroy instance operations.",
     "fix": "Use the System module directly, and rename any member that conflicts with an instance operation.",
     "example": "ScoreSystem.new()"
+  },
+  {
+    "code": "MINT1501",
+    "title": "Invalid binding view",
+    "explanation": "A binding view has an invalid target, side, host, constructor, pool, or reserved member.",
+    "fix": "Use @bind with one replicated class on an unpooled client Object; _init takes no parameters and target is reserved.",
+    "example": "@client\n@bind(Enemy)\nclassName EnemyView"
   },
   {
     "code": "MINT9001",

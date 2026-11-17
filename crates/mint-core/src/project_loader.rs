@@ -247,6 +247,33 @@ pub fn index_sources_with_plugins(
                 .find(|range| source[(*range).clone()].starts_with("@bind"))
                 .map(|range| Span::new(source, range.start, range.end))
                 .unwrap_or_default();
+            let schema = &class.header.schema;
+            let argument = schema.annotation_args["bind"].trim();
+            let problem = if !crate::config::valid_identifier(argument) {
+                Some("@bind requires exactly one replicated class name")
+            } else if schema.side != Side::Client || !schema.explicit_side {
+                Some("a binding view must explicitly declare @client")
+            } else if schema.is_system() || schema.is_component() {
+                Some("a binding view must be an Object class")
+            } else if class.header.pooled {
+                Some("a binding view cannot be pooled")
+            } else if class
+                .functions
+                .iter()
+                .any(|f| f.name == "_init" && !f.params.is_empty())
+            {
+                Some("a binding view _init cannot take parameters")
+            } else if schema.fields.iter().any(|f| f.name == "target")
+                || schema.methods.iter().any(|m| m.name == "target")
+                || schema.signals.iter().any(|signal| signal.name == "target")
+            {
+                Some("target is reserved for the binding replica")
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                return Err(Diagnostic::error("MINT1501", path, source, span, problem, "use @client @bind(ReplicatedClass) on an unpooled Object with parameterless _init and no target member").into());
+            }
             return Err(Diagnostic::error(
                 "MINT0120",
                 path,
@@ -2140,6 +2167,30 @@ mod tests {
         let e = index_sources(&sources, Some(Side::Shared)).unwrap_err();
         assert_eq!(e.0[0].code, "MINT0601");
     }
+    #[test]
+    fn binding_header_rejects_invalid_view_declarations() {
+        let plugins =
+            crate::plugins::PluginSet::load(std::path::Path::new("."), &["replication".into()])
+                .unwrap();
+        for text in [
+            "@client\n@bind()\nclassName View\n",
+            "@client\n@bind(Enemy, Other)\nclassName View\n",
+            "@server\n@bind(Enemy)\nclassName View\n",
+            "@client\n@bind(Enemy)\nextends Component\n",
+            "@client\n@bind(Enemy)\npooled 2\n",
+            "@client\n@bind(Enemy)\nfunc _init(value: number)\nend\n",
+            "@client\n@bind(Enemy)\nvar target: number = 1\n",
+        ] {
+            let error = index_sources_with_plugins(
+                &[input("View.mint", text)],
+                Some(Side::Shared),
+                &plugins,
+            )
+            .unwrap_err();
+            assert_eq!(error.0[0].code, "MINT1501", "{text}");
+        }
+    }
+
     #[test]
     fn system_instance_headers_and_client_shutdown_are_rejected_at_source() {
         for (source, code, line, col) in [
