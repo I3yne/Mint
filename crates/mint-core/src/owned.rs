@@ -73,8 +73,30 @@ pub(crate) fn resolve(
                 let target = init
                     .and_then(|init| crate::codegen::infer_type(init, &class_refs, &[]))
                     .and_then(|name| index.resolve(&name, &schema.side));
-                target.is_some_and(|target| waiting.contains(&target))
-            })
+                let mut current = target;
+                let mut visited = std::collections::BTreeSet::new();
+                while let Some(target) = current {
+                    if !visited.insert(target) {
+                        break;
+                    }
+                    if waiting.contains(&target) {
+                        return true;
+                    }
+                    let parent = &parsed[target].header.schema.parent;
+                    current = if matches!(parent.as_str(), "Object" | "System" | "Component") {
+                        None
+                    } else {
+                        index.resolve(parent, &parsed[target].header.schema.side)
+                    };
+                }
+                false
+            }) && {
+                let parent = &schema.parent;
+                matches!(parent.as_str(), "Object" | "System" | "Component")
+                    || !index
+                        .resolve(parent, &schema.side)
+                        .is_some_and(|id| waiting.contains(&id))
+            }
         });
         let Some(next) = next else {
             let id = waiting[0];
@@ -280,6 +302,33 @@ mod tests {
             "className Hero\nhas inventory := Inventory.new() delegates Add\n",
         );
         assert!(index_sources(&[inventory, host], Some(Side::Shared)).is_ok());
+    }
+
+    #[test]
+    fn inherited_delegate_provider_resolves_before_dependent() {
+        let host = source(
+            "Host.mint",
+            "className Host\nhas service := Child.new() delegates Add\n",
+        );
+        let child = source("Child.mint", "extends Parent\nclassName Child\n");
+        let parent = source(
+            "Parent.mint",
+            "className Parent\nhas inventory := Inventory.new() delegates Add\n",
+        );
+        let inventory = source(
+            "Inventory.mint",
+            "className Inventory\nfunc Add(item: string)\nend\n",
+        );
+        let (_, parsed) =
+            index_sources(&[host, child, parent, inventory], Some(Side::Shared)).unwrap();
+        assert!(
+            parsed[0]
+                .header
+                .schema
+                .methods
+                .iter()
+                .any(|m| m.name == "Add")
+        );
     }
 
     #[test]

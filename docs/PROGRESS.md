@@ -2466,6 +2466,14 @@ NEXT: finish ownership/inheritance and interface error-fixture audit (including
 negative controls for the new golden comparisons), establish T4 acceptance,
 then run full gate and immediately begin T5. No T4 full gate before acceptance.
 
+Resume point: T4 acceptance remains open; T3 gate passed. Ownership audit found
+file-order-dependent delegation through an inherited provider: resolver now waits
+for provider ancestors and owned parents, guards ancestry cycles, and has a
+regression test; owned unit tests and core clippy pass. Last finished sub-step:
+inherited delegate provider ordering. NEXT: test inherited ownership cycles and
+collisions, run golden negative controls and diagnostic fixture audit; then
+establish T4 acceptance before running its full gate and immediately start T5.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
