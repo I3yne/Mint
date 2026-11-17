@@ -162,3 +162,11 @@ test('a typed annotation never leaks Mint keywords into Luau scopes', async () =
   assert.ok(body.scopes.flat().some(scope => scope.endsWith('.luau')),
     `body statements must stay Luau: ${body.scopes.flat().join(' ')}`);
 });
+
+
+test('Round 3 declarations keep Mint grammar scopes', async () => {
+  const grammar = await tokenizer();
+  const source = 'use Health\nhas inventory := Inventory.new() delegates Add\nimplements Damageable\ninterface Damageable\nrequires var hp: number\nreplicate(hp)\n';
+  const result = tokenizeAll(grammar, source);
+  for (const token of result.filter(t => t.text.trim())) assert.ok(token.scopes.flat().includes('keyword.control.mint'), `${token.text}: ${token.scopes}`);
+});

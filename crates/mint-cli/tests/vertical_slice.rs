@@ -2598,3 +2598,27 @@ fn map_location_parsing_agrees_with_the_command() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn interface_schema_exposes_contract_members() {
+    let root = std::env::temp_dir().join(format!("mint-interface-schema-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("Damageable.mint");
+    fs::write(&file, "interface Damageable\nfunc Hit(amount: number): boolean\nsignal Died(reason: string)\nend\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("schema")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let schema: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(schema["fileKind"], "interface");
+    assert_eq!(schema["methods"][0]["name"], "Hit");
+    assert_eq!(schema["methods"][0]["returns"], "boolean");
+    assert_eq!(schema["signals"][0]["name"], "Died");
+    fs::remove_dir_all(root).unwrap();
+}

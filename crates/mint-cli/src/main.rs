@@ -247,6 +247,20 @@ fn run() -> std::result::Result<(), CliError> {
                     let mut class = skeleton::parse_class_with_plugins(path, &text, side, &plugins)?;
                     plugins.apply_fields(path, &text, &mut class)?;
                     Ok(class.header.schema)
+                } else if header.kind == mint_core::parser::FileKind::Interface {
+                    let interface = mint_core::interface_file::parse(path, &text)?;
+                    let mut schema = header.schema;
+                    schema.name = interface.name.clone();
+                    schema.class_name = Some(interface.name);
+                    schema.file_kind = Some("interface".into());
+                    for member in interface.members {
+                        if member.signal {
+                            schema.signals.push(mint_core::schema::Signal { name: member.name, params: member.params, line: member.span.line });
+                        } else {
+                            schema.methods.push(mint_core::schema::Method { name: member.name, kind: mint_core::schema::MethodKind::Public, params: member.params, returns: member.returns, annotations: vec![], annotation_args: Default::default(), line: member.span.line, remote: None });
+                        }
+                    }
+                    Ok(schema)
                 } else {
                     let data = mint_core::data_file::parse(path, &text)?;
                     let mut schema = header.schema;

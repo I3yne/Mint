@@ -1,30 +1,62 @@
-# Windows
+# Windows-native workflow
 
-These commands are for PowerShell in a checkout. Install Rust using rustup, then install
-Rojo, Lune and luau-lsp for Windows and put them on `PATH` (see the pinned versions in
-[README](../README.md#pinned-tool-versions)). Install Node and Python as well for the full suite.
+These commands are for PowerShell on Windows; the Linux headless checks do **not**
+verify Windows itself. From a Git checkout, install a supported Rust toolchain
+with [rustup](https://rustup.rs/), then install the CLI:
 
 ```powershell
-cargo build -p mint-cli
-$env:Path = "$PWD\target\debug;$env:Path"
+cd C:\path\to\Mint-Extension
+cargo install --path crates/mint-cli --locked
+mint --version
 mint doctor examples/combat
-mint build examples/combat --mode debug
+mint build examples/combat
 mint check examples/combat
-rojo build examples/combat/default.project.json -o combat.rbxlx
+mint build examples/combat --mode release
 ```
 
-Open `combat.rbxlx` in Studio, or run `rojo serve examples/combat/default.project.json`
-and connect with the Studio Rojo plugin. Example configurations may point at the
-checkout's `tools/` and definitions; adjust them if your installations are elsewhere.
-For iterative builds use `mint build examples/combat --watch`; native Windows file-watch
-behavior has not been verified here. Test edits, renames and deletes before relying on it.
+Put `%USERPROFILE%\.cargo\bin` on `PATH` (restart the terminal if needed).
+Install Roblox Studio separately. Install Rojo, Lune, and luau-lsp from their
+respective GitHub releases or a Windows tool manager, and ensure `rojo`, `lune`,
+and `luau-lsp` resolve on PATH. The repository's `scripts/setup-tools.sh` and
+`tools/env.sh` are POSIX shell scripts, not PowerShell installers. The example
+`mint.config` files may point to checkout-relative Linux tool binaries: change
+`analyzer` and `definitions` to valid Windows paths for your setup before
+`mint check`. Prefer forward slashes in config paths, and quote PowerShell paths
+containing spaces when invoking commands.
 
-For the repository suite use WSL or Git Bash, not PowerShell: `bash scripts/check-all.sh`.
-The bootstrap script targets Linux; install native tools separately on Windows. Run
-`cargo test --workspace` from PowerShell for Rust-only tests. The full suite also runs
-Rojo, Lune, luau-lsp and Node tests and requires those tools on its shell's PATH.
+```powershell
+rojo build examples/combat/default.project.json -o combat.rbxlx
+# Or serve the project and connect from the Studio Rojo plugin:
+rojo serve examples/combat/default.project.json
+mint build examples/combat --watch
+```
 
-Git normalizes tracked text to LF via `.gitattributes`; generated output and goldens use
-LF. Mint normalizes CRLF/BOM input and strips Windows verbatim path prefixes from paths
-rendered in diagnostics (D082–D083). Windows-native execution and `--watch` remain to be
-verified; Linux or WSL results do not establish native Windows behavior.
+Open the `.rbxlx` in Studio or sync with the plugin. `--watch` uses Rust `notify`;
+Windows notifications, editor atomic saves, rename/delete and recovery behavior
+are **not yet verified on Windows** (see S50). If changes are missed, stop watch
+with Ctrl+C and run a fresh `mint build`.
+
+For the full repository suite use WSL (recommended) or Git Bash with compatible
+Rust, Python, Node and the project tools installed in that environment:
+
+```sh
+source tools/env.sh
+bash scripts/check-all.sh
+```
+
+Do not mix Windows executables and WSL paths without translating them. Tool setup
+and packages in WSL are separate from native Windows. The suite is Bash-based and
+is not a native PowerShell script. `cargo test --workspace` and the extension's
+`npm ci; npm test` can also be run natively; they are not substitutes for the full
+suite. Offline environments need a pre-provisioned Cargo/vendor cache and tools.
+
+## Paths and line endings
+
+Mint normalizes Windows verbatim path prefixes and reads UTF-8 BOM, CRLF and LF;
+outputs use LF. The headless `line_endings` tests compare full generated trees
+and assert no CR. `.gitattributes` pins tracked text/goldens to LF. Avoid project
+file names that differ only by case: Windows filesystems commonly treat them as
+the same path, while Linux does not. Do not assume drive-letter case or slash
+style in diagnostics. Third-party tools may still return verbatim paths or behave
+differently; report the actual tool version and path if encountered. Native path,
+Rojo mapping, and watcher claims need the Windows S50 run, not just Linux tests.

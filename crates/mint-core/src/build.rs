@@ -2095,6 +2095,24 @@ pub fn build_report_with_mode(
             outputs.push((target, contents.into_bytes()));
         }
     }
+    // A Linux checkout can contain output paths Windows cannot represent. Reject
+    // case-only collisions before persistence instead of silently overwriting.
+    let mut folded_outputs = std::collections::BTreeMap::<String, &Path>::new();
+    for (path, _) in &outputs {
+        let relative = path.strip_prefix(&out).expect("output under root");
+        let folded = crate::paths::display_path(relative).to_lowercase();
+        if let Some(previous) = folded_outputs.insert(folded, relative)
+            && previous != relative
+        {
+            return Err(io_error(
+                path,
+                format!(
+                    "output path conflicts by case with '{}'",
+                    crate::paths::display_path(previous)
+                ),
+            ));
+        }
+    }
     let output_paths = outputs.iter().map(|(path, _)| path.clone()).collect();
     let mut files = outputs;
     files.extend(maps);

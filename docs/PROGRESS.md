@@ -2793,6 +2793,17 @@ complete catalog-wide code/line/column fixtures and a real coverage enforcement
 (no synthetic/fabricated fixtures), then Windows, extension and docs. T7 gate
 still not eligible. Narrowing follow-up was committed at 10f5076.
 
+T7 progress: Windows docs expanded, S50 native watch/path verification queued;
+existing full-tree LF tests pass, plus new case-folded output collision rejection
+and regression. Extension grammar/snippets updated; schema-based nested component
+members now feed semantic tokens and self/typed-parameter member completion;
+`mint schema` now exposes interface signatures, and component trace path unit
+coverage added. 42 Node tests and VSIX packaging pass; interface CLI, line-ending
+and workspace clippy tests pass. NEXT: harden path-based component resolution,
+validate extension completion on actual interface schemas and Roblox mapping,
+finish T7 docs, then complete catalog-wide diagnostic fixtures/coverage. T7
+acceptance/full gate not met; Windows and Studio runs remain pending.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.

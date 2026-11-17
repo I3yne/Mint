@@ -2,12 +2,12 @@ import * as vscode from 'vscode';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
-import { annotationCompletion, connectCompletion, parseRemoteIdentifier, planConnect, remoteCompletion, replicaCompletion } from './core/completion';
+import { annotationCompletion, connectCompletion, memberCompletion, parseRemoteIdentifier, planConnect, remoteCompletion, replicaCompletion } from './core/completion';
 import { resolveRemoteClass } from './core/remoteClass';
 import { diagnosticMessage, parseDiagnostics, utf16Column, type MintDiagnostic } from './core/diagnostics';
 import { outputPath, parseTrace, resolveRojoPath, type RojoNode } from './core/navigation';
 import { fieldTokens, isBareReference } from './core/semantic';
-import { parseSchema, visible, type MintSchema } from './core/schema';
+import { composedSchema, parseSchema, visible, type MintSchema } from './core/schema';
 
 interface Result { stdout: string; stderr: string; code: number }
 /** `input` is written to stdin; it lets the CLI analyze an unsaved buffer. */
@@ -97,13 +97,11 @@ class SchemaStore {
   }
   async withParent(uri: vscode.Uri): Promise<MintSchema | undefined> {
     const schema = await this.schema(uri);
-    if (!schema || schema.parent === 'Object') return schema;
+    if (!schema) return schema;
     const root = await projectRoot(uri);
     if (!root) return schema;
     const candidates = await this.index(root);
-    const parent = candidates.find(candidate => candidate.schema.className === schema.parent && visible(schema.side, candidate.schema.side))?.schema;
-    if (!parent) return schema;
-    return { ...schema, fields: [...parent.fields.filter(f => !f.private), ...schema.fields], signals: [...parent.signals, ...schema.signals] };
+    return composedSchema(schema, candidates.map(candidate => candidate.schema));
   }
 }
 
@@ -291,6 +289,26 @@ export function activate(context: vscode.ExtensionContext): void {
       });
     }
   }, '.'));
+
+  // Schema-driven instance completion, including component-provided members and
+  // simply typed interface parameters. Unknown receivers are deliberately skipped.
+  context.subscriptions.push(vscode.languages.registerCompletionItemProvider({language:'mint', scheme:'file'}, {
+    async provideCompletionItems(document, position) {
+      const own = await schemas.withParent(document.uri), root = await projectRoot(document.uri);
+      if (!own || !root) return [];
+      const indexed = (await schemas.index(root)).map(entry => entry.schema);
+      const candidates = indexed.map(schema => composedSchema(schema, indexed));
+      const preceding = document.getText(new vscode.Range(new vscode.Position(0, 0), position));
+      const plan = memberCompletion(document.lineAt(position.line).text, position.character, own, candidates, preceding);
+      if (!plan) return [];
+      return plan.items.map(entry => {
+        const kind = entry.kind === 'method' ? vscode.CompletionItemKind.Method : entry.kind === 'signal' ? vscode.CompletionItemKind.Event : vscode.CompletionItemKind.Field;
+        const item = new vscode.CompletionItem(entry.name, kind);
+        item.range = new vscode.Range(position.line, plan.replaceStart, position.line, position.character);
+        return item;
+      });
+    }
+  }, '.', ':'));
 
   // `@remote(...)` argument names and the `to` value. Both are closed sets the
   // compiler checks, so a typo is caught in the editor instead of by `mint check`.

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSchema, visible, type MintSchema } from '../core/schema';
-import { annotationCompletion, connectCompletion, planConnect, remoteCompletion, replicaCompletion } from '../core/completion';
+import { composedSchema, parseSchema, visible, type MintSchema } from '../core/schema';
+import { annotationCompletion, connectCompletion, memberCompletion, planConnect, remoteCompletion, replicaCompletion } from '../core/completion';
 import { diagnosticMessage, parseDiagnostics, utf16Column } from '../core/diagnostics';
 import { parseTrace, resolveRojoPath } from '../core/navigation';
 import { fieldTokens, isBareReference } from '../core/semantic';
@@ -662,4 +662,29 @@ test('the file a diagnostic names is the file the workspace has open', () => {
   const editorPath = 'C:/Users/w/proj/examples/combat/src/server/Enemy.mint';
   assert.ok(sameFile(diagnosticPath, editorPath));
   assert.equal(normalisePath(diagnosticPath), normalisePath(editorPath));
+});
+
+
+test('component members, nested dependencies and interface parameters feed completion and semantic colours', () => {
+  const contract: MintSchema = {...schema, name:'Damageable', className:'Damageable', file:'Damageable.mint', fileKind:'interface', fields:[], signals:[], methods:[{name:'Hit', params:[], line:2}]};
+  const inner: MintSchema = {...schema, name:'Health', className:'Health', file:'Health.mint', parent:'Component', fields:[{name:'stamina', type:'number', private:false, static:false, reactive:false, line:2}, {name:'secret', type:'number', private:true, static:false, reactive:false, line:3}], signals:[], methods:[{name:'Damage', params:[], line:4, kind:'public'}]};
+  const outer: MintSchema = {...schema, name:'Outer', className:'Outer', file:'Outer.mint', parent:'Component', fields:[], signals:[], methods:[], components:[{target:'Health', isPath:false}]};
+  const host: MintSchema = {...schema, components:[{target:'Outer', isPath:false}], methods:[]};
+  const composed = composedSchema(host, [host, inner, outer, contract]);
+  assert.deepEqual(composed.fields.map(f => f.name), ['stamina', 'Health']);
+  assert.ok(composed.methods.some(m => m.name === 'Damage'));
+  assert.ok(!composed.fields.some(f => f.name === 'secret'));
+  assert.deepEqual(fieldTokens('func Tick()\n self.stamina += 1\nend\n', composed), [{line:1,character:6,length:7}]);
+  assert.ok(memberCompletion('self.Da', 7, composed, [], 'func Tick()\nself.Da')?.items.some(item => item.name === 'Damage'));
+  const plan = memberCompletion('target:Hi', 9, composed, [contract], 'func Tick(target: Damageable)\n target:Hi');
+  assert.deepEqual(plan?.items.map(item => item.name), ['Hit']);
+  assert.equal(memberCompletion('target:Hi', 9, composed, [contract], 'func Tick(target: Damageable)\n local target = {}\n target:Hi'), undefined);
+  assert.equal(memberCompletion('missing:Hi', 10, composed, [contract], 'func Tick(target: Damageable)\n missing:Hi'), undefined);
+  outer.components = [{target:'Outer', isPath:false}];
+  assert.doesNotThrow(() => composedSchema(host, [host, outer]));
+});
+
+test('component module Roblox traces resolve through Rojo', () => {
+  const root = {name:'Game', children:[{name:'ServerScriptService',children:[{name:'ServerCode',children:[{name:'Health',filePaths:['out/server/Health.luau']}]}]}]};
+  assert.equal(resolveRojoPath(root, 'game.ServerScriptService.ServerCode.Health'), 'out/server/Health.luau');
 });

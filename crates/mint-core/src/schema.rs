@@ -6,6 +6,8 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct ClassSchema {
     pub schema_version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_kind: Option<String>,
     pub name: String,
     pub file: String,
     pub side: Side,
@@ -60,6 +62,7 @@ impl ClassSchema {
     pub fn new(name: impl Into<String>, file: impl Into<String>, side: Side) -> Self {
         Self {
             schema_version: 1,
+            file_kind: None,
             name: name.into(),
             file: file.into(),
             side,

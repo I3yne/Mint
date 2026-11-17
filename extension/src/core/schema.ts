@@ -17,16 +17,20 @@ export interface RemoteInfo {
   target?: 'player' | 'all' | 'except' | null;
 }
 export interface Method {
-  name: string; params: Parameter[]; line: number; annotations?: string[];
+  name: string; params: Parameter[]; line: number; kind?: string; annotations?: string[];
   annotationsArgs?: Record<string, string>; remote?: RemoteInfo | null;
 }
 export interface MintSchema {
   schemaVersion: number; name: string; file: string; side: 'shared' | 'server' | 'client';
   className: string | null; parent: string; fields: Field[]; signals: Signal[]; methods: Method[];
+  fileKind?: 'interface';
   /** Header annotations (`server`, `replicated`, …), from the one-file schema. */
   annotations?: string[];
   /** Wire class key; present only when this class replicates. */
   replicationId?: number;
+  components?: {target: string; isPath: boolean}[];
+  implements?: {name: string}[];
+  requirements?: {name: string; kind: 'var' | 'func'; typeName?: string; params?: Parameter[]; line: number}[];
 }
 /**
  * Parse the JSON printed by `mint schema`.
@@ -63,4 +67,30 @@ export function parseSchema(text: string): MintSchema {
 }
 export function visible(from: MintSchema['side'], target: MintSchema['side']): boolean {
   return target === 'shared' || from === target;
+}
+
+/** Resolve visible component/parent members without following malformed cycles. */
+export function composedSchema(own: MintSchema, candidates: MintSchema[]): MintSchema {
+  const seen = new Set<MintSchema>();
+  const fields = new Map<string, Field>(), signals = new Map<string, Signal>(), methods = new Map<string, Method>();
+  const add = (schema: MintSchema, inherited: boolean): void => {
+    if (seen.has(schema)) return;
+    seen.add(schema);
+    const find = (name: string): MintSchema | undefined => candidates.find(c => c.className === name && visible(own.side, c.side));
+    if (!['Object', 'System', 'Component'].includes(schema.parent)) { const parent = find(schema.parent); if (parent) add(parent, true); }
+    for (const component of schema.components ?? []) {
+      const name = component.isPath ? component.target.replace(/\\/g, '/').split('/').pop()?.replace(/\.mint$/, '') : component.target;
+      const target = name ? find(name) : undefined;
+      if (target?.parent === 'Component') add(target, true);
+    }
+    for (const field of schema.fields) if (!inherited || !field.private) fields.set(field.name, field);
+    for (const signal of schema.signals) signals.set(signal.name, signal);
+    for (const method of schema.methods) if (!inherited || method.kind !== 'private') methods.set(method.name, method);
+    if (!inherited && schema.parent === 'Component') for (const req of schema.requirements ?? []) {
+      if (req.kind === 'var' && !fields.has(req.name)) fields.set(req.name, {name:req.name, type:req.typeName ?? null, private:false, static:false, reactive:false, line:req.line});
+      if (req.kind === 'func' && !methods.has(req.name)) methods.set(req.name, {name:req.name, params:req.params ?? [], line:req.line});
+    }
+  };
+  add(own, false);
+  return {...own, fields:[...fields.values()], signals:[...signals.values()], methods:[...methods.values()]};
 }
