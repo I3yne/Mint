@@ -2480,6 +2480,14 @@ mutation controls for both interface and owned comparisons fail as intended;
 core clippy passes. NEXT: complete diagnostic fixture/acceptance audit, then run
 T4 full gate only once acceptance is met and start T5 immediately.
 
+Resume point: T4 acceptance met headlessly: debug/release goldens and generated
+runtime e2e, both analyzers, ownership/inheritance audit and golden/runtime
+negative controls passed; separate source error fixtures pin MINT1313/1314/1315
+codes and locations, docs updated, core clippy clean. T4 full gate has NOT yet
+run. NEXT: run offline scripts/check-all.sh, fix failures and rerun as necessary;
+once it passes mark T4 complete and immediately begin T5. Studio remains
+post-T9 per owner instruction.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
