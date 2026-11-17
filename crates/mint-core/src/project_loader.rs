@@ -1050,6 +1050,27 @@ pub fn index_sources_with_plugins(
                 }));
             }
         };
+        if class.header.kind == crate::parser::FileKind::Interface {
+            for ty in schema
+                .methods
+                .iter()
+                .flat_map(|method| {
+                    method
+                        .params
+                        .iter()
+                        .filter_map(|param| param.type_name.as_deref())
+                        .chain(method.returns.as_deref())
+                })
+                .chain(schema.signals.iter().flat_map(|signal| {
+                    signal
+                        .params
+                        .iter()
+                        .filter_map(|param| param.type_name.as_deref())
+                }))
+            {
+                type_expression(ty, source.find(ty).unwrap_or(0));
+            }
+        }
         for (decl, field) in class.fields.iter().zip(&schema.fields) {
             if let Some(ty) = field.type_name.as_deref() {
                 let at = source[decl.range.clone()]

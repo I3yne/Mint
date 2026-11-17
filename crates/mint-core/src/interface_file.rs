@@ -151,7 +151,11 @@ pub fn parse(path: &Path, source: &str) -> Result<InterfaceFile> {
 
 /// Emit an interface module independently of host classes. Imported signature
 /// types and host intersections are wired by the project build separately.
-pub fn emit(interface: &InterfaceFile, signal_require: Option<&str>) -> Result<String> {
+pub fn emit(
+    interface: &InterfaceFile,
+    signal_require: Option<&str>,
+    imports: &[crate::codegen::Import<'_>],
+) -> Result<String> {
     let mut members = Vec::new();
     for member in &interface.members {
         let types = member
@@ -191,8 +195,18 @@ pub fn emit(interface: &InterfaceFile, signal_require: Option<&str>) -> Result<S
         .map(|require| format!("local __mint_Signal = {require}\n"))
         .unwrap_or_default();
     let name = &interface.name;
+    let imports = imports
+        .iter()
+        .map(|import| {
+            format!(
+                "local {name} = {require}; type {name} = {name}.{name}\n",
+                name = import.name,
+                require = import.require
+            )
+        })
+        .collect::<String>();
     Ok(format!(
-        "--!strict\n{signal}export type {name} = {{ {} }}\nlocal {name} = {{}}\nfunction {name}.is(value: any): boolean\n    if type(value) ~= \"table\" then return false end\n    local class = getmetatable(value)\n    return type(class) == \"table\" and (rawget(class, \"__implements\") or {{}})[\"{name}\"] == true\nend\nfunction {name}.cast(value: any): {name}?\n    return if {name}.is(value) then value :: {name} else nil\nend\nreturn {name}\n",
+        "--!strict\n{signal}{imports}export type {name} = {{ {} }}\nlocal {name} = {{}}\nfunction {name}.is(value: any): boolean\n    if type(value) ~= \"table\" then return false end\n    local class = getmetatable(value)\n    return type(class) == \"table\" and (rawget(class, \"__implements\") or {{}})[\"{name}\"] == true\nend\nfunction {name}.cast(value: any): {name}?\n    return if {name}.is(value) then value :: {name} else nil\nend\nreturn {name}\n",
         members.join(", ")
     ))
 }
@@ -411,6 +425,25 @@ mod tests {
     }
 
     #[test]
+    fn interface_signature_type_dependencies_are_indexed() {
+        let inputs = vec![
+            (
+                "Item.mint".into(),
+                "struct Item\nvalue: number\nend\n".into(),
+            ),
+            (
+                "Contract.mint".into(),
+                "interface Contract\nfunc Use(item: Item): Item\nsignal Used(item: Item)\nend\n"
+                    .into(),
+            ),
+        ];
+        let (index, _) =
+            crate::project_loader::index_sources(&inputs, Some(crate::config::Side::Shared))
+                .unwrap();
+        assert!(index.value_imports_from(1).any(|id| id == 0));
+    }
+
+    #[test]
     fn interface_signatures_and_diagnostics() {
         let path = Path::new("Damageable.mint");
         let source = "interface Damageable\nfunc TakeDamage(amount: number): boolean\nsignal Died(reason: string)\nend\n";
@@ -421,7 +454,7 @@ mod tests {
         );
         assert_eq!(value.members[0].returns.as_deref(), Some("boolean"));
         assert!(value.members[1].signal);
-        let emitted = emit(&value, Some("require(\"./Signal\")")).unwrap();
+        let emitted = emit(&value, Some("require(\"./Signal\")"), &[]).unwrap();
         assert!(emitted.contains("TakeDamage: (self: Damageable, number) -> boolean"));
         assert!(emitted.contains("Died: __mint_Signal.Signal<string>"));
         assert!(emitted.contains("rawget(class, \"__implements\")"));

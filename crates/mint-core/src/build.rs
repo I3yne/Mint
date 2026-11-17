@@ -1291,6 +1291,12 @@ pub fn build_report_with_mode(
                         }),
                 )?;
                 (output, offsets)
+            } else if class.header.kind == crate::parser::FileKind::Interface {
+                let interface = crate::interface_file::parse(path, source)?;
+                let output =
+                    crate::interface_file::emit(&interface, signal_require.as_deref(), &imports)?;
+                let offsets = vec![interface.span.start; output.len()];
+                (output, offsets)
             } else {
                 crate::data_file::emit_with_imports(
                     path,

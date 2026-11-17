@@ -2387,6 +2387,14 @@ tests, core test clippy pass. NEXT: implement interface module build dispatch,
 resolve signature-type imports and component-provided interface propagation,
 then run real debug/release e2e/is/cast and both analyzers; implement has.
 
+Resume point: T4 sub-step 2/3 in progress; T3 full gate complete. Interface
+build dispatch and typed imported signature dependencies are implemented behind
+the existing interface build guard. An index test confirms project types used
+in interface method/signal signatures create imports; core test clippy passes.
+NEXT: cover component-provided interface propagation and move/remove the guard,
+then run actual generated interface is/cast debug/release and analyzer tests;
+complete `has` resolution/forwarders/destruction before T4 acceptance/full gate.
+
 ### Deferred / simplified
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
