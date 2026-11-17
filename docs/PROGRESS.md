@@ -1605,3 +1605,11 @@ benchmark rows; Lune-only sample showed similar timings, not a Studio result. La
 finished: basic analyzer and benchmark coverage. Next: reject System new/Destroy
 uses with MINT14xx locations and complete static member semantics. Open: maid and
 phase handlers intentionally rejected until lifecycle integration; full T1 remains.
+
+T1 sub-step 2: MINT1409 rejects named System `new`/`Destroy` declarations and
+resolved dot, colon and literal-index accesses in bodies, initializers and file-local
+Luau, including self-name references; lexical shadowing and dynamic keys are not
+misidentified. Code/line/column tests pass; independently disabling declaration
+and use checks fails. Last finished: instance-operation diagnostics. Next: finish
+static emission safety and benchmark coverage, then lifecycle (sub-step 3). Open:
+System phase/maid code is guarded; T1 acceptance and final full gate remain pending.

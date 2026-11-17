@@ -12,6 +12,24 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
+/// Find a literal instance operation on an already-resolved System reference.
+fn system_instance_member<'a>(
+    words: &[&'a crate::lexer::Token<'a>],
+    root: usize,
+) -> Option<&'a crate::lexer::Token<'a>> {
+    let position = words.iter().position(|token| token.span.start == root)?;
+    let separator = *words.get(position + 1)?;
+    let member = *words.get(position + 2)?;
+    let dot = matches!(separator.text, "." | ":");
+    let literal_index = separator.text == "["
+        && member.kind == full_moon::tokenizer::TokenKind::StringLiteral
+        && words
+            .get(position + 3)
+            .is_some_and(|token| token.text == "]");
+    let name = member.text.trim_matches(['\"', '\'']);
+    ((dot || literal_index) && matches!(name, "new" | "Destroy")).then_some(member)
+}
+
 /// Parse every class, then resolve inheritance edges only after the complete
 /// name table exists. Callers can use this without touching the filesystem.
 pub fn index_sources(
@@ -106,6 +124,35 @@ pub fn index_sources_with_plugins(
             }
         }
         if class.header.schema.parent == "System" {
+            for (name, range) in class
+                .fields
+                .iter()
+                .map(|field| (&field.name, &field.range))
+                .chain(
+                    class
+                        .functions
+                        .iter()
+                        .filter(|function| !function.handler)
+                        .map(|function| (&function.name, &function.header)),
+                )
+            {
+                if matches!(name.as_str(), "new" | "Destroy") {
+                    let tokens = crate::lexer::tokenize(path, &source[range.clone()])?;
+                    let start = tokens
+                        .iter()
+                        .find(|token| !token.trivia && token.text == name)
+                        .map_or(range.start, |token| range.start + token.span.start);
+                    return Err(Diagnostic::error(
+                        "MINT1409",
+                        path,
+                        source,
+                        Span::new(source, start, start + name.len()),
+                        format!("a System has no '{name}' instance operation"),
+                        "rename the member; Systems are module-level singletons",
+                    )
+                    .into());
+                }
+            }
             for function in &class.functions {
                 let body = &source[function.body.clone()];
                 let lowered = prepass::transform(path, body, source, function.body.start)?;
@@ -361,6 +408,11 @@ pub fn index_sources_with_plugins(
                 function.body.start,
             )?;
             let body = format!("\n{}", lowered.text);
+            let lowered_tokens = crate::lexer::tokenize(&inputs[id].0, &lowered.text)?;
+            let words = lowered_tokens
+                .iter()
+                .filter(|token| !token.trivia && !token.text.is_empty())
+                .collect::<Vec<_>>();
             if let Ok(references) = free_references(&body, &params, function.line) {
                 for reference in references {
                     if schema.fields.iter().any(|f| f.name == reference.name)
@@ -388,7 +440,26 @@ pub fn index_sources_with_plugins(
                     {
                         continue;
                     }
-                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                    let target = if schema.is_system() && reference.name == schema.name {
+                        Some(id)
+                    } else {
+                        index.resolve(&reference.name, &schema.side)
+                    };
+                    if let Some(target) = target {
+                        if parsed[target].header.schema.is_system() {
+                            let root = Span::at_line_column(
+                                &lowered.text,
+                                reference.location.line.saturating_sub(function.line).max(1),
+                                reference.location.column,
+                            )
+                            .start;
+                            if let Some(member) = system_instance_member(&words, root) {
+                                let member_name = member.text.trim_matches(['\"', '\'']);
+                                let start = function.body.start
+                                    + lowered.original_offset(member.span.start);
+                                return Err(Diagnostic::error("MINT1409", &inputs[id].0, &inputs[id].1, Span::new(&inputs[id].1, start, start + member.text.len()), format!("a System has no '{member_name}' instance operation"), "use the System module directly; it is not constructed or destroyed").into());
+                            }
+                        }
                         if id != target
                             && schema.parent == "System"
                             && function.name == "_init"
@@ -492,6 +563,11 @@ pub fn index_sources_with_plugins(
             let file_locals = crate::codegen::file_locals_before(class, &inputs[id].1, base);
             let lowered = prepass::transform(&inputs[id].0, expression, &inputs[id].1, base)?;
             let body = format!("\nreturn {}", lowered.text);
+            let tokens = crate::lexer::tokenize(&inputs[id].0, &lowered.text)?;
+            let words = tokens
+                .iter()
+                .filter(|token| !token.trivia && !token.text.is_empty())
+                .collect::<Vec<_>>();
             if let Ok(references) = free_references(&body, &[], line) {
                 for reference in references {
                     if crate::sides::is_service(&reference.name)
@@ -501,7 +577,32 @@ pub fn index_sources_with_plugins(
                     {
                         continue;
                     }
-                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                    let target = if schema.is_system() && reference.name == schema.name {
+                        Some(id)
+                    } else {
+                        index.resolve(&reference.name, &schema.side)
+                    };
+                    if let Some(target) = target {
+                        if parsed[target].header.schema.is_system() {
+                            let column = reference
+                                .location
+                                .column
+                                .saturating_sub("return ".len())
+                                .max(1);
+                            let root = Span::at_line_column(&lowered.text, 1, column).start;
+                            if let Some(member) = system_instance_member(&words, root) {
+                                let start = base + lowered.original_offset(member.span.start);
+                                return Err(Diagnostic::error(
+                                    "MINT1409",
+                                    &inputs[id].0,
+                                    &inputs[id].1,
+                                    Span::new(&inputs[id].1, start, start + member.text.len()),
+                                    "a System has no new or Destroy instance operation",
+                                    "use the System module directly",
+                                )
+                                .into());
+                            }
+                        }
                         if id != target {
                             index
                                 .add_value_import(id, target)
@@ -548,6 +649,11 @@ pub fn index_sources_with_plugins(
         for range in &class.passthrough {
             let locals = crate::codegen::file_locals_before(class, source, range.start);
             let declaration = &source[range.clone()];
+            let tokens = crate::lexer::tokenize(&inputs[id].0, declaration)?;
+            let words = tokens
+                .iter()
+                .filter(|token| !token.trivia && !token.text.is_empty())
+                .collect::<Vec<_>>();
             if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
                 for reference in references {
                     if locals.contains(&reference.name)
@@ -557,7 +663,32 @@ pub fn index_sources_with_plugins(
                     {
                         continue;
                     }
-                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                    let target = if schema.is_system() && reference.name == schema.name {
+                        Some(id)
+                    } else {
+                        index.resolve(&reference.name, &schema.side)
+                    };
+                    if let Some(target) = target {
+                        if parsed[target].header.schema.is_system() {
+                            let root = Span::at_line_column(
+                                declaration,
+                                reference.location.line.saturating_sub(1),
+                                reference.location.column,
+                            )
+                            .start;
+                            if let Some(member) = system_instance_member(&words, root) {
+                                let start = range.start + member.span.start;
+                                return Err(Diagnostic::error(
+                                    "MINT1409",
+                                    &inputs[id].0,
+                                    source,
+                                    Span::new(source, start, start + member.text.len()),
+                                    "a System has no new or Destroy instance operation",
+                                    "use the System module directly",
+                                )
+                                .into());
+                            }
+                        }
                         if id != target {
                             index
                                 .add_value_import(id, target)
@@ -1862,6 +1993,74 @@ mod tests {
         assert_eq!(errors.0[0].span.line, 2);
         assert_eq!(errors.0[0].span.column, 11);
         assert!(errors.0[0].message.contains("A -> B -> A"));
+    }
+    #[test]
+    fn system_instance_operations_rejected_without_flagging_shadowed_names() {
+        let system = input("Score.mint", "extends System\nclassName Score\n");
+        for (expr, col) in [
+            ("Score.new()", 11),
+            ("Score:Destroy()", 11),
+            ("Score[\"new\"]()", 11),
+        ] {
+            let caller = input("Caller.mint", &format!("func Work()\n    {expr}\nend\n"));
+            let errors = index_sources(&[system.clone(), caller], Some(Side::Shared)).unwrap_err();
+            assert_eq!(errors.0[0].code, "MINT1409");
+            assert_eq!((errors.0[0].span.line, errors.0[0].span.column), (2, col));
+        }
+        for (source, line, column) in [
+            ("var x: any = Score.new()\n", 1, 20),
+            ("local x = Score.Destroy\n", 1, 17),
+        ] {
+            let errors = index_sources(
+                &[system.clone(), input("Caller.mint", source)],
+                Some(Side::Shared),
+            )
+            .unwrap_err();
+            assert_eq!(
+                (
+                    errors.0[0].code,
+                    errors.0[0].span.line,
+                    errors.0[0].span.column
+                ),
+                ("MINT1409", line, column)
+            );
+        }
+        let shadow = input(
+            "Caller.mint",
+            "func Work(Score: any)\n    Score.new()\nend\n",
+        );
+        assert!(index_sources(&[system.clone(), shadow], Some(Side::Shared)).is_ok());
+        for source in [
+            "extends System\nvar x: any = Score.new()\n",
+            "extends System\nlocal x = Score.Destroy\n",
+        ] {
+            let errors =
+                index_sources(&[input("Score.mint", source)], Some(Side::Shared)).unwrap_err();
+            assert_eq!(errors.0[0].code, "MINT1409");
+        }
+        let dynamic = input(
+            "Caller.mint",
+            "local new = \"other\"\nfunc Work()\n    print(Score[new])\nend\n",
+        );
+        assert!(index_sources(&[system.clone(), dynamic], Some(Side::Shared)).is_ok());
+        let own = input(
+            "Score.mint",
+            "extends System\nfunc Work()\n    Score.new()\nend\n",
+        );
+        assert_eq!(
+            index_sources(&[own], Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT1409"
+        );
+        let declaration = input("Score.mint", "extends System\nfunc Destroy()\nend\n");
+        let errors = index_sources(&[declaration], Some(Side::Shared)).unwrap_err();
+        assert_eq!(
+            (
+                errors.0[0].code,
+                errors.0[0].span.line,
+                errors.0[0].span.column
+            ),
+            ("MINT1409", 2, 6)
+        );
     }
     #[test]
     fn system_init_rejects_other_system_references_but_respects_scope() {

@@ -602,6 +602,13 @@
     "example": "extends System\noverride func Run()\nend"
   },
   {
+    "code": "MINT1409",
+    "title": "System instance operation",
+    "explanation": "Systems are module-level singletons and do not have new or Destroy instance operations.",
+    "fix": "Use the System module directly, and rename any member that conflicts with an instance operation.",
+    "example": "ScoreSystem.new()"
+  },
+  {
     "code": "MINT9001",
     "title": "Runtime or vendor unavailable",
     "explanation": "A required runtime module or owner-supplied vendor library is missing.",
