@@ -1039,6 +1039,57 @@ for _, isDebug in { false, true } do
     end
 end
 
+print("R3 singleton wire reaches independent clients and a late joiner")
+for _, isDebug in { false, true } do
+    local server, env = loadRuntime(true, isDebug)
+    server.reset()
+    server.describe(7, "World", { "score" }, 20)
+    server.describe(9, "Clock", { "tick" }, 20)
+    server.start({ chunk = 1 })
+    local world, clock = { score = 1 }, { tick = 2 }
+    local wid = server.registerSingleton(7, world)
+    local cid = server.registerSingleton(9, clock)
+    local markWorld, markClock = server.mark({ __repId = 7 }), server.mark({ __repId = 9 })
+    local remote = env.remote()
+    local clients, arrivals = {}, {}
+    remote.FireClient = function(_, player, ops)
+        table.insert(arrivals[player], table.clone(ops))
+        clients[player].apply(ops)
+    end
+    local alice, bob, late = {}, {}, {}
+    for _, player in { alice, bob, late } do
+        local client = loadRuntime(false, isDebug)
+        client.reset()
+        client.describe(7, "World", { "score" }, 20)
+        client.describe(9, "Clock", { "tick" }, 20)
+        clients[player], arrivals[player] = client, {}
+    end
+    remote.onServerEvent(alice)
+    remote.onServerEvent(bob)
+    world.score = 10
+    clock.tick = 20
+    markWorld(world, 0)
+    markClock(clock, 0)
+    server.flush()
+    env.flush() -- pending Clock snapshots capture its latest value
+    for _, player in { alice, bob } do
+        equal(clients[player].getById(wid).score, 10, "pre-flush write reaches client")
+        equal(clients[player].getById(cid).tick, 20, "pending singleton snapshot is current")
+        equal(arrivals[player][1][3], wid, "first singleton arrives first")
+    end
+    world.score = 30
+    markWorld(world, 0)
+    server.flush()
+    remote.onServerEvent(late)
+    env.flush()
+    equal(clients[late].getById(wid).score, 30, "late join gets current singleton")
+    equal(clients[late].getById(cid).tick, 20, "late join gets both singletons")
+    equal(arrivals[late][1][3], wid, "late join starts with singleton")
+    for _, player in { alice, bob } do
+        equal(clients[player].getById(wid).score, 30, "existing client gets update")
+    end
+end
+
 print(string.format("%d checks, %d failed", checks, failures))
 if failures > 0 then
     error(string.format("%d replication checks failed", failures))

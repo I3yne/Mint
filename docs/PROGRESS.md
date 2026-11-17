@@ -1892,3 +1892,17 @@ client-runtime late-join/apply and mutation controls for these snapshot changes,
 check both Luau analyzers and assess fast-path/performance; then tick sub-step 2.
 Open: server instrumentation and client facade remain incomplete. Do not run full
 gate before all T2 acceptance criteria.
+
+Resume point: T2 sub-step 2 verification in progress; sub-step 1 last complete.
+Actual independent debug/release client runtimes now apply pre-flush snapshots,
+updates and late joins (682 runtime checks), with isolated negative mutations for
+singleton ordering, pre-flush update, id, heartbeat chunks and duplicate Ready.
+Restored shared split fast path when no singleton Create is queued; benchmark
+samples are noisy sandbox timings, not Studio measurements. Standalone both-solver
+analysis found and fixed nullable shared-batch typing; standalone lacks a Roblox
+sourcemap, so module require diagnostics are expected. Next: run mapped runtime
+analysis in a built project and retain targeted mutation script, then tick sub-step
+2; begin server System registration/static write instrumentation (sub-step 3).
+Open: facade and compiler integration incomplete; no T2 gate before acceptance.
+Toolchain restored via offline bootstrap, Lune 0.10.5/Rojo 7.7.0 fallback and
+luau-lsp 1.70.1 source build; cargo target /tmp/mint-target, jobs=1.

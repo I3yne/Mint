@@ -596,8 +596,10 @@ local function flushQueued(): (number, number)
     local queue = dirtyQueue
     dirtyQueue = {}
     local ops = {}
+    local singletonCreate = false
     for _, record in ipairs(queue) do
         if not record.destroyed then
+            if record.singleton and record.isNew then singletonCreate = true end
             local piece = objectOps(record)
             if piece then
                 for index = 1, #piece do
@@ -610,9 +612,9 @@ local function flushQueued(): (number, number)
     stats.ops += #queue
     local shared: { { any } }? = nil
     for player, state in pairs(players) do
-        if not state.syncing and next(singletonByClass) == nil then
+        if not state.syncing and not singletonCreate then
             if not shared then shared = split(ops) end
-            sendPieces(player, shared)
+            sendPieces(player, shared :: { { any } })
         else
             local filtered = filterFor(state, ops)
             if #filtered > 0 then send(player, filtered) end
