@@ -25,7 +25,7 @@ for mode in debug release; do
     status=0
     (cd "$tmp/arena"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap=map.json --formatter=gnu --flag:LuauSolverV2="$solver" "${generated[@]}") >"$tmp/analyze" 2>&1 || status=$?
     diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/analyze" || true)
-    unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/(Trove|SignalPlus)\.luau .*: [A-Za-z]+:' || true)
+    unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/(Trove|SignalPlus)\.luau .*: [A-Za-z]+:|out/server/ProbeNarrow.luau:5\.[0-9]+(-[0-9]+\.[0-9]+)?: LocalShadow:' || true)
     if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze" >&2; exit 1; fi
   done
   "$mint" build "$tmp/arena" --target lune --mode "$mode" >/dev/null

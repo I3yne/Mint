@@ -2234,3 +2234,26 @@ module and is not an unexpected error; map its location with `mint map` and expe
 `examples/arena/src/ProbeMixin.mint:14:5`. The debug/release headless harness
 checks the same generated modules, code mapping and negative controls for the
 owned cleanup and component traceback. Roblox stack formatting remains unverified.
+
+### S56 — Two replication class rates (Round 3; not yet run)
+
+Sync the arena Studio project with `Only = "S56"`, one client minimum (two for
+session A). The server creates one compiled `ProbeFast` at 20 Hz and one
+`ProbeSlow` at 5 Hz; it mutates both every Heartbeat while clients measure for
+four seconds. Expected `RESULT S56: PASS clients=<N> rates=20Hz,5Hz`. Each client
+prints `fast=<F> slow=<S> window_s=4` with F >= 10, S >= 3, and F >= 2*S; these
+are conservative relative checks, not an exact real-network throughput promise.
+The objects are destroyed afterward. The debug/release simulated multi-client
+harness passes, and disabling due-rate filtering fails this specific check. Actual
+Studio scheduling, packet timing and network cost remain unverified.
+
+### S57 — `is` narrowing in generated Studio modules (not yet run)
+
+Run the arena probe with `Only` empty: expected `RESULT S57: PASS narrowed host=7
+nil=0`. `ProbeNarrow.Read` contains a strict interface-or-nil test against
+`ProbeHost`; it is compiled into the shadow cast on the same line. Inspect that
+generated module in Studio and map its lines back with `mint map`. Headlessly,
+`check-r9-arena-probe.sh` analyzes the generated module with both solvers,
+whitelisting only the known generated `LocalShadow`; removing the cast produces
+an analyzer TypeError, and a runtime mutation produces S57 FAIL. This is not a
+claim that Studio's editor or analyzer has been run.

@@ -3,6 +3,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ServerScriptService = game:GetService("ServerScriptService")
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("SharedContent")
 local ProbeShared = ReplicatedStorage:WaitForChild("StudioProbeShared")
 local Bus = require(ProbeShared.ProbeBus)
@@ -17,6 +18,9 @@ local LifecycleDependent = require(ServerScriptService.ServerCode.ProbeLifecycle
 local Trace = require(ServerScriptService.ServerCode.ProbeTrace)
 local ProbeHost = require(ServerScriptService.ServerCode.ProbeHost)
 local ProbeContract = require(Shared.ProbeContract)
+local ProbeFast = require(ServerScriptService.ServerCode.ProbeFast)
+local ProbeSlow = require(ServerScriptService.ServerCode.ProbeSlow)
+local ProbeNarrow = require(ServerScriptService.ServerCode.ProbeNarrow)
 local expected = (script:GetAttribute("ExpectedClients") :: number?) or 2
 local only = (script:GetAttribute("Only") :: string?) or ""
 local bus = Bus.remote(true) :: RemoteEvent
@@ -82,6 +86,19 @@ if only == "" or only == "S55" then
         end,
     })
 end
+if only == "" or only == "S57" then
+    protocol.run({
+        id = "S57", needsClients = false,
+        act = function() end,
+        judge = function(_replies: {Protocol.Participant}, _missed: boolean): (string, string)
+            local host = ProbeHost.new()
+            local value, absent = ProbeNarrow.Read(host), ProbeNarrow.Read(nil)
+            host:Destroy()
+            if value == 7 and absent == 0 then return "PASS", "narrowed host=7 nil=0" end
+            return "FAIL", string.format("host=%s nil=%s expected=7,0", tostring(value), tostring(absent))
+        end,
+    })
+end
 if only == "S53" then
     if expected < 2 then
         protocol.record("S53", "SKIP", "late-join check requires ExpectedClients=2")
@@ -113,7 +130,7 @@ if only == "S53" then
         end
     end
 end
-if only == "" or only == "S51" or only == "S52" then protocol.awaitClients() end
+if only == "" or only == "S51" or only == "S52" or only == "S56" then protocol.awaitClients() end
 if only == "" or only == "S51" then
     local target = Score.score + 1
     protocol.run({
@@ -145,6 +162,35 @@ if only == "" or only == "S52" then
             end
             if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
             return "PASS", string.format("clients=%d removal and view cleanup observed", #replies)
+        end,
+    })
+end
+if only == "" or only == "S56" then
+    local fast: any = nil
+    local slow: any = nil
+    local running = false
+    protocol.run({
+        id = "S56", needsClients = true,
+        prepare = function() fast = ProbeFast.new(); slow = ProbeSlow.new() end,
+        act = function() end,
+        drive = function(_onStop: (string) -> ())
+            running = true
+            task.spawn(function()
+                while running do
+                    RunService.Heartbeat:Wait()
+                    if running then fast:Tick(); slow:Tick() end
+                end
+            end)
+            return function() running = false; fast:Destroy(); slow:Destroy() end
+        end,
+        judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
+            local reasons = {}
+            if missed then table.insert(reasons, "server settle timed out") end
+            for _, reply in replies do
+                if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end
+            end
+            if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
+            return "PASS", string.format("clients=%d rates=20Hz,5Hz", #replies)
         end,
     })
 end

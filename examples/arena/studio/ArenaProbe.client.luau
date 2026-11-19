@@ -10,12 +10,17 @@ local Mint = require(Shared.Mint.Mint)
 local Binding = require(Shared.Mint.Binding)
 local Score = require(Shared.ScoreSystemReplica)
 local Enemy = require(Shared.EnemyReplica)
+local Fast = require(Shared.ProbeFastReplica)
+local Slow = require(Shared.ProbeSlowReplica)
 local BuildInfo = require(Shared.MintBuildInfo)
 local found = Bus.remote(false)
 while not found do task.wait(0.1); found = Bus.remote(false) end
 local wire = found :: RemoteEvent
 local armedCheck, armedStep, oldScore, oldHp, enemyId = "", 0, 0, 0, 0
 local readyCount, changeCount, changeOld, changeNew = 0, 0, 0, 0
+local fastChanges, slowChanges = 0, 0
+local fastConnection: any = nil
+local slowConnection: any = nil
 Score.onReady(function() readyCount += 1 end)
 local function send(kind: Bus.Kind, check: string, step: number, payload: {[string]: any}?)
     wire:FireServer(Bus.message(kind, check, step, payload))
@@ -24,6 +29,16 @@ wire.OnClientEvent:Connect(function(raw: any)
     local message = Bus.accept(raw)
     if not message then return end
     if message.kind == "Prepare" then
+        if message.check == "S56" then
+            local deadline = os.clock() + 30
+            while (Fast.count() == 0 or Slow.count() == 0) and os.clock() < deadline do task.wait(0.05) end
+            armedCheck, armedStep = message.check, message.step
+            fastChanges, slowChanges = 0, 0
+            fastConnection = Fast.ValueChanged:Connect(function() fastChanges += 1 end)
+            slowConnection = Slow.ValueChanged:Connect(function() slowChanges += 1 end)
+            send("Armed", message.check, message.step)
+            return
+        end
         local deadline = os.clock() + 30
         while Enemy.count() == 0 and os.clock() < deadline do task.wait(0.05) end
         local replicas = Enemy.getAll()
@@ -39,6 +54,17 @@ wire.OnClientEvent:Connect(function(raw: any)
         end
         send("Armed", message.check, message.step)
     elseif message.kind == "Collect" and message.check == armedCheck and message.step == armedStep then
+        if message.check == "S56" then
+            local started = os.clock()
+            while os.clock() - started < 4 do task.wait(0.05) end
+            fastConnection:Disconnect(); slowConnection:Disconnect()
+            local ok = fastChanges >= 10 and slowChanges >= 3 and fastChanges >= slowChanges * 2
+            local verdict = if ok then "PASS" else "FAIL"
+            local reason = string.format("fast=%d slow=%d window_s=4 expected=fast>=10,slow>=3,fast>=2*slow", fastChanges, slowChanges)
+            print(string.format("RESULT S56: %s %s build=%s", verdict, reason, BuildInfo.mode))
+            send("Result", message.check, message.step, { verdict = verdict, reason = reason, fast = fastChanges, slow = slowChanges })
+            return
+        end
         if message.check == "S53" then
             local deadline = os.clock() + 30
             while (Score.score ~= oldScore + 1 or changeCount == 0) and os.clock() < deadline do task.wait(0.05) end

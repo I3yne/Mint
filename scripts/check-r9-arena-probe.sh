@@ -20,6 +20,27 @@ for mode in debug release; do
   unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/(Trove|SignalPlus)\.luau .*: [A-Za-z]+:' || true)
   if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analysis" >&2; exit 1; fi
  done
+ # The shadow itself is a documented generated LocalShadow; other diagnostics fail.
+ for solver in true false; do
+  status=0
+  (cd "$tmp/arena"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap=map.json --formatter=gnu --flag:LuauSolverV2="$solver" out/server/ProbeNarrow.luau) >"$tmp/narrow" 2>&1 || status=$?
+  diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/narrow" || true)
+  unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/(Trove|SignalPlus)\.luau .*: [A-Za-z]+:|out/server/ProbeNarrow.luau:5\.[0-9]+(-[0-9]+\.[0-9]+)?: LocalShadow:' || true)
+  if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/narrow" >&2; exit 1; fi
+ done
+ cp "$tmp/arena/out/server/ProbeNarrow.luau" "$tmp/narrow-original"
+ python3 - "$tmp/arena/out/server/ProbeNarrow.luau" <<'PYCONTROL'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1]); text=p.read_text(); old=' local value = value :: ProbeHost;'
+assert text.count(old)==1
+p.write_text(text.replace(old,''))
+PYCONTROL
+ for solver in true false; do
+  (cd "$tmp/arena"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap=map.json --formatter=gnu --flag:LuauSolverV2="$solver" out/server/ProbeNarrow.luau) >"$tmp/narrow-control" 2>&1 || true
+  grep -E 'ProbeNarrow.luau.*TypeError:' "$tmp/narrow-control" >/dev/null || { cat "$tmp/narrow-control" >&2; echo 'narrowing mutation escaped' >&2; exit 1; }
+ done
+ cp "$tmp/narrow-original" "$tmp/arena/out/server/ProbeNarrow.luau"
  for scenario in normal slow leave; do
   slow=0; leave=0; [[ "$scenario" != slow ]] || slow=1; [[ "$scenario" != leave ]] || leave=1
   (cd "$tmp/arena"; ARENA_PROBE_SLOW=$slow ARENA_PROBE_LEAVE=$leave "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/$scenario" 2>&1 || { cat "$tmp/$scenario" >&2; exit 1; }
@@ -27,9 +48,13 @@ for mode in debug release; do
   grep -F 'RESULT S52: PASS' "$tmp/$scenario" >/dev/null
   grep -F 'RESULT S54: PASS' "$tmp/$scenario" >/dev/null
   grep -F 'RESULT S55: PASS' "$tmp/$scenario" >/dev/null
+  grep -F 'RESULT S56: PASS' "$tmp/$scenario" >/dev/null
+  grep -F 'RESULT S57: PASS' "$tmp/$scenario" >/dev/null
   grep -F 'RESULT S54-SHUTDOWN: PASS' "$tmp/$scenario" >/dev/null
   if [[ "$scenario" == leave ]]; then grep -F 'RESULT S51: PARTIAL' "$tmp/$scenario" >/dev/null; else grep -F 'RESULT S51: PASS' "$tmp/$scenario" >/dev/null; fi
  done
+ (cd "$tmp/arena"; CLIENTS=1 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/one-client" 2>&1 || { cat "$tmp/one-client" >&2; exit 1; }
+ grep -F 'RESULT S56: PASS clients=1' "$tmp/one-client" >/dev/null
  (cd "$tmp/arena"; ONLY=S54 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/lifecycle" 2>&1 || { cat "$tmp/lifecycle" >&2; exit 1; }
  grep -F 'RESULT S54-SHUTDOWN: PASS dependent,base' "$tmp/lifecycle" >/dev/null
  (cd "$tmp/arena"; ONLY=S53 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/late" 2>&1 || { cat "$tmp/late" >&2; exit 1; }
@@ -38,14 +63,16 @@ for mode in debug release; do
  grep -F 'expected exactly one client before mutation' "$tmp/early-control" >/dev/null || { cat "$tmp/early-control" >&2; exit 1; }
  if (cd "$tmp/arena"; ONLY=S53 ARENA_PROBE_CONTROL=no-score LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/late-control" 2>&1; then echo 'S53 score mutation escaped' >&2; exit 1; fi
  grep -F 'RESULT S53: FAIL' "$tmp/late-control" >/dev/null || { cat "$tmp/late-control" >&2; exit 1; }
- for control in no-score no-once no-remove no-ready shutdown-order no-owned no-trace; do
+ for control in no-score no-once no-remove no-ready shutdown-order no-owned no-trace no-rate no-narrow; do
   if (cd "$tmp/arena"; ARENA_PROBE_CONTROL="$control" LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/control" 2>&1; then echo "probe mutation $control escaped" >&2; exit 1; fi
   failed=S51; [[ "$control" != no-remove ]] || failed=S52
   [[ "$control" != no-ready ]] || failed=S54
   [[ "$control" != shutdown-order ]] || failed=S54-SHUTDOWN
   [[ "$control" != no-owned ]] || failed=S55
   [[ "$control" != no-trace ]] || failed=S55
+  [[ "$control" != no-rate ]] || failed=S56
+  [[ "$control" != no-narrow ]] || failed=S57
   grep -F "RESULT $failed: FAIL" "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
  done
 done
-echo 'S51–S55 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'
+echo 'S51–S57 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'

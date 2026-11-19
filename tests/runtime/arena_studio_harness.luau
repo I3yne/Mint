@@ -305,6 +305,10 @@ local function walk(parent, dir)
             local source = fs.readFile(path)
             if process.env.ARENA_PROBE_CONTROL == "no-once" and string.find(path, "out/shared/Mint/Replication.luau", 1, true) then
                 local n; source, n = string.gsub(source, "Once = function%(_, fn: %(any, any%) %-> %(%)%)", "NoOnce = function(_, fn: (any, any) -> ())"); assert(n == 1)
+            elseif process.env.ARENA_PROBE_CONTROL == "no-narrow" and string.find(path, "out/server/ProbeNarrow.luau", 1, true) then
+                local n; source, n = string.gsub(source, "return value%.marker", "return 0"); assert(n == 1)
+            elseif process.env.ARENA_PROBE_CONTROL == "no-rate" and string.find(path, "out/shared/Mint/Replication.luau", 1, true) then
+                local n; source, n = string.gsub(source, "if not record%.destroyed and due and not due%[record%.class%.id%] then", "if false then"); assert(n == 1)
             elseif process.env.ARENA_PROBE_CONTROL == "no-trace" and string.find(path, "out/server/ProbeMixin.luau", 1, true) then
                 local n; source, n = string.gsub(source, 'S55 component traceback', 'wrong component error'); assert(n == 1)
             elseif process.env.ARENA_PROBE_CONTROL == "no-owned" and string.find(path, "out/server/ProbeOwned.luau", 1, true) then
@@ -657,7 +661,7 @@ for _, line in ipairs(output) do
 end
 
 local expectedVerdict = if process.env.ARENA_PROBE_LEAVE == "1" then "PARTIAL" else "PASS"
-local checksOk = if process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S55" then results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
+local checksOk = if process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S55" then results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S56" then results.S56 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results.S55 == "PASS" and results.S56 == "PASS" and results.S57 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
 if not probeDone or redErrors > 0 or not checksOk then
     say(string.format("HARNESS GATE FAIL: finished=%s errors=%d S51=%s", tostring(probeDone), redErrors, tostring(results.S51)))
     process.exit(1)

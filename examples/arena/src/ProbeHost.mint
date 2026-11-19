@@ -3,6 +3,7 @@ className ProbeHost
 use ProbeMixin
 implements ProbeContract
 has owned := ProbeOwned.new() delegates Add
+var marker: number = 7
 func _init()
     ProbeTrace.Mark("host.init")
 end
