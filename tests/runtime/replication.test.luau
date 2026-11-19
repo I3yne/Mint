@@ -668,6 +668,26 @@ do
     check(Replication.getById(1) == nil, "debug: the replica is gone from getById")
 end
 
+print("Replica signals support Once and cancellation for Trove")
+for _, debugMode in { false, true } do
+    local Replication = loadRuntime(false, debugMode)
+    Replication.reset(); Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    Replication.apply({ 1, 7, 1, 1, 0, 100 })
+    local replica = Replication.getById(1)
+    local changes, cancelled, destroyed = 0, 0, 0
+    replica.HpChanged:Once(function() changes += 1 end)
+    local connection = replica.HpChanged:Once(function() cancelled += 1 end)
+    connection:Disconnect()
+    replica.Destroyed:Once(function() destroyed += 1 end)
+    Replication.apply({ 2, 1, 1, 0, 90 })
+    Replication.apply({ 2, 1, 1, 0, 80 })
+    Replication.apply({ 3, 1 })
+    equal(changes, 1, "Once receives only the first change")
+    equal(cancelled, 0, "disconnected Once receives nothing")
+    equal(destroyed, 1, "Destroyed Once fires")
+end
+
 print("P4: Destroyed and per-field Changed reach their handlers")
 do
     -- Both of these were documented and both were silently dead: `Destroyed`

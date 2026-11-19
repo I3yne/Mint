@@ -65,6 +65,7 @@ bash scripts/check-r5-binding.sh
 bash scripts/check-r6-measure.sh
 bash scripts/check-r7-narrowing.sh
 bash scripts/check-r8-arena.sh
+bash scripts/check-r9-arena-probe.sh
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
 # The probe's synchronisation, including the negative control that proves a fixed

@@ -990,6 +990,15 @@ local function makeReplica(spec: ClassSpec, id: number): Replica
                 end,
             }
         end,
+        Once = function(_, fn: (any) -> ())
+            local holder: { fn: ((any) -> ())? } = { fn = fn }
+            table.insert(destroyedHandlers, function(value: any)
+                local callback = holder.fn
+                holder.fn = nil
+                if callback then callback(value) end
+            end)
+            return { Disconnect = function() holder.fn = nil end }
+        end,
         -- `apply` fires these on Destroy; private to the replica.
         _handlers = destroyedHandlers,
     }
@@ -1011,6 +1020,15 @@ local function makeReplica(spec: ClassSpec, id: number): Replica
                         holder.fn = nil
                     end,
                 }
+            end,
+            Once = function(_, fn: (any, any) -> ())
+                local holder: { fn: (((any, any) -> ()))? } = { fn = fn }
+                table.insert(handlers, function(new: any, old: any)
+                    local callback = holder.fn
+                    holder.fn = nil
+                    if callback then callback(new, old) end
+                end)
+                return { Disconnect = function() holder.fn = nil end }
             end,
             _handlers = handlers,
         }

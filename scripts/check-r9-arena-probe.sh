@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"; source tools/env.sh
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/arena" "$tmp/combat/studio"
+cp examples/arena/{mint.config,default.project.json,studio.project.json} "$tmp/arena/"
+cp -R examples/arena/{src,studio} "$tmp/arena/"
+cp -R examples/combat/studio/shared "$tmp/combat/studio/"
+cargo build -q -p mint-cli
+for mode in debug release; do
+ "$CARGO_TARGET_DIR/debug/mint" build "$tmp/arena" --mode "$mode" >/dev/null
+ "$ROOT/tools/rojo" build "$tmp/arena/studio.project.json" -o "$tmp/studio.rbxlx" >/dev/null
+ "$ROOT/tools/rojo" sourcemap "$tmp/arena/studio.project.json" --absolute -o "$tmp/arena/map.json" >/dev/null
+ for solver in true false; do
+  status=0
+  (cd "$tmp/arena"; "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap=map.json --formatter=gnu --flag:LuauSolverV2="$solver" studio/ArenaProbe.server.luau studio/ArenaProbe.client.luau) >"$tmp/analysis" 2>&1 || status=$?
+  diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/analysis" || true)
+  unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/(Trove|SignalPlus)\.luau .*: [A-Za-z]+:' || true)
+  if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analysis" >&2; exit 1; fi
+ done
+ for scenario in normal slow leave; do
+  slow=0; leave=0; [[ "$scenario" != slow ]] || slow=1; [[ "$scenario" != leave ]] || leave=1
+  (cd "$tmp/arena"; ARENA_PROBE_SLOW=$slow ARENA_PROBE_LEAVE=$leave "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/$scenario" 2>&1 || { cat "$tmp/$scenario" >&2; exit 1; }
+  grep -F 'HARNESS GATE PASS' "$tmp/$scenario" >/dev/null
+  if [[ "$scenario" == leave ]]; then grep -F 'RESULT S51: PARTIAL' "$tmp/$scenario" >/dev/null; else grep -F 'RESULT S51: PASS' "$tmp/$scenario" >/dev/null; fi
+ done
+ for control in no-score no-once; do
+  if (cd "$tmp/arena"; ARENA_PROBE_CONTROL="$control" LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/control" 2>&1; then echo "probe mutation $control escaped" >&2; exit 1; fi
+  grep -F 'RESULT S51: FAIL' "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
+ done
+done
+echo 'S51 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'

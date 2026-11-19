@@ -2170,12 +2170,13 @@ Build `examples/arena` in the requested mode and Rojo-sync
 The probe waits for both Mint startup and clients whose ScoreSystem snapshot and
 frame settle policy are ready; it then uses the existing ProbeProtocol/ProbeBus
 Prepare/Armed/Collect/Result exchange. The server calls the compiled
-`ScoreSystem.AddScore(1)` and each client reports its new score, readiness,
-replica count and bound view count. Expected: `RESULT S51: PASS clients=2
+`ScoreSystem.AddScore(1)` and the compiled Enemy damage method. Each client reports its new score,
+enemy health, bound view health, readiness, replica count and bound view count. Expected: `RESULT S51: PASS clients=2
 score=<server prior score + 1>` (A), or `clients=1` (B), with each client
-reporting matching score and `replicas=views`; `build=debug runtime_debug=true`
+reporting matching score, health decreased by 10, `view_hp=hp` and `replicas=views`; `build=debug runtime_debug=true`
 in A and `build=release runtime_debug=false` in B. Any FAIL includes observed
 and expected values; paste the server `PROBE SUMMARY` and client lines. This
 checks one update and current binding counts, **not** a late join or removal.
-Rojo build and analyzer checks are headless; this probe has not been run in
-Studio, and its own end-to-end harness is still pending.
+Rojo build, both analyzers and the real-script Lune harness (normal, slow and
+leaving clients; missing-Once and missing-score mutations) pass in debug and
+release. This probe has not been run in Studio.

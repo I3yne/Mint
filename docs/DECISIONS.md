@@ -1543,3 +1543,14 @@ production-safe hit validation. Defer a spatial, playable game until after T9:
 add server-owned enemy positions, authoritative raycast/range/line-of-sight and
 cooldown checks, world projectile/view/UI assets, and positive/negative Studio and
 headless tests. Do not claim the skeleton proves anti-cheat or real network timing.
+
+## D116: Replica signal compatibility with the real Maid/Trove
+
+The real S51 probe harness exposed an integration bug masked by the earlier
+binding mock: Trove's `Connect` requires signal-like values to provide both
+`Connect` and `Once`, while per-replica Changed/Destroyed only provided Connect.
+Provide cancellable one-shot listeners on both signal types; do not weaken or
+change the vendored Trove. Debug and release runtime regressions cover firing
+and cancellation, and the S51 harness runs real generated views with the real
+Maid/Trove and proves that removing `Once` causes S51 to fail. Actual Studio
+behavior remains unverified.

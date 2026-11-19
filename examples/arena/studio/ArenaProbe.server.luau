@@ -11,6 +11,7 @@ local Mint = require(Shared.Mint.Mint)
 local Replication = require(Shared.Mint.Replication)
 local BuildInfo = require(Shared.MintBuildInfo)
 local Score = require(ServerScriptService.ServerCode.ScoreSystem)
+local Wave = require(ServerScriptService.ServerCode.WaveSystem)
 local expected = (script:GetAttribute("ExpectedClients") :: number?) or 2
 local only = (script:GetAttribute("Only") :: string?) or ""
 local bus = Bus.remote(true) :: RemoteEvent
@@ -46,7 +47,8 @@ if only == "" or only == "S51" then
     local target = Score.score + 1
     protocol.run({
         id = "S51", needsClients = true,
-        act = function() Score.AddScore(1) end,
+        prepare = function() if #Wave.enemies == 0 then Wave.Spawn() end end,
+        act = function() Score.AddScore(1); (Wave.enemies[1] :: any):Damage(10) end,
         judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
             local reasons = {}
             if missed then table.insert(reasons, "server settle timed out") end
@@ -60,3 +62,5 @@ if only == "" or only == "S51" then
     })
 end
 for _, line in protocol.summary() do print(line) end
+
+print("PROBE done")
