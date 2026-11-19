@@ -15,6 +15,8 @@ local found = Bus.remote(false)
 while not found do task.wait(0.1); found = Bus.remote(false) end
 local wire = found :: RemoteEvent
 local armedCheck, armedStep, oldScore, oldHp, enemyId = "", 0, 0, 0, 0
+local readyCount, changeCount, changeOld, changeNew = 0, 0, 0, 0
+Score.onReady(function() readyCount += 1 end)
 local function send(kind: Bus.Kind, check: string, step: number, payload: {[string]: any}?)
     wire:FireServer(Bus.message(kind, check, step, payload))
 end
@@ -30,8 +32,23 @@ wire.OnClientEvent:Connect(function(raw: any)
         armedCheck, armedStep, oldScore = message.check, message.step, Score.score
         enemyId = if first then first.Id else 0
         oldHp = if first then first.hp else 0
+        if message.check == "S53" then
+            Score.ScoreChanged:Connect(function(new: number, old: number)
+                changeCount += 1; changeNew = new; changeOld = old
+            end)
+        end
         send("Armed", message.check, message.step)
     elseif message.kind == "Collect" and message.check == armedCheck and message.step == armedStep then
+        if message.check == "S53" then
+            local deadline = os.clock() + 30
+            while (Score.score ~= oldScore + 1 or changeCount == 0) and os.clock() < deadline do task.wait(0.05) end
+            local ok = Score.isReady() and readyCount == 1 and changeCount == 1 and changeOld == oldScore and changeNew == oldScore + 1 and Enemy.count() > 0 and #Binding.liveViews() == Enemy.count()
+            local reason = (string.format :: any)("before=%d after=%d ready=%d events=%d old=%d new=%d replicas=%d views=%d", oldScore, Score.score, readyCount, changeCount, changeOld, changeNew, Enemy.count(), #Binding.liveViews())
+            local verdict = if ok then "PASS" else "FAIL"
+            print(string.format("RESULT S53: %s %s build=%s", verdict, reason, BuildInfo.mode))
+            send("Result", message.check, message.step, { verdict = verdict, reason = reason, before = oldScore, after = Score.score })
+            return
+        end
         if message.check == "S52" then
             local deadline = os.clock() + 30
             local viewExists = true

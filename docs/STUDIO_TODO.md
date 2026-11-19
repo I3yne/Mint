@@ -2192,3 +2192,18 @@ or `clients=1` for B. Each client must report the same enemy id with
 PASS. `scripts/check-r9-arena-probe.sh` runs the real scripts in both modes,
 including slow/leaving clients and a mutation that suppresses Destroy. Studio
 results remain unverified.
+
+### S53 — Singleton late join and Changed order (Round 3; not yet run)
+
+Build debug or release, sync `examples/arena/studio.project.json`, set the server
+`ArenaProbe` attributes `ExpectedClients = 2` and `Only = "S53"`. Start a local
+server with client 1 only. Once server Output prints `S53 late-join-ready
+score=<N>: add client 2 now`, add client 2 via Studio's local server controls.
+The server waits for the late client's snapshot and the normal frame-settle
+policy, then arms both clients and increments the singleton through compiled Mint.
+Expected server result: `RESULT S53: PASS clients=2 snapshot=<N> changed=<N+1>`.
+Each client should report `before=<N> after=<N+1> ready=1 events=1 old=<N>
+new=<N+1>` and equal replica/view counts. The explicit `ExpectedClients=1`
+configuration prints SKIP, not PASS. A virtual-clock Lune harness stages an
+actual second client after the update, in both modes; a no-score mutation fails.
+A real Studio late join remains unverified.

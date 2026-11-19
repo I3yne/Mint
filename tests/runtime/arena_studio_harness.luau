@@ -583,8 +583,12 @@ table.insert(deliveries, {
     world = server,
     fn = function()
         for _, player in ipairs(clients) do
-            table.insert(players.list, player)
-            players.PlayerAdded:Fire(player)
+            if process.env.ONLY == "S53" and player.Name == "Player2" then
+                spawnNow(server, function() task.wait(25); table.insert(players.list, player); players.PlayerAdded:Fire(player) end)
+            else
+                table.insert(players.list, player)
+                players.PlayerAdded:Fire(player)
+            end
         end
     end,
     args = table.pack(),
@@ -596,13 +600,13 @@ table.insert(deliveries, {
 local clientProbeDelay = if process.env.ONLY == "S47b" then 0.0 else 1.0
 for _, player in ipairs(clients) do
     spawnNow(player.world, function()
-        task.wait(clientProbeDelay)
+        task.wait(if process.env.ONLY == "S53" and player.Name == "Player2" then 26 else clientProbeDelay)
         scriptBody(player.world, tree.clientProbe)()
     end)
     -- A client's Ready is sent when its runtime starts. S47b's clients start only after the
     -- server has prepared its 520 objects and flushed them, as a real join does: a client
     -- joins a world that already exists. Otherwise its snapshot is the few objects so far.
-    local delay = if process.env.ARENA_PROBE_SLOW == "1" and player.Name == "Player2" then 20 else bootDelay
+    local delay = if process.env.ONLY == "S53" and player.Name == "Player2" then 25.2 elseif process.env.ARENA_PROBE_SLOW == "1" and player.Name == "Player2" then 20 else bootDelay
     bootstrap(player.world, tree.starterScripts.ClientCode, delay)
 end
 
@@ -635,7 +639,8 @@ for _, line in ipairs(output) do
 end
 
 local expectedVerdict = if process.env.ARENA_PROBE_LEAVE == "1" then "PARTIAL" else "PASS"
-if not probeDone or redErrors > 0 or results.S51 ~= expectedVerdict or results.S52 ~= "PASS" then
+local checksOk = if process.env.ONLY == "S53" then results.S53 == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS"
+if not probeDone or redErrors > 0 or not checksOk then
     say(string.format("HARNESS GATE FAIL: finished=%s errors=%d S51=%s", tostring(probeDone), redErrors, tostring(results.S51)))
     process.exit(1)
 end

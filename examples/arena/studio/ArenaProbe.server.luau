@@ -42,6 +42,33 @@ while not Mint.started do task.wait(0.1) end
 local runtimeDebug = Replication.isDebug()
 print(string.format("S51 build=%s runtime_debug=%s expected_clients=%d", BuildInfo.mode, tostring(runtimeDebug), expected))
 if runtimeDebug ~= (BuildInfo.mode == "debug") then warn("S51 BUILD MISMATCH: rebuild and resync") end
+if only == "S53" then
+    if expected < 2 then
+        protocol.record("S53", "SKIP", "late-join check requires ExpectedClients=2")
+    else
+        while #protocol.readyList() < 1 do task.wait(0.1) end
+        Score.AddScore(3)
+        Wave.Spawn()
+        local snapshotScore = Score.score
+        print(string.format("S53 late-join-ready score=%d: add client 2 now", snapshotScore))
+        protocol.awaitClients()
+        protocol.run({
+            id = "S53", needsClients = true,
+            act = function() Score.AddScore(1) end,
+            judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
+                local reasons = {}
+                if missed then table.insert(reasons, "server settle timed out") end
+                for _, reply in replies do
+                    if reply.payload.verdict ~= "PASS" or reply.payload.before ~= snapshotScore or reply.payload.after ~= snapshotScore + 1 then
+                        table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason))
+                    end
+                end
+                if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
+                return "PASS", string.format("clients=%d snapshot=%d changed=%d", #replies, snapshotScore, snapshotScore + 1)
+            end,
+        })
+    end
+end
 if only == "" or only == "S51" or only == "S52" then protocol.awaitClients() end
 if only == "" or only == "S51" then
     local target = Score.score + 1
