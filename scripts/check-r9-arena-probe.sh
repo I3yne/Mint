@@ -22,11 +22,13 @@ for mode in debug release; do
   slow=0; leave=0; [[ "$scenario" != slow ]] || slow=1; [[ "$scenario" != leave ]] || leave=1
   (cd "$tmp/arena"; ARENA_PROBE_SLOW=$slow ARENA_PROBE_LEAVE=$leave "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/$scenario" 2>&1 || { cat "$tmp/$scenario" >&2; exit 1; }
   grep -F 'HARNESS GATE PASS' "$tmp/$scenario" >/dev/null
+  grep -F 'RESULT S52: PASS' "$tmp/$scenario" >/dev/null
   if [[ "$scenario" == leave ]]; then grep -F 'RESULT S51: PARTIAL' "$tmp/$scenario" >/dev/null; else grep -F 'RESULT S51: PASS' "$tmp/$scenario" >/dev/null; fi
  done
- for control in no-score no-once; do
+ for control in no-score no-once no-remove; do
   if (cd "$tmp/arena"; ARENA_PROBE_CONTROL="$control" LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/control" 2>&1; then echo "probe mutation $control escaped" >&2; exit 1; fi
-  grep -F 'RESULT S51: FAIL' "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
+  failed=S51; [[ "$control" != no-remove ]] || failed=S52
+  grep -F "RESULT $failed: FAIL" "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
  done
 done
-echo 'S51 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'
+echo 'S51/S52 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'

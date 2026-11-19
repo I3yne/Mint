@@ -2180,3 +2180,15 @@ checks one update and current binding counts, **not** a late join or removal.
 Rojo build, both analyzers and the real-script Lune harness (normal, slow and
 leaving clients; missing-Once and missing-score mutations) pass in debug and
 release. This probe has not been run in Studio.
+
+### S52 — Bound-view cleanup (Round 3; not yet run)
+
+Use the same `examples/arena/studio.project.json` as S51. With `Only` empty,
+S52 follows S51; set `Only = "S52"` to run it alone. The server ensures a
+compiled Enemy exists, then calls `WaveSystem.RemoveFirst()` after clients arm.
+Expected: `RESULT S52: PASS clients=2 removal and view cleanup observed` for A,
+or `clients=1` for B. Each client must report the same enemy id with
+`replica_removed=true view_removed=true`; a leaving client yields PARTIAL, not
+PASS. `scripts/check-r9-arena-probe.sh` runs the real scripts in both modes,
+including slow/leaving clients and a mutation that suppresses Destroy. Studio
+results remain unverified.

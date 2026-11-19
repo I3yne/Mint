@@ -42,8 +42,8 @@ while not Mint.started do task.wait(0.1) end
 local runtimeDebug = Replication.isDebug()
 print(string.format("S51 build=%s runtime_debug=%s expected_clients=%d", BuildInfo.mode, tostring(runtimeDebug), expected))
 if runtimeDebug ~= (BuildInfo.mode == "debug") then warn("S51 BUILD MISMATCH: rebuild and resync") end
+if only == "" or only == "S51" or only == "S52" then protocol.awaitClients() end
 if only == "" or only == "S51" then
-    protocol.awaitClients()
     local target = Score.score + 1
     protocol.run({
         id = "S51", needsClients = true,
@@ -58,6 +58,22 @@ if only == "" or only == "S51" then
             end
             if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
             return "PASS", string.format("clients=%d score=%d", #replies, target)
+        end,
+    })
+end
+if only == "" or only == "S52" then
+    protocol.run({
+        id = "S52", needsClients = true,
+        prepare = function() if #Wave.enemies == 0 then Wave.Spawn() end end,
+        act = function() Wave.RemoveFirst() end,
+        judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
+            local reasons = {}
+            if missed then table.insert(reasons, "server settle timed out") end
+            for _, reply in replies do
+                if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end
+            end
+            if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
+            return "PASS", string.format("clients=%d removal and view cleanup observed", #replies)
         end,
     })
 end

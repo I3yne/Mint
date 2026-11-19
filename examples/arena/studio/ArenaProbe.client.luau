@@ -32,6 +32,24 @@ wire.OnClientEvent:Connect(function(raw: any)
         oldHp = if first then first.hp else 0
         send("Armed", message.check, message.step)
     elseif message.kind == "Collect" and message.check == armedCheck and message.step == armedStep then
+        if message.check == "S52" then
+            local deadline = os.clock() + 30
+            local viewExists = true
+            repeat
+                viewExists = false
+                for _, view in Binding.liveViews() do
+                    if view.target.Id == enemyId then viewExists = true end
+                end
+                if not Enemy.getById(enemyId) and not viewExists then break end
+                task.wait(0.05)
+            until os.clock() >= deadline
+            local ok = enemyId ~= 0 and not Enemy.getById(enemyId) and not viewExists
+            local reason = string.format("enemy=%d replica_removed=%s view_removed=%s", enemyId, tostring(not Enemy.getById(enemyId)), tostring(not viewExists))
+            local verdict = if ok then "PASS" else "FAIL"
+            print(string.format("RESULT S52: %s %s build=%s", verdict, reason, BuildInfo.mode))
+            send("Result", message.check, message.step, { verdict = verdict, reason = reason })
+            return
+        end
         local deadline = os.clock() + 30
         local observedHp, displayedHp = -1, -1
         repeat

@@ -8,6 +8,10 @@ func Spawn()
     local enemy = Enemy.new()
     table.insert(enemies, enemy)
 end
+func RemoveFirst()
+    local enemy = table.remove(enemies, 1)
+    if enemy then enemy:Destroy() end
+end
 func StartMatch()
     if playing then return end
     playing = true

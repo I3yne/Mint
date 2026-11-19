@@ -305,6 +305,8 @@ local function walk(parent, dir)
             local source = fs.readFile(path)
             if process.env.ARENA_PROBE_CONTROL == "no-once" and string.find(path, "out/shared/Mint/Replication.luau", 1, true) then
                 local n; source, n = string.gsub(source, "Once = function%(_, fn: %(any, any%) %-> %(%)%)", "NoOnce = function(_, fn: (any, any) -> ())"); assert(n == 1)
+            elseif process.env.ARENA_PROBE_CONTROL == "no-remove" and string.find(path, "out/server/WaveSystem.luau", 1, true) then
+                local n; source, n = string.gsub(source, "if enemy then enemy:Destroy%(%) end", "if enemy then print('removal omitted') end"); assert(n == 1)
             elseif process.env.ARENA_PROBE_CONTROL == "no-score" and string.find(path, "out/server/ScoreSystem.luau", 1, true) then
                 local n; source, n = string.gsub(source, "ScoreSystem%.score %+= amount", "ScoreSystem.score += 0"); assert(n == 1)
             end
@@ -633,7 +635,7 @@ for _, line in ipairs(output) do
 end
 
 local expectedVerdict = if process.env.ARENA_PROBE_LEAVE == "1" then "PARTIAL" else "PASS"
-if not probeDone or redErrors > 0 or results.S51 ~= expectedVerdict then
+if not probeDone or redErrors > 0 or results.S51 ~= expectedVerdict or results.S52 ~= "PASS" then
     say(string.format("HARNESS GATE FAIL: finished=%s errors=%d S51=%s", tostring(probeDone), redErrors, tostring(results.S51)))
     process.exit(1)
 end
