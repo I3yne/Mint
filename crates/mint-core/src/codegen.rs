@@ -2297,6 +2297,16 @@ pub fn compile_project(
                     "avoid passing or storing self outside member access",
                 ));
             }
+            if crate::component::has_escaped_binding_target(rewritten_body) {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, f.body.start, f.body.start + 1),
+                    "MINT1501",
+                    "binding target cannot escape through an alias or call",
+                    "read replica fields directly rather than storing or passing target",
+                ));
+            }
             if crate::component::has_dynamic_self_write(rewritten_body) {
                 return Err(err(
                     path,
@@ -3737,6 +3747,14 @@ mod tests {
             "target.Hp = 1",
             "self[key] = nil",
             "local alias = self",
+            "local alias = target",
+            "local alias = self[\"target\"]",
+            "local alias = self[key]",
+            "local alias = self[ [=[target]=] ]",
+            "local alias = self[\"tar\\\\get\"]",
+            "return target",
+            "print(target)",
+            "target:Destroy()",
         ] {
             let bad = format!(
                 "@client\n@bind(Enemy)\nclassName View\nfunc Break(key: string)\n {statement}\nend\n"

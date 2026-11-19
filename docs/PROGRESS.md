@@ -1,10 +1,10 @@
 # Progress
 
-## Exact resume — Round 3 closeout / deferred work
-- T1–T9 full offline gates passed; T9 gate `scripts/check-all.sh` passed on sandbox fallback (2026-11-16). No Studio/Vinegar or pinned owner toolchain verification is claimed. T9 playable-wave part remains simplified under D115/D117; S51–S60 scripts and exact recipes are ready for owner.
-- Last finished: D114 silent no-op addressed with MINT1215 at the class `chunk` token; debug/release CLI, `--deny-warnings`, rate-only negative control, exact code/line/column catalog fixture, replication tests and clippy pass. Per-class chunk scheduling still deferred (D118).
-- Next: revisit D115, D111, D110, D113, D112, D109 in user-impact order, clear safely with tests/negative controls or keep reason and completion steps below; then run final full gate after modifications and push.
-- Open: D115 nonvisual/non-spatial skeleton is not a playable shooter; actual Studio/Vinegar/network timing and Linux pinned toolchain remain owner-only. Existing Windows tests remain required; native Windows S50 owner no longer on Windows.
+## Exact resume — Round 3 deferred work
+- T1–T9 full offline gates passed; T9 gate `scripts/check-all.sh` passed on sandbox fallback (2026-11-16). No Studio/Vinegar or pinned owner toolchain verification is claimed. The T9 playable-wave requirement remains simplified under D115/D117; S51–S60 scripts and session recipes are ready for owner.
+- Last finished: D114 silent no-op addressed with MINT1215 and CLI/fixture controls (D118). D115 was reviewed: authoritative spatial hits, server-owned models and visual/UI assets need integrated engine-aware tests and remain deferred, not safely claimed from mocks. D111, D110 and D113 still require general return-type/ownership validation, descriptor lifecycle integration, and inherited/composed protected-target analysis respectively; their existing safe rejection remains. D112 guard strengthened against direct target escape and computed reads (D119), with negative compiler controls, debug/release generated binding tests and analyzers; D112 still deferred for nested aliases/proven-safe dynamic keys. D109 still requires sound non-scalar alias/escape analysis.
+- Next: run final `scripts/check-all.sh` after D118/D119 changes; R5 binding, R8/R9, component, diagnostics and clippy targeted tests pass. Fix any gate failures, replace this resume and push. Do not claim Studio/native Windows verification.
+- Open: D115 remains a nonvisual/non-spatial skeleton, not a playable shooter; actual Studio/Vinegar/network timing and pinned Linux remain owner-only. Existing Windows tests remain required; native Windows S50 owner no longer on Windows.
 - Historical checkpoints are in [PROGRESS_ARCHIVE.md](PROGRESS_ARCHIVE.md).
 
 ### Deferred / simplified
@@ -22,8 +22,7 @@
 - Simplified: delegated `has` initializers must infer a visible `Class.new(...)`
   result (D111); add general return-type inference or explicit typed owned
   declarations after T9. `has` without delegates accepts other initializers.
-- Simplified: binding views reject computed `self[key]` writes to protect
-  `target` (D112). Add sound key and alias analysis after T9, with tests.
+- Simplified: binding views reject computed `self[key]` reads/writes and direct target escape to protect `target` (D112/D119). Nested replica-field aliases remain a restriction/safety-analysis gap. Add sound key, nested-value and escape analysis with positive/negative runtime and analyzer tests.
 - Simplified: binding views currently must be root Objects without components
   (D113); validate inherited/composed target safety and constructor contracts,
   add inheritance/component runtime and analyzer tests, then lift after T9.

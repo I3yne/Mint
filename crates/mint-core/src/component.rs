@@ -261,6 +261,58 @@ pub(crate) fn has_dynamic_self_write(body: &str) -> bool {
     scan.0
 }
 
+/// A binding may read a replica field, but it must not let the replica itself
+/// escape into a local, call, return, table, or method receiver where later
+/// writes would evade the direct target-write collector.
+pub(crate) fn has_escaped_binding_target(body: &str) -> bool {
+    let Ok(tokens) = crate::lexer::tokenize(Path::new("binding"), body) else {
+        return true;
+    };
+    let tokens: Vec<_> = tokens
+        .iter()
+        .filter(|token| !token.trivia && !token.text.is_empty())
+        .collect();
+    for (i, token) in tokens.iter().enumerate() {
+        if token.text != "self" {
+            continue;
+        }
+        // A computed read can retrieve target just as a computed write can
+        // replace it. Only simple unescaped literal string keys are provable.
+        if tokens.get(i + 1).is_some_and(|t| t.text == "[") {
+            let literal = tokens.get(i + 2).is_some_and(|t| {
+                matches!(t.kind, full_moon::tokenizer::TokenKind::StringLiteral)
+                    && (t.text.starts_with('"') || t.text.starts_with('\''))
+                    && !t.text.contains('\\')
+            });
+            if !literal || tokens.get(i + 3).is_none_or(|t| t.text != "]") {
+                return true;
+            }
+        }
+        let end = if tokens.get(i + 1).is_some_and(|t| t.text == ".")
+            && tokens.get(i + 2).is_some_and(|t| t.text == "target")
+        {
+            Some(i + 3)
+        } else if tokens.get(i + 1).is_some_and(|t| t.text == "[")
+            && tokens
+                .get(i + 2)
+                .is_some_and(|t| matches!(t.text, "\"target\"" | "'target'"))
+            && tokens.get(i + 3).is_some_and(|t| t.text == "]")
+        {
+            Some(i + 4)
+        } else {
+            None
+        };
+        if let Some(end) = end
+            && !tokens
+                .get(end)
+                .is_some_and(|next| matches!(next.text, "." | "["))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Conservative alias guard: a component cannot let `self` escape while it
 /// requires replicated state. Non-scalar required values cannot safely be
 /// exposed at all without interprocedural alias analysis.

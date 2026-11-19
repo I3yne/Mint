@@ -1579,3 +1579,16 @@ setting and works with `--deny-warnings`. Rate-only annotations do not warn. The
 IR retains the value for future implementation. To replace the warning, implement
 per-class budgets with mixed-class, late-join, Ready and disconnect tests, then
 remove MINT1215 only after an explicit compatibility decision.
+
+### D119 — Reject binding target escape and computed reads
+
+The D112 write guard alone did not prevent `local alias = target`, `return target`,
+or a computed `self[key]` read from extracting the replica and writing through
+an alias. Binding bodies now reject direct target escape/method calls and computed
+or escaped-key reads, while still allowing direct literal-key field reads such as
+`target.hp`. Unit negatives cover aliases, calls, returns, dynamic and escaped
+keys, and direct/compound writes; generated debug/release bindings and both
+analyzers remain covered by the binding suite. This narrows, rather than removes,
+D112: general alias analysis for nested table-valued replica fields, arbitrary
+computed keys and safe self escape is still outstanding. D113 remains separately
+necessary until inherited/component bodies have the same protection.
