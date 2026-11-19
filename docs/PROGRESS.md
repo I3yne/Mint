@@ -1,35 +1,23 @@
 # Progress
 
-## Exact resume — Round 3 deferred work
-- T1–T9 full offline gates passed; T9 gate `scripts/check-all.sh` passed on sandbox fallback (2026-11-16). No Studio/Vinegar or pinned owner toolchain verification is claimed. The T9 playable-wave requirement remains simplified under D115/D117; S51–S60 scripts and session recipes are ready for owner.
-- Last finished: D114 silent no-op addressed with MINT1215 and CLI/fixture controls (D118). D115 was reviewed: authoritative spatial hits, server-owned models and visual/UI assets need integrated engine-aware tests and remain deferred, not safely claimed from mocks. D111, D110 and D113 still require general return-type/ownership validation, descriptor lifecycle integration, and inherited/composed protected-target analysis respectively; their existing safe rejection remains. D112 guard strengthened against direct target escape and computed reads (D119), with negative compiler controls, debug/release generated binding tests and analyzers; D112 still deferred for nested aliases/proven-safe dynamic keys. D109 still requires sound non-scalar alias/escape analysis.
-- Next: run final `scripts/check-all.sh` after D118/D119 changes; R5 binding, R8/R9, component, diagnostics and clippy targeted tests pass. Fix any gate failures, replace this resume and push. Do not claim Studio/native Windows verification.
-- Open: D115 remains a nonvisual/non-spatial skeleton, not a playable shooter; actual Studio/Vinegar/network timing and pinned Linux remain owner-only. Existing Windows tests remain required; native Windows S50 owner no longer on Windows.
+## Exact resume — Round 3 closeout
+- T1–T9 completed headlessly, with the T9 playable-wave requirement simplified under D115/D117. The T9 full gate passed and the final `scripts/check-all.sh` passed after D118/D119 changes (2026-11-16; sandbox fallback Rust 1.97.0, Lune 0.10.5, Rojo 7.7.0, luau-lsp 1.70.1). S51–S60, A/B/C recipes, Linux PATH-based checks, D114 warning and D112 partial guard are in place.
+- Last finished: revisited deferred items by impact and retained the unsafe or engine-dependent work below; D114 now warns MINT1215, and D112 rejects direct target escape and computed reads (D118/D119). Final full gate passed.
+- Next: owner runs Studio/Vinegar sessions A/B/C and S49; continue deferred work below when feasible, starting with D115. No Studio/Vinegar or pinned owner toolchain run has been performed in this session.
+- Open: D115 is a nonvisual/non-spatial skeleton, not a playable or secure shooter. Actual network timing, performance budgets and Studio shutdown remain owner-only. Native Windows S50 remains deferred because the owner no longer uses Windows; existing Windows regressions pass headlessly.
 - Historical checkpoints are in [PROGRESS_ARCHIVE.md](PROGRESS_ARCHIVE.md).
 
 ### Deferred / simplified
-- Simplified: per-class `@replicated(chunk=N)` is not enforced (D114/D118); MINT1215 now warns that `replicationSnapshotChunk` applies. Implement per-class budgets with mixed-class/late-join/Ready/disconnect tests before removing the warning.
-- Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
-  Reason: owner requires no Studio tests until all Round 3 work is finished.
-  Complete with the documented Studio recipes after T9; headless results are not
-  a substitute for actual client disconnect and network timing.
-- Simplified: Component reads of non-scalar required replicated fields are
-  rejected to prevent undetected mutation via aliases (D109). Implement sound
-  alias/escape analysis and allow provably read-only table access after T9.
-- Deferred: component dynamic/tracked tags, static methods, static/ready fields
-  are explicitly rejected (D110); implement descriptor and host lifecycle/type
-  integration with tests after T9. Static tags already work.
-- Simplified: delegated `has` initializers must infer a visible `Class.new(...)`
-  result (D111); add general return-type inference or explicit typed owned
-  declarations after T9. `has` without delegates accepts other initializers.
-- Simplified: binding views reject computed `self[key]` reads/writes and direct target escape to protect `target` (D112/D119). Nested replica-field aliases remain a restriction/safety-analysis gap. Add sound key, nested-value and escape analysis with positive/negative runtime and analyzer tests.
-- Simplified: binding views currently must be root Objects without components
-  (D113); validate inherited/composed target safety and constructor contracts,
-  add inheritance/component runtime and analyzer tests, then lift after T9.
-- Deferred: native Windows S50 watch/path verification; owner no longer on Windows. Complete only if a Windows owner becomes available; existing D082/D083 regressions remain required.
-
-- Simplified: arena uses first-live-enemy hit selection and nonvisual projectiles/views (D115); after T9 add authoritative range/geometry validation, world visuals and UI, with positive/negative tests and owner Studio verification.
-
+- D115: Arena remains a nonvisual, non-spatial skeleton with first-live-enemy targeting, not a secure playable shooter. Implement server-owned geometry, authoritative range/raycast/line-of-sight/cooldown, models and UI; add positive/negative runtime/analyzer and owner Studio tests.
+- D111: Delegated `has` requires a visible `Class.new(...)` initializer. Add sound return-type inference or explicit typed owned declarations, with side/signature/constructor validation and positive/negative tests.
+- D110: Component dynamic/tracked tags, static methods and static/ready fields are rejected rather than emitted incorrectly. Integrate descriptors and host lifecycle/types with tests; static tags work.
+- D113: Binding views must be root Objects without components. Implement inherited/composed target and escape checks plus constructor validation and runtime/analyzer tests.
+- D112/D119: Binding views reject computed `self[key]` reads/writes and direct target escape. Nested replica-field aliases remain a safety-analysis gap; add sound key, nested-value and escape analysis with positive/negative tests.
+- D109: Non-scalar required replicated component fields are conservatively rejected to prevent untracked mutations. Add sound alias/escape analysis allowing provably read-only access, with positive/negative tests.
+- D114/D118: Class `@replicated(chunk=N)` is stored but not enforced; MINT1215 warns that `replicationSnapshotChunk` applies. Implement mixed-class per-class budgets and late-join/Ready/disconnect tests before removing the warning.
+- Studio: T1 disconnect cleanup and T2 actual replication/network timing, S49 and S51–S60 require owner Studio/Vinegar runs; headless results do not substitute for real clients/networking.
+- S50: Native Windows watch/path verification is deferred because the owner no longer uses Windows. Complete if a Windows owner becomes available; existing D082/D083 regressions remain required.
+- S25: Optional `if local` runtime support needs owner verification with a suitable Luau runtime; see its Studio recipe.
 
 ## Session 2026-11-12 (replication round 1 closeout)
 

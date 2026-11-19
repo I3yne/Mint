@@ -2152,9 +2152,10 @@ caller, and a release write remains local and is overwritten by the next server
 update. A client must never change the server or the other client. This is an
 unrun recipe, not evidence of engine behavior.
 
-### S50 — Windows native build, paths and watch (after Round 3)
+### S50 — Windows native build, paths and watch (deferred; owner no longer on Windows)
 
-On a Windows machine, record OS version and versions of Rust, Mint, Rojo, Lune
+This is not a Studio check and is deferred until a Windows owner is available.
+Keep the existing D082/D083 automated regressions green. On a Windows machine, record OS version and versions of Rust, Mint, Rojo, Lune
 and luau-lsp. Follow `docs/WINDOWS.md`: build and check combat, build the Rojo
 place, and inspect generated output paths and LF line endings. Start `mint build
 examples/combat --watch`; edit a source, save via the normal editor (including an
