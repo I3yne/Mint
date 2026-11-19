@@ -2622,3 +2622,60 @@ fn interface_schema_exposes_contract_members() {
     assert_eq!(schema["signals"][0]["name"], "Died");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn ignored_replication_chunk_warns_in_both_build_modes() {
+    let root = temp();
+    fs::write(
+        root.join("mint.config"),
+        "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\nplugins = replication\n",
+    )
+    .unwrap();
+    let file = root.join("src/Chunked.mint");
+    fs::write(
+        &file,
+        "@server\n@replicated(rate = 20, chunk = 5)\nclassName Chunked\n@replicated var hp: number = 1\n",
+    )
+    .unwrap();
+    for mode in ["debug", "release"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--mode", mode])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("MINT1215")
+                && stderr.contains("ignored")
+                && stderr.contains("replicationSnapshotChunk"),
+            "{stderr}"
+        );
+        let denied = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--mode", mode, "--deny-warnings"])
+            .output()
+            .unwrap();
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("MINT1215"));
+    }
+    fs::write(
+        &file,
+        "@server\n@replicated(rate = 20)\nclassName Chunked\n@replicated var hp: number = 1\n",
+    )
+    .unwrap();
+    let clean = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .arg("--deny-warnings")
+        .output()
+        .unwrap();
+    assert!(
+        clean.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
+    fs::remove_dir_all(root).unwrap();
+}

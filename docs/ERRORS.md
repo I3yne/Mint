@@ -807,6 +807,16 @@ func Touch(other)
     other.hp = 0
 ```
 
+## MINT1215 — Class-level snapshot chunk is ignored
+
+The per-class chunk option is stored in replication IR but is not enforced by the snapshot sender. The project-wide replicationSnapshotChunk applies instead.
+
+**Fix:** Remove the class-level chunk option and set replicationSnapshotChunk in mint.config.
+
+```
+@replicated(rate = 20, chunk = 5)
+```
+
 ## MINT1301 — Component is a reserved base name
 
 Component is reserved as the compile-time composition base and cannot be a project className.
@@ -1067,4 +1077,4 @@ The `round3_diagnostic_matrix` test runs real diagnostic fixtures and checks
 their code, line and column against expected values. It fails if any catalog
 entry is not exercised; see that test for the fixtures.
 
-100 catalog codes are subject to this check.
+101 catalog codes are subject to this check.

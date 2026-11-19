@@ -369,8 +369,9 @@ update overwrites it). Never trust client memory for server state (see
 Ids are positive integers assigned by the server. A recycled pooled instance gets a
 new id, so a client never sees the old object's updates arrive on the new one.
 Annotation option: `@replicated(rate = 20)` per class. `chunk` is accepted in the
-class annotation and recorded in IR but is **not enforced per class** (D114); use
-the project-wide snapshot chunk setting instead. Project-wide
+class annotation and recorded in IR but is **not enforced per class** (D114).
+Explicit `chunk` emits warning MINT1215; use the project-wide
+`replicationSnapshotChunk` instead (D118). Project-wide
 `replicationRate = 20`, `replicationReport = 0` (debug report interval in seconds), `replicationSnapshotChunk = 50`, `replicationMaxBatchValues =
 2000`, `replicationAudit = 5` (see `REPLICATION_R2.md` §10). Batches larger than the
 value limit are split on op boundaries, so a message can exceed it only when a single

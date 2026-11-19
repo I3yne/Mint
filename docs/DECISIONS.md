@@ -1567,3 +1567,15 @@ checks do not turn D115's nonvisual, non-spatial skeleton into a complete playab
 arena. Actual Studio/Vinegar runs and an owner-defined performance budget remain
 owner-only. Native Windows S50 stays deferred because the owner no longer uses
 Windows; existing path and line-ending tests remain required.
+
+### D118 — Warn on ignored class snapshot chunk
+
+The current snapshot sender applies only `replicationSnapshotChunk`; per-class
+budgets require careful mixed-class fairness, singleton-first ordering and Ready /
+disconnect tests and are not a safe small change. Rather than silently accept a
+no-op, explicit class `@replicated(chunk = N)` now emits warning MINT1215 at the
+`chunk` key, in both modes and including cached builds. It points to the project
+setting and works with `--deny-warnings`. Rate-only annotations do not warn. The
+IR retains the value for future implementation. To replace the warning, implement
+per-class budgets with mixed-class, late-join, Ready and disconnect tests, then
+remove MINT1215 only after an explicit compatibility decision.

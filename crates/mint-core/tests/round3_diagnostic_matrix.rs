@@ -1069,7 +1069,35 @@ fn narrowing_and_external_write_warning_locations() {
     .unwrap();
     fs::write(root.join("src/Friend.mint"), "className Friend\n").unwrap();
     fs::write(root.join("src/Writer.mint"), "@server\nclassName Writer\nfunc Hit(other: any)\n other.hp = 3\n if other is Friend then\n  other = nil\n end\nend\n").unwrap();
+    fs::write(root.join("src/Chunked.mint"), "@server\n@replicated(rate = 20, chunk = 5)\nclassName Chunked\n@replicated var value: number = 1\n").unwrap();
+    fs::write(
+        root.join("src/RateOnly.mint"),
+        "@server\n@replicated(rate = 10)\nclassName RateOnly\n@replicated var value: number = 1\n",
+    )
+    .unwrap();
     let report = build_report(&root, BuildTarget::Roblox).unwrap();
+    let chunk_warnings: Vec<_> = report
+        .warnings
+        .iter()
+        .filter(|d| d.code == "MINT1215")
+        .collect();
+    assert_eq!(
+        chunk_warnings.len(),
+        1,
+        "rate-only annotation must not warn"
+    );
+    let d = chunk_warnings[0];
+    assert_diagnostic!(
+        (d.code, d.file.as_str(), d.span.line, d.span.column),
+        (
+            "MINT1215",
+            root.join("src/Chunked.mint").to_str().unwrap(),
+            2,
+            24
+        )
+    );
+    assert_eq!(d.severity, mint_core::diagnostics::Severity::Warning);
+    assert!(d.message.contains("ignored") && d.fix.contains("replicationSnapshotChunk"));
     for (code, line, column) in [("MINT1214", 4, 2), ("MINT0331", 5, 5)] {
         let d = report
             .warnings

@@ -1,16 +1,14 @@
 # Progress
 
-## Exact resume — Round 3 T9 acceptance
-- Last finished: S51–S60 probes, session A/B/C recipes, and Linux PATH-based script conversion. S58 has same-client idle/loaded windows; S59 ran 600 virtual seconds in debug/release with minute and post-cleanup counts, slow/leaving and no-churn/no-cleanup controls. S51–S58 focused selections and all probe analyzers/controls pass headlessly. Round 3 scripts through R7 and R8/R9 plus older protocol, replication and facade scripts were tested using tools supplied on PATH.
-- T9 acceptance audit: lifecycle/shutdown S54; late singleton S53; components/owned/interfaces/traceback S55; binding S51–S53; rates S56; measurement S49/S58; narrowing S57; native Windows S50 deferred (owner no longer on Windows); S58/S59/S60 substitute bounded load and ten-minute registry churn for the full playable arena, explicitly deferred under D115/D117. Studio/Vinegar remains owner-only. Session A/B/C recipes are in STUDIO_TODO.md.
-- Next: run the single T9 full gate `scripts/check-all.sh` in offline sandbox (do not claim real Studio/pinned Linux). Fix any gate failure and rerun as needed; then address D114 warning and remaining deferred items in user-impact order and run final gate after further changes.
-- Open: D115 is a nonvisual/non-spatial skeleton, not a playable shooter; real Studio/Vinegar and pinned Linux toolchain remain unverified. Preserve existing Windows regressions; no new Windows-only work.
+## Exact resume — Round 3 closeout / deferred work
+- T1–T9 full offline gates passed; T9 gate `scripts/check-all.sh` passed on sandbox fallback (2026-11-16). No Studio/Vinegar or pinned owner toolchain verification is claimed. T9 playable-wave part remains simplified under D115/D117; S51–S60 scripts and exact recipes are ready for owner.
+- Last finished: D114 silent no-op addressed with MINT1215 at the class `chunk` token; debug/release CLI, `--deny-warnings`, rate-only negative control, exact code/line/column catalog fixture, replication tests and clippy pass. Per-class chunk scheduling still deferred (D118).
+- Next: revisit D115, D111, D110, D113, D112, D109 in user-impact order, clear safely with tests/negative controls or keep reason and completion steps below; then run final full gate after modifications and push.
+- Open: D115 nonvisual/non-spatial skeleton is not a playable shooter; actual Studio/Vinegar/network timing and Linux pinned toolchain remain owner-only. Existing Windows tests remain required; native Windows S50 owner no longer on Windows.
 - Historical checkpoints are in [PROGRESS_ARCHIVE.md](PROGRESS_ARCHIVE.md).
 
 ### Deferred / simplified
-- Deferred: class `@replicated(chunk=N)` is stored but not enforced (D114);
-  project-wide `replicationSnapshotChunk` is honored. Implement per-class snapshot
-  budgets with mixed-class/late-join/Ready/disconnect tests after T9.
+- Simplified: per-class `@replicated(chunk=N)` is not enforced (D114/D118); MINT1215 now warns that `replicationSnapshotChunk` applies. Implement per-class budgets with mixed-class/late-join/Ready/disconnect tests before removing the warning.
 - Deferred: Studio T1 disconnect cleanup and T2 actual replication/network timing.
   Reason: owner requires no Studio tests until all Round 3 work is finished.
   Complete with the documented Studio recipes after T9; headless results are not

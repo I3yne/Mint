@@ -353,6 +353,39 @@ pub fn build_report_with_mode(
         remote_enabled,
         (config.replication_rate, config.replication_snapshot_chunk),
     )?;
+    // The IR retains per-class snapshot chunks for a future scheduler, but the
+    // current sender only uses the project-wide budget. Never silently imply
+    // that an explicit class option changes wire behavior.
+    for (id, class) in parsed.iter().enumerate() {
+        let Some(options) = class.header.schema.annotation_args.get("replicated") else {
+            continue;
+        };
+        if !options.split(',').any(|part| {
+            part.split_once('=')
+                .is_some_and(|(key, _)| key.trim() == "chunk")
+        }) {
+            continue;
+        }
+        let (path, source) = &inputs[id];
+        let tokens = crate::lexer::tokenize(path, source)?;
+        for range in &class.header.annotation_ranges {
+            let header: Vec<_> = tokens
+                .iter()
+                .filter(|token| {
+                    !token.trivia && token.span.start >= range.start && token.span.end <= range.end
+                })
+                .collect();
+            if header.get(1).is_none_or(|token| token.text != "replicated") {
+                continue;
+            }
+            if let Some(pair) = header
+                .windows(2)
+                .find(|pair| pair[0].text == "chunk" && pair[1].text == "=")
+            {
+                warnings.push(Diagnostic::error("MINT1215", path, source, pair[0].span.clone(), "class-level `@replicated(chunk = ...)` is ignored", "remove `chunk` and configure the project-wide `replicationSnapshotChunk` instead").warning());
+            }
+        }
+    }
     // A write through another object cannot trigger that object's generated
     // replication marker. Diagnose typed receivers and warn for unknown ones.
     for (id, class) in parsed.iter().enumerate() {
@@ -1937,9 +1970,8 @@ pub fn build_report_with_mode(
                         contents.push_str(&format!("local _ = {require}\n"));
                     }
                 }
-                // The config value is the project-wide default; a class-level
-                // `@replicated(chunk = n)` overrides it per class, which the
-                // runtime applies from each class's own descriptor.
+                // Snapshot chunks use the project-wide budget; class-level
+                // chunk options are retained in IR but currently warned/ignored.
                 let report = if config.mode == crate::config::Mode::Debug
                     && config.replication_report > 0.0
                 {

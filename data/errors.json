@@ -532,6 +532,13 @@
     "example": "func Touch(other)\n    other.hp = 0"
   },
   {
+    "code": "MINT1215",
+    "title": "Class-level snapshot chunk is ignored",
+    "explanation": "The per-class chunk option is stored in replication IR but is not enforced by the snapshot sender. The project-wide replicationSnapshotChunk applies instead.",
+    "fix": "Remove the class-level chunk option and set replicationSnapshotChunk in mint.config.",
+    "example": "@replicated(rate = 20, chunk = 5)"
+  },
+  {
     "code": "MINT1301",
     "title": "Component is a reserved base name",
     "explanation": "Component is reserved as the compile-time composition base and cannot be a project className.",
