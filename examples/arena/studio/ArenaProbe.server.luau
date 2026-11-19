@@ -12,6 +12,8 @@ local Replication = require(Shared.Mint.Replication)
 local BuildInfo = require(Shared.MintBuildInfo)
 local Score = require(ServerScriptService.ServerCode.ScoreSystem)
 local Wave = require(ServerScriptService.ServerCode.WaveSystem)
+local LifecycleBase = require(ServerScriptService.ServerCode.ProbeLifecycleBase)
+local LifecycleDependent = require(ServerScriptService.ServerCode.ProbeLifecycleDependent)
 local expected = (script:GetAttribute("ExpectedClients") :: number?) or 2
 local only = (script:GetAttribute("Only") :: string?) or ""
 local bus = Bus.remote(true) :: RemoteEvent
@@ -42,6 +44,17 @@ while not Mint.started do task.wait(0.1) end
 local runtimeDebug = Replication.isDebug()
 print(string.format("S51 build=%s runtime_debug=%s expected_clients=%d", BuildInfo.mode, tostring(runtimeDebug), expected))
 if runtimeDebug ~= (BuildInfo.mode == "debug") then warn("S51 BUILD MISMATCH: rebuild and resync") end
+if only == "" or only == "S54" then
+    protocol.run({
+        id = "S54", needsClients = false, act = function() end,
+        judge = function(_replies: {Protocol.Participant}, _missed: boolean): (string, string)
+            local ready, observed = LifecycleBase.ready, LifecycleDependent.observedReady
+            if ready and observed then return "PASS", "yielding base ready before dependent" end
+            return "FAIL", string.format("base_ready=%s dependent_observed=%s expected=true,true", tostring(ready), tostring(observed))
+        end,
+        manual = { "Stop the Studio server; S54-SHUTDOWN must report PASS dependent,base." },
+    })
+end
 if only == "S53" then
     if expected < 2 then
         protocol.record("S53", "SKIP", "late-join check requires ExpectedClients=2")

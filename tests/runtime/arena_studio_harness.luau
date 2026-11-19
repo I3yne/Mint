@@ -305,6 +305,10 @@ local function walk(parent, dir)
             local source = fs.readFile(path)
             if process.env.ARENA_PROBE_CONTROL == "no-once" and string.find(path, "out/shared/Mint/Replication.luau", 1, true) then
                 local n; source, n = string.gsub(source, "Once = function%(_, fn: %(any, any%) %-> %(%)%)", "NoOnce = function(_, fn: (any, any) -> ())"); assert(n == 1)
+            elseif process.env.ARENA_PROBE_CONTROL == "no-ready" and string.find(path, "out/server/ProbeLifecycleBase.luau", 1, true) then
+                local n; source, n = string.gsub(source, "ProbeLifecycleBase%.ready = true", "ProbeLifecycleBase.ready = false"); assert(n == 1)
+            elseif process.env.ARENA_PROBE_CONTROL == "shutdown-order" and string.find(path, "out/server/ProbeLifecycleDependent.luau", 1, true) then
+                local n; source, n = string.gsub(source, 'ProbeLifecycleBase%.Record%("dependent"%)', 'ProbeLifecycleBase.Record("wrong")'); assert(n == 1)
             elseif process.env.ARENA_PROBE_CONTROL == "no-remove" and string.find(path, "out/server/WaveSystem.luau", 1, true) then
                 local n; source, n = string.gsub(source, "if enemy then enemy:Destroy%(%) end", "if enemy then print('removal omitted') end"); assert(n == 1)
             elseif process.env.ARENA_PROBE_CONTROL == "no-score" and string.find(path, "out/server/ScoreSystem.luau", 1, true) then
@@ -416,7 +420,7 @@ local function newWorld(name, isServer, player)
             GetService = function(_, service)
                 return services[service]
             end,
-            BindToClose = function() end,
+            BindToClose = function(_, fn) world.shutdown = fn end,
             IsLoaded = function()
                 return true
             end,
@@ -618,6 +622,16 @@ end
 if not probeDone then
     say(string.format("HARNESS timeout: the probe had not finished by %.0f virtual seconds", now))
 end
+if probeDone and process.env.ONLY ~= "S53" and server.shutdown then
+    spawnNow(server, server.shutdown)
+    local deadline = now + 35
+    while now < deadline do
+        local found = false
+        for _, line in output do if string.find(line, "RESULT S54-SHUTDOWN:", 1, true) then found = true; break end end
+        if found then break end
+        step()
+    end
+end
 say(string.format("HARNESS end: %.1f virtual seconds, %d red error(s)", now, redErrors))
 
 -- The RESULT lines, for the caller to assert on, keyed by check id and then by world.
@@ -639,7 +653,7 @@ for _, line in ipairs(output) do
 end
 
 local expectedVerdict = if process.env.ARENA_PROBE_LEAVE == "1" then "PARTIAL" else "PASS"
-local checksOk = if process.env.ONLY == "S53" then results.S53 == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS"
+local checksOk = if process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
 if not probeDone or redErrors > 0 or not checksOk then
     say(string.format("HARNESS GATE FAIL: finished=%s errors=%d S51=%s", tostring(probeDone), redErrors, tostring(results.S51)))
     process.exit(1)

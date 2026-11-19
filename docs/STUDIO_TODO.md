@@ -2207,3 +2207,16 @@ new=<N+1>` and equal replica/view counts. The explicit `ExpectedClients=1`
 configuration prints SKIP, not PASS. A virtual-clock Lune harness stages an
 actual second client after the update, in both modes; a no-score mutation fails.
 A real Studio late join remains unverified.
+
+### S54 — Yielding System readiness and shutdown order (Round 3; not yet run)
+
+Sync `examples/arena/studio.project.json`; `Only = "S54"` runs this server-only
+check. `ProbeLifecycleBase._ready` yields, then sets `ready`; dependent System
+reads it in its own `_ready`. Expected summary: `RESULT S54: PASS yielding base
+ready before dependent`. Then press **Stop** on the Studio server and capture the
+separate `RESULT S54-SHUTDOWN: PASS dependent,base` line emitted during
+BindToClose, after the summary. A missing line or FAIL is not a pass; record the
+elapsed stop time and any Studio timeout/warnings. The debug/release Lune harness
+runs the generated bootstrap and simulated BindToClose; mutations that suppress
+base readiness or corrupt shutdown order fail. Real engine stop timing, timeout,
+client disconnect and shared-side cleanup are not proven by the mock.

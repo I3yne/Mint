@@ -15,7 +15,8 @@ This is an **instrumented gameplay skeleton**, not a complete playable shooter:
 enemy irrespective of aim or world geometry. The view stores health, without a
 visual model or UI. Do not use this targeting logic for an adversarial game.
 `Projectile` is a pooled logical damage object, not a moving physical projectile.
-`Respawn` calls the server's character reload API. Server code owns damage, score,
+`Respawn` calls the server's character reload API. Two small `ProbeLifecycle*`
+Systems also exercise yielding startup and shutdown ordering for the Studio pack. Server code owns damage, score,
 and enemy lifecycle; clients must not be trusted to decide hits or damage.
 
 Run `bash scripts/check-r8-arena.sh` for debug/release builds, Rojo builds,

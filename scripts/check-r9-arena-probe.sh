@@ -23,18 +23,24 @@ for mode in debug release; do
   (cd "$tmp/arena"; ARENA_PROBE_SLOW=$slow ARENA_PROBE_LEAVE=$leave "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/$scenario" 2>&1 || { cat "$tmp/$scenario" >&2; exit 1; }
   grep -F 'HARNESS GATE PASS' "$tmp/$scenario" >/dev/null
   grep -F 'RESULT S52: PASS' "$tmp/$scenario" >/dev/null
+  grep -F 'RESULT S54: PASS' "$tmp/$scenario" >/dev/null
+  grep -F 'RESULT S54-SHUTDOWN: PASS' "$tmp/$scenario" >/dev/null
   if [[ "$scenario" == leave ]]; then grep -F 'RESULT S51: PARTIAL' "$tmp/$scenario" >/dev/null; else grep -F 'RESULT S51: PASS' "$tmp/$scenario" >/dev/null; fi
  done
+ (cd "$tmp/arena"; ONLY=S54 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/lifecycle" 2>&1 || { cat "$tmp/lifecycle" >&2; exit 1; }
+ grep -F 'RESULT S54-SHUTDOWN: PASS dependent,base' "$tmp/lifecycle" >/dev/null
  (cd "$tmp/arena"; ONLY=S53 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/late" 2>&1 || { cat "$tmp/late" >&2; exit 1; }
  grep -F 'RESULT S53: PASS clients=2' "$tmp/late" >/dev/null
  if (cd "$tmp/arena"; ONLY=S53 ARENA_PROBE_EARLY=1 LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/early-control" 2>&1; then echo 'S53 early-join control escaped' >&2; exit 1; fi
  grep -F 'expected exactly one client before mutation' "$tmp/early-control" >/dev/null || { cat "$tmp/early-control" >&2; exit 1; }
  if (cd "$tmp/arena"; ONLY=S53 ARENA_PROBE_CONTROL=no-score LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/late-control" 2>&1; then echo 'S53 score mutation escaped' >&2; exit 1; fi
  grep -F 'RESULT S53: FAIL' "$tmp/late-control" >/dev/null || { cat "$tmp/late-control" >&2; exit 1; }
- for control in no-score no-once no-remove; do
+ for control in no-score no-once no-remove no-ready shutdown-order; do
   if (cd "$tmp/arena"; ARENA_PROBE_CONTROL="$control" LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/control" 2>&1; then echo "probe mutation $control escaped" >&2; exit 1; fi
   failed=S51; [[ "$control" != no-remove ]] || failed=S52
+  [[ "$control" != no-ready ]] || failed=S54
+  [[ "$control" != shutdown-order ]] || failed=S54-SHUTDOWN
   grep -F "RESULT $failed: FAIL" "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
  done
 done
-echo 'S51/S52/S53 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'
+echo 'S51–S54 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'
