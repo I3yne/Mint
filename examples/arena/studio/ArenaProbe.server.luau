@@ -47,6 +47,9 @@ if only == "S53" then
         protocol.record("S53", "SKIP", "late-join check requires ExpectedClients=2")
     else
         while #protocol.readyList() < 1 do task.wait(0.1) end
+        if #Players:GetPlayers() ~= 1 then
+            protocol.record("S53", "FAIL", string.format("expected exactly one client before mutation; observed=%d", #Players:GetPlayers()))
+        else
         Score.AddScore(3)
         Wave.Spawn()
         local snapshotScore = Score.score
@@ -67,6 +70,7 @@ if only == "S53" then
                 return "PASS", string.format("clients=%d snapshot=%d changed=%d", #replies, snapshotScore, snapshotScore + 1)
             end,
         })
+        end
     end
 end
 if only == "" or only == "S51" or only == "S52" then protocol.awaitClients() end

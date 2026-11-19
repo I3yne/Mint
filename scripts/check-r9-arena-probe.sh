@@ -27,6 +27,8 @@ for mode in debug release; do
  done
  (cd "$tmp/arena"; ONLY=S53 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/late" 2>&1 || { cat "$tmp/late" >&2; exit 1; }
  grep -F 'RESULT S53: PASS clients=2' "$tmp/late" >/dev/null
+ if (cd "$tmp/arena"; ONLY=S53 ARENA_PROBE_EARLY=1 LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/early-control" 2>&1; then echo 'S53 early-join control escaped' >&2; exit 1; fi
+ grep -F 'expected exactly one client before mutation' "$tmp/early-control" >/dev/null || { cat "$tmp/early-control" >&2; exit 1; }
  if (cd "$tmp/arena"; ONLY=S53 ARENA_PROBE_CONTROL=no-score LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/late-control" 2>&1; then echo 'S53 score mutation escaped' >&2; exit 1; fi
  grep -F 'RESULT S53: FAIL' "$tmp/late-control" >/dev/null || { cat "$tmp/late-control" >&2; exit 1; }
  for control in no-score no-once no-remove; do
