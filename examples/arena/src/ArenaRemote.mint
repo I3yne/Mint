@@ -1,0 +1,24 @@
+@server
+className ArenaRemote
+-- Rate-limited and type-validated; the server, not the client, selects damage.
+@remote(rate = 5, window = 1)
+static func Shoot(player: Player, shot: Shot)
+    if not WaveSystem.playing then return end
+    local projectile = Projectile.new()
+    for index, enemy in ipairs(WaveSystem.enemies) do
+        if enemy.hp > 0 then
+            enemy:Damage(projectile.damage)
+            if enemy.hp <= 0 then
+                ScoreSystem.AddScore(1)
+                table.remove(WaveSystem.enemies, index)
+                enemy:Destroy()
+            end
+            break
+        end
+    end
+    projectile:Destroy()
+end
+@remote(rate = 1, window = 2)
+static func Respawn(player: Player)
+    player:LoadCharacterAsync()
+end

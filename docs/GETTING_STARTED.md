@@ -19,17 +19,24 @@ Open `combat.rbxlx` in Studio or sync `examples/combat/default.project.json` wit
 
 ## Round 3 arena flow
 
-`examples/arena/src/Enemy.mint` composes `Health` using `use Health`.
-The component declares the host's `hp` and `SetHp` requirements; its `Damage`
-method calls the host method rather than writing the replicated field directly.
-Build the example with `mint build examples/arena` and inspect
-`out/server/Enemy.luau`, `Health.luau`, and `out/shared/EnemyReplica.luau`.
-The Rojo project maps these into the normal Roblox services. The example's
-`bootstrap = false` makes it a small library, not an automatically running game:
-provide your own bootstrap, start replication and create an `Enemy` before
-expecting a client replica. The generated classes and lifecycle behavior are
-exercised by the headless arena fixture, not yet in Studio. For a complete
-playable startup and client view, continue with `examples/combat` below.
+`examples/arena` is a Round 3 dogfood project: its generated bootstrap runs a
+two-player lobby, wave and replicated score Systems, pooled composed enemies,
+bound client views, a Hud and Input actions. Build and analyze it with:
+
+```sh
+mint build examples/arena
+mint check examples/arena
+rojo build examples/arena/default.project.json -o arena.rbxlx
+bash scripts/check-r8-arena.sh
+```
+
+The shooting path is deliberately a gameplay skeleton: the server currently
+selects the first live enemy rather than validating aim, distance or visibility;
+views store health but have no rendered UI or models. It is not production-safe
+hit detection. The generated validation and server authority do not replace
+server-side geometry checks. The debug/release two-client and late-join scenario
+uses mocks; actual Studio behavior remains owner verification. See
+`examples/arena/README.md` and `docs/STUDIO_TODO.md`.
 
 For state that every client should see, annotate a field in a `@server` class with
 `@replicated` (same plugin). `examples/combat` is the worked example: a pooled `Enemy`

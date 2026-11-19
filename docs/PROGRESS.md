@@ -2846,3 +2846,12 @@ until that acceptance is met. Native Windows and all Studio runs remain unverifi
 - Next: finish tool setup, rerun T7 narrowing analyzer/negative controls and other acceptance checks; once all T7 acceptance is met, run the full gate and immediately start T8. No full gate run yet. Studio/Windows remain owner-only.
 - T7 headless acceptance is now met: all 100 catalog codes exercised with exact locations and catalog-set enforcement (omission mutation failed); narrowing debug/release goldens and both analyzers pass with negative control; Windows review/LF tests pass (native Windows S50 remains unverified); extension 42 Node tests and VSIX packaging pass; updated docs and generated diagnostics. `mint schema` interface regression and workspace clippy pass.
 - Fixed canonical keyword data/generator to include Round 3 syntax and `@bind`, eliminating previously stale grammar generation without dropping editor highlighting; updated diagnostic generator to describe the real runtime coverage test rather than unreliable source-text scanning. Next: run T7 full offline gate, fix any regressions, then immediately begin T8 dogfood. Studio remains deferred.
+
+### Round 3 T8 dogfood checkpoint
+- T7 full offline gate passed (`/tmp/mint-t7-gate.log`, `53a4384`, headless). T8 started immediately.
+- Implemented arena lobby, wave and replicated score Systems, pooled composed/tagged Enemy implementing Damageable, pooled Projectile, shared phase enum/shot struct, bounded Shoot and Respawn remotes, `@bind` EnemyView, Hud and Input System. Fixed Input lifetime by registering its callbacks from the System Startup rather than leaving an uninstantiated class.
+- `scripts/check-r8-arena.sh` passes debug/release two-client plus late-join generated-module e2e, mocked generated remote validation/rate checks, Rojo build and both solvers; scoring negative control detected. Existing component/replication fixture passes. Actual Net runtime is tested separately; no Studio execution occurred.
+- T8 headless acceptance is ready for its full gate. Next run `scripts/check-all.sh`, fix regressions, then immediately begin T9. Open simplification: D115 describes non-spatial targeting and missing visual/UI; after T9 implement authoritative spatial targeting and world/UI assets with tests.
+
+### Deferred / simplified (T8 addition)
+- Simplified: arena uses first-live-enemy hit selection and nonvisual projectiles/views (D115); after T9 add authoritative range/geometry validation, world visuals and UI, with positive/negative tests and owner Studio verification.

@@ -1,0 +1,31 @@
+@server
+extends System
+className WaveSystem
+var enemies: {Enemy} = {}
+var elapsed: number = 0
+var playing: boolean = false
+func Spawn()
+    local enemy = Enemy.new()
+    table.insert(enemies, enemy)
+end
+func StartMatch()
+    if playing then return end
+    playing = true
+    ScoreSystem.BeginWave()
+    Spawn()
+end
+on Heartbeat(dt: number)
+    if not playing then return end
+    elapsed += dt
+    if elapsed >= 10 then
+        elapsed = 0
+        ScoreSystem.BeginWave()
+        Spawn()
+    end
+end
+on Shutdown()
+    for _, enemy in ipairs(enemies) do
+        enemy:Destroy()
+    end
+    table.clear(enemies)
+end

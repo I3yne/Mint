@@ -1531,3 +1531,15 @@ documentation. Per-class chunk scheduling is outside T6's rate/report acceptance
 return to it after T9 by tracking per-class snapshot budgets without violating
 snapshot ordering/Ready or per-player synchronization, and add mixed-class,
 late-join and disconnect tests in both modes. Until then configure the global limit.
+
+## D115: Arena dogfood uses a non-spatial hit-selection skeleton
+
+The T8 arena demonstrates generated Systems, components, pooling, replicas,
+bindings, Input and validated remotes end to end, but the server currently applies
+a fixed amount of damage to the first live enemy instead of raycasting the aim;
+projectiles and client views have no world geometry or UI. The server never trusts
+the client to choose damage, and the README explicitly warns that this is not
+production-safe hit validation. Defer a spatial, playable game until after T9:
+add server-owned enemy positions, authoritative raycast/range/line-of-sight and
+cooldown checks, world projectile/view/UI assets, and positive/negative Studio and
+headless tests. Do not claim the skeleton proves anti-cheat or real network timing.

@@ -1,7 +1,10 @@
 @server
 @replicated
 className Enemy
-use Health
+pooled 32
+tags Enemy
+use Health, Movement
+implements Damageable
 
 @replicated var hp: number = 100
 
