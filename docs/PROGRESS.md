@@ -2855,3 +2855,8 @@ until that acceptance is met. Native Windows and all Studio runs remain unverifi
 
 ### Deferred / simplified (T8 addition)
 - Simplified: arena uses first-live-enemy hit selection and nonvisual projectiles/views (D115); after T9 add authoritative range/geometry validation, world visuals and UI, with positive/negative tests and owner Studio verification.
+
+### Round 3 T9 studio pack — active resume point
+- T8 full offline gate passed (`/tmp/mint-t8-gate.log`, `657c224`); immediately started T9. No Studio runs performed.
+- First T9 sub-step: created Rojo-synced arena S51 scripts reusing `ProbeProtocol`, `ProbeBus` and `ProbeSettle`; they lockstep a compiled singleton update and compare replica/view counts, report build flags and a server summary. Rojo build and both solver runs yielded only known vendor diagnostics. S51 is not yet harness-gated, not yet Studio-verified, and does not cover late join/removal.
+- Next sub-step: add a Lune harness that runs the actual S51 scripts with early/slow/leaving mock clients and a mutation control, gate its Rojo and analyzer checks, then add remaining T9 probes for lifecycle/yield/shutdown, late join and signal order, component tracebacks, ownership/interface, two-class rates, narrowing and arena performance, and write exact session A/B/C recipes. Do not mark T9 acceptance or run its full gate until all required probes are covered or a documented safe simplification is implemented. After T9 revisit deferred/simplified items including D115; Studio and native Windows remain owner-only.

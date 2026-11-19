@@ -1,0 +1,18 @@
+{
+  "name": "MintArenaStudioProbes",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "SharedContent": { "$path": "out/shared" },
+      "StudioProbeShared": { "$path": "../combat/studio/shared" }
+    },
+    "ServerScriptService": {
+      "ServerCode": { "$path": "out/server" },
+      "ArenaProbe": { "$path": "studio/ArenaProbe.server.luau" }
+    },
+    "StarterPlayer": { "StarterPlayerScripts": {
+      "ClientCode": { "$path": "out/client" },
+      "ArenaProbe": { "$path": "studio/ArenaProbe.client.luau" }
+    } }
+  }
+}

@@ -2161,3 +2161,21 @@ examples/combat --watch`; edit a source, save via the normal editor (including a
 atomic save), rename it, delete it, and restore it. Record each rebuild/diagnostic,
 whether watch recovers, and any `\\?\` paths. Stop with Ctrl+C, do a clean build,
 and paste the output. Do not claim Windows verification from Linux/WSL alone.
+
+### S51 — Arena singleton and bound-view lockstep (Round 3; not yet run)
+
+Build `examples/arena` in the requested mode and Rojo-sync
+`examples/arena/studio.project.json`. On the server `ArenaProbe` Script, set
+`ExpectedClients = 2` for A or `1` for B, and `Only = "S51"` if filtering.
+The probe waits for both Mint startup and clients whose ScoreSystem snapshot and
+frame settle policy are ready; it then uses the existing ProbeProtocol/ProbeBus
+Prepare/Armed/Collect/Result exchange. The server calls the compiled
+`ScoreSystem.AddScore(1)` and each client reports its new score, readiness,
+replica count and bound view count. Expected: `RESULT S51: PASS clients=2
+score=<server prior score + 1>` (A), or `clients=1` (B), with each client
+reporting matching score and `replicas=views`; `build=debug runtime_debug=true`
+in A and `build=release runtime_debug=false` in B. Any FAIL includes observed
+and expected values; paste the server `PROBE SUMMARY` and client lines. This
+checks one update and current binding counts, **not** a late join or removal.
+Rojo build and analyzer checks are headless; this probe has not been run in
+Studio, and its own end-to-end harness is still pending.
