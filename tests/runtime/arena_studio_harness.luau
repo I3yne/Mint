@@ -351,6 +351,9 @@ local function buildTree()
     local probe = newInstance("Script", "ArenaProbe", serverScriptService)
     probe.file = "studio/ArenaProbe.server.luau"
     probe.source = fs.readFile(probe.file)
+    if process.env.ARENA_PROBE_CONTROL == "no-population" then
+        local n; probe.source, n = string.gsub(probe.source, "local population = 40", "local population = 39"); assert(n == 1)
+    end
     probe:SetAttribute("ExpectedClients", CLIENT_COUNT)
     probe:SetAttribute("DisableSpawner", true)
     probe:SetAttribute("Only", process.env.ONLY or "")
@@ -661,7 +664,7 @@ for _, line in ipairs(output) do
 end
 
 local expectedVerdict = if process.env.ARENA_PROBE_LEAVE == "1" then "PARTIAL" else "PASS"
-local checksOk = if process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S55" then results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S56" then results.S56 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results.S55 == "PASS" and results.S56 == "PASS" and results.S57 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
+local checksOk = if process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S55" then results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S56" then results.S56 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results.S55 == "PASS" and results.S56 == "PASS" and results.S57 == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
 if not probeDone or redErrors > 0 or not checksOk then
     say(string.format("HARNESS GATE FAIL: finished=%s errors=%d S51=%s", tostring(probeDone), redErrors, tostring(results.S51)))
     process.exit(1)

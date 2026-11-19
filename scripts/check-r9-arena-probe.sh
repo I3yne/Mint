@@ -50,6 +50,7 @@ PYCONTROL
   grep -F 'RESULT S55: PASS' "$tmp/$scenario" >/dev/null
   grep -F 'RESULT S56: PASS' "$tmp/$scenario" >/dev/null
   grep -F 'RESULT S57: PASS' "$tmp/$scenario" >/dev/null
+  grep -F 'RESULT S58: PASS' "$tmp/$scenario" >/dev/null
   grep -F 'RESULT S54-SHUTDOWN: PASS' "$tmp/$scenario" >/dev/null
   if [[ "$scenario" == leave ]]; then grep -F 'RESULT S51: PARTIAL' "$tmp/$scenario" >/dev/null; else grep -F 'RESULT S51: PASS' "$tmp/$scenario" >/dev/null; fi
  done
@@ -63,7 +64,7 @@ PYCONTROL
  grep -F 'expected exactly one client before mutation' "$tmp/early-control" >/dev/null || { cat "$tmp/early-control" >&2; exit 1; }
  if (cd "$tmp/arena"; ONLY=S53 ARENA_PROBE_CONTROL=no-score LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/late-control" 2>&1; then echo 'S53 score mutation escaped' >&2; exit 1; fi
  grep -F 'RESULT S53: FAIL' "$tmp/late-control" >/dev/null || { cat "$tmp/late-control" >&2; exit 1; }
- for control in no-score no-once no-remove no-ready shutdown-order no-owned no-trace no-rate no-narrow; do
+ for control in no-score no-once no-remove no-ready shutdown-order no-owned no-trace no-rate no-narrow no-population; do
   if (cd "$tmp/arena"; ARENA_PROBE_CONTROL="$control" LIMIT=80 "$ROOT/tools/lune" run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/control" 2>&1; then echo "probe mutation $control escaped" >&2; exit 1; fi
   failed=S51; [[ "$control" != no-remove ]] || failed=S52
   [[ "$control" != no-ready ]] || failed=S54
@@ -72,7 +73,8 @@ PYCONTROL
   [[ "$control" != no-trace ]] || failed=S55
   [[ "$control" != no-rate ]] || failed=S56
   [[ "$control" != no-narrow ]] || failed=S57
+  [[ "$control" != no-population ]] || failed=S58
   grep -F "RESULT $failed: FAIL" "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
  done
 done
-echo 'S51–S57 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'
+echo 'S51–S58 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'

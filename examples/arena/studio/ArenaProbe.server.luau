@@ -130,7 +130,7 @@ if only == "S53" then
         end
     end
 end
-if only == "" or only == "S51" or only == "S52" or only == "S56" then protocol.awaitClients() end
+if only == "" or only == "S51" or only == "S52" or only == "S56" or only == "S58" then protocol.awaitClients() end
 if only == "" or only == "S51" then
     local target = Score.score + 1
     protocol.run({
@@ -191,6 +191,51 @@ if only == "" or only == "S56" then
             end
             if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
             return "PASS", string.format("clients=%d rates=20Hz,5Hz", #replies)
+        end,
+    })
+end
+if only == "" or only == "S58" then
+    local population = 40
+    local running = false
+    protocol.run({
+        id = "S58", needsClients = true,
+        prepare = function()
+            Wave.SetAutomatic(false)
+            Wave.Reset()
+            for _ = 1, population do Wave.Spawn() end
+        end,
+        act = function() end,
+        drive = function(_onStop: (string) -> ())
+            running = true
+            Replication.resetReport()
+            local frames, frameSum, frameMax = 0, 0, 0
+            local connection = RunService.Heartbeat:Connect(function(dt: number)
+                frames += 1; frameSum += dt; frameMax = math.max(frameMax, dt)
+            end)
+            task.spawn(function()
+                while running do
+                    task.wait(0.25)
+                    if running then
+                        for _, enemy in ipairs(Wave.enemies) do (enemy :: any):Damage(1) end
+                    end
+                end
+            end)
+            return function()
+                running = false
+                connection:Disconnect()
+                local report = Replication.report().Enemy or {}
+                print((string.format :: any)("S58 server frames=%d avg_ms=%.2f max_ms=%.2f objects=%s ops_s=%.2f values_s=%.2f est_bytes_s=%.2f flush_us_s=%.2f", frames, if frames > 0 then frameSum * 1000 / frames else 0, frameMax * 1000, tostring(report.objects), report.opsPerSecond or 0, report.valuesPerSecond or 0, report.estimatedBytesPerSecond or 0, report.flushMicrosPerSecond or 0))
+                Wave.Reset(); Wave.SetAutomatic(true)
+            end
+        end,
+        judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
+            local reasons = {}
+            if missed then table.insert(reasons, "server settle timed out") end
+            for _, reply in replies do
+                if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end
+            end
+            if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
+            return "PASS", string.format("clients=%d population=%d", #replies, population)
         end,
     })
 end

@@ -2257,3 +2257,19 @@ generated module in Studio and map its lines back with `mint map`. Headlessly,
 whitelisting only the known generated `LocalShadow`; removing the cast produces
 an analyzer TypeError, and a runtime mutation produces S57 FAIL. This is not a
 claim that Studio's editor or analyzer has been run.
+
+### S58 — Arena population/load measurement (not yet run)
+
+Set `Only = "S58"`, `ExpectedClients = 2` and use the release build. The probe
+pauses automatic waves, resets the roster and creates 40 compiled Enemy objects;
+after clients arm it damages all of them every quarter second for the four-second
+measurement window. `RESULT S58: PASS clients=2 population=40` only certifies
+replica/view counts, not a performance budget. Each client must print
+`start=40 replicas=40 views=40`. The server prints `S58 server frames=... avg_ms=...
+max_ms=... objects=40 ops_s=... values_s=... est_bytes_s=... flush_us_s=...`;
+clients print their frame, objects, ops, estimated bytes and apply timing. Record
+numbers alongside Studio Network stats on the same machine, with windows focused
+and output quiet. These are estimates and short-window measurements. The harness
+passes both modes and detects a 39-enemy mutation; real Studio performance is not
+measured. S58 is a load probe for the nonvisual D115 skeleton, not a playable
+wave or 10-minute churn test; those are still deferred and require their own work.

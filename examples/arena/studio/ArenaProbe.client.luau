@@ -29,6 +29,13 @@ wire.OnClientEvent:Connect(function(raw: any)
     local message = Bus.accept(raw)
     if not message then return end
     if message.kind == "Prepare" then
+        if message.check == "S58" then
+            local deadline = os.clock() + 30
+            while (Enemy.count() ~= 40 or #Binding.liveViews() ~= 40) and os.clock() < deadline do task.wait(0.05) end
+            armedCheck, armedStep = message.check, message.step
+            send("Armed", message.check, message.step)
+            return
+        end
         if message.check == "S56" then
             local deadline = os.clock() + 30
             while (Fast.count() == 0 or Slow.count() == 0) and os.clock() < deadline do task.wait(0.05) end
@@ -54,6 +61,26 @@ wire.OnClientEvent:Connect(function(raw: any)
         end
         send("Armed", message.check, message.step)
     elseif message.kind == "Collect" and message.check == armedCheck and message.step == armedStep then
+        if message.check == "S58" then
+            local before = Enemy.count()
+            Replication.resetReport()
+            local frames, frameSum, frameMax = 0, 0, 0
+            local connection = RunService.Heartbeat:Connect(function(dt: number)
+                frames += 1; frameSum += dt; frameMax = math.max(frameMax, dt)
+            end)
+            local started = os.clock()
+            while os.clock() - started < 4 do task.wait(0.05) end
+            connection:Disconnect()
+            local report = Replication.report().Enemy or {}
+            print((string.format :: any)("S58 client frames=%d avg_ms=%.2f max_ms=%.2f objects=%s ops_s=%.2f est_bytes_s=%.2f apply_us_s=%.2f", frames, if frames > 0 then frameSum * 1000 / frames else 0, frameMax * 1000, tostring(report.objects), report.opsPerSecond or 0, report.estimatedBytesPerSecond or 0, report.applyMicrosPerSecond or 0))
+            local replicas, views = Enemy.count(), #Binding.liveViews()
+            local ok = before == 40 and replicas == 40 and views == 40
+            local verdict = if ok then "PASS" else "FAIL"
+            local reason = string.format("start=%d replicas=%d views=%d window_s=4 expected=40,40,40", before, replicas, views)
+            print(string.format("RESULT S58: %s %s build=%s", verdict, reason, BuildInfo.mode))
+            send("Result", message.check, message.step, { verdict = verdict, reason = reason })
+            return
+        end
         if message.check == "S56" then
             local started = os.clock()
             while os.clock() - started < 4 do task.wait(0.05) end
