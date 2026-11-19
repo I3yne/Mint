@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
-[[ ! -f tools/env.sh ]] || source tools/env.sh
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/mint-target}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target}
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -R tests/fixtures/r3-system-golden/. "$tmp/"
 cargo build -q -j1 -p mint-cli
@@ -15,7 +15,7 @@ for mode in debug release; do
   done < <(find "$tmp/golden/$mode" -type f -name '*.luau' -print0)
   for solver in true false; do
     status=0
-    "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/server/"{First,Last,Ticker,Final}.luau "$tmp/out/client/ClientSystem.luau" "$tmp/out/shared/"{SharedSystem,State}.luau >"$tmp/analyze" 2>&1 || status=$?
+    luau-lsp analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/server/"{First,Last,Ticker,Final}.luau "$tmp/out/client/ClientSystem.luau" "$tmp/out/shared/"{SharedSystem,State}.luau >"$tmp/analyze" 2>&1 || status=$?
     diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/analyze" || true)
     unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/SignalPlus.luau( .*|):(69|73|97|107)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:|/Mint/vendor/Trove.luau( .*|):489\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
     if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze" >&2; exit 1; fi

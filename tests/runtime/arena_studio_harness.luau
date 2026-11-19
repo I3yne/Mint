@@ -353,11 +353,16 @@ local function buildTree()
     probe.source = fs.readFile(probe.file)
     if process.env.ARENA_PROBE_CONTROL == "no-population" then
         local n; probe.source, n = string.gsub(probe.source, "local population = 40", "local population = 39"); assert(n == 1)
+    elseif process.env.ARENA_PROBE_CONTROL == "no-churn" then
+        local n; probe.source, n = string.gsub(probe.source, "churned %+= 10; seconds %+= 1", "churned += 0; seconds += 1"); assert(n == 1)
+    elseif process.env.ARENA_PROBE_CONTROL == "no-cleanup" then
+        local n; probe.source, n = string.gsub(probe.source, 'running = false; Wave.Reset%(%); registry%("cleanup"%)', 'running = false; registry("cleanup")'); assert(n == 1)
     end
     probe:SetAttribute("ExpectedClients", CLIENT_COUNT)
     probe:SetAttribute("DisableSpawner", true)
     probe:SetAttribute("Only", process.env.ONLY or "")
     -- S48: how long the churn runs before the probe reports done (0 = Studio behaviour).
+    probe:SetAttribute("S59Window", tonumber(process.env.S59_WINDOW or "") or 600)
     probe:SetAttribute("S48Window", tonumber(process.env.S48_WINDOW or "") or 0)
     probe:SetAttribute("CheckLimit", 60)
     probe:SetAttribute("WaitReport", 10)
@@ -368,6 +373,9 @@ local function buildTree()
     local clientProbe = newInstance("LocalScript", "ArenaProbe", starterScripts)
     clientProbe.file = "studio/ArenaProbe.client.luau"
     clientProbe.source = fs.readFile(clientProbe.file)
+    if process.env.ARENA_PROBE_CONTROL == "no-idle" then
+        local n; clientProbe.source, n = string.gsub(clientProbe.source, "idleFrameMs = if frames > 0 then total %* 1000 / frames else 0", "idleFrameMs = 0"); assert(n == 1)
+    end
 
     return {
         root = root,
@@ -664,7 +672,7 @@ for _, line in ipairs(output) do
 end
 
 local expectedVerdict = if process.env.ARENA_PROBE_LEAVE == "1" then "PARTIAL" else "PASS"
-local checksOk = if process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S55" then results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S56" then results.S56 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results.S55 == "PASS" and results.S56 == "PASS" and results.S57 == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
+local checksOk = if process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S51" then results.S51 == expectedVerdict and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S52" then results.S52 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S57" then results.S57 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S59" then results.S59 == expectedVerdict and results.S60 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S58" then results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S55" then results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S56" then results.S56 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results.S55 == "PASS" and results.S56 == "PASS" and results.S57 == "PASS" and results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
 if not probeDone or redErrors > 0 or not checksOk then
     say(string.format("HARNESS GATE FAIL: finished=%s errors=%d S51=%s", tostring(probeDone), redErrors, tostring(results.S51)))
     process.exit(1)

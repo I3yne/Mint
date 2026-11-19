@@ -1,9 +1,10 @@
 # Progress
 
-## Exact resume — Round 3 T9
-- Last finished: S51–S58 real-script probes pass headlessly in debug/release; S58 reports a four-second 40-enemy load window and counts, not a performance budget. T1–T8 full gates passed; T9 has not been accepted or fully gated.
-- Next: finish S58 idle-vs-loaded comparison and ten-minute churn with post-cleanup registry counts, write exact session A/B/C recipes, audit T9 acceptance, then run its single full gate. Then address D114 and remaining deferred items in user-impact order.
-- Open: D115 arena is a nonvisual non-spatial skeleton, not a playable shooter. Studio under Vinegar and pinned Linux toolchain are owner-only/unverified. Sandbox may need offline bootstrap. Preserve existing Windows regressions; no new Windows-only work.
+## Exact resume — Round 3 T9 acceptance
+- Last finished: S51–S60 probes, session A/B/C recipes, and Linux PATH-based script conversion. S58 has same-client idle/loaded windows; S59 ran 600 virtual seconds in debug/release with minute and post-cleanup counts, slow/leaving and no-churn/no-cleanup controls. S51–S58 focused selections and all probe analyzers/controls pass headlessly. Round 3 scripts through R7 and R8/R9 plus older protocol, replication and facade scripts were tested using tools supplied on PATH.
+- T9 acceptance audit: lifecycle/shutdown S54; late singleton S53; components/owned/interfaces/traceback S55; binding S51–S53; rates S56; measurement S49/S58; narrowing S57; native Windows S50 deferred (owner no longer on Windows); S58/S59/S60 substitute bounded load and ten-minute registry churn for the full playable arena, explicitly deferred under D115/D117. Studio/Vinegar remains owner-only. Session A/B/C recipes are in STUDIO_TODO.md.
+- Next: run the single T9 full gate `scripts/check-all.sh` in offline sandbox (do not claim real Studio/pinned Linux). Fix any gate failure and rerun as needed; then address D114 warning and remaining deferred items in user-impact order and run final gate after further changes.
+- Open: D115 is a nonvisual/non-spatial skeleton, not a playable shooter; real Studio/Vinegar and pinned Linux toolchain remain unverified. Preserve existing Windows regressions; no new Windows-only work.
 - Historical checkpoints are in [PROGRESS_ARCHIVE.md](PROGRESS_ARCHIVE.md).
 
 ### Deferred / simplified

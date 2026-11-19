@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -6,7 +7,7 @@ mkdir -p "$tmp/runtime" "$tmp/tests/runtime" "$tmp/vendor/signalplus/source"
 cp "$ROOT"/runtime/{Replication,Services,Signal}.luau "$tmp/runtime/"
 cp "$ROOT/tests/runtime/replication.test.luau" "$tmp/tests/runtime/"
 cp "$ROOT/vendor/signalplus/source/init.luau" "$tmp/vendor/signalplus/source/"
-(cd "$tmp" && "$ROOT/tools/lune" run tests/runtime/replication.test.luau)
+(cd "$tmp" && lune run tests/runtime/replication.test.luau)
 for mutation in order update ready heartbeat id eager-signals snapshot-ready guard early-warning forwarding late-audit ready-api class-rate report-bytes report-timer; do
   cp "$ROOT/runtime/Replication.luau" "$tmp/runtime/Replication.luau"
   python3 - "$tmp/runtime/Replication.luau" "$mutation" <<'PY'
@@ -34,7 +35,7 @@ a, b = changes[mutation]
 assert s.count(a) == 1, mutation
 p.write_text(s.replace(a, b, 1))
 PY
-  if (cd "$tmp" && "$ROOT/tools/lune" run tests/runtime/replication.test.luau >"$tmp/$mutation.log" 2>&1); then
+  if (cd "$tmp" && lune run tests/runtime/replication.test.luau >"$tmp/$mutation.log" 2>&1); then
     echo "singleton runtime mutation $mutation unexpectedly passed" >&2; exit 1
   fi
   echo "singleton runtime mutation $mutation detected"

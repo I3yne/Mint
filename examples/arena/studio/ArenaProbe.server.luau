@@ -21,13 +21,16 @@ local ProbeContract = require(Shared.ProbeContract)
 local ProbeFast = require(ServerScriptService.ServerCode.ProbeFast)
 local ProbeSlow = require(ServerScriptService.ServerCode.ProbeSlow)
 local ProbeNarrow = require(ServerScriptService.ServerCode.ProbeNarrow)
+local EnemyServer = require(ServerScriptService.ServerCode.Enemy)
 local expected = (script:GetAttribute("ExpectedClients") :: number?) or 2
 local only = (script:GetAttribute("Only") :: string?) or ""
+local churnWindow = if script:GetAttribute("ClockKind") == "virtual" then math.max(1, (script:GetAttribute("S59Window") :: number?) or 600) else 600
 local bus = Bus.remote(true) :: RemoteEvent
 local participants: {[string]: Player} = {}
 local protocol = Protocol.new({
     expected = expected, build = BuildInfo.mode,
     send = function(entry: Protocol.Participant, kind: string, check: string, step: number, payload: any?)
+        if kind == "Prepare" and check == "S59" then payload = { expected = payload and payload.expected or 0, window = churnWindow } end
         bus:FireClient(entry.player :: Player, Bus.message(kind :: Bus.Kind, check, step, payload))
     end,
 })
@@ -130,7 +133,7 @@ if only == "S53" then
         end
     end
 end
-if only == "" or only == "S51" or only == "S52" or only == "S56" or only == "S58" then protocol.awaitClients() end
+if only == "" or only == "S51" or only == "S52" or only == "S56" or only == "S58" or only == "S59" then protocol.awaitClients() end
 if only == "" or only == "S51" then
     local target = Score.score + 1
     protocol.run({
@@ -195,6 +198,20 @@ if only == "" or only == "S56" then
     })
 end
 if only == "" or only == "S58" then
+    protocol.run({
+        id = "S58I", needsClients = true,
+        prepare = function() Wave.SetAutomatic(false); Wave.Reset() end,
+        act = function() end,
+        judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
+            local reasons = {}
+            if missed then table.insert(reasons, "server settle timed out") end
+            for _, reply in replies do
+                if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end
+            end
+            if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
+            return "PASS", string.format("clients=%d idle baseline recorded", #replies)
+        end,
+    })
     local population = 40
     local running = false
     protocol.run({
@@ -236,6 +253,68 @@ if only == "" or only == "S58" then
             end
             if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
             return "PASS", string.format("clients=%d population=%d", #replies, population)
+        end,
+    })
+end
+if only == "S59" then
+    local baseline = 0
+    local churned, samples = 0, 0
+    local running, stable = false, true
+    local baselinePool = 0
+    local function registry(label: string)
+        local stats = Replication.stats()
+        local roster, pool = #Wave.enemies, (EnemyServer :: any).__pool:Available()
+        print((string.format :: any)("REGISTRY S59 %s server roster=%d live_objects=%d tracked_players=%d syncing_players=%d pooled_available=%d churned=%d", label, roster, stats.objects, stats.trackedPlayers, stats.syncingPlayers, pool, churned))
+        return stats.objects, roster, pool
+    end
+    protocol.run({
+        id = "S59", needsClients = true,
+        prepare = function()
+            Wave.SetAutomatic(false); Wave.Reset()
+            baseline = Replication.stats().objects
+            for _ = 1, 10 do Wave.Spawn() end
+            baselinePool = (EnemyServer :: any).__pool:Available()
+            registry("start")
+        end,
+        act = function() end,
+        drive = function(_onStop: (string) -> ())
+            running = true
+            task.spawn(function()
+                local seconds = 0
+                while running do
+                    task.wait(1)
+                    if running then
+                        Wave.Reset(); for _ = 1, 10 do Wave.Spawn() end
+                        churned += 10; seconds += 1
+                        if seconds % 60 == 0 or seconds == math.floor(churnWindow) then
+                            local objects, roster, pool = registry(string.format("t=%ds", seconds))
+                            stable = stable and objects == baseline + 10 and roster == 10 and pool == baselinePool and Replication.stats().trackedPlayers == #protocol.readyList() and Replication.stats().syncingPlayers == 0
+                            samples += 1
+                        end
+                    end
+                end
+            end)
+            return function() running = false; Wave.Reset(); registry("cleanup") end
+        end,
+        judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
+            local reasons = {}
+            if missed then table.insert(reasons, "server settle timeout") end
+            if not stable or samples < 1 or churned < math.floor(churnWindow) * 10 then table.insert(reasons, string.format("stable=%s samples=%d churned=%d expected>=%d", tostring(stable), samples, churned, math.floor(churnWindow) * 10)) end
+            for _, reply in replies do if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end end
+            if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
+            return "PASS", string.format("clients=%d window_s=%d churned=%d samples=%d", #replies, churnWindow, churned, samples)
+        end,
+    })
+    protocol.run({
+        id = "S60", needsClients = true, act = function() end,
+        judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
+            local reasons = {}
+            local objects, roster = registry("post-cleanup")
+            if missed or objects ~= baseline or roster ~= 0 then table.insert(reasons, string.format("server objects=%d expected=%d roster=%d expected=0", objects, baseline, roster)) end
+            for _, reply in replies do if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end end
+            Wave.SetAutomatic(true)
+            if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
+            return "PASS", string.format("clients=%d post-cleanup server_objects=%d", #replies, objects)
         end,
     })
 end

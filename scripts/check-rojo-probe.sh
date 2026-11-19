@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 # Verify the analyzer constraint behind D010 against a real Rojo sourcemap.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -17,10 +18,10 @@ type ScoreCard = ScoreCard.ScoreCard
 local function check(value: ScoreCard): number return value.score end
 return check
 LUA
-"$ROOT/tools/rojo" sourcemap "$tmp/default.project.json" --output "$tmp/map.json" >/dev/null
+rojo sourcemap "$tmp/default.project.json" --output "$tmp/map.json" >/dev/null
 cd "$tmp"
 for solver in true false; do
-  "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/client/Probe.luau" > "$tmp/direct.log" 2>&1 || { cat "$tmp/direct.log" >&2; exit 1; }
+  luau-lsp analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/client/Probe.luau" > "$tmp/direct.log" 2>&1 || { cat "$tmp/direct.log" >&2; exit 1; }
   if grep -q 'TypeError:' "$tmp/direct.log"; then cat "$tmp/direct.log" >&2; exit 1; fi
 done
 python3 - "$tmp/out/client/Probe.luau" <<'PY'
@@ -30,7 +31,7 @@ p = Path(sys.argv[1]); text = p.read_text()
 p.write_text(text.replace('game:GetService("ReplicatedStorage").Shared.ScoreCard', 'game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("ScoreCard") :: ModuleScript'))
 PY
 for solver in true false; do
-  if "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/client/Probe.luau" > "$tmp/wait.log" 2>&1; then echo 'WaitForChild unexpectedly resolved; revisit D010' >&2; exit 1; fi
+  if luau-lsp analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/client/Probe.luau" > "$tmp/wait.log" 2>&1; then echo 'WaitForChild unexpectedly resolved; revisit D010' >&2; exit 1; fi
   grep -q 'Unknown require: unsupported path' "$tmp/wait.log"
   grep -q "Unknown type 'ScoreCard.ScoreCard'" "$tmp/wait.log"
 done

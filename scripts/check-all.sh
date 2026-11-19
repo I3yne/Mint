@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
-if [[ -f tools/env.sh ]]; then source tools/env.sh; fi
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/mint-target}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target}
 export CARGO_BUILD_JOBS=2
 command -v cargo >/dev/null || { echo 'Run scripts/setup-tools.sh first.' >&2; exit 2; }
 printf '\n== Toolchain ==\n'; rustc --version; cargo --version
@@ -53,7 +53,7 @@ bash scripts/check-plugins.sh
 bash scripts/check-input.sh
 bash scripts/check-component.sh
 bash scripts/check-bench-paths.sh
-if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
+if [[ -f tests/runtime/run.luau ]]; then lune run tests/runtime/run.luau; fi
 if [[ -f scripts/check-replication.sh ]]; then bash scripts/check-replication.sh; fi
 bash scripts/check-r3-component-spike.sh
 bash scripts/check-r3-component-runtime.sh

@@ -1554,3 +1554,16 @@ change the vendored Trove. Debug and release runtime regressions cover firing
 and cancellation, and the S51 harness runs real generated views with the real
 Maid/Trove and proves that removing `Once` causes S51 to fail. Actual Studio
 behavior remains unverified.
+
+### D117 — Linux/Vinegar probe measurements and incomplete arena
+
+The owner now uses pinned tools on Linux and Studio through Vinegar. Round 3
+performance checks compare idle against loaded on the same system; neither absolute
+frame times nor Windows numbers are acceptance thresholds. S58 takes a separate
+lockstep idle window before its loaded window and reports the client ratio. S59
+runs ten minutes of pooled registry churn and S60 checks post-cleanup counts; a
+shorter window is permitted only by the headless virtual-clock harness. These
+checks do not turn D115's nonvisual, non-spatial skeleton into a complete playable
+arena. Actual Studio/Vinegar runs and an owner-defined performance budget remain
+owner-only. Native Windows S50 stays deferred because the owner no longer uses
+Windows; existing path and line-ending tests remain required.

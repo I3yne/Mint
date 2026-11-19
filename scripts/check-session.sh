@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 # Session A reproduction, as a gate. Runs `examples/combat/studio/session.test.luau`
 # (real probes, real generated `out/`, two mock clients on a virtual clock) and then
 # proves each claim it makes can fail:
@@ -27,7 +28,7 @@
 # runtime file is restored by a trap.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-LUNE="$ROOT/tools/lune"
+LUNE="$(command -v lune)"
 EXAMPLE="$ROOT/examples/combat"
 REPL="$ROOT/runtime/Replication.luau"
 tmpbase=$(mktemp -d)
@@ -145,8 +146,7 @@ cmp -s "$REPL" "$backup" || { echo "FAIL: runtime file not restored" >&2; exit 1
 
 echo "[6/9] release: the same harness on a release build passes with release rules"
 rel=$(fresh_copy release)
-MINT_BIN="${MINT_BIN:-$ROOT/../../tmp/mint-target/debug/mint}"
-[[ -x "$MINT_BIN" ]] || MINT_BIN="$(cd "$ROOT" && source tools/env.sh >/dev/null 2>&1 && echo "$CARGO_TARGET_DIR/debug/mint")"
+MINT_BIN="${MINT_BIN:-$CARGO_TARGET_DIR/debug/mint}"
 "$MINT_BIN" build "$rel" --mode release >/dev/null 2>&1 || {
     echo "FAIL: could not build a release copy with $MINT_BIN" >&2; exit 1; }
 grep -q 'mode = "release"' "$rel/out/shared/MintBuildInfo.luau" || {

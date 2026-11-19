@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
-[[ ! -f tools/env.sh ]] || source tools/env.sh
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/mint-target} CARGO_BUILD_JOBS=1
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target} CARGO_BUILD_JOBS=1
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -R tests/fixtures/r3-singleton/. "$tmp/"
 cargo build -q -j1 -p mint-cli
@@ -34,15 +34,15 @@ p.write_text(s.replace('__mint_repmark', '__mint_repignore', 1))
 PY_GOLDEN
   if cmp -s "$tmp/golden/$mode/server/Worker.luau" "$tmp/out/server/Worker.luau"; then echo 'golden mutation unexpectedly passed' >&2; exit 1; fi
   cp "$tmp/worker.original" "$tmp/out/server/Worker.luau"
-  MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_E2E=1 tools/lune run tests/runtime/replication.test.luau
+  MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_E2E=1 lune run tests/runtime/replication.test.luau
   for mutation in cross duplicate-changed; do
-    if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_E2E=1 MINT_SINGLETON_E2E_MUTATION="$mutation" tools/lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
+    if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_E2E=1 MINT_SINGLETON_E2E_MUTATION="$mutation" lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
       echo "$mode e2e $mutation mutation unexpectedly passed" >&2; exit 1
     fi
     if [[ "$mutation" == cross ]]; then grep -q 'e2e generated cross-class write reaches first client' "$tmp/control.log"; else grep -q 'e2e snapshot then unchanged flush emits only readiness' "$tmp/control.log"; fi || { cat "$tmp/control.log"; exit 1; }
   done
   for mutation in own cross explicit system facade-spec facade-default facade-protection; do
-    if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_MUTATION="$mutation" tools/lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
+    if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_MUTATION="$mutation" lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
       echo "$mode $mutation marker mutation unexpectedly passed" >&2; exit 1
     fi
     if [[ "$mutation" == facade-spec ]]; then
@@ -60,7 +60,7 @@ PY_GOLDEN
     fi
   done
   if [[ "$mode" == debug ]]; then
-    if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_MUTATION=server-debug tools/lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
+    if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_MUTATION=server-debug lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
       echo 'debug server initialization mutation unexpectedly passed' >&2; exit 1
     fi
     grep -q 'generated server configures debug before registration' "$tmp/control.log" || { cat "$tmp/control.log"; exit 1; }
@@ -68,8 +68,8 @@ PY_GOLDEN
   echo "$mode singleton own/cross/explicit/System mark mutations detected"
   sed -i 's/bootstrap = false/bootstrap = true/' "$tmp/mint.config"
   "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --target lune --mode "$mode" >/dev/null
-  MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_BOOTSTRAP=1 tools/lune run tests/runtime/replication.test.luau >"$tmp/bootstrap.log" 2>&1 || { cat "$tmp/bootstrap.log"; exit 1; }
-  if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_BOOTSTRAP=1 MINT_SINGLETON_MUTATION=bootstrap-order tools/lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
+  MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_BOOTSTRAP=1 lune run tests/runtime/replication.test.luau >"$tmp/bootstrap.log" 2>&1 || { cat "$tmp/bootstrap.log"; exit 1; }
+  if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_BOOTSTRAP=1 MINT_SINGLETON_MUTATION=bootstrap-order lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
     echo "$mode bootstrap order mutation unexpectedly passed" >&2; exit 1
   fi
   grep -q 'generated bootstrap ran replication before Startup' "$tmp/control.log" || { cat "$tmp/control.log"; exit 1; }
@@ -77,10 +77,10 @@ PY_GOLDEN
   sed -i 's/bootstrap = true/bootstrap = false/' "$tmp/mint.config"
   # Analyze the real Roblox-target output with its Rojo sourcemap.
   "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --mode "$mode" >/dev/null
-  tools/rojo sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null
+  rojo sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null
   for solver in true false; do
     status=0
-    (cd "$tmp" && "$ROOT/tools/luau-lsp" analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/server/World.luau" "$tmp/out/server/Worker.luau" "$tmp/out/server/Helper.luau" "$tmp/out/client/Hud.luau" "$tmp/out/shared/WorldReplica.luau") >"$tmp/analyze.log" 2>&1 || status=$?
+    (cd "$tmp" && luau-lsp analyze --platform=roblox --defs="$ROOT/spikes/analyze/globalTypes.d.luau" --sourcemap "$tmp/map.json" --formatter=gnu --flag:LuauSolverV2="$solver" "$tmp/out/server/World.luau" "$tmp/out/server/Worker.luau" "$tmp/out/server/Helper.luau" "$tmp/out/client/Hud.luau" "$tmp/out/shared/WorldReplica.luau") >"$tmp/analyze.log" 2>&1 || status=$?
     diagnostics=$(grep -E ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$tmp/analyze.log" || true)
     unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/SignalPlus.luau( .*|):(69|73|97|107)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
     if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze.log" >&2; exit 1; fi

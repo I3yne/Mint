@@ -19,6 +19,8 @@ local wire = found :: RemoteEvent
 local armedCheck, armedStep, oldScore, oldHp, enemyId = "", 0, 0, 0, 0
 local readyCount, changeCount, changeOld, changeNew = 0, 0, 0, 0
 local fastChanges, slowChanges = 0, 0
+local idleFrameMs = 0
+local churnWindow = 600
 local fastConnection: any = nil
 local slowConnection: any = nil
 Score.onReady(function() readyCount += 1 end)
@@ -29,6 +31,22 @@ wire.OnClientEvent:Connect(function(raw: any)
     local message = Bus.accept(raw)
     if not message then return end
     if message.kind == "Prepare" then
+        if message.check == "S59" or message.check == "S60" then
+            churnWindow = if message.check == "S59" then ((message.payload and message.payload.window) or 600) else churnWindow
+            local expected = if message.check == "S59" then 10 else 0
+            local deadline = os.clock() + 30
+            while (Enemy.count() ~= expected or #Binding.liveViews() ~= expected) and os.clock() < deadline do task.wait(0.05) end
+            armedCheck, armedStep = message.check, message.step
+            send("Armed", message.check, message.step)
+            return
+        end
+        if message.check == "S58I" then
+            local deadline = os.clock() + 30
+            while (Enemy.count() ~= 0 or #Binding.liveViews() ~= 0) and os.clock() < deadline do task.wait(0.05) end
+            armedCheck, armedStep = message.check, message.step
+            send("Armed", message.check, message.step)
+            return
+        end
         if message.check == "S58" then
             local deadline = os.clock() + 30
             while (Enemy.count() ~= 40 or #Binding.liveViews() ~= 40) and os.clock() < deadline do task.wait(0.05) end
@@ -61,6 +79,49 @@ wire.OnClientEvent:Connect(function(raw: any)
         end
         send("Armed", message.check, message.step)
     elseif message.kind == "Collect" and message.check == armedCheck and message.step == armedStep then
+        if message.check == "S59" then
+            local stable, samples = true, 0
+            print(string.format("REGISTRY S59 start client replicas=%d views=%d", Enemy.count(), #Binding.liveViews()))
+            for seconds = 1, math.floor(churnWindow) do
+                task.wait(1)
+                if seconds % 60 == 0 or seconds == math.floor(churnWindow) then
+                    local deadline = os.clock() + 5
+                    while (Enemy.count() ~= 10 or #Binding.liveViews() ~= 10) and os.clock() < deadline do task.wait(0.05) end
+                    local replicas, views = Enemy.count(), #Binding.liveViews()
+                    print(string.format("REGISTRY S59 t=%ds client replicas=%d views=%d", seconds, replicas, views))
+                    stable = stable and replicas == 10 and views == 10; samples += 1
+                end
+            end
+            task.wait(0.25)
+            local verdict = if stable and samples > 0 then "PASS" else "FAIL"
+            local reason = string.format("stable=%s samples=%d expected=true,>=1", tostring(stable), samples)
+            print(string.format("RESULT S59: %s %s build=%s", verdict, reason, BuildInfo.mode))
+            send("Result", message.check, message.step, { verdict = verdict, reason = reason })
+            return
+        end
+        if message.check == "S60" then
+            local replicas, views = Enemy.count(), #Binding.liveViews()
+            local verdict = if replicas == 0 and views == 0 then "PASS" else "FAIL"
+            local reason = string.format("replicas=%d views=%d expected=0,0", replicas, views)
+            print(string.format("REGISTRY S59 post-cleanup client %s", reason))
+            print(string.format("RESULT S60: %s %s build=%s", verdict, reason, BuildInfo.mode))
+            send("Result", message.check, message.step, { verdict = verdict, reason = reason })
+            return
+        end
+        if message.check == "S58I" then
+            local frames, total = 0, 0
+            local connection = RunService.Heartbeat:Connect(function(dt: number) frames += 1; total += dt end)
+            local started = os.clock()
+            while os.clock() - started < 4 do task.wait(0.05) end
+            connection:Disconnect()
+            idleFrameMs = if frames > 0 then total * 1000 / frames else 0
+            local ok = frames > 0 and Enemy.count() == 0 and #Binding.liveViews() == 0
+            local reason = (string.format :: any)("frames=%d idle_avg_ms=%.3f replicas=%d views=%d", frames, idleFrameMs, Enemy.count(), #Binding.liveViews())
+            local verdict = if ok then "PASS" else "FAIL"
+            print(string.format("RESULT S58I: %s %s build=%s", verdict, reason, BuildInfo.mode))
+            send("Result", message.check, message.step, { verdict = verdict, reason = reason })
+            return
+        end
         if message.check == "S58" then
             local before = Enemy.count()
             Replication.resetReport()
@@ -73,10 +134,13 @@ wire.OnClientEvent:Connect(function(raw: any)
             connection:Disconnect()
             local report = Replication.report().Enemy or {}
             print((string.format :: any)("S58 client frames=%d avg_ms=%.2f max_ms=%.2f objects=%s ops_s=%.2f est_bytes_s=%.2f apply_us_s=%.2f", frames, if frames > 0 then frameSum * 1000 / frames else 0, frameMax * 1000, tostring(report.objects), report.opsPerSecond or 0, report.estimatedBytesPerSecond or 0, report.applyMicrosPerSecond or 0))
+            local loadedMs = if frames > 0 then frameSum * 1000 / frames else 0
+            local ratio = if idleFrameMs > 0 then loadedMs / idleFrameMs else 0
+            print((string.format :: any)("S58 client comparison idle_ms=%.3f loaded_ms=%.3f loaded_idle_ratio=%.3f", idleFrameMs, loadedMs, ratio))
             local replicas, views = Enemy.count(), #Binding.liveViews()
-            local ok = before == 40 and replicas == 40 and views == 40
+            local ok = before == 40 and replicas == 40 and views == 40 and frames > 0 and idleFrameMs > 0
             local verdict = if ok then "PASS" else "FAIL"
-            local reason = string.format("start=%d replicas=%d views=%d window_s=4 expected=40,40,40", before, replicas, views)
+            local reason = (string.format :: any)("start=%d replicas=%d views=%d window_s=4 expected=40,40,40 idle_ms=%.3f loaded_ms=%.3f ratio=%.3f", before, replicas, views, idleFrameMs, loadedMs, ratio)
             print(string.format("RESULT S58: %s %s build=%s", verdict, reason, BuildInfo.mode))
             send("Result", message.check, message.step, { verdict = verdict, reason = reason })
             return

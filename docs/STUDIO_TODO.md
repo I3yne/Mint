@@ -2273,3 +2273,58 @@ and output quiet. These are estimates and short-window measurements. The harness
 passes both modes and detects a 39-enemy mutation; real Studio performance is not
 measured. S58 is a load probe for the nonvisual D115 skeleton, not a playable
 wave or 10-minute churn test; those are still deferred and require their own work.
+
+### S59/S60 — Ten-minute arena churn and post-cleanup registry (not yet run)
+
+Build release, sync the arena Studio project, set `Only = "S59"` and
+`ExpectedClients = 2`, and start both clients. After both settle, S59 churns ten
+compiled pooled Enemies per second for **600 seconds**. The server and clients
+print `REGISTRY S59 start`, `t=60s` through `t=600s`, and `post-cleanup`. Server
+lines include roster, total replicated live objects, tracked/syncing players,
+pool availability and churned count; client lines include replicas and bound
+views. Expect `RESULT S59: PASS clients=2 window_s=600 churned=6000 samples=10`
+(or slightly more churn on a delayed client), with roster=10, constant live count,
+tracked=2, syncing=0, flat free pool, and each client's replicas=views=10 at each
+minute. After cleanup S60 must print `RESULT S60: PASS clients=2 post-cleanup
+server_objects=<baseline>` and client replicas=views=0. An absent line, timeout,
+FAIL or PARTIAL is not a pass. Process memory from Studio's stats is useful context,
+not leak proof; record it alongside the registry lines. Harness-only virtual-clock
+attributes shorten negative controls; normal Studio always uses 600 seconds. Both
+build modes ran the actual scripts for 600 virtual seconds, with no-churn and
+missing-cleanup mutations detected. Studio/Vinegar itself has not been run.
+
+### Round 3 sessions A/B/C — Linux with Vinegar (not yet run)
+
+From the repo root with the pinned tools on `PATH`, `cargo build -p mint-cli`.
+Build the arena using `target/debug/mint build examples/arena --mode debug` or
+`--mode release` as specified below (replace `target` with `$CARGO_TARGET_DIR` if
+set). Run `rojo serve examples/arena/studio.project.json`, connect the Studio
+Rojo plugin, and sync. In Studio set the server `ArenaProbe` attributes manually;
+Rojo does not set them. Use Output for server and each client, and preserve the
+whole `PROBE SUMMARY` plus the intentional S55 traceback. Studio runs under
+Vinegar/Wine, so compare idle and loaded on the *same* system; do not compare
+absolute milliseconds with Windows results.
+
+**A — debug, two clients.** Set `Only = ""`, `ExpectedClients = 2`; start a
+local server and two clients. Wait for `build=debug runtime_debug=true`, and for
+`PROBE SUMMARY`. Expect S51, S52, S54–S58 and S58I PASS (S53 and S59/S60 are
+separate runs); client S51/S52/S56/S58 numbers must match their documented
+criteria. S55 intentionally catches and prints a traceback. Stop the server and
+expect `RESULT S54-SHUTDOWN: PASS dependent,base`. Run `Only = "S53"` separately:
+start only client 1, wait for `late-join-ready`, then add client 2 and expect S53
+PASS on both. Missing client, FAIL, PARTIAL or red error is not a pass.
+
+**B — release, one client.** Rebuild release and resync. Set `Only = ""`,
+`ExpectedClients = 1`; expect `build=release runtime_debug=false`, the same
+S51/S52/S54–S58/S58I PASS and S54-SHUTDOWN PASS, all with one client. Scoped
+release grep: `rg -n -g '!**/Mint/**' -- 'mint:debug|__debug = true' examples/arena/out/{server,client,shared}` should have no matches in generated project modules; runtime vendor or shared runtime diagnostics are not evidence of generated debug code. Run S53 only with two clients as in A; it is SKIP with one.
+
+**C — release performance.** Set `Only = "S58"`, `ExpectedClients = 2`. Both
+clients report S58I idle and S58 loaded averages and `loaded_idle_ratio` on the
+same machine, plus counts and replication report. Capture those and Studio
+Network stats; set a budget from measured idle/load data, not an absolute threshold.
+Then set `Only = "S59"`, run both clients for ten minutes and check S59/S60 and
+registry lines as above; compare process memory only as coarse context. The
+current D115 arena is a nonvisual, non-spatial gameplay skeleton: S58/S59 are
+load/churn tests, **not** a playable-wave or anti-cheat test. Full wave play,
+frame/memory comparison and geometry remain deferred until D115 is implemented.

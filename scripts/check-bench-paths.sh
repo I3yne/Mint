@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 # Guards bench/studio/*.server.luau against the failure that broke Studio round 1
 # (S04): a script resolved a child path that the built Rojo tree never produces,
 # waited on it, and Studio reported "Infinite yield possible" instead of the

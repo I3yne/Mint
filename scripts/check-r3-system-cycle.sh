@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ ! -f tools/env.sh ]] || source tools/env.sh
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/mint-target}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target}
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -R tests/fixtures/r3-system-cycle/. "$tmp/"
 cargo build -q -j1 -p mint-cli
