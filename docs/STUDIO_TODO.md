@@ -2220,3 +2220,17 @@ elapsed stop time and any Studio timeout/warnings. The debug/release Lune harnes
 runs the generated bootstrap and simulated BindToClose; mutations that suppress
 base readiness or corrupt shutdown order fail. Real engine stop timing, timeout,
 client disconnect and shared-side cleanup are not proven by the mock.
+
+### S55 — Composition, ownership, interface and component traceback (not yet run)
+
+Sync the arena Studio project with `Only = "S55"` or leave `Only` empty. This
+server-only probe instantiates a compiled `ProbeHost`, waits for its ready hooks,
+checks the delegated `Add(4) = 5` and `ProbeContract.is/cast`, deliberately calls
+`ProbeMixin.Explode`, then destroys the host. Expected `RESULT S55: PASS hooks,
+delegate, interface is/cast and component traceback`. The recorded order must be
+`component.init,host.init,component.ready,host.ready,host.destroy,component.destroy,owned.destroy`.
+An intentional `S55 component traceback:` line names the generated ProbeMixin
+module and is not an unexpected error; map its location with `mint map` and expect
+`examples/arena/src/ProbeMixin.mint:14:5`. The debug/release headless harness
+checks the same generated modules, code mapping and negative controls for the
+owned cleanup and component traceback. Roblox stack formatting remains unverified.

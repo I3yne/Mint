@@ -14,6 +14,9 @@ local Score = require(ServerScriptService.ServerCode.ScoreSystem)
 local Wave = require(ServerScriptService.ServerCode.WaveSystem)
 local LifecycleBase = require(ServerScriptService.ServerCode.ProbeLifecycleBase)
 local LifecycleDependent = require(ServerScriptService.ServerCode.ProbeLifecycleDependent)
+local Trace = require(ServerScriptService.ServerCode.ProbeTrace)
+local ProbeHost = require(ServerScriptService.ServerCode.ProbeHost)
+local ProbeContract = require(Shared.ProbeContract)
 local expected = (script:GetAttribute("ExpectedClients") :: number?) or 2
 local only = (script:GetAttribute("Only") :: string?) or ""
 local bus = Bus.remote(true) :: RemoteEvent
@@ -53,6 +56,30 @@ if only == "" or only == "S54" then
             return "FAIL", string.format("base_ready=%s dependent_observed=%s expected=true,true", tostring(ready), tostring(observed))
         end,
         manual = { "Stop the Studio server; S54-SHUTDOWN must report PASS dependent,base." },
+    })
+end
+if only == "" or only == "S55" then
+    local host: any = nil
+    protocol.run({
+        id = "S55", needsClients = false,
+        act = function() Trace.Reset(); host = ProbeHost.new() end,
+        settle = function() return #Trace.events >= 4 end,
+        judge = function(_replies: {Protocol.Participant}, missed: boolean): (string, string)
+            local startup = table.concat(Trace.events, ",")
+            local validInterface = ProbeContract.is(host) and ProbeContract.cast(host) == host
+            local delegated = host:Add(4)
+            local ok, traceback = (xpcall :: any)(function() host:Explode() end, debug.traceback)
+            print("S55 component traceback: " .. tostring(traceback))
+            local componentTrace = not ok and string.find(tostring(traceback), "ProbeMixin", 1, true) ~= nil and string.find(tostring(traceback), "S55 component traceback", 1, true) ~= nil
+            host:Destroy()
+            local all = table.concat(Trace.events, ",")
+            local expectedStartup = "component.init,host.init,component.ready,host.ready"
+            local expectedAll = expectedStartup .. ",host.destroy,component.destroy,owned.destroy"
+            if not missed and validInterface and delegated == 5 and componentTrace and startup == expectedStartup and all == expectedAll then
+                return "PASS", "hooks, delegate, interface is/cast and component traceback"
+            end
+            return "FAIL", string.format("startup=%s all=%s interface=%s delegate=%s traceback=%s missed=%s", startup, all, tostring(validInterface), tostring(delegated), tostring(componentTrace), tostring(missed))
+        end,
     })
 end
 if only == "S53" then
