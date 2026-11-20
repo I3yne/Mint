@@ -23,5 +23,7 @@ Run `bash scripts/check-r8-arena.sh` for debug/release builds, Rojo builds,
 both Luau solvers, and the headless generated-module scenario with two mock
 clients and a late joiner. It exercises generated remote validation through a
 mock transport, not real Roblox networking or Studio timing. The existing Net
-runtime suite separately covers the real rate/transport implementation. Studio
-verification is deferred to the owner (see `docs/STUDIO_TODO.md`).
+runtime suite separately covers the real rate/transport implementation. The owner
+verified S51–S58 and S60 in Studio through Vinegar; S59 registry data were flat,
+but the corrected S59 verdict is headless-only. See `docs/STUDIO_TODO.md` for
+results and remaining engine-only checks.

@@ -20,7 +20,8 @@ local armedCheck, armedStep, oldScore, oldHp, enemyId = "", 0, 0, 0, 0
 local readyCount, changeCount, changeOld, changeNew = 0, 0, 0, 0
 local fastChanges, slowChanges = 0, 0
 local idleFrameMs = 0
-local churnWindow = 600
+local churnSamples, churnPending = 0, 0
+local churnStable = true
 local fastConnection: any = nil
 local slowConnection: any = nil
 Score.onReady(function() readyCount += 1 end)
@@ -32,7 +33,7 @@ wire.OnClientEvent:Connect(function(raw: any)
     if not message then return end
     if message.kind == "Prepare" then
         if message.check == "S59" or message.check == "S60" then
-            churnWindow = if message.check == "S59" then ((message.payload and message.payload.window) or 600) else churnWindow
+            if message.check == "S59" then churnSamples = 0; churnPending = 0; churnStable = true end
             local expected = if message.check == "S59" then 10 else 0
             local deadline = os.clock() + 30
             while (Enemy.count() ~= expected or #Binding.liveViews() ~= expected) and os.clock() < deadline do task.wait(0.05) end
@@ -78,25 +79,25 @@ wire.OnClientEvent:Connect(function(raw: any)
             end)
         end
         send("Armed", message.check, message.step)
+    elseif message.kind == "Progress" and message.check == "S59" and message.check == armedCheck and message.step == armedStep then
+        churnPending += 1
+        local deadline = os.clock() + 5
+        while (Enemy.count() ~= 10 or #Binding.liveViews() ~= 10) and os.clock() < deadline do task.wait(0.05) end
+        local replicas, views = Enemy.count(), #Binding.liveViews()
+        local label = if message.payload then tostring(message.payload.label) else "missing-label"
+        print(string.format("REGISTRY S59 %s client replicas=%d views=%d", label, replicas, views))
+        churnStable = churnStable and replicas == 10 and views == 10
+        churnSamples += 1; churnPending -= 1
+        return
     elseif message.kind == "Collect" and message.check == armedCheck and message.step == armedStep then
         if message.check == "S59" then
-            local stable, samples = true, 0
-            print(string.format("REGISTRY S59 start client replicas=%d views=%d", Enemy.count(), #Binding.liveViews()))
-            for seconds = 1, math.floor(churnWindow) do
-                task.wait(1)
-                if seconds % 60 == 0 or seconds == math.floor(churnWindow) then
-                    local deadline = os.clock() + 5
-                    while (Enemy.count() ~= 10 or #Binding.liveViews() ~= 10) and os.clock() < deadline do task.wait(0.05) end
-                    local replicas, views = Enemy.count(), #Binding.liveViews()
-                    print(string.format("REGISTRY S59 t=%ds client replicas=%d views=%d", seconds, replicas, views))
-                    stable = stable and replicas == 10 and views == 10; samples += 1
-                end
-            end
-            task.wait(0.25)
-            local verdict = if stable and samples > 0 then "PASS" else "FAIL"
-            local reason = string.format("stable=%s samples=%d expected=true,>=1", tostring(stable), samples)
+            local deadline = os.clock() + 10
+            while churnPending > 0 and os.clock() < deadline do task.wait(0.05) end
+            local ok = churnStable and churnSamples >= 2 and churnPending == 0
+            local verdict = if ok then "PASS" else "FAIL"
+            local reason = string.format("stable=%s samples=%d pending=%d expected=true,>=2,0", tostring(churnStable), churnSamples, churnPending)
             print(string.format("RESULT S59: %s %s build=%s", verdict, reason, BuildInfo.mode))
-            send("Result", message.check, message.step, { verdict = verdict, reason = reason })
+            send("Result", message.check, message.step, { verdict = verdict, reason = reason, samples = churnSamples })
             return
         end
         if message.check == "S60" then

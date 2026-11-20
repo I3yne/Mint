@@ -11,7 +11,9 @@ local process = require("@lune/process")
 -- Session A had two clients, Session B one. CLIENTS (default 2) picks the session.
 local CLIENT_COUNT = tonumber(process.env.CLIENTS or "") or 2
 
-local DT = 1 / 30
+-- Model each churn operation taking 101 ms; clients and server share only
+-- virtual wall time, not a verdict timer.
+local DT = if process.env.S59_SLOW_STEP == "1" then 0.001 else 1 / 30
 local now = 0
 local currentWorld = nil
 local threads = {}
@@ -351,12 +353,19 @@ local function buildTree()
     local probe = newInstance("Script", "ArenaProbe", serverScriptService)
     probe.file = "studio/ArenaProbe.server.luau"
     probe.source = fs.readFile(probe.file)
+    if process.env.S59_SLOW_STEP == "1" then
+        local n; probe.source, n = string.gsub(probe.source, "Wave.RemoveFirst%(%)%s*; Wave.Spawn%(%)", "Wave.RemoveFirst(); Wave.Spawn(); task.wait(0.101)"); assert(n == 1, "101ms per-operation model did not apply")
+    end
     if process.env.ARENA_PROBE_CONTROL == "no-population" then
         local n; probe.source, n = string.gsub(probe.source, "local population = 40", "local population = 39"); assert(n == 1)
     elseif process.env.ARENA_PROBE_CONTROL == "no-churn" then
-        local n; probe.source, n = string.gsub(probe.source, "churned %+= 10; seconds %+= 1", "churned += 0; seconds += 1"); assert(n == 1)
+        local n; probe.source, n = string.gsub(probe.source, "churned %+= 1", "churned += 0"); assert(n == 1)
     elseif process.env.ARENA_PROBE_CONTROL == "no-cleanup" then
-        local n; probe.source, n = string.gsub(probe.source, 'running = false; Wave.Reset%(%); registry%("cleanup"%)', 'running = false; registry("cleanup")'); assert(n == 1)
+        local n; probe.source, n = string.gsub(probe.source, 'Wave.Reset%(%); registry%("cleanup"%)', 'registry("cleanup")'); assert(n == 1)
+    elseif process.env.ARENA_PROBE_CONTROL == "no-final" then
+        local n; probe.source, n = string.gsub(probe.source, 'sample%(string.format%("final t=%%ds", math.floor%(churnWindow%)%)%)', 'print("final sample omitted")'); assert(n == 1)
+    elseif process.env.ARENA_PROBE_CONTROL == "strict-churn" then
+        local n; probe.source, n = string.gsub(probe.source, "churnWindow %* 10 %* 0%.95", "churnWindow * 10 * 1"); assert(n == 1)
     end
     probe:SetAttribute("ExpectedClients", CLIENT_COUNT)
     probe:SetAttribute("DisableSpawner", true)

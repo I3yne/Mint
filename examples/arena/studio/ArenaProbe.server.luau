@@ -259,8 +259,8 @@ end
 if only == "S59" then
     local baseline = 0
     local churned, samples = 0, 0
-    local running, stable = false, true
-    local baselinePool = 0
+    local stable = true
+    local baselinePool, cleanupPool = 0, 0
     local function registry(label: string)
         local stats = Replication.stats()
         local roster, pool = #Wave.enemies, (EnemyServer :: any).__pool:Available()
@@ -272,35 +272,58 @@ if only == "S59" then
         prepare = function()
             Wave.SetAutomatic(false); Wave.Reset()
             baseline = Replication.stats().objects
+            cleanupPool = (EnemyServer :: any).__pool:Available()
             for _ = 1, 10 do Wave.Spawn() end
             baselinePool = (EnemyServer :: any).__pool:Available()
             registry("start")
         end,
-        act = function() end,
-        drive = function(_onStop: (string) -> ())
-            running = true
-            task.spawn(function()
-                local seconds = 0
-                while running do
-                    task.wait(1)
-                    if running then
-                        Wave.Reset(); for _ = 1, 10 do Wave.Spawn() end
-                        churned += 10; seconds += 1
-                        if seconds % 60 == 0 or seconds == math.floor(churnWindow) then
-                            local objects, roster, pool = registry(string.format("t=%ds", seconds))
-                            stable = stable and objects == baseline + 10 and roster == 10 and pool == baselinePool and Replication.stats().trackedPlayers == #protocol.readyList() and Replication.stats().syncingPlayers == 0
-                            samples += 1
-                        end
-                    end
+        act = function()
+            -- The server owns the clock and does not issue Collect until this
+            -- window and its final registry sample have completed.
+            local entries = protocol.readyList()
+            local step = if #entries > 0 then entries[1].step else 0
+            local started, previous, credit, nextSample = os.clock(), os.clock(), 0, 60
+            local function sample(label: string)
+                local objects, roster, pool = registry(label)
+                stable = stable and objects == baseline + 10 and roster == 10 and pool == baselinePool and Replication.stats().trackedPlayers == #protocol.readyList() and Replication.stats().syncingPlayers == 0
+                samples += 1
+                protocol.broadcast("Progress", "S59", step, { label = label })
+            end
+            sample("start-window")
+            while true do
+                local now = os.clock()
+                local elapsed = math.min(now - started, churnWindow)
+                credit += math.max(0, math.min(now - previous, churnWindow - math.min(previous - started, churnWindow))) * 10
+                previous = now
+                while elapsed >= nextSample and nextSample < churnWindow do
+                    sample(string.format("t=%ds", nextSample))
+                    nextSample += 60
                 end
-            end)
-            return function() running = false; Wave.Reset(); registry("cleanup") end
+                if elapsed >= churnWindow then break end
+                if credit >= 1 then
+                    credit -= 1
+                    Wave.RemoveFirst(); Wave.Spawn()
+                    churned += 1
+                else
+                    task.wait(math.min(0.1, (1 - credit) / 10, churnWindow - elapsed))
+                end
+            end
+            sample(string.format("final t=%ds", math.floor(churnWindow)))
+        end,
+        drive = function(_onStop: (string) -> ())
+            return function() Wave.Reset(); registry("cleanup") end
         end,
         judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
             local reasons = {}
             if missed then table.insert(reasons, "server settle timeout") end
-            if not stable or samples < 1 or churned < math.floor(churnWindow) * 10 then table.insert(reasons, string.format("stable=%s samples=%d churned=%d expected>=%d", tostring(stable), samples, churned, math.floor(churnWindow) * 10)) end
-            for _, reply in replies do if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end end
+            local minimum = math.ceil(churnWindow * 10 * 0.95)
+            local expectedSamples = math.ceil(churnWindow / 60) + 1
+            if not stable or samples ~= expectedSamples or churned < minimum then table.insert(reasons, string.format("stable=%s samples=%d expected_samples=%d churned=%d expected>=%d", tostring(stable), samples, expectedSamples, churned, minimum)) end
+            for _, reply in replies do
+                if reply.payload.verdict ~= "PASS" or reply.payload.samples ~= samples then
+                    table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason) .. " expected_samples=" .. tostring(samples))
+                end
+            end
             if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
             return "PASS", string.format("clients=%d window_s=%d churned=%d samples=%d", #replies, churnWindow, churned, samples)
         end,
@@ -309,8 +332,11 @@ if only == "S59" then
         id = "S60", needsClients = true, act = function() end,
         judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
             local reasons = {}
-            local objects, roster = registry("post-cleanup")
-            if missed or objects ~= baseline or roster ~= 0 then table.insert(reasons, string.format("server objects=%d expected=%d roster=%d expected=0", objects, baseline, roster)) end
+            local objects, roster, pool = registry("post-cleanup")
+            local stats = Replication.stats()
+            if missed or objects ~= baseline or roster ~= 0 or pool ~= cleanupPool or stats.trackedPlayers ~= #protocol.readyList() or stats.syncingPlayers ~= 0 then
+                table.insert(reasons, ((string.format :: any)("server objects=%d expected=%d roster=%d expected=0 pool=%d expected=%d tracked=%d expected=%d syncing=%d expected=0", objects, baseline, roster, pool, cleanupPool, stats.trackedPlayers, #protocol.readyList(), stats.syncingPlayers)))
+            end
             for _, reply in replies do if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end end
             Wave.SetAutomatic(true)
             if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end

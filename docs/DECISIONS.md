@@ -1592,3 +1592,24 @@ analyzers remain covered by the binding suite. This narrows, rather than removes
 D112: general alias analysis for nested table-valued replica fields, arbitrary
 computed keys and safe self escape is still outstanding. D113 remains separately
 necessary until inherited/component bodies have the same protection.
+
+### D120 — Server-clocked churn verdict after Studio false failure
+
+On 2026-11-16 the owner observed flat S59/S60 registries in Studio/Vinegar, but
+S59's server failed at 5980 churns and nine samples while the client passed ten.
+The old client-owned 600-second wait and one ten-object batch per nominal second
+assumed exact scheduling. The real-script Lune harness first reproduced it under
+a model of ten 101-ms operations per batch: the old server failed with
+`stable=true samples=9 churned=5940 expected>=6000`, while the client passed.
+
+The corrected server owns a monotonic `os.clock()` window, accumulates elapsed
+time at ten operations per second, samples at start/minutes/final, and broadcasts
+sample requests before Collect. Clients report all received samples, not a
+separate verdict timer; cleanup follows their results. S59 requires every sample,
+flat counts and pool, and at least 95% of the requested rate (5700/600s); S60
+checks post-cleanup objects, roster, pool, tracking and client views/replicas.
+The 5% tolerance is for scheduling jitter and operation cost, not a performance
+budget. The harness tests a 101-ms-per-operation model, exact-rate negative
+control, omitted-final-sample, no-churn and missing-cleanup mutations. The owner
+observed flat data in the original run; the **corrected verdict has only been
+verified headlessly**, and no new Studio run is claimed.

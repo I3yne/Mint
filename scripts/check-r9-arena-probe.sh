@@ -65,12 +65,17 @@ PYCONTROL
  (cd "$tmp/arena"; ONLY=S59 S59_WINDOW=600 LIMIT=750 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/churn" 2>&1 || { cat "$tmp/churn" >&2; exit 1; }
  grep -F 'RESULT S59: PASS' "$tmp/churn" >/dev/null
  grep -F 'RESULT S60: PASS' "$tmp/churn" >/dev/null
- grep -F 'REGISTRY S59 t=600s' "$tmp/churn" >/dev/null
+ grep -F 'REGISTRY S59 final t=600s' "$tmp/churn" >/dev/null
  grep -F 'REGISTRY S59 post-cleanup client replicas=0 views=0' "$tmp/churn" >/dev/null
+ awk '/\[server\] REGISTRY S59 final t=600s/ && !final {final=NR} /\[Player1\] REGISTRY S59 final t=600s/ && !client {client=NR} /\[server\] REGISTRY S59 cleanup/ && !cleanup {cleanup=NR} END {exit !(final && client > final && cleanup > client)}' "$tmp/churn" || { echo 'S59 final sample/cleanup order violated' >&2; exit 1; }
  (cd "$tmp/arena"; ONLY=S59 S59_WINDOW=3 ARENA_PROBE_SLOW=1 LIMIT=100 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/churn-slow" 2>&1 || { cat "$tmp/churn-slow" >&2; exit 1; }
  (cd "$tmp/arena"; ONLY=S59 S59_WINDOW=3 ARENA_PROBE_LEAVE=1 LIMIT=100 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/churn-leave" 2>&1 || { cat "$tmp/churn-leave" >&2; exit 1; }
  grep -F 'RESULT S59: PARTIAL' "$tmp/churn-leave" >/dev/null
- for control in no-churn no-cleanup; do
+ (cd "$tmp/arena"; ONLY=S59 S59_WINDOW=6 S59_SLOW_STEP=1 LIMIT=100 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/churn-101ms" 2>&1 || { cat "$tmp/churn-101ms" >&2; exit 1; }
+ grep -F 'RESULT S59: PASS' "$tmp/churn-101ms" >/dev/null
+ if (cd "$tmp/arena"; ONLY=S59 S59_WINDOW=6 S59_SLOW_STEP=1 ARENA_PROBE_CONTROL=strict-churn LIMIT=100 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/churn-strict" 2>&1; then echo 'strict churn slow-step control escaped' >&2; exit 1; fi
+ grep -F 'RESULT S59: FAIL stable=true' "$tmp/churn-strict" >/dev/null || { cat "$tmp/churn-strict" >&2; exit 1; }
+ for control in no-churn no-cleanup no-final; do
   if (cd "$tmp/arena"; ONLY=S59 S59_WINDOW=3 ARENA_PROBE_CONTROL="$control" LIMIT=100 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/churn-control" 2>&1; then echo "churn control $control escaped" >&2; exit 1; fi
   failed=S59; [[ "$control" != no-cleanup ]] || failed=S60
   grep -F "RESULT $failed: FAIL" "$tmp/churn-control" >/dev/null || { cat "$tmp/churn-control" >&2; exit 1; }

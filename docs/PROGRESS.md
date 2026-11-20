@@ -1,11 +1,11 @@
 # Progress
 
-## Exact resume — Round 3 closeout
-- T1–T9 completed headlessly, with the T9 playable-wave requirement simplified under D115/D117. The T9 full gate passed and the final `scripts/check-all.sh` passed after D118/D119 changes (2026-11-16; sandbox fallback Rust 1.97.0, Lune 0.10.5, Rojo 7.7.0, luau-lsp 1.70.1). S51–S60, A/B/C recipes, Linux PATH-based checks, D114 warning and D112 partial guard are in place.
-- Last finished: revisited deferred items by impact and retained the unsafe or engine-dependent work below; D114 now warns MINT1215, and D112 rejects direct target escape and computed reads (D118/D119). Final full gate passed.
-- Next: owner runs Studio/Vinegar sessions A/B/C and S49; continue deferred work below when feasible, starting with D115. No Studio/Vinegar or pinned owner toolchain run has been performed in this session.
-- Open: D115 is a nonvisual/non-spatial skeleton, not a playable or secure shooter. Actual network timing, performance budgets and Studio shutdown remain owner-only. Native Windows S50 remains deferred because the owner no longer uses Windows; existing Windows regressions pass headlessly.
-- Historical checkpoints are in [PROGRESS_ARCHIVE.md](PROGRESS_ARCHIVE.md).
+## Exact resume — Round 3 closed
+- **Owner Studio-verified, reported 2026-11-16:** Linux/Vinegar and pinned tools; owner `scripts/check-all.sh` EXIT=0. Debug A (two clients, 90 s stagger): S51, S52, S54, S55, S56, S57, S58I and S58 PASS; S54-SHUTDOWN PASS dependent,base via normal Play/Stop. S53 late join PASS (3→4, one ready and one change, 3 replicas/views). Release B (one client) passed the same set and shutdown; scoped grep matched debug and not release. S56 debug 81/20, release 78/20. S58 60 Hz cap means load fit observed budget, not available margin.
+- **S59/S60:** owner observed flat ten-minute registries and S60 PASS; old S59 server falsely failed (samples=9, churned=5980) while client passed. Server-clocked correction, 95% threshold and final-sample/cleanup checks are verified **headlessly only**, including reproduction and 101-ms slow-step control (D120); no corrected Studio run. Process memory +27–47 MB was process-wide and unexplained, not proof of a leak or its absence.
+- **Still not Studio-verified:** generated client LocalScript Destroying/cleanup on script destruction; Destroying on player disconnect; a handler yielding longer than a short shutdownTimeout; total shutdown time; S49; S25; server-initiated kick; same-player rejoin; true performance margin at the 60 Hz cap. Native Windows S50 is unverified and deferred: owner no longer on Windows. Owner confirmed unlabelled Color3-to-number line is harmless Studio/plugin noise, not Mint.
+- **Closeout gate:** sandbox `scripts/check-all.sh` ran once after implementation and passed (exit 0; sandbox fallback tools). The 600-second virtual 101-ms-step run separately passed with 5940 churns and 11 samples.
+- **Next:** merge PR #4 after checks are green, then Round 4 planning. Deferred/simplified items are below; details, exact results and fish/Vinegar recipes are in [STUDIO_TODO.md](STUDIO_TODO.md). Historical checkpoints are in [PROGRESS_ARCHIVE.md](PROGRESS_ARCHIVE.md).
 
 ### Deferred / simplified
 - D115: Arena remains a nonvisual, non-spatial skeleton with first-live-enemy targeting, not a secure playable shooter. Implement server-owned geometry, authoritative range/raycast/line-of-sight/cooldown, models and UI; add positive/negative runtime/analyzer and owner Studio tests.
@@ -15,7 +15,7 @@
 - D112/D119: Binding views reject computed `self[key]` reads/writes and direct target escape. Nested replica-field aliases remain a safety-analysis gap; add sound key, nested-value and escape analysis with positive/negative tests.
 - D109: Non-scalar required replicated component fields are conservatively rejected to prevent untracked mutations. Add sound alias/escape analysis allowing provably read-only access, with positive/negative tests.
 - D114/D118: Class `@replicated(chunk=N)` is stored but not enforced; MINT1215 warns that `replicationSnapshotChunk` applies. Implement mixed-class per-class budgets and late-join/Ready/disconnect tests before removing the warning.
-- Studio: T1 disconnect cleanup and T2 actual replication/network timing, S49 and S51–S60 require owner Studio/Vinegar runs; headless results do not substitute for real clients/networking.
+- Studio: corrected S59 verdict, lifecycle/disconnect edge cases, S49 and performance margin remain unverified as listed above; do not infer them from the completed Studio results.
 - S50: Native Windows watch/path verification is deferred because the owner no longer uses Windows. Complete if a Windows owner becomes available; existing D082/D083 regressions remain required.
 - S25: Optional `if local` runtime support needs owner verification with a suitable Luau runtime; see its Studio recipe.
 
