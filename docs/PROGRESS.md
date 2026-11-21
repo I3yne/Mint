@@ -1,23 +1,15 @@
 # Progress
 
-## Exact resume — Round 3 closed
-- **Owner Studio-verified, reported 2026-11-16:** Linux/Vinegar and pinned tools; owner `scripts/check-all.sh` EXIT=0. Debug A (two clients, 90 s stagger): S51, S52, S54, S55, S56, S57, S58I and S58 PASS; S54-SHUTDOWN PASS dependent,base via normal Play/Stop. S53 late join PASS (3→4, one ready and one change, 3 replicas/views). Release B (one client) passed the same set and shutdown; scoped grep matched debug and not release. S56 debug 81/20, release 78/20. S58 60 Hz cap means load fit observed budget, not available margin.
-- **S59/S60:** owner observed flat ten-minute registries and S60 PASS; old S59 server falsely failed (samples=9, churned=5980) while client passed. Server-clocked correction, 95% threshold and final-sample/cleanup checks are verified **headlessly only**, including reproduction and 101-ms slow-step control (D120); no corrected Studio run. Process memory +27–47 MB was process-wide and unexplained, not proof of a leak or its absence.
-- **Still not Studio-verified:** generated client LocalScript Destroying/cleanup on script destruction; Destroying on player disconnect; a handler yielding longer than a short shutdownTimeout; total shutdown time; S49; S25; server-initiated kick; same-player rejoin; true performance margin at the 60 Hz cap. Native Windows S50 is unverified and deferred: owner no longer on Windows. Owner confirmed unlabelled Color3-to-number line is harmless Studio/plugin noise, not Mint.
-- **Closeout gate:** sandbox `scripts/check-all.sh` ran once after implementation and passed (exit 0; sandbox fallback tools). The 600-second virtual 101-ms-step run separately passed with 5940 churns and 11 samples.
-- **Next:** merge PR #4 after checks are green, then Round 4 planning. Deferred/simplified items are below; details, exact results and fish/Vinegar recipes are in [STUDIO_TODO.md](STUDIO_TODO.md). Historical checkpoints are in [PROGRESS_ARCHIVE.md](PROGRESS_ARCHIVE.md).
+## Exact resume — Round 4 F5 closed; F1–F4 deferred
+- Base verified against `origin/main`: current branch and main both point at `100c3c7013a0117c6a2834fc160fabf7235f093d`, the Round 3 closeout head. Round 3 Studio reports and remaining gaps are retained below and in STUDIO_TODO. F0 housekeeping completed; base gate green. Documented offline tool fallback was used after cargo was absent. Final `scripts/check-all.sh` passed; F5 documentation/closeout complete. D121 records why F1–F4 are NOT complete; no Round 4 gameplay or Studio result is claimed.
 
 ### Deferred / simplified
-- D115: Arena remains a nonvisual, non-spatial skeleton with first-live-enemy targeting, not a secure playable shooter. Implement server-owned geometry, authoritative range/raycast/line-of-sight/cooldown, models and UI; add positive/negative runtime/analyzer and owner Studio tests.
-- D111: Delegated `has` requires a visible `Class.new(...)` initializer. Add sound return-type inference or explicit typed owned declarations, with side/signature/constructor validation and positive/negative tests.
-- D110: Component dynamic/tracked tags, static methods and static/ready fields are rejected rather than emitted incorrectly. Integrate descriptors and host lifecycle/types with tests; static tags work.
-- D113: Binding views must be root Objects without components. Implement inherited/composed target and escape checks plus constructor validation and runtime/analyzer tests.
-- D112/D119: Binding views reject computed `self[key]` reads/writes and direct target escape. Nested replica-field aliases remain a safety-analysis gap; add sound key, nested-value and escape analysis with positive/negative tests.
-- D109: Non-scalar required replicated component fields are conservatively rejected to prevent untracked mutations. Add sound alias/escape analysis allowing provably read-only access, with positive/negative tests.
-- D114/D118: Class `@replicated(chunk=N)` is stored but not enforced; MINT1215 warns that `replicationSnapshotChunk` applies. Implement mixed-class per-class budgets and late-join/Ready/disconnect tests before removing the warning.
-- Studio: corrected S59 verdict, lifecycle/disconnect edge cases, S49 and performance margin remain unverified as listed above; do not infer them from the completed Studio results.
-- S50: Native Windows watch/path verification is deferred because the owner no longer uses Windows. Complete if a Windows owner becomes available; existing D082/D083 regressions remain required.
-- S25: Optional `if local` runtime support needs owner verification with a suitable Luau runtime; see its Studio recipe.
+- F1: server-owned match/waves, enemy positions/steering, per-player lifecycle state, scoring/outcomes/restart, PlayerPositions seam, ray-sphere hit math and malicious-input/leave-rejoin tests.
+- F2: interpolated Part views, built ScreenGui HUD, gameplay Input, pooled effects, two-client/late-join replication and effect-isolation tests.
+- F3: arena-triggered language-limit fixes; D109–D114/D118–D119 remain as recorded in DECISIONS.md.
+- F4: new lockstep P/L/M probes, server kick, same-player rejoin, long-shutdown probe and N-enemy/two-client idle-vs-loaded measurement. S51–S60 are Round 3 coverage only; Round 4 Studio recipe states the gaps.
+- Carry-forward: persistence, UI framework, interest filtering, buffer backend, unreliable replication, client prediction, Entity, release engineering, S50/S25 and remaining Round 3 Studio gaps.
+- F1–F4 acceptance is not met; D121 records reason and reversal criteria.
 
 ## Session 2026-11-12 (replication round 1 closeout)
 

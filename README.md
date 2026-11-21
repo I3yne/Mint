@@ -1,5 +1,7 @@
 # Mint
 
+Personal project by I3nyx, published as-is under the MIT License. No support or stability guarantees are provided; issues and pull requests may be ignored.
+
 Mint is a source-to-source compiler for Roblox. You write `.mint` files — Luau plus class declarations, lifecycle hooks, signals, scheduling, tags, pooling and typed remotes — and it compiles them to **readable Luau** that you can read, diff and debug. The output looks like code you would have written by hand; it is not a framework runtime you have to learn.
 
 Mint is not a type checker. It emits Luau and `mint check` runs `luau-lsp` over the result, so your types are checked by the same analyzer Roblox uses, on the generated code that actually runs.

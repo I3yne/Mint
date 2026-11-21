@@ -2423,3 +2423,40 @@ registry lines as above; compare process memory only as coarse context. The
 current D115 arena is a nonvisual, non-spatial gameplay skeleton: S58/S59 are
 load/churn tests, **not** a playable-wave or anti-cheat test. Full wave play,
 frame/memory comparison and geometry remain deferred until D115 is implemented.
+
+## Round 4 one-sitting Studio plan (P, L, M)
+
+**Status:** paste-ready plan only; no Round 4 Studio result is claimed. The current arena still has D115's first-live-enemy targeting, two phases only, and no visual model/HUD. Therefore P's requested spatial shooting, win/lose/restart checklist is not yet testable as specified; do not report it as a pass. Existing S51–S60 provide runtime/lifecycle/measurement coverage described above, but do not cover the new Round 4 requirements. Rojo does not set Script attributes: set them manually again after every connect. Use normal Play sessions for server-only checks and Stop there; do not use Test > Clients and Servers for server-only checks.
+
+From a fish shell at the repository root:
+
+```fish
+source tools/env.sh
+cargo build -p mint-cli
+$CARGO_TARGET_DIR/debug/mint build examples/arena --mode debug
+rojo serve examples/arena/studio.project.json
+```
+
+Connect the Studio Rojo plugin and sync. Open one client at a time because RAM is limited. On the server `ArenaProbe`, set `Only` and `ExpectedClients` by hand after every Rojo reconnect.
+
+### P — two-client human playtest (requested; currently PARTIAL / not implemented)
+
+Set `Only` to `S52` and `ExpectedClients` to `2`; start a local server and add two clients one at a time. S52 verifies the compiled arena path but is not a full gameplay test. Existing actions: aim with the camera and shoot using mouse-button 1 or gamepad R2; the server damages the first living enemy, not the aimed-at enemy. Observe replicated score/wave and cleanup. The game currently has no win/lose/restart flow or built HUD/model; mark those checklist items NOT IMPLEMENTED, not PASS. Expected existing probe line: `RESULT S52: PASS ...` and final `PROBE SUMMARY`; any FAIL must include its reason. Stop the normal Play session.
+
+### L — lifecycle (existing checks only; missing Round 4-specific kick/rejoin/long-shutdown probes)
+
+Set `Only` to `S54` and `ExpectedClients` to `1`; start normal Play. Expected `RESULT S54: PASS yielding base ready before dependent`; then press Stop and capture `RESULT S54-SHUTDOWN: PASS dependent,base`. Record total stop time, any timeout, and any missing output. In a separate normal Play session set `Only` to `S55`; expected `RESULT S55: PASS hooks, delegate, interface is/cast and component traceback`. Existing S54 does not test a handler exceeding `shutdownTimeout`; existing S55 is composition, not kick/rejoin. Do not infer these missing checks.
+
+### M — replication measurements (existing S58, not the requested full Round 4 instrument)
+
+Build release and resync:
+
+```fish
+$CARGO_TARGET_DIR/debug/mint build examples/arena --mode release
+```
+
+Set `Only` to `S58` and `ExpectedClients` to `2`; reconnect Rojo, reapply attributes, start normal Play and add clients one at a time. Expected `RESULT S58: PASS clients=2 population=40`; capture the server and both client `S58` / `S58I` lines, including existing KB/s estimate, flush/apply timings, counts and loaded/idle ratio. Record Studio Network stats and whether loaded is above idle; there is no absolute budget. Stop normal Play.
+
+### Paste back
+
+Paste the full server `PROBE SUMMARY`, all client lines for P/L/M, each FAIL reason (or explicitly say none), mode/build lines, Stop/shutdown output and elapsed time, and S58/S58I measurements with Studio Network stats. Mark P's unimplemented win/lose/restart and L's kick/rejoin/long-shutdown items NOT IMPLEMENTED. The harmless Studio message `value of type Color3 cannot be converted to a number` is known plugin noise.
