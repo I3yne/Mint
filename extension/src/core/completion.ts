@@ -260,3 +260,34 @@ export function annotationCompletion(line: string, character: number): Annotatio
   if (items.length === 0) return undefined;
   return { replaceStart: character - typed.length, replaceEnd: character, items };
 }
+
+export interface MemberCompletion { replaceStart: number; items: {name: string; kind: 'field' | 'method' | 'signal'}[] }
+/** Members on self or a simply typed parameter. Never guesses an unknown receiver. */
+export function memberCompletion(line: string, character: number, own: MintSchema, candidates: MintSchema[], preceding: string): MemberCompletion | undefined {
+  const match = /\b([A-Za-z_]\w*)[.:]([A-Za-z0-9_]*)$/.exec(line.slice(0, character));
+  if (!match) return undefined;
+  const [, receiver, typed] = match;
+  let target: MintSchema | undefined = own;
+  if (receiver !== 'self') {
+    const lines = preceding.split('\n');
+    let index = lines.length - 1;
+    while (index >= 0 && !/\b(?:func|function)\s+\w+\s*\(/.test(lines[index])) index--;
+    if (index < 0) return undefined;
+    const header = lines[index];
+    const escaped = receiver.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\blocal\\s+${escaped}\\b`).test(lines.slice(index + 1).join('\n'))) return undefined;
+    const parameter = new RegExp(`(?:\\(|,)\\s*${escaped}\\s*:\\s*([A-Za-z_]\\w*)\\??\\s*(?:,|\\))`).exec(header);
+    if (!parameter) return undefined;
+    target = candidates.find(candidate => candidate.className === parameter[1] && (candidate.side === 'shared' || candidate.side === own.side));
+  }
+  if (!target) return undefined;
+  const selected = line[character - typed.length - 1];
+  const entries: {name: string; kind: 'field' | 'method' | 'signal'}[] = [];
+  if (selected === '.') {
+    entries.push(...target.fields.filter(field => !field.private || receiver === 'self').map(field => ({name:field.name, kind:'field' as const})));
+    entries.push(...target.signals.map(signal => ({name:signal.name, kind:'signal' as const})));
+  }
+  entries.push(...target.methods.filter(method => method.kind !== 'private' || receiver === 'self').map(method => ({name:method.name, kind:'method' as const})));
+  const unique = new Map(entries.filter(item => item.name.startsWith(typed)).map(item => [item.name, item]));
+  return {replaceStart: character - typed.length, items: [...unique.values()]};
+}

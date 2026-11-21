@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
-if [[ -f tools/env.sh ]]; then source tools/env.sh; fi
-export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/tmp/mint-target}
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target}
 export CARGO_BUILD_JOBS=2
 command -v cargo >/dev/null || { echo 'Run scripts/setup-tools.sh first.' >&2; exit 2; }
 printf '\n== Toolchain ==\n'; rustc --version; cargo --version
@@ -25,10 +25,27 @@ bash scripts/check-rojo-project.sh
 bash scripts/check-lifecycle.sh
 bash scripts/check-signals.sh
 bash scripts/check-scheduler.sh
+bash scripts/check-r3-static-scheduler.sh
+bash scripts/check-r3-system-layers.sh
+bash scripts/check-r3-system-shutdown.sh
+bash scripts/check-r3-system-phase.sh
+bash scripts/check-r3-system-emitter.sh
+bash scripts/check-r3-system-basic-build.sh
+bash scripts/check-r3-system-bootstrap.sh
+bash scripts/check-r3-system-report.sh
+bash scripts/check-r3-system-cycle.sh
+bash scripts/check-r3-system-golden.sh
+bash scripts/check-r3-singleton-runtime.sh
+bash scripts/check-r3-singleton-server.sh
 bash scripts/check-schedule-e2e.sh
 bash scripts/check-startup.sh
 bash scripts/check-tags.sh
 bash scripts/check-data.sh
+# check-builtins-runtime runs the complete runtime harness, including the facade
+# test that reads generated combat output. Build before its first invocation, not
+# just before the later standalone runtime run (fresh checkouts have no out/).
+cargo build -q -j2 --bin mint
+"$CARGO_TARGET_DIR/debug/mint" build examples/combat --mode debug >/dev/null
 bash scripts/check-builtins-runtime.sh
 bash scripts/check-builtins-e2e.sh
 bash scripts/check-pool.sh
@@ -36,13 +53,19 @@ bash scripts/check-plugins.sh
 bash scripts/check-input.sh
 bash scripts/check-component.sh
 bash scripts/check-bench-paths.sh
-# The runtime harness reads examples/combat/out/ (the replica facade, the generated
-# MintSchedule). Build it here, in this run, rather than trusting an out/ left by an
-# earlier build: on a fresh checkout the harness failed with ENOENT before this line.
-cargo build -q -j2 --bin mint
-"$CARGO_TARGET_DIR/debug/mint" build examples/combat --mode debug >/dev/null
-if [[ -f tests/runtime/run.luau ]]; then tools/lune run tests/runtime/run.luau; fi
+if [[ -f tests/runtime/run.luau ]]; then lune run tests/runtime/run.luau; fi
 if [[ -f scripts/check-replication.sh ]]; then bash scripts/check-replication.sh; fi
+bash scripts/check-r3-component-spike.sh
+bash scripts/check-r3-component-runtime.sh
+bash scripts/check-r3-component-descriptors.sh
+bash scripts/check-r3-arena.sh
+bash scripts/check-r4-interface.sh
+bash scripts/check-r4-owned.sh
+bash scripts/check-r5-binding.sh
+bash scripts/check-r6-measure.sh
+bash scripts/check-r7-narrowing.sh
+bash scripts/check-r8-arena.sh
+bash scripts/check-r9-arena-probe.sh
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
 # The probe's synchronisation, including the negative control that proves a fixed

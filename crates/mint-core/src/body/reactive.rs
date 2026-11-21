@@ -26,7 +26,8 @@ struct Write {
 }
 struct Collector<'a> {
     fields: &'a [String],
-    free_self: BTreeSet<usize>,
+    free_root: BTreeSet<usize>,
+    root: &'a str,
     prefix_len: usize,
     writes: Vec<Write>,
 }
@@ -38,8 +39,8 @@ impl Collector<'_> {
         let Prefix::Name(root) = expr.prefix() else {
             return None;
         };
-        if root.token().to_string() != "self"
-            || !self.free_self.contains(
+        if root.token().to_string() != self.root
+            || !self.free_root.contains(
                 &root
                     .token()
                     .start_position()
@@ -122,13 +123,24 @@ pub fn instrument(
     enum_fields: &[(String, String)],
     debug: bool,
 ) -> Result<Vec<Insertion>, (usize, bool)> {
+    instrument_for_root(body, fields, enum_fields, debug, "self")
+}
+
+/// Instrument writes to a lexically unshadowed receiver (`self` or a System).
+pub fn instrument_for_root(
+    body: &str,
+    fields: &[String],
+    enum_fields: &[(String, String)],
+    debug: bool,
+    root: &str,
+) -> Result<Vec<Insertion>, (usize, bool)> {
     if fields.is_empty() {
         return Ok(vec![]);
     }
-    let free_self = free_references(&format!("\n{body}"), &[], 1)
+    let free_root = free_references(&format!("\n{body}"), &[], 1)
         .unwrap_or_default()
         .into_iter()
-        .filter(|reference| reference.name == "self" && reference.location.line > 1)
+        .filter(|reference| reference.name == root && reference.location.line > 1)
         .map(|reference| {
             Span::at_line_column(body, reference.location.line - 1, reference.location.column).start
         })
@@ -138,7 +150,8 @@ pub fn instrument(
         full_moon::parse(&format!("{PREFIX}{body}\nend")).expect("resolved body already parsed");
     let mut collector = Collector {
         fields,
-        free_self,
+        free_root,
+        root,
         prefix_len: PREFIX.len(),
         writes: Vec::new(),
     };
@@ -172,14 +185,14 @@ pub fn instrument(
         };
         result.push(Insertion {
             offset: write.start,
-            text: format!("do local {name} = self.{}; ", write.field),
+            text: format!("do local {name} = {root}.{}; ", write.field),
             replace_end: None,
         });
         let old_value = enum_fields
             .iter()
             .find(|(field, _)| field == &write.field)
             .map_or_else(|| name.clone(), |(_, ty)| format!("{name} :: {ty}"));
-        result.push(Insertion { offset: write.end, text: format!("; if self.{field} ~= {name} then if rawget(self :: any, \"{guard}\") then {warning} else self.{signal}:Fire(self.{field}, {old_value}) end end end", field = write.field), replace_end: None });
+        result.push(Insertion { offset: write.end, text: format!("; if {root}.{field} ~= {name} then if rawget({root} :: any, \"{guard}\") then {warning} else {root}.{signal}:Fire({root}.{field}, {old_value}) end end end", field = write.field), replace_end: None });
     }
     result.sort_by_key(|insert| insert.offset);
     Ok(result)
@@ -187,7 +200,25 @@ pub fn instrument(
 
 #[cfg(test)]
 mod tests {
-    use super::instrument;
+    use super::{instrument, instrument_for_root};
+    #[test]
+    fn instruments_only_unshadowed_system_receiver() {
+        let fields = vec!["health".to_owned()];
+        let body =
+            "Score.health += 1\ndo local Score = {} Score.health = 3 end\nScore['health'] = 4\n";
+        let inserts = instrument_for_root(body, &fields, &[], false, "Score").unwrap();
+        assert_eq!(inserts.len(), 4);
+        assert!(
+            inserts
+                .iter()
+                .any(|insert| insert.text.contains("Score.HealthChanged:Fire"))
+        );
+        assert!(
+            instrument_for_root("Score[key] = 1", &fields, &[], false, "Score")
+                .unwrap_err()
+                .1
+        );
+    }
     #[test]
     fn instruments_only_unshadowed_self_and_named_indexes() {
         let fields = vec!["health".to_owned()];

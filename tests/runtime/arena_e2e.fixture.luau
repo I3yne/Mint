@@ -1,0 +1,147 @@
+-- Run generated arena modules against one server and independent mock clients.
+local fs = require("@lune/fs")
+local process = require("@lune/process")
+local Vector3 = require("@lune/roblox").Vector3
+local root = assert(process.env.MINT_ARENA_ROOT) .. "/out/"
+local function load(path, imports, extras)
+    local env = extras or {}
+    env.require = function(name) return assert(imports[name], tostring(name)) end
+    env.task = env.task or { spawn = function(fn, ...) local co = coroutine.create(fn); assert(coroutine.resume(co, ...)); return co end, wait = function() coroutine.yield() end }
+    local source = fs.readFile(path)
+    if process.env.MINT_ARENA_CONTROL == "score" and string.find(path, "server/ScoreSystem.luau", 1, true) then
+        local n; source, n = string.gsub(source, "ScoreSystem%.score %+= amount", "ScoreSystem.score += 0"); assert(n == 1)
+    end
+    local chunk = assert(loadstring(source))
+    setfenv(chunk, setmetatable(env, { __index = getfenv() }))
+    return chunk()
+end
+local function signal()
+    local callbacks = {}
+    return { Connect = function(_, fn) local h = { fn = fn }; table.insert(callbacks, h); return { Disconnect = function() h.fn = nil end } end,
+        Fire = function(_, ...) for _, h in callbacks do if h.fn then h.fn(...) end end end,
+        Destroy = function() table.clear(callbacks) end }
+end
+local Signal = { new = signal }
+local Maid = { new = function() local connections = {}; return {
+    Connect = function(_, event, fn) table.insert(connections, event:Connect(fn)) end,
+    Clean = function() for _, c in connections do c:Disconnect() end end,
+} end }
+local Object = load("runtime/Object.luau", {})
+local Pool = load("runtime/Pool.luau", {})
+local Phase = load(root .. "shared/MatchPhase.luau", {})
+local callbacks, serverReady = {}, nil
+local remote = { OnServerEvent = { Connect = function(_, fn) serverReady = fn; return { Disconnect = function() end } end } }
+function remote:FireClient(player, ops) assert(callbacks[player])(ops) end
+local folder = { FindFirstChild = function() return remote end }
+local storage = { FindFirstChild = function() return folder end }
+local heartbeat = { Connect = function() return { Disconnect = function() end } end }
+local serverServices = { get = function(name)
+    if name == "RunService" then return { IsServer = function() return true end, Heartbeat = heartbeat } end
+    if name == "ReplicatedStorage" then return storage end
+    return {}
+end }
+local function replication(services)
+    return load("runtime/Replication.luau", { Services = services, Signal = Signal }, { script = { Parent = { Services = "Services", Signal = "Signal" } }, warn = function() end })
+end
+local server = replication(serverServices)
+local Mint = load("runtime/Mint.luau", { Signal = Signal }, { script = { Parent = { Signal = "Signal" } } })
+local Scheduler = { configure = function() end, leakReport = function() end,
+    register = function(_, _, host, method) return { host = host, method = method } end,
+    add = function(batch, instance) batch.host[batch.method](instance, 0.1) end }
+local shared = { ["../shared/Mint/Object"] = Object, ["../shared/Mint/Pool"] = Pool,
+    ["../shared/Mint/Mint"] = Mint, ["../shared/Mint/Replication"] = server,
+    ["../shared/Mint/Signal"] = Signal, ["../shared/Mint/Scheduler"] = Scheduler,
+    ["../shared/Mint/MintSchedule"] = {}, ["../shared/MatchPhase"] = Phase }
+shared["./Health"] = load(root .. "server/Health.luau", {})
+shared["./Movement"] = load(root .. "server/Movement.luau", {})
+shared["../shared/Damageable"] = load(root .. "shared/Damageable.luau", {})
+shared["./Enemy"] = load(root .. "server/Enemy.luau", shared)
+shared["./Projectile"] = load(root .. "server/Projectile.luau", shared)
+shared["./ScoreSystem"] = load(root .. "server/ScoreSystem.luau", shared)
+shared["./WaveSystem"] = load(root .. "server/WaveSystem.luau", shared)
+shared["../shared/Shot"] = load(root .. "shared/Shot.luau", {})
+local playerList = {}
+local players = { GetPlayers = function() return playerList end }
+local lobby = load(root .. "server/LobbySystem.luau", shared, { game = { GetService = function(_, name) assert(name == "Players"); return players end } })
+local controls = load(root .. "server/ArenaRemote.luau", shared)
+server.start({ folder = "MintRemotes", audit = 0 })
+local function connect()
+    local player = {}
+    table.insert(playerList, player)
+    local clientRemote = { OnClientEvent = { Connect = function(_, fn) callbacks[player] = fn; return { Disconnect = function() callbacks[player] = nil end } end }, FireServer = function() serverReady(player) end }
+    local clientFolder = { FindFirstChild = function() return clientRemote end }
+    local clientStorage = { FindFirstChild = function() return clientFolder end }
+    local services = { get = function(name)
+        if name == "RunService" then return { IsServer = function() return false end } end
+        if name == "ReplicatedStorage" then return clientStorage end
+        return {}
+    end }
+    local rep = replication(services)
+    local binding = load("runtime/Binding.luau", {})
+    local tree = { SharedContent = { Mint = { Replication = "rep" }, MatchPhase = "phase" } }
+    local facadeEnv = { game = { GetService = function() return tree end } }
+    local enemy = load(root .. "shared/EnemyReplica.luau", { rep = rep }, facadeEnv)
+    local score = load(root .. "shared/ScoreSystemReplica.luau", { rep = rep, phase = Phase }, facadeEnv)
+    local imports = { ["../shared/EnemyReplica"] = enemy, ["../shared/ScoreSystemReplica"] = score,
+        ["../shared/Mint/Object"] = Object, ["../shared/Mint/Maid"] = Maid, ["../shared/Mint/Binding"] = binding }
+    imports["./EnemyView"] = load(root .. "client/EnemyView.luau", imports)
+    local hud = load(root .. "client/Hud.luau", imports)
+    local input = { Shoot = signal(), Respawn = signal(), bind = function() end }
+    imports["./Mint/Input"] = input
+    -- Exercise the generated remote spec and validator through a mock transport.
+    -- Net's actual transport/rate implementation is covered separately by its runtime suite.
+    local handlers, counts = {}, {}
+    local network = {}
+    function network.handle(spec, handler, arity) handlers[spec.name] = { spec = spec, handler = handler, arity = arity } end
+    function network.fireServer(spec, ...)
+        local args = table.pack(...)
+        local entry = assert(handlers[spec.name])
+        if args.n ~= entry.arity or not spec.validate(args) then return false end
+        counts[spec.name] = (counts[spec.name] or 0) + 1
+        if counts[spec.name] > spec.rate then return false end
+        entry.handler(player, ...)
+        return true
+    end
+    function network.nextWindow() table.clear(counts) end
+    local remoteTree = { SharedContent = { Mint = { Net = "net" }, Shot = "shot" } }
+    local remotes = load(root .. "shared/ArenaRemoteRemotes.luau", { net = network, shot = shared["../shared/Shot"] }, { game = { GetService = function() return remoteTree end } })
+    remotes.register(controls)
+    imports["../shared/ArenaRemoteRemotes"] = remotes
+    local inputSystem = load(root .. "client/ArenaInput.luau", imports, {
+        Enum = { UserInputType = { MouseButton1 = "mouse" }, KeyCode = { ButtonR2 = "r2", R = "r", ButtonY = "y" } },
+        workspace = { CurrentCamera = { CFrame = { LookVector = Vector3.new(0, 0, -1) } } },
+    })
+    inputSystem.__mint_phase_Startup()
+    hud.__mint_phase_Startup()
+    binding.start()
+    rep.start({ folder = "MintRemotes" })
+    return { player = player, rep = rep, binding = binding, enemy = enemy, score = score, hud = hud, input = input, network = network, remotes = remotes }
+end
+local alice = connect()
+lobby.__mint_static_handlers[1].run(0.1)
+assert(not shared["./WaveSystem"].playing and alice.score.phase == "Lobby", "one player stays in lobby")
+local bob = connect()
+lobby.__mint_static_handlers[1].run(0.1)
+server.flush()
+for _, client in { alice, bob } do
+    assert(client.hud.ready and client.hud.wave == 1 and client.score.phase == "Playing", "match starts after two players")
+    assert(client.enemy.count() == 1 and #client.binding.liveViews() == 1, "enemy view created")
+end
+assert(not alice.remotes.Shoot({ direction = "bad" }), "generated validator rejects invalid shot")
+for _ = 1, 5 do alice.input.Shoot:Fire(true) end
+alice.input.Shoot:Fire(true) -- exceeds five shots per window
+assert(shared["./WaveSystem"].enemies[1].hp == 50, "shot rate limit blocks excess")
+alice.network.nextWindow()
+for _ = 1, 5 do alice.input.Shoot:Fire(true) end
+server.flush()
+for _, client in { alice, bob } do
+    assert(client.hud.score == 1 and #client.binding.liveViews() == 0 and client.enemy.count() == 0, "damage and score reach clients")
+end
+shared["./WaveSystem"].__mint_static_handlers[1].run(10)
+server.flush()
+local late = connect()
+assert(late.hud.ready and late.hud.score == 1 and late.hud.wave == 2 and late.enemy.count() == 1, "late join gets snapshot")
+shared["./WaveSystem"].__mint_phase_Shutdown()
+server.flush()
+for _, client in { alice, bob, late } do assert(client.enemy.count() == 0 and #client.binding.liveViews() == 0, "shutdown cleans views") end
+print("arena server, two clients and late join passed")

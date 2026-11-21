@@ -1,0 +1,29 @@
+{
+  "name": "MintReplicationMeasurement",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "SharedContent": {
+        "$path": "out/shared"
+      }
+    },
+    "ServerScriptService": {
+      "ServerCode": {
+        "$path": "out/server"
+      },
+      "Measurement": {
+        "$path": "studio/Measurement.server.luau"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "ClientCode": {
+          "$path": "out/client"
+        },
+        "MeasurementClient": {
+          "$path": "studio/Measurement.client.luau"
+        }
+      }
+    }
+  }
+}

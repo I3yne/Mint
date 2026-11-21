@@ -2,6 +2,76 @@
 
 These items require Roblox Studio or a human. They do not block implementation. Report your Studio build, server/client role, exact output, and any error trace for each test.
 
+## Round 3 owner results — reported 2026-11-16
+
+The owner ran Studio through Vinegar on Linux with the pinned toolchain; their
+`scripts/check-all.sh` returned exit 0. **Owner-verified:** debug A with two
+clients S51, S52, S54, S55, S56, S57, S58I and S58; clients joined 90 seconds
+apart and lockstep waited. S56 was fast=81, slow=20 in four seconds; the S55
+traceback top frame was `ProbeMixin:14`. S54-SHUTDOWN passed `dependent,base`.
+The separate S53 late join passed: client 2 joined about 1m45s after client 1,
+`before=3 after=4 ready=1 events=1 old=3 new=4 replicas=3 views=3`.
+
+Release B with one client passed the same checks and S54-SHUTDOWN; S56 was
+fast=78, slow=20. S58 reported server frames=245, avg=16.67 ms,
+flush_us_s=129.97, ops_s=146.94 and est_bytes_s=5877 for 40 enemies; the client
+loaded/idle ratio was 1.000. Frames were pinned at 60 Hz: this shows the load fit
+that observed budget, **not** how much margin remained. The scoped grep found
+debug output matches and no release matches.
+
+In a ten-minute release S59/S60 run with one client, the owner observed flat
+minute-by-minute registries: server roster=10, live_objects=11 (including the
+replicated probe singleton), tracked_players=1, syncing_players=0,
+pooled_available=22, and client replicas=views=10. Cleanup was roster=0,
+live_objects=1, pooled_available=32, replicas=views=0; **S60 PASS**. The old
+S59 server verdict was **FAIL** (`stable=true samples=9 churned=5980
+expected>=6000`), despite the client's stable ten samples: the clocks drifted
+and the criterion assumed an exact rate. Each nominal minute took about 60.8 s:
+the server's t=540s line appeared at +546.8s, and the client's 600s timer fired
+at about +606s, before the server's tenth sample (about 9.9 churns/s). The registry data are owner-verified;
+the corrected server-driven S59 verdict is **verified headlessly only**, not
+rerun in Studio. Process memory was 2683–2702 MB at minute 1 and 2729–2730 MB
+at minute 10 (+27–47 MB), unexplained and process-wide; flat registries and this
+memory change alone do not prove or disprove a leak.
+
+**Known harmless Studio/plugin noise:** the owner confirmed the unlabelled
+`value of type Color3 cannot be converted to a number` line on server and clients
+is Studio/plugin noise, not Mint.
+
+**Still not Studio-verified:** generated client LocalScript `Destroying` and
+cleanup when the script is destroyed; `Destroying` delivery on player disconnect;
+a handler yielding longer than a short `shutdownTimeout`; total shutdown time;
+S49 measurement; S25 `if local`; server-initiated kick; same-player rejoin; and
+true performance margin while frames are pinned at 60 Hz. S50 native Windows
+watch/path verification is also unverified and deferred because the owner left
+Windows. A passing S54-SHUTDOWN order does not prove those other behaviors.
+
+### Linux/fish and Vinegar setup
+
+The owner uses fish and pinned tools. Install Node.js **and npm** for the full
+gate, plus **ripgrep (`rg`)** for release grep; on Arch/CachyOS, for example,
+`sudo pacman -S nodejs npm ripgrep`. `scripts/check-all.sh` is Bash: invoke it
+as `bash scripts/check-all.sh`; in fish inspect `echo $status`, not `$?`.
+Fish does not accept Bash's `${VAR:-default}` or `export PATH=...`; use
+`set -gx`/`fish_add_path`, or explicitly run Bash for a Bash-only recipe. Do not
+source the Bash `tools/env.sh` into fish. With a default Cargo target directory:
+
+```fish
+cargo build -p mint-cli
+fish_add_path (pwd)/target/debug
+bash scripts/check-all.sh
+echo $status
+```
+
+If `CARGO_TARGET_DIR` is set, use `fish_add_path $CARGO_TARGET_DIR/debug`
+instead of the default target path. Studio through Vinegar has limited RAM:
+open clients **one at a time** if necessary; the server waits indefinitely for
+`ExpectedClients`, so staggered joins are supported. Studio can add any number
+of clients at any time. Rojo does not persist Script attributes: **re-set the
+probe attributes after every Rojo reconnect**, before starting the session.
+For S54-SHUTDOWN use a normal Play session and Studio's Stop button: Test >
+Clients and Servers has no Stop button and loses output when its session ends.
+
 ## Replication round 1 summary
 
 - **Date:** 2026-11-12 (five passes, closing the replication sections S26–S38).
@@ -106,7 +176,7 @@ RESULT S46:  PASS ... idle(before load) frames=... mean_ms=... | under load ... 
 No `RED ERROR` lines. If S40b or S42b still reports `destroyed=none` in debug, the
 runtime fix is not in the build: rebuild and resync before reading anything else.
 
-**Not verified here:** the Studio run itself; real frame timings (Lune's virtual clock
+**Historical note from this headless follow-up:** the Studio run was not yet verified here; real frame timings (Lune's virtual clock
 gives every frame 33.33 ms, so the Lune S46 numbers prove the plumbing, not the
 performance); and rejoin behaviour beyond what S47 covers.
 
@@ -709,10 +779,9 @@ editor experience.
 
 Prepare once, from the repository root:
 
-```sh
-source tools/env.sh
+```fish
 cargo build -p mint-cli
-export PATH="$CARGO_TARGET_DIR/debug:$PATH"
+fish_add_path (pwd)/target/debug
 mint doctor examples/shop
 mint build examples/shop
 mint check examples/shop
@@ -1740,6 +1809,8 @@ Select-String -Path examples/combat/out/server/server/Enemy.luau -Pattern 'descr
     Select-Object -First 1
 ```
 
+Fish/Linux equivalent for the class-id lookup: `rg -m 1 'describe\(' examples/combat/out/server/server/Enemy.luau`.
+
 **One rule about writes.** The compiler instruments `self.<field>`, and nothing else. A
 write through a loop local (`enemy.hp = 100`) is *aliased*: the collector cannot see
 it, so the auditor reports a desync — correctly, but not what a load test wants to
@@ -1795,7 +1866,7 @@ file's `mode` line is not what decides this session.
 **Attribute:** `ExpectedClients = 2` (the default).
 **Studio:** `Test > Clients and Servers`, **2 players**, **Start**.
 
-Covers S39, S40, S41, S42, S43 (debug half), S45, S47.
+Covers S39, S40, S41, S42, S43 (debug half), S45, S47. The owner reported Session A passing S41, including the alias warning: this also covers the original R2 plan’s S44 auditor intent. The original plan’s S41 late-join check corresponds instead to probe S47, a snapshot stand-in, not an actual rejoin.
 
 ### What you will see while it waits
 
@@ -1922,13 +1993,12 @@ spam, not a leave).
 - **S47 (rejoin)** — wait until the server has printed `READY: 2/2 clients ready` (or
   a `WAITING` line you understand) **before** closing or rejoining a client. Closing
   a client before the run started tests nothing.
-- **S47 cannot cover a true mid-snapshot disconnect.** `Test > Clients and Servers`
-  starts the server and every client together; there is no "disconnect one client
-  while its snapshot is in flight" button. The 520-object world spans 11 chunks, so
-  the client is observably mid-snapshot for many frames — that is the reproducible
-  stand-in. It does **not** cover a real rejoin, a client that dies mid-batch, or a
-  server that drops a player's state between chunks. Record it as covered-by-proxy,
-  not as passed.
+- **S47-style real join/rejoin, optional and unrun:** Studio can add clients at any
+  time. Start the server, add a client during a 520-object snapshot, and separately
+  attempt a same-player leave and rejoin; capture identity, snapshot/Ready and
+  disconnect timings. S47's existing Ready-spam snapshot is not itself proof of
+  rejoin or mid-snapshot disconnect. S47b exercises a self-initiated leave only;
+  server-initiated kick and same-player rejoin remain unverified.
 
 ---
 
@@ -1942,7 +2012,7 @@ compiled code contains).
 ```powershell
 # examples/combat/mint.config
 mode = release
-./target/release/mint build examples/combat
+./target/debug/mint build examples/combat --mode release
 ```
 
 ### Expected
@@ -1980,6 +2050,15 @@ $hits | Format-Table Path, LineNumber, Line -AutoSize
 if ($hits) { "LEAK: debug-only code shipped in release" } else { "clean: no shadow, no auditor state, no creation trace" }
 ```
 
+Fish/Linux equivalent (requires `rg`; inspect `$status`):
+
+```fish
+rg -n -- 'mint:debug|__creationTrace|shadow|dirty = ' examples/combat/out/server/server examples/combat/out/client/client
+if test $status -eq 1
+    echo 'clean: no debug-only class blocks'
+end
+```
+
 **Release** must print `clean:`. **Debug** must print six or more hits. Run it in both
 before trusting it — if it says `clean` in both, the patterns are wrong and the check
 proves nothing.
@@ -1991,6 +2070,8 @@ Select-String -Path examples/combat/out/server/server/StudioProbe.luau -Pattern 
     Measure-Object | Select-Object -ExpandProperty Count
 # expect 3: one per replicated write in Publish (phase, live, ticks)
 ```
+
+Fish/Linux equivalent: `rg -c '__rmark\(self' examples/combat/out/server/server/StudioProbe.luau` (expect 3).
 
 Note the `\(self` — the file also declares the `local __rmark = ...` helper, so a bare
 `__rmark` count is 4. Three in both modes; zero in release would mean the probe's own
@@ -2015,7 +2096,7 @@ state does not replicate.
 
 ```powershell
 # pass 1, as shipped
-./target/release/mint build examples/combat
+./target/debug/mint build examples/combat --mode release
 cd examples/combat && rojo serve studio.project.json
 
 # pass 2 -- native. Add `--!native` to runtime/Replication.luau and rebuild, which is
@@ -2062,14 +2143,35 @@ tracked_players=… syncing_players=… pooled_available=… churned=…`. Each 
 `StudioProbe` singleton is a replicated object). Over the run, roster, live_objects,
 tracked_players and pooled_available must stay flat while `churned` climbs by 10 a second.
 A rising live_objects or pooled_available is a leak. Paste the first and last REGISTRY lines.
-**Status:** the Studio run of 2026-11-04 measured process-wide memory only; these registry
-lines have not been run in Studio yet.
+**Owner-reported registry run:** 6000 churned in 10 minutes; roster=10, live_objects=11
+(including the replicated probe singleton), tracked_players=1, pooled_available=990 flat,
+and client replicas=10 flat. Process memory rose 8–10 MB, noise at this scale; no leak
+was shown. Registry counts are stronger evidence than process memory, not proof of no leaks.
 
 `Churn` creates and destroys through the pool, so a steady climb means a destroyed
 record or replica is still referenced — the registries are arrays plus weak tables, so
 this would be a real leak rather than GC pressure. Do not run this in debug: the shadow
 table doubles the per-object cost and the auditor walks every object every few seconds,
 so the profile is not the one users get.
+
+### S49 — replication measurement (after Round 3)
+
+Rojo-sync `examples/replication-measure/studio.project.json` after building the
+project with `mint build examples/replication-measure` (select debug or release
+as instructed for the session). Use a local server and **two silent clients**.
+The standalone `Measurement` Script waits for both clients' Ready snapshots, then
+prints `S49 ready`, an `S49 idle` row and an `S49 loaded` row. Defaults are 1000
+objects, 3 changing fields, 20 Hz, 20-second windows; set Script attributes
+`Objects`, `Fields` (1–3), `ExpectedClients`, `WindowSeconds` before Play to
+change them. The load begins only after idle and initial creates settle. It cleans
+up afterwards. No paste-in scripts; clients should not print per object.
+
+Record the server and client S49 rows, Studio version, build mode, N/M/client count, server and
+client frame time, and Roblox Developer Console Network send/receive rates for
+idle and loaded windows. Copy the actual values; the estimate excludes engine
+framing/compression and is not a measured byte count. Also record the target
+frame-time and traffic budgets chosen by the owner. This probe is prepared and
+headlessly built/analyzed; **not yet run in Studio**.
 
 ---
 
@@ -2087,7 +2189,7 @@ rather than summarising it. `RESULT` lines are designed to be diffable between r
 
 ## Known gaps, stated so they are not mistaken for passes
 
-- **Per-class replication rate is not implemented.** `@replicated(rate=N)` is parsed and
+- **Historical (superseded in Round 3): per-class replication rate was not implemented.** `@replicated(rate=N)` is parsed and
   recorded, but every class flushes at the server's Heartbeat (D084). S46 therefore
   measures the un-throttled path; do not read it as a rate-limit test.
 - **`stats().batches` counts messages, not ticks.** A "batches per second" figure derived
@@ -2095,7 +2197,229 @@ rather than summarising it. `RESULT` lines are designed to be diffable between r
 - **Ready is limited client-side, not server-side** (`READY_INTERVAL = 3`). S47's spam
   shows the server stays responsive; it does not show a per-player quota, because there
   is none.
-- **S47's rejoin cannot be automated locally** — see the note in session A.
+- **S47-style real join/rejoin is possible locally** by adding clients while the server runs; the optional recipe remains unrun. S47 itself is not a same-player rejoin test.
 - **Not covered by R2 (stated, not passed):** server-initiated kick, network timeouts,
   same-player rejoin, and a recorded `--!native` comparison for S46. S48's memory check is
-  process-wide; the REGISTRY lines are the precise check and are not yet Studio-verified.
+  process-wide; the owner-reported registry counts above remained flat.
+
+
+## Round 3 additional System lifecycle probe — partially unverified
+
+In a disposable place, build a server System and a shared System with yielding
+`_ready`, `on Startup`, `on Heartbeat`, `on Shutdown`, and an `on <signal>` handler.
+Log each callback and its side; include a dependent System and a separate peer.
+Start a server and two clients: verify dependency-ready completion precedes the
+dependent, peers can overlap, and shared Systems initialize independently on both
+sides. Close the server and record reverse-order Shutdown, warnings, elapsed wall
+time and maid disconnection; test a handler that yields longer than a deliberately
+short `shutdownTimeout`. On a client, destroy the generated LocalScript and check
+its managed connection disconnects; separately disconnect the player and observe
+whether `Destroying` is delivered before the client VM exits. Repeat in debug and
+release and paste the output, Studio version and timing. This is a recipe, **not a
+pass**; platform timing and client-disconnect delivery remain unverified.
+
+
+## Round 3 additional replicated System probe — partially unverified
+
+Build a disposable project containing a server `ScoreSystem` with a replicated
+`score` and a client Startup handler that connects `ScoreChanged` and `onReady`
+before reading the value. Start the server and client A, change the score on the
+server, then join client B after the change; change it again. Record Studio version,
+debug/release mode and timestamped server/client output. Each client should print
+one readiness event after the snapshot with its current score, then Changed events
+with the new and old values in order; B's first value should be the late-join score.
+Check an early debug read warns once per field, a debug client write errors at the
+caller, and a release write remains local and is overwritten by the next server
+update. A client must never change the server or the other client. This is an
+unrun recipe, not evidence of engine behavior.
+
+### S50 — Windows native build, paths and watch (deferred; owner no longer on Windows)
+
+This is not a Studio check and is deferred until a Windows owner is available.
+Keep the existing D082/D083 automated regressions green. On a Windows machine, record OS version and versions of Rust, Mint, Rojo, Lune
+and luau-lsp. Follow `docs/WINDOWS.md`: build and check combat, build the Rojo
+place, and inspect generated output paths and LF line endings. Start `mint build
+examples/combat --watch`; edit a source, save via the normal editor (including an
+atomic save), rename it, delete it, and restore it. Record each rebuild/diagnostic,
+whether watch recovers, and any `\\?\` paths. Stop with Ctrl+C, do a clean build,
+and paste the output. Do not claim Windows verification from Linux/WSL alone.
+
+### S51 — Arena singleton and bound-view lockstep (Round 3; owner-verified 2026-11-16)
+
+Build `examples/arena` in the requested mode and Rojo-sync
+`examples/arena/studio.project.json`. On the server `ArenaProbe` Script, set
+`ExpectedClients = 2` for A or `1` for B, and `Only = "S51"` if filtering.
+The probe waits for both Mint startup and clients whose ScoreSystem snapshot and
+frame settle policy are ready; it then uses the existing ProbeProtocol/ProbeBus
+Prepare/Armed/Collect/Result exchange. The server calls the compiled
+`ScoreSystem.AddScore(1)` and the compiled Enemy damage method. Each client reports its new score,
+enemy health, bound view health, readiness, replica count and bound view count. Expected: `RESULT S51: PASS clients=2
+score=<server prior score + 1>` (A), or `clients=1` (B), with each client
+reporting matching score, health decreased by 10, `view_hp=hp` and `replicas=views`; `build=debug runtime_debug=true`
+in A and `build=release runtime_debug=false` in B. Any FAIL includes observed
+and expected values; paste the server `PROBE SUMMARY` and client lines. This
+checks one update and current binding counts, **not** a late join or removal.
+Rojo build, both analyzers and the real-script Lune harness (normal, slow and
+leaving clients; missing-Once and missing-score mutations) pass in debug and
+release. Owner-verified in debug and release on Studio/Vinegar, 2026-11-16.
+
+### S52 — Bound-view cleanup (Round 3; owner-verified 2026-11-16)
+
+Use the same `examples/arena/studio.project.json` as S51. With `Only` empty,
+S52 follows S51; set `Only = "S52"` to run it alone. The server ensures a
+compiled Enemy exists, then calls `WaveSystem.RemoveFirst()` after clients arm.
+Expected: `RESULT S52: PASS clients=2 removal and view cleanup observed` for A,
+or `clients=1` for B. Each client must report the same enemy id with
+`replica_removed=true view_removed=true`; a leaving client yields PARTIAL, not
+PASS. `scripts/check-r9-arena-probe.sh` runs the real scripts in both modes,
+including slow/leaving clients and a mutation that suppresses Destroy. Studio
+results were owner-verified in Studio/Vinegar on 2026-11-16.
+
+### S53 — Singleton late join and Changed order (Round 3; owner-verified 2026-11-16)
+
+Build debug or release, sync `examples/arena/studio.project.json`, set the server
+`ArenaProbe` attributes `ExpectedClients = 2` and `Only = "S53"`. Start a local
+server with client 1 only. Once server Output prints `S53 late-join-ready
+score=<N>: add client 2 now`, add client 2 via Studio's local server controls.
+The server waits for the late client's snapshot and the normal frame-settle
+policy, then arms both clients and increments the singleton through compiled Mint.
+Expected server result: `RESULT S53: PASS clients=2 snapshot=<N> changed=<N+1>`.
+Each client should report `before=<N> after=<N+1> ready=1 events=1 old=<N>
+new=<N+1>` and equal replica/view counts. The explicit `ExpectedClients=1`
+configuration prints SKIP, not PASS. A virtual-clock Lune harness stages an
+actual second client after the update, in both modes; a no-score mutation fails.
+Owner-verified late join on 2026-11-16; see the Round 3 owner results above.
+
+### S54 — Yielding System readiness and shutdown order (Round 3; owner-verified 2026-11-16)
+
+Sync `examples/arena/studio.project.json`; `Only = "S54"` runs this server-only
+check. `ProbeLifecycleBase._ready` yields, then sets `ready`; dependent System
+reads it in its own `_ready`. Expected summary: `RESULT S54: PASS yielding base
+ready before dependent`. Then press **Stop** on the Studio server and capture the
+separate `RESULT S54-SHUTDOWN: PASS dependent,base` line emitted during
+BindToClose, after the summary. A missing line or FAIL is not a pass; record the
+elapsed stop time and any Studio timeout/warnings. The debug/release Lune harness
+runs the generated bootstrap and simulated BindToClose; mutations that suppress
+base readiness or corrupt shutdown order fail. Owner-verified shutdown order on 2026-11-16 using normal Play and Stop. Total
+shutdown time, timeout and client disconnect/cleanup remain unverified.
+
+### S55 — Composition, ownership, interface and component traceback (owner-verified 2026-11-16)
+
+Sync the arena Studio project with `Only = "S55"` or leave `Only` empty. This
+server-only probe instantiates a compiled `ProbeHost`, waits for its ready hooks,
+checks the delegated `Add(4) = 5` and `ProbeContract.is/cast`, deliberately calls
+`ProbeMixin.Explode`, then destroys the host. Expected `RESULT S55: PASS hooks,
+delegate, interface is/cast and component traceback`. The recorded order must be
+`component.init,host.init,component.ready,host.ready,host.destroy,component.destroy,owned.destroy`.
+An intentional `S55 component traceback:` line names the generated ProbeMixin
+module and is not an unexpected error; map its location with `mint map` and expect
+`examples/arena/src/ProbeMixin.mint:14:5`. The debug/release headless harness
+checks the same generated modules, code mapping and negative controls for the
+owned cleanup and component traceback. Owner observed top frame `ProbeMixin:14` on 2026-11-16.
+
+### S56 — Two replication class rates (owner-verified 2026-11-16)
+
+Sync the arena Studio project with `Only = "S56"`, one client minimum (two for
+session A). The server creates one compiled `ProbeFast` at 20 Hz and one
+`ProbeSlow` at 5 Hz; it mutates both every Heartbeat while clients measure for
+four seconds. Expected `RESULT S56: PASS clients=<N> rates=20Hz,5Hz`. Each client
+prints `fast=<F> slow=<S> window_s=4` with F >= 10, S >= 3, and F >= 2*S; these
+are conservative relative checks, not an exact real-network throughput promise.
+The objects are destroyed afterward. The debug/release simulated multi-client
+harness passes, and disabling due-rate filtering fails this specific check.
+The owner observed fast=81/slow=20 in debug and fast=78/slow=20 in release; broader network performance remains unverified.
+
+### S57 — `is` narrowing in generated Studio modules (owner-verified 2026-11-16)
+
+Run the arena probe with `Only` empty: expected `RESULT S57: PASS narrowed host=7
+nil=0`. `ProbeNarrow.Read` contains a strict interface-or-nil test against
+`ProbeHost`; it is compiled into the shadow cast on the same line. Inspect that
+generated module in Studio and map its lines back with `mint map`. Headlessly,
+`check-r9-arena-probe.sh` analyzes the generated module with both solvers,
+whitelisting only the known generated `LocalShadow`; removing the cast produces
+an analyzer TypeError, and a runtime mutation produces S57 FAIL. S57 itself passed in Studio on 2026-11-16; the separate editor/analyzer interaction is not claimed.
+
+### S58/S58I — Arena idle/load measurement (owner-verified 2026-11-16)
+
+Set `Only = "S58"`, `ExpectedClients = 2` and use the release build. The probe
+pauses automatic waves, resets the roster and creates 40 compiled Enemy objects;
+after clients arm it damages all of them every quarter second for the four-second
+measurement window. `RESULT S58: PASS clients=2 population=40` only certifies
+replica/view counts, not a performance budget. Each client must print
+`start=40 replicas=40 views=40`. The server prints `S58 server frames=... avg_ms=...
+max_ms=... objects=40 ops_s=... values_s=... est_bytes_s=... flush_us_s=...`;
+clients print their frame, objects, ops, estimated bytes and apply timing. Record
+numbers alongside Studio Network stats on the same machine, with windows focused
+and output quiet. These are estimates and short-window measurements. The harness
+passes both modes and detects a 39-enemy mutation. Studio/Vinegar measurements
+were owner-reported above, but the 60 Hz cap prevents a true margin measurement.
+S58 is a load probe for the nonvisual D115 skeleton, not a playable wave. The
+separate ten-minute churn is S59/S60; a real playable wave remains deferred.
+
+### S59 — Ten-minute churn (owner-verified data; corrected verdict headless-only)
+
+**S59 owner data verified; corrected verdict headless-only (2026-11-16).**
+The owner observed flat ten-minute registries and S60 PASS, but the old S59
+server criterion falsely failed at 5980 churns and nine samples. See the dated
+results above. The corrected script has not been rerun in Studio.
+
+Set `Only = "S59"`, `ExpectedClients` to the actual client count, and use a
+release build. The server starts after all clients arm, uses `os.clock()` for
+a 600-second window, and accumulates elapsed time at ten churns per second.
+It samples registry counts at the start, each elapsed minute, and at the end;
+it sends those sample requests to clients and only sends Collect after the final
+server sample. Clients report their received samples, then the server cleans up;
+S60 checks baseline counts. Require flat roster, live objects, pool, tracked and
+syncing counts; client replicas=views=10 at every sample; and at least **5700**
+churns (95% of 10/s × 600s). Five percent allows scheduling jitter and a small
+per-operation cost, not an absolute performance budget. Expect `RESULT S59:
+PASS clients=<N> window_s=600 churned=<at least 5700> samples=11`, then S60 PASS
+with server objects/pool restored to baseline and client replicas=views=0.
+Process memory is context, not leak proof. The Lune real-script harness
+reproduced the old failure with 101 ms churn operations, and verifies the fixed
+logic, exact-rate negative control, missing final sample, no-churn and missing
+cleanup in both modes; its virtual clocks are not Studio timing evidence.
+
+### S60 — Post-cleanup registry (owner-verified 2026-11-16)
+
+The owner observed roster=0, live_objects=1, pooled_available=32 and client
+replicas=views=0 after the ten-minute run; S60 PASS. The corrected probe also
+checks that the server returns to its measured pre-run object and pool baseline.
+
+### Round 3 sessions A/B/C — Linux with Vinegar (owner-verified 2026-11-16; corrected S59 verdict headless-only)
+
+From the repo root with the pinned tools on `PATH`, `cargo build -p mint-cli`.
+Build the arena using `target/debug/mint build examples/arena --mode debug` or
+`--mode release` as specified below (replace `target` with `$CARGO_TARGET_DIR` if
+set). Run `rojo serve examples/arena/studio.project.json`, connect the Studio
+Rojo plugin, and sync. In Studio set the server `ArenaProbe` attributes manually;
+Rojo does not set them; re-set them after every Rojo reconnect. Under limited
+RAM, add clients one at a time; lockstep waits indefinitely for the expected
+number. Use Output for server and each client, and preserve the
+whole `PROBE SUMMARY` plus the intentional S55 traceback. Studio runs under
+Vinegar/Wine, so compare idle and loaded on the *same* system; do not compare
+absolute milliseconds with Windows results.
+
+**A — debug, two clients.** Set `Only = ""`, `ExpectedClients = 2`; start a
+local server and two clients. Wait for `build=debug runtime_debug=true`, and for
+`PROBE SUMMARY`. Expect S51, S52, S54–S58 and S58I PASS (S53 and S59/S60 are
+separate runs); client S51/S52/S56/S58 numbers must match their documented
+criteria. S55 intentionally catches and prints a traceback. Stop the server and
+expect `RESULT S54-SHUTDOWN: PASS dependent,base`. Run `Only = "S53"` separately:
+start only client 1, wait for `late-join-ready`, then add client 2 and expect S53
+PASS on both. Missing client, FAIL, PARTIAL or red error is not a pass.
+
+**B — release, one client.** Rebuild release and resync. Set `Only = ""`,
+`ExpectedClients = 1`; expect `build=release runtime_debug=false`, the same
+S51/S52/S54–S58/S58I PASS and S54-SHUTDOWN PASS, all with one client. Scoped
+release grep: `rg -n -g '!**/Mint/**' -- 'mint:debug|__debug = true' examples/arena/out/server examples/arena/out/client examples/arena/out/shared` should have no matches in generated project modules; runtime vendor or shared runtime diagnostics are not evidence of generated debug code. Run S53 only with two clients as in A; it is SKIP with one.
+
+**C — release performance.** Set `Only = "S58"`, `ExpectedClients = 2`. Both
+clients report S58I idle and S58 loaded averages and `loaded_idle_ratio` on the
+same machine, plus counts and replication report. Capture those and Studio
+Network stats; set a budget from measured idle/load data, not an absolute threshold.
+Then set `Only = "S59"`, run the chosen client count for ten minutes and check S59/S60 and
+registry lines as above; compare process memory only as coarse context. The
+current D115 arena is a nonvisual, non-spatial gameplay skeleton: S58/S59 are
+load/churn tests, **not** a playable-wave or anti-cheat test. Full wave play,
+frame/memory comparison and geometry remain deferred until D115 is implemented.

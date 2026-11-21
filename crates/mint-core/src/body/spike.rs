@@ -260,9 +260,6 @@ impl Visitor for ResolverCollector {
     }
 
     fn visit_function_body(&mut self, body: &ast::FunctionBody) {
-        let Some((block_start, _block_end)) = range_of(body.block()) else {
-            return;
-        };
         let activation = body
             .parameters_parentheses()
             .tokens()
@@ -271,6 +268,7 @@ impl Visitor for ResolverCollector {
             .end_position()
             .bytes();
         let end = body.end_token().token().end_position().bytes();
+        let block_start = range_of(body.block()).map_or(activation, |(start, _)| start);
         let scope = Some((activation.min(block_start), end));
         for parameter in body.parameters().iter() {
             if let ast::Parameter::Name(token) = parameter {
@@ -579,6 +577,8 @@ pub struct ResolveContext<'a> {
     pub private_methods: &'a [String],
     pub static_fields: &'a [String],
     pub static_methods: &'a [String],
+    /// Names that may be referenced as locals but cannot be shadowed by body bindings.
+    pub reserved_bindings: &'a [String],
     pub file_locals: &'a [String],
     pub known_globals: &'a [String],
     pub class_name: &'a str,
@@ -667,6 +667,10 @@ pub fn resolve_body_with_context_edits(
             || private_set.contains(name)
             || static_field_set.contains(name)
             || static_method_set.contains(name)
+            || context
+                .reserved_bindings
+                .iter()
+                .any(|reserved| reserved == name)
         {
             diagnostics.push(ResolveDiagnostic { code: "MINT0311", location: binding.location.clone(),
                 message: format!("Mint forbids {} '{}' from shadowing class member '{}'; rename the binding or use the member directly",binding.kind,name,name) });
@@ -1101,4 +1105,301 @@ pub fn free_references(
         }
     }
     Ok(unique.into_values().collect())
+}
+
+/// Locate safe statement-branch narrowing insertions in a preprocessed body.
+/// All assignments in nested closures/blocks count conservatively: introducing a
+/// shadow when a closure writes the outer binding would change program behavior.
+pub(crate) fn narrowing_edits(
+    lowered: &crate::body::prepass::Prepass,
+    params: &[ParamSpec],
+    types: &[&str],
+) -> (Vec<crate::body::prepass::Edit>, Vec<usize>) {
+    use full_moon::ast::{Assignment, Block, CompoundAssignment, Expression, If, Var};
+    #[derive(Default)]
+    struct Scan {
+        branches: Vec<(usize, usize, usize, usize)>,
+        writes: Vec<(String, usize)>,
+    }
+    fn branch(
+        out: &mut Vec<(usize, usize, usize, usize)>,
+        condition: &Expression,
+        then_token: &TokenReference,
+        block: &Block,
+    ) {
+        if let (Some((start, end)), Some((_, block_end))) = (range_of(condition), range_of(block)) {
+            out.push((
+                start,
+                end,
+                then_token.token().end_position().bytes(),
+                block_end,
+            ));
+        }
+    }
+    impl Visitor for Scan {
+        fn visit_if(&mut self, node: &If) {
+            branch(
+                &mut self.branches,
+                node.condition(),
+                node.then_token(),
+                node.block(),
+            );
+            for other in node.else_if().into_iter().flatten() {
+                branch(
+                    &mut self.branches,
+                    other.condition(),
+                    other.then_token(),
+                    other.block(),
+                );
+            }
+        }
+        fn visit_assignment(&mut self, node: &Assignment) {
+            for var in node.variables() {
+                if let Var::Name(name) = var {
+                    self.writes.push((
+                        name.token().to_string(),
+                        name.token().start_position().bytes(),
+                    ));
+                }
+            }
+        }
+        fn visit_function_declaration(&mut self, node: &ast::FunctionDeclaration) {
+            let name = node.name();
+            if name.names().len() == 1 && name.method_name().is_none() {
+                if let Some(token) = name.names().iter().next() {
+                    self.writes.push((
+                        token.token().to_string(),
+                        token.token().start_position().bytes(),
+                    ));
+                }
+            }
+        }
+        fn visit_compound_assignment(&mut self, node: &CompoundAssignment) {
+            if let Var::Name(name) = node.lhs() {
+                self.writes.push((
+                    name.token().to_string(),
+                    name.token().start_position().bytes(),
+                ));
+            }
+        }
+    }
+    let header = format!(
+        "local function __mint_body({}) ",
+        params
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let wrapped = format!("{header}{}\nend\n", lowered.text);
+    let Ok(ast) = parse(&wrapped) else {
+        return (vec![], vec![]);
+    };
+    let mut collector = ResolverCollector::default();
+    collector.visit_ast(&ast);
+    let mut scan = Scan::default();
+    scan.visit_ast(&ast);
+    let mut edits = Vec::new();
+    let mut warnings = Vec::new();
+    for (start, end, insert, block_end) in scan.branches {
+        let Some(relative) = start.checked_sub(header.len()) else {
+            continue;
+        };
+        let original_start = lowered.original_offset(relative);
+        let Some(is_edit) = lowered
+            .stages
+            .first()
+            .and_then(|stage| stage.iter().find(|e| e.start == original_start))
+        else {
+            continue;
+        };
+        let Some((class, operand)) = is_edit.replacement.split_once(".is(") else {
+            continue;
+        };
+        let Some(name) = operand.strip_suffix(')') else {
+            continue;
+        };
+        if !crate::config::valid_identifier(name)
+            || !types.contains(&class)
+            || wrapped[start..end] != is_edit.replacement
+        {
+            continue;
+        }
+        let local = collector.bindings.iter().any(|b| {
+            b.name == name
+                && b.scope_start <= start
+                && start <= b.scope_end
+                && b.activation <= start
+        });
+        let type_shadowed = collector.bindings.iter().any(|b| {
+            b.name == class
+                && b.scope_start <= start
+                && start <= b.scope_end
+                && b.activation <= start
+        });
+        if !local || type_shadowed {
+            continue;
+        }
+        if scan
+            .writes
+            .iter()
+            .any(|(n, pos)| n == name && insert <= *pos && *pos <= block_end)
+        {
+            warnings.push(original_start);
+        } else if let Some(pos) = insert.checked_sub(header.len()) {
+            edits.push(crate::body::prepass::Edit {
+                start: pos,
+                end: pos,
+                replacement: format!(" local {name} = {name} :: {class};"),
+            });
+        }
+    }
+    edits.sort_by_key(|e| e.start);
+    (edits, warnings)
+}
+
+/// Syntactically visible external field assignments, retaining receiver binding
+/// types. Unknown receiver types are not errors: callers may issue a warning.
+pub(crate) fn external_field_writes(
+    body: &str,
+    params: &[crate::schema::Parameter],
+) -> Vec<(usize, String, String, Option<String>)> {
+    use full_moon::ast::{Assignment, CompoundAssignment, Index, Prefix, Suffix, Var};
+    #[derive(Default)]
+    struct Scan {
+        writes: Vec<(usize, String, String)>,
+        types: BTreeMap<usize, String>,
+    }
+    impl Scan {
+        fn inspect(&mut self, var: &Var) {
+            let Var::Expression(expr) = var else { return };
+            let Prefix::Name(root) = expr.prefix() else {
+                return;
+            };
+            let receiver = root.token().to_string();
+            if receiver == "self" {
+                return;
+            }
+            let Some(Suffix::Index(index)) = expr.suffixes().next() else {
+                return;
+            };
+            let field = match index {
+                Index::Dot { name, .. } => name.token().to_string(),
+                Index::Brackets { expression, .. } => match expression.as_ref() {
+                    ast::Expression::String(token) => match token.token().token_type() {
+                        full_moon::tokenizer::TokenType::StringLiteral { literal, .. }
+                            if !literal.contains('\\') =>
+                        {
+                            literal.to_string()
+                        }
+                        _ => return,
+                    },
+                    _ => return,
+                },
+                _ => return,
+            };
+            self.writes
+                .push((root.token().start_position().bytes(), receiver, field));
+        }
+    }
+    impl Visitor for Scan {
+        fn visit_assignment(&mut self, node: &Assignment) {
+            for var in node.variables() {
+                self.inspect(var);
+            }
+        }
+        fn visit_compound_assignment(&mut self, node: &CompoundAssignment) {
+            self.inspect(node.lhs());
+        }
+        fn visit_local_assignment(&mut self, node: &ast::LocalAssignment) {
+            for (name, spec) in node.names().iter().zip(node.type_specifiers()) {
+                if let Some(spec) = spec {
+                    self.types.insert(
+                        name.token().start_position().bytes(),
+                        spec.type_info().to_string().trim().to_owned(),
+                    );
+                }
+            }
+        }
+    }
+    let header = format!(
+        "local function __mint_body({}) ",
+        params
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let wrapped = format!("{header}{body}\nend\n");
+    let Ok(ast) = parse(&wrapped) else {
+        return vec![];
+    };
+    let mut collector = ResolverCollector::default();
+    collector.visit_ast(&ast);
+    let mut scan = Scan::default();
+    scan.visit_ast(&ast);
+    let mut out = Vec::new();
+    for (pos, receiver, field) in scan.writes {
+        let binding = collector
+            .bindings
+            .iter()
+            .filter(|b| {
+                b.name == receiver
+                    && b.scope_start <= pos
+                    && pos <= b.scope_end
+                    && b.activation <= pos
+            })
+            .max_by_key(|b| (b.scope_start, b.activation));
+        let ty = binding.and_then(|b| {
+            if b.kind == "parameter" && b.token_start < header.len() {
+                params
+                    .iter()
+                    .find(|p| p.name == receiver)
+                    .and_then(|p| p.type_name.clone())
+            } else {
+                scan.types.get(&b.token_start).cloned()
+            }
+        });
+        if let Some(offset) = pos.checked_sub(header.len()) {
+            out.push((offset, receiver, field, ty));
+        }
+    }
+    out.sort_by_key(|entry| entry.0);
+    out
+}
+
+#[cfg(test)]
+mod narrowing_tests {
+    use super::*;
+    #[test]
+    fn unsafe_and_unavailable_narrowing_is_skipped() {
+        let body = "\nif x is Enemy then\n local f = function() x += 1 end\nend\nif x is Replica then print(x) end\nif y is Enemy then print(y) end\n";
+        let lowered =
+            crate::body::prepass::transform(std::path::Path::new("a.mint"), body, body, 0).unwrap();
+        let params = [ParamSpec {
+            name: "x".into(),
+            source_location: None,
+        }];
+        let (edits, warnings) = narrowing_edits(&lowered, &params, &["Enemy"]);
+        assert!(edits.is_empty());
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn recognizes_scoped_is_and_rejects_writes_and_ordinary_calls() {
+        let body = "\nif x is Enemy then\n print(x)\nelseif x is Damageable then\n x = nil\nend\nif Enemy.is(x) then print(x) end\nif y is Enemy then print(y) end\n";
+        let mut lowered =
+            crate::body::prepass::transform(std::path::Path::new("a.mint"), body, body, 0).unwrap();
+        let params = [ParamSpec {
+            name: "x".into(),
+            source_location: None,
+        }];
+        let (edits, warnings) = narrowing_edits(&lowered, &params, &["Enemy", "Damageable"]);
+        assert_eq!(edits.len(), 1, "{edits:?}");
+        assert_eq!(warnings.len(), 1);
+        lowered.append_edits(edits);
+        assert!(lowered.text.contains("then local x = x :: Enemy;"));
+        assert!(!lowered.text.contains("local x = x :: Damageable"));
+        assert_eq!(lowered.text.lines().count(), body.lines().count());
+    }
 }

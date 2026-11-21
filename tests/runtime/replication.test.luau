@@ -80,7 +80,7 @@ end
 -- its own `require`, `script`, `warn` and `task`, so module state cannot leak
 -- between cases and every warning can be captured.
 local function loadRuntime(isServer, debug)
-    local state = { warnings = {}, fired = {} }
+    local state = { warnings = {}, fired = {}, reports = {}, now = 0 }
     local Services = (function()
         local chunk = assert(loadstring(fs.readFile("runtime/Services.luau"), "@Services"))
         setfenv(chunk, setmetatable({}, { __index = getfenv() }))
@@ -122,7 +122,13 @@ local function loadRuntime(isServer, debug)
         table.insert(state.warnings, message)
     end
     local Replication = (function()
-        local chunk = assert(loadstring(fs.readFile("runtime/Replication.luau"), "@Replication"))
+        local runtimeText = fs.readFile("runtime/Replication.luau")
+        if process.env.MINT_SINGLETON_E2E_MUTATION == "duplicate-changed" then
+            local count
+            runtimeText, count = string.gsub(runtimeText, 'if signal and %(type%(new%) == "table" or previous ~= new%) then', 'if signal then')
+            assert(count == 1, "duplicate Changed mutation applies")
+        end
+        local chunk = assert(loadstring(runtimeText, "@Replication"))
         setfenv(chunk, setmetatable({
             script = { Parent = { Services = "Services", Signal = "Signal" } },
             -- `Replication` requires `Services` and `Signal` (the replica facade's
@@ -174,6 +180,8 @@ local function loadRuntime(isServer, debug)
                 assert(false, "unexpected require " .. name)
             end,
             task = Task,
+            time = function() return state.now end,
+            print = function(message) table.insert(state.reports, message) end,
             warn = warnFn,
             -- Lune has no Instance global; the fake tree is what the runtime
             -- parents its remote into.
@@ -187,8 +195,8 @@ local function loadRuntime(isServer, debug)
     -- Let tests reach the remote and fire the flush by hand; the Heartbeat
     -- callback list is what the runtime registered.
     state.replicatedStorage = ReplicatedStorage
-    state.flush = function()
-        for _, callback in heartbeatCallbacks do callback() end
+    state.flush = function(dt)
+        for _, callback in heartbeatCallbacks do callback(dt or 0.05) end
     end
     state.remote = function()
         local folder = ReplicatedStorage:FindFirstChild("MintRemotes")
@@ -660,6 +668,26 @@ do
     check(Replication.getById(1) == nil, "debug: the replica is gone from getById")
 end
 
+print("Replica signals support Once and cancellation for Trove")
+for _, debugMode in { false, true } do
+    local Replication = loadRuntime(false, debugMode)
+    Replication.reset(); Replication.describe(7, "Enemy", { "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    Replication.apply({ 1, 7, 1, 1, 0, 100 })
+    local replica = Replication.getById(1)
+    local changes, cancelled, destroyed = 0, 0, 0
+    replica.HpChanged:Once(function() changes += 1 end)
+    local connection = replica.HpChanged:Once(function() cancelled += 1 end)
+    connection:Disconnect()
+    replica.Destroyed:Once(function() destroyed += 1 end)
+    Replication.apply({ 2, 1, 1, 0, 90 })
+    Replication.apply({ 2, 1, 1, 0, 80 })
+    Replication.apply({ 3, 1 })
+    equal(changes, 1, "Once receives only the first change")
+    equal(cancelled, 0, "disconnected Once receives nothing")
+    equal(destroyed, 1, "Destroyed Once fires")
+end
+
 print("P4: Destroyed and per-field Changed reach their handlers")
 do
     -- Both of these were documented and both were silently dead: `Destroyed`
@@ -808,6 +836,48 @@ do
     end
 end
 
+-- Round 3 design spike: separately compiled component-like functions cannot
+-- know a host's field bit. Exercise the actual runtime in both modes, not a
+-- substitute implementation. These are hand-written Luau models, not compiler
+-- coverage of the still-unimplemented component syntax.
+print("R3 spike: required host function instruments writes; direct writes do not")
+for _, isDebug in { false, true } do
+    local Replication, env = loadRuntime(true, isDebug)
+    Replication.reset()
+    Replication.setDebug(isDebug)
+    Replication.describe(770, "SpikeEnemy", { "position", "hp" }, 20)
+    Replication.start({ folder = "MintRemotes", chunk = 50 })
+    local class = { __repId = 770, __repName = "SpikeEnemy" }
+    local mark = Replication.mark(class)
+    local object = setmetatable({ position = 0, hp = 100 }, class)
+    Replication.register(object)
+    local remote = env.replicatedStorage.children[1].children[1]
+    local player = {} -- retained: runtime player keys are weak
+    remote.onServerEvent(player)
+    Replication.flush()
+    local function hostDamage(amount)
+        object.hp -= amount
+        mark(object, 1) -- host knows hp is bit 1, not bit 0
+    end
+    local function componentDamage(requiredHostFunction, amount)
+        requiredHostFunction(amount)
+    end
+    local before = #remote.sent
+    componentDamage(hostDamage, 20)
+    Replication.flush()
+    equal(#remote.sent, before + 1, "host function sends an update in debug=" .. tostring(isDebug))
+    local ops = remote.sent[#remote.sent].ops
+    equal(ops[1], 2, "host function produces UPDATE")
+    equal(ops[3], 2, "host function marks the host-specific hp bit")
+    equal(ops[5], 80, "host function sends new hp")
+    -- Negative control: a component assigning the field directly produces no
+    -- Update. In release there is no debug auditor to warn about the desync.
+    before = #remote.sent
+    object.hp = 70
+    Replication.flush()
+    equal(#remote.sent, before, "uninstrumented component-like write sends no update")
+end
+
 -- Opt-in: `MINT_BENCH=1 tools/lune run tests/runtime/replication.test.luau`. Times the
 -- server's `Replication.flush()` alone (os.clock, CPU time) with every object dirty,
 -- which is the case S46 drives: 20 passes a second over 1000 objects. Not a gate:
@@ -916,6 +986,595 @@ do
     server.flush()
     check(sentTo.Alice == aliceBefore, "nothing is sent to the player who left, got " .. (sentTo.Alice - aliceBefore) .. " more")
     check(sentTo.Bob > bobBefore, "the player who stayed still receives updates after the leave")
+end
+
+print("R3 singleton registration reserves stable, disjoint identities")
+for _, isDebug in { false, true } do
+    local runtime = loadRuntime(true, isDebug)
+    runtime.reset()
+    runtime.setDebug(isDebug)
+    runtime.describe(7, "World", { "score" }, 20)
+    runtime.describe(8, "Enemy", { "hp" }, 20)
+    local world = { score = 1 }
+    equal(runtime.registerSingleton(7, world), 4294967303, "fixed singleton id")
+    equal(runtime.registerSingleton(7, world), 4294967303, "idempotent singleton registration")
+    local enemy = setmetatable({ hp = 5 }, { __repId = 8 })
+    runtime.register(enemy)
+    equal(enemy.__mintReplicated, 1, "singleton does not consume instance id")
+    check(not pcall(runtime.registerSingleton, 7, {}), "duplicate singleton is rejected")
+    check(not pcall(runtime.registerSingleton, 4294967296, {}), "class key range is enforced")
+    check(not pcall(runtime.unregister, world), "singleton cannot be unregistered")
+    runtime.reset()
+    runtime.describe(7, "World", { "score" }, 20)
+    equal(runtime.registerSingleton(7, {}), 4294967303, "reset preserves deterministic id")
+end
+
+print("R3 singleton snapshots lead and survive pre-flush joins")
+for _, isDebug in { false, true } do
+    local server, env = loadRuntime(true, isDebug)
+    server.reset()
+    server.describe(8, "Enemy", { "hp" }, 20)
+    server.describe(7, "World", { "score" }, 20)
+    server.describe(9, "Clock", { "tick" }, 20)
+    server.start({ chunk = 1 })
+    local enemy = setmetatable({ hp = 3 }, { __repId = 8 })
+    server.register(enemy)
+    server.flush() -- ordinary snapshot material
+    local world, clock = { score = 1 }, { tick = 2 }
+    local wid = server.registerSingleton(7, world)
+    local cid = server.registerSingleton(9, clock)
+    local mark = server.mark({ __repId = 7 })
+    local remote = env.remote()
+    local a, b = {}, {}
+    remote.onServerEvent(a)
+    remote.onServerEvent(b)
+    remote.onServerEvent(a) -- Ready retries must not restart a singleton snapshot
+    equal(#remote.sent, 2, "duplicate Ready does not restart snapshot")
+    equal(remote.sent[1].ops[3], wid, "first snapshot starts with singleton")
+    equal(remote.sent[2].ops[3], wid, "second client also sees singleton first")
+    world.score = 10
+    mark(world, 0)
+    server.flush() -- snapshot must not suppress this intervening change
+    env.flush() -- second singleton chunk
+    env.flush() -- ordinary object chunk and done
+    for _, player in { a, b } do
+        local creates, updates, seen = {}, 0, {}
+        for _, msg in remote.sent do
+            if msg.player == player then
+                local ops = msg.ops
+                local i = 1
+                while i <= #ops do
+                    local op = ops[i]
+                    if op == 1 then
+                        local id, mask, nilmask = ops[i+2], ops[i+3], ops[i+4]
+                        creates[id] = (creates[id] or 0) + 1
+                        table.insert(seen, id)
+                        i += 5 + (if bit32.band(mask, bit32.bnot(nilmask)) ~= 0 then 1 else 0)
+                    elseif op == 2 then
+                        if ops[i+1] == wid and ops[i+4] == 10 then updates += 1 end
+                        i += 5
+                    elseif op == 4 then i += 1
+                    else error("unexpected test op " .. tostring(op)) end
+                end
+            end
+        end
+        equal(creates[wid], 1, "world Create exactly once")
+        equal(creates[cid], 1, "clock Create exactly once")
+        equal(seen[1], wid, "world precedes ordinary objects")
+        equal(seen[2], cid, "clock precedes ordinary objects")
+        equal(seen[3], enemy.__mintReplicated, "ordinary snapshot follows singleton snapshots")
+        equal(updates, 1, "intervening singleton write is delivered as update")
+    end
+end
+
+print("R3 singleton wire reaches independent clients and a late joiner")
+for _, isDebug in { false, true } do
+    local server, env = loadRuntime(true, isDebug)
+    server.reset()
+    server.describe(7, "World", { "score" }, 20)
+    server.describe(9, "Clock", { "tick" }, 20)
+    server.start({ chunk = 1 })
+    local world, clock = { score = 1 }, { tick = 2 }
+    local wid = server.registerSingleton(7, world)
+    local cid = server.registerSingleton(9, clock)
+    local markWorld, markClock = server.mark({ __repId = 7 }), server.mark({ __repId = 9 })
+    local remote = env.remote()
+    local clients, arrivals = {}, {}
+    remote.FireClient = function(_, player, ops)
+        table.insert(arrivals[player], table.clone(ops))
+        clients[player].apply(ops)
+    end
+    local alice, bob, late = {}, {}, {}
+    for _, player in { alice, bob, late } do
+        local client = loadRuntime(false, isDebug)
+        client.reset()
+        client.describe(7, "World", { "score" }, 20)
+        client.describe(9, "Clock", { "tick" }, 20)
+        clients[player], arrivals[player] = client, {}
+    end
+    remote.onServerEvent(alice)
+    remote.onServerEvent(bob)
+    world.score = 10
+    clock.tick = 20
+    markWorld(world, 0)
+    markClock(clock, 0)
+    server.flush()
+    env.flush() -- pending Clock snapshots capture its latest value
+    for _, player in { alice, bob } do
+        equal(clients[player].getById(wid).score, 10, "pre-flush write reaches client")
+        equal(clients[player].getById(cid).tick, 20, "pending singleton snapshot is current")
+        equal(arrivals[player][1][3], wid, "first singleton arrives first")
+    end
+    world.score = 30
+    markWorld(world, 0)
+    server.flush()
+    remote.onServerEvent(late)
+    env.flush()
+    equal(clients[late].getById(wid).score, 30, "late join gets current singleton")
+    equal(clients[late].getById(cid).tick, 20, "late join gets both singletons")
+    equal(arrivals[late][1][3], wid, "late join starts with singleton")
+    for _, player in { alice, bob } do
+        equal(clients[player].getById(wid).score, 30, "existing client gets update")
+    end
+end
+
+print("R3 manual debug activation establishes singleton audit baseline")
+do
+    local server = loadRuntime(true, false)
+    server.reset()
+    server.setDebug(false)
+    server.describe(11, "LateDebug", { "score" }, 20)
+    local object = { score = 1 }
+    server.registerSingleton(11, object)
+    server.setDebug(true)
+    object.score = 2
+    equal(server.audit(), 1, "late debug activation audits registered singleton")
+end
+
+print("R3 singleton facade exists before start and signals after snapshot")
+for _, isDebug in { false, true } do
+    local client, env = loadRuntime(false, isDebug)
+    client.reset()
+    client.setDebug(isDebug)
+    client.describe(7, "World", { "score", "name" }, 20)
+    local facade = client.singleton(7, { score = 5 }, isDebug)
+    check(facade == client.singleton(7, {}, isDebug), "singleton facade is stable")
+    local events = {}
+    check(type(facade.isReady) == "function" and type(facade.onReady) == "function", "readiness API exists before start")
+    check(facade.ScoreChanged ~= nil and facade.NameChanged ~= nil, "all signals exist before start")
+    check(not facade.isReady(), "facade is not initially ready")
+    equal(facade.score, 5, "constant default is visible before readiness")
+    equal(facade.score, 5, "repeated early read preserves default")
+    equal(facade.name, nil, "nonconstant default is nil before readiness")
+    equal(#env.warnings, if isDebug then 2 else 0, "early read warns once per field only in debug")
+    facade.onReady(function() table.insert(events, "ready:" .. tostring(facade.score)) end)
+    facade.ScoreChanged:Connect(function(new, old) table.insert(events, "score:" .. tostring(new) .. ":" .. tostring(old)) end)
+    local ok = pcall(function() facade.score = 99 end)
+    equal(ok, not isDebug, "debug guards direct write and release is local-only")
+    client.start({ chunk = 1 }) -- Startup subscriptions were connected above
+    local id = 4294967303
+    client.apply({ 1, 7, id, 3, 2, 10 })
+    check(not facade.isReady(), "Create alone is not whole-snapshot readiness")
+    equal(facade.score, 10, "Create replaces local default or release-only write")
+    client.apply({ 4 })
+    check(facade.isReady(), "snapshot completion sets readiness")
+    equal(table.concat(events, ","), "ready:10", "onReady fires after initial fields are applied")
+    client.apply({ 2, id, 1, 0, 12 })
+    equal(facade.score, 12, "facade reflects update")
+    equal(table.concat(events, ","), "ready:10,score:12:10", "Changed follows onReady with new and old")
+    local called = false
+    facade.onReady(function() called = true end)
+    check(called, "late onReady subscriber runs immediately")
+end
+
+if process.env.MINT_SINGLETON_PROJECT then
+    print("R3 generated server singleton writes use actual runtime")
+    local dir = process.env.MINT_SINGLETON_PROJECT
+    local isDebug = process.env.MINT_SINGLETON_MODE == "debug"
+    local server, env = loadRuntime(true, false)
+    server.reset()
+    server.setDebug(false) -- generated debug System must enable auditing before registration
+    local worldText = fs.readFile(dir .. "/out/server/World.luau")
+    local workerText = fs.readFile(dir .. "/out/server/Worker.luau")
+    local mutation = process.env.MINT_SINGLETON_MUTATION
+    if mutation == "server-debug" then
+        local count
+        worldText, count = string.gsub(worldText, "__mint_Rep%.setDebug%(true%); ", "", 1)
+        assert(count == 1, "server debug mutation applies")
+    end
+    if mutation == "own" or mutation == "cross" or mutation == "explicit" then
+        local text = if mutation ~= "cross" then worldText else workerText
+        local count
+        local bit = if mutation == "explicit" then "1" else "0"
+        if mutation == "explicit" then
+            text, count = string.gsub(text, "do %(%s*World%s*::%s*any%s*%)%.__mint_repmark%(World,%s*1%) end\nend", "do tostring(World) end\nend", 1)
+        else
+            text, count = string.gsub(text, "%(%s*World%s*::%s*any%s*%)%.__mint_repmark%(World,%s*" .. bit .. "%)", "tostring(World)")
+        end
+        assert(count == 1, "mark mutation must replace exactly one generated write")
+        if mutation ~= "cross" then worldText = text else workerText = text end
+    end
+    local worldChunk = assert(loadstring(worldText, "@World.generated"))
+    setfenv(worldChunk, setmetatable({ require = function(path)
+        if string.find(path, "Replication", 1, true) then return server end
+        if string.find(path, "Signal", 1, true) then return env.signal end
+        error("unexpected World require: " .. path)
+    end }, { __index = getfenv() }))
+    local World = worldChunk()
+    equal(server.isDebug(), isDebug, "generated server configures debug before registration")
+    equal(World.score, 2, "generated singleton init ran before replication start")
+    equal(World.__mintReplicated, 4294967296 + 3714116915, "generated singleton has reserved id")
+    server.start({ chunk = 50, audit = 0 })
+    server.flush()
+    local player = {}
+    local remote = env.remote()
+    remote.onServerEvent(player)
+    local client = loadRuntime(false, isDebug)
+    client.reset()
+    client.describe(3714116915, "World", { "score", "items" }, 20)
+    for _, msg in remote.sent do client.apply(msg.ops) end
+    local replica = client.getById(World.__mintReplicated)
+    equal(replica.score, 2, "generated singleton snapshot contains _init write")
+    local signalCount = 0
+    World.ScoreChanged:Connect(function() signalCount += 1 end)
+    local before = #remote.sent
+    World.Add()
+    server.flush()
+    equal(#remote.sent, before + 1, "own System write sends update")
+    local own = remote.sent[#remote.sent].ops
+    equal(own[3], 3, "own scalar and table fields both marked")
+    client.apply(own)
+    equal(replica.score, 3, "own scalar write arrives on client")
+    local workerChunk = assert(loadstring(workerText, "@Worker.generated"))
+    setfenv(workerChunk, setmetatable({ require = function(path)
+        if string.find(path, "World", 1, true) then return World end
+        if string.find(path, "Object", 1, true) then return { Destroy = function() end, HasTag = function() end } end
+        error("unexpected Worker require: " .. path)
+    end }, { __index = getfenv() }))
+    local Worker = workerChunk()
+    before = #remote.sent
+    Worker.Run()
+    server.flush()
+    equal(#remote.sent, before + 1, "cross-class write sends update")
+    local cross = remote.sent[#remote.sent].ops
+    equal(cross[3], 3, "cross scalar and table fields both marked")
+    client.apply(cross)
+    equal(replica.score, 5, "cross scalar write arrives on client")
+    equal(signalCount, 2, "reactive and replication instrumentation both run")
+    before = #remote.sent
+    Worker.Shadow()
+    server.flush()
+    equal(#remote.sent, before, "lexically shadowed World does not mark singleton")
+    World.AliasWrite()
+    server.flush()
+    equal(#remote.sent, before + 1, "explicit replicate marks aliased table write")
+    local helperText = fs.readFile(dir .. "/out/server/Helper.luau")
+    if mutation == "system" then
+        local count
+        helperText, count = string.gsub(helperText, "%(%s*World%s*::%s*any%s*%)%.__mint_repmark%(World,%s*0%)", "tostring(World)")
+        assert(count == 1, "System marker mutation must apply")
+    end
+    local helperChunk = assert(loadstring(helperText, "@Helper.generated"))
+    setfenv(helperChunk, setmetatable({ require = function(path)
+        if string.find(path, "World", 1, true) then return World end
+        error("unexpected Helper require: " .. path)
+    end }, { __index = getfenv() }))
+    local Helper = helperChunk()
+    before = #remote.sent
+    Helper.Run()
+    server.flush()
+    equal(#remote.sent, before + 1, "cross-System write sends update")
+    World.score = 42 -- alias/dynamic write: no generated marker
+    equal(server.audit(), if isDebug then 1 else 0, "debug auditor catches uninstrumented singleton alias write")
+end
+
+if process.env.MINT_SINGLETON_PROJECT then
+    print("R3 generated client Startup uses singleton facade before Replication.start")
+    local dir = process.env.MINT_SINGLETON_PROJECT
+    local isDebug = process.env.MINT_SINGLETON_MODE == "debug"
+    local mutation = process.env.MINT_SINGLETON_MUTATION
+    local facadeText = fs.readFile(dir .. "/out/shared/WorldReplica.luau")
+    if mutation == "facade-spec" then
+        local count
+        facadeText, count = string.gsub(facadeText, "Replication%.describe%([^\n]*%)", "-- omitted descriptor")
+        assert(count == 1, "descriptor mutation applies")
+    elseif mutation == "facade-default" then
+        local count
+        facadeText, count = string.gsub(facadeText, '%["score"%] = 1', '["score"] = 123')
+        assert(count == 1, "default mutation applies")
+    elseif mutation == "facade-protection" then
+        local count
+        if isDebug then facadeText, count = string.gsub(facadeText, "}, true%)", "}, false)")
+        else facadeText, count = string.gsub(facadeText, "}, false%)", "}, true)") end
+        assert(count == 1, "facade protection mutation applies")
+    end
+    for _, label in { "first", "late" } do
+        local client, env = loadRuntime(false, isDebug)
+        client.reset()
+        client.setDebug(isDebug)
+        local token = {}
+        local game = { GetService = function(_, name)
+            assert(name == "ReplicatedStorage")
+            return { Shared = { Mint = { Replication = token } } }
+        end }
+        local facadeChunk = assert(loadstring(facadeText, "@WorldReplica.generated"))
+        setfenv(facadeChunk, setmetatable({ game = game, require = function(path)
+            assert(path == token, "facade requires actual runtime")
+            return client
+        end }, { __index = getfenv() }))
+        local World = facadeChunk() -- spec and API are established here
+        local hudChunk = assert(loadstring(fs.readFile(dir .. "/out/client/Hud.luau"), "@Hud.generated"))
+        setfenv(hudChunk, setmetatable({ require = function(path)
+            assert(string.find(path, "WorldReplica", 1, true), "Hud requires replica facade")
+            return World
+        end }, { __index = getfenv() }))
+        local Hud = hudChunk()
+        Hud.__mint_phase_Startup() -- explicitly before client.start
+        equal(Hud.initial, 1, label .. " Startup sees literal default")
+        check(not Hud.ready and not World.isReady(), label .. " Startup connects readiness before start")
+        check(World.ScoreChanged ~= nil and World.ItemsChanged ~= nil, label .. " eager field signals")
+        equal(World.items, nil, label .. " nonconstant table default is nil")
+        local assignment = assert(loadstring("return function(f)\n f.score = 99\nend", "@FacadeCaller"))()
+        local ok, issue = pcall(assignment, World)
+        equal(ok, not isDebug, label .. " generated facade debug/write policy")
+        if isDebug then check(string.find(tostring(issue), "FacadeCaller:2", 1, true) ~= nil, "debug guard points at caller line") end
+        client.start({ chunk = 1 })
+        client.apply({ 1, 3714116915, 4294967296 + 3714116915, 3, 0, 7, { 8 } })
+        check(not World.isReady() and not Hud.ready, label .. " no readiness before snapshot done")
+        client.apply({ 4 })
+        check(World.isReady() and Hud.ready, label .. " generated Startup onReady ran after snapshot")
+        equal(World.score, 7, label .. " generated facade receives snapshot")
+        client.apply({ 2, 4294967296 + 3714116915, 1, 0, 9 })
+        equal(World.score, 9, label .. " generated facade receives update")
+        equal(Hud.latest, 9, label .. " generated Startup Changed callback receives new")
+        equal(Hud.previous, 7, label .. " generated Startup Changed callback receives old")
+        local called = false
+        World.onReady(function() called = true end)
+        check(called, label .. " late subscriber is invoked")
+    end
+end
+
+if process.env.MINT_SINGLETON_E2E == "1" then
+    print("R3 generated server and two generated clients over one transport")
+    local dir = assert(process.env.MINT_SINGLETON_PROJECT)
+    local isDebug = process.env.MINT_SINGLETON_MODE == "debug"
+    local server, serverEnv = loadRuntime(true, false)
+    server.reset()
+    local worldText = fs.readFile(dir .. "/out/server/World.luau")
+    local workerText = fs.readFile(dir .. "/out/server/Worker.luau")
+    local helperText = fs.readFile(dir .. "/out/server/Helper.luau")
+    if process.env.MINT_SINGLETON_E2E_MUTATION == "cross" then
+        local count
+        workerText, count = string.gsub(workerText, "%(%s*World%s*::%s*any%s*%)%.__mint_repmark%(World,%s*0%)", "tostring(World)")
+        assert(count == 1, "e2e cross marker mutation applies")
+    end
+    local function generatedServer(text, name, dependencies)
+        local chunk = assert(loadstring(text, "@" .. name .. ".generated"))
+        setfenv(chunk, setmetatable({ require = function(path)
+            if string.find(path, "Replication", 1, true) then return server end
+            if string.find(path, "Signal", 1, true) then return serverEnv.signal end
+            if string.find(path, "Object", 1, true) then return { Destroy = function() end, HasTag = function() end } end
+            if string.find(path, "World", 1, true) then return dependencies end
+            error("unexpected server dependency " .. path)
+        end }, { __index = getfenv() }))
+        return chunk()
+    end
+    local World = generatedServer(worldText, "World")
+    local Worker = generatedServer(workerText, "Worker", World)
+    local Helper = generatedServer(helperText, "Helper", World)
+    server.start({ chunk = 1, audit = 0 })
+    local remote = serverEnv.remote()
+    local players, clients, messages = { {}, {} }, {}, {}
+    local function clone(value)
+        if type(value) ~= "table" then return value end
+        local copy = {}
+        for k, v in pairs(value) do copy[clone(k)] = clone(v) end
+        return copy
+    end
+    remote.FireClient = function(_, player, ops)
+        local copy = clone(ops) -- RemoteEvent serializes; never share mutable tables.
+        table.insert(messages[player], copy)
+        clients[player].runtime.apply(copy)
+    end
+    local function setup(player)
+        local runtime, env = loadRuntime(false, isDebug)
+        runtime.reset()
+        runtime.setDebug(isDebug)
+        local token = {}
+        local game = { GetService = function() return { Shared = { Mint = { Replication = token } } } end }
+        local facadeChunk = assert(loadstring(fs.readFile(dir .. "/out/shared/WorldReplica.luau"), "@WorldReplica.generated"))
+        setfenv(facadeChunk, setmetatable({ game = game, require = function(path) assert(path == token); return runtime end }, { __index = getfenv() }))
+        local facade = facadeChunk()
+        local hudChunk = assert(loadstring(fs.readFile(dir .. "/out/client/Hud.luau"), "@Hud.generated"))
+        setfenv(hudChunk, setmetatable({ require = function() return facade end }, { __index = getfenv() }))
+        local hud = hudChunk()
+        local events = {}
+        facade.onReady(function() table.insert(events, "ready:" .. tostring(facade.score)) end)
+        facade.ScoreChanged:Connect(function(new, old) table.insert(events, "changed:" .. tostring(new) .. ":" .. tostring(old)) end)
+        hud.__mint_phase_Startup() -- actual generated Startup before start/Ready
+        equal(hud.initial, 1, "e2e Startup reads constant default")
+        clients[player], messages[player] = { runtime = runtime, facade = facade, hud = hud, events = events }, {}
+        runtime.start({ chunk = 1 })
+    end
+    local a, b = players[1], players[2]
+    setup(a)
+    remote.onServerEvent(a) -- first joins before the singleton's initial broadcast
+    equal(clients[a].facade.score, 2, "e2e first client sees _init snapshot")
+    server.flush() -- must not generate a spurious Changed(2, 2)
+    equal(table.concat(clients[a].events, ","), "ready:2", "e2e snapshot then unchanged flush emits only readiness")
+    Worker.Run()
+    server.flush()
+    equal(clients[a].facade.score, 4, "e2e generated cross-class write reaches first client")
+    setup(b)
+    remote.onServerEvent(b) -- late join after state changed
+    equal(clients[b].facade.score, 4, "e2e late client sees current state")
+    equal(table.concat(clients[b].events, ","), "ready:4", "e2e late client readiness sees current state")
+    Helper.Run()
+    server.flush()
+    for _, player in players do
+        equal(clients[player].facade.score, 7, "e2e both independent facades receive update")
+        equal(clients[player].hud.latest, 7, "e2e both generated Huds receive Changed")
+        equal(clients[player].hud.previous, 4, "e2e both Huds receive old value")
+        local creates = 0
+        for _, batch in messages[player] do if batch[1] == 1 then creates += 1 end end
+        equal(creates, 1, "e2e each client receives exactly one singleton Create")
+    end
+    equal(table.concat(clients[a].events, ","), "ready:2,changed:4:2,changed:7:4", "e2e first client's signal order")
+    equal(table.concat(clients[b].events, ","), "ready:4,changed:7:4", "e2e late client's signal order")
+end
+
+if process.env.MINT_SINGLETON_BOOTSTRAP == "1" then
+    print("R3 generated client bootstrap starts replication after Startup")
+    local dir = assert(process.env.MINT_SINGLETON_PROJECT)
+    local isDebug = process.env.MINT_SINGLETON_MODE == "debug"
+    local client, env = loadRuntime(false, isDebug)
+    client.reset()
+    local started = false
+    local originalStart = client.start
+    client.start = function(options)
+        started = true
+        return originalStart(options)
+    end
+    local token = {}
+    local shared = { Mint = { Replication = token } }
+    local replicatedStorage = { Shared = shared, FindFirstChild = function() return shared end }
+    local game = { GetService = function(_, service) assert(service == "ReplicatedStorage"); return replicatedStorage end }
+    local facadeChunk = assert(loadstring(fs.readFile(dir .. "/out/shared/WorldReplica.luau"), "@WorldReplica.generated"))
+    setfenv(facadeChunk, setmetatable({ game = game, require = function(path) assert(path == token); return client end }, { __index = getfenv() }))
+    local World = facadeChunk()
+    local hudChunk = assert(loadstring(fs.readFile(dir .. "/out/client/Hud.luau"), "@Hud.generated"))
+    setfenv(hudChunk, setmetatable({ require = function() return World end }, { __index = getfenv() }))
+    local Hud = hudChunk()
+    local mint = {
+        configure = function() end,
+        setStartupTrace = function() end,
+        registerPhase = function() end,
+        runPhases = function(_, layers)
+            assert(not started, "generated bootstrap ran replication before Startup")
+            for _, layer in layers do for _, entry in layer do entry.run() end end
+        end,
+    }
+    local text = fs.readFile(dir .. "/out/client/MintBootstrap.client.luau")
+    if process.env.MINT_SINGLETON_MUTATION == "bootstrap-order" then
+        local call = assert(string.match(text, "Replication%.start%([^\n]+%)[\n]"))
+        local count
+        text, count = string.gsub(text, "Replication%.start%([^\n]+%)[\n]", "", 1)
+        assert(count == 1)
+        text, count = string.gsub(text, "Mint%.runPhases", call .. "Mint.runPhases", 1)
+        assert(count == 1)
+    end
+    local chunk = assert(loadstring(text, "@ClientBootstrap.generated"))
+    setfenv(chunk, setmetatable({ game = game, require = function(path)
+        if string.find(path, "WorldReplica", 1, true) then return World end
+        if string.find(path, "Replication", 1, true) then return client end
+        if string.find(path, "MintSchedule", 1, true) then return {} end
+        if string.find(path, "/Mint/Mint", 1, true) then return mint end
+        if string.find(path, "Classes", 1, true) then return { Hud = Hud } end
+        if string.find(path, "Hud", 1, true) then return Hud end
+        error("unexpected bootstrap require " .. path)
+    end }, { __index = getfenv() }))
+    chunk()
+    check(started, "generated bootstrap eventually starts replication")
+    equal(Hud.initial, 1, "actual bootstrap Startup observed default before runtime")
+    check(not Hud.ready, "actual bootstrap Startup registered readiness before snapshot")
+    client.apply({ 1, 3714116915, 4294967296 + 3714116915, 3, 0, 7, {8}, 4 })
+    check(Hud.ready and World.isReady(), "actual bootstrap Startup receives snapshot readiness")
+    client.apply({ 2, 4294967296 + 3714116915, 1, 0, 8 })
+    equal(Hud.latest, 8, "actual bootstrap Startup receives Changed")
+end
+
+print("R3 per-class heartbeat rates coalesce into one due batch")
+do
+    local server, env = loadRuntime(true, false)
+    server.describe(7, "Fast", {"hp"}, 10)
+    server.describe(8, "Slow", {"hp"}, 2)
+    server.start({audit = 0})
+    local fastClass, slowClass = {__repId = 7}, {__repId = 8}
+    local fast, slow = setmetatable({hp = 1}, fastClass), setmetatable({hp = 2}, slowClass)
+    server.register(fast); server.register(slow)
+    local remote = env.remote(); remote.onServerEvent({})
+    table.clear(remote.sent)
+    env.flush(0.09); equal(#remote.sent, 0, "nothing sent before either period")
+    env.flush(0.01); equal(#remote.sent, 1, "fast due at 100ms")
+    equal(remote.sent[1].ops[2], 7, "only fast class is due")
+    equal(server.stats().ops, 1, "deferred slow record is not counted as flushed")
+    equal(server.takeFlushWindow().dirtyPerFlush, 1, "flush window counts processed records only")
+    local mark = server.mark(fastClass); fast.hp = 3; mark(fast, 0)
+    env.flush(0.4); equal(#remote.sent, 2, "both due classes share one batch")
+    local ops = remote.sent[2].ops
+    check(table.find(ops, 8) ~= nil, "slow create present in shared batch")
+    equal(ops[1], 1, "older slow create remains first")
+    equal(ops[7], 2, "fast update follows slow create")
+    equal(ops[11], 3, "fast update carries latest value")
+    table.clear(remote.sent)
+    local slowMark = server.mark(slowClass)
+    slow.hp = 4; slowMark(slow, 0); slow.hp = 5; slowMark(slow, 0)
+    env.flush(0.1); equal(#remote.sent, 0, "slow repeated updates wait for its period")
+    env.flush(0.4); equal(#remote.sent, 1, "slow repeated updates coalesce")
+    equal(remote.sent[1].ops[5], 5, "coalescing sends latest slow value")
+    local newSlow = setmetatable({hp = 9}, slowClass)
+    server.register(newSlow); server.unregister(newSlow)
+    table.clear(remote.sent); env.flush(0.5)
+    equal(#remote.sent, 0, "destroy before due create suppresses both operations")
+end
+
+print("R3 replication measurement counts player sends and client apply")
+do
+    local server, env = loadRuntime(true, false)
+    server.describe(7, "Enemy", {"hp"}, 20)
+    server.start({audit = 0})
+    local remote = env.remote(); remote.onServerEvent({}); remote.onServerEvent({})
+    local object = setmetatable({hp = 10}, {__repId = 7})
+    server.register(object); server.flush()
+    env.now = 2
+    local report = server.report().Enemy
+    equal(report.objects, 1, "report counts live server objects")
+    equal(report.opsPerSecond, 1, "one create sent to two players over two seconds")
+    equal(report.valuesPerSecond, 1, "one value per create per player")
+    equal(report.estimatedBytesPerSecond, 48, "estimated create bytes include numeric header and value")
+    check(report.flushMicros >= 0 and report.applyMicros == 0, "server reports flush cost")
+    server.unregister(object)
+    equal(server.report().Enemy.objects, 0, "destroy updates object gauge")
+    local client, clientEnv = loadRuntime(false, true)
+    client.describe(7, "Enemy", {"hp"}, 20)
+    client.apply({1, 7, 11, 1, 0, 10}); client.apply({2, 11, 1, 0, 20})
+    clientEnv.now = 2
+    local cr = client.stats().classes.Enemy
+    equal(cr.objects, 1, "client report counts replicas")
+    equal(cr.opsPerSecond, 1, "client counts create and update")
+    equal(cr.estimatedBytesPerSecond, 44, "client estimates create plus update bytes")
+    check(cr.applyMicros >= 0, "client apply cost is recorded")
+    client.resetReport(); clientEnv.now = 3
+    equal(client.report().Enemy.objects, 1, "reset report keeps replicas")
+    equal(client.report().Enemy.opsPerSecond, 0, "reset report starts a new traffic window")
+end
+
+print("R3 report counts late snapshot and destroy transmissions")
+do
+    local server, env = loadRuntime(true, false)
+    server.describe(7, "Enemy", {"name"}, 20); server.start({audit = 0})
+    local item = setmetatable({name = "abc"}, {__repId = 7})
+    server.register(item); server.flush()
+    env.now = 1
+    equal(server.report().Enemy.opsPerSecond, 0, "without players nothing is sent")
+    local remote = env.remote(); remote.onServerEvent({})
+    equal(server.report().Enemy.opsPerSecond, 1, "late snapshot create is counted")
+    equal(server.report().Enemy.estimatedBytesPerSecond, 47, "string estimate includes four-byte length")
+    server.unregister(item)
+    equal(server.report().Enemy.opsPerSecond, 2, "destroy sent to late player is counted")
+    equal(server.report().Enemy.estimatedBytesPerSecond, 63, "destroy header bytes counted")
+end
+
+print("R3 debug report timer is opt-in")
+for _, enabled in { false, true } do
+    local server, env = loadRuntime(true, enabled)
+    server.describe(7, "Enemy", {"hp"}, 20)
+    server.start({audit = 0, report = 1})
+    env.now = 0.5; env.flush(0.5)
+    equal(#env.reports, 0, "report waits for interval")
+    env.now = 1; env.flush(0.5)
+    equal(#env.reports, if enabled then 1 else 0, "only debug emits periodic report")
+    if enabled then check(string.find(env.reports[1], "Enemy objects=0", 1, true) ~= nil, "report prints class and counters") end
 end
 
 print(string.format("%d checks, %d failed", checks, failures))

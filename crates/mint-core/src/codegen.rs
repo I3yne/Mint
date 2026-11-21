@@ -13,6 +13,10 @@ use crate::{
 };
 use std::path::Path;
 
+mod component;
+mod system;
+pub use component::ComponentImport;
+
 struct Edit {
     start: usize,
     end: usize,
@@ -63,6 +67,26 @@ fn literal(expression: &full_moon::ast::Expression) -> bool {
         _ => false,
     }
 }
+pub(crate) fn constant_initializer(text: &str, enums: &[(String, Vec<String>)]) -> bool {
+    let Some(value) = expression(text) else {
+        return false;
+    };
+    if literal(&value) {
+        return true;
+    }
+    if let full_moon::ast::Expression::Var(full_moon::ast::Var::Expression(var)) = value {
+        let suffixes = var.suffixes().collect::<Vec<_>>();
+        if let [suffix] = suffixes.as_slice()
+            && let Some((name, member)) = dot_name(var.prefix(), suffix)
+        {
+            return enums
+                .iter()
+                .any(|(enum_name, variants)| enum_name == &name && variants.contains(&member));
+        }
+    }
+    false
+}
+
 fn instance_class_exists(class: &str) -> bool {
     static CLASSES: std::sync::OnceLock<std::collections::BTreeSet<String>> =
         std::sync::OnceLock::new();
@@ -431,6 +455,78 @@ fn resolve_expression(
 
 /// Warn when a non-optional instance field has neither a default nor a
 /// syntactically visible assignment in its own `_init` body.
+fn visible_narrow_types<'a>(
+    class: &ParsedClass,
+    source: &str,
+    offset: usize,
+    types: &[&'a str],
+) -> Vec<&'a str> {
+    let locals = file_locals_before(class, source, offset);
+    let aliases = file_type_aliases(class, source);
+    types
+        .iter()
+        .copied()
+        .filter(|name| {
+            !locals.iter().any(|local| local == name)
+                && !aliases.iter().any(|alias| alias == name)
+                && !class
+                    .header
+                    .schema
+                    .fields
+                    .iter()
+                    .any(|field| field.name == *name)
+                && !class
+                    .header
+                    .schema
+                    .methods
+                    .iter()
+                    .any(|method| method.name == *name)
+        })
+        .collect()
+}
+
+pub fn narrowing_warnings(
+    path: &Path,
+    source: &str,
+    class: &ParsedClass,
+    types: &[&str],
+) -> Vec<Diagnostic> {
+    let mut warnings = Vec::new();
+    for function in &class.functions {
+        let body = &source[function.body.clone()];
+        let params = function
+            .params
+            .iter()
+            .map(|p| ParamSpec {
+                name: p.name.clone(),
+                source_location: None,
+            })
+            .collect::<Vec<_>>();
+        if let Ok(lowered) = prepass::transform(path, body, source, function.body.start) {
+            let visible = visible_narrow_types(class, source, function.header.start, types);
+            let (_, offsets) = crate::body::spike::narrowing_edits(&lowered, &params, &visible);
+            for offset in offsets {
+                warnings.push(
+                    Diagnostic::error(
+                        "MINT0331",
+                        path,
+                        source,
+                        Span::new(
+                            source,
+                            function.body.start + offset,
+                            function.body.start + offset + 1,
+                        ),
+                        "narrowing skipped because the branch assigns to the tested variable",
+                        "use a separate local for the value or avoid assigning the tested variable",
+                    )
+                    .warning(),
+                );
+            }
+        }
+    }
+    warnings
+}
+
 pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -> Vec<Diagnostic> {
     use full_moon::{
         ast::{Assignment, Var},
@@ -641,6 +737,96 @@ pub struct Parent<'a> {
     pub require: &'a str,
 }
 
+/// Public reactive fields of an imported System used for statically visible writes.
+pub struct ReactiveSystem<'a> {
+    pub name: &'a str,
+    pub fields: Vec<String>,
+    pub enum_fields: Vec<(String, String)>,
+    pub replicated: Option<&'a crate::replication::ReplicatedClass>,
+}
+
+/// Insert line-preserving marks for statically resolved System writes.
+fn system_replication_inserts(
+    body: &str,
+    root: &str,
+    replicated: &crate::replication::ReplicatedClass,
+    path: &Path,
+    source: &str,
+    mapping: &[usize],
+    fallback: usize,
+) -> Result<Vec<crate::body::reactive::Insertion>> {
+    let names = replicated
+        .fields
+        .iter()
+        .map(|field| field.name.clone())
+        .collect::<Vec<_>>();
+    let writes = crate::body::replication::collect_for_root(body, &names, root);
+    let mut inserts = vec![];
+    for (unique, write) in writes.into_iter().enumerate() {
+        if write.multiple {
+            let at = mapping.get(write.start).copied().unwrap_or(fallback);
+            return Err(err(
+                path,
+                source,
+                Span::new(source, at, at + 1),
+                "MINT1207",
+                "multiple assignment to a replicated field is unsupported",
+                "split it into separate assignments",
+            ));
+        }
+        let bit = replicated
+            .fields
+            .iter()
+            .find(|field| field.name == write.field)
+            .unwrap()
+            .index;
+        let mark = format!("({root} :: any).__mint_repmark({root}, {bit})");
+        if write.form == crate::body::replication::WriteForm::Direct {
+            let mut old = format!("__mint_repold{unique}");
+            while body.contains(&old) {
+                old.push('_');
+            }
+            inserts.push(crate::body::reactive::Insertion {
+                offset: write.start,
+                text: format!("do local {old} = {root}.{}; ", write.field),
+                replace_end: None,
+            });
+            inserts.push(crate::body::reactive::Insertion {
+                offset: write.end,
+                text: format!("; if {root}.{} ~= {old} then {mark} end end", write.field),
+                replace_end: None,
+            });
+        } else {
+            inserts.push(crate::body::reactive::Insertion {
+                offset: write.start,
+                text: format!("do {mark} end; "),
+                replace_end: None,
+            });
+        }
+    }
+    Ok(inserts)
+}
+
+fn sort_instrumentation(inserts: &mut [crate::body::reactive::Insertion]) {
+    fn priority(text: &str) -> u8 {
+        if text.starts_with("do local __mint_repold") {
+            1
+        } else if text.starts_with("; if ") && text.contains("__mint_repmark") {
+            0
+        } else if text.starts_with("; if ") {
+            1
+        } else {
+            0
+        }
+    }
+    inserts.sort_by(|a, b| {
+        a.offset
+            .cmp(&b.offset)
+            .then_with(|| b.replace_end.is_some().cmp(&a.replace_end.is_some()))
+            .then_with(|| priority(&a.text).cmp(&priority(&b.text)))
+    });
+}
+
 pub struct Runtime<'a> {
     pub object_require: &'a str,
     pub plugins: &'a crate::plugins::PluginSet,
@@ -655,11 +841,21 @@ pub struct Runtime<'a> {
     pub tag_classes: &'a [(&'a str, bool)],
     pub enums: &'a [(String, Vec<String>)],
     pub builtins: &'a [Import<'a>],
+    pub components: &'a [ComponentImport<'a>],
+    pub interfaces: &'a [Import<'a>],
+    pub narrow_types: &'a [&'a str],
+    pub parent_has_interfaces: bool,
+    pub resolved_schema: Option<&'a crate::schema::ClassSchema>,
+    pub component_members: &'a [&'a ParsedClass],
+    pub own_component_members: &'a [&'a ParsedClass],
+    pub parent_component_scheduler: bool,
+    pub reactive_systems: &'a [ReactiveSystem<'a>],
     pub read_modifier: bool,
     pub debug: bool,
     /// `require` for the replication runtime, present only for classes that
     /// replicate. Its absence is what makes replication cost nothing elsewhere.
     pub replication_require: Option<&'a str>,
+    pub binding_require: Option<&'a str>,
     /// The replicated fields of this class, inherited first, in mask order.
     /// `None` means the class does not replicate.
     pub replicated: Option<&'a crate::replication::ReplicatedClass>,
@@ -686,6 +882,121 @@ pub fn compile_project(
     };
     if let Some(runtime) = &runtime {
         runtime.plugins.apply_fields(path, source, &mut class)?;
+    }
+    if let Some(resolved) = runtime.as_ref().and_then(|runtime| runtime.resolved_schema)
+        && !resolved.owned_fields.is_empty()
+    {
+        for field in &mut class.header.schema.fields {
+            if let Some(other) = resolved
+                .fields
+                .iter()
+                .find(|other| other.name == field.name)
+            {
+                field.type_name = other.type_name.clone();
+            }
+        }
+        for owned in &resolved.owned_fields {
+            for name in &owned.delegates {
+                if let Some(method) = resolved.methods.iter().find(|method| method.name == *name) {
+                    class.header.schema.methods.push(method.clone());
+                }
+            }
+        }
+    }
+    if class.header.schema.is_component() {
+        let Some(runtime) = &runtime else {
+            return Err(err(
+                path,
+                source,
+                Span::new(source, 0, 0),
+                "MINT0101",
+                "component compilation needs a project runtime",
+                "build the component in a Mint project",
+            ));
+        };
+        let mut component_imports = imports
+            .iter()
+            .map(|item| Import {
+                name: item.name,
+                require: item.require,
+                facade: item.facade,
+                replica: item.replica,
+            })
+            .collect::<Vec<_>>();
+        component_imports.extend(runtime.builtins.iter().map(|item| Import {
+            name: item.name,
+            require: item.require,
+            facade: item.facade,
+            replica: item.replica,
+        }));
+        let (output, offsets) = component::emit_basic_with_types(
+            path,
+            source,
+            &class,
+            &component_imports,
+            runtime.components,
+            inferred_services,
+            runtime.signal_require,
+            runtime.enums,
+            runtime.debug,
+            runtime.narrow_types,
+        )?;
+        return Ok((output, class, offsets));
+    }
+    // Systems have singleton, not instance, lifecycle semantics.
+    if !class.header.schema.components.is_empty()
+        && (class.header.schema.is_system() || runtime.is_none())
+    {
+        return Err(err(
+            path,
+            source,
+            Span::new(source, 0, 0),
+            "MINT0101",
+            "Component code generation is not yet available",
+            "wait for Component lowering",
+        ));
+    }
+    if class.header.schema.is_system()
+        && let Some(runtime) = &runtime
+    {
+        let mut system_imports = imports
+            .iter()
+            .map(|import| Import {
+                name: import.name,
+                require: import.require,
+                facade: import.facade,
+                replica: import.replica,
+            })
+            .collect::<Vec<_>>();
+        system_imports.extend(runtime.builtins.iter().map(|import| Import {
+            name: import.name,
+            require: import.require,
+            facade: true,
+            replica: false,
+        }));
+        if let Some(require) = runtime.mint_require {
+            system_imports.push(Import {
+                name: "Mint",
+                require,
+                facade: true,
+                replica: false,
+            });
+        }
+        let (output, offsets) = system::emit_basic_with_types(
+            path,
+            source,
+            &class,
+            &system_imports,
+            inferred_services,
+            runtime.signal_require,
+            runtime.maid_require,
+            runtime.reactive_systems,
+            runtime.enums,
+            runtime.debug,
+            runtime.replicated.zip(runtime.replication_require),
+            runtime.narrow_types,
+        )?;
+        return Ok((output, class, offsets));
     }
     let schema = &class.header.schema;
     let parent_dynamic_tags = parent
@@ -1133,6 +1444,8 @@ pub fn compile_project(
                 | "RemoveTag"
                 | "maid"
                 | "__fields"
+                | "__ownedFields"
+                | "__implements"
                 | "__methods"
                 | "__parent"
                 | "__index"
@@ -1163,6 +1476,13 @@ pub fn compile_project(
             decl.initializer
                 .as_deref()
                 .and_then(|value| infer_type(value, &project_classes, &local_type_aliases))
+        });
+        let ty = ty.or_else(|| {
+            schema
+                .owned_fields
+                .iter()
+                .any(|owned| owned.name == field.name && owned.delegates.is_empty())
+                .then(|| "any".to_owned())
         });
         let Some(ty) = ty else {
             return Err(err(
@@ -1267,6 +1587,19 @@ pub fn compile_project(
                 .map(|signal| signal.name.clone()),
         );
     }
+    if let Some(runtime) = &runtime {
+        for component in runtime.component_members {
+            let schema = &component.header.schema;
+            field_names.extend(
+                schema
+                    .fields
+                    .iter()
+                    .filter(|field| !field.private && !field.is_static)
+                    .map(|field| field.name.clone()),
+            );
+            field_names.extend(schema.signals.iter().map(|signal| signal.name.clone()));
+        }
+    }
     // Plain file-level helpers are not rewritten. Reject captures of class
     // members rather than producing an unresolved or accidentally global name.
     if runtime
@@ -1291,6 +1624,22 @@ pub fn compile_project(
                 .filter(|m| !matches!(m.kind, MethodKind::Private))
                 .map(|m| m.name.clone()),
         );
+    }
+    if let Some(runtime) = &runtime {
+        for component in runtime.component_members {
+            method_names.extend(
+                component
+                    .header
+                    .schema
+                    .methods
+                    .iter()
+                    .filter(|method| {
+                        matches!(method.kind, MethodKind::Public | MethodKind::Override)
+                            && !matches!(method.name.as_str(), "_init" | "_ready" | "_destroy")
+                    })
+                    .map(|method| method.name.clone()),
+            );
+        }
     }
     for range in &class.passthrough {
         let declaration = &source[range.clone()];
@@ -1362,6 +1711,22 @@ pub fn compile_project(
         .filter(|m| matches!(m.kind, MethodKind::Public | MethodKind::Override))
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
+    if let Some(runtime) = &runtime {
+        for component in runtime.component_members {
+            public_methods.extend(
+                component
+                    .header
+                    .schema
+                    .methods
+                    .iter()
+                    .filter(|method| {
+                        matches!(method.kind, MethodKind::Public | MethodKind::Override)
+                            && !matches!(method.name.as_str(), "_init" | "_ready" | "_destroy")
+                    })
+                    .map(|method| method.name.clone()),
+            );
+        }
+    }
     if runtime.is_some() {
         public_methods.push("HasTag".into());
         if dynamic_tags {
@@ -1435,6 +1800,7 @@ pub fn compile_project(
         private_methods: &private_methods,
         static_fields: &static_fields,
         static_methods: &static_methods,
+        reserved_bindings: &[],
         file_locals: &file_locals,
         known_globals: &globals,
         class_name: name,
@@ -1515,7 +1881,7 @@ pub fn compile_project(
             mapping: None,
         });
     }
-    let reactive_fields: Vec<String> = schema
+    let mut reactive_fields: Vec<String> = schema
         .fields
         .iter()
         .filter(|field| field.reactive)
@@ -1530,6 +1896,19 @@ pub fn compile_project(
                 .map(|field| field.name.clone())
         }))
         .collect();
+    if let Some(runtime) = &runtime {
+        for component in runtime.component_members {
+            reactive_fields.extend(
+                component
+                    .header
+                    .schema
+                    .fields
+                    .iter()
+                    .filter(|field| field.reactive && !field.private)
+                    .map(|field| field.name.clone()),
+            );
+        }
+    }
     let mut handler_connections: Vec<String> = Vec::new();
     let mut scheduled_handlers: Vec<(String, String)> = Vec::new();
     let mut phase_handlers: Vec<(String, String)> = Vec::new();
@@ -1545,6 +1924,8 @@ pub fn compile_project(
                 | "RemoveTag"
                 | "maid"
                 | "__fields"
+                | "__ownedFields"
+                | "__implements"
                 | "__methods"
                 | "__parent"
                 | "__index"
@@ -1613,7 +1994,7 @@ pub fn compile_project(
             });
         }
         let preliminary = prepass::transform(path, body, source, f.body.start)?;
-        let lowered = if let Some(runtime) = &runtime {
+        let mut lowered = if let Some(runtime) = &runtime {
             let mut shadowed = file_locals_before(&class, source, f.header.start);
             if let Ok(bound) =
                 crate::body::bound_names(&format!("\n{}", preliminary.text), &specs, f.line)
@@ -1630,6 +2011,13 @@ pub fn compile_project(
         } else {
             preliminary
         };
+        let mut narrow_types = vec![name.as_str()];
+        if let Some(runtime) = &runtime {
+            narrow_types.extend(runtime.narrow_types.iter().copied());
+        }
+        let narrow_types = visible_narrow_types(&class, source, f.header.start, &narrow_types);
+        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &specs, &narrow_types);
+        lowered.append_edits(narrowing);
         let wrapped_body = format!("\n{}", lowered.text);
         if !dynamic_tags
             && let Ok(calls) = crate::body::self_method_calls(&wrapped_body, &specs, f.line)
@@ -1749,6 +2137,7 @@ pub fn compile_project(
             private_methods: &private_methods,
             static_fields: &static_fields,
             static_methods: &static_methods,
+            reserved_bindings: &[],
             file_locals: &scoped_locals,
             known_globals: &globals,
             class_name: name,
@@ -1881,6 +2270,54 @@ pub fn compile_project(
             );
         }
         assert_eq!(body_map.len(), rewritten_body.len());
+        if schema.annotation_args.contains_key("bind") {
+            let writes = crate::body::replication::collect(rewritten_body, &["target".into()]);
+            if let Some(write) = writes.first() {
+                let mapped = body_map.get(write.start).copied().unwrap_or(f.body.start);
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, mapped, mapped + 1),
+                    "MINT1501",
+                    "the binding target and its replica are read-only",
+                    "do not assign to target or mutate replica fields",
+                ));
+            }
+            if crate::component::has_unsafe_replication_alias(
+                rewritten_body,
+                "target",
+                Some("number"),
+            ) {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, f.body.start, f.body.start + 1),
+                    "MINT1501",
+                    "binding self cannot escape while target is protected",
+                    "avoid passing or storing self outside member access",
+                ));
+            }
+            if crate::component::has_escaped_binding_target(rewritten_body) {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, f.body.start, f.body.start + 1),
+                    "MINT1501",
+                    "binding target cannot escape through an alias or call",
+                    "read replica fields directly rather than storing or passing target",
+                ));
+            }
+            if crate::component::has_dynamic_self_write(rewritten_body) {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, f.body.start, f.body.start + 1),
+                    "MINT1501",
+                    "a computed self write may replace the protected binding target",
+                    "use a named field instead of a computed self write",
+                ));
+            }
+        }
         let enum_reactive_fields = reactive_fields
             .iter()
             .filter_map(|field| {
@@ -1892,6 +2329,13 @@ pub fn compile_project(
                             .as_ref()
                             .into_iter()
                             .flat_map(|parent| parent.class.header.schema.signals.iter()),
+                    )
+                    .chain(
+                        runtime
+                            .as_ref()
+                            .into_iter()
+                            .flat_map(|runtime| runtime.component_members.iter())
+                            .flat_map(|component| component.header.schema.signals.iter()),
                     )
                     .find(|signal| signal.name == reactive_signal_name(field))?
                     .params
@@ -1937,6 +2381,55 @@ pub fn compile_project(
         // unconditionally, because the whole value is sent either way and
         // comparing a table would cost more than sending it (3.2.5).
         let mut inserts = inserts;
+        if let Some(runtime) = &runtime {
+            let source_locals = file_locals_before(&class, source, f.header.start);
+            for system in runtime.reactive_systems {
+                if f.params
+                    .iter()
+                    .any(|parameter| parameter.name == system.name)
+                    || source_locals.iter().any(|local| local == system.name)
+                    || field_names
+                        .iter()
+                        .chain(&public_methods)
+                        .chain(&private_methods)
+                        .chain(&static_fields)
+                        .chain(&static_methods)
+                        .any(|member| member == system.name)
+                {
+                    continue;
+                }
+                let system_inserts = crate::body::reactive::instrument_for_root(
+                    rewritten_body,
+                    &system.fields,
+                    &system.enum_fields,
+                    runtime.debug,
+                    system.name,
+                )
+                .map_err(|(offset, dynamic)| {
+                    let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
+                    err(
+                        path,
+                        source,
+                        Span::new(source, mapped, mapped + 1),
+                        if dynamic { "MINT0722" } else { "MINT0720" },
+                        "unsupported reactive System assignment",
+                        "use separate named field assignments",
+                    )
+                })?;
+                inserts.extend(system_inserts);
+                if let Some(replicated) = system.replicated {
+                    inserts.extend(system_replication_inserts(
+                        rewritten_body,
+                        system.name,
+                        replicated,
+                        path,
+                        source,
+                        &body_map,
+                        f.body.start,
+                    )?);
+                }
+            }
+        }
         if let Some(replicated) = runtime.as_ref().and_then(|runtime| runtime.replicated) {
             let names: Vec<String> = replicated
                 .fields
@@ -2032,11 +2525,7 @@ pub fn compile_project(
         // order is not guaranteed. Sorting by offset — with a replacement ahead
         // of anything else at the same offset — is what makes the reverse walk
         // below keep earlier offsets valid.
-        inserts.sort_by(|a, b| {
-            a.offset
-                .cmp(&b.offset)
-                .then_with(|| b.replace_end.is_some().cmp(&a.replace_end.is_some()))
-        });
+        sort_instrumentation(&mut inserts);
         let mut body_text = rewritten_body.to_owned();
         for insert in inserts.iter().rev() {
             let mapped = body_map.get(insert.offset).copied().unwrap_or(f.body.end);
@@ -2303,6 +2792,11 @@ pub fn compile_project(
         .and_then(|runtime| runtime.replication_require)
         .map(|require| format!("local __mint_Rep = {require}; "))
         .unwrap_or_default();
+    let binding_prologue = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.binding_require)
+        .map(|require| format!("local __mint_Binding = {require}; "))
+        .unwrap_or_default();
     let tags = if !schema.tags.is_empty() {
         let mut code = if parent.is_some() {
             format!("{name}.__tags = table.clone((__mint_parent :: any).__tags or {{}}); ")
@@ -2370,8 +2864,34 @@ pub fn compile_project(
         .as_ref()
         .map(|_| format!("{name}.__mint = true; {name}.Destroy = __mint_Object.Destroy; {name}.HasTag = __mint_Object.HasTag; {dynamic_tag_methods}{tags}{tracked}"))
         .unwrap_or_default();
+    let component_prologue = runtime
+        .as_ref()
+        .map(|runtime| {
+            runtime
+                .components
+                .iter()
+                .enumerate()
+                .map(|(id, component)| {
+                    format!("local __mint_component_{id} = {}; ", component.require)
+                })
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    let interface_prologue = runtime
+        .as_ref()
+        .map(|runtime| {
+            runtime
+                .interfaces
+                .iter()
+                .enumerate()
+                .map(|(id, interface)| {
+                    format!("local __mint_interface_{id} = {}; ", interface.require)
+                })
+                .collect::<String>()
+        })
+        .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
+        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{component_prologue}{interface_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{binding_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -2517,7 +3037,34 @@ pub fn compile_project(
     } else {
         ""
     };
-    out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
+    let component_intersection = runtime
+        .as_ref()
+        .map(|runtime| {
+            runtime
+                .components
+                .iter()
+                .enumerate()
+                .map(|(id, component)| {
+                    format!(
+                        "__mint_component_{id}.{} & ",
+                        component.class.header.schema.name
+                    )
+                })
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    let interface_intersection = runtime
+        .as_ref()
+        .map(|runtime| {
+            runtime
+                .interfaces
+                .iter()
+                .enumerate()
+                .map(|(id, interface)| format!("__mint_interface_{id}.{} & ", interface.name))
+                .collect::<String>()
+        })
+        .unwrap_or_default();
+    out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{component_intersection}{interface_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
     if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
         out.push_str(&format!("-- [mint:debug]\n{name}.__debug = true\n"));
         // Timer and Input tracing are per-build, not per-class: enable them from
@@ -2542,7 +3089,12 @@ pub fn compile_project(
                 .and_then(|p| p.class.functions.iter().find(|f| f.name == "_init"))
         });
     let params = init.map(|f| f.params.as_slice()).unwrap_or(&[]);
-    let decl = param_decl(params);
+    let binding_target = schema.annotation_args.get("bind").map(|name| name.trim());
+    let decl = if let Some(target) = binding_target {
+        format!("__mint_target: {target}")
+    } else {
+        param_decl(params)
+    };
     let args = params
         .iter()
         .map(|p| p.name.as_str())
@@ -2594,13 +3146,63 @@ pub fn compile_project(
         values.push_str(&format!("{} = __mint_Signal.new()", signal.name));
     }
     let schedule_identity = schema.class_name.as_deref().unwrap_or(name);
-    for (phase, method) in &phase_handlers {
-        out.push_str(&format!(
-            "__mint_Mint.registerPhase(\"{phase}\", \"{schedule_identity}\", {name}.{method})\n"
-        ));
+    let has_component_phases = runtime.as_ref().is_some_and(|runtime| {
+        runtime.own_component_members.iter().any(|component| {
+            component.header.schema.ons.iter().any(|handler| {
+                crate::schedule::event_kind(&handler.target)
+                    == Some(crate::schedule::EventKind::Phase)
+            })
+        })
+    });
+    if !has_component_phases {
+        for (phase, method) in &phase_handlers {
+            out.push_str(&format!(
+                "__mint_Mint.registerPhase(\"{phase}\", \"{schedule_identity}\", {name}.{method})\n"
+            ));
+        }
     }
-    for (index, (event, method)) in scheduled_handlers.iter().enumerate() {
-        out.push_str(&format!("local __mint_batch_{index} = __mint_Scheduler.register(\"{event}\", 0, {name}, \"{method}\", {}, \"{schedule_identity}\")\n", runtime.as_ref().is_some_and(|runtime| runtime.debug)));
+    let has_component_schedule = runtime.as_ref().is_some_and(|runtime| {
+        runtime.own_component_members.iter().any(|component| {
+            component.header.schema.ons.iter().any(|handler| {
+                crate::schedule::event_kind(&handler.target)
+                    == Some(crate::schedule::EventKind::RunService)
+            })
+        })
+    });
+    if has_component_schedule {
+        out.push_str("local __mint_component_batches: any = nil\n");
+    } else {
+        for (index, (event, method)) in scheduled_handlers.iter().enumerate() {
+            out.push_str(&format!("local __mint_batch_{index} = __mint_Scheduler.register(\"{event}\", 0, {name}, \"{method}\", {}, \"{schedule_identity}\")\n", runtime.as_ref().is_some_and(|runtime| runtime.debug)));
+        }
+    }
+    for owned in &schema.owned_fields {
+        for method_name in &owned.delegates {
+            let method = schema
+                .methods
+                .iter()
+                .find(|method| method.name == *method_name)
+                .expect("resolved delegated method");
+            let decl = param_decl(&method.params);
+            let comma = if decl.is_empty() { "" } else { ", " };
+            let args = method
+                .params
+                .iter()
+                .map(|parameter| parameter.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let returns = method.returns.as_deref().unwrap_or("()");
+            out.push_str(&format!("function {name}.{method_name}(self: {name}Internal{comma}{decl}): {returns}\n    return self.{}:{method_name}({args})\nend\n", owned.name));
+        }
+    }
+    if !schema.owned_fields.is_empty() {
+        let owned = schema
+            .owned_fields
+            .iter()
+            .map(|owned| format!("\"{}\"", owned.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("{name}.__ownedFields = {{ {owned} }}\n"));
     }
     if used_as_parent {
         out.push_str(&format!(
@@ -2641,14 +3243,18 @@ pub fn compile_project(
             }
             out.push_str("end\n");
         }
-        if !scheduled_handlers.is_empty() {
+        if !scheduled_handlers.is_empty() || has_component_schedule {
             out.push_str(&format!(
                 "function {name}.__scheduleJoin(self: {name}Internal)\n"
             ));
-            for index in 0..scheduled_handlers.len() {
-                out.push_str(&format!(
-                    "    __mint_Scheduler.add(__mint_batch_{index}, self)\n"
-                ));
+            if has_component_schedule {
+                out.push_str("    __mint_Mint.componentJoin(__mint_Scheduler, __mint_component_batches, self)\n");
+            } else {
+                for index in 0..scheduled_handlers.len() {
+                    out.push_str(&format!(
+                        "    __mint_Scheduler.add(__mint_batch_{index}, self)\n"
+                    ));
+                }
             }
             out.push_str("end\n");
         }
@@ -2679,6 +3285,55 @@ pub fn compile_project(
             ));
         }
         out.push_str(&format!("{name}.__methods = {{ {entries} }}\n"));
+    }
+    let has_components = runtime
+        .as_ref()
+        .is_some_and(|runtime| !runtime.component_members.is_empty());
+    if let Some(runtime) = &runtime {
+        for (id, _) in runtime.components.iter().enumerate() {
+            out.push_str(&format!("__mint_Mint.use({name}, __mint_component_{id})\n"));
+        }
+    }
+    if let Some(runtime) = &runtime
+        && (!runtime.interfaces.is_empty() || runtime.parent_has_interfaces)
+    {
+        let entries = runtime
+            .interfaces
+            .iter()
+            .map(|interface| format!("[\"{}\"] = true", interface.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("__mint_Mint.implement({name}, {{ {entries} }})\n"));
+    }
+    if has_component_phases {
+        let own = phase_handlers
+            .iter()
+            .map(|(phase, method)| format!("{phase} = {name}.{method}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!(
+            "__mint_Mint.componentPhases({name}, \"{schedule_identity}\", {{ {own} }})\n"
+        ));
+    }
+    if has_component_schedule {
+        let own = scheduled_handlers
+            .iter()
+            .map(|(event, method)| format!("{event} = {name}.{method}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("__mint_component_batches = __mint_Mint.componentSchedule({name}, __mint_Scheduler, {}, \"{schedule_identity}\", {{ {own} }})\n", runtime.as_ref().is_some_and(|runtime| runtime.debug)));
+    }
+    if has_components {
+        let own_destroy = if class
+            .functions
+            .iter()
+            .any(|function| !function.handler && function.name == "_destroy")
+        {
+            format!("rawget({name}, \"_destroy\")")
+        } else {
+            "nil".to_owned()
+        };
+        out.push_str(&format!("local __mint_host_destroy: any = {own_destroy}\n{name}._destroy = function(self: any)\n    local root = not rawget(self, \"__mintCompositionDestroy\")\n    if root then rawset(self, \"__mintCompositionDestroy\", true) end\n    if __mint_host_destroy then __mint_host_destroy(self) end\n    local parent = rawget({name}, \"__parent\")\n    local parent_destroy = if parent then rawget(parent, \"_destroy\") else nil\n    if parent_destroy and not rawget(self, \"__parentDestroyCalled\") then parent_destroy(self); rawset(self, \"__parentDestroyCalled\", true) end\n    if root then __mint_Mint.componentDestroyAll({name}, self); rawset(self, \"__mintCompositionDestroy\", nil) end\nend\nif {name}.__methods then {name}.__methods._destroy = {name}._destroy end\n"));
     }
     let initialization = if parent.is_some() {
         let mut assignments = class
@@ -2766,6 +3421,12 @@ pub fn compile_project(
     out.push_str(&format!(
         "function {name}.new({decl}): {name}\n{initialization}"
     ));
+    if binding_target.is_some() {
+        out.push_str("    self.target = __mint_target\n");
+    }
+    if has_components {
+        out.push_str(&format!("    __mint_Mint.componentFields({name}, self)\n"));
+    }
     let signal_names = parent
         .as_ref()
         .into_iter()
@@ -2773,7 +3434,9 @@ pub fn compile_project(
         .chain(schema.signals.iter())
         .map(|signal| format!("self.{} :: any", signal.name))
         .collect::<Vec<_>>();
-    if !signal_names.is_empty() {
+    if has_components {
+        out.push_str(&format!("    local __mint_signals = {{ {} }}\n    __mint_Mint.componentSignals({name}, self, __mint_signals);\n    (self :: any).__signals = __mint_signals;\n", signal_names.join(", ")));
+    } else if !signal_names.is_empty() {
         out.push_str(&format!(
             "    (self :: any).__signals = {{ {} }}\n",
             signal_names.join(", ")
@@ -2806,6 +3469,12 @@ pub fn compile_project(
             out.push_str("    if rawget(self :: any, \"__destroyed\") then return self end\n");
         }
     }
+    if has_components {
+        let comma = if args.is_empty() { "" } else { ", " };
+        out.push_str(&format!(
+            "    __mint_Mint.componentInit({name}, self{comma}{args})\n"
+        ));
+    }
     if init.is_some() {
         out.push_str(&format!("    self:_init({args})\n"));
     }
@@ -2837,8 +3506,11 @@ pub fn compile_project(
             crate::schedule::event_kind(&handler.target)
                 == Some(crate::schedule::EventKind::RunService)
         })
-    });
+    }) || runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.parent_component_scheduler);
     if has_ready_hook
+        || has_components
         || !ready_hooks.is_empty()
         || parent_ready
         || own_ready
@@ -2884,13 +3556,22 @@ pub fn compile_project(
         if parent_scheduler {
             out.push_str("        (__mint_parent :: any).__scheduleJoin(self)\n");
         }
-        for index in 0..scheduled_handlers.len() {
-            out.push_str(&format!(
-                "        __mint_Scheduler.add(__mint_batch_{index}, self)\n"
-            ));
+        if has_component_schedule {
+            out.push_str("        __mint_Mint.componentJoin(__mint_Scheduler, __mint_component_batches, self)\n");
+        } else {
+            for index in 0..scheduled_handlers.len() {
+                out.push_str(&format!(
+                    "        __mint_Scheduler.add(__mint_batch_{index}, self)\n"
+                ));
+            }
         }
         if !ready_hooks.is_empty() {
             out.push_str(&format!("        {name}.__plugin_ready(self)\n"));
+        }
+        if has_components {
+            out.push_str(&format!(
+                "        __mint_Mint.componentReady({name}, self)\n"
+            ));
         }
         if has_ready_hook {
             out.push_str("        self:_ready()\n");
@@ -2981,6 +3662,15 @@ pub fn compile_project(
             out.push('\n');
         }
     }
+    if let Some(target) = binding_target
+        && runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.binding_require.is_some())
+    {
+        out.push_str(&format!(
+            "__mint_Binding.register({name}, {target}, \"{name}\")\n"
+        ));
+    }
     out.push_str(&format!(
         "type {name}Class = {{ {} }}\nreturn {name} :: {name}Class\n",
         class_members.join(", ")
@@ -2991,6 +3681,163 @@ pub fn compile_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn binding_constructor_sets_typed_target_before_init() {
+        let source =
+            "@client\n@bind(Enemy)\nclassName View\nfunc _init()\n print(target.Id)\nend\n";
+        let plugins =
+            crate::plugins::PluginSet::load(Path::new("."), &["replication".into()]).unwrap();
+        let imports = [Import {
+            name: "Enemy",
+            require: "require(script.Parent.EnemyReplica)",
+            facade: false,
+            replica: true,
+        }];
+        let runtime = || Runtime {
+            object_require: "require(script.Parent.Object)",
+            plugins: &plugins,
+            pool_require: None,
+            pooled_descendants: false,
+            maid_require: None,
+            signal_require: None,
+            scheduler_require: None,
+            schedule_require: None,
+            mint_require: None,
+            strict_tags: None,
+            tag_classes: &[],
+            enums: &[],
+            builtins: &[],
+            components: &[],
+            interfaces: &[],
+            narrow_types: &[],
+            parent_has_interfaces: false,
+            resolved_schema: None,
+            component_members: &[],
+            own_component_members: &[],
+            parent_component_scheduler: false,
+            reactive_systems: &[],
+            read_modifier: false,
+            debug: false,
+            replication_require: None,
+            binding_require: Some("require(script.Parent.Binding)"),
+            replicated: None,
+        };
+        let (output, _, _) = compile_project(
+            Path::new("View.mint"),
+            source,
+            None,
+            None,
+            false,
+            &imports,
+            &[],
+            Some(runtime()),
+        )
+        .unwrap();
+        assert!(output.contains("function View.new(__mint_target: Enemy): View"));
+        assert!(output.contains("type Enemy = Enemy.EnemyReplica"));
+        assert!(output.contains("__mint_Binding.register(View, Enemy, \"View\")"));
+        assert!(
+            output.find("self.target = __mint_target").unwrap()
+                < output.find("self:_init()").unwrap()
+        );
+        for statement in [
+            "target = nil",
+            "self.target = nil",
+            "self[\"target\"] = nil",
+            "target.Hp = 1",
+            "self[key] = nil",
+            "local alias = self",
+            "local alias = target",
+            "local alias = self[\"target\"]",
+            "local alias = self[key]",
+            "local alias = self[ [=[target]=] ]",
+            "local alias = self[\"tar\\\\get\"]",
+            "return target",
+            "print(target)",
+            "target:Destroy()",
+        ] {
+            let bad = format!(
+                "@client\n@bind(Enemy)\nclassName View\nfunc Break(key: string)\n {statement}\nend\n"
+            );
+            let error = compile_project(
+                Path::new("View.mint"),
+                &bad,
+                None,
+                None,
+                false,
+                &imports,
+                &[],
+                Some(runtime()),
+            )
+            .unwrap_err();
+            assert_eq!(error.0[0].code, "MINT1501", "{statement}");
+        }
+    }
+
+    #[test]
+    fn class_instruments_visible_system_writes_but_not_shadowed_parameters() {
+        let source = "func Touch()\n    Score.hp += 1\nend\nfunc Shadow(Score: any)\n    Score.hp += 1\nend\n";
+        let plugins = crate::plugins::PluginSet::default();
+        let systems = [ReactiveSystem {
+            name: "Score",
+            fields: vec!["hp".into()],
+            enum_fields: vec![],
+            replicated: None,
+        }];
+        let imports = [Import {
+            name: "Score",
+            require: "require(script.Parent.Score)",
+            facade: false,
+            replica: false,
+        }];
+        let runtime = Runtime {
+            object_require: "require(script.Parent.Object)",
+            plugins: &plugins,
+            pool_require: None,
+            pooled_descendants: false,
+            maid_require: None,
+            signal_require: None,
+            scheduler_require: None,
+            schedule_require: None,
+            mint_require: None,
+            strict_tags: None,
+            tag_classes: &[],
+            enums: &[],
+            builtins: &[],
+            components: &[],
+            interfaces: &[],
+            narrow_types: &[],
+            parent_has_interfaces: false,
+            resolved_schema: None,
+            component_members: &[],
+            own_component_members: &[],
+            parent_component_scheduler: false,
+            reactive_systems: &systems,
+            read_modifier: false,
+            debug: false,
+            replication_require: None,
+            binding_require: None,
+            replicated: None,
+        };
+        let (output, _, _) = compile_project(
+            Path::new("Hero.mint"),
+            source,
+            Some(Side::Shared),
+            None,
+            false,
+            &imports,
+            &[],
+            Some(runtime),
+        )
+        .unwrap();
+        assert_eq!(
+            output.matches("Score.HpChanged:Fire").count(),
+            1,
+            "{output}"
+        );
+        assert!(output.contains("Score.hp += 1"));
+        assert!(full_moon::parse(&output).is_ok());
+    }
     #[test]
     fn basic_class_preserves_lines_and_rewrites_fields() {
         let src = "--!strict\nclassName Warrior\nvar hp := 100\nfunc Damage(amount: number)\n    hp -= amount\nend\n";
@@ -3011,6 +3858,15 @@ mod tests {
         assert_eq!(error.0[0].code, "MINT0310");
         assert_eq!((error.0[0].span.line, error.0[0].span.column), (2, 9));
     }
+    #[test]
+    fn narrowing_ignores_shadowed_type_names() {
+        let path = Path::new("Shadow.mint");
+        let source = "className Shadow\nlocal Enemy = {}\nfunc Test(x: any)\n if x is Enemy then print(x) end\nend\n";
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        let function = &class.functions[0];
+        assert!(visible_narrow_types(&class, source, function.header.start, &["Enemy"]).is_empty());
+    }
+
     #[test]
     fn prepass_is_and_match_reach_body_resolver() {
         let source = "local State = { Idle = 'Idle' }\nvar state := 'Idle'\nfunc Check(value: any)\n local ok = value is State\n match state\n case State.Idle\n  print(ok)\n end\nend\n";

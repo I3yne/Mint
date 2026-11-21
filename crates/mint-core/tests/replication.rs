@@ -43,6 +43,7 @@ fn expect_error(source: &str, side: Side, code: &str, line: usize) {
     let found = &error.0[0];
     assert_eq!(found.code, code, "{source:?}");
     assert!(!found.fix.is_empty(), "{code} needs a fix line");
+    assert_eq!(found.span.column, 1, "{code}: {source:?}");
     assert_eq!(
         found.span.line, line,
         "{code} must point at line {line} of {source:?}, got {}",
@@ -217,6 +218,7 @@ fn the_same_remote_name_on_both_sides_is_rejected() {
     let error = remote::collect(&index, &[], &remote_config(), true).unwrap_err();
     assert_eq!(error.0[0].code, "MINT1007", "{:?}", error.0[0].message);
     assert!(error.0[0].message.contains("Shop.Buy"));
+    assert_eq!((error.0[0].span.line, error.0[0].span.column), (6, 1));
 }
 
 // ---------------------------------------------------------------------------
@@ -360,7 +362,14 @@ fn an_unlimited_string_parameter_warns_once_and_an_explicit_limit_does_not() {
     assert!(!manifest.remotes[0].params[0].limited);
     let warnings = remote::limit_warnings(&manifest, &remote_config());
     assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0].code, "MINT1101");
+    assert_eq!(
+        (
+            warnings[0].code,
+            warnings[0].span.line,
+            warnings[0].span.column
+        ),
+        ("MINT1101", 6, 1)
+    );
     assert_eq!(
         warnings[0].severity,
         mint_core::diagnostics::Severity::Warning

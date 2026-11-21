@@ -16,6 +16,8 @@ pub struct ParsedClass {
     pub signal_ranges: Vec<Option<Range<usize>>>,
     pub passthrough: Vec<Range<usize>>,
     pub annotation_ranges: Vec<Range<usize>>,
+    /// Original lines occupied by `requires` declarations (not runtime members).
+    pub requirement_ranges: Vec<Range<usize>>,
 }
 #[derive(Debug)]
 pub struct FieldDecl {
@@ -80,7 +82,7 @@ fn parts<'a>(ts: &'a [&'a Token<'a>], separator: &str) -> Vec<&'a [&'a Token<'a>
     result.push(&ts[start..]);
     result
 }
-fn parameters(path: &Path, source: &str, ts: &[&Token<'_>]) -> Result<Vec<Parameter>> {
+pub(crate) fn parameters(path: &Path, source: &str, ts: &[&Token<'_>]) -> Result<Vec<Parameter>> {
     if ts.is_empty() {
         return Ok(vec![]);
     }
@@ -291,6 +293,7 @@ pub fn parse_class_with_plugins(
     let mut pending_annotations: Vec<String> = Vec::new();
     let mut pending_args = std::collections::BTreeMap::new();
     let mut annotation_ranges = Vec::new();
+    let mut requirement_ranges = Vec::new();
     while i < ts.len() {
         let start = i;
         let current_line = ts[i].span.line;
@@ -303,7 +306,8 @@ pub fn parse_class_with_plugins(
         while i + 1 < line_stop && ts[i].text == "@" {
             let name = ts[i + 1].text;
             if name != "ready" && plugins.annotation(name).is_none() {
-                let (code, fix) = if matches!(name, "remote" | "replicated" | "component") {
+                let (code, fix) = if matches!(name, "remote" | "replicated" | "component" | "bind")
+                {
                     ("MINT0121", "enable the required plugin in mint.config")
                 } else {
                     ("MINT0120", "remove or correct the annotation")
@@ -418,6 +422,253 @@ pub fn parse_class_with_plugins(
                 "invalid modifier order",
                 "use annotations, private, static, reactive, then var or func",
             ));
+        }
+        if kind == "requires" {
+            if !modifiers.is_empty() || !annotations.is_empty() {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[start].span.clone(),
+                    "requirements cannot have modifiers or annotations",
+                    "write requires var or requires func",
+                ));
+            }
+            let rest = &ts[i + 1..line_stop];
+            if rest.len() < 2
+                || !matches!(rest[0].text, "var" | "func")
+                || !valid_identifier(rest[1].text)
+            {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "invalid component requirement",
+                    "write requires var name: Type or requires func name(...)",
+                ));
+            }
+            let name = rest[1].text;
+            if !names.insert(name.to_owned()) {
+                return Err(diag(
+                    path,
+                    source,
+                    rest[1].span.clone(),
+                    format!("duplicate member '{name}'"),
+                    "rename one declaration",
+                ));
+            }
+            let (requirement_kind, type_name, params, returns) = if rest[0].text == "var" {
+                if rest.len() < 4
+                    || rest[2].text != ":"
+                    || rest[3..].iter().any(|token| token.text == "=")
+                {
+                    return Err(diag(
+                        path,
+                        source,
+                        rest[0].span.clone(),
+                        "required field needs a type and no initializer",
+                        "write requires var name: Type",
+                    ));
+                }
+                (
+                    crate::schema::RequirementKind::Var,
+                    Some(text(source, &rest[3..])),
+                    vec![],
+                    None,
+                )
+            } else {
+                if rest.len() < 4 || rest[2].text != "(" {
+                    return Err(diag(
+                        path,
+                        source,
+                        rest[0].span.clone(),
+                        "required function needs a signature",
+                        "write requires func name(args): ReturnType",
+                    ));
+                }
+                let mut depth = 0usize;
+                let mut close = None;
+                for (pos, token) in rest.iter().enumerate().skip(2) {
+                    match token.text {
+                        "(" => depth += 1,
+                        ")" => {
+                            depth -= 1;
+                            if depth == 0 {
+                                close = Some(pos);
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let close = close.ok_or_else(|| {
+                    diag(
+                        path,
+                        source,
+                        rest[2].span.clone(),
+                        "unterminated required function",
+                        "close the parameter list",
+                    )
+                })?;
+                let params = parameters(path, source, &rest[3..close])?;
+                if params
+                    .iter()
+                    .any(|param| param.type_name.is_none() || param.default.is_some())
+                {
+                    return Err(diag(
+                        path,
+                        source,
+                        rest[0].span.clone(),
+                        "required function parameters must have types and no defaults",
+                        "write requires func name(arg: Type)",
+                    ));
+                }
+                let returns = if close + 1 == rest.len() {
+                    None
+                } else if rest[close + 1].text == ":" && close + 2 < rest.len() {
+                    Some(text(source, &rest[close + 2..]))
+                } else {
+                    return Err(diag(
+                        path,
+                        source,
+                        rest[close].span.clone(),
+                        "invalid required function return type",
+                        "write requires func name(...): Type",
+                    ));
+                };
+                (crate::schema::RequirementKind::Func, None, params, returns)
+            };
+            header
+                .schema
+                .requirements
+                .push(crate::schema::ComponentRequirement {
+                    name: name.to_owned(),
+                    kind: requirement_kind,
+                    type_name,
+                    params,
+                    returns,
+                    line: current_line,
+                    column: rest[1].span.column,
+                });
+            requirement_ranges.push(ts[start].span.start..line_end(source, ts[start].span.start));
+            i = line_stop;
+            continue;
+        }
+        if kind == "has" {
+            if !modifiers.is_empty()
+                || !annotations.is_empty()
+                || i + 4 >= line_stop
+                || !valid_identifier(ts[i + 1].text)
+                || ts[i + 2].text != ":"
+                || ts[i + 3].text != "="
+            {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "invalid owned field",
+                    "write has name := expression, optionally followed by delegates Method",
+                ));
+            }
+            let name = ts[i + 1].text;
+            if !names.insert(name.to_owned()) {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i + 1].span.clone(),
+                    format!("duplicate member '{name}'"),
+                    "rename one declaration",
+                ));
+            }
+            let mut depth = 0i32;
+            let mut delegates_at = None;
+            for (position, token) in ts.iter().enumerate().take(line_stop).skip(i + 4) {
+                match token.text {
+                    "(" | "[" | "{" => depth += 1,
+                    ")" | "]" | "}" => depth -= 1,
+                    "delegates"
+                        if depth == 0
+                            && position > i + 4
+                            && !matches!(ts[position - 1].text, "." | ":") =>
+                    {
+                        delegates_at = Some(position);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            let end = delegates_at.unwrap_or(line_stop);
+            if end == i + 4 {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[i].span.clone(),
+                    "owned field needs an initializer",
+                    "provide an object expression",
+                ));
+            }
+            let initializer = text(source, &ts[i + 4..end]);
+            let mut delegates = Vec::new();
+            if let Some(position) = delegates_at {
+                let list = &ts[position + 1..line_stop];
+                if list.is_empty()
+                    || list.len().is_multiple_of(2)
+                    || list.iter().enumerate().any(|(n, token)| {
+                        if n % 2 == 0 {
+                            !valid_identifier(token.text)
+                        } else {
+                            token.text != ","
+                        }
+                    })
+                {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[position].span.clone(),
+                        "invalid delegation list",
+                        "write delegates Add, Remove",
+                    ));
+                }
+                for token in list.iter().step_by(2) {
+                    if !names.insert(token.text.to_owned()) {
+                        return Err(diag(
+                            path,
+                            source,
+                            token.span.clone(),
+                            format!("duplicate member '{}'", token.text),
+                            "rename or remove the delegation",
+                        ));
+                    }
+                    delegates.push(token.text.to_owned());
+                }
+            }
+            header.schema.owned_fields.push(crate::schema::OwnedField {
+                name: name.to_owned(),
+                delegates,
+                line: current_line,
+                column: ts[i + 1].span.column,
+            });
+            header.schema.fields.push(Field {
+                name: name.into(),
+                type_name: None,
+                private: false,
+                is_static: false,
+                reactive: false,
+                ready: false,
+                annotations,
+                annotation_args,
+                line: current_line,
+                replication_index: None,
+                inferred_type: crate::codegen::infer_type(&initializer, &[], &[]),
+            });
+            fields.push(FieldDecl {
+                name: name.into(),
+                initializer: Some(initializer),
+                inferred: true,
+                synthetic: false,
+                range: ts[start].span.start..line_end(source, ts[start].span.start),
+            });
+            i = line_stop;
+            continue;
         }
         if kind == "var" {
             if i + 1 >= line_stop || !valid_identifier(ts[i + 1].text) {
@@ -628,6 +879,17 @@ pub fn parse_class_with_plugins(
             } else {
                 MethodKind::Public
             };
+            if kind == "func" && header.schema.is_system() && method_kind == MethodKind::Override {
+                return Err(Diagnostic::error(
+                    "MINT1408",
+                    path,
+                    source,
+                    ts[start].span.clone(),
+                    "a System has no superclass method to override",
+                    "remove override or use an ordinary class",
+                )
+                .into());
+            }
             if kind == "func" {
                 header.schema.methods.push(Method {
                     name: name.clone(),
@@ -775,7 +1037,7 @@ pub fn parse_class_with_plugins(
             chars.as_str()
         );
         let span = Span::new(source, decl.range.start, decl.range.end);
-        if field.is_static {
+        if field.is_static && !header.schema.is_system() {
             return Err(Diagnostic::error(
                 "MINT0721",
                 path,
@@ -894,12 +1156,173 @@ pub fn parse_class_with_plugins(
         signal_ranges,
         passthrough,
         annotation_ranges,
+        requirement_ranges,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owned_field_parses_initializer_delegates_and_conflicts() {
+        let path = Path::new("Hero.mint");
+        let source = "className Hero\nhas inventory := Inventory.new(Factory.delegates) delegates Add, Remove, Has\nhas helper := Factory.delegates\n";
+        let class = parse_class(path, source, Some(Side::Shared)).unwrap();
+        assert_eq!(class.header.schema.owned_fields.len(), 2);
+        let owned = &class.header.schema.owned_fields[0];
+        assert_eq!(
+            (&*owned.name, owned.line, owned.column),
+            ("inventory", 2, 5)
+        );
+        assert_eq!(owned.delegates, ["Add", "Remove", "Has"]);
+        assert_eq!(
+            class.fields[0].initializer.as_deref(),
+            Some("Inventory.new(Factory.delegates)")
+        );
+        assert_eq!(
+            class.fields[1].initializer.as_deref(),
+            Some("Factory.delegates")
+        );
+        for bad in [
+            "has inventory := Inventory.new() delegates Add,\n",
+            "has inventory := \n",
+            "has inventory := Inventory.new() delegates Add, Add\n",
+            "has inventory := Inventory.new() delegates Add\nfunc Add()\nend\n",
+        ] {
+            assert!(parse_class(path, bad, Some(Side::Shared)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn component_requirements_keep_signatures_and_source_spans() {
+        let source = "extends Component\nclassName Health\nrequires var owner: Instance?\nrequires func Die(reason: string, force: boolean): boolean\nvar hp: number = 100\nfunc TakeDamage(amount: number)\n    hp -= amount\nend\n";
+        let class = parse_class(Path::new("Health.mint"), source, Some(Side::Shared)).unwrap();
+        assert!(class.header.schema.is_component());
+        let reqs = &class.header.schema.requirements;
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(
+            (
+                reqs[0].name.as_str(),
+                reqs[0].kind,
+                reqs[0].type_name.as_deref(),
+                reqs[0].line,
+                reqs[0].column
+            ),
+            (
+                "owner",
+                crate::schema::RequirementKind::Var,
+                Some("Instance?"),
+                3,
+                14
+            )
+        );
+        assert_eq!(
+            (
+                reqs[1].name.as_str(),
+                reqs[1].kind,
+                reqs[1].returns.as_deref(),
+                reqs[1].line,
+                reqs[1].column
+            ),
+            (
+                "Die",
+                crate::schema::RequirementKind::Func,
+                Some("boolean"),
+                4,
+                15
+            )
+        );
+        assert_eq!(reqs[1].params.len(), 2);
+        assert_eq!(reqs[1].params[0].type_name.as_deref(), Some("string"));
+        assert_eq!(
+            &source[class.requirement_ranges[0].clone()],
+            "requires var owner: Instance?"
+        );
+        assert_eq!(
+            class.header.schema.fields.len(),
+            1,
+            "requirements are not own fields"
+        );
+        assert_eq!(
+            class.header.schema.methods.len(),
+            1,
+            "requirements are not own methods"
+        );
+    }
+
+    #[test]
+    fn malformed_component_requirements_report_the_declaration() {
+        for declaration in [
+            "requires var owner",
+            "requires var owner: number = 2",
+            "requires func Die(",
+            "requires func Die(arg)",
+            "requires func Die(x: number = 1)",
+        ] {
+            let source = format!("extends Component\n{declaration}\n");
+            let errors =
+                parse_class(Path::new("Health.mint"), &source, Some(Side::Shared)).unwrap_err();
+            assert_eq!(errors.0[0].code, "MINT0101", "{declaration}: {errors:?}");
+            assert_eq!(errors.0[0].span.line, 2);
+        }
+    }
+
+    #[test]
+    fn system_class_model_has_effectively_static_members() {
+        let source = "extends System\nclassName Clock\nvar count: number = 0\nprivate var hidden: number = 1\nstatic reactive var elapsed: number = 0\nfunc Tick()\nend\nprivate func Helper()\nend\nsignal Changed(value: number)\n";
+        let parsed = parse_class(Path::new("Clock.mint"), source, Some(Side::Shared)).unwrap();
+        let schema = &parsed.header.schema;
+        assert!(schema.is_system());
+        assert!(
+            schema
+                .fields
+                .iter()
+                .all(|field| schema.field_is_static(field))
+        );
+        assert!(!schema.fields[0].is_static); // retain the source modifier
+        assert!(schema.fields[1].private);
+        assert!(schema.fields[2].reactive);
+        assert!(
+            schema
+                .methods
+                .iter()
+                .all(|method| schema.method_is_static(method))
+        );
+        assert_eq!(schema.methods[1].kind, MethodKind::Private);
+        assert!(
+            schema
+                .signals
+                .iter()
+                .any(|signal| signal.name == "ElapsedChanged")
+        );
+        let regular = parse_class(
+            Path::new("Clock.mint"),
+            "var count: number = 0\nfunc Tick()\nend\n",
+            Some(Side::Shared),
+        )
+        .unwrap();
+        assert!(!regular.header.schema.is_system());
+        assert!(
+            !regular
+                .header
+                .schema
+                .field_is_static(&regular.header.schema.fields[0])
+        );
+        assert!(
+            !regular
+                .header
+                .schema
+                .method_is_static(&regular.header.schema.methods[0])
+        );
+    }
+    #[test]
+    fn system_rejects_override_with_location() {
+        let source = "extends System\noverride func Run()\nend\n";
+        let errors = parse_class(Path::new("Clock.mint"), source, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1408");
+        assert_eq!((errors.0[0].span.line, errors.0[0].span.column), (2, 1));
+    }
     #[test]
     fn fields_methods_and_nested_blocks() {
         let s = "className Warrior\nvar hp := 100\nprivate var secret: number = 0\nfunc Damage(amount: number)\n if amount > 0 then\n  hp -= amount\n end\nend\n";
@@ -956,6 +1379,7 @@ mod tests {
 pub enum ParsedFile {
     Class(Box<ParsedClass>),
     Data(crate::data_file::DataFile),
+    Interface(crate::interface_file::InterfaceFile),
 }
 pub fn parse_file(path: &Path, source: &str, default_side: Option<Side>) -> Result<ParsedFile> {
     let header = parse_header(path, source, default_side)?;
@@ -965,6 +1389,9 @@ pub fn parse_file(path: &Path, source: &str, default_side: Option<Side>) -> Resu
         }
         FileKind::Enum | FileKind::Struct => {
             crate::data_file::parse(path, source).map(ParsedFile::Data)
+        }
+        FileKind::Interface => {
+            crate::interface_file::parse(path, source).map(ParsedFile::Interface)
         }
     }
 }

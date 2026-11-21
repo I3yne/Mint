@@ -1358,3 +1358,258 @@ a budget stops it). Runtime: `replication.test.luau` P7 (removing the state drop
 three checks). Real path: removing the `departedExpected` term makes the S47b session stall in
 WAITING. Harness: `S47B_CONTROL=stay` (the leaver never leaves) gives PARTIAL with
 `reason=leaver-did-not-leave`, and `check-session.sh` requires it.
+
+
+## D098: Separate tagged instance binding from Component mixins
+
+Keep the embedded `@component("Tag")` plugin and `ComponentService` (Studio S22);
+call it tagged instance binding in Round 3 docs. Reserve `Component` as the mixin base
+and reject the annotation on a mixin. `data/reserved-globals.json` has no exact
+`Component`; the plugin provides `ComponentService`, not `Component`; `component` is
+a reserved plugin annotation in `data/keywords.json`, not the base name. The existing
+CLI test used `className Component`; it was renamed to `TaggedEnemy`. No example or documentation declares a tagged class named `Component`: historical references to the Component plugin refer to `@component`/`ComponentService`, not a user class collision. Reserve `Component` for the mixin; the name reservation is enforced by MINT1301.
+No plugin rename is needed. `className Component` now reports MINT1301; MINT1302 rejects tagged binding on an `extends Component` declaration; the actual mixin base remains to be implemented.
+
+## D099: Component replication is host-owned
+
+Disallow `@replicated var` in components; allow reactive fields and reads of a required
+field replicated by the host. Reject writes to that field at the use site, directing the
+author to a host-implemented `requires func`. Replication uses per-host field indices and
+bit positions; component modules compile separately, so uninstrumented writes desync.
+T3 must test the rule and measure any name-keyed alternative against `__rmark` before
+changing it. Arena must show host-owned replicated hp and a required host function.
+
+## D100: System cycles remain errors
+
+Use existing MINT0601 with the complete cycle path and advice to split shared state into
+a third System or communicate by signal. No lazy references in Round 3. The existing
+project cycle checker already emits a file path cycle, but its advice and a precise
+location fixture need work. `Mint.onStarted` exists in `runtime/Mint.luau`, and the
+Classes registry is generated (CLI vertical-slice test); neither is recommended as an
+escape hatch here.
+
+
+## D101: Build combat before the first full runtime harness
+
+A clean checkout's `check-all.sh` failed because `check-builtins-runtime.sh` runs all
+runtime tests, including the generated combat facade, before the later combat build.
+Move that build ahead of the first reader. The initial missing-output failure is the
+negative control; the complete suite passed after the ordering change. This is a gate
+ordering fix, not a claim of additional Studio verification.
+
+
+## D102: Static scheduler batches share ordering without instance lists
+
+`Scheduler.registerStatic(event, rank, handler, debugMode, name)` uses the same event
+connection and sorted batch list as instance handlers, but has no instance list or
+object slots. The additional name and debug flag preserve existing schedule overrides
+and fault reporting. Every static handler is isolated by pcall in both modes. This is
+used by generated System bootstrap registrations. The scheduler fixture
+runs both modes and the negative control removes its pcall.
+
+
+## D103: System lifecycle deadlines use wall time
+
+The new System layer helpers use Roblox `time()` for startup warnings and the shared
+shutdown deadline; CPU-time `os.clock()` need not advance while a handler yields. The
+mock-clock controls hold CPU time fixed and prove replacing wall time fails. These
+helpers are wired into generated bootstraps; Studio probes remain outstanding.
+
+## D104: Manual System lifecycle setup
+
+With `bootstrap = false`, a project containing Systems or Shutdown handlers emits
+a `MintLifecycle.luau` module in each side that needs one. Before the
+usual manual `Mint.runPhases(...)`, call the side's `MintLifecycle.load()`; it is
+idempotent and loads the relevant modules, configures the schedule and dependency
+layers, and registers server BindToClose (client maid cleanup is tied to lifecycle
+module destruction). It does **not** run phases or start replication; the existing
+manual replication startup responsibilities remain. This explicit setup is needed
+because requiring only an arbitrary subset of Systems cannot reliably construct a
+whole-project dependency graph. Client destruction behavior is headlessly tested but
+still requires Studio confirmation.
+
+
+## D105: Replicated System readiness and phase ordering
+
+A replicated System uses the disjoint `2^32 + classKey` id and IR/runtime spec
+version 3. Its facade describes the class and allocates all signals at require
+time, before replication starts. Create fills the direct view; readiness fires
+once the singleton has arrived and the join snapshot has completed. A duplicate
+pending Create converted to an Update must not emit a scalar Changed for an
+unchanged value. Debug guards all facade writes and warns once per early-read
+field; release writes stay local until the next server update. Literal and shared
+enum defaults are available early, other defaults are nil.
+
+The generated bootstrap now calls `Mint.runPhases` before `Replication.start`,
+matching the original handshake contract: Startup subscribers exist before any
+Ready is sent. Debug replication is enabled before registry modules register,
+and enabling it later establishes an audit baseline for existing records. The
+Lune tests execute generated client Startup and bootstrap, server plus two client
+runtimes, late join, debug proxy, release and mutation controls. Real Studio
+delivery/timing is not claimed.
+
+## D106: Studio verification after Round 3
+
+The owner requires all Round 3 milestones to be completed before any Studio
+session. Continue using the documented headless Lune, analyzer and mutation
+checks as milestone gates; they do not establish actual Roblox network timing or
+client-disconnect behavior. Record those Studio observations as deferred and run
+the Round 3 session recipes after T9 when a Studio environment is available.
+
+## D107: Computed component writes to replicated requirements
+
+A separately compiled Component cannot prove what `self[key]` writes when a
+host supplies a replicated requirement. Reject computed self assignments and
+mutating table calls at that use site, rather than risk silent replication
+loss. Named reads remain permitted; literal-string indices are resolved as field
+names. More precise flow-sensitive key analysis could relax this conservative
+check later without weakening the safety rule.
+
+## D108: Component scheduler identity
+
+Component RunService handlers are grouped with the concrete host's handler in
+one batch per event. Component callbacks run in use order, then the host callback;
+all before/after constraints are merged onto the host's schedule identity.
+Explicit priorities within the same combined batch must agree (MINT0701), since
+one batch cannot occupy multiple ranks. Component declarations do not create
+independent phantom schedule identities. Inherited class batches retain the
+existing parent/child lifecycle and scheduler treatment.
+
+## D109: Conservative component replicated-state aliases
+
+A component that requires a host replicated field cannot let `self` escape;
+MINT1309 rejects bare uses of `self`. Because mutable table aliases can escape
+through arbitrary calls, closures, or returns, accesses to required replicated
+non-scalar values are conservatively rejected, rather than silently allowing
+untracked in-place writes. Scalar value reads and host-required functions remain
+available. This is intentionally stricter than D099's intended read permission;
+proper alias/escape analysis should allow provably read-only table access later.
+
+## D110: Component tag and deferred descriptor forms
+
+Static component tags merge into a host's tag set, cloning inherited tables to
+avoid mutating parent classes. Dynamic/tracked tags on mixins are explicitly
+rejected rather than silently dropped; declare them on hosts until integration
+is implemented. Descriptor static methods and static/ready fields likewise
+remain guarded rather than emitting incorrect semantics.
+
+## D111: Inferring delegated owned-object types
+
+A `has` declaration has no explicit type annotation, so delegate signature
+lookup currently requires an initializer whose class is inferable as a visible
+`Class.new(...)` expression. An owned field with no delegates may still use any
+initializer. Uninferable delegated initializers fail MINT1315 instead of
+emitting untyped or incorrect forwarders. Extend expression return-type inference
+or add an explicit type form after T9, with side and signature validation.
+
+## D112: Conservative computed writes in binding views
+
+Binding `target` is protected and replica fields are read-only. Until sound
+alias analysis is available, a computed `self[key]` write in a binding view is
+rejected with MINT1501 because the key could be `target`. Named writes to other
+view fields remain allowed. Replace this conservatism with proven-safe alias and
+key analysis after T9; guard bypasses through escaped aliases still need audit
+before T5 acceptance.
+
+## D113: Binding views initially use root Object only
+
+Until inherited and component-provided code can be checked against the binding's
+protected `target`, T5 rejects `@bind` on subclasses and classes using components
+with MINT1501. Root Object views remain supported. Binding bodies also reject an
+escaping `self` (D112) so callers cannot replace target through an alias. After
+T9, implement inter-class protected-field/escape validation, inherited
+constructor checks and component-aware verification, then remove this restriction
+with positive/negative runtime and analyzer tests. This avoids silently generating
+unsafe behavior while proceeding with the remaining milestones.
+
+## D114: Per-class snapshot chunk annotation is not yet enforced
+
+The compiler records `@replicated(chunk = N)` in IR, but the current snapshot
+sender uses the project-wide `replicationSnapshotChunk` only; it does not enforce
+per-class chunk values. Do not represent this annotation as operational in user
+documentation. Per-class chunk scheduling is outside T6's rate/report acceptance;
+return to it after T9 by tracking per-class snapshot budgets without violating
+snapshot ordering/Ready or per-player synchronization, and add mixed-class,
+late-join and disconnect tests in both modes. Until then configure the global limit.
+
+## D115: Arena dogfood uses a non-spatial hit-selection skeleton
+
+The T8 arena demonstrates generated Systems, components, pooling, replicas,
+bindings, Input and validated remotes end to end, but the server currently applies
+a fixed amount of damage to the first live enemy instead of raycasting the aim;
+projectiles and client views have no world geometry or UI. The server never trusts
+the client to choose damage, and the README explicitly warns that this is not
+production-safe hit validation. Defer a spatial, playable game until after T9:
+add server-owned enemy positions, authoritative raycast/range/line-of-sight and
+cooldown checks, world projectile/view/UI assets, and positive/negative Studio and
+headless tests. Do not claim the skeleton proves anti-cheat or real network timing.
+
+## D116: Replica signal compatibility with the real Maid/Trove
+
+The real S51 probe harness exposed an integration bug masked by the earlier
+binding mock: Trove's `Connect` requires signal-like values to provide both
+`Connect` and `Once`, while per-replica Changed/Destroyed only provided Connect.
+Provide cancellable one-shot listeners on both signal types; do not weaken or
+change the vendored Trove. Debug and release runtime regressions cover firing
+and cancellation, and the S51 harness runs real generated views with the real
+Maid/Trove and proves that removing `Once` causes S51 to fail. Actual Studio
+behavior remains unverified.
+
+### D117 — Linux/Vinegar probe measurements and incomplete arena
+
+The owner now uses pinned tools on Linux and Studio through Vinegar. Round 3
+performance checks compare idle against loaded on the same system; neither absolute
+frame times nor Windows numbers are acceptance thresholds. S58 takes a separate
+lockstep idle window before its loaded window and reports the client ratio. S59
+runs ten minutes of pooled registry churn and S60 checks post-cleanup counts; a
+shorter window is permitted only by the headless virtual-clock harness. These
+checks do not turn D115's nonvisual, non-spatial skeleton into a complete playable
+arena. Actual Studio/Vinegar runs and an owner-defined performance budget remain
+owner-only. Native Windows S50 stays deferred because the owner no longer uses
+Windows; existing path and line-ending tests remain required.
+
+### D118 — Warn on ignored class snapshot chunk
+
+The current snapshot sender applies only `replicationSnapshotChunk`; per-class
+budgets require careful mixed-class fairness, singleton-first ordering and Ready /
+disconnect tests and are not a safe small change. Rather than silently accept a
+no-op, explicit class `@replicated(chunk = N)` now emits warning MINT1215 at the
+`chunk` key, in both modes and including cached builds. It points to the project
+setting and works with `--deny-warnings`. Rate-only annotations do not warn. The
+IR retains the value for future implementation. To replace the warning, implement
+per-class budgets with mixed-class, late-join, Ready and disconnect tests, then
+remove MINT1215 only after an explicit compatibility decision.
+
+### D119 — Reject binding target escape and computed reads
+
+The D112 write guard alone did not prevent `local alias = target`, `return target`,
+or a computed `self[key]` read from extracting the replica and writing through
+an alias. Binding bodies now reject direct target escape/method calls and computed
+or escaped-key reads, while still allowing direct literal-key field reads such as
+`target.hp`. Unit negatives cover aliases, calls, returns, dynamic and escaped
+keys, and direct/compound writes; generated debug/release bindings and both
+analyzers remain covered by the binding suite. This narrows, rather than removes,
+D112: general alias analysis for nested table-valued replica fields, arbitrary
+computed keys and safe self escape is still outstanding. D113 remains separately
+necessary until inherited/component bodies have the same protection.
+
+### D120 — Server-clocked churn verdict after Studio false failure
+
+On 2026-11-16 the owner observed flat S59/S60 registries in Studio/Vinegar, but
+S59's server failed at 5980 churns and nine samples while the client passed ten.
+The old client-owned 600-second wait and one ten-object batch per nominal second
+assumed exact scheduling. The real-script Lune harness first reproduced it under
+a model of ten 101-ms operations per batch: the old server failed with
+`stable=true samples=9 churned=5940 expected>=6000`, while the client passed.
+
+The corrected server owns a monotonic `os.clock()` window, accumulates elapsed
+time at ten operations per second, samples at start/minutes/final, and broadcasts
+sample requests before Collect. Clients report all received samples, not a
+separate verdict timer; cleanup follows their results. S59 requires every sample,
+flat counts and pool, and at least 95% of the requested rate (5700/600s); S60
+checks post-cleanup objects, roster, pool, tracking and client views/replicas.
+The 5% tolerance is for scheduling jitter and operation cost, not a performance
+budget. The harness tests a 101-ms-per-operation model, exact-rate negative
+control, omitted-final-sample, no-churn and missing-cleanup mutations. The owner
+observed flat data in the original run; the **corrected verdict has only been
+verified headlessly**, and no new Studio run is claimed.

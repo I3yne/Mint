@@ -58,6 +58,24 @@ fn is_self(prefix: &Prefix) -> bool {
     matches!(prefix, Prefix::Name(name) if name.token().to_string() == "self")
 }
 
+fn literal_index_name(index: &Index) -> Option<String> {
+    match index {
+        Index::Dot { name, .. } => Some(name.token().to_string()),
+        Index::Brackets { expression, .. } => match expression.as_ref() {
+            Expression::String(token) => match token.token().token_type() {
+                full_moon::tokenizer::TokenType::StringLiteral { literal, .. }
+                    if !literal.contains('\\') =>
+                {
+                    Some(literal.to_string())
+                }
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The replicated field named by `self.<field>`, if the expression is exactly
 /// that (one suffix, a dot, and the field is in `fields`).
 fn direct_field(var: &Var, fields: &[String]) -> Option<String> {
@@ -68,10 +86,10 @@ fn direct_field(var: &Var, fields: &[String]) -> Option<String> {
         return None;
     }
     let suffixes = expr.suffixes().collect::<Vec<_>>();
-    let [Suffix::Index(Index::Dot { name, .. })] = suffixes.as_slice() else {
+    let [Suffix::Index(index)] = suffixes.as_slice() else {
         return None;
     };
-    let field = name.token().to_string();
+    let field = literal_index_name(index)?;
     fields.iter().find(|f| **f == field).cloned()
 }
 
@@ -85,13 +103,13 @@ fn in_place_field(expr: &Var, fields: &[String]) -> Option<String> {
         return None;
     }
     let suffixes = value.suffixes().collect::<Vec<_>>();
-    let [Suffix::Index(Index::Dot { name, .. }), ..] = suffixes.as_slice() else {
+    let [Suffix::Index(index), ..] = suffixes.as_slice() else {
         return None;
     };
     if suffixes.len() < 2 {
         return None;
     }
-    let field = name.token().to_string();
+    let field = literal_index_name(index)?;
     fields.iter().find(|f| **f == field).cloned()
 }
 
@@ -224,11 +242,20 @@ pub fn explicit_marks(
     body: &str,
     fields: &[String],
 ) -> (Vec<(String, usize, usize)>, Option<usize>) {
+    explicit_marks_for_roots(body, fields, &[])
+}
+
+pub fn explicit_marks_for_roots(
+    body: &str,
+    fields: &[String],
+    roots: &[&str],
+) -> (Vec<(String, usize, usize)>, Option<usize>) {
     let ast = full_moon::parse(body).expect("resolved body already parsed");
     // The results live on `Scan`, which is what walks the AST; declaring them
     // here as well was dead weight that read like the scan was unwired.
     struct Scan<'a> {
         fields: &'a [String],
+        roots: &'a [&'a str],
         found: Vec<(String, usize, usize)>,
         misuse: Option<usize>,
     }
@@ -266,8 +293,24 @@ pub fn explicit_marks(
                     let bare = name.token().to_string();
                     self.fields.iter().find(|f| **f == bare).cloned()
                 }
-                // `self.loot` has exactly one suffix: the direct form.
-                _ => direct_field(var, self.fields),
+                // `self.loot` or a System receiver with exactly one suffix.
+                Var::Expression(expr) => {
+                    let is_system = matches!(expr.prefix(), Prefix::Name(name) if self.roots.contains(&name.token().to_string().as_str()));
+                    if is_system {
+                        let suffixes = expr.suffixes().collect::<Vec<_>>();
+                        match suffixes.as_slice() {
+                            [Suffix::Index(Index::Dot { name, .. })] => self
+                                .fields
+                                .iter()
+                                .find(|f| **f == name.token().to_string())
+                                .cloned(),
+                            _ => None,
+                        }
+                    } else {
+                        direct_field(var, self.fields)
+                    }
+                }
+                _ => None,
             };
             match field {
                 Some(field) => self.found.push((field, start, end)),
@@ -301,6 +344,7 @@ pub fn explicit_marks(
     }
     let mut scan = Scan {
         fields,
+        roots,
         found: Vec::new(),
         misuse: None,
     };
@@ -324,12 +368,179 @@ pub fn collect(body: &str, fields: &[String]) -> Vec<Write> {
     writes
 }
 
+/// Writes through a statically resolved System receiver, excluding lexical
+/// shadows. Positions refer to the unwrapped input, as with reactive inserts.
+pub fn collect_for_root(body: &str, fields: &[String], root: &str) -> Vec<Write> {
+    use crate::{body::free_references, diagnostics::Span};
+    use std::collections::BTreeSet;
+    if fields.is_empty() {
+        return vec![];
+    }
+    let free: BTreeSet<usize> = free_references(&format!("\n{body}"), &[], 1)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.name == root && r.location.line > 1)
+        .map(|r| Span::at_line_column(body, r.location.line - 1, r.location.column).start)
+        .collect();
+    const PREFIX: &str = "local function __mint_replication()\n";
+    let ast =
+        full_moon::parse(&format!("{PREFIX}{body}\nend")).expect("resolved body already parsed");
+    struct Scan<'a> {
+        root: &'a str,
+        fields: &'a [String],
+        free: BTreeSet<usize>,
+        writes: Vec<Write>,
+    }
+    impl Scan<'_> {
+        fn field(&self, var: &Var) -> Option<(String, bool)> {
+            let Var::Expression(expr) = var else {
+                return None;
+            };
+            let Prefix::Name(root) = expr.prefix() else {
+                return None;
+            };
+            if root.token().to_string() != self.root
+                || !self.free.contains(
+                    &root
+                        .token()
+                        .start_position()
+                        .bytes()
+                        .checked_sub(PREFIX.len())?,
+                )
+            {
+                return None;
+            }
+            let suffixes = expr.suffixes().collect::<Vec<_>>();
+            let first = suffixes.first()?;
+            let field = match first {
+                Suffix::Index(Index::Dot { name, .. }) => name.token().to_string(),
+                Suffix::Index(Index::Brackets { expression, .. }) => match expression.as_ref() {
+                    Expression::String(token) => match token.token().token_type() {
+                        full_moon::tokenizer::TokenType::StringLiteral { literal, .. }
+                            if !literal.contains('\\') =>
+                        {
+                            literal.to_string()
+                        }
+                        _ => return None,
+                    },
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            self.fields
+                .contains(&field)
+                .then_some((field, suffixes.len() > 1))
+        }
+        fn push(&mut self, node: &impl Node, field: String, form: WriteForm, multiple: bool) {
+            if let Some((start, end)) = node.range() {
+                self.writes.push(Write {
+                    start: start.bytes() - PREFIX.len(),
+                    end: end.bytes() - PREFIX.len(),
+                    field,
+                    form,
+                    multiple,
+                    dynamic: false,
+                });
+            }
+        }
+        fn call(&mut self, prefix: &Prefix, suffixes: &[&Suffix], node: &impl Node) {
+            let Prefix::Name(root) = prefix else { return };
+            if root.token().to_string() != "table" {
+                return;
+            }
+            let [
+                Suffix::Index(Index::Dot { name, .. }),
+                Suffix::Call(full_moon::ast::Call::AnonymousCall(args)),
+                ..,
+            ] = suffixes
+            else {
+                return;
+            };
+            if !MUTATORS.contains(&format!("table.{}", name.token()).as_str()) {
+                return;
+            }
+            let Some(arg) = first_argument(args) else {
+                return;
+            };
+            if let Some((field, _)) = self.field(arg) {
+                self.push(node, field, WriteForm::MutatingCall, false);
+            }
+        }
+    }
+    impl Visitor for Scan<'_> {
+        fn visit_assignment(&mut self, node: &full_moon::ast::Assignment) {
+            for var in node.variables() {
+                if let Some((field, nested)) = self.field(var) {
+                    self.push(
+                        node,
+                        field,
+                        if nested {
+                            WriteForm::InPlace
+                        } else {
+                            WriteForm::Direct
+                        },
+                        node.variables().len() != 1 || node.expressions().len() != 1,
+                    );
+                }
+            }
+        }
+        fn visit_compound_assignment(&mut self, node: &full_moon::ast::CompoundAssignment) {
+            if let Some((field, nested)) = self.field(node.lhs()) {
+                self.push(
+                    node,
+                    field,
+                    if nested {
+                        WriteForm::InPlace
+                    } else {
+                        WriteForm::Direct
+                    },
+                    false,
+                );
+            }
+        }
+        fn visit_var_expression(&mut self, node: &full_moon::ast::VarExpression) {
+            self.call(node.prefix(), &node.suffixes().collect::<Vec<_>>(), node);
+        }
+        fn visit_function_call(&mut self, node: &FunctionCall) {
+            self.call(node.prefix(), &node.suffixes().collect::<Vec<_>>(), node);
+        }
+    }
+    let mut scan = Scan {
+        root,
+        fields,
+        free,
+        writes: vec![],
+    };
+    scan.visit_ast(&ast);
+    scan.writes.sort_by_key(|write| write.start);
+    scan.writes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn seen(writes: &[Write]) -> Vec<(&str, &WriteForm)> {
         writes.iter().map(|w| (w.field.as_str(), &w.form)).collect()
+    }
+
+    #[test]
+    fn system_writes_respect_lexical_shadowing_and_named_indices() {
+        let fields = vec!["score".to_owned(), "items".to_owned()];
+        let body = "World.score += 1\nWorld['score'] = 2\ndo local World = {} World.score = 3 end\nWorld.items[1] = 5\ntable.insert(World.items, 6)\n";
+        let writes = collect_for_root(body, &fields, "World");
+        assert_eq!(
+            seen(&writes),
+            vec![
+                ("score", &WriteForm::Direct),
+                ("score", &WriteForm::Direct),
+                ("items", &WriteForm::InPlace),
+                ("items", &WriteForm::MutatingCall)
+            ]
+        );
+        for write in writes {
+            assert!(body.is_char_boundary(write.start) && body.is_char_boundary(write.end));
+        }
     }
 
     #[test]

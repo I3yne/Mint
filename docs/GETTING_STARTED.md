@@ -2,7 +2,7 @@
 
 Mint compiles `.mint` files to readable Luau for Roblox. It does not replace the Luau type checker. Start from a checkout with Rust, Node, Python and the pinned tools described in `scripts/setup-tools.sh` and the implementation plan. Run:
 
-```sh
+```bash
 scripts/setup-tools.sh
 source tools/env.sh
 cargo build -p mint-cli
@@ -13,9 +13,49 @@ mint check examples/combat
 rojo build examples/combat/default.project.json -o combat.rbxlx
 ```
 
+Fish users with the pinned tools on PATH can instead use:
+
+```fish
+cargo build -p mint-cli
+fish_add_path (pwd)/target/debug
+mint doctor examples/combat
+mint build examples/combat
+mint check examples/combat
+rojo build examples/combat/default.project.json -o combat.rbxlx
+bash scripts/check-all.sh
+echo $status
+```
+
+For a non-default `CARGO_TARGET_DIR`, use `fish_add_path $CARGO_TARGET_DIR/debug`.
+Do not source the Bash-generated `tools/env.sh` into fish. Install npm for the
+full gate and ripgrep (`rg`) for the scoped release grep; on Arch/CachyOS, use
+`sudo pacman -S nodejs npm ripgrep`.
+
 `mint` must be on your PATH (or use the built executable at `$CARGO_TARGET_DIR/debug/mint`). Example configs reference the checkout's `tools/` and Roblox definitions; adjust them if you copy a project elsewhere. `mint check` runs luau-lsp after building; it may report the narrowly identified upstream vendor warnings documented in D018/D021, not changes to vendor files. For an isolated automated verification of both examples in both modes and solvers, run `scripts/check-examples.sh` after building the CLI. `scripts/check-all.sh` runs the wider suite.
 
 Open `combat.rbxlx` in Studio or sync `examples/combat/default.project.json` with Rojo. The project puts shared modules in ReplicatedStorage, server code in ServerScriptService and client code in StarterPlayerScripts. The generated bootstrap starts registered phases. Follow `STUDIO_TODO.md` S24 for an interactive test. The headless `examples/combat/run.luau` uses mocks; it is not a Roblox integration test.
+
+## Round 3 arena flow
+
+`examples/arena` is a Round 3 dogfood project: its generated bootstrap runs a
+two-player lobby, wave and replicated score Systems, pooled composed enemies,
+bound client views, a Hud and Input actions. Build and analyze it with:
+
+```sh
+mint build examples/arena
+mint check examples/arena
+rojo build examples/arena/default.project.json -o arena.rbxlx
+bash scripts/check-r8-arena.sh
+```
+
+The shooting path is deliberately a gameplay skeleton: the server currently
+selects the first live enemy rather than validating aim, distance or visibility;
+views store health but have no rendered UI or models. It is not production-safe
+hit detection. The generated validation and server authority do not replace
+server-side geometry checks. The debug/release two-client and late-join scenario
+uses mocks. The owner verified S51–S58 and S60 on Studio/Vinegar; the corrected
+S59 verdict remains headless-only, and geometry/playable-wave testing remains deferred. See
+`examples/arena/README.md` and `docs/STUDIO_TODO.md`.
 
 For state that every client should see, annotate a field in a `@server` class with
 `@replicated` (same plugin). `examples/combat` is the worked example: a pooled `Enemy`

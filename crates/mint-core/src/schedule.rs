@@ -91,6 +91,16 @@ pub fn build(
             }
         }
     }
+    sort_events(side, inputs, classes, events)
+}
+
+type EventHandlers<'a> = BTreeMap<String, Vec<(usize, &'a crate::schema::Handler)>>;
+fn sort_events(
+    side: Side,
+    inputs: &[(PathBuf, String)],
+    classes: &[ParsedClass],
+    events: EventHandlers<'_>,
+) -> Result<Schedule> {
     let mut schedule = Schedule::default();
     for (event, handlers) in events {
         let mut names = BTreeMap::new();
@@ -196,6 +206,100 @@ pub fn build(
     Ok(schedule)
 }
 
+/// Compose component handler ordering onto its concrete host identity. Each
+/// host/event has one scheduler batch even when several components contribute.
+pub fn build_composed(
+    side: Side,
+    inputs: &[(PathBuf, String)],
+    classes: &[ParsedClass],
+    index: &crate::project::ProjectIndex,
+) -> Result<Schedule> {
+    fn collect(index: &crate::project::ProjectIndex, id: usize, out: &mut Vec<usize>) {
+        for child in index.components_from(id) {
+            collect(index, child, out);
+            out.push(child);
+        }
+    }
+    let mut merged: Vec<(usize, crate::schema::Handler)> = Vec::new();
+    for (host, class) in classes.iter().enumerate() {
+        if class.header.schema.is_component() || !side.sees(&class.header.schema.side) {
+            continue;
+        }
+        let mut providers = Vec::new();
+        collect(index, host, &mut providers);
+        providers.push(host);
+        let mut per_event: BTreeMap<String, crate::schema::Handler> = BTreeMap::new();
+        for provider in providers {
+            let mut local_events = BTreeSet::new();
+            for handler in &classes[provider].header.schema.ons {
+                if event_kind(&handler.target).is_none() {
+                    continue;
+                }
+                if !local_events.insert(handler.target.as_str()) {
+                    return Err(Diagnostic::error(
+                        "MINT0701",
+                        &inputs[provider].0,
+                        &inputs[provider].1,
+                        Span::line(&inputs[provider].1, handler.line),
+                        format!("duplicate {} handler", handler.target),
+                        "use one handler per event in each class or component",
+                    )
+                    .into());
+                }
+                if let Some(existing) = per_event.get_mut(&handler.target) {
+                    if existing.order.priority.is_some()
+                        && handler.order.priority.is_some()
+                        && existing.order.priority != handler.order.priority
+                    {
+                        return Err(Diagnostic::error(
+                            "MINT0701",
+                            &inputs[provider].0,
+                            &inputs[provider].1,
+                            Span::line(&inputs[provider].1, handler.line),
+                            format!(
+                                "conflicting {} priorities on composed host '{}'",
+                                handler.target,
+                                class_name(class)
+                            ),
+                            "use the same priority on handlers combined into one host batch",
+                        )
+                        .into());
+                    }
+                    existing.order.priority = existing.order.priority.or(handler.order.priority);
+                    existing
+                        .order
+                        .before
+                        .extend(handler.order.before.iter().cloned());
+                    existing
+                        .order
+                        .after
+                        .extend(handler.order.after.iter().cloned());
+                } else {
+                    let mut merged_handler = handler.clone();
+                    if provider != host {
+                        merged_handler.line = class
+                            .header
+                            .schema
+                            .components
+                            .first()
+                            .map_or(1, |usage| usage.line);
+                    }
+                    per_event.insert(handler.target.clone(), merged_handler);
+                }
+            }
+        }
+        merged.extend(per_event.into_values().map(|handler| (host, handler)));
+    }
+    let mut events: EventHandlers<'_> = BTreeMap::new();
+    for (host, handler) in &merged {
+        events
+            .entry(handler.target.clone())
+            .or_default()
+            .push((*host, handler));
+    }
+    sort_events(side, inputs, classes, events)
+}
+
 fn table(schedule: &Schedule) -> String {
     let mut output = "{\n".to_owned();
     for (event, names) in &schedule.events {
@@ -243,6 +347,15 @@ mod tests {
         (inputs, classes)
     }
     #[test]
+    fn system_shutdown_phase_is_server_only() {
+        assert_eq!(super::event_kind("Shutdown"), Some(super::EventKind::Phase));
+        assert_eq!(
+            crate::sides::event_required_side("Shutdown"),
+            Some(crate::config::Side::Server)
+        );
+        assert!(super::event_parameter_types("Shutdown").is_empty());
+    }
+    #[test]
     fn order_priority_ties_and_constraints() {
         let (inputs, classes) = sources(&[
             (
@@ -256,6 +369,33 @@ mod tests {
         assert_eq!(schedule.events["Heartbeat"], ["Beta", "Gamma", "Alpha"]);
         assert!(emit(&schedule).contains("Beta = 1, Gamma = 2, Alpha = 3"));
     }
+    #[test]
+    fn composed_schedule_uses_host_identity_and_merged_constraints() {
+        let inputs = vec![
+            (
+                "Hero.mint".into(),
+                "className Hero\nuse Health, Movement\non Heartbeat(dt)\nend\n".into(),
+            ),
+            (
+                "Health.mint".into(),
+                "extends Component\nclassName Health\non Heartbeat(dt) after ZClock\nend\n".into(),
+            ),
+            (
+                "Movement.mint".into(),
+                "extends Component\nclassName Movement\non Heartbeat(dt)\nend\n".into(),
+            ),
+            (
+                "ZClock.mint".into(),
+                "className ZClock\non Heartbeat(dt)\nend\n".into(),
+            ),
+        ];
+        let (index, parsed) =
+            crate::project_loader::index_sources(&inputs, Some(Side::Shared)).unwrap();
+        let schedule = super::build_composed(Side::Server, &inputs, &parsed, &index).unwrap();
+        assert_eq!(schedule.events["Heartbeat"], ["ZClock", "Hero"]);
+        assert!(!super::emit(&schedule).contains("Health ="));
+    }
+
     #[test]
     fn cycles_missing_targets_and_duplicates_are_diagnostics() {
         for (rows, code) in [

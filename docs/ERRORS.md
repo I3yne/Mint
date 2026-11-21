@@ -215,6 +215,16 @@ An is operand is ambiguous, spans lines, or needs explicit parentheses.
 f(x) is Character
 ```
 
+## MINT0331 — Narrowing skipped for assigned variable
+
+A branch assigns to the tested local or parameter, so introducing a narrowed shadow could change program behavior.
+
+**Fix:** Use a separate local for the narrowed value or avoid assigning the tested variable in the branch.
+
+```
+if x is Enemy then x = nil end
+```
+
 ## MINT0401 — Field type cannot be inferred
 
 Mint cannot infer a field’s exported type from its initializer.
@@ -270,7 +280,7 @@ The @ready annotation is applied to something other than a suitable instance fie
 
 Imports or inheritance create a dependency cycle.
 
-**Fix:** Break the cycle or move shared definitions to another module.
+**Fix:** Split shared state into a third System or module, or communicate by signal to break the cycle.
 
 ```
 A imports B, B imports A
@@ -797,6 +807,260 @@ func Touch(other)
     other.hp = 0
 ```
 
+## MINT1215 — Class-level snapshot chunk is ignored
+
+The per-class chunk option is stored in replication IR but is not enforced by the snapshot sender. The project-wide replicationSnapshotChunk applies instead.
+
+**Fix:** Remove the class-level chunk option and set replicationSnapshotChunk in mint.config.
+
+```
+@replicated(rate = 20, chunk = 5)
+```
+
+## MINT1301 — Component is a reserved base name
+
+Component is reserved as the compile-time composition base and cannot be a project className.
+
+**Fix:** Choose another className. Tagged instance binding continues to use @component and ComponentService.
+
+```
+className Component
+```
+
+## MINT1302 — Tagged binding on a Component mixin
+
+The component annotation binds tagged Roblox instances and is distinct from a compile-time Component mixin.
+
+**Fix:** Remove @component from the mixin and use it on a normal host class instead.
+
+```
+@component("Enemy")
+extends Component
+```
+
+## MINT1303 — Replicated field in a Component mixin
+
+Replicated fields use host-specific bit positions; a separately compiled component cannot instrument them safely.
+
+**Fix:** Declare the replicated field on the host and mutate it through a requires func implemented by the host.
+
+```
+extends Component
+@replicated var hp: number = 100
+```
+
+## MINT1304 — Invalid component use
+
+A use target must name a visible Component mixin or a relative path to one.
+
+**Fix:** Use a visible extends Component file.
+
+```
+use NotAComponent
+```
+
+## MINT1305 — Requirement outside a Component
+
+Only Component mixins may declare requires var or requires func.
+
+**Fix:** Move the requirement into a Component.
+
+```
+requires var owner: Instance
+```
+
+## MINT1306 — Component cycle or nesting limit
+
+Components cannot form a use cycle or nest more than two levels.
+
+**Fix:** Break the cycle or flatten the use graph.
+
+```
+use A  -- A uses this component
+```
+
+## MINT1307 — Component member collision
+
+Flattened public component members must not collide with host, parent, or sibling members.
+
+**Fix:** Rename one of the conflicting members.
+
+```
+use Health  -- both Health and host declare hp
+```
+
+## MINT1308 — Unsatisfied Component requirement
+
+A host must provide every component requirement with its declared signature.
+
+**Fix:** Provide a public member with the required type and signature.
+
+```
+requires var owner: Instance
+```
+
+## MINT1309 — Component writes a host replicated field
+
+Separately compiled component writes cannot mark a host-specific replication bit safely. Escaping `self` and accesses to required non-scalar replicated fields are also conservatively rejected because mutable aliases could write without instrumentation (D109).
+
+**Fix:** Use a requires func implemented by the host to update its replicated field.
+
+```
+requires var hp: number  -- do not write hp if the host replicates it
+```
+
+## MINT1312 — Component cannot be subclassed
+
+A Component is composed with use, not inherited as a parent.
+
+**Fix:** Use the component in a use header.
+
+```
+extends Health
+```
+
+## MINT1313 — Invalid interface reference
+
+The implements header refers to a missing, invisible, duplicate, or non-interface declaration.
+
+**Fix:** Name each visible interface once.
+
+```
+implements Damageable
+```
+
+## MINT1314 — Interface signature mismatch
+
+A required interface method or signal is missing or its parameter or return types do not match.
+
+**Fix:** Provide a public instance member with the required signature.
+
+```
+func Hit(amount: number): boolean
+```
+
+## MINT1315 — Invalid owned field or delegate
+
+An owned field has an unsupported host, an unresolvable delegated class, a missing or non-public delegate, an inherited collision, or a signature type that is not visible.
+
+**Fix:** Declare the owned object on an ordinary class, initialize delegates from a visible class and choose visible public methods and types.
+
+```
+has inventory := Inventory.new() delegates Add
+```
+
+## MINT1401 — System cannot be pooled
+
+A System is a singleton, not a pool of class instances.
+
+**Fix:** Remove pooled from the System header.
+
+```
+extends System
+pooled 5
+```
+
+## MINT1402 — System cannot have instance tags
+
+A System is a singleton and does not have instance tags.
+
+**Fix:** Remove tags, dynamic tags or tracked tags from the System header.
+
+```
+extends System
+tags Enemy
+```
+
+## MINT1403 — Non-server System shutdown handler
+
+System shutdown is a server-only phase driven by BindToClose; shared Systems also run on the client.
+
+**Fix:** Move the shutdown handler to a server System or remove it.
+
+```
+@client
+extends System
+on Shutdown()
+end
+```
+
+## MINT1404 — System has no implicit self
+
+A System is a singleton whose members are static, not instance members.
+
+**Fix:** Use bare member names rather than self in a System.
+
+```
+extends System
+func Tick()
+    print(self.hp)
+end
+```
+
+## MINT1405 — System cannot be subclassed
+
+A System is a singleton, not an inheritable class.
+
+**Fix:** Declare an independent System or share state through a separate System or signal.
+
+```
+extends ScoreSystem
+```
+
+## MINT1406 — System is a reserved base name
+
+System is reserved as the singleton base and cannot be a project className.
+
+**Fix:** Choose a different className.
+
+```
+className System
+```
+
+## MINT1407 — System initialization dependency
+
+A System _init runs at module load and cannot reference another System.
+
+**Fix:** Move cross-System work into _ready, which runs in dependency order.
+
+```
+func _init() OtherSystem.Start() end
+```
+
+## MINT1408 — System override
+
+Systems have no inherited instance methods to override.
+
+**Fix:** Remove override or use an ordinary class.
+
+```
+extends System
+override func Run()
+end
+```
+
+## MINT1409 — System instance operation
+
+Systems are module-level singletons and do not have new or Destroy instance operations.
+
+**Fix:** Use the System module directly, and rename any member that conflicts with an instance operation.
+
+```
+ScoreSystem.new()
+```
+
+## MINT1501 — Invalid binding view
+
+A binding view has an invalid target, side, host, constructor, pool, or reserved member.
+
+**Fix:** Use @bind with one replicated class on an unpooled client Object; _init takes no parameters and target is reserved.
+
+```
+@client
+@bind(Enemy)
+className EnemyView
+```
+
 ## MINT9001 — Runtime or vendor unavailable
 
 A required runtime module or owner-supplied vendor library is missing.
@@ -809,19 +1073,8 @@ A required runtime module or owner-supplied vendor library is missing.
 
 ## Location fixtures
 
-Coverage of location assertions: whether a test checks *which line* a
-diagnostic points at, not merely which code it reports. `scripts/gen-errors.py`
-rebuilds both lists from the test sources, so they cannot drift.
+The `round3_diagnostic_matrix` test runs real diagnostic fixtures and checks
+their code, line and column against expected values. It fails if any catalog
+entry is not exercised; see that test for the fixtures.
 
-35 of 76 codes have a location fixture:
-
-```
-MINT0001 MINT0002 MINT0101 MINT0102 MINT0120 MINT0121 MINT0202 MINT0210 MINT0211 MINT0301 MINT0310 MINT0311 MINT0312 MINT0313 MINT0314 MINT0320 MINT0330 MINT0401 MINT0410 MINT0501 MINT0502 MINT0603 MINT0712 MINT0720 MINT0721 MINT0722 MINT0730 MINT0731 MINT0810 MINT0811 MINT0904 MINT0905 MINT1207 MINT1208 MINT9001
-```
-
-The remaining 41 codes have no location assertion yet. Many
-still report a real source span; they simply lack a test pinning it:
-
-```
-MINT0110 MINT0111 MINT0201 MINT0212 MINT0420 MINT0601 MINT0602 MINT0701 MINT0702 MINT0703 MINT0710 MINT0711 MINT0901 MINT0902 MINT0903 MINT1001 MINT1002 MINT1003 MINT1004 MINT1005 MINT1006 MINT1007 MINT1008 MINT1009 MINT1010 MINT1011 MINT1013 MINT1014 MINT1101 MINT1201 MINT1202 MINT1203 MINT1204 MINT1205 MINT1206 MINT1209 MINT1210 MINT1211 MINT1212 MINT1213 MINT1214
-```
+101 catalog codes are subject to this check.

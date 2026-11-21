@@ -118,5 +118,86 @@
       "replicate(${1:field})"
     ],
     "description": "Mark a replicated field dirty when the compiler cannot see the write"
+  },
+  "System": {
+    "prefix": "system",
+    "body": [
+      "--!strict",
+      "extends System",
+      "className ${1:Name}",
+      "",
+      "on Startup()",
+      "\t$0",
+      "end",
+      "",
+      "on Shutdown()",
+      "end"
+    ],
+    "description": "Singleton System with startup and shutdown"
+  },
+  "Component": {
+    "prefix": "component",
+    "body": [
+      "extends Component",
+      "className ${1:ComponentName}",
+      "requires var ${2:hp}: ${3:number}",
+      "",
+      "func ${4:Apply}()",
+      "\t$0",
+      "end"
+    ],
+    "description": "Reusable component with a host requirement"
+  },
+  "Use component": {
+    "prefix": "use",
+    "body": [
+      "use ${1:ComponentName}"
+    ],
+    "description": "Compose a component into a host"
+  },
+  "Owned object": {
+    "prefix": "has",
+    "body": [
+      "has ${1:inventory} := ${2:Inventory}.new() delegates ${3:Add}"
+    ],
+    "description": "Own an object and forward selected methods"
+  },
+  "Interface": {
+    "prefix": "interface",
+    "body": [
+      "interface ${1:Contract}",
+      "func ${2:Method}(${3}): ${4:boolean}",
+      "end"
+    ],
+    "description": "Declare an interface contract"
+  },
+  "Implement interface": {
+    "prefix": "implements",
+    "body": [
+      "implements ${1:Contract}"
+    ],
+    "description": "Declare an interface implementation"
+  },
+  "Bind replica": {
+    "prefix": "bind",
+    "body": [
+      "@client",
+      "@bind(${1:Enemy})",
+      "className ${2:EnemyView}",
+      "",
+      "func _init()",
+      "\t$0",
+      "end"
+    ],
+    "description": "Attach a client view to each replica"
+  },
+  "Shutdown handler": {
+    "prefix": "shutdown",
+    "body": [
+      "on Shutdown()",
+      "\t$0",
+      "end"
+    ],
+    "description": "Server shutdown phase"
   }
 }

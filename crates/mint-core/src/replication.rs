@@ -24,6 +24,13 @@ use std::path::Path;
 
 /// Replicated fields per class, inherited included. The wire mask is 32 bits.
 pub const MAX_FIELDS: usize = 32;
+/// IR/spec revision introducing reserved singleton identities.
+pub const IR_VERSION: u32 = 3;
+/// Instance IDs occupy 1..2^32; singleton IDs use this disjoint range.
+pub const SINGLETON_ID_BASE: u64 = 1u64 << 32;
+pub fn singleton_id(class_key: u32) -> u64 {
+    SINGLETON_ID_BASE + u64::from(class_key)
+}
 
 /// Field names that the replica API reserves for itself.
 ///
@@ -75,6 +82,10 @@ pub struct ReplicatedClass {
     /// when a class is added (D056's rule, applied here for the same reason).
     pub id: u32,
     pub qualified_name: String,
+    /// True only for `extends System` with replicated fields.
+    pub singleton: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub singleton_id: Option<u64>,
     pub file: String,
     pub line: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,7 +113,7 @@ pub struct ReplicationManifest {
 impl ReplicationManifest {
     pub fn empty() -> Self {
         Self {
-            ir_version: 2,
+            ir_version: IR_VERSION,
             replicated_classes: Vec::new(),
         }
     }
@@ -255,7 +266,7 @@ fn field_rules(
             "a replicated field is part of the public replica; drop `private` or drop `@replicated`",
         ));
     }
-    if field.is_static {
+    if field.is_static && !schema.is_system() {
         return Err(err(
             path,
             source,
@@ -273,6 +284,19 @@ fn field_rules(
             "MINT1205",
             "`@replicated` cannot be combined with `@ready`",
             "`@ready var` waits for a server call before it exists; replication needs a value at construction. Use a plain `@replicated var`",
+        ));
+    }
+    if schema.is_system() && matches!(field.name.as_str(), "onReady" | "isReady") {
+        return Err(err(
+            path,
+            source,
+            span,
+            "MINT1210",
+            format!(
+                "`{}` is reserved by the singleton readiness API",
+                field.name
+            ),
+            "rename the replicated field",
         ));
     }
     if RESERVED_NAMES.contains(&field.name.as_str()) {
@@ -390,8 +414,8 @@ pub fn collect(
     config: &RemoteConfig,
     shapes: &[crate::remote::DataShape],
     enabled: bool,
+    defaults: (f64, usize),
 ) -> Result<ReplicationManifest> {
-    let default_rate = 20.0;
     let mut classes: Vec<ReplicatedClass> = Vec::new();
 
     for class in index.classes() {
@@ -433,14 +457,8 @@ pub fn collect(
         }
 
         let (rate, chunk) = match schema.annotation_args.get("replicated") {
-            Some(text) => class_options(
-                path,
-                source,
-                annotation_span.clone(),
-                text,
-                (default_rate, 50),
-            )?,
-            None => (default_rate, 50),
+            Some(text) => class_options(path, source, annotation_span.clone(), text, defaults)?,
+            None => defaults,
         };
 
         // Inherited fields first, in parent order, then this class's own, in
@@ -530,6 +548,8 @@ pub fn collect(
         classes.push(ReplicatedClass {
             id,
             qualified_name: name,
+            singleton: schema.is_system(),
+            singleton_id: schema.is_system().then(|| singleton_id(id)),
             file: schema.file.clone(),
             line: schema
                 .fields
@@ -546,7 +566,7 @@ pub fn collect(
 
     classes.sort_by(|a, b| a.qualified_name.cmp(&b.qualified_name));
     Ok(ReplicationManifest {
-        ir_version: 2,
+        ir_version: IR_VERSION,
         replicated_classes: classes,
     })
 }
@@ -625,7 +645,8 @@ pub fn render_replica_facade(class: &str, replicated: &ReplicatedClass, shared: 
     out.push('\n');
     out.push_str(&format!(
         "export type {class}Replica = {{\n\
-         \x20   Id: number,\n"
+         \x20   Id: number,\n\
+         \x20   Destroyed: {{ Connect: (self: any, fn: (any) -> ()) -> any }},\n"
     ));
     for field in &replicated.fields {
         let mut ty = field.type_name.clone();
@@ -634,7 +655,17 @@ pub fn render_replica_facade(class: &str, replicated: &ReplicatedClass, shared: 
             // annotation has to name it through the module.
             ty = replace_word(&ty, name, &format!("{name}.{name}"));
         }
-        out.push_str(&format!("    {}: {},\n", field.name, ty));
+        let signal = format!(
+            "{}{}Changed",
+            field
+                .name
+                .chars()
+                .next()
+                .unwrap_or_default()
+                .to_ascii_uppercase(),
+            field.name.chars().skip(1).collect::<String>()
+        );
+        out.push_str(&format!("    {}: {},\n    {signal}: {{ Connect: (self: any, fn: ({ty}, {ty}) -> ()) -> any }},\n", field.name, ty));
     }
     out.push_str("}\n\n");
     // Every entry point takes the class key from the descriptor the server
@@ -717,6 +748,68 @@ return {class}
     out
 }
 
+/// The eagerly-created direct client view of a replicated System.
+pub fn render_singleton_facade(
+    class: &str,
+    replicated: &ReplicatedClass,
+    shared: &str,
+    defaults: &[(String, String)],
+    debug: bool,
+) -> String {
+    let mut out = format!(
+        "--!strict\n-- Generated replicated System facade.\nlocal Replication = require(game:GetService(\"ReplicatedStorage\").{shared}.Mint.Replication)\n"
+    );
+    let mut imported = Vec::<&str>::new();
+    for field in &replicated.fields {
+        for (name, dir) in &field.data_types {
+            if imported.contains(&name.as_str()) {
+                continue;
+            }
+            imported.push(name);
+            let folder = if dir.is_empty() {
+                shared.to_owned()
+            } else {
+                format!("{shared}.{}", dir.replace('/', "."))
+            };
+            out.push_str(&format!(
+                "local {name} = require(game:GetService(\"ReplicatedStorage\").{folder}.{name})\n"
+            ));
+        }
+    }
+    out.push_str(&format!("export type {class}Replica = {{\n"));
+    for field in &replicated.fields {
+        let mut ty = field.type_name.clone();
+        for (name, _) in &field.data_types {
+            ty = replace_word(&ty, name, &format!("{name}.{name}"));
+        }
+        let signal = format!(
+            "{}{}Changed",
+            field
+                .name
+                .chars()
+                .next()
+                .unwrap_or_default()
+                .to_ascii_uppercase(),
+            field.name.chars().skip(1).collect::<String>()
+        );
+        out.push_str(&format!("    {}: {ty},\n    {signal}: {{ Connect: (self: any, fn: ({ty}, {ty}) -> ()) -> any }},\n", field.name));
+    }
+    out.push_str("    onReady: (fn: () -> ()) -> any,\n    isReady: () -> boolean,\n}\n");
+    let fields = replicated
+        .fields
+        .iter()
+        .map(|field| format!("{:?}", field.name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let values = defaults
+        .iter()
+        .map(|(name, value)| format!("[{name:?}] = {value}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    out.push_str(&format!("local CLASS = {}\nReplication.describe(CLASS, {class:?}, {{ {fields} }}, {})\nlocal {class} = Replication.singleton(CLASS, {{ {values} }}, {debug})\nreturn {class} :: {class}Replica\n", replicated.id, replicated.rate));
+    out
+}
+
 /// Replace whole-word occurrences of `word` in `text`. Used to qualify a shared
 /// data type in an annotation without touching a longer identifier that happens
 /// to contain it (`CombatState` inside `CombatStates`, say).
@@ -759,6 +852,78 @@ mod tests {
         assert_eq!(class_key("Enemy"), 0x3be6_834b);
     }
 
+    #[test]
+    fn replicated_system_ir_v3_uses_stable_disjoint_singleton_ids() {
+        let plugins = crate::plugins::PluginSet::load(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../..")
+                .as_path(),
+            &["replication".into()],
+        )
+        .unwrap();
+        let sources = vec![
+            (
+                "GameState.mint".into(),
+                "@server\nextends System\nclassName GameState\n@replicated var score: number = 0\n"
+                    .into(),
+            ),
+            (
+                "Enemy.mint".into(),
+                "@server\nclassName Enemy\n@replicated var hp: number = 10\n".into(),
+            ),
+        ];
+        let (index, _) = crate::project_loader::index_sources_with_plugins(
+            &sources,
+            Some(Side::Shared),
+            &plugins,
+        )
+        .unwrap();
+        let config = RemoteConfig::from_config(&crate::config::Config::default());
+        let manifest = collect(&index, &config, &[], true, (20.0, 50)).unwrap();
+        assert_eq!(manifest.ir_version, 3);
+        let game = manifest.for_class("GameState").unwrap();
+        let enemy = manifest.for_class("Enemy").unwrap();
+        assert!(game.singleton);
+        assert_eq!(game.singleton_id, Some((1u64 << 32) + u64::from(game.id)));
+        assert!(!enemy.singleton && enemy.singleton_id.is_none());
+        assert_eq!(singleton_id(0), 1u64 << 32);
+        assert_eq!(singleton_id(u32::MAX), (1u64 << 33) - 1);
+        assert_ne!(singleton_id(game.id), singleton_id(enemy.id));
+        let json = serde_json::to_value(&manifest).unwrap();
+        let entry = json["replicatedClasses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["qualifiedName"] == "GameState")
+            .unwrap();
+        assert_eq!(entry["singleton"], true);
+        assert_eq!(entry["singletonId"], game.singleton_id.unwrap());
+        assert_eq!(ReplicationManifest::empty().ir_version, 3);
+        assert!(
+            include_str!("../../../runtime/Replication.luau")
+                .contains("local Replication = { IR_VERSION = 3 }"),
+            "runtime and compiler spec versions must agree"
+        );
+    }
+    #[test]
+    fn singleton_class_key_collisions_are_diagnosed() {
+        let plugins =
+            crate::plugins::PluginSet::load(Path::new("."), &["replication".into()]).unwrap();
+        let a = "CbwdZ1SwoZ";
+        let b = "C6CASoW4A3";
+        assert_eq!(class_key(a), class_key(b));
+        let sources = [a, b].into_iter().map(|name| (format!("{name}.mint").into(), format!("@server\nextends System\nclassName {name}\n@replicated var value: number = 0\n"))).collect::<Vec<_>>();
+        let (index, _) = crate::project_loader::index_sources_with_plugins(
+            &sources,
+            Some(Side::Shared),
+            &plugins,
+        )
+        .unwrap();
+        let config = RemoteConfig::from_config(&crate::config::Config::default());
+        let errors = collect(&index, &config, &[], true, (20.0, 50)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1213");
+        assert!(errors.0[0].message.contains(a) && errors.0[0].message.contains(b));
+    }
     #[test]
     fn options_accept_each_key_and_reject_unknown_ones() {
         let path = Path::new("a.mint");

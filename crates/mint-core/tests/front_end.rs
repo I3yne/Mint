@@ -179,3 +179,55 @@ fn data_file_dispatch_and_spans() {
         _ => panic!("expected enum"),
     }
 }
+
+#[test]
+fn plugin_annotations_followed_by_ready_are_field_annotations() {
+    use mint_core::plugins::PluginSet;
+    let plugins = PluginSet::load(Path::new("."), &["replication".into()]).unwrap();
+    for source in [
+        "@server\nclassName Sample\n@replicated @ready var hp: number = 1\n",
+        "@server\nclassName Sample\n@ready @replicated var hp: number = 1\n",
+    ] {
+        let parsed = mint_core::skeleton::parse_class_with_plugins(
+            Path::new("Sample.mint"),
+            source,
+            Some(Side::Shared),
+            &plugins,
+        )
+        .unwrap();
+        let field = &parsed.header.schema.fields[0];
+        assert!(field.ready);
+        assert!(field.annotations.iter().any(|a| a == "replicated"));
+        assert!(
+            !parsed
+                .header
+                .schema
+                .annotations
+                .iter()
+                .any(|a| a == "replicated")
+        );
+    }
+    let source =
+        "@server\n@replicated(rate = 10)\nclassName Sample\n@replicated var hp: number = 1\n";
+    let parsed = mint_core::skeleton::parse_class_with_plugins(
+        Path::new("Sample.mint"),
+        source,
+        Some(Side::Shared),
+        &plugins,
+    )
+    .unwrap();
+    assert!(
+        parsed
+            .header
+            .schema
+            .annotations
+            .iter()
+            .any(|a| a == "replicated")
+    );
+    assert!(
+        parsed.header.schema.fields[0]
+            .annotations
+            .iter()
+            .any(|a| a == "replicated")
+    );
+}

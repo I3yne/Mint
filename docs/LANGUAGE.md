@@ -1,6 +1,6 @@
 # Mint language reference
 
-Mint is Luau with class declarations and a few contextual additions. A `.mint` file declares one class (the default), enum, or struct. Ordinary `.luau` files are copied through. Start with `--!strict`. Headers must precede members, one per line. Most keywords have special meaning only at the beginning of a top-level line; inside bodies `local on = 1` and `string.match` are still ordinary Luau.
+Mint is Luau with class declarations and a few contextual additions. A `.mint` file declares one class (the default), interface, enum, or struct. Ordinary `.luau` files are copied through. Start with `--!strict`. Headers must precede members, one per line. Most keywords have special meaning only at the beginning of a top-level line; inside bodies `local on = 1` and `string.match` are still ordinary Luau.
 
 ## Classes
 
@@ -46,9 +46,108 @@ The example illustrates forms, not a complete game. `className` (or `name`) sets
 
 Use `Player.new(...)`; arguments come from `_init`, including inherited `_init` if not overridden. Bare field reads and assignments mean `self.Health`; bare method calls mean `self:Damage(...)`. Locals, parameters and loop variables cannot shadow members. Static members work from static functions; instance members cannot. Use `super.Method(...)` (not `super:Method(...)`) for parent calls. A bare method cannot be used as a value; wrap it in a closure. Automatic imports resolve uniquely named project classes and known services; dependencies and sides are checked. A server-only class cannot be referenced from shared/client code and vice versa.
 
-`_init` runs synchronously. `_ready` and `@ready var` run in the asynchronous ready phase; `Destroy()` calls `_destroy`, disconnects managed handlers and cleans the maid. Call `Destroy` on every object. `maid` is available when needed; add cleanup tasks to it. The generated `Class.is(value)` checks class ancestry; `Class.cast(value)` asserts and returns it. In bodies `value is Class` is equivalent to `Class.is(value)` (complex operands need parentheses). The compiler does not promise automatic type narrowing after `is`.
+`_init` runs synchronously. `_ready` and `@ready var` run in the asynchronous ready phase; `Destroy()` calls `_destroy`, disconnects managed handlers and cleans the maid. Call `Destroy` on every object. `maid` is available when needed; add cleanup tasks to it. The generated `Class.is(value)` checks class ancestry; `Class.cast(value)` returns the value or nil. In bodies `value is Class` is equivalent to `Class.is(value)` (complex operands need parentheses). For `if x is Class then` and `elseif` with a simple local or parameter and a visible class/interface, Mint also inserts a same-line typed shadow in that branch. A branch that assigns `x` (including in a nested closure) skips the shadow and warns MINT0331 so assignment semantics stay unchanged. Replica facades do not provide `is` or narrowing. Other expression forms do not narrow.
 
 `pooled` optionally specifies capacity. A destroyed object can be reused and its defaults and lifecycle state reset. Never retain or use a reference after Destroy: it can alias a new occupant. Existing running callbacks may still hold a stale reference. Debug mode detects some misuse but cannot make stale references safe.
+
+## Owned fields and interfaces
+
+An ordinary class can own a value and forward selected public methods:
+
+```luau
+has inventory := Inventory.new() delegates Add, Remove
+```
+
+Each construction creates its own value. The host's `Destroy` runs host and
+component destruction hooks, then destroys owned values, then cleans signals and
+`maid`. Pooled hosts receive fresh owned values on reuse. A `has` without
+`delegates` is also allowed. Delegated initializers currently must be a visible
+`Class.new(...)`; forwarded method signatures and their types must be visible to
+the host. Private and lifecycle methods cannot be delegated. Invalid ownership
+or delegation reports `MINT1315`.
+
+Interfaces declare contracts without implementations:
+
+```luau
+interface Damageable
+func TakeDamage(amount: number)
+signal Died()
+end
+```
+
+A class or component header can say `implements Damageable`. A concrete host
+must provide compatible public instance methods and signals, including inherited
+and component-provided members. The host type includes the interface type;
+`Damageable.is(value)` and `Damageable.cast(value)` check the runtime marker,
+including inherited and component interfaces. Unknown or duplicate interfaces
+report `MINT1313`; missing or mismatched members report `MINT1314`. Interfaces
+cannot contain fields or method bodies.
+
+## Systems
+
+A System is a singleton module, not an object. Every field and function is static;
+use its `className` from another Mint file (imports are automatic):
+
+```luau
+--!strict
+@server
+extends System
+className Matchmaker
+service Players
+
+private var secret: number = 0
+reactive var queued: number = 0
+signal RoundStarted(round: number)
+
+func _init()
+    queued = 1
+end
+private func _ready()
+    print("matchmaker ready")
+end
+func Add()
+    queued += 1
+end
+on Heartbeat(dt: number)
+    print(dt)
+end
+on Shutdown()
+    print("closing")
+end
+```
+
+Call `Matchmaker.Add()` or access `Matchmaker.queued`; there is no `new`, `Destroy`,
+instance `self`, pooling, tagging, subclassing or `override` for Systems. Private
+members do not appear in the public type. Module signals and expression handlers
+are supported; the module-level `maid` owns their connections. Reactive changes in
+compiled Mint methods and handlers, including `Matchmaker.queued = ...` from another
+class or System, fire `QueuedChanged(new, old)` only when the value changes. Writes
+in ordinary Luau are not instrumented. Systems may expose server-authoritative
+singleton fields using `@replicated` (see **Replicated Systems** below).
+
+`_init` runs synchronously at require time and may not yield or directly reference
+another System. During Startup, `_ready` may yield; dependencies' startup completes
+before dependents start, and independent Systems run concurrently. A System's own
+`on Startup` runs after its `_ready`; `PreStartup` and `PostStartup` keep their phase
+semantics. `startupWarnSeconds` controls the warning for a slow phase. `on Heartbeat`
+and other RunService events register static handlers in the normal schedule. Errors
+are isolated and reported. With `bootstrap = false`, require the generated
+`out/<side>/MintLifecycle` module and call `.load()` before your normal manual
+`Mint.runPhases(...)`; `.load()` is idempotent, but an unsuccessful setup cannot be
+retried because it may already have registered handlers. It does not start replication.
+
+`on Shutdown` is server-only. The server bootstrap registers `game:BindToClose`,
+starts independent handlers in separate threads and runs dependency layers in
+reverse order. One shared `shutdownTimeout` budget (seconds, default 25) bounds the
+whole sequence; Roblox's shutdown limit is approximately 30 seconds. On timeout a
+prerequisite layer is not started while a dependent is still running. Shutdown errors
+are warned, and the System maid is cleaned even if its handler errors. Client-side
+maid cleanup is attached to the generated bootstrap or manual lifecycle module's
+`Destroying` event; delivery when a client disconnects still requires Studio
+verification. Shared Systems run independently on both sides. Cyclic imports are
+MINT0601: extract shared state or communicate by signal, rather than lazy references.
+Use `mint build --verbose` for side-specific dependency layers; the same layers are in
+`.mint/manifest.json` under `system_startup` (or the configured cache directory).
 
 ## Signals, handlers, scheduling and tags
 
@@ -113,7 +212,56 @@ Use `else` when the alternatives are not exhaustive. Exhaustive enum matches are
 
 Mint imports built-ins when referenced: `Timer.after(seconds, callback)`, `Timer.every(seconds, callback)` (handles support `Cancel`/`Destroy`); `Spring.new(initial, stiffness, damping)` with `Target`, `Position` and `Step(dt)`; `TweenHelper.play(instance, info, goals, maid?)`; `TableUtil` clone/merge/freeze/deepClone/deepFreeze. Timers use a shared Heartbeat, fire on the first frame at or after their delay (never before it), and repeating callbacks run at most once per frame. Timer deadlines are measured with `os.clock`, so a slow frame delays a callback but never makes it fire early. Note that Roblox Studio starves Heartbeat for the first few seconds of a Play session (gaps of 1–2 s), which delays *any* frame-driven timer, including `task.delay`; measure after Play has settled.
 
-Enable `plugins = input, component` in `mint.config`. Client-only `Input.bind(action, inputs, touchButton?)` accepts `{EnumItem}`, with `rebind`, `unbind`, `getBindings`, `touchButton`, `keyLabel`, `clear`, and action signals such as `on Input.Attack(pressed: boolean)`. An action's signal fires `true` once per observed press and `false` once per press that ends, so presses and releases always pair: binding emits nothing, a `Cancel` with no press behind it (unbind, focus loss, a `None` input) emits nothing, and rebind/unbind/clear while pressed emit one release before the binding goes away (D050). `@component("Tag")` on a class with public `_init(instance: Instance)` creates and destroys objects with CollectionService tags; `ComponentService.get(class, instance)` retrieves one. Plugin descriptors can add annotations, fields, modules and lifecycle templates; see `plugins/` and D036–D041. `@remote` needs `plugins = replication`; `@replicated` is reserved, not implemented.
+### Component mixins
+
+A reusable mixin declares `extends Component`; a host composes it with `use Health`
+(or `use "./Health"`). Components can use other components, to depth two.
+Declare `requires var hp: number` or `requires func Die()` for host members;
+types must match and public member collisions are errors. Component defaults,
+signals and static tags belong to each host; private fields are namespaced.
+Component init/ready hooks run before the host in use order; destruction runs
+host-first and components in reverse. RunService handlers share the host batch,
+with component callbacks first. Phase handlers are module-level, not per-instance.
+Components cannot be constructed, subclassed, or declare replicated fields.
+A component may read a scalar required replicated field but must call a host
+function to write it; mutable required replicated values and escaping `self` are
+conservatively rejected to prevent untracked alias writes (D109). Static/ready
+component fields, static methods, and dynamic/tracked component tags are not yet
+supported; declare them on the host instead. This mixin is distinct from the
+`@component` tagged-instance plugin below.
+
+Enable `plugins = input, component` in `mint.config`. Client-only `Input.bind(action, inputs, touchButton?)` accepts `{EnumItem}`, with `rebind`, `unbind`, `getBindings`, `touchButton`, `keyLabel`, `clear`, and action signals such as `on Input.Attack(pressed: boolean)`. An action's signal fires `true` once per observed press and `false` once per press that ends, so presses and releases always pair: binding emits nothing, a `Cancel` with no press behind it (unbind, focus loss, a `None` input) emits nothing, and rebind/unbind/clear while pressed emit one release before the binding goes away (D050). `@component("Tag")` on a class with public `_init(instance: Instance)` creates and destroys objects with CollectionService tags; `ComponentService.get(class, instance)` retrieves one. Plugin descriptors can add annotations, fields, modules and lifecycle templates; see `plugins/` and D036–D041. `@remote` and `@replicated` need `plugins = replication`; see the replicated fields section for the supported rules.
+
+## Client replica bindings
+
+With the `replication` plugin enabled, a client view can bind to each instance of
+a replicated server class:
+
+```luau
+@client
+@bind(Enemy)
+className EnemyView
+
+func _init()
+    print(target.Id)
+end
+on target.HpChanged(new, old)
+    print(new, old)
+end
+func _destroy()
+    print("view removed")
+end
+```
+
+`target` is a protected, typed replica; `_init` takes no arguments. Each replica
+gets one view, including replicas present before registration. Removal destroys
+the view and disconnects its managed handlers. Automatic bootstrap registers
+bindings before Startup and the replication Ready handshake. With
+`bootstrap = false`, call the client `MintRemotes.load()` to register and start
+bindings. Debug leak reports include live views. `MINT1501` reports invalid bind
+declarations and writes to the protected target. Binding views currently must be
+unpooled root Object classes without components; computed writes to `self` and
+escaping `self` are also rejected pending protected-field analysis (D112/D113).
 
 ## Remotes
 
@@ -166,8 +314,8 @@ Configuration: `remoteBackend = remoteevent` (the only backend; `buffer` reports
 
 With `plugins = replication`, annotate a field in a `@server` class with `@replicated`
 and every client receives a read-only copy of it. The class must be explicitly
-`@server` (`MINT1202`), the field must not be `private`, `static` or `@ready`
-(`MINT1201`, `MINT1205`), and its type must be one a remote could carry
+`@server` (`MINT1202`), the field must not be `private` or `@ready`, and ordinary
+instance classes cannot replicate `static` fields (`MINT1201`, `MINT1205`), and its type must be one a remote could carry
 (`MINT1203`) — the same set, so a project has one answer to "what can cross the wire".
 
 ```
@@ -220,18 +368,68 @@ update overwrites it). Never trust client memory for server state (see
 
 Ids are positive integers assigned by the server. A recycled pooled instance gets a
 new id, so a client never sees the old object's updates arrive on the new one.
-Annotation options: `@replicated(rate = 20, chunk = 50)` per class; project-wide
-`replicationRate = 20`, `replicationSnapshotChunk = 50`, `replicationMaxBatchValues =
+Annotation option: `@replicated(rate = 20)` per class. `chunk` is accepted in the
+class annotation and recorded in IR but is **not enforced per class** (D114).
+Explicit `chunk` emits warning MINT1215; use the project-wide
+`replicationSnapshotChunk` instead (D118). Project-wide
+`replicationRate = 20`, `replicationReport = 0` (debug report interval in seconds), `replicationSnapshotChunk = 50`, `replicationMaxBatchValues =
 2000`, `replicationAudit = 5` (see `REPLICATION_R2.md` §10). Batches larger than the
 value limit are split on op boundaries, so a message can exceed it only when a single
 op does.
 
 Limits, in full: replicated fields are public to every client; there is no interest
-filtering; alias and external writes are undetectable in release; a replicated table
+filtering; some alias and external writes evade the syntactic diagnostics and are undetectable in release; a replicated table
 is sent whole; at most 32 replicated fields per class including inherited ones
 (`MINT1204`); transport is one reliable ordered `RemoteEvent` with no prediction or
 rollback; ids are server-session local. See [REPLICATION_R2.md](REPLICATION_R2.md) and
 `examples/combat` for a worked enemy.
+
+## Replicated Systems
+
+A `@server` System may declare `@replicated var` with `plugins = replication`.
+There is one server value and a direct client facade, not an instance collection:
+
+```luau
+-- server
+@server
+extends System
+className ScoreSystem
+@replicated var score: number = 0
+func Add(points: number)
+    score += points
+end
+
+-- client: Startup can subscribe before replication starts
+on Startup()
+    ScoreSystem.ScoreChanged:Connect(function(new, old)
+        print(new, old)
+    end)
+    ScoreSystem.onReady(function()
+        print(ScoreSystem.score)
+    end)
+end
+```
+
+`ScoreSystem.isReady()` becomes true when its initial Create has arrived and the
+join snapshot completes. `onReady` calls a late subscriber immediately. All fields,
+signals and readiness methods exist at require time. Before readiness, literal and
+shared enum defaults are available; other initializers yield `nil` even when their
+field is typed non-nil. Wait for `onReady` before relying on a value. Debug warns
+once per field for an early read. Initial Create does not fire `Changed`; subsequent
+changes fire `(new, old)` in wire order. Singleton IDs occupy the reserved range
+`2^32 + classKey`; instances use IDs below that range. IR version 3 carries
+`singleton` and `singletonId` and matches the runtime spec version.
+
+The server instruments visible System writes, including `ScoreSystem.score += 1`
+from another server class or System, and table mutations; `replicate(field)` marks
+an otherwise invisible alias mutation. Arbitrary writes through aliases are not
+instrumented automatically: debug auditing warns, release cannot detect them.
+Obvious client assignments are MINT1209. Debug proxy writes raise at the caller;
+in release they modify only that client's local view until the next server update.
+Neither the server nor another client sees the local write. No `getAll`, `new` or
+`Destroy` exists for a singleton. As with ordinary replicas, clients must not be
+trusted and table values are sent in full. Debug and release paths are tested in
+Lune; actual Studio network timing remains a Studio verification.
 
 ## Configuration and diagnostics
 

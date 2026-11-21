@@ -20,6 +20,10 @@ pub struct Prepass {
     pub stages: Vec<Vec<Edit>>,
 }
 impl Prepass {
+    pub(crate) fn append_edits(&mut self, edits: Vec<Edit>) {
+        self.text = apply(&self.text, &edits);
+        self.stages.push(edits);
+    }
     /// Map a byte offset in the final output back through every edit stage.
     pub fn original_offset(&self, mut offset: usize) -> usize {
         for stage in self.stages.iter().rev() {

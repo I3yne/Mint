@@ -21,6 +21,7 @@ pub struct ProjectIndex {
     named: BTreeMap<String, Vec<usize>>,
     imports: BTreeMap<usize, BTreeSet<usize>>,
     value_imports: BTreeMap<usize, BTreeSet<usize>>,
+    component_uses: BTreeMap<usize, Vec<usize>>,
     services: BTreeMap<usize, BTreeSet<String>>,
     /// Classes with at least one `@remote` member, by index. Their facade is the
     /// only thing the opposite side may see.
@@ -30,6 +31,28 @@ pub struct ProjectIndex {
 impl ProjectIndex {
     pub fn insert(&mut self, class: ProjectClass) -> std::result::Result<usize, Diagnostics> {
         if let Some(name) = class.schema.class_name.as_ref() {
+            if name == "System" {
+                return Err(Diagnostic::error(
+                    "MINT1406",
+                    &class.schema.file,
+                    &class.source,
+                    class.declaration.clone(),
+                    "'System' is reserved as the singleton base class",
+                    "choose a different className",
+                )
+                .into());
+            }
+            if name == "Component" {
+                return Err(Diagnostic::error(
+                    "MINT1301",
+                    &class.schema.file,
+                    &class.source,
+                    class.declaration.clone(),
+                    "'Component' is reserved as the composition base class",
+                    "rename this class; tagged instance binding still uses @component and ComponentService",
+                )
+                .into());
+            }
             if reserved_globals().contains(name.as_str()) {
                 return Err(Diagnostic::error(
                     "MINT0111",
@@ -132,6 +155,23 @@ impl ProjectIndex {
         self.imports.entry(from).or_default().insert(to);
         Ok(())
     }
+    /// Ordered composition edges also participate in build dependencies.
+    pub fn add_component_use(
+        &mut self,
+        from: usize,
+        to: usize,
+    ) -> std::result::Result<(), &'static str> {
+        self.add_import(from, to)?;
+        self.component_uses.entry(from).or_default().push(to);
+        Ok(())
+    }
+    pub fn components_from(&self, from: usize) -> impl Iterator<Item = usize> + '_ {
+        self.component_uses
+            .get(&from)
+            .into_iter()
+            .flatten()
+            .copied()
+    }
     pub fn add_value_import(
         &mut self,
         from: usize,
@@ -160,6 +200,50 @@ impl ProjectIndex {
     pub fn imports_from(&self, id: usize) -> impl Iterator<Item = usize> + '_ {
         self.imports.get(&id).into_iter().flatten().copied()
     }
+    /// Return dependency-first layers for selected classes, including paths
+    /// through unselected classes. Selected dependencies must finish first even
+    /// when their connecting imports pass through an ordinary class.
+    pub fn dependency_layers(
+        &self,
+        selected: &[usize],
+    ) -> std::result::Result<Vec<Vec<usize>>, Diagnostics> {
+        let cycles = self.check_cycles();
+        if !cycles.0.is_empty() {
+            return Err(cycles);
+        }
+        let mut remaining: BTreeSet<usize> = selected.iter().copied().collect();
+        assert!(
+            remaining.iter().all(|id| *id < self.classes.len()),
+            "unknown project class index"
+        );
+        let mut layers = Vec::new();
+        while !remaining.is_empty() {
+            let layer: Vec<usize> = remaining
+                .iter()
+                .copied()
+                .filter(|id| {
+                    let mut visited = BTreeSet::new();
+                    let mut pending: Vec<_> = self.imports_from(*id).collect();
+                    while let Some(dependency) = pending.pop() {
+                        if remaining.contains(&dependency) {
+                            return false;
+                        }
+                        if visited.insert(dependency) {
+                            pending.extend(self.imports_from(dependency));
+                        }
+                    }
+                    true
+                })
+                .collect();
+            // A cycle is checked above, so the induced graph is also acyclic.
+            assert!(!layer.is_empty(), "cycle escaped project validation");
+            for id in &layer {
+                remaining.remove(id);
+            }
+            layers.push(layer);
+        }
+        Ok(layers)
+    }
     pub fn check_cycles(&self) -> Diagnostics {
         fn visit(
             index: &ProjectIndex,
@@ -179,16 +263,26 @@ impl ProjectIndex {
                                 .iter()
                                 .position(|n| *n == next)
                                 .expect("active node is on the stack");
+                            let system_cycle = stack[start..]
+                                .iter()
+                                .all(|id| index.classes[*id].schema.parent == "System");
                             let cycle = stack[start..]
                                 .iter()
                                 .chain(std::iter::once(&next))
-                                .map(|id| index.classes[*id].schema.file.as_str())
+                                .map(|id| {
+                                    let schema = &index.classes[*id].schema;
+                                    if system_cycle {
+                                        schema.class_name.as_deref().unwrap_or(&schema.name)
+                                    } else {
+                                        &schema.file
+                                    }
+                                })
                                 .collect::<Vec<_>>()
                                 .join(" -> ");
                             let class = &index.classes[node];
                             errors.push(Diagnostic::error("MINT0601", &class.schema.file, &class.source,
                                 class.declaration.clone(), format!("cyclic class imports: {cycle}"),
-                                "move shared dependencies into a separate module to break the cycle"));
+                                "split shared state into a third System or module, or communicate by signal to break the cycle"));
                         }
                         _ => {}
                     }
@@ -261,6 +355,50 @@ mod tests {
         assert!(p.add_import(server, client).is_err());
     }
     #[test]
+    fn dependency_layers_start_dependencies_first_and_parallelize_peers() {
+        let mut p = ProjectIndex::default();
+        let score = p
+            .insert(class("Score", "score.mint", Side::Server))
+            .unwrap();
+        let wave = p.insert(class("Wave", "wave.mint", Side::Server)).unwrap();
+        let network = p
+            .insert(class("Network", "network.mint", Side::Server))
+            .unwrap();
+        let hud = p.insert(class("Hud", "hud.mint", Side::Server)).unwrap();
+        p.add_import(wave, score).unwrap();
+        p.add_import(hud, score).unwrap();
+        p.add_import(hud, network).unwrap();
+        assert_eq!(
+            p.dependency_layers(&[hud, wave, network, score, score])
+                .unwrap(),
+            vec![vec![score, network], vec![wave, hud]]
+        );
+        // Dependencies outside this selected side's induced graph do not block.
+        assert_eq!(
+            p.dependency_layers(&[wave, hud]).unwrap(),
+            vec![vec![wave, hud]]
+        );
+        // A selected dependency reachable through an ordinary class still orders
+        // startup, even though the intermediate class is not itself in the layers.
+        let bridge = p
+            .insert(class("Bridge", "bridge.mint", Side::Server))
+            .unwrap();
+        p.add_import(bridge, network).unwrap();
+        p.add_import(wave, bridge).unwrap();
+        assert_eq!(
+            p.dependency_layers(&[wave, network]).unwrap(),
+            vec![vec![network], vec![wave]]
+        );
+        p.add_import(score, wave).unwrap();
+        let errors = p.dependency_layers(&[score, wave]).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT0601");
+        assert!(
+            errors.0[0]
+                .message
+                .contains("score.mint -> wave.mint -> score.mint")
+        );
+    }
+    #[test]
     fn globals_and_cycles() {
         let mut p = ProjectIndex::default();
         assert_eq!(
@@ -277,6 +415,11 @@ mod tests {
         let errors = p.check_cycles();
         assert_eq!(errors.0.len(), 1);
         assert_eq!(errors.0[0].code, "MINT0601");
+        assert_eq!(errors.0[0].file, "bar.mint");
+        assert_eq!(errors.0[0].span.line, 1);
+        assert_eq!(errors.0[0].span.column, 1);
+        assert!(errors.0[0].fix.contains("third System"));
+        assert!(errors.0[0].fix.contains("signal"));
         assert!(
             errors.0[0]
                 .message

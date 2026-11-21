@@ -167,6 +167,16 @@
       "params": [],
       "signature_note": "Mint bootstrap phase, not a Roblox event.",
       "verified": true
+    },
+    {
+      "name": "Shutdown",
+      "kind": "phase",
+      "sides": [
+        "server"
+      ],
+      "params": [],
+      "signature_note": "Mint server BindToClose phase; platform timing requires Studio verification.",
+      "verified": false
     }
   ],
   "gated": [

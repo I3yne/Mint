@@ -296,3 +296,28 @@ fn the_goldens_are_lf_and_the_attributes_pin_them() {
         "the catch-all rule is what makes a Windows clone behave like a Linux one"
     );
 }
+
+#[test]
+fn case_only_output_collisions_are_rejected_before_persisting() {
+    let root = temp("case-collision");
+    fs::write(
+        root.join("mint.config"),
+        "src = src\nout = out\ncache = .mint\nbootstrap = false\n",
+    )
+    .unwrap();
+    fs::write(root.join("default.project.json"), PROJECT).unwrap();
+    fs::write(root.join("src/Foo.mint"), "className Foo\n").unwrap();
+    fs::write(root.join("src/foo.mint"), "className foo\n").unwrap();
+    // A case-insensitive filesystem cannot represent both fixtures: that is
+    // precisely why this assertion is performed on a case-sensitive one.
+    if fs::read_to_string(root.join("src/Foo.mint"))
+        .unwrap()
+        .contains("className Foo")
+    {
+        let error = mint_core::build::build(&root).expect_err("case collision must fail");
+        assert_eq!(error.0[0].code, "MINT0002");
+        assert!(error.0[0].message.contains("conflicts by case"));
+        assert!(!root.join("out/shared/Foo.luau").exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}

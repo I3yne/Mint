@@ -20,6 +20,7 @@ fn source(name: &str) -> Option<&'static str> {
         "Signal" => include_str!("../../../runtime/Signal.luau"),
         "Net" => include_str!("../../../runtime/Net.luau"),
         "Replication" => include_str!("../../../runtime/Replication.luau"),
+        "Binding" => include_str!("../../../runtime/Binding.luau"),
         "vendor/Trove" => include_str!("../../../vendor/trove/init.luau"),
         "vendor/SignalPlus" => include_str!("../../../vendor/signalplus/source/init.luau"),
         _ => return None,
@@ -30,7 +31,7 @@ fn error(name: &str) -> Diagnostics {
         "MINT9001",
         Path::new("runtime/manifest.json"),
         "",
-        Span::default(),
+        Span::new("", 0, 0),
         format!("missing or invalid runtime module '{name}'"),
         "restore the runtime and vendor sources or reinstall Mint",
     )

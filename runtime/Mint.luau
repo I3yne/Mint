@@ -65,13 +65,22 @@ function Mint.trackObject(object: any)
 end
 local starting = false
 local leakReporter: (() -> {{ object: any, class: string, trace: string }})? = nil
+local extraLeakReporters: {() -> {{ object: any, class: string, trace: string }}} = {}
 
 function Mint.setLeakReporter(reporter: () -> {{ object: any, class: string, trace: string }})
     leakReporter = reporter
 end
 
+function Mint.addLeakReporter(reporter: () -> {{ object: any, class: string, trace: string }})
+    if not table.find(extraLeakReporters, reporter) then table.insert(extraLeakReporters, reporter) end
+end
+
 function Mint.leakReport(): {{ object: any, class: string, trace: string }}
-    return if leakReporter then leakReporter() else {}
+    local result = if leakReporter then leakReporter() else {}
+    for _, reporter in extraLeakReporters do
+        for _, entry in reporter() do table.insert(result, entry) end
+    end
+    return result
 end
 
 function Mint.class(name: string, parent: any?): any
@@ -82,6 +91,147 @@ function Mint.class(name: string, parent: any?): any
         for key, value in parent.__methods or {} do class[key] = value end
     end
     return class
+end
+
+-- Own a fresh marker table so subclass additions never mutate their parent.
+function Mint.implement(host: any, interfaces: {[string]: boolean})
+    local parent: any = rawget(host, "__parent")
+    local inherited: any = if parent then rawget(parent, "__implements") else nil
+    local markers: {[string]: boolean} = table.clone((rawget(host, "__implements") :: any) or inherited or {})
+    for name, enabled in interfaces do if enabled then markers[name] = true end end
+    host.__implements = markers
+end
+
+-- Compiler-generated component descriptors are installed once at host definition
+-- time. Calls are flattened into the host table; no per-method dispatch layer is
+-- added. Field initializers remain closures in the declaring module.
+function Mint.use(host: any, component: any)
+    assert(type(host) == "table" and type(component) == "table", "Mint.use expects a host and component descriptor")
+    for _, child in component.__components or {} do Mint.use(host, child) end
+    if component.__implements then Mint.implement(host, component.__implements) end
+    if component.__tags and next(component.__tags) then
+        local tags = table.clone((rawget(host, "__tags") :: any) or {})
+        for tag in component.__tags do tags[tag] = true end
+        host.__tags = tags
+    end
+
+    local components: any = rawget(host, "__components")
+    if not components then components = {}; rawset(host, "__components", components) end
+    local methods: any = rawget(host, "__methods")
+    if not methods then methods = {}; rawset(host, "__methods", methods) end
+    for name, method in component.__methods or {} do
+        assert(rawget(host, name) == nil, "component method collision: " .. tostring(name))
+        host[name] = method
+        methods[name] = method
+    end
+    table.insert(components, component)
+end
+
+function Mint.componentFields(host: any, self: any)
+    local parent = rawget(host, "__parent")
+    if parent then Mint.componentFields(parent, self) end
+    for _, component in rawget(host, "__components") or {} do
+        if component.__fields then component.__fields(self) end
+    end
+end
+
+-- Component signals share Object's normal destruction path with host signals.
+function Mint.componentSignals(host: any, self: any, signals: {any})
+    local parent = rawget(host, "__parent")
+    if parent then Mint.componentSignals(parent, self, signals) end
+    for _, component in rawget(host, "__components") or {} do
+        for _, name in component.__signalNames or {} do
+            table.insert(signals, self[name])
+        end
+    end
+end
+
+function Mint.componentInit(host: any, self: any, ...: any)
+    local parent = rawget(host, "__parent")
+    if parent then Mint.componentInit(parent, self, ...) end
+    for _, component in rawget(host, "__components") or {} do
+        if component.__init then component.__init(self, ...) end
+    end
+end
+
+function Mint.componentReady(host: any, self: any)
+    local parent = rawget(host, "__parent")
+    if parent then Mint.componentReady(parent, self) end
+    for _, component in rawget(host, "__components") or {} do
+        if component.__connect then component.__connect(self) end
+        if component.__ready then component.__ready(self) end
+    end
+end
+
+function Mint.componentDestroy(host: any, self: any)
+    local components: {any} = rawget(host, "__components") or {}
+    for index = #components, 1, -1 do
+        local component: any = components[index]
+        local destroy: ((any) -> ())? = component.__destroy
+        if destroy then destroy(self) end
+    end
+end
+
+-- One combined scheduler batch per host/event: component handlers run in use
+-- order, followed by the host handler. Sharing a batch also avoids duplicate
+-- per-object scheduler slots for the same host and event.
+function Mint.componentSchedule(host: any, scheduler: any, debugMode: boolean, name: string, ownHandlers: {[string]: any}): {any}
+    local callbacks: {[string]: {(any, ...any) -> ()}} = {}
+    for _, component in rawget(host, "__components") or {} do
+        for event, callback in component.__scheduled or {} do
+            local list = callbacks[event]
+            if not list then list = {}; callbacks[event] = list end
+            table.insert(list, callback)
+        end
+    end
+    for event, callback in ownHandlers do
+        local list = callbacks[event]
+        if not list then list = {}; callbacks[event] = list end
+        table.insert(list, callback)
+    end
+    local batches: {any} = {}
+    for event, list in callbacks do
+        local slot = "__mint_component_event_" .. event
+        assert(rawget(host, slot) == nil, "component scheduler slot collision")
+        host[slot] = function(self: any, ...: any)
+            for _, callback in list do callback(self, ...) end
+        end
+        local batch: any = scheduler.register(event, 0, host, slot, debugMode, name)
+        table.insert(batches, batch)
+    end
+    return batches
+end
+
+function Mint.componentJoin(scheduler: any, batches: {any}, self: any)
+    for _, batch in batches do scheduler.add(batch, self) end
+end
+
+-- Phase callbacks are module-level, as in ordinary Mint classes; they run
+-- once per host definition, not once per instance.
+function Mint.componentPhases(host: any, name: string, ownHandlers: {[string]: any})
+    local callbacks: {[string]: {() -> ()}} = {}
+    for _, component in rawget(host, "__components") or {} do
+        for phase, callback in component.__phases or {} do
+            local list = callbacks[phase]
+            if not list then list = {}; callbacks[phase] = list end
+            table.insert(list, callback)
+        end
+    end
+    for phase, callback in ownHandlers do
+        local list = callbacks[phase]
+        if not list then list = {}; callbacks[phase] = list end
+        table.insert(list, callback)
+    end
+    for phase, list in callbacks do
+        Mint.registerPhase(phase, name, function() for _, callback in list do callback() end end)
+    end
+end
+
+-- Destruction runs most-derived components first after all host hooks.
+function Mint.componentDestroyAll(host: any, self: any)
+    Mint.componentDestroy(host, self)
+    local parent = rawget(host, "__parent")
+    if parent then Mint.componentDestroyAll(parent, self) end
 end
 
 local function sort(entries: {PhaseHandler})
@@ -105,6 +255,15 @@ function Mint.registerPhase(phase: string, name: string, callback: () -> ())
     local entry: PhaseHandler = { name = name, run = callback, rank = phaseRanks[name] or 0 }
     table.insert(entries, entry)
     sort(entries)
+end
+
+-- Bootstrap builds shutdown graph entries after all class modules register.
+function Mint.shutdownHandler(name: string): (() -> ())?
+    local entries: {PhaseHandler} = handlers.Shutdown or {}
+    for _, entry in entries do
+        if entry.name == name then return entry.run end
+    end
+    return nil
 end
 
 function Mint.onStarted(callback: () -> ())
@@ -141,7 +300,88 @@ function Mint.waitForRoot(service: Instance, name: string, timeout: number): boo
     return false
 end
 
-function Mint.runPhases(warnSeconds: number)
+-- System startup layers come from the compiler's dependency graph. Every
+-- member of a layer may yield; all are started before waiting, and the next
+-- layer must not start until every callback in this layer has completed.
+-- This is a building block: generated bootstrap integration is separate.
+export type SystemStartupHandler = { name: string, run: () -> () }
+function Mint.runSystemLayers(layers: {{SystemStartupHandler}}, warnSeconds: number)
+    for _, layer in layers do
+        local pending = 0
+        local running: {[string]: boolean} = {}
+        for _, entry in layer do
+            pending += 1
+            running[entry.name] = true
+            task.spawn(function()
+                local ok, message = (pcall :: any)(entry.run)
+                running[entry.name] = nil
+                pending -= 1
+                if not ok then
+                    warn("Mint System startup " .. entry.name .. ": " .. tostring(message))
+                end
+            end)
+        end
+        local startedAt = time()
+        local warned = false
+        while pending > 0 do
+            if not warned and time() - startedAt >= warnSeconds then
+                local names: {string} = {}
+                for name in running do table.insert(names, name) end
+                table.sort(names)
+                warn("Mint System startup still running: " .. table.concat(names, ", "))
+                warned = true
+            end
+            task.wait()
+        end
+    end
+end
+
+-- The bootstrap can pass the same dependency layers in startup order. Shutdown
+-- walks them in reverse and isolates handlers while respecting a single wall-clock
+-- budget across all layers; `time()` is wall time, unlike CPU-time os.clock().
+function Mint.runSystemShutdown(layers: {{SystemStartupHandler}}, timeout: number?): boolean
+    local deadline = time() + (timeout or 25)
+    for index = #layers, 1, -1 do
+        if time() >= deadline then
+            warn("Mint System shutdown timed out before all layers started")
+            return false
+        end
+        local pending = 0
+        local running: {[string]: boolean} = {}
+        for _, entry in layers[index] do
+            pending += 1
+            running[entry.name] = true
+            task.spawn(function()
+                local ok, message = (pcall :: any)(entry.run)
+                running[entry.name] = nil
+                pending -= 1
+                if not ok then
+                    warn("Mint System shutdown " .. entry.name .. ": " .. tostring(message))
+                end
+            end)
+        end
+        while pending > 0 do
+            if time() >= deadline then
+                local names: {string} = {}
+                for name in running do table.insert(names, name) end
+                table.sort(names)
+                warn("Mint System shutdown timed out waiting for: " .. table.concat(names, ", "))
+                return false
+            end
+            task.wait()
+        end
+    end
+    return true
+end
+
+local configuredSystemLayers: {{SystemStartupHandler}}? = nil
+function Mint.setSystemLayers(layers: {{SystemStartupHandler}})
+    if starting or Mint.started then error("Mint startup has already begun", 2) end
+    configuredSystemLayers = layers
+end
+
+function Mint.runPhases(warnSeconds: number, systemLayers: {{SystemStartupHandler}}?)
+    systemLayers = systemLayers or configuredSystemLayers
     if Mint.started then
         trace("runPhases ignored: startup already completed")
         return
@@ -151,6 +391,15 @@ function Mint.runPhases(warnSeconds: number)
     trace("startup begin")
     for _, phase in { "PreStartup", "Startup", "PostStartup" } do
         local entries: {PhaseHandler} = handlers[phase] or {}
+        if phase == "Startup" and systemLayers and #systemLayers > 0 then
+            -- Run the dependency graph as one concurrent Startup participant;
+            -- ordinary Startup handlers must not wait for a yielding System.
+            local layers: {{SystemStartupHandler}} = systemLayers
+            entries = table.clone(entries)
+            table.insert(entries, { name = "__mint_system_startup", rank = 0, run = function()
+                Mint.runSystemLayers(layers, warnSeconds)
+            end })
+        end
         trace(string.format("%s begin (%d handler%s)", phase, #entries, if #entries == 1 then "" else "s"))
         -- Each handler gets its own thread; a handler that yields must not
         -- prevent the remaining ones from starting, so all are spawned before

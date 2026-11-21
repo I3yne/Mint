@@ -132,6 +132,11 @@ fn builtin(name: &str) -> Option<Plugin> {
             include_str!("../../../../runtime/Net.luau"),
             vec![
                 Annotation {
+                    name: "bind".into(),
+                    target: "class".into(),
+                    class_header: false,
+                },
+                Annotation {
                     name: "remote".into(),
                     target: "func".into(),
                     class_header: false,
@@ -251,7 +256,7 @@ fn parse_plugin(root: &Path, expected: &str) -> Result<Plugin> {
                 || !matches!(target, "field" | "func" | "class")
                 || matches!(
                     name,
-                    "ready" | "server" | "client" | "remote" | "replicated"
+                    "ready" | "server" | "client" | "remote" | "replicated" | "bind"
                 )
             {
                 return Err(error(
@@ -409,6 +414,71 @@ impl PluginSet {
                 )
                 .into());
             }
+        }
+        if class
+            .header
+            .schema
+            .annotations
+            .iter()
+            .any(|annotation| annotation == "bind")
+            && self
+                .plugins
+                .iter()
+                .any(|plugin| plugin.name == "replication")
+        {
+            let target_type = class.header.schema.annotation_args["bind"].trim();
+            // Header and collision validation occurs in project indexing before
+            // this injection; direct plugin callers still fail closed.
+            if !valid_identifier(target_type)
+                || class
+                    .header
+                    .schema
+                    .fields
+                    .iter()
+                    .any(|f| f.name == "target")
+                || class
+                    .header
+                    .schema
+                    .methods
+                    .iter()
+                    .any(|m| m.name == "target")
+                || class
+                    .header
+                    .schema
+                    .signals
+                    .iter()
+                    .any(|signal| signal.name == "target")
+            {
+                return Err(Diagnostic::error(
+                    "MINT1501",
+                    path,
+                    source,
+                    Span::new(source, 0, 0),
+                    "invalid binding target field",
+                    "use a single class name and do not declare target",
+                )
+                .into());
+            }
+            class.header.schema.fields.push(crate::schema::Field {
+                name: "target".into(),
+                type_name: Some(target_type.into()),
+                private: false,
+                is_static: false,
+                reactive: false,
+                ready: false,
+                annotations: vec![],
+                annotation_args: Default::default(),
+                line: 1,
+                replication_index: None,
+                inferred_type: None,
+            });
+            class.fields.push(crate::skeleton::FieldDecl {
+                name: "target".into(),
+                initializer: None,
+                inferred: false,
+                range: source.len()..source.len(),
+                synthetic: true,
+            });
         }
         for plugin in &self.plugins {
             for added in &plugin.fields {
@@ -837,6 +907,31 @@ mod tests {
         assert!(PluginSet::load(&root, &["alpha".into(), "beta".into()]).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn binding_injects_synthetic_typed_target() {
+        let plugins = PluginSet::load(Path::new("."), &["replication".into()]).unwrap();
+        let path = Path::new("View.mint");
+        let source =
+            "@client\n@bind(Enemy)\nclassName View\nfunc _init()\n print(target.Id)\nend\n";
+        let mut class =
+            crate::skeleton::parse_class_with_plugins(path, source, None, &plugins).unwrap();
+        plugins.apply_fields(path, source, &mut class).unwrap();
+        let target = class
+            .header
+            .schema
+            .fields
+            .iter()
+            .find(|field| field.name == "target")
+            .unwrap();
+        assert_eq!(target.type_name.as_deref(), Some("Enemy"));
+        assert!(
+            class
+                .fields
+                .iter()
+                .any(|field| field.name == "target" && field.synthetic)
+        );
+    }
+
     #[test]
     fn rejects_invalid_configuration_and_path_traversal() {
         let root = temp();

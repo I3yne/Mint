@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 # Prove the facade test measures the generator, not the harness.
 #
 # `tests/runtime/replication_facade.test.luau` loads the *generated* replica
@@ -18,13 +19,14 @@ GENERATOR="$ROOT/crates/mint-core/src/replication.rs"
 MINT="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 CONTROL="$ROOT/scripts/control_replica_facade.py"
 
-export PATH="/tmp/mint-rust/prefix/bin:$ROOT/tools:$PATH"
 
+
+logdir=$(mktemp -d)
 backup=$(mktemp)
 # Restore the generator *and* rebuild, so a later check never runs against an
 # `out/` that still carries the control's mutation. This bit the gate once: the
 # trap restored the source but left the mutated `out/` on disk.
-trap 'cp "$backup" "$GENERATOR"; (cd "$ROOT" && cargo build -q && "$MINT" build examples/combat >/dev/null) || true; rm -f "$backup"' EXIT
+trap 'cp "$backup" "$GENERATOR"; (cd "$ROOT" && cargo build -q && "$MINT" build examples/combat >/dev/null) || true; rm -f "$backup"; rm -rf "$logdir"' EXIT
 cp "$GENERATOR" "$backup"
 
 python3 "$CONTROL" "$GENERATOR" check || {
@@ -33,7 +35,7 @@ python3 "$CONTROL" "$GENERATOR" check || {
 }
 
 run_test() {
-    (cd "$ROOT" && "$ROOT/tools/lune" run tests/runtime/replication_facade.test.luau)
+    (cd "$ROOT" && lune run tests/runtime/replication_facade.test.luau)
 }
 
 rebuild() {
@@ -49,14 +51,14 @@ rebuild() {
 
 echo "[1/4] baseline: the generated facade passes the harness"
 rebuild
-if ! run_test > /tmp/facade-baseline.log 2>&1; then
+if ! run_test > "$logdir/facade-baseline.log" 2>&1; then
     echo "FAIL: the facade harness does not pass before mutation" >&2
-    cat /tmp/facade-baseline.log >&2
+    cat "$logdir/facade-baseline.log" >&2
     exit 1
 fi
-grep -q "facade harness: 0 failed" /tmp/facade-baseline.log || {
+grep -q "facade harness: 0 failed" "$logdir/facade-baseline.log" || {
     echo "FAIL: unexpected baseline output" >&2
-    cat /tmp/facade-baseline.log >&2
+    cat "$logdir/facade-baseline.log" >&2
     exit 1
 }
 
@@ -64,14 +66,14 @@ echo "[2/4] control A: without describe(...) every class key is unknown"
 cp "$backup" "$GENERATOR"
 python3 "$CONTROL" "$GENERATOR" no-describe
 rebuild
-if run_test > /tmp/facade-control-a.log 2>&1; then
+if run_test > "$logdir/facade-control-a.log" 2>&1; then
     echo "FAIL: the harness passed with no describe(...) in the facade" >&2
-    cat /tmp/facade-control-a.log >&2
+    cat "$logdir/facade-control-a.log" >&2
     exit 1
 fi
-grep -q '^FAIL: a Create for Enemy resolves after its facade is required' /tmp/facade-control-a.log || {
+grep -q '^FAIL: a Create for Enemy resolves after its facade is required' "$logdir/facade-control-a.log" || {
     echo "FAIL: control A failed for the wrong reason" >&2
-    cat /tmp/facade-control-a.log >&2
+    cat "$logdir/facade-control-a.log" >&2
     exit 1
 }
 
@@ -79,30 +81,30 @@ echo "[3/4] control B: without the class signals a Startup handler gets nil"
 cp "$backup" "$GENERATOR"
 python3 "$CONTROL" "$GENERATOR" no-signals
 rebuild
-if run_test > /tmp/facade-control-b.log 2>&1; then
+if run_test > "$logdir/facade-control-b.log" 2>&1; then
     echo "FAIL: the harness passed with no signals at load time" >&2
-    cat /tmp/facade-control-b.log >&2
+    cat "$logdir/facade-control-b.log" >&2
     exit 1
 fi
-grep -q '^FAIL: Enemy.Added exists before start' /tmp/facade-control-b.log || {
+grep -q '^FAIL: Enemy.Added exists before start' "$logdir/facade-control-b.log" || {
     echo "FAIL: control B failed for the wrong reason" >&2
-    cat /tmp/facade-control-b.log >&2
+    cat "$logdir/facade-control-b.log" >&2
     exit 1
 }
 # ...and the same mutation must break the *generated* EnemyView Startup handler,
 # which is the Studio symptom (`EnemyView:37`), not just the synthetic probe above.
-grep -q '^FAIL: the Startup handler runs before Replication.start' /tmp/facade-control-b.log || {
+grep -q '^FAIL: the Startup handler runs before Replication.start' "$logdir/facade-control-b.log" || {
     echo "FAIL: control B did not reproduce the EnemyView Startup failure" >&2
-    cat /tmp/facade-control-b.log >&2
+    cat "$logdir/facade-control-b.log" >&2
     exit 1
 }
 
 echo "[4/4] restored: the build and the harness pass again"
 cp "$backup" "$GENERATOR"
 rebuild
-if ! run_test > /tmp/facade-restored.log 2>&1; then
+if ! run_test > "$logdir/facade-restored.log" 2>&1; then
     echo "FAIL: the harness does not pass after restoring" >&2
-    cat /tmp/facade-restored.log >&2
+    cat "$logdir/facade-restored.log" >&2
     exit 1
 fi
 

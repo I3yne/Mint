@@ -93,7 +93,7 @@
   {
     "code": "MINT0301",
     "title": "Luau parser gap",
-    "explanation": "The body cannot be parsed by Mint’s pinned full-moon parser.",
+    "explanation": "The body cannot be parsed by Mint\u2019s pinned full-moon parser.",
     "fix": "Fix syntax or move supported newer Luau syntax to a passthrough .luau file.",
     "example": "func F()\n  local x =\nend"
   },
@@ -147,9 +147,16 @@
     "example": "f(x) is Character"
   },
   {
+    "code": "MINT0331",
+    "title": "Narrowing skipped for assigned variable",
+    "explanation": "A branch assigns to the tested local or parameter, so introducing a narrowed shadow could change program behavior.",
+    "fix": "Use a separate local for the narrowed value or avoid assigning the tested variable in the branch.",
+    "example": "if x is Enemy then x = nil end"
+  },
+  {
     "code": "MINT0401",
     "title": "Field type cannot be inferred",
-    "explanation": "Mint cannot infer a field’s exported type from its initializer.",
+    "explanation": "Mint cannot infer a field\u2019s exported type from its initializer.",
     "fix": "Add an explicit type annotation.",
     "example": "var value := someComplexCall()"
   },
@@ -185,7 +192,7 @@
     "code": "MINT0601",
     "title": "Project dependency cycle",
     "explanation": "Imports or inheritance create a dependency cycle.",
-    "fix": "Break the cycle or move shared definitions to another module.",
+    "fix": "Split shared state into a third System or module, or communicate by signal to break the cycle.",
     "example": "A imports B, B imports A"
   },
   {
@@ -523,6 +530,174 @@
     "explanation": "Replication Warning: this assignment targets a field name that is replicated somewhere in the project, and the receiver's type could not be determined. It may be a harmless write to an unrelated object.",
     "fix": "Write the field only from its declaring class, or ignore this warning if the receiver is not that class.",
     "example": "func Touch(other)\n    other.hp = 0"
+  },
+  {
+    "code": "MINT1215",
+    "title": "Class-level snapshot chunk is ignored",
+    "explanation": "The per-class chunk option is stored in replication IR but is not enforced by the snapshot sender. The project-wide replicationSnapshotChunk applies instead.",
+    "fix": "Remove the class-level chunk option and set replicationSnapshotChunk in mint.config.",
+    "example": "@replicated(rate = 20, chunk = 5)"
+  },
+  {
+    "code": "MINT1301",
+    "title": "Component is a reserved base name",
+    "explanation": "Component is reserved as the compile-time composition base and cannot be a project className.",
+    "fix": "Choose another className. Tagged instance binding continues to use @component and ComponentService.",
+    "example": "className Component"
+  },
+  {
+    "code": "MINT1302",
+    "title": "Tagged binding on a Component mixin",
+    "explanation": "The component annotation binds tagged Roblox instances and is distinct from a compile-time Component mixin.",
+    "fix": "Remove @component from the mixin and use it on a normal host class instead.",
+    "example": "@component(\"Enemy\")\nextends Component"
+  },
+  {
+    "code": "MINT1303",
+    "title": "Replicated field in a Component mixin",
+    "explanation": "Replicated fields use host-specific bit positions; a separately compiled component cannot instrument them safely.",
+    "fix": "Declare the replicated field on the host and mutate it through a requires func implemented by the host.",
+    "example": "extends Component\n@replicated var hp: number = 100"
+  },
+  {
+    "code": "MINT1304",
+    "title": "Invalid component use",
+    "explanation": "A use target must name a visible Component mixin or a relative path to one.",
+    "fix": "Use a visible extends Component file.",
+    "example": "use NotAComponent"
+  },
+  {
+    "code": "MINT1305",
+    "title": "Requirement outside a Component",
+    "explanation": "Only Component mixins may declare requires var or requires func.",
+    "fix": "Move the requirement into a Component.",
+    "example": "requires var owner: Instance"
+  },
+  {
+    "code": "MINT1306",
+    "title": "Component cycle or nesting limit",
+    "explanation": "Components cannot form a use cycle or nest more than two levels.",
+    "fix": "Break the cycle or flatten the use graph.",
+    "example": "use A  -- A uses this component"
+  },
+  {
+    "code": "MINT1307",
+    "title": "Component member collision",
+    "explanation": "Flattened public component members must not collide with host, parent, or sibling members.",
+    "fix": "Rename one of the conflicting members.",
+    "example": "use Health  -- both Health and host declare hp"
+  },
+  {
+    "code": "MINT1308",
+    "title": "Unsatisfied Component requirement",
+    "explanation": "A host must provide every component requirement with its declared signature.",
+    "fix": "Provide a public member with the required type and signature.",
+    "example": "requires var owner: Instance"
+  },
+  {
+    "code": "MINT1309",
+    "title": "Component writes a host replicated field",
+    "explanation": "Separately compiled component writes cannot mark a host-specific replication bit safely. Escaping `self` and accesses to required non-scalar replicated fields are also conservatively rejected because mutable aliases could write without instrumentation (D109).",
+    "fix": "Use a requires func implemented by the host to update its replicated field.",
+    "example": "requires var hp: number  -- do not write hp if the host replicates it"
+  },
+  {
+    "code": "MINT1312",
+    "title": "Component cannot be subclassed",
+    "explanation": "A Component is composed with use, not inherited as a parent.",
+    "fix": "Use the component in a use header.",
+    "example": "extends Health"
+  },
+  {
+    "code": "MINT1313",
+    "title": "Invalid interface reference",
+    "explanation": "The implements header refers to a missing, invisible, duplicate, or non-interface declaration.",
+    "fix": "Name each visible interface once.",
+    "example": "implements Damageable"
+  },
+  {
+    "code": "MINT1314",
+    "title": "Interface signature mismatch",
+    "explanation": "A required interface method or signal is missing or its parameter or return types do not match.",
+    "fix": "Provide a public instance member with the required signature.",
+    "example": "func Hit(amount: number): boolean"
+  },
+  {
+    "code": "MINT1315",
+    "title": "Invalid owned field or delegate",
+    "explanation": "An owned field has an unsupported host, an unresolvable delegated class, a missing or non-public delegate, an inherited collision, or a signature type that is not visible.",
+    "fix": "Declare the owned object on an ordinary class, initialize delegates from a visible class and choose visible public methods and types.",
+    "example": "has inventory := Inventory.new() delegates Add"
+  },
+  {
+    "code": "MINT1401",
+    "title": "System cannot be pooled",
+    "explanation": "A System is a singleton, not a pool of class instances.",
+    "fix": "Remove pooled from the System header.",
+    "example": "extends System\npooled 5"
+  },
+  {
+    "code": "MINT1402",
+    "title": "System cannot have instance tags",
+    "explanation": "A System is a singleton and does not have instance tags.",
+    "fix": "Remove tags, dynamic tags or tracked tags from the System header.",
+    "example": "extends System\ntags Enemy"
+  },
+  {
+    "code": "MINT1403",
+    "title": "Non-server System shutdown handler",
+    "explanation": "System shutdown is a server-only phase driven by BindToClose; shared Systems also run on the client.",
+    "fix": "Move the shutdown handler to a server System or remove it.",
+    "example": "@client\nextends System\non Shutdown()\nend"
+  },
+  {
+    "code": "MINT1404",
+    "title": "System has no implicit self",
+    "explanation": "A System is a singleton whose members are static, not instance members.",
+    "fix": "Use bare member names rather than self in a System.",
+    "example": "extends System\nfunc Tick()\n    print(self.hp)\nend"
+  },
+  {
+    "code": "MINT1405",
+    "title": "System cannot be subclassed",
+    "explanation": "A System is a singleton, not an inheritable class.",
+    "fix": "Declare an independent System or share state through a separate System or signal.",
+    "example": "extends ScoreSystem"
+  },
+  {
+    "code": "MINT1406",
+    "title": "System is a reserved base name",
+    "explanation": "System is reserved as the singleton base and cannot be a project className.",
+    "fix": "Choose a different className.",
+    "example": "className System"
+  },
+  {
+    "code": "MINT1407",
+    "title": "System initialization dependency",
+    "explanation": "A System _init runs at module load and cannot reference another System.",
+    "fix": "Move cross-System work into _ready, which runs in dependency order.",
+    "example": "func _init() OtherSystem.Start() end"
+  },
+  {
+    "code": "MINT1408",
+    "title": "System override",
+    "explanation": "Systems have no inherited instance methods to override.",
+    "fix": "Remove override or use an ordinary class.",
+    "example": "extends System\noverride func Run()\nend"
+  },
+  {
+    "code": "MINT1409",
+    "title": "System instance operation",
+    "explanation": "Systems are module-level singletons and do not have new or Destroy instance operations.",
+    "fix": "Use the System module directly, and rename any member that conflicts with an instance operation.",
+    "example": "ScoreSystem.new()"
+  },
+  {
+    "code": "MINT1501",
+    "title": "Invalid binding view",
+    "explanation": "A binding view has an invalid target, side, host, constructor, pool, or reserved member.",
+    "fix": "Use @bind with one replicated class on an unpooled client Object; _init takes no parameters and target is reserved.",
+    "example": "@client\n@bind(Enemy)\nclassName EnemyView"
   },
   {
     "code": "MINT9001",

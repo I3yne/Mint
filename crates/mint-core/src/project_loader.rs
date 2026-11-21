@@ -12,6 +12,41 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 
+/// Find a literal instance operation on an already-resolved System reference.
+fn system_instance_member<'a>(
+    words: &[&'a crate::lexer::Token<'a>],
+    root: usize,
+) -> Option<&'a crate::lexer::Token<'a>> {
+    let position = words.iter().position(|token| token.span.start == root)?;
+    let separator = *words.get(position + 1)?;
+    let member = *words.get(position + 2)?;
+    let dot = matches!(separator.text, "." | ":");
+    let literal_index = separator.text == "["
+        && member.kind == full_moon::tokenizer::TokenKind::StringLiteral
+        && words
+            .get(position + 3)
+            .is_some_and(|token| token.text == "]");
+    let name = member.text.trim_matches(['\"', '\'']);
+    ((dot || literal_index) && matches!(name, "new" | "Destroy")).then_some(member)
+}
+
+/// A composed member is resolved through self, never as a same-named class.
+fn composed_member(index: &ProjectIndex, parsed: &[ParsedClass], host: usize, name: &str) -> bool {
+    index.components_from(host).any(|id| {
+        let schema = &parsed[id].header.schema;
+        schema
+            .fields
+            .iter()
+            .any(|field| !field.private && field.name == name)
+            || schema.signals.iter().any(|signal| signal.name == name)
+            || schema
+                .methods
+                .iter()
+                .any(|method| method.kind != MethodKind::Private && method.name == name)
+            || composed_member(index, parsed, id, name)
+    })
+}
+
 /// Parse every class, then resolve inheritance edges only after the complete
 /// name table exists. Callers can use this without touching the filesystem.
 pub fn index_sources(
@@ -32,6 +67,40 @@ pub fn index_sources_with_plugins(
         let header = crate::parser::parse_header_with_plugins(path, source, default_side, plugins)?;
         let mut class = if header.kind == crate::parser::FileKind::Class {
             skeleton::parse_class_with_plugins(path, source, default_side, plugins)?
+        } else if header.kind == crate::parser::FileKind::Interface {
+            let interface = crate::interface_file::parse(path, source)?;
+            let mut header = header;
+            header.schema.name = interface.name.clone();
+            header.schema.class_name = Some(interface.name);
+            for member in interface.members {
+                if member.signal {
+                    header.schema.signals.push(crate::schema::Signal {
+                        name: member.name,
+                        params: member.params,
+                        line: member.span.line,
+                    });
+                } else {
+                    header.schema.methods.push(crate::schema::Method {
+                        name: member.name,
+                        kind: MethodKind::Public,
+                        params: member.params,
+                        returns: member.returns,
+                        annotations: vec![],
+                        annotation_args: Default::default(),
+                        line: member.span.line,
+                        remote: None,
+                    });
+                }
+            }
+            skeleton::ParsedClass {
+                header,
+                fields: vec![],
+                functions: vec![],
+                signal_ranges: vec![],
+                passthrough: vec![],
+                annotation_ranges: vec![],
+                requirement_ranges: vec![],
+            }
         } else {
             let data = crate::data_file::parse(path, source)?;
             let mut header = header;
@@ -44,21 +113,231 @@ pub fn index_sources_with_plugins(
                 signal_ranges: vec![],
                 passthrough: vec![],
                 annotation_ranges: vec![],
+                requirement_ranges: vec![],
             }
         };
+        // Reject instance-only System headers before resolving the builtin base.
+        // Full System lowering is still separate; these checks prevent invalid
+        // programs from being mistaken for a missing parent in the meantime.
+        if class.header.schema.parent == "System" {
+            if class.header.pooled
+                || !class.header.schema.tags.is_empty()
+                || class.header.schema.dynamic_tags
+                || !class.header.schema.tracked_tags.is_empty()
+            {
+                let tokens = crate::lexer::tokenize(path, source)?;
+                let (word, code, message) = if class.header.pooled {
+                    (
+                        "pooled",
+                        "MINT1401",
+                        "a System is a singleton and cannot be pooled",
+                    )
+                } else {
+                    (
+                        "tags",
+                        "MINT1402",
+                        "a System is a singleton and cannot have instance tags",
+                    )
+                };
+                let span = tokens
+                    .iter()
+                    .find(|token| {
+                        !token.trivia
+                            && token.text == word
+                            && token.span.start < class.header.member_offset
+                    })
+                    .map(|token| token.span.clone())
+                    .unwrap_or_default();
+                return Err(Diagnostic::error(
+                    code,
+                    path,
+                    source,
+                    span,
+                    message,
+                    "remove this instance-only header from the System",
+                )
+                .into());
+            }
+            if class.header.schema.side != Side::Server
+                && let Some(handler) = class
+                    .functions
+                    .iter()
+                    .find(|f| f.handler && f.name == "Shutdown")
+            {
+                return Err(Diagnostic::error(
+                    "MINT1403",
+                    path,
+                    source,
+                    Span::new(source, handler.header.start, handler.header.end),
+                    "System Shutdown runs on the server, not the client",
+                    "move the shutdown handler to a server System or remove it",
+                )
+                .into());
+            }
+        }
+        if class.header.schema.parent == "System" {
+            for (name, range) in class
+                .fields
+                .iter()
+                .map(|field| (&field.name, &field.range))
+                .chain(
+                    class
+                        .functions
+                        .iter()
+                        .filter(|function| !function.handler)
+                        .map(|function| (&function.name, &function.header)),
+                )
+            {
+                if matches!(name.as_str(), "new" | "Destroy") {
+                    let tokens = crate::lexer::tokenize(path, &source[range.clone()])?;
+                    let start = tokens
+                        .iter()
+                        .find(|token| !token.trivia && token.text == name)
+                        .map_or(range.start, |token| range.start + token.span.start);
+                    return Err(Diagnostic::error(
+                        "MINT1409",
+                        path,
+                        source,
+                        Span::new(source, start, start + name.len()),
+                        format!("a System has no '{name}' instance operation"),
+                        "rename the member; Systems are module-level singletons",
+                    )
+                    .into());
+                }
+            }
+            for function in &class.functions {
+                let body = &source[function.body.clone()];
+                let lowered = prepass::transform(path, body, source, function.body.start)?;
+                let params = function
+                    .params
+                    .iter()
+                    .map(|parameter| ParamSpec {
+                        name: parameter.name.clone(),
+                        source_location: None,
+                    })
+                    .collect::<Vec<_>>();
+                let wrapped = format!("\n{}", lowered.text);
+                if let Ok(references) = free_references(&wrapped, &params, function.line)
+                    && let Some(reference) = references.iter().find(|r| r.name == "self")
+                {
+                    return Err(Diagnostic::error(
+                        "MINT1404",
+                        path,
+                        source,
+                        lowered.original_span(
+                            source,
+                            function.body.start,
+                            reference.location.line.saturating_sub(function.line).max(1),
+                            reference.location.column,
+                        ),
+                        "a System has no implicit self",
+                        "use bare member names in a System",
+                    )
+                    .into());
+                }
+            }
+        }
+        // The annotation is parsed now, but remains guarded until the binding
+        // constructor and lifecycle integration are implemented.
+        if class.header.schema.annotations.iter().any(|a| a == "bind") {
+            let span = class
+                .header
+                .annotation_ranges
+                .iter()
+                .find(|range| source[(*range).clone()].starts_with("@bind"))
+                .map(|range| Span::new(source, range.start, range.end))
+                .unwrap_or_default();
+            let schema = &class.header.schema;
+            let argument = schema.annotation_args["bind"].trim();
+            let problem = if !crate::config::valid_identifier(argument) {
+                Some("@bind requires exactly one replicated class name")
+            } else if schema.side != Side::Client || !schema.explicit_side {
+                Some("a binding view must explicitly declare @client")
+            } else if schema.is_system() || schema.is_component() {
+                Some("a binding view must be an Object class")
+            } else if schema.parent != "Object" || !schema.components.is_empty() {
+                Some("binding views currently require a root Object without components")
+            } else if class.header.pooled {
+                Some("a binding view cannot be pooled")
+            } else if class
+                .functions
+                .iter()
+                .any(|f| f.name == "_init" && !f.params.is_empty())
+            {
+                Some("a binding view _init cannot take parameters")
+            } else if schema.fields.iter().any(|f| f.name == "target")
+                || schema.methods.iter().any(|m| m.name == "target")
+                || schema.signals.iter().any(|signal| signal.name == "target")
+            {
+                Some("target is reserved for the binding replica")
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                return Err(Diagnostic::error("MINT1501", path, source, span, problem, "use @client @bind(ReplicatedClass) on an unpooled Object with parameterless _init and no target member").into());
+            }
+        }
+        // Validate composition-specific prohibitions before parent resolution:
+        // the mixin base is compiler-owned and must not be mistaken for the
+        // unrelated tagged-instance plugin, nor own host-indexed wire fields.
+        if class.header.schema.parent == "Component" {
+            if class
+                .header
+                .schema
+                .annotations
+                .iter()
+                .any(|a| a == "component")
+            {
+                let tokens = crate::lexer::tokenize(path, source)?;
+                let tokens: Vec<_> = tokens.iter().filter(|token| !token.trivia).collect();
+                let span = tokens
+                    .windows(2)
+                    .find(|pair| pair[0].text == "@" && pair[1].text == "component")
+                    .map(|pair| Span::new(source, pair[0].span.start, pair[1].span.end))
+                    .unwrap_or_default();
+                return Err(Diagnostic::error(
+                    "MINT1302",
+                    path,
+                    source,
+                    span,
+                    "a Component mixin cannot use @component tagged instance binding",
+                    "remove @component from the mixin and apply it to a normal host class instead",
+                )
+                .into());
+            }
+            if let Some(field) = class
+                .header
+                .schema
+                .fields
+                .iter()
+                .find(|field| field.annotations.iter().any(|a| a == "replicated"))
+            {
+                return Err(Diagnostic::error(
+                    "MINT1303", path, source, Span::line(source, field.line),
+                    format!("Component field '{}' cannot be @replicated", field.name),
+                    "put the replicated field on the host and mutate it through a requires func implemented by the host",
+                ).into());
+            }
+        }
         plugins.apply_fields(path, source, &mut class)?;
+        let tokens = crate::lexer::tokenize(path, source)?;
+        let tokens: Vec<_> = tokens.iter().filter(|token| !token.trivia).collect();
         let declaration = class
             .header
             .schema
             .class_name
             .as_ref()
-            .and_then(|name| source.find(name))
-            .map(|offset| {
-                Span::new(
-                    source,
-                    offset,
-                    offset + class.header.schema.class_name.as_ref().unwrap().len(),
-                )
+            .and_then(|name| {
+                tokens
+                    .windows(2)
+                    .find(|pair| {
+                        matches!(
+                            pair[0].text,
+                            "className" | "name" | "enum" | "struct" | "interface"
+                        ) && pair[1].text == name
+                            && !source[pair[0].span.end..pair[1].span.start].contains('\n')
+                    })
+                    .map(|pair| pair[1].span.clone())
             })
             .unwrap_or_else(|| Span::new(source, 0, 0));
         let declares_remote = class
@@ -93,9 +372,57 @@ pub fn index_sources_with_plugins(
         }
         parsed.push(class);
     }
+    // All classes are indexed now, so a binding may refer forward to its
+    // replicated server target. Keep valid views guarded until lowering exists.
+    for (id, class) in parsed.iter().enumerate() {
+        let schema = &class.header.schema;
+        if !schema.annotations.iter().any(|a| a == "bind") {
+            continue;
+        }
+        let (path, source) = &inputs[id];
+        let span = class
+            .header
+            .annotation_ranges
+            .iter()
+            .find(|range| source[(*range).clone()].starts_with("@bind"))
+            .map(|range| Span::new(source, range.start, range.end))
+            .unwrap_or_default();
+        let target = schema.annotation_args["bind"].trim();
+        let target_id = index
+            .classes()
+            .iter()
+            .enumerate()
+            .find_map(|(target_id, item)| {
+                (item.schema.class_name.as_deref() == Some(target)
+                    && item.schema.side == Side::Server
+                    && !item.schema.is_system()
+                    && index.has_replicas(target_id))
+                .then_some(target_id)
+            });
+        if target_id.is_none() {
+            return Err(Diagnostic::error(
+                "MINT1501",
+                path,
+                source,
+                span,
+                format!(
+                    "binding target '{}' is not a replicated server class",
+                    target
+                ),
+                "bind to a server Object class with replicated fields",
+            )
+            .into());
+        }
+        index
+            .add_value_import(id, target_id.expect("validated target"))
+            .expect("replica facade visible to client");
+    }
+    crate::owned::resolve(inputs, &mut parsed, &mut index)?;
+    crate::component::resolve_uses(inputs, &parsed, &mut index)?;
     for (id, class) in parsed.iter().enumerate() {
         let parent = &class.header.schema.parent;
-        if parent == "Object" {
+        if parent == "Object" || parent == "System" || parent == "Component" {
+            // System is a compiler-owned base, not an importable class file.
             continue;
         }
         let side = &class.header.schema.side;
@@ -135,6 +462,48 @@ pub fn index_sources_with_plugins(
             )
             .into());
         };
+        if parsed[target].header.schema.is_component() {
+            let tokens = crate::lexer::tokenize(&inputs[id].0, &inputs[id].1)?;
+            let span = tokens
+                .iter()
+                .find(|token| {
+                    !token.trivia
+                        && token.text == parent
+                        && token.span.start < class.header.member_offset
+                })
+                .map(|token| token.span.clone())
+                .unwrap_or_default();
+            return Err(Diagnostic::error(
+                "MINT1312",
+                &inputs[id].0,
+                &inputs[id].1,
+                span,
+                format!("Component '{}' cannot be subclassed", parent),
+                "use it with a use header instead of extends",
+            )
+            .into());
+        }
+        if parsed[target].header.schema.parent == "System" {
+            let tokens = crate::lexer::tokenize(&inputs[id].0, &inputs[id].1)?;
+            let span = tokens
+                .iter()
+                .find(|token| {
+                    !token.trivia
+                        && token.text == parent
+                        && token.span.start < class.header.member_offset
+                })
+                .map(|token| token.span.clone())
+                .unwrap_or_default();
+            return Err(Diagnostic::error(
+                "MINT1405",
+                &inputs[id].0,
+                &inputs[id].1,
+                span,
+                format!("System '{parent}' cannot be subclassed"),
+                "declare an independent System or share state through a separate System or signal",
+            )
+            .into());
+        }
         if parsed[target].header.kind != crate::parser::FileKind::Class {
             return Err(Diagnostic::error(
                 "MINT0202",
@@ -164,11 +533,12 @@ pub fn index_sources_with_plugins(
             .add_import(id, target)
             .expect("validated class indices and sides");
     }
+    crate::interface_file::validate_implementations(inputs, &parsed, &mut index)?;
     // Discover value-level class references using lexical scope information.
     // Bodies that need the Mint prepass are deferred to the M2 parser gate.
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
-        let inherited = if schema.parent == "Object" {
+        let inherited = if matches!(schema.parent.as_str(), "Object" | "System" | "Component") {
             None
         } else {
             let relative = inputs[id]
@@ -201,6 +571,11 @@ pub fn index_sources_with_plugins(
                 function.body.start,
             )?;
             let body = format!("\n{}", lowered.text);
+            let lowered_tokens = crate::lexer::tokenize(&inputs[id].0, &lowered.text)?;
+            let words = lowered_tokens
+                .iter()
+                .filter(|token| !token.trivia && !token.text.is_empty())
+                .collect::<Vec<_>>();
             if let Ok(references) = free_references(&body, &params, function.line) {
                 for reference in references {
                     if schema.fields.iter().any(|f| f.name == reference.name)
@@ -209,6 +584,8 @@ pub fn index_sources_with_plugins(
                             .iter()
                             .any(|signal| signal.name == reference.name)
                         || schema.methods.iter().any(|m| m.name == reference.name)
+                        || schema.requirements.iter().any(|r| r.name == reference.name)
+                        || composed_member(&index, &parsed, id, &reference.name)
                         || inherited.is_some_and(|parent| {
                             parent
                                 .signals
@@ -228,7 +605,71 @@ pub fn index_sources_with_plugins(
                     {
                         continue;
                     }
-                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                    let target = if schema.is_system() && reference.name == schema.name {
+                        Some(id)
+                    } else {
+                        index.resolve(&reference.name, &schema.side)
+                    };
+                    if let Some(target) = target {
+                        if parsed[target].header.schema.is_component() {
+                            let root = Span::at_line_column(
+                                &lowered.text,
+                                reference.location.line.saturating_sub(function.line).max(1),
+                                reference.location.column,
+                            )
+                            .start;
+                            if let Some(member) = system_instance_member(&words, root) {
+                                let start = function.body.start
+                                    + lowered.original_offset(member.span.start);
+                                return Err(Diagnostic::error(
+                                    "MINT1312",
+                                    &inputs[id].0,
+                                    &inputs[id].1,
+                                    Span::new(&inputs[id].1, start, start + member.text.len()),
+                                    "a Component cannot be constructed or destroyed directly",
+                                    "compose it with use and construct or destroy its host",
+                                )
+                                .into());
+                            }
+                        }
+                        if parsed[target].header.schema.is_system() {
+                            let root = Span::at_line_column(
+                                &lowered.text,
+                                reference.location.line.saturating_sub(function.line).max(1),
+                                reference.location.column,
+                            )
+                            .start;
+                            if let Some(member) = system_instance_member(&words, root) {
+                                let member_name = member.text.trim_matches(['\"', '\'']);
+                                let start = function.body.start
+                                    + lowered.original_offset(member.span.start);
+                                return Err(Diagnostic::error("MINT1409", &inputs[id].0, &inputs[id].1, Span::new(&inputs[id].1, start, start + member.text.len()), format!("a System has no '{member_name}' instance operation"), "use the System module directly; it is not constructed or destroyed").into());
+                            }
+                        }
+                        if id != target
+                            && schema.parent == "System"
+                            && function.name == "_init"
+                            && !function.handler
+                            && parsed[target].header.schema.parent == "System"
+                        {
+                            return Err(Diagnostic::error(
+                                "MINT1407",
+                                &inputs[id].0,
+                                &inputs[id].1,
+                                lowered.original_span(
+                                    &inputs[id].1,
+                                    function.body.start,
+                                    reference.location.line.saturating_sub(function.line).max(1),
+                                    reference.location.column,
+                                ),
+                                format!(
+                                    "System _init cannot reference System '{}'",
+                                    reference.name
+                                ),
+                                "move cross-System work to _ready, which runs in dependency order",
+                            )
+                            .into());
+                        }
                         if id != target {
                             index
                                 .add_value_import(id, target)
@@ -308,16 +749,68 @@ pub fn index_sources_with_plugins(
             let file_locals = crate::codegen::file_locals_before(class, &inputs[id].1, base);
             let lowered = prepass::transform(&inputs[id].0, expression, &inputs[id].1, base)?;
             let body = format!("\nreturn {}", lowered.text);
+            let tokens = crate::lexer::tokenize(&inputs[id].0, &lowered.text)?;
+            let words = tokens
+                .iter()
+                .filter(|token| !token.trivia && !token.text.is_empty())
+                .collect::<Vec<_>>();
             if let Ok(references) = free_references(&body, &[], line) {
                 for reference in references {
                     if crate::sides::is_service(&reference.name)
                         || file_locals.contains(&reference.name)
                         || schema.fields.iter().any(|f| f.name == reference.name)
                         || schema.methods.iter().any(|m| m.name == reference.name)
+                        || schema.requirements.iter().any(|r| r.name == reference.name)
+                        || composed_member(&index, &parsed, id, &reference.name)
                     {
                         continue;
                     }
-                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                    let target = if schema.is_system() && reference.name == schema.name {
+                        Some(id)
+                    } else {
+                        index.resolve(&reference.name, &schema.side)
+                    };
+                    if let Some(target) = target {
+                        if parsed[target].header.schema.is_component() {
+                            let column = reference
+                                .location
+                                .column
+                                .saturating_sub("return ".len())
+                                .max(1);
+                            let root = Span::at_line_column(&lowered.text, 1, column).start;
+                            if let Some(member) = system_instance_member(&words, root) {
+                                let start = base + lowered.original_offset(member.span.start);
+                                return Err(Diagnostic::error(
+                                    "MINT1312",
+                                    &inputs[id].0,
+                                    &inputs[id].1,
+                                    Span::new(&inputs[id].1, start, start + member.text.len()),
+                                    "a Component cannot be constructed or destroyed directly",
+                                    "compose it with use and construct or destroy its host",
+                                )
+                                .into());
+                            }
+                        }
+                        if parsed[target].header.schema.is_system() {
+                            let column = reference
+                                .location
+                                .column
+                                .saturating_sub("return ".len())
+                                .max(1);
+                            let root = Span::at_line_column(&lowered.text, 1, column).start;
+                            if let Some(member) = system_instance_member(&words, root) {
+                                let start = base + lowered.original_offset(member.span.start);
+                                return Err(Diagnostic::error(
+                                    "MINT1409",
+                                    &inputs[id].0,
+                                    &inputs[id].1,
+                                    Span::new(&inputs[id].1, start, start + member.text.len()),
+                                    "a System has no new or Destroy instance operation",
+                                    "use the System module directly",
+                                )
+                                .into());
+                            }
+                        }
                         if id != target {
                             index
                                 .add_value_import(id, target)
@@ -364,16 +857,68 @@ pub fn index_sources_with_plugins(
         for range in &class.passthrough {
             let locals = crate::codegen::file_locals_before(class, source, range.start);
             let declaration = &source[range.clone()];
+            let tokens = crate::lexer::tokenize(&inputs[id].0, declaration)?;
+            let words = tokens
+                .iter()
+                .filter(|token| !token.trivia && !token.text.is_empty())
+                .collect::<Vec<_>>();
             if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
                 for reference in references {
                     if locals.contains(&reference.name)
                         || crate::sides::is_service(&reference.name)
                         || schema.fields.iter().any(|f| f.name == reference.name)
                         || schema.methods.iter().any(|m| m.name == reference.name)
+                        || schema.requirements.iter().any(|r| r.name == reference.name)
+                        || composed_member(&index, &parsed, id, &reference.name)
                     {
                         continue;
                     }
-                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                    let target = if schema.is_system() && reference.name == schema.name {
+                        Some(id)
+                    } else {
+                        index.resolve(&reference.name, &schema.side)
+                    };
+                    if let Some(target) = target {
+                        if parsed[target].header.schema.is_component() {
+                            let root = Span::at_line_column(
+                                declaration,
+                                reference.location.line.saturating_sub(1),
+                                reference.location.column,
+                            )
+                            .start;
+                            if let Some(member) = system_instance_member(&words, root) {
+                                let start = range.start + member.span.start;
+                                return Err(Diagnostic::error(
+                                    "MINT1312",
+                                    &inputs[id].0,
+                                    source,
+                                    Span::new(source, start, start + member.text.len()),
+                                    "a Component cannot be constructed or destroyed directly",
+                                    "compose it with use and construct or destroy its host",
+                                )
+                                .into());
+                            }
+                        }
+                        if parsed[target].header.schema.is_system() {
+                            let root = Span::at_line_column(
+                                declaration,
+                                reference.location.line.saturating_sub(1),
+                                reference.location.column,
+                            )
+                            .start;
+                            if let Some(member) = system_instance_member(&words, root) {
+                                let start = range.start + member.span.start;
+                                return Err(Diagnostic::error(
+                                    "MINT1409",
+                                    &inputs[id].0,
+                                    source,
+                                    Span::new(source, start, start + member.text.len()),
+                                    "a System has no new or Destroy instance operation",
+                                    "use the System module directly",
+                                )
+                                .into());
+                            }
+                        }
                         if id != target {
                             index
                                 .add_value_import(id, target)
@@ -443,7 +988,7 @@ pub fn index_sources_with_plugins(
                 type_expression(ty, at);
             }
         }
-        if schema.parent != "Object" {
+        if !matches!(schema.parent.as_str(), "Object" | "System") {
             let relative = inputs[id]
                 .0
                 .parent()
@@ -591,6 +1136,27 @@ pub fn index_sources_with_plugins(
                 }));
             }
         };
+        if class.header.kind == crate::parser::FileKind::Interface {
+            for ty in schema
+                .methods
+                .iter()
+                .flat_map(|method| {
+                    method
+                        .params
+                        .iter()
+                        .filter_map(|param| param.type_name.as_deref())
+                        .chain(method.returns.as_deref())
+                })
+                .chain(schema.signals.iter().flat_map(|signal| {
+                    signal
+                        .params
+                        .iter()
+                        .filter_map(|param| param.type_name.as_deref())
+                }))
+            {
+                type_expression(ty, source.find(ty).unwrap_or(0));
+            }
+        }
         for (decl, field) in class.fields.iter().zip(&schema.fields) {
             if let Some(ty) = field.type_name.as_deref() {
                 let at = source[decl.range.clone()]
@@ -600,7 +1166,7 @@ pub fn index_sources_with_plugins(
                 type_expression(ty, at);
             }
         }
-        if schema.parent != "Object" {
+        if !matches!(schema.parent.as_str(), "Object" | "System") {
             let relative = inputs[id]
                 .0
                 .parent()
@@ -1165,7 +1731,8 @@ pub fn index_sources_with_plugins(
     index.check_cycles().finish()?;
     for (id, class) in parsed.iter().enumerate() {
         let parent = &class.header.schema.parent;
-        if parent == "Object" {
+        if parent == "Object" || parent == "System" {
+            // System is a compiler-owned base, not an importable class file.
             continue;
         }
         let side = &class.header.schema.side;
@@ -1195,7 +1762,7 @@ pub fn index_sources_with_plugins(
     // parent before any output is emitted.
     for (id, class) in parsed.iter().enumerate() {
         let schema = &class.header.schema;
-        let parent_id = if schema.parent == "Object" {
+        let parent_id = if matches!(schema.parent.as_str(), "Object" | "System") {
             None
         } else {
             let relative = inputs[id]
@@ -1214,6 +1781,26 @@ pub fn index_sources_with_plugins(
             .flat_map(|p| p.methods.iter())
             .filter(|m| !matches!(m.kind, MethodKind::Private))
             .collect();
+        for owned in &schema.owned_fields {
+            for name in &owned.delegates {
+                if visible_methods.iter().any(|method| method.name == *name)
+                    || parent.is_some_and(|parent| {
+                        parent.fields.iter().any(|field| field.name == *name)
+                            || parent.signals.iter().any(|signal| signal.name == *name)
+                    })
+                {
+                    return Err(Diagnostic::error(
+                        "MINT1315",
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        Span::at_line_column(&inputs[id].1, owned.line, owned.column),
+                        format!("delegate '{}' conflicts with an inherited member", name),
+                        "choose a different delegated method",
+                    )
+                    .into());
+                }
+            }
+        }
         for function in class.functions.iter().filter(|function| !function.handler) {
             let inherited = visible_methods.iter().find(|m| m.name == function.name);
             let span = Span::new(&inputs[id].1, function.header.start, function.header.end);
@@ -1500,6 +2087,37 @@ fn check_replica_writes(
     if replicated.is_empty() {
         return Ok(());
     }
+    if target.is_system() {
+        let fields = replicated
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>();
+        for function in &class.functions {
+            if function.params.iter().any(|param| param.name == name) {
+                continue;
+            }
+            let range = &function.body;
+            let lowered = prepass::transform(path, &source[range.clone()], source, range.start)?;
+            if let Some(write) =
+                crate::body::replication::collect_for_root(&lowered.text, &fields, name).first()
+            {
+                let at = range.start + lowered.original_offset(write.start);
+                return Err(Diagnostic::error(
+                    "MINT1209",
+                    path,
+                    source,
+                    Span::new(source, at, at + name.len()),
+                    format!(
+                        "'{name}.{}' is replicated, so a client cannot assign to it",
+                        write.field
+                    ),
+                    "the server owns the field; send a request to the server instead",
+                )
+                .into());
+            }
+        }
+        return Ok(());
+    }
     let mut regions: Vec<std::ops::Range<usize>> = class.passthrough.clone();
     regions.extend(schema.methods.iter().filter_map(|method| {
         class
@@ -1586,6 +2204,300 @@ mod tests {
         ];
         let e = index_sources(&sources, Some(Side::Shared)).unwrap_err();
         assert_eq!(e.0[0].code, "MINT0601");
+    }
+    #[test]
+    fn binding_header_rejects_invalid_view_declarations() {
+        let plugins =
+            crate::plugins::PluginSet::load(std::path::Path::new("."), &["replication".into()])
+                .unwrap();
+        for text in [
+            "@client\n@bind()\nclassName View\n",
+            "@client\n@bind(Enemy, Other)\nclassName View\n",
+            "@server\n@bind(Enemy)\nclassName View\n",
+            "@client\n@bind(Enemy)\nextends Component\n",
+            "@client\n@bind(Enemy)\nextends Base\n",
+            "@client\n@bind(Enemy)\nuse Trait\n",
+            "@client\n@bind(Enemy)\npooled 2\n",
+            "@client\n@bind(Enemy)\nfunc _init(value: number)\nend\n",
+            "@client\n@bind(Enemy)\nvar target: number = 1\n",
+        ] {
+            let error = index_sources_with_plugins(
+                &[input("View.mint", text)],
+                Some(Side::Shared),
+                &plugins,
+            )
+            .unwrap_err();
+            assert_eq!(error.0[0].code, "MINT1501", "{text}");
+        }
+    }
+
+    #[test]
+    fn binding_target_must_be_a_replicated_server_class() {
+        let plugins =
+            crate::plugins::PluginSet::load(std::path::Path::new("."), &["replication".into()])
+                .unwrap();
+        let view = input("View.mint", "@client\n@bind(Enemy)\nclassName View\n");
+        for target in [
+            None,
+            Some("@server\nclassName Enemy\n"),
+            Some("@client\nclassName Enemy\n@replicated var hp: number = 1\n"),
+            Some("@server\nextends System\nclassName Enemy\n@replicated var hp: number = 1\n"),
+        ] {
+            let mut inputs = vec![view.clone()];
+            if let Some(source) = target {
+                inputs.push(input("Enemy.mint", source));
+            }
+            assert_eq!(
+                index_sources_with_plugins(&inputs, Some(Side::Shared), &plugins)
+                    .unwrap_err()
+                    .0[0]
+                    .code,
+                "MINT1501"
+            );
+        }
+        let target = input(
+            "Enemy.mint",
+            "@server\nclassName Enemy\n@replicated var hp: number = 1\n",
+        );
+        let (index, parsed) =
+            index_sources_with_plugins(&[view, target], Some(Side::Shared), &plugins).unwrap();
+        assert!(index.value_imports_from(0).any(|id| id == 1));
+        assert!(
+            parsed[0]
+                .header
+                .schema
+                .fields
+                .iter()
+                .any(|field| field.name == "target" && field.type_name.as_deref() == Some("Enemy"))
+        );
+    }
+
+    #[test]
+    fn system_instance_headers_and_client_shutdown_are_rejected_at_source() {
+        for (source, code, line, col) in [
+            ("extends System\npooled 5\n", "MINT1401", 2, 1),
+            ("extends System\ntags Enemy\n", "MINT1402", 2, 1),
+            (
+                "@client\nextends System\non Shutdown()\nend\n",
+                "MINT1403",
+                3,
+                1,
+            ),
+            ("extends System\non Shutdown()\nend\n", "MINT1403", 2, 1),
+        ] {
+            let errors =
+                index_sources(&[input("SystemTest.mint", source)], Some(Side::Shared)).unwrap_err();
+            assert_eq!(errors.0[0].code, code);
+            assert_eq!(errors.0[0].span.line, line);
+            assert_eq!(errors.0[0].span.column, col);
+        }
+        // The checks do not apply to ordinary tagged or pooled classes.
+        assert!(
+            index_sources(
+                &[input("Enemy.mint", "tags Enemy\npooled 5\n")],
+                Some(Side::Shared)
+            )
+            .is_ok()
+        );
+    }
+    #[test]
+    fn system_rejects_implicit_self_without_flagging_other_self_properties() {
+        let input_self = input(
+            "Service.mint",
+            "extends System\nfunc Tick()\n    print(self.hp)\nend\n",
+        );
+        let errors = index_sources(&[input_self], Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1404");
+        assert_eq!(errors.0[0].span.line, 3);
+        assert_eq!(errors.0[0].span.column, 11);
+        assert!(errors.0[0].fix.contains("bare member"));
+        let property = input(
+            "Service.mint",
+            "extends System\nfunc Tick(obj: any)\n    print(obj.self)\nend\n",
+        );
+        assert!(index_sources(&[property], Some(Side::Shared)).is_ok());
+    }
+    #[test]
+    fn systems_resolve_graph_and_reject_subclassing() {
+        let sources = vec![
+            input(
+                "Score.mint",
+                "@server\nextends System\nclassName Score\nfunc Ping()\nend\n",
+            ),
+            input(
+                "Wave.mint",
+                "@server\nextends System\nclassName Wave\nfunc Tick()\n    Score.Ping()\nend\n",
+            ),
+        ];
+        let (index, _) = index_sources(&sources, Some(Side::Shared)).unwrap();
+        assert_eq!(
+            index.dependency_layers(&[0, 1]).unwrap(),
+            vec![vec![0], vec![1]]
+        );
+        let reserved = vec![input("Any.mint", "className System\n")];
+        let errors = index_sources(&reserved, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1406");
+        assert_eq!(errors.0[0].span.line, 1);
+        assert_eq!(errors.0[0].span.column, 11);
+        let child = vec![
+            sources[0].clone(),
+            input("Child.mint", "@server\nextends Score\n"),
+        ];
+        let errors = index_sources(&child, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1405");
+        assert_eq!(errors.0[0].span.line, 2);
+        assert_eq!(errors.0[0].span.column, 9);
+        let cycle = vec![
+            input(
+                "A.mint",
+                "extends System\nclassName A\nfunc Tick()\n    B.Ping()\nend\n",
+            ),
+            input(
+                "B.mint",
+                "extends System\nclassName B\nfunc Ping()\n    A.Tick()\nend\n",
+            ),
+        ];
+        let errors = index_sources(&cycle, Some(Side::Shared)).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT0601");
+        assert_eq!(errors.0[0].span.line, 2);
+        assert_eq!(errors.0[0].span.column, 11);
+        assert!(errors.0[0].message.contains("A -> B -> A"));
+    }
+    #[test]
+    fn system_instance_operations_rejected_without_flagging_shadowed_names() {
+        let system = input("Score.mint", "extends System\nclassName Score\n");
+        for (expr, col) in [
+            ("Score.new()", 11),
+            ("Score:Destroy()", 11),
+            ("Score[\"new\"]()", 11),
+        ] {
+            let caller = input("Caller.mint", &format!("func Work()\n    {expr}\nend\n"));
+            let errors = index_sources(&[system.clone(), caller], Some(Side::Shared)).unwrap_err();
+            assert_eq!(errors.0[0].code, "MINT1409");
+            assert_eq!((errors.0[0].span.line, errors.0[0].span.column), (2, col));
+        }
+        for (source, line, column) in [
+            ("var x: any = Score.new()\n", 1, 20),
+            ("local x = Score.Destroy\n", 1, 17),
+        ] {
+            let errors = index_sources(
+                &[system.clone(), input("Caller.mint", source)],
+                Some(Side::Shared),
+            )
+            .unwrap_err();
+            assert_eq!(
+                (
+                    errors.0[0].code,
+                    errors.0[0].span.line,
+                    errors.0[0].span.column
+                ),
+                ("MINT1409", line, column)
+            );
+        }
+        let shadow = input(
+            "Caller.mint",
+            "func Work(Score: any)\n    Score.new()\nend\n",
+        );
+        assert!(index_sources(&[system.clone(), shadow], Some(Side::Shared)).is_ok());
+        for source in [
+            "extends System\nvar x: any = Score.new()\n",
+            "extends System\nlocal x = Score.Destroy\n",
+        ] {
+            let errors =
+                index_sources(&[input("Score.mint", source)], Some(Side::Shared)).unwrap_err();
+            assert_eq!(errors.0[0].code, "MINT1409");
+        }
+        let dynamic = input(
+            "Caller.mint",
+            "local new = \"other\"\nfunc Work()\n    print(Score[new])\nend\n",
+        );
+        assert!(index_sources(&[system.clone(), dynamic], Some(Side::Shared)).is_ok());
+        let own = input(
+            "Score.mint",
+            "extends System\nfunc Work()\n    Score.new()\nend\n",
+        );
+        assert_eq!(
+            index_sources(&[own], Some(Side::Shared)).unwrap_err().0[0].code,
+            "MINT1409"
+        );
+        let declaration = input("Score.mint", "extends System\nfunc Destroy()\nend\n");
+        let errors = index_sources(&[declaration], Some(Side::Shared)).unwrap_err();
+        assert_eq!(
+            (
+                errors.0[0].code,
+                errors.0[0].span.line,
+                errors.0[0].span.column
+            ),
+            ("MINT1409", 2, 6)
+        );
+    }
+    #[test]
+    fn system_init_rejects_other_system_references_but_respects_scope() {
+        let other = input(
+            "Score.mint",
+            "extends System\nclassName Score\nfunc Ping()\nend\n",
+        );
+        let bad = input(
+            "Wave.mint",
+            "extends System\nfunc _init()\n    Score.Ping()\nend\n",
+        );
+        let error = index_sources(&[other.clone(), bad], Some(Side::Shared)).unwrap_err();
+        assert_eq!(error.0[0].code, "MINT1407");
+        assert_eq!((error.0[0].span.line, error.0[0].span.column), (3, 5));
+        let shadow = input(
+            "Wave.mint",
+            "extends System\nfunc _init(Score: any)\n    Score.Ping()\nend\nfunc _ready()\n    Score.Ping()\nend\n",
+        );
+        assert!(index_sources(&[other, shadow], Some(Side::Shared)).is_ok());
+    }
+    #[test]
+    fn component_replication_and_tag_annotation_are_rejected_with_locations() {
+        let plugins = crate::plugins::PluginSet::load(
+            Path::new("."),
+            &["component".into(), "replication".into()],
+        )
+        .unwrap();
+        let tagged = vec![input(
+            "Health.mint",
+            "-- @component in a comment\n@component(\"Enemy\")\nextends Component\n",
+        )];
+        let errors = index_sources_with_plugins(&tagged, Some(Side::Shared), &plugins).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1302");
+        assert_eq!(errors.0[0].span.line, 2);
+        assert_eq!(errors.0[0].span.column, 1);
+        assert!(errors.0[0].message.contains("tagged instance"));
+        let replicated = vec![input(
+            "Health.mint",
+            "extends Component\n@replicated var hp: number = 100\n",
+        )];
+        let errors =
+            index_sources_with_plugins(&replicated, Some(Side::Shared), &plugins).unwrap_err();
+        assert_eq!(errors.0[0].code, "MINT1303");
+        assert_eq!(errors.0[0].span.line, 2);
+        assert_eq!(errors.0[0].span.column, 1);
+        assert!(errors.0[0].fix.contains("requires func"));
+        // A reactive field is legal on a separately compiled Component.
+        let reactive = vec![input(
+            "Health.mint",
+            "extends Component\nreactive var hp: number = 100\n",
+        )];
+        assert!(index_sources_with_plugins(&reactive, Some(Side::Shared), &plugins).is_ok());
+    }
+    #[test]
+    fn component_name_is_reserved_at_its_declaration() {
+        let sources = vec![input(
+            "Tagged.mint",
+            "-- Component mentioned in a comment\nclassName Component\n",
+        )];
+        let errors = index_sources(&sources, Some(Side::Shared)).unwrap_err();
+        let error = &errors.0[0];
+        assert_eq!(error.code, "MINT1301");
+        assert_eq!(error.span.line, 2);
+        assert_eq!(error.span.column, 11);
+        assert!(error.message.contains("reserved"));
+        assert!(error.fix.contains("@component"));
+        let allowed = vec![input("Tagged.mint", "className TaggedEnemy\n")];
+        assert!(index_sources(&allowed, Some(Side::Shared)).is_ok());
     }
     #[test]
     fn rejects_side_and_depth() {

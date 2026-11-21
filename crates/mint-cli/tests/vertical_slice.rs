@@ -1872,7 +1872,7 @@ fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
     let config =
         read_lf(&fixture().join("mint.config")).replace("plugins =", "plugins = component");
     fs::write(root.join("mint.config"), config).unwrap();
-    let source = root.join("src/Component.mint");
+    let source = root.join("src/TaggedEnemy.mint");
     let build = || {
         Command::new(env!("CARGO_BIN_EXE_mint"))
             .arg("build")
@@ -1881,13 +1881,13 @@ fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
             .output()
             .unwrap()
     };
-    fs::write(&source, "@component(\"Enemy\")\nclassName Component\n").unwrap();
+    fs::write(&source, "@component(\"Enemy\")\nclassName TaggedEnemy\n").unwrap();
     let output = build();
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("requires _init(instance: Instance)"));
     fs::write(
         &source,
-        "@component(tag)\nclassName Component\nfunc _init(instance: Instance)\nend\n",
+        "@component(tag)\nclassName TaggedEnemy\nfunc _init(instance: Instance)\nend\n",
     )
     .unwrap();
     let output = build();
@@ -1900,7 +1900,7 @@ fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
     .unwrap();
     fs::write(
         &source,
-        "@component(\"Enemy\")\nclassName Component\nextends Base\n",
+        "@component(\"Enemy\")\nclassName TaggedEnemy\nextends Base\n",
     )
     .unwrap();
     let output = build();
@@ -1916,9 +1916,9 @@ fn embedded_component_plugin_validates_tags_and_inherited_constructors() {
             .contains("ComponentService")
     );
     assert!(
-        fs::read_to_string(root.join("out/shared/Component.luau"))
+        fs::read_to_string(root.join("out/shared/TaggedEnemy.luau"))
             .unwrap()
-            .contains("ComponentService.register(Component, \"Enemy\", \"Component\")")
+            .contains("ComponentService.register(TaggedEnemy, \"Enemy\", \"TaggedEnemy\")")
     );
     fs::remove_dir_all(root).unwrap();
 }
@@ -2595,6 +2595,87 @@ fn map_location_parsing_agrees_with_the_command() {
     assert!(
         printed.trim().ends_with(".mint:1:1") || printed.contains(".mint:"),
         "expected a mapped .mint location, got: {printed}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn interface_schema_exposes_contract_members() {
+    let root = std::env::temp_dir().join(format!("mint-interface-schema-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let file = root.join("Damageable.mint");
+    fs::write(&file, "interface Damageable\nfunc Hit(amount: number): boolean\nsignal Died(reason: string)\nend\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("schema")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let schema: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(schema["fileKind"], "interface");
+    assert_eq!(schema["methods"][0]["name"], "Hit");
+    assert_eq!(schema["methods"][0]["returns"], "boolean");
+    assert_eq!(schema["signals"][0]["name"], "Died");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn ignored_replication_chunk_warns_in_both_build_modes() {
+    let root = temp();
+    fs::write(
+        root.join("mint.config"),
+        "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\nplugins = replication\n",
+    )
+    .unwrap();
+    let file = root.join("src/Chunked.mint");
+    fs::write(
+        &file,
+        "@server\n@replicated(rate = 20, chunk = 5)\nclassName Chunked\n@replicated var hp: number = 1\n",
+    )
+    .unwrap();
+    for mode in ["debug", "release"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--mode", mode])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("MINT1215")
+                && stderr.contains("ignored")
+                && stderr.contains("replicationSnapshotChunk"),
+            "{stderr}"
+        );
+        let denied = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("build")
+            .arg(&root)
+            .args(["--mode", mode, "--deny-warnings"])
+            .output()
+            .unwrap();
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("MINT1215"));
+    }
+    fs::write(
+        &file,
+        "@server\n@replicated(rate = 20)\nclassName Chunked\n@replicated var hp: number = 1\n",
+    )
+    .unwrap();
+    let clean = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .arg(&root)
+        .arg("--deny-warnings")
+        .output()
+        .unwrap();
+    assert!(
+        clean.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clean.stderr)
     );
     fs::remove_dir_all(root).unwrap();
 }

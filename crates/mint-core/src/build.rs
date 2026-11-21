@@ -16,7 +16,7 @@ fn io_error(path: &Path, error: impl std::fmt::Display) -> Diagnostics {
         "MINT0002",
         path,
         "",
-        Span::default(),
+        Span::new("", 0, 0),
         format!("I/O error: {error}"),
         "check the project paths and permissions",
     )
@@ -119,6 +119,7 @@ pub struct BuildReport {
     pub compiled: usize,
     pub reused: usize,
     pub written: usize,
+    pub system_startup: std::collections::BTreeMap<String, Vec<Vec<String>>>,
 }
 
 pub fn build_target(root: &Path, target_kind: BuildTarget) -> Result<Vec<PathBuf>> {
@@ -345,8 +346,83 @@ pub fn build_report_with_mode(
     }
     // `@replicated` is a separate manifest because it has a separate reader:
     // the client bootstrap and the runtime load it without touching remotes.
-    let replicated =
-        crate::replication::collect(&index, &remote_config, &data_shapes, remote_enabled)?;
+    let replicated = crate::replication::collect(
+        &index,
+        &remote_config,
+        &data_shapes,
+        remote_enabled,
+        (config.replication_rate, config.replication_snapshot_chunk),
+    )?;
+    // The IR retains per-class snapshot chunks for a future scheduler, but the
+    // current sender only uses the project-wide budget. Never silently imply
+    // that an explicit class option changes wire behavior.
+    for (id, class) in parsed.iter().enumerate() {
+        let Some(options) = class.header.schema.annotation_args.get("replicated") else {
+            continue;
+        };
+        if !options.split(',').any(|part| {
+            part.split_once('=')
+                .is_some_and(|(key, _)| key.trim() == "chunk")
+        }) {
+            continue;
+        }
+        let (path, source) = &inputs[id];
+        let tokens = crate::lexer::tokenize(path, source)?;
+        for range in &class.header.annotation_ranges {
+            let header: Vec<_> = tokens
+                .iter()
+                .filter(|token| {
+                    !token.trivia && token.span.start >= range.start && token.span.end <= range.end
+                })
+                .collect();
+            if header.get(1).is_none_or(|token| token.text != "replicated") {
+                continue;
+            }
+            if let Some(pair) = header
+                .windows(2)
+                .find(|pair| pair[0].text == "chunk" && pair[1].text == "=")
+            {
+                warnings.push(Diagnostic::error("MINT1215", path, source, pair[0].span.clone(), "class-level `@replicated(chunk = ...)` is ignored", "remove `chunk` and configure the project-wide `replicationSnapshotChunk` instead").warning());
+            }
+        }
+    }
+    // A write through another object cannot trigger that object's generated
+    // replication marker. Diagnose typed receivers and warn for unknown ones.
+    for (id, class) in parsed.iter().enumerate() {
+        let (path, source) = &inputs[id];
+        for function in &class.functions {
+            let body = &source[function.body.clone()];
+            let lowered = crate::body::prepass::transform(path, body, source, function.body.start)?;
+            for (offset, receiver, field, ty) in
+                crate::body::spike::external_field_writes(&lowered.text, &function.params)
+            {
+                let matching = replicated
+                    .replicated_classes
+                    .iter()
+                    .filter(|candidate| candidate.fields.iter().any(|f| f.name == field))
+                    .collect::<Vec<_>>();
+                if matching.is_empty() {
+                    continue;
+                }
+                let known = ty
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|ty| !matches!(*ty, "any" | "unknown") && !ty.contains('|'));
+                let matching_type = known.and_then(|ty| {
+                    matching
+                        .iter()
+                        .find(|candidate| candidate.qualified_name == ty.trim_end_matches('?'))
+                });
+                let at = function.body.start + lowered.original_offset(offset);
+                if matching_type.is_some() {
+                    return Err(Diagnostic::error("MINT1206", path, source, Span::new(source, at, at + receiver.len()), format!("external write to replicated field '{receiver}.{field}' is not instrumented"), "move the write into a method on the replicated object").into());
+                }
+                if known.is_none() {
+                    warnings.push(Diagnostic::error("MINT1214", path, source, Span::new(source, at, at + receiver.len()), format!("'{receiver}.{field}' may be an external write to a replicated field"), "write through a method of the replicated class, or verify that this is an unrelated object").warning());
+                }
+            }
+        }
+    }
     crate::replication::annotate_schemas(&mut index, &replicated);
     crate::replication::write_ir(&root, &config.cache, &replicated)
         .map_err(|e| io_error(&root.join(&config.cache), e))?;
@@ -387,7 +463,7 @@ pub fn build_report_with_mode(
         .enumerate()
         .map(|(id, class)| {
             let schema = &class.header.schema;
-            if schema.parent == "Object" {
+            if matches!(schema.parent.as_str(), "Object" | "System" | "Component") {
                 None
             } else {
                 let relative = inputs[id]
@@ -402,6 +478,14 @@ pub fn build_report_with_mode(
             }
         })
         .collect();
+    fn has_composition(
+        index: &crate::project::ProjectIndex,
+        parents: &[Option<usize>],
+        id: usize,
+    ) -> bool {
+        index.components_from(id).next().is_some()
+            || parents[id].is_some_and(|parent| has_composition(index, parents, parent))
+    }
     for (id, class) in parsed.iter().enumerate() {
         plugins.validate_component_init(
             &inputs[id].0,
@@ -512,11 +596,23 @@ pub fn build_report_with_mode(
         .iter()
         .map(|class| class.header.kind == crate::parser::FileKind::Class)
         .collect();
+    fn components_need_maid(
+        index: &crate::project::ProjectIndex,
+        parsed: &[crate::skeleton::ParsedClass],
+        id: usize,
+    ) -> bool {
+        index.components_from(id).any(|component| {
+            parsed[component].header.schema.uses_maid
+                || components_need_maid(index, parsed, component)
+        })
+    }
     let uses_maid: Vec<bool> = parsed
         .iter()
         .enumerate()
         .map(|(id, class)| {
             class.header.schema.uses_maid
+                || components_need_maid(&index, &parsed, id)
+                || parents[id].is_some_and(|parent| components_need_maid(&index, &parsed, parent))
                 || parents[id].is_some_and(|parent| {
                     parsed[parent].header.schema.uses_maid
                         || class.header.schema.ons.iter().any(|handler| {
@@ -530,22 +626,55 @@ pub fn build_report_with_mode(
                 })
         })
         .collect();
+    fn components_have_event(
+        index: &crate::project::ProjectIndex,
+        parsed: &[crate::skeleton::ParsedClass],
+        id: usize,
+        kind: crate::schedule::EventKind,
+    ) -> bool {
+        index.components_from(id).any(|child| {
+            parsed[child]
+                .header
+                .schema
+                .ons
+                .iter()
+                .any(|handler| crate::schedule::event_kind(&handler.target) == Some(kind))
+                || components_have_event(index, parsed, child, kind)
+        })
+    }
+    fn components_have_shutdown(
+        index: &crate::project::ProjectIndex,
+        parsed: &[crate::skeleton::ParsedClass],
+        id: usize,
+    ) -> bool {
+        index.components_from(id).any(|child| {
+            parsed[child]
+                .header
+                .schema
+                .ons
+                .iter()
+                .any(|handler| handler.target == "Shutdown")
+                || components_have_shutdown(index, parsed, child)
+        })
+    }
     let uses_scheduler: Vec<bool> = parsed
         .iter()
-        .map(|class| {
+        .enumerate()
+        .map(|(id, class)| {
             class.header.schema.ons.iter().any(|handler| {
                 crate::schedule::event_kind(&handler.target)
                     == Some(crate::schedule::EventKind::RunService)
-            })
+            }) || components_have_event(&index, &parsed, id, crate::schedule::EventKind::RunService)
         })
         .collect();
     let uses_phase: Vec<bool> = parsed
         .iter()
-        .map(|class| {
+        .enumerate()
+        .map(|(id, class)| {
             class.header.schema.ons.iter().any(|handler| {
                 crate::schedule::event_kind(&handler.target)
                     == Some(crate::schedule::EventKind::Phase)
-            })
+            }) || components_have_event(&index, &parsed, id, crate::schedule::EventKind::Phase)
         })
         .collect();
     let pooled_descendants: Vec<bool> = (0..parsed.len())
@@ -580,11 +709,18 @@ pub fn build_report_with_mode(
         .iter()
         .enumerate()
         .map(|(id, (path, source))| {
-            uses_phase[id]
+            !parsed[id].header.schema.implements.is_empty()
+                || parents[id].is_some_and(|parent| {
+                    !crate::interface_file::composed_interfaces(&index, &parsed, parent).is_empty()
+                })
+                || (uses_phase[id] && !parsed[id].header.schema.is_system())
+                || has_composition(&index, &parents, id)
                 || !parsed[id].header.schema.tracked_tags.is_empty()
                 || parents[id]
                     .is_some_and(|parent| !parsed[parent].header.schema.tracked_tags.is_empty())
-                || (config.mode == crate::config::Mode::Debug && uses_scheduler[id])
+                || (config.mode == crate::config::Mode::Debug
+                    && uses_scheduler[id]
+                    && !parsed[id].header.schema.is_system())
                 || crate::lexer::tokenize(path, source).is_ok_and(|tokens| {
                     tokens
                         .iter()
@@ -623,8 +759,10 @@ pub fn build_report_with_mode(
                 .any(|module| module.source.contains(&format!("__MINT_REQUIRE_{name}__")))
         })
         .collect();
-    let server_schedule = crate::schedule::build(crate::config::Side::Server, &inputs, &parsed)?;
-    let client_schedule = crate::schedule::build(crate::config::Side::Client, &inputs, &parsed)?;
+    let server_schedule =
+        crate::schedule::build_composed(crate::config::Side::Server, &inputs, &parsed, &index)?;
+    let client_schedule =
+        crate::schedule::build_composed(crate::config::Side::Client, &inputs, &parsed, &index)?;
     if uses_scheduler.iter().any(|used| *used) || uses_phase.iter().any(|used| *used) {
         outputs.push((
             out.join("server/MintSchedule.luau"),
@@ -644,12 +782,26 @@ pub fn build_report_with_mode(
             .into_bytes(),
         ));
     }
+    let manual_lifecycle = !config.bootstrap
+        && parsed.iter().enumerate().any(|(id, class)| {
+            class.header.schema.is_system()
+                || (!class.header.schema.is_component()
+                    && components_have_shutdown(&index, &parsed, id))
+                || (!class.header.schema.is_component()
+                    && class
+                        .header
+                        .schema
+                        .ons
+                        .iter()
+                        .any(|handler| handler.target == "Shutdown"))
+        });
     let uses_signal: Vec<bool> = parsed
         .iter()
         .map(|class| !class.header.schema.signals.is_empty())
         .collect();
     if uses_runtime.iter().any(|used| *used)
         || config.bootstrap
+        || manual_lifecycle
         || uses_mint.iter().any(|used| *used)
         || builtin_uses.iter().any(|names| !names.is_empty())
     {
@@ -657,7 +809,7 @@ pub fn build_report_with_mode(
         if uses_runtime.iter().any(|used| *used) {
             modules.push("Object");
         }
-        if config.bootstrap || uses_mint.iter().any(|used| *used) {
+        if config.bootstrap || manual_lifecycle || uses_mint.iter().any(|used| *used) {
             modules.push("Mint");
         }
         if uses_scheduler.iter().any(|used| *used) || uses_phase.iter().any(|used| *used) {
@@ -688,6 +840,16 @@ pub fn build_report_with_mode(
         // file nor the require.
         if !replicated.is_empty() && !modules.contains(&"Replication") {
             modules.push("Replication");
+        }
+
+        if parsed
+            .iter()
+            .any(|class| class.header.schema.annotations.iter().any(|a| a == "bind"))
+        {
+            modules.push("Binding");
+            if config.mode == crate::config::Mode::Debug && !modules.contains(&"Mint") {
+                modules.push("Mint");
+            }
         }
 
         for names in &builtin_uses {
@@ -755,6 +917,8 @@ pub fn build_report_with_mode(
         let needs_require = parents[id].is_some()
             || !import_ids.is_empty()
             || uses_runtime[id]
+            || uses_signal[id]
+            || !class.header.schema.implements.is_empty()
             || !builtin_uses[id].is_empty();
         let rojo = if target_kind == BuildTarget::Roblox && needs_require {
             Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
@@ -783,6 +947,86 @@ pub fn build_report_with_mode(
             class: &parsed[parent],
             require: require.as_deref().unwrap(),
         });
+        let interface_ids = if class.header.schema.is_component() {
+            Vec::new()
+        } else {
+            let mut ids = Vec::new();
+            for (_, usage) in crate::interface_file::composed_interfaces(&index, &parsed, id) {
+                if let Some(target) = index.resolve(&usage.name, &class.header.schema.side)
+                    && !ids.contains(&target)
+                {
+                    ids.push(target);
+                }
+            }
+            ids
+        };
+        let interface_requires = interface_ids
+            .iter()
+            .map(|&other| require_for(other))
+            .collect::<Result<Vec<_>>>()?;
+        let interfaces = interface_ids
+            .iter()
+            .zip(&interface_requires)
+            .map(|(&other, require)| codegen::Import {
+                name: parsed[other]
+                    .header
+                    .schema
+                    .class_name
+                    .as_deref()
+                    .expect("named interface"),
+                require,
+                facade: false,
+                replica: false,
+            })
+            .collect::<Vec<_>>();
+        let parent_has_interfaces = parents[id].is_some_and(|parent| {
+            !crate::interface_file::composed_interfaces(&index, &parsed, parent).is_empty()
+        });
+        let component_ids = index.components_from(id).collect::<Vec<_>>();
+        let component_requires = component_ids
+            .iter()
+            .map(|&other| require_for(other))
+            .collect::<Result<Vec<_>>>()?;
+        fn flattened_components<'a>(
+            index: &crate::project::ProjectIndex,
+            parsed: &'a [crate::skeleton::ParsedClass],
+            id: usize,
+            output: &mut Vec<&'a crate::skeleton::ParsedClass>,
+        ) {
+            for component in index.components_from(id) {
+                flattened_components(index, parsed, component, output);
+                output.push(&parsed[component]);
+            }
+        }
+        let mut component_members = Vec::new();
+        let mut ancestors = Vec::new();
+        let mut ancestor = parents[id];
+        while let Some(parent) = ancestor {
+            ancestors.push(parent);
+            ancestor = parents[parent];
+        }
+        for parent in ancestors.into_iter().rev() {
+            flattened_components(&index, &parsed, parent, &mut component_members);
+        }
+        let mut own_component_members = Vec::new();
+        flattened_components(&index, &parsed, id, &mut own_component_members);
+        component_members.extend(own_component_members.iter().copied());
+        let parent_component_scheduler = parents[id].is_some_and(|parent| {
+            components_have_event(
+                &index,
+                &parsed,
+                parent,
+                crate::schedule::EventKind::RunService,
+            )
+        });
+        let components = component_ids
+            .iter()
+            .zip(&component_requires)
+            .map(|(&other, require)| codegen::ComponentImport {
+                class: &parsed[other],
+                require,
+            })
+            .collect::<Vec<_>>();
         let import_requires: Vec<_> = import_ids
             .iter()
             .map(|other| require_for(*other))
@@ -853,6 +1097,22 @@ pub fn build_report_with_mode(
             .is_some()
         {
             let target = out.join("shared/Mint/Replication.luau");
+            Some(if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &output_path(id),
+                    &target,
+                    &class.header.schema.side,
+                    &crate::config::Side::Shared,
+                    config.client_wait_for_child,
+                )?
+            } else {
+                lune_require(&output_path(id), &target)
+            })
+        } else {
+            None
+        };
+        let binding_require = if class.header.schema.annotations.iter().any(|a| a == "bind") {
+            let target = out.join("shared/Mint/Binding.luau");
             Some(if let Some(rojo) = &rojo {
                 rojo.module_require(
                     &output_path(id),
@@ -1008,6 +1268,62 @@ pub fn build_report_with_mode(
                 })
             })
             .collect();
+        let reactive_systems = import_ids
+            .iter()
+            .filter_map(|other| {
+                let schema = &parsed[*other].header.schema;
+                if !schema.is_system()
+                    || opposite_module(*other, class.header.schema.side).is_some()
+                {
+                    return None;
+                }
+                let name = schema.class_name.as_deref()?;
+                let reactive = schema
+                    .fields
+                    .iter()
+                    .filter(|field| field.reactive && !field.private)
+                    .collect::<Vec<_>>();
+                let enum_fields = reactive
+                    .iter()
+                    .filter_map(|field| {
+                        let ty = field.type_name.as_ref().or(field.inferred_type.as_ref())?;
+                        enums
+                            .iter()
+                            .any(|(name, _)| name == ty.trim())
+                            .then(|| (field.name.clone(), ty.clone()))
+                    })
+                    .collect();
+                Some(codegen::ReactiveSystem {
+                    name,
+                    fields: reactive
+                        .into_iter()
+                        .map(|field| field.name.clone())
+                        .collect(),
+                    enum_fields,
+                    replicated: replicated.for_class(name),
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut narrow_types = import_ids
+            .iter()
+            .filter_map(|&other| {
+                let candidate = &parsed[other];
+                ((candidate.header.kind == crate::parser::FileKind::Interface
+                    || (candidate.header.kind == crate::parser::FileKind::Class
+                        && !candidate.header.schema.is_system()
+                        && !candidate.header.schema.is_component()))
+                    && opposite_module(other, class.header.schema.side).is_none())
+                .then_some(candidate.header.schema.class_name.as_deref())
+                .flatten()
+            })
+            .collect::<Vec<_>>();
+        narrow_types.extend(interfaces.iter().map(|import| import.name));
+        if !class.header.schema.is_system()
+            && !class.header.schema.is_component()
+            && let Some(name) = class.header.schema.class_name.as_deref()
+        {
+            narrow_types.push(name);
+        }
         let target = output_path(id);
         let mut map_path = cache
             .join("maps")
@@ -1029,8 +1345,8 @@ pub fn build_report_with_mode(
         let key = serde_json::to_string(&serde_json::json!({
             "compiler": compiler_hash, "target": format!("{target_kind:?}"), "config": config, "plugins": plugins,
             "source": source, "path": path, "dependencies": dependencies,
-            "parentRequire": require, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
-            "usedAsParent": parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require,
+            "parentRequire": require, "components": component_requires, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
+            "usedAsParent": parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require, "bindingRequire": binding_require,
         }))
         .expect("cache key serializes");
         let cached = if compiler_hash.is_some() {
@@ -1068,9 +1384,19 @@ pub fn build_report_with_mode(
                             tag_classes: &tag_classes,
                             enums: &enums,
                             builtins: &builtin_imports,
+                            components: &components,
+                            interfaces: &interfaces,
+                            narrow_types: &narrow_types,
+                            parent_has_interfaces,
+                            resolved_schema: Some(&parsed[id].header.schema),
+                            component_members: &component_members,
+                            own_component_members: &own_component_members,
+                            parent_component_scheduler,
+                            reactive_systems: &reactive_systems,
                             read_modifier: config.use_read_modifier,
                             debug: config.mode == crate::config::Mode::Debug,
                             replication_require: replication_require.as_deref(),
+                            binding_require: binding_require.as_deref(),
                             replicated: replicated.for_class(
                                 &parsed[id]
                                     .header
@@ -1081,6 +1407,12 @@ pub fn build_report_with_mode(
                             ),
                         }),
                 )?;
+                (output, offsets)
+            } else if class.header.kind == crate::parser::FileKind::Interface {
+                let interface = crate::interface_file::parse(path, source)?;
+                let output =
+                    crate::interface_file::emit(&interface, signal_require.as_deref(), &imports)?;
+                let offsets = vec![interface.span.start; output.len()];
                 (output, offsets)
             } else {
                 crate::data_file::emit_with_imports(
@@ -1160,6 +1492,12 @@ pub fn build_report_with_mode(
                 map,
             }
         };
+        warnings.extend(codegen::narrowing_warnings(
+            path,
+            source,
+            class,
+            &narrow_types,
+        ));
         warnings.extend(codegen::initialization_warnings(path, source, class));
         let artifact = serde_json::to_vec(&entry).expect("artifact serializes");
         outputs.push((target, entry.output.into_bytes()));
@@ -1209,22 +1547,158 @@ pub fn build_report_with_mode(
         let contents = crate::registry::emit(config.registry, &entries);
         outputs.push((registry_path, contents.into_bytes()));
     }
-    if config.bootstrap {
+    // Manual and automatic startup share the same idempotent client loader.
+    // Explicit requires are needed even with a lazy registry.
+    let binding_ids: Vec<_> = parsed
+        .iter()
+        .enumerate()
+        .filter(|(_, class)| class.header.schema.annotations.iter().any(|a| a == "bind"))
+        .map(|(id, _)| id)
+        .collect();
+    if !binding_ids.is_empty() {
+        let loader = out.join("client/MintRemotes.luau");
+        let rojo = if target_kind == BuildTarget::Roblox {
+            Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
+        } else {
+            None
+        };
+        let require_for = |target: &Path, side: &crate::config::Side| -> Result<String> {
+            if let Some(rojo) = &rojo {
+                rojo.module_require(
+                    &loader,
+                    target,
+                    &crate::config::Side::Client,
+                    side,
+                    config.client_wait_for_child,
+                )
+            } else {
+                Ok(lune_require(&loader, target))
+            }
+        };
+        let mut binding_load = String::new();
+        for id in binding_ids {
+            let require = require_for(&output_path(id), &crate::config::Side::Client)?;
+            binding_load.push_str(&format!("    local _ = {require}\n"));
+        }
+        let binding = require_for(
+            &out.join("shared/Mint/Binding.luau"),
+            &crate::config::Side::Shared,
+        )?;
+        binding_load.push_str(&format!(
+            "    local Binding = {binding}\n    Binding.start()\n"
+        ));
+        if config.mode == crate::config::Mode::Debug {
+            let mint = require_for(
+                &out.join("shared/Mint/Mint.luau"),
+                &crate::config::Side::Shared,
+            )?;
+            binding_load.push_str(&format!(
+                "    local Mint = {mint}\n    Mint.addLeakReporter(Binding.leakReport)\n"
+            ));
+        }
+        if let Some((_, bytes)) = outputs.iter_mut().find(|(path, _)| *path == loader) {
+            let existing = String::from_utf8(bytes.clone()).expect("generated loader utf8");
+            let marker = "    return MintRemotes\nend\n\nreturn MintRemotes\n";
+            assert!(existing.contains(marker), "remote loader marker");
+            *bytes = existing
+                .replacen(marker, &format!("{binding_load}{marker}"), 1)
+                .into_bytes();
+        } else {
+            let source = format!(
+                "--!strict\n-- [mint] generated binding loader\ntype Loader = {{ loaded: boolean, load: () -> Loader }}\nlocal MintRemotes: Loader = {{ loaded = false, load = nil :: any }}\nfunction MintRemotes.load(): Loader\n    if MintRemotes.loaded then return MintRemotes end\n    MintRemotes.loaded = true\n{binding_load}    return MintRemotes\nend\nreturn MintRemotes\n"
+            );
+            outputs.push((loader, source.into_bytes()));
+        }
+        remote_sides.1 = true;
+    }
+    let mut system_layer_ids = std::collections::BTreeMap::new();
+    let mut system_startup = std::collections::BTreeMap::new();
+    for side in [crate::config::Side::Server, crate::config::Side::Client] {
+        let selected: Vec<_> = parsed
+            .iter()
+            .enumerate()
+            .filter(|(_, class)| {
+                class.header.schema.is_system() && side.sees(&class.header.schema.side)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        let layers = index.dependency_layers(&selected)?;
+        let names = layers
+            .iter()
+            .map(|layer| {
+                layer
+                    .iter()
+                    .map(|id| {
+                        let schema = &parsed[*id].header.schema;
+                        schema
+                            .class_name
+                            .clone()
+                            .unwrap_or_else(|| schema.name.clone())
+                    })
+                    .collect()
+            })
+            .collect();
+        system_startup.insert(side.as_str().to_owned(), names);
+        system_layer_ids.insert(side.as_str().to_owned(), layers);
+    }
+    if config.bootstrap || manual_lifecycle {
         // Whether any class declares a remote, i.e. whether the replication
         // facades (and the `Net` they need) exist in this build. The bootstrap
         // uses it to decide whether it may touch `Net` at all.
         let has_remotes = index.has_remotes_at_least_one();
-        let shared_root = crate::rojo::RojoMap::load(&root.join(&config.project))?
-            .replicated_storage_child_for(&out.join("shared"));
+        let project_path = root.join(&config.project);
+        let shared_root =
+            if !config.bootstrap && target_kind == BuildTarget::Lune && !project_path.exists() {
+                None
+            } else {
+                crate::rojo::RojoMap::load(&project_path)?
+                    .replicated_storage_child_for(&out.join("shared"))
+            };
         for side in [crate::config::Side::Server, crate::config::Side::Client] {
+            if !config.bootstrap
+                && !parsed.iter().enumerate().any(|(id, class)| {
+                    side.sees(&class.header.schema.side)
+                        && (class.header.schema.is_system()
+                            || (side == crate::config::Side::Server
+                                && !class.header.schema.is_component()
+                                && components_have_shutdown(&index, &parsed, id))
+                            || (side == crate::config::Side::Server
+                                && class
+                                    .header
+                                    .schema
+                                    .ons
+                                    .iter()
+                                    .any(|handler| handler.target == "Shutdown")))
+                })
+            {
+                continue;
+            }
             let suffix = if side == crate::config::Side::Server {
                 "server"
             } else {
                 "client"
             };
-            let bootstrap = out
-                .join(side.as_str())
-                .join(format!("MintBootstrap.{suffix}.luau"));
+            let bootstrap = out.join(side.as_str()).join(if config.bootstrap {
+                format!("MintBootstrap.{suffix}.luau")
+            } else {
+                "MintLifecycle.luau".to_owned()
+            });
+            if !config.bootstrap
+                && let Some((id, _)) = parsed
+                    .iter()
+                    .enumerate()
+                    .find(|(id, _)| output_path(*id) == bootstrap)
+            {
+                return Err(crate::diagnostics::Diagnostic::error(
+                    "MINT0101",
+                    &inputs[id].0,
+                    &inputs[id].1,
+                    crate::diagnostics::Span::new(&inputs[id].1, 0, 0),
+                    "source output collides with generated MintLifecycle module",
+                    "rename this source file",
+                )
+                .into());
+            }
             let rojo = if target_kind == BuildTarget::Roblox {
                 Some(crate::rojo::RojoMap::load(&root.join(&config.project))?)
             } else {
@@ -1253,7 +1727,13 @@ pub fn build_report_with_mode(
                     .join(format!("{}.luau", config.registry_name)),
                 &side,
             )?;
-            let mut contents = String::from("--!strict\n-- [mint] generated bootstrap\n");
+            let mut contents = if config.bootstrap {
+                String::from("--!strict\n-- [mint] generated bootstrap\n")
+            } else {
+                String::from(
+                    "--!strict\n-- [mint] generated manual lifecycle setup\nlocal state = 0\nlocal function setup()\n",
+                )
+            };
             // The server never blocks on `game.Loaded`: server phase handlers
             // create the world, and a server started before any client joins
             // must not stall waiting for a load event (S07/D046).
@@ -1277,6 +1757,16 @@ pub fn build_report_with_mode(
                 ));
             }
             contents.push_str(&format!("local Mint = {mint}\n"));
+            if !replicated.is_empty() {
+                let replication = require_for(
+                    &out.join("shared/Mint/Replication.luau"),
+                    &crate::config::Side::Shared,
+                )?;
+                contents.push_str(&format!("local Replication = {replication}\n"));
+                if config.mode == crate::config::Mode::Debug {
+                    contents.push_str("Replication.setDebug(true)\n");
+                }
+            }
             // Net's debug flag gates everything a developer needs in Studio and
             // nothing a player should pay for: client-side validation that raises
             // at the call site (so the traceback names the .mint line), the
@@ -1314,13 +1804,125 @@ pub fn build_report_with_mode(
                 ));
             }
             contents.push_str(&format!("local _ = {registry}\n"));
+            let system_ids: Vec<usize> = parsed
+                .iter()
+                .enumerate()
+                .filter(|(_, class)| {
+                    class.header.schema.is_system() && side.sees(&class.header.schema.side)
+                })
+                .map(|(id, _)| id)
+                .collect();
+            let system_layers = &system_layer_ids[side.as_str()];
+            let shutdown_ids: Vec<usize> = parsed
+                .iter()
+                .enumerate()
+                .filter(|(id, class)| {
+                    side.sees(&class.header.schema.side)
+                        && !class.header.schema.is_component()
+                        && (class.header.schema.is_system()
+                            || (side == crate::config::Side::Server
+                                && components_have_shutdown(&index, &parsed, *id))
+                            || (side == crate::config::Side::Server
+                                && class
+                                    .header
+                                    .schema
+                                    .ons
+                                    .iter()
+                                    .any(|handler| handler.target == "Shutdown")))
+                })
+                .map(|(id, _)| id)
+                .collect();
+            let shutdown_layers = index.dependency_layers(&shutdown_ids)?;
             for (id, class) in parsed
                 .iter()
                 .enumerate()
                 .filter(|(_, class)| side.sees(&class.header.schema.side))
             {
                 let require = require_for(&output_path(id), &class.header.schema.side)?;
-                contents.push_str(&format!("local _ = {require}\n"));
+                if class.header.schema.is_system() {
+                    contents.push_str(&format!("local __mint_system_{id} = ({require} :: any)\n"));
+                } else {
+                    contents.push_str(&format!("local _ = {require}\n"));
+                }
+            }
+            if !system_ids.is_empty() || !shutdown_ids.is_empty() {
+                if uses_phase.iter().any(|used| *used) || uses_scheduler.iter().any(|used| *used) {
+                    let schedule = require_for(
+                        &out.join("shared/Mint/MintSchedule.luau"),
+                        &crate::config::Side::Shared,
+                    )?;
+                    contents.push_str(&format!("local __mint_schedule = {schedule}\nMint.configure(__mint_schedule :: any)\n"));
+                }
+                if system_ids.iter().any(|id| uses_scheduler[*id]) {
+                    let scheduler = require_for(
+                        &out.join("shared/Mint/Scheduler.luau"),
+                        &crate::config::Side::Shared,
+                    )?;
+                    contents.push_str(&format!("local __mint_scheduler = {scheduler}\n__mint_scheduler.configure(__mint_schedule :: any)\n"));
+                }
+                for id in &system_ids {
+                    let schema = &parsed[*id].header.schema;
+                    let identity =
+                        serde_json::to_string(schema.class_name.as_deref().unwrap_or(&schema.name))
+                            .unwrap();
+                    for phase in ["PreStartup", "PostStartup"] {
+                        contents.push_str(&format!("if __mint_system_{id}.__mint_phase_{phase} then Mint.registerPhase(\"{phase}\", {identity}, __mint_system_{id}.__mint_phase_{phase}) end\n"));
+                    }
+                    if uses_scheduler[*id] {
+                        contents.push_str(&format!("for _, entry in __mint_system_{id}.__mint_static_handlers do __mint_scheduler.registerStatic(entry.event, 0, entry.run, {}, {identity}) end\n", config.mode == crate::config::Mode::Debug));
+                    }
+                }
+                let needs_shutdown = (side == crate::config::Side::Server
+                    && !shutdown_ids.is_empty())
+                    || (side == crate::config::Side::Client
+                        && system_ids
+                            .iter()
+                            .any(|id| parsed[*id].header.schema.uses_maid));
+                for (phase, local_name) in [
+                    ("Startup", "__mint_startup_layers"),
+                    ("Shutdown", "__mint_shutdown_layers"),
+                ] {
+                    if (phase == "Startup" && system_ids.is_empty())
+                        || (phase == "Shutdown" && !needs_shutdown)
+                    {
+                        continue;
+                    }
+                    contents.push_str(&format!("local {local_name} = {{\n"));
+                    let layers = if phase == "Startup" {
+                        system_layers
+                    } else {
+                        &shutdown_layers
+                    };
+                    for layer in layers {
+                        contents.push_str("    { ");
+                        for id in layer {
+                            let schema = &parsed[*id].header.schema;
+                            let identity = serde_json::to_string(
+                                schema.class_name.as_deref().unwrap_or(&schema.name),
+                            )
+                            .unwrap();
+                            let callback = if schema.is_system() {
+                                format!("__mint_system_{id}.__mint_phase_{phase}")
+                            } else {
+                                format!("Mint.shutdownHandler({identity})")
+                            };
+                            contents.push_str(&format!(
+                                "{{ name = {identity}, run = {callback} or function() end }}, "
+                            ));
+                        }
+                        contents.push_str("},\n");
+                    }
+                    contents.push_str("}\n");
+                }
+                if side == crate::config::Side::Server && !shutdown_ids.is_empty() {
+                    contents.push_str(&format!("game:BindToClose(function() Mint.runSystemShutdown(__mint_shutdown_layers, {}) end)\n", config.shutdown_timeout));
+                } else if side == crate::config::Side::Client
+                    && system_ids
+                        .iter()
+                        .any(|id| parsed[*id].header.schema.uses_maid)
+                {
+                    contents.push_str(&format!("script.Destroying:Connect(function() Mint.runSystemShutdown(__mint_shutdown_layers, {}) end)\n", config.shutdown_timeout));
+                }
             }
             // Debug builds trace every phase/handler so a Studio startup stall
             // is visible in Output without a debugger (S07). Release stays quiet.
@@ -1330,12 +1932,8 @@ pub fn build_report_with_mode(
             // Replication starts after the phases, so a client's `onEach` and
             // `Added` connections made in a Startup handler are in place before
             // the first snapshot chunk arrives (3.7.1).
-            if !replicated.is_empty() {
-                let replication = require_for(
-                    &out.join("shared/Mint/Replication.luau"),
-                    &crate::config::Side::Shared,
-                )?;
-                contents.push_str(&format!("local Replication = {replication}\n"));
+            let mut replication_start = None;
+            if !replicated.is_empty() && config.bootstrap {
                 // Every replicated class's client facade, loaded *before* the runtime
                 // starts. The facade is what calls `describe`, and `describe` is what
                 // makes a class key resolvable -- so a client that only required the
@@ -1372,15 +1970,18 @@ pub fn build_report_with_mode(
                         contents.push_str(&format!("local _ = {require}\n"));
                     }
                 }
-                if config.mode == crate::config::Mode::Debug {
-                    contents.push_str("Replication.setDebug(true)\n");
-                }
-                // The config value is the project-wide default; a class-level
-                // `@replicated(chunk = n)` overrides it per class, which the
-                // runtime applies from each class's own descriptor.
-                contents.push_str(&format!(
+                // Snapshot chunks use the project-wide budget; class-level
+                // chunk options are retained in IR but currently warned/ignored.
+                let report = if config.mode == crate::config::Mode::Debug
+                    && config.replication_report > 0.0
+                {
+                    format!(", report = {}", config.replication_report)
+                } else {
+                    String::new()
+                };
+                replication_start = Some(format!(
                     "Replication.start({{ folder = \"{folder}\", chunk = {chunk}, \
-                     rate = {rate}, maxBatchValues = {max_values}, audit = {audit} }})\n",
+                     rate = {rate}, maxBatchValues = {max_values}, audit = {audit}{report} }})\n",
                     folder = remote_config.folder,
                     chunk = config.replication_snapshot_chunk,
                     rate = config.replication_rate,
@@ -1388,10 +1989,25 @@ pub fn build_report_with_mode(
                     audit = config.replication_audit,
                 ));
             }
-            contents.push_str(&format!(
-                "Mint.runPhases({})\n",
-                config.startup_warn_seconds
-            ));
+            if config.bootstrap {
+                contents.push_str(&format!(
+                    "Mint.runPhases({}{})\n",
+                    config.startup_warn_seconds,
+                    if system_ids.is_empty() {
+                        ""
+                    } else {
+                        ", __mint_startup_layers"
+                    }
+                ));
+                if let Some(start) = replication_start {
+                    contents.push_str(&start);
+                }
+            } else {
+                if !system_ids.is_empty() {
+                    contents.push_str("Mint.setSystemLayers(__mint_startup_layers)\n");
+                }
+                contents.push_str("end\nlocal function load()\nif state == 2 then return end\nif state ~= 0 then error(\"Mint lifecycle setup already running or failed; do not retry\", 2) end\nstate = 1\nlocal ok, message = (pcall :: any)(setup)\nif not ok then state = -1; error(message, 0) end\nstate = 2\nend\nreturn { load = load }\n");
+            }
 
             outputs.push((bootstrap, contents.into_bytes()));
         }
@@ -1458,20 +2074,88 @@ pub fn build_report_with_mode(
                     .join(&below)
                     .join(format!("{name}Replica.luau"))
             };
-            let contents = crate::replication::render_replica_facade(&name, class, &shared);
+            let contents = if class.singleton {
+                let source_class = parsed
+                    .iter()
+                    .find(|candidate| {
+                        candidate
+                            .header
+                            .schema
+                            .class_name
+                            .as_deref()
+                            .unwrap_or(&candidate.header.schema.name)
+                            == name
+                            && candidate.header.schema.is_system()
+                    })
+                    .expect("singleton source class");
+                let enums = parsed
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, candidate)| candidate.header.kind == crate::parser::FileKind::Enum)
+                    .map(|(i, _)| {
+                        crate::data_file::parse(&inputs[i].0, &inputs[i].1).map(|data| {
+                            (
+                                data.name,
+                                data.members.into_iter().map(|member| member.name).collect(),
+                            )
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let defaults = source_class
+                    .fields
+                    .iter()
+                    .filter_map(|field| {
+                        let value = field.initializer.as_ref()?;
+                        (class
+                            .fields
+                            .iter()
+                            .any(|replicated| replicated.name == field.name)
+                            && crate::codegen::constant_initializer(value, &enums))
+                        .then(|| (field.name.clone(), value.clone()))
+                    })
+                    .collect::<Vec<_>>();
+                crate::replication::render_singleton_facade(
+                    &name,
+                    class,
+                    &shared,
+                    &defaults,
+                    config.mode == crate::config::Mode::Debug,
+                )
+            } else {
+                crate::replication::render_replica_facade(&name, class, &shared)
+            };
             outputs.push((target, contents.into_bytes()));
+        }
+    }
+    // A Linux checkout can contain output paths Windows cannot represent. Reject
+    // case-only collisions before persistence instead of silently overwriting.
+    let mut folded_outputs = std::collections::BTreeMap::<String, &Path>::new();
+    for (path, _) in &outputs {
+        let relative = path.strip_prefix(&out).expect("output under root");
+        let folded = crate::paths::display_path(relative).to_lowercase();
+        if let Some(previous) = folded_outputs.insert(folded, relative)
+            && previous != relative
+        {
+            return Err(io_error(
+                path,
+                format!(
+                    "output path conflicts by case with '{}'",
+                    crate::paths::display_path(previous)
+                ),
+            ));
         }
     }
     let output_paths = outputs.iter().map(|(path, _)| path.clone()).collect();
     let mut files = outputs;
     files.extend(maps);
     files.extend(artifacts);
-    let written = crate::storage::persist(&root, &out, &cache, &files)?;
+    let written = crate::storage::persist(&root, &out, &cache, &files, &system_startup)?;
     Ok(BuildReport {
         files: output_paths,
         warnings,
         compiled: compiled_count,
         reused: reused_count,
         written,
+        system_startup,
     })
 }

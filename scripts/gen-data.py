@@ -34,6 +34,7 @@ def main():
                        "verified": False, "threadSafety": member.get("ThreadSafety"), "security": member.get("Security")})
     for name in ["PreStartup", "Startup", "PostStartup"]:
         events.append({"name":name,"kind":"phase","sides":["server","client"],"params":[],"signature_note":"Mint bootstrap phase, not a Roblox event.","verified":True})
+    events.append({"name":"Shutdown","kind":"phase","sides":["server"],"params":[],"signature_note":"Mint server BindToClose phase; platform timing requires Studio verification.","verified":False})
     write("events.json", {"provenance":provenance,"events":events,"gated":["Misprediction","Rollback","RobloxGuiFocusedChanged"]})
     # Per plan section 6.7 this is the API dump Service-tagged set.  The
     # tag alone does not establish script security or side availability.
@@ -91,6 +92,6 @@ def main():
     globals_set |= {c["Name"] for c in classes if "Service" not in c.get("Tags",[]) and not any(t in c.get("Tags",[]) for t in ["NotCreatable","Deprecated"])}
     globals_set |= {e["Name"] for e in dump.get("Enums",[])}
     write("reserved-globals.json", {"provenance":provenance,"names":sorted(globals_set)})
-    write("keywords.json", {"schemaVersion":1,"contextual":True,"headers":["extends","className","name","tags","dynamic","tracked","pooled","service"],"declarations":["var","func","private","static","override","reactive","signal","on","enum","struct"],"body":["is","match","case","replicate"],"order":["before","after","priority"],"annotations":["server","client","ready"],"reservedPluginAnnotations":["remote","replicated","component"],"luau":["and","break","do","else","elseif","end","false","for","function","if","in","local","nil","not","or","repeat","return","then","true","until","while","continue","type","export"],"note":"Contextual keywords remain valid identifiers outside their declaration positions."})
+    write("keywords.json", {"schemaVersion":1,"contextual":True,"headers":["extends","className","name","tags","dynamic","tracked","pooled","service","use","implements"],"declarations":["var","func","private","static","override","reactive","signal","on","enum","struct","interface","has","delegates","requires"],"body":["is","match","case","replicate"],"order":["before","after","priority"],"annotations":["server","client","ready"],"reservedPluginAnnotations":["remote","replicated","component","bind"],"luau":["and","break","do","else","elseif","end","false","for","function","if","in","local","nil","not","or","repeat","return","then","true","until","while","continue","type","export"],"note":"Contextual keywords remain valid identifiers outside their declaration positions."})
     print("Generated events, services, sides, instance classes, reserved globals and keywords.")
 if __name__ == "__main__": main()

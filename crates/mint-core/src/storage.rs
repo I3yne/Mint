@@ -2,7 +2,7 @@
 use crate::diagnostics::{Diagnostic, Diagnostics, Result, Span};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -32,6 +32,8 @@ pub struct Artifact {
 struct Manifest {
     version: u32,
     outputs: Vec<PathBuf>,
+    #[serde(default)]
+    system_startup: BTreeMap<String, Vec<Vec<String>>>,
 }
 /// Stable non-cryptographic hash; cached keys are also compared byte-for-byte,
 /// so collisions cannot cause an incorrect cache hit.
@@ -107,6 +109,7 @@ pub fn persist(
     out: &Path,
     cache: &Path,
     files: &[(PathBuf, Vec<u8>)],
+    system_startup: &BTreeMap<String, Vec<Vec<String>>>,
 ) -> Result<usize> {
     let manifest_path = cache.join("manifest.json");
     safe(root, &manifest_path)?;
@@ -176,6 +179,7 @@ pub fn persist(
     let manifest = Manifest {
         version: 1,
         outputs: current.into_iter().collect(),
+        system_startup: system_startup.clone(),
     };
     let bytes = serde_json::to_vec_pretty(&manifest).expect("manifest serializes");
     if !fs::read(&manifest_path).is_ok_and(|existing| existing == bytes) {

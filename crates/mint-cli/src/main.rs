@@ -79,6 +79,7 @@ fn build_once(
     target: build::BuildTarget,
     deny_warnings: bool,
     mode: Option<mint_core::config::Mode>,
+    verbose: bool,
 ) -> std::result::Result<(), CliError> {
     let report = build::build_report_with_mode(root, target, mode)
         .map_err(|e| CliError::diagnostic(format_diagnostics(&e)))?;
@@ -86,6 +87,17 @@ fn build_once(
         "Compiled {} class(es); reused {} cached class(es); wrote {} file(s).",
         report.compiled, report.reused, report.written
     );
+    if verbose {
+        for (side, layers) in &report.system_startup {
+            println!("System startup ({side}):");
+            if layers.is_empty() {
+                println!("  (none)");
+            }
+            for (index, layer) in layers.iter().enumerate() {
+                println!("  layer {}: {}", index + 1, layer.join(", "));
+            }
+        }
+    }
     let has_warnings = report
         .warnings
         .iter()
@@ -135,20 +147,22 @@ fn run() -> std::result::Result<(), CliError> {
             let mut root_set = false;
             let mut target = build::BuildTarget::Roblox;
             let mut watch_mode = false;
+            let mut verbose = false;
             let mut deny_warnings = false;
             let mut mode = None;
             while let Some(arg) = args.next() {
                 if arg == "--watch" { watch_mode = true; }
+                else if arg == "--verbose" { verbose = true; }
                 else if arg == "--deny-warnings" { deny_warnings = true; }
                 else if arg == "--mode" {
                     mode = Some(match args.next().as_deref() { Some("debug") => mint_core::config::Mode::Debug, Some("release") => mint_core::config::Mode::Release, _ => return Err("--mode must be debug or release".into()) });
                 } else if arg == "--target" {
                     target = match args.next().as_deref() { Some("roblox") => build::BuildTarget::Roblox, Some("lune") => build::BuildTarget::Lune, _ => return Err("--target must be roblox or lune".into()) };
-                } else if arg.starts_with('-') || root_set { return Err("usage: mint build [project-directory] [--target roblox|lune] [--mode debug|release] [--deny-warnings]".into()); }
+                } else if arg.starts_with('-') || root_set { return Err("usage: mint build [project-directory] [--target roblox|lune] [--mode debug|release] [--deny-warnings] [--verbose]".into()); }
                 else { root = arg; root_set = true; }
             }
-            if watch_mode { watch::run(Path::new(&root), target, deny_warnings, mode).map_err(Into::into) }
-            else { build_once(Path::new(&root), target, deny_warnings, mode) }
+            if watch_mode { watch::run(Path::new(&root), target, deny_warnings, mode, verbose).map_err(Into::into) }
+            else { build_once(Path::new(&root), target, deny_warnings, mode, verbose) }
         }
         Some("map") => {
             let location = args.next().ok_or("usage: mint map <out-file>:<line>[:<col>]")?;
@@ -233,6 +247,20 @@ fn run() -> std::result::Result<(), CliError> {
                     let mut class = skeleton::parse_class_with_plugins(path, &text, side, &plugins)?;
                     plugins.apply_fields(path, &text, &mut class)?;
                     Ok(class.header.schema)
+                } else if header.kind == mint_core::parser::FileKind::Interface {
+                    let interface = mint_core::interface_file::parse(path, &text)?;
+                    let mut schema = header.schema;
+                    schema.name = interface.name.clone();
+                    schema.class_name = Some(interface.name);
+                    schema.file_kind = Some("interface".into());
+                    for member in interface.members {
+                        if member.signal {
+                            schema.signals.push(mint_core::schema::Signal { name: member.name, params: member.params, line: member.span.line });
+                        } else {
+                            schema.methods.push(mint_core::schema::Method { name: member.name, kind: mint_core::schema::MethodKind::Public, params: member.params, returns: member.returns, annotations: vec![], annotation_args: Default::default(), line: member.span.line, remote: None });
+                        }
+                    }
+                    Ok(schema)
                 } else {
                     let data = mint_core::data_file::parse(path, &text)?;
                     let mut schema = header.schema;

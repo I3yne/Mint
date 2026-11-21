@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
@@ -10,11 +11,11 @@ from pathlib import Path
 import sys
 p, root = map(Path, sys.argv[1:])
 config = p / 'mint.config'
-config.write_text(config.read_text().replace('../../tools/luau-lsp', str(root / 'tools/luau-lsp')).replace('../../spikes/analyze/globalTypes.d.luau', str(root / 'spikes/analyze/globalTypes.d.luau')).replace('bootstrap = true', 'bootstrap = false'))
+config.write_text(config.read_text().replace('../../tools/luau-lsp', __import__('shutil').which('luau-lsp')).replace('../../spikes/analyze/globalTypes.d.luau', str(root / 'spikes/analyze/globalTypes.d.luau')).replace('bootstrap = true', 'bootstrap = false'))
 for i in range(100):
     (p / 'src' / f'Class{i:03}.mint').write_text(f'--!strict\nclassName Class{i:03}\nvar Value: number = {i}\nfunc Get(): number\n    return Value\nend\n')
 PY
-PATH="$ROOT/tools:$PATH" python3 - "$mint" "$tmp" <<'PY'
+python3 - "$mint" "$tmp" <<'PY'
 import subprocess, sys, time
 start = time.perf_counter()
 p = subprocess.run([sys.argv[1], 'check', sys.argv[2]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

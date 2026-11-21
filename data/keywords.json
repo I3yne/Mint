@@ -9,7 +9,9 @@
     "dynamic",
     "tracked",
     "pooled",
-    "service"
+    "service",
+    "use",
+    "implements"
   ],
   "declarations": [
     "var",
@@ -21,7 +23,11 @@
     "signal",
     "on",
     "enum",
-    "struct"
+    "struct",
+    "interface",
+    "has",
+    "delegates",
+    "requires"
   ],
   "body": [
     "is",
@@ -42,7 +48,8 @@
   "reservedPluginAnnotations": [
     "remote",
     "replicated",
-    "component"
+    "component",
+    "bind"
   ],
   "luau": [
     "and",

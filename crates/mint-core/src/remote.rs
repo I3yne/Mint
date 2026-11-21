@@ -989,7 +989,11 @@ pub fn collect(
             return Err(err(
                 path,
                 "",
-                Span::new("", 0, 0),
+                Span {
+                    line: pair[1].line,
+                    column: 1,
+                    ..Span::default()
+                },
                 "MINT1007",
                 format!(
                     "`{}` is declared by both a @server and a @client class",
@@ -1037,7 +1041,11 @@ pub fn limit_warnings(
                     "MINT1101",
                     &remote.file,
                     &source,
-                    Span::line(&source, remote.line),
+                    Span {
+                        line: remote.line,
+                        column: 1,
+                        ..Span::default()
+                    },
                     format!(
                         "`{}` sends a {} with no explicit limit; the default of {} is applied",
                         param.name, what, default

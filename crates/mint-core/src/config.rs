@@ -63,6 +63,8 @@ pub struct Config {
     pub native_scheduler: bool,
     pub tags: Vec<String>,
     pub startup_warn_seconds: f64,
+    /// Shared wall-clock shutdown budget in seconds (Roblox permits about 30s).
+    pub shutdown_timeout: f64,
     pub analyzer: PathBuf,
     pub definitions: PathBuf,
     pub plugins: Vec<String>,
@@ -84,6 +86,7 @@ pub struct Config {
     pub replication_snapshot_chunk: usize,
     pub replication_max_batch_values: usize,
     pub replication_audit: f64,
+    pub replication_report: f64,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -103,6 +106,7 @@ impl Default for Config {
             native_scheduler: false,
             tags: vec![],
             startup_warn_seconds: 10.0,
+            shutdown_timeout: 25.0,
             analyzer: "tools/luau-lsp".into(),
             definitions: "spikes/analyze/globalTypes.d.luau".into(),
             plugins: vec![],
@@ -118,6 +122,7 @@ impl Default for Config {
             replication_snapshot_chunk: 50,
             replication_max_batch_values: 2000,
             replication_audit: 5.0,
+            replication_report: 0.0,
         }
     }
 }
@@ -130,7 +135,7 @@ impl Config {
                 "MINT0002",
                 &path,
                 "",
-                Span::default(),
+                Span::new("", 0, 0),
                 format!("cannot read config: {e}"),
                 "run mint init or select a project containing mint.config",
             ))
@@ -245,6 +250,13 @@ impl Config {
                         "use a positive number of seconds",
                     ),
                 },
+                "shutdownTimeout" => match value.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n > 0.0 => c.shutdown_timeout = n,
+                    _ => bad(
+                        "shutdownTimeout must be positive".into(),
+                        "use a positive number of seconds; Roblox limits shutdown to about 30 seconds",
+                    ),
+                },
                 "analyzer" => c.analyzer = value.into(),
                 "definitions" => c.definitions = value.into(),
                 "allowFakeVendor" => boolean!(allow_fake_vendor),
@@ -330,6 +342,13 @@ impl Config {
                     _ => bad(
                         "replicationMaxBatchValues must be positive".into(),
                         "use a positive value count",
+                    ),
+                },
+                "replicationReport" => match value.parse::<f64>() {
+                    Ok(n) if n.is_finite() && n >= 0.0 => c.replication_report = n,
+                    _ => bad(
+                        "replicationReport must be zero or positive".into(),
+                        "use seconds, or 0 to disable reporting",
                     ),
                 },
                 "replicationAudit" => match value.parse::<f64>() {
@@ -490,6 +509,40 @@ mod tests {
             "native code generation must be opt-in (D051)"
         );
     }
+    #[test]
+    fn system_shutdown_timeout_is_finite_positive_and_defaults_to_25() {
+        let (default, _) = Config::parse(Path::new("mint.config"), "").unwrap();
+        assert_eq!(default.shutdown_timeout, 25.0);
+        let (configured, _) =
+            Config::parse(Path::new("mint.config"), "shutdownTimeout = 12.5\n").unwrap();
+        assert_eq!(configured.shutdown_timeout, 12.5);
+        for value in ["0", "-1", "NaN", "inf"] {
+            let errors = Config::parse(
+                Path::new("mint.config"),
+                &format!("shutdownTimeout = {value}\n"),
+            )
+            .unwrap_err();
+            assert_eq!(errors.0[0].code, "MINT0001");
+            assert_eq!((errors.0[0].span.line, errors.0[0].span.column), (1, 1));
+        }
+    }
+    #[test]
+    fn replication_report_interval_defaults_off_and_rejects_invalid_values() {
+        let path = Path::new("mint.config");
+        assert_eq!(Config::parse(path, "").unwrap().0.replication_report, 0.0);
+        assert_eq!(
+            Config::parse(path, "replicationReport = 2.5\n")
+                .unwrap()
+                .0
+                .replication_report,
+            2.5
+        );
+        for value in ["-1", "NaN", "inf"] {
+            let error = Config::parse(path, &format!("replicationReport = {value}\n")).unwrap_err();
+            assert_eq!((error.0[0].code, error.0[0].span.line), ("MINT0001", 1));
+        }
+    }
+
     #[test]
     fn native_scheduler_is_opt_in_and_parsed() {
         let (c, d) = Config::parse(Path::new("mint.config"), "nativeScheduler = true\n").unwrap();

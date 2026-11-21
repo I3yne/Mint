@@ -35,21 +35,15 @@ local DEFAULT_MAX_VALUES = 2000
 -- Overridable through `start`, which the generated bootstrap fills from
 -- mint.config, so these are project settings rather than constants.
 --
--- There is deliberately no `defaultRate` here. `@replicated(rate=N)` is accepted by
--- the compiler, passed to `describe`, and recorded in `classRate` -- and then never
--- read by `flush`: every class currently flushes at the server's Heartbeat. Keeping a
--- variable that nothing consults made the setting look implemented. The gap is
--- recorded in docs/DECISIONS.md (D084) and the pack tells the owner to expect
--- per-tick flushes. Implementing it properly needs a due-ness check that does not
--- use `os.clock` (CPU time, see Net.luau) and that preserves the coalescing the
--- Lune suite asserts on.
+-- Class cadence advances from Heartbeat delta time, not os.clock CPU time.
 local chunkSizeConfig = DEFAULT_CHUNK
 local maxBatchValues = DEFAULT_MAX_VALUES
 local auditSeconds = 5
 local READY_INTERVAL = 3
 local READY_ATTEMPTS = 10
 
-local Replication = {}
+-- Must match the compiler's replication IR revision.
+local Replication = { IR_VERSION = 3 }
 
 --- Per-class signals, created the first time anyone asks for them -- from the
 --- generated facade, at *require* time -- so a Startup handler that connects
@@ -96,6 +90,7 @@ export type Stats = {
     desyncs: number,
     -- Server only. Players with sync state now (joined and not yet gone). Computed on
     -- each `stats()` call, so it is the live count, not a counter that can drift.
+    classes: {[string]: any},
     trackedPlayers: number,
     syncingPlayers: number,
     -- Players that left while their join snapshot was still in progress. Each one had
@@ -109,6 +104,30 @@ local folderName = "MintRemotes"
 local started = false
 
 -- Shared by both halves; a side only reads the half it runs.
+type ClassMeasure = { ops: number, values: number, bytes: number, flushMicros: number, applyMicros: number }
+local measurements: {[number]: ClassMeasure} = {}
+local objectClasses: {[number]: number} = {}
+local wallClock: () -> number = if type(time) == "function" then time else os.clock
+local measurementStart = wallClock()
+
+-- Estimate serialized value sizes, not Roblox's actual compressed wire bytes.
+local function estimate(value: any, depth: number): number
+    local kind = typeof(value)
+    if kind == "number" then return 8 end
+    if kind == "boolean" then return 1 end
+    if kind == "string" then return #value + 4 end
+    if kind == "Vector2" then return 8 end
+    if kind == "Vector3" then return 12 end
+    if kind == "CFrame" then return 48 end
+    if kind == "Color3" then return 12 end
+    if kind == "table" and depth < 8 then
+        local size = 4
+        for key, inner in value do size += estimate(key, depth + 1) + estimate(inner, depth + 1) end
+        return size
+    end
+    return 0
+end
+
 local specs: { [number]: ClassSpec } = {}
 local specById: { [number]: ClassSpec } = {}
 local remote: any = nil
@@ -126,6 +145,7 @@ local stats: Stats = {
     audits = 0,
     desyncs = 0,
     trackedPlayers = 0,
+    classes = {},
     syncingPlayers = 0,
     droppedWhileSyncing = 0,
 }
@@ -170,6 +190,7 @@ end
 type ServerObject = {
     id: number,
     class: ClassSpec,
+    singleton: boolean,
     -- The object itself; a weak key so a leaked registry entry cannot keep it.
     value: any,
     dirty: number,
@@ -180,13 +201,16 @@ type ServerObject = {
     shadow: { [number]: any }?,
 }
 
+local SINGLETON_ID_BASE = 4294967296
 local nextId = 0
+local singletonByClass: { [number]: ServerObject } = {}
 -- Weakly keyed so an object that is garbage collected without Destroy cannot
 -- keep a Create alive forever.
 local byObject: { [any]: ServerObject } = setmetatable({}, { __mode = "k" }) :: any
 local registered: { ServerObject } = {}
 -- classKey -> { rate, objects needing a flush this tick }
 local classRate: { [number]: number } = {}
+local classElapsed: { [number]: number } = {}
 local dirtyQueue: { ServerObject } = {}
 local flushConnection: any = nil
 -- Debug: shadow copies, and which (class, field) pairs already warned.
@@ -200,10 +224,14 @@ type PlayerState = {
 }
 local players: { [any]: PlayerState } = setmetatable({}, { __mode = "k" }) :: any
 
+local sendSnapshotChunk: (any, PlayerState) -> ()
 local function ensureFlush()
     if flushConnection or not started then return end
-    flushConnection = RunService.Heartbeat:Connect(function()
-        Replication.flush()
+    flushConnection = RunService.Heartbeat:Connect(function(dt: number)
+        Replication.step(dt)
+        for player, state in pairs(players) do
+            if state.syncing then sendSnapshotChunk(player, state) end
+        end
     end)
 end
 
@@ -263,6 +291,21 @@ end
 local function sendPieces(player: any, pieces: { { any } })
     for _, piece in ipairs(pieces) do
         stats.batches += 1
+        local cursor = 1
+        while cursor <= #piece do
+            local op = piece[cursor]
+            local id = if op == CREATE then piece[cursor + 2] else piece[cursor + 1]
+            local classId = if op == CREATE then piece[cursor + 1] else objectClasses[id]
+            local count = if op == CREATE then popcount(bit32.band(piece[cursor + 3], bit32.bnot(piece[cursor + 4]))) elseif op == UPDATE then popcount(bit32.band(piece[cursor + 2], bit32.bnot(piece[cursor + 3]))) else 0
+            local length = if op == CREATE then 5 + count elseif op == UPDATE then 4 + count elseif op == DESTROY then 2 else 1
+            local metric = measurements[classId]
+            if metric and (op == CREATE or op == UPDATE or op == DESTROY) then
+                metric.ops += 1
+                metric.values += count
+                for index = cursor, cursor + length - 1 do metric.bytes += estimate(piece[index], 0) end
+            end
+            cursor += length
+        end
         remote:FireClient(player, piece)
     end
 end
@@ -323,6 +366,7 @@ end
 --- facade is the only thing that knows the key -- resolved no class at all
 --- (D088).
 function Replication.describe(id: number, name: string, fields: { string }, rate: number?)
+    if not measurements[id] then measurements[id] = { ops = 0, values = 0, bytes = 0, flushMicros = 0, applyMicros = 0 } end
     specs[id] = { id = id, name = name, fields = fields }
     specById[id] = specs[id]
     classRate[id] = rate or DEFAULT_RATE
@@ -359,6 +403,32 @@ function Replication.changed(id: number, field: string): any
     return signal
 end
 
+local function registerRecord(object: any, spec: ClassSpec, objectId: number, singleton: boolean)
+    local record: ServerObject = {
+        id = objectId,
+        class = spec,
+        singleton = singleton,
+        value = object,
+        dirty = 0,
+        isNew = true,
+        createSent = false,
+        destroyed = false,
+    }
+    rawset(object, "__mintReplicated", objectId)
+    if debug then
+        local shadow: { [number]: any } = {}
+        record.shadow = shadow
+        for index, field in record.class.fields do shadow[index] = snapshot(object[field]) end
+    end
+    byObject[object] = record
+    objectClasses[objectId] = spec.id
+    registered[#registered + 1] = record
+    dirtyQueue[#dirtyQueue + 1] = record
+    stats.objects += 1
+    ensureFlush()
+    return record
+end
+
 function Replication.register(object: any)
     local class = getmetatable(object)
     -- `__index` is the class table itself in generated code.
@@ -369,38 +439,31 @@ function Replication.register(object: any)
     local id = class and class.__repId
     if not id or not specs[id] then return end
     if byObject[object] then return end
+    if nextId >= SINGLETON_ID_BASE - 1 then error("Mint replication instance id space exhausted", 2) end
     nextId += 1
-    local record: ServerObject = {
-        id = nextId,
-        class = specs[id],
-        -- (id is the wire class key; the record id is separate)
-        value = object,
-        dirty = 0,
-        isNew = true,
-        createSent = false,
-        destroyed = false,
-    }
-    rawset(object, "__mintReplicated", nextId)
-    if debug then
-        local shadow: { [number]: any } = {}
-        record.shadow = shadow
-        for index, field in record.class.fields do
-            shadow[index] = snapshot(object[field])
-        end
+    registerRecord(object, specs[id], nextId, false)
+end
+
+-- Singleton identities are class-derived and never consume the instance counter.
+function Replication.registerSingleton(classKey: number, object: any): number
+    if classKey < 0 or classKey >= SINGLETON_ID_BASE or classKey % 1 ~= 0 then error("invalid singleton class key", 2) end
+    local spec = specs[classKey]
+    if not spec then error("singleton class must be described before registration", 2) end
+    local existing = singletonByClass[classKey]
+    if existing then
+        if existing.value ~= object then error("duplicate singleton class registration", 2) end
+        return existing.id
     end
-    byObject[object] = record
-    registered[#registered + 1] = record
-    -- A new object is queued so the next flush builds its Create. `mark` will
-    -- not queue it a second time while it is still new, so a value assigned in
-    -- `_init` does not produce an Update before the Create.
-    dirtyQueue[#dirtyQueue + 1] = record
-    stats.objects += 1
-    ensureFlush()
+    if byObject[object] then error("object already registered for replication", 2) end
+    local id = SINGLETON_ID_BASE + classKey
+    singletonByClass[classKey] = registerRecord(object, spec, id, true)
+    return id
 end
 
 function Replication.unregister(object: any)
     local record = byObject[object]
     if not record or record.destroyed then return end
+    if record.singleton then error("replicated singleton cannot be unregistered", 2) end
     record.destroyed = true
     rawset(object, "__mintReplicated", nil)
     byObject[object] = nil
@@ -416,6 +479,7 @@ function Replication.unregister(object: any)
     if record.createSent then
         broadcastDestroy(record)
     end
+    objectClasses[record.id] = nil
 end
 
 ---------------------------------------------------------------------------
@@ -509,12 +573,23 @@ local function filterFor(state: PlayerState, ops: { any }): { any }
             local id = ops[index + 2]
             local mask, nilMask = ops[index + 3], ops[index + 4]
             local count = popcount(bit32.band(mask, bit32.bnot(nilMask)))
-            for offset = 0, 4 + count do
-                out[#out + 1] = ops[index + offset]
+            local singleton = id >= SINGLETON_ID_BASE
+            -- A pending singleton snapshot takes precedence over its broadcast.
+            -- It will carry the latest values when that chunk is sent.
+            local awaitingSnapshot = false
+            if singleton and state.pending then
+                for cursor = state.chunkCursor, #state.pending do
+                    if state.pending[cursor] == id then awaitingSnapshot = true; break end
+                end
             end
-            if state.synced[id] then
-                -- Already had it (a duplicate Create): harmless, values apply.
-            else
+            if singleton and state.synced[id] then
+                -- The snapshot may have preceded intervening writes. Convert the
+                -- pending Create to an Update, never a second Create.
+                out[#out + 1] = UPDATE
+                out[#out + 1] = id
+                for offset = 3, 4 + count do out[#out + 1] = ops[index + offset] end
+            elseif not awaitingSnapshot then
+                for offset = 0, 4 + count do out[#out + 1] = ops[index + offset] end
                 state.synced[id] = true
             end
             index += 5 + count
@@ -522,7 +597,7 @@ local function filterFor(state: PlayerState, ops: { any }): { any }
             local id = ops[index + 1]
             local mask, nilMask = ops[index + 2], ops[index + 3]
             local count = popcount(bit32.band(mask, bit32.bnot(nilMask)))
-            if state.synced[id] then
+            if not state.syncing or state.synced[id] then
                 for offset = 0, 3 + count do
                     out[#out + 1] = ops[index + offset]
                 end
@@ -532,7 +607,7 @@ local function filterFor(state: PlayerState, ops: { any }): { any }
             index += 4 + count
         elseif op == DESTROY then
             local id = ops[index + 1]
-            if state.synced[id] then
+            if not state.syncing or state.synced[id] then
                 out[#out + 1] = op
                 out[#out + 1] = id
             else
@@ -555,13 +630,22 @@ end
 --- Flush every class that is due this tick, as one batch per player.
 --- Build and send everything queued since the last flush. Returns the number of
 --- queued records and the number of wire values sent (0 when nothing was sent).
-local function flushQueued(): (number, number)
+local function flushQueued(due: {[number]: boolean}?): (number, number)
     local queue = dirtyQueue
     dirtyQueue = {}
     local ops = {}
+    local singletonCreate = false
+    local processed = 0
     for _, record in ipairs(queue) do
-        if not record.destroyed then
+        if not record.destroyed and due and not due[record.class.id] then
+            dirtyQueue[#dirtyQueue + 1] = record
+        elseif not record.destroyed then
+            processed += 1
+            if record.singleton and record.isNew then singletonCreate = true end
+            local before = os.clock()
             local piece = objectOps(record)
+            local metric = measurements[record.class.id]
+            if metric then metric.flushMicros += (os.clock() - before) * 1e6 end
             if piece then
                 for index = 1, #piece do
                     ops[#ops + 1] = piece[index]
@@ -569,38 +653,62 @@ local function flushQueued(): (number, number)
             end
         end
     end
-    if #ops == 0 then return #queue, 0 end
-    stats.ops += #queue
-    -- Split once for every player who gets the whole batch.
-    local shared: { { any } } = {}
-    local splitDone = false
+    if #ops == 0 then return processed, 0 end
+    stats.ops += processed
+    local shared: { { any } }? = nil
     for player, state in pairs(players) do
-        if not state.syncing then
-            if not splitDone then
-                shared = split(ops)
-                splitDone = true
-            end
-            sendPieces(player, shared)
+        if not state.syncing and not singletonCreate then
+            if not shared then shared = split(ops) end
+            sendPieces(player, shared :: { { any } })
         else
             local filtered = filterFor(state, ops)
-            if #filtered > 0 then
-                send(player, filtered)
-            end
+            if #filtered > 0 then send(player, filtered) end
         end
     end
-    return #queue, #ops
+    return processed, #ops
 end
 
-function Replication.flush()
+local function flushDue(due: {[number]: boolean}?)
     if not started or #dirtyQueue == 0 then return end
     local began = os.clock()
-    local dirty, values = flushQueued()
+    local dirty, values = flushQueued(due)
     local micros = (os.clock() - began) * 1e6
     flushWindow.flushes += 1
     flushWindow.micros += micros
     if micros > flushWindow.maxMicros then flushWindow.maxMicros = micros end
     flushWindow.dirty += dirty
     flushWindow.values += values
+end
+
+-- Explicit flush remains an immediate administrative/test operation. Normal
+-- heartbeat scheduling batches only classes whose configured period is due.
+function Replication.flush()
+    flushDue(nil)
+end
+
+function Replication.step(dt: number)
+    if not started then return end
+    local due: {[number]: boolean}? = nil
+    for id, rate in classRate do
+        local period = 1 / rate
+        local elapsed = (classElapsed[id] or 0) + math.max(dt or 0, 0)
+        if elapsed + 1e-9 >= period then
+            elapsed = if elapsed < period then 0 else elapsed % period
+            if #dirtyQueue > 0 then
+                if not due then due = {} end
+                (due :: {[number]: boolean})[id] = true
+            end
+        end
+        classElapsed[id] = elapsed
+    end
+    if due then
+        for _, record in dirtyQueue do
+            if record.destroyed or due[record.class.id] then
+                flushDue(due)
+                break
+            end
+        end
+    end
 end
 
 --- The flush cost since the last call, then reset. `meanMicros` and `maxMicros` are
@@ -622,7 +730,7 @@ end
 ---------------------------------------------------------------------------
 -- Snapshot (join)
 ---------------------------------------------------------------------------
-local function sendSnapshotChunk(player: any, state: PlayerState)
+sendSnapshotChunk = function(player: any, state: PlayerState)
     if not state.pending then return end
     local ops = {}
     local sent = 0
@@ -639,8 +747,6 @@ local function sendSnapshotChunk(player: any, state: PlayerState)
         -- An object destroyed while its chunk was still pending is skipped: its
         -- Destroy will arrive through the normal path.
         if record and not record.destroyed then
-            record.isNew = false
-            record.createSent = true
             local mask, nilMask = 0, 0
             local values = {}
             for index = 1, #record.class.fields do
@@ -667,10 +773,6 @@ local function sendSnapshotChunk(player: any, state: PlayerState)
             -- Deliberately not clearing `record.dirty`: this Create satisfies one
             -- joining player, while the same pending write still has to reach
             -- everybody else at the next flush (3.7.3).
-            if record.isNew then
-                record.isNew = false
-                record.createSent = true
-            end
             state.synced[id] = true
             sent += 1
         end
@@ -688,18 +790,17 @@ local function sendSnapshotChunk(player: any, state: PlayerState)
 end
 
 local function onReady(player: any)
-    local state = players[player]
-    if state and (state.syncing or state.pending == nil) and state.synced[1] ~= nil then
-        -- Already synced: Ready is idempotent, so a duplicate is ignored rather
-        -- than starting a second snapshot.
-        return
-    end
-    if state and state.syncing then return end
+    -- Every tracked player already started its one snapshot, even when it has
+    -- no instance with id 1 (for example a singleton-only project).
+    if players[player] then return end
     local pending = {}
+    -- Singletons always lead, including those whose first broadcast is pending.
     for _, record in ipairs(registered) do
-        -- Objects created but not yet flushed reach this player through the
-        -- normal broadcast Create, so they are not snapshot material (3.7.2).
-        if record.createSent and not record.destroyed then
+        if record.singleton and not record.destroyed then pending[#pending + 1] = record.id end
+    end
+    for _, record in ipairs(registered) do
+        -- Ordinary pending Creates arrive through the normal broadcast (D081).
+        if not record.singleton and record.createSent and not record.destroyed then
             pending[#pending + 1] = record.id
         end
     end
@@ -788,6 +889,19 @@ function Replication.start(options: any?)
         end)
         Replication.sendReady()
     end
+    local reportInterval = if options then options.report or 0 else 0
+    if debug and reportInterval > 0 then
+        local elapsed = 0
+        connections[#connections + 1] = RunService.Heartbeat:Connect(function(dt: number)
+            elapsed += dt or 0
+            if elapsed < reportInterval then return end
+            elapsed %= reportInterval
+            local report: {[string]: any} = (Replication :: any).report()
+            for name, row in report do
+                print((string.format :: any)("[mint replication] %s objects=%d ops/s=%.2f values/s=%.2f estimatedBytes/s=%.2f flush_us=%.2f apply_us=%.2f", name, row.objects, row.opsPerSecond, row.valuesPerSecond, row.estimatedBytesPerSecond, row.flushMicros, row.applyMicros))
+            end
+        end)
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -800,6 +914,16 @@ type Replica = {
 }
 local replicas: { [number]: { [number]: Replica } } = {}
 local replicaById: { [number]: any } = {}
+type SingletonState = {
+    values: { [string]: any },
+    fieldSignals: { [string]: any },
+    readySignal: any,
+    arrived: boolean,
+    ready: boolean,
+    facade: any,
+}
+local singletonFacades: { [number]: SingletonState } = {}
+local clientSnapshotDone = false
 -- Fired with `(replica, spec)`: a facade forwards the replica and ignores the
 -- descriptor, while an internal subscriber (the per-class lists below) uses it.
 local clientSignals: {
@@ -866,6 +990,15 @@ local function makeReplica(spec: ClassSpec, id: number): Replica
                 end,
             }
         end,
+        Once = function(_, fn: (any) -> ())
+            local holder: { fn: ((any) -> ())? } = { fn = fn }
+            table.insert(destroyedHandlers, function(value: any)
+                local callback = holder.fn
+                holder.fn = nil
+                if callback then callback(value) end
+            end)
+            return { Disconnect = function() holder.fn = nil end }
+        end,
         -- `apply` fires these on Destroy; private to the replica.
         _handlers = destroyedHandlers,
     }
@@ -887,6 +1020,15 @@ local function makeReplica(spec: ClassSpec, id: number): Replica
                         holder.fn = nil
                     end,
                 }
+            end,
+            Once = function(_, fn: (any, any) -> ())
+                local holder: { fn: (((any, any) -> ()))? } = { fn = fn }
+                table.insert(handlers, function(new: any, old: any)
+                    local callback = holder.fn
+                    holder.fn = nil
+                    if callback then callback(new, old) end
+                end)
+                return { Disconnect = function() holder.fn = nil end }
             end,
             _handlers = handlers,
         }
@@ -960,6 +1102,9 @@ function Replication.apply(ops: { any })
     local index = 1
     while index <= #ops do
         local op = ops[index]
+        local opStart, before = index, os.clock()
+        local oldEntry = replicaById[ops[index + 1]]
+        local metricId = if op == CREATE then ops[index + 1] else if oldEntry then oldEntry.spec.id else nil
         if op == CREATE then
             local classKey, id = ops[index + 1], ops[index + 2]
             local mask, nilMask = ops[index + 3], ops[index + 4]
@@ -1004,6 +1149,8 @@ function Replication.apply(ops: { any })
             else
                 local replica = makeReplica(spec, id)
                 applyValues(replica, spec, values, mask)
+                local singleton = singletonFacades[classKey]
+                if singleton and id == SINGLETON_ID_BASE + classKey then singleton.arrived = true end
                 replicaById[id] = { replica = replica, spec = spec }
                 local bucket = replicas[classKey]
                 if not bucket then
@@ -1076,6 +1223,7 @@ function Replication.apply(ops: { any })
             end
             index += 2
         elseif op == SNAPSHOT_DONE then
+            clientSnapshotDone = true
             index += 1
         else
             if debug then
@@ -1083,8 +1231,24 @@ function Replication.apply(ops: { any })
             end
             break
         end
+        local metric = measurements[metricId]
+        if metric and (op == CREATE or op == UPDATE or op == DESTROY) then
+            metric.ops += 1
+            local count = if op == CREATE then popcount(bit32.band(ops[opStart + 3], bit32.bnot(ops[opStart + 4]))) elseif op == UPDATE then popcount(bit32.band(ops[opStart + 2], bit32.bnot(ops[opStart + 3]))) else 0
+            metric.values += count
+            for slot = opStart, index - 1 do metric.bytes += estimate(ops[slot], 0) end
+            metric.applyMicros += (os.clock() - before) * 1e6
+        end
     end
     flushSignals()
+    if clientSnapshotDone then
+        for _, state in pairs(singletonFacades) do
+            if state.arrived and not state.ready then
+                state.ready = true;
+                (state.readySignal :: any):Fire()
+            end
+        end
+    end
 end
 
 --- Write values into a replica and fire the `<Field>Changed` signals after.
@@ -1096,13 +1260,23 @@ function applyValues(replica: any, spec: ClassSpec, values: { [number]: any }, m
             local old = readField(replica, field)
             local new = values[fieldIndex]
             writeField(replica, field, new)
+            local singleton = singletonFacades[spec.id]
+            if singleton and replica.Id == SINGLETON_ID_BASE + spec.id then
+                local previous = singleton.values[field]
+                singleton.values[field] = new
+                -- Snapshot-before-first-flush may turn a pending Create into a
+                -- redundant Update. Scalar Changed only fires for real changes.
+                if signal and (type(new) == "table" or previous ~= new) then
+                    local changed = singleton.fieldSignals[field]
+                    if changed then fireLater(function() (changed :: any):Fire(new, previous) end) end
+                end
+            end
             if signal then
                 local name = field:sub(1, 1):upper() .. field:sub(2) .. "Changed"
-                -- Raw, not `readField`: the signal tables live on the replica itself
-                -- while `readField` resolves *values* through `__fields` (the debug
-                -- proxy's store). Reading the signal through `readField` found nil in
-                -- a debug build and fired nothing.
-                local fieldSignal = rawget(replica, name)
+                -- Signals are visible through the debug proxy as well as the
+                -- release table. rawget(proxy, name) bypasses __index and loses
+                -- every per-replica Changed listener in debug mode.
+                local fieldSignal = replica[name]
                 local handlers: { (any, any) -> () }? = fieldSignal and fieldSignal._handlers
                 -- The class-level `<Field>Changed` (from `Replication.changed`)
                 -- fires alongside the per-replica one, so a class handler sees
@@ -1157,6 +1331,65 @@ end
 function Replication.idOf(object: any): number?
     local record = byObject[object]
     return record and record.id or nil
+end
+
+--- Create the direct singleton facade before replication starts. Its proxy stores
+--- values separately even in release, so local writes never reach the server.
+function Replication.singleton(classKey: number, defaults: { [string]: any }, protect: boolean): any
+    local existing = singletonFacades[classKey]
+    if existing then return existing.facade end
+    local spec = specs[classKey]
+    if not spec then error("singleton class must be described before facade creation", 2) end
+    local values = table.clone(defaults)
+    local fields: { [string]: boolean } = {}
+    local warnedEarly: { [string]: boolean } = {}
+    local api: { [string]: any } = {}
+    local state: SingletonState = {
+        values = values, fieldSignals = {}, readySignal = Signal.new(),
+        arrived = false, ready = false, facade = nil,
+    }
+    for _, field in ipairs(spec.fields) do
+        fields[field] = true
+        local name = field:sub(1, 1):upper() .. field:sub(2) .. "Changed"
+        local signal = Signal.new()
+        state.fieldSignals[field] = signal
+        api[name] = signal
+    end
+    api.isReady = function(): boolean return state.ready end
+    api.onReady = function(callback: () -> ()): any
+        if state.ready then
+            callback()
+            return { Disconnect = function() end }
+        end
+        return (state.readySignal :: any):Connect(callback)
+    end
+    local facade = setmetatable({}, {
+        __index = function(_self: any, key: string): any
+            if fields[key] then
+                if protect and not state.ready and not warnedEarly[key] then
+                    warnedEarly[key] = true
+                    warn("Mint: reading replicated singleton " .. spec.name .. "." .. key .. " before onReady")
+                end
+                return values[key]
+            end
+            return api[key]
+        end,
+        __newindex = function(_self: any, key: string, value: any)
+            if protect then
+                error("replicated singleton fields are read-only: cannot assign " .. spec.name .. "." .. tostring(key), 2)
+            end
+            if fields[key] then values[key] = value else api[key] = value end
+        end,
+    })
+    state.facade = facade
+    singletonFacades[classKey] = state
+    local entry = replicaById[SINGLETON_ID_BASE + classKey]
+    if entry then
+        for _, field in ipairs(spec.fields) do values[field] = readField(entry.replica, field) end
+        state.arrived = true
+        state.ready = clientSnapshotDone
+    end
+    return facade
 end
 
 --- Every live replica of a class, as an array snapshot.
@@ -1214,17 +1447,49 @@ function Replication.stats(): Stats
     end
     copy.trackedPlayers = tracked
     copy.syncingPlayers = syncing
+    local elapsed = math.max(wallClock() - measurementStart, 0.000001)
+    local classes: {[string]: any} = {}
+    for id, metric in measurements do
+        local spec = specs[id]
+        if spec then
+            local objects = 0
+            if server then
+                for _, record in registered do if record.class.id == id and not record.destroyed then objects += 1 end end
+            else
+                local bucket: {[number]: Replica} = replicas[id] or {}
+                for _ in bucket do objects += 1 end
+            end
+            classes[spec.name] = { objects = objects, opsPerSecond = metric.ops / elapsed, valuesPerSecond = metric.values / elapsed, estimatedBytesPerSecond = metric.bytes / elapsed, flushMicros = metric.flushMicros, applyMicros = metric.applyMicros, flushMicrosPerSecond = metric.flushMicros / elapsed, applyMicrosPerSecond = metric.applyMicros / elapsed, elapsedSeconds = elapsed }
+        end
+    end
+    copy.classes = classes
     return copy
+end
+
+function Replication.report(): {[string]: any}
+    return Replication.stats().classes
+end
+
+-- Start a fresh measurement window without changing live objects or traffic.
+function Replication.resetReport()
+    measurementStart = wallClock()
+    for _, metric in measurements do
+        metric.ops = 0; metric.values = 0; metric.bytes = 0
+        metric.flushMicros = 0; metric.applyMicros = 0
+    end
 end
 
 function Replication.reset()
     nextId = 0
+    singletonByClass = {}
     byObject = setmetatable({}, { __mode = "k" }) :: any
     registered = {}
     dirtyQueue = {}
     players = setmetatable({}, { __mode = "k" }) :: any
     replicas = {}
     replicaById = {}
+    singletonFacades = {}
+    clientSnapshotDone = false
     clientSignals = { Added = {}, Removed = {} }
     classSignals = {}
     pendingSignals = {}
@@ -1234,6 +1499,10 @@ function Replication.reset()
     specs = {}
     specById = {}
     classRate = {}
+    classElapsed = {}
+    measurements = {}
+    objectClasses = {}
+    measurementStart = wallClock()
     if flushConnection then
         flushConnection:Disconnect()
         flushConnection = nil
@@ -1245,13 +1514,23 @@ function Replication.reset()
     stats = {
         objects = 0, batches = 0, ops = 0, values = 0,
         droppedForSyncing = 0, audits = 0, desyncs = 0,
-        trackedPlayers = 0, syncingPlayers = 0, droppedWhileSyncing = 0,
+        trackedPlayers = 0, syncingPlayers = 0, droppedWhileSyncing = 0, classes = {},
     }
     started = false
     remote = nil
 end
 
 function Replication.setDebug(value: boolean)
+    if value and not debug then
+        -- Manual setup can enable debugging after modules already registered.
+        for _, record in ipairs(registered) do
+            local shadow: { [number]: any } = {}
+            for index, field in ipairs(record.class.fields) do shadow[index] = snapshot(record.value[field]) end
+            record.shadow = shadow
+        end
+    elseif not value and debug then
+        for _, record in ipairs(registered) do record.shadow = nil end
+    end
     debug = value
 end
 
