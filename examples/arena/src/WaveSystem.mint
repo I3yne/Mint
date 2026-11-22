@@ -7,6 +7,7 @@ var playing: boolean = false
 var automatic: boolean = true
 func Spawn()
     local enemy = Enemy.new()
+    enemy:SetPosition(Vector3.new((#enemies + 1) * 5, 0, 0))
     table.insert(enemies, enemy)
 end
 func RemoveFirst()
@@ -29,6 +30,9 @@ func StartMatch()
     Spawn()
 end
 on Heartbeat(dt: number)
+    for _, enemy in ipairs(enemies) do
+        enemy:Advance(dt)
+    end
     if not playing or not automatic then return end
     elapsed += dt
     if elapsed >= 10 then

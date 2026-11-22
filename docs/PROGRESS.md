@@ -1,7 +1,7 @@
 # Progress
 
-## Exact resume — F1 step 1/7 done; next step 2 (enemy position/steering)
-- F5 reopened; D121 superseded. Current branch is `arena/2f643dc4-mint-extension`, PR #5 remains open. F0 housekeeping is committed remotely in the PR. F1 checklist: [x] 1 add replicated MatchPhase enum (Lobby/Playing/Won/Lost) and ScoreSystem transition API; [ ] 2 server-steered replicated enemy positions/rate; [ ] 3 per-player join/leave state; [ ] 4 PlayerPositions seam and pure ray-sphere math with tests; [ ] 5 validated Shoot with negatives; [ ] 6 score/win/lose/restart; [ ] 7 debug/release deterministic Lune e2e + controls. Current first commit records the reopen; next implement step 2. Step 1: added replicated Lobby/Playing/Won/Lost enum and guarded begin/finish transitions; `mint check examples/arena` passes with only existing vendor/probe warnings. No new open issue.
+## Exact resume — F1 step 2/7 done; next step 3 (per-player join/leave state)
+- F5 reopened; D121 superseded. Current branch is `arena/2f643dc4-mint-extension`, PR #5 remains open. F0 housekeeping is committed remotely in the PR. F1 checklist: [x] 1 add replicated MatchPhase enum (Lobby/Playing/Won/Lost) and ScoreSystem transition API; [x] 2 Enemy replicated Vector3 position at 15 Hz with server center steering; [ ] 3 per-player join/leave state; [ ] 4 PlayerPositions seam and pure ray-sphere math with tests; [ ] 5 validated Shoot with negatives; [ ] 6 score/win/lose/restart; [ ] 7 debug/release deterministic Lune e2e + controls. Current first commit records the reopen; next implement step 2. Steps 1–2: enum/transitions and server steering implemented. `mint check examples/arena` passes with only existing vendor/probe warnings. Next add player state, then the ray seam/tests.
 
 ### Deferred / simplified
 - None for F1–F4 yet. Only explicitly optional polish may be deferred after required acceptance is met.
