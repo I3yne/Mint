@@ -1,7 +1,13 @@
 # Progress
 
-## Exact resume — F2 step 6/6 done; next run F2 milestone gate (`scripts/check-all.sh`)
-- F1 done: deterministic replicated Lobby/Playing/Won/Lost, server steered Enemy Vector3 position (15 Hz), player state join/leave, PlayerPositions seam, pure ray-sphere tests, server-only validated Shoot, scoring and win/lose/restart. Generated-module mock clients cover complete match, two clients/late join, same-UserId leave/rejoin, required negative cases and seven mutations in debug/release. `scripts/check-all.sh` passed for F1 (exit 0, offline sandbox fallback). F2 checklist: [x] 1 bound Part view with interpolation/cleanup; [x] 2 replicated player-state client view; [x] 3 code-built HUD; [x] 4 Input aim/fire/restart; [x] 5 pooled client tracer with replicated-state isolation assertion; [x] 6 two-client + late-join e2e, both solvers/modes and mutation controls. `mint check` and `check-r8-arena.sh` pass; generated-mount assertions cover Part construction/interpolation/destruction, HUD state, per-player score views, Input, local effect pool and no replicated writes. Next run F2 milestone gate, then F3 immediately. No new blocking issue.
+## Exact resume — F3 step 1/6; inventory language limits exercised by arena, add focused regression coverage
+- F1 and F2 accepted headlessly. F2 targeted `check-r9-arena-probe.sh` passed S51–S60 debug/release, mutations, Rojo and both solvers; `check-all.sh` passed (exit 0). Studio/Vinegar/human playtest remain owner-run in `docs/STUDIO_TODO.md`.
+- F3 six-step checklist: [ ] 1 inventory compiler/runtime language limits reached by arena and select minimal fixes; [ ] 2 add one targeted failing regression per selected fix; [ ] 3 implement bounded diagnostic/compiler/runtime fixes; [ ] 4 verify focused tests and both analyzer solvers; [ ] 5 test arena build and e2e in debug/release; [ ] 6 update docs/decisions and run `check-all.sh` once. Next: inspect D109–D119/REPLICATION constraints and arena warnings, then choose only directly hit limits.
+
+### Deferred / simplified
+- Arena visuals remain code-built Parts/UI; aim uses math-only steering/hitscan. No art assets/framework introduced.
+- Real Studio timings/network and owner playtest are explicitly unrun; retain fish-shell self-reporting checklist in STUDIO_TODO, never simulate these as passing.
+- F3 scope is limited to language limitations evidenced by the arena implementation and checks; unrelated compiler features remain deferred with rationale in DECISIONS.md.
 
 ### Deferred / simplified
 - No F1–F4 required feature deferred. Visuals use simple code-built Parts/UI and math-only steering/hitscan; no assets or UI framework.
