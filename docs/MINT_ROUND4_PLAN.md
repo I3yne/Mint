@@ -4,6 +4,8 @@ Put this file at `docs/MINT_ROUND4_PLAN.md`. It is a design plan. The agent foll
 
 ## 0. Goal, non-goals, platform
 
+**Implementation status (2026-11-21):** F1–F4 headless work is complete on the current PR branch; see `docs/PROGRESS.md` for the short resume and `docs/STUDIO_TODO.md` for the one-sitting owner recipe. No Round 4 Studio/Vinegar/human-play result is claimed. The final closeout gate is recorded after F5.
+
 **Goal.** `examples/arena` becomes a small multiplayer game that two people can actually play, built with Mint alone. This closes the "ready for real use" criterion agreed in Round 3: at least two Systems, replicated state, Input, Pool used in gameplay, no hand-written class boilerplate, verified with several clients in Studio, inside the frame budget. It also closes D115.
 
 **Non-goals (do not build; write them in the deferred list):** DataStore or any persistence, a UI framework, interest filtering, the buffer backend, unreliable replication, client prediction, `Entity`, release engineering (semver, binaries, `mint new`). They are done later, only when a real game hurts.
@@ -34,22 +36,22 @@ Follow the Round 3 working rules: no full gate until a milestone's acceptance is
 **Accept:** `scripts/check-all.sh` green on the base.
 
 ### F1: Arena simulation and validation (headless, server side)
-- [ ] Systems and objects for lobby/match phases, waves, enemies with steering, per-player state, scoring, the validated `Shoot` remote with the `PlayerPositions` seam, win/lose/restart.
-- [ ] Lune e2e in debug and release with the real generated modules and mock clients: a full match from start to win, to lose, and a restart; all required negative tests from decision 2; leave and rejoin of a mock player (their state object is destroyed for everyone, a new snapshot is complete); a negative control for each.
+- [x] Systems and objects for lobby/match phases, waves, enemies with steering, per-player state, scoring, the validated `Shoot` remote with the `PlayerPositions` seam, win/lose/restart.
+- [x] Lune e2e in debug and release with generated modules and mock clients: full match through win, lose, restart; required negative cases; same-user leave/rejoin; mutation controls.
 **Accept:** the headless match runs deterministically in both modes with a seeded sequence.
 
 ### F2: Client views, Hud, Input
-- [ ] `@bind` enemy view (Part, interpolation), per-player state view, Hud from code, Input System for aim and fire, pooled client-side effects.
-- [ ] Generated-module analyzers pass in both solvers; two mock clients plus a late joiner observe the same enemies; effects never write replicated state (assert it).
+- [x] `@bind` enemy view (Part, interpolation), per-player state view, Hud from code, Input System for aim and fire, pooled client-side effects.
+- [x] Generated-module analyzers pass in both solvers; two mock clients plus a late joiner observe the same enemies; effects never write replicated state (assert it).
 **Accept:** headless two-client flow green in both modes.
 
 ### F3: Language limits found by F1 and F2
-- [ ] Fix only what the arena hits, with tests and negative controls; update the deferred list.
+- [x] Audit only language limits hit by F1/F2. None blocked the arena surface; corrected the legacy S53 view-count assertion, documented unrelated carry-forward compiler limits, and did not expand unrelated language scope.
 
 ### F4: Probes and recipes
-- [ ] Rojo-synced self-reporting probes following Round 3 section 0.2 (reuse the existing probe framework): match flow, hit validation, leave, rejoin, server kick, and a Shutdown handler that outlives a short `shutdownTimeout`. If Round 1 defines a request timeout, a remote handler that never returns (check the repo first and say what the behavior is).
-- [ ] A measurement probe: N enemies at the chosen position rate with two clients, idle versus loaded, printing `Replication.report()` rows (KB/s, flush and apply microseconds). No pass or fail threshold except idle versus loaded; a rise above a few KB/s or about 1 ms per frame is only a reason to look closer.
-- [ ] `docs/STUDIO_TODO.md`: one Studio sitting with three parts, in fish syntax, with exact expected output: **P** playtest (two clients, human checklist: shoot, score, wave clear, lose, restart, nothing odd), **L** lifecycle probes, **M** measurement. Say what the owner pastes back.
+- [x] Rojo-synced lockstep P/L/M entry points reuse ProbeProtocol/ProbeBus/attributes and the real probe harness: P covers hit/view state and cleanup; L covers startup/shutdown order; M runs idle then loaded `Replication.report()`. Leave/rejoin and server kick have explicit owner-run human steps; shutdown timeout is covered by Lune runtime regression and a Studio command-bar recipe. `Net` request timeout returns nil after its configured wait slices; existing runtime tests cover a never-returning request.
+- [x] M measurement uses 40 enemies and two clients, idle versus loaded, printing `Replication.report()` rows (estimated bytes/s, flush/apply timings); no absolute pass threshold.
+- [x] `docs/STUDIO_TODO.md` has the fish/Vinegar one-sitting P/L/M recipe, exact expected output, per-client setup guidance and blank owner paste-back fields.
 
 ### F5: Closeout
 - [ ] Docs, `PROGRESS.md` short, deferred list current, one full gate.

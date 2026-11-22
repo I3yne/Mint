@@ -1532,17 +1532,17 @@ return to it after T9 by tracking per-class snapshot budgets without violating
 snapshot ordering/Ready or per-player synchronization, and add mixed-class,
 late-join and disconnect tests in both modes. Until then configure the global limit.
 
-## D115: Arena dogfood uses a non-spatial hit-selection skeleton
+## D115: Arena dogfood uses a non-spatial hit-selection skeleton (superseded by Round 4)
 
-The T8 arena demonstrates generated Systems, components, pooling, replicas,
-bindings, Input and validated remotes end to end, but the server currently applies
-a fixed amount of damage to the first live enemy instead of raycasting the aim;
-projectiles and client views have no world geometry or UI. The server never trusts
-the client to choose damage, and the README explicitly warns that this is not
-production-safe hit validation. Defer a spatial, playable game until after T9:
-add server-owned enemy positions, authoritative raycast/range/line-of-sight and
-cooldown checks, world projectile/view/UI assets, and positive/negative Studio and
-headless tests. Do not claim the skeleton proves anti-cheat or real network timing.
+Historical T8 state: the server applied damage to the first live enemy without
+world geometry or UI. Round 4 F1/F2 replaced that path with server-owned positions,
+ray/sphere and range validation, direction-only Shoot intent, client Part views,
+code-built HUD, score/wave win/lose/restart, and pooled client tracer effects.
+Generated-module debug/release tests cover positive and negative cases; F4 P
+covers replicated hit/view state and cleanup. This remains a deliberately simple
+math-only sphere model, not a production anti-cheat or real network claim. The
+human Studio playtest remains unrun; PlayerPositions is the explicit server-origin
+seam. These are simplifications, not a deferred milestone.
 
 ## D116: Replica signal compatibility with the real Maid/Trove
 

@@ -1,20 +1,13 @@
 # Progress
 
-## Exact resume — F4 step 1/6; audit existing Rojo probe framework and add Round 4 acceptance coverage
-- F1/F2 accepted headlessly. `check-r9-arena-probe.sh` passed S51–S60 debug/release, mutations, Rojo and both solvers; the F2 `check-all.sh` gate passed. F3 audit found no compiler language limitation hit by the minimal arena surface: `mint check examples/arena` passes apart from pre-existing vendor SignalPlus type warnings and ProbeNarrow shadow warning. The notable issue was a stale S53 probe that equated all binding views with Enemy views; it was corrected and covered by the passing probes. D109–D119 remain unrelated (component descriptor, owned inference, binding aliasing and per-class snapshot chunks) and are explicitly not broadened into F3.
-- F3 checklist: [x] 1 inventory D109–D119 and arena diagnostics; [x] 2 no new compiler regression required because no arena-reached language error exists; [x] 3 no compiler surface change (avoid unrelated scope); [x] 4 targeted Mint check + both Roblox analyzers passed; [x] 5 arena debug/release e2e and generated probes passed; [x] 6 document scope and run the F3 milestone gate (`check-all.sh`) once. F3 is a verified no-change milestone, not a claim that carry-forward limitations are fixed.
-- F4 checklist: [x] 1 audit reusable ProbeProtocol/ProbeBus/attributes/harness and existing Studio scripts; [x] 2 P lockstep alias runs S51 hit/view state then S52 cleanup on both clients; [x] 3 L alias runs S54 shutdown-order check; leave/rejoin and server Kick are explicit human steps; long Shutdown timeout covered by Lune runtime regression plus a direct Studio command-bar recipe; [x] 4 M lockstep alias runs S58I idle then S58 loaded `Replication.report()` measurement with two clients; [x] 5 refresh fish/Vinegar one-sitting owner recipe with blank paste-back fields; [x] 6 `check-r9-arena-probe.sh` passes targeted P/L/M, debug/release probes, mutations, Rojo and both analyzers. Next run F4 full milestone gate (`check-all.sh`) once. Real Studio/Vinegar/client timing remains unrun and is not simulated.
+## Exact resume — F5 step 1/4; reconcile Round 4 plan/deferred notes before the final gate
+- F1–F4 headless acceptance complete: arena debug/release e2e, required negative cases, P/L/M lockstep probes, mutation controls, Rojo and both analyzers passed. F2, F3 and F4 each ran `check-all.sh` once and passed. F3 audited D109–D119; no language limitation blocked the actual arena surface, so no unrelated compiler feature was broadened. S53's stale all-bindings-equal-enemies assertion was corrected. Real Studio/Vinegar/client timing/human playtest have not been run; results stay blank in `STUDIO_TODO.md`.
+- F5 checklist: [ ] 1 reconcile plan, README, D115 and deferred notes against delivered features; [ ] 2 verify owner fish/Vinegar P/L/M recipe and preserve blank result fields; [ ] 3 run focused final diff/document checks and confirm all sub-checklists ticked; [ ] 4 run final `scripts/check-all.sh`, record exact result and push. Next: inspect README and round plan wording for stale D115 claims.
 
 ### Deferred / simplified
-- Arena visuals remain code-built Parts/UI; aim uses math-only steering/hitscan. No art assets/framework introduced.
-- Real Studio timings/network and owner playtest are explicitly unrun; retain fish-shell self-reporting checklist in STUDIO_TODO, never simulate these as passing.
-- F3 scope is limited to language limitations evidenced by the arena implementation and checks; unrelated compiler features remain deferred with rationale in DECISIONS.md.
-
-### Deferred / simplified
-- No F1–F4 required feature deferred. Visuals use simple code-built Parts/UI and math-only steering/hitscan; no assets or UI framework.
-- Carry-forward compiler limitations D109–D114/D118–D119 and Round 3 owner-only Studio gaps remain listed in DECISIONS.md/STUDIO_TODO; F3 addresses any limitation actually encountered by F2.
-- Round 4 Studio P/L/M remain owner-run; current S51–S60 are legacy coverage until F4 adds its new probes.
-
+- Server hit checks use the intentionally small math ray/sphere model and PlayerPositions seam; this is not production anti-cheat or real physics/line-of-sight. Enemy parts, HUD and tracer are code-built, no asset/UI framework.
+- Owner Studio P/L/M remains unrun. L's server kick/rejoin and direct shutdown-timeout command are human tasks; existing headless tests are not claimed as Studio passes. Fill the blanks only after owner run.
+- Carry-forward compiler limitations D109–D114/D118–D119 are outside the arena's exercised surface and remain documented in DECISIONS.md. Round 4 does not imply those are fixed.
 
 ## Session 2026-11-12 (replication round 1 closeout)
 
