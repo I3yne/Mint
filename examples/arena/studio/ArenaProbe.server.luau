@@ -55,7 +55,7 @@ while not Mint.started do task.wait(0.1) end
 local runtimeDebug = Replication.isDebug()
 print(string.format("S51 build=%s runtime_debug=%s expected_clients=%d", BuildInfo.mode, tostring(runtimeDebug), expected))
 if runtimeDebug ~= (BuildInfo.mode == "debug") then warn("S51 BUILD MISMATCH: rebuild and resync") end
-if only == "" or only == "S54" then
+if only == "" or only == "L" or only == "S54" then
     protocol.run({
         id = "S54", needsClients = false, act = function() end,
         judge = function(_replies: {Protocol.Participant}, _missed: boolean): (string, string)
