@@ -137,8 +137,8 @@ if only == "S53" then
         end
     end
 end
-if only == "" or only == "S51" or only == "S52" or only == "S56" or only == "S58" or only == "S59" then protocol.awaitClients() end
-if only == "" or only == "S51" then
+if only == "" or only == "P" or only == "S51" or only == "S52" or only == "S56" or only == "S58" or only == "S59" then protocol.awaitClients() end
+if only == "" or only == "P" or only == "S51" then
     local target = Score.score + 1
     protocol.run({
         id = "S51", needsClients = true,
@@ -156,7 +156,7 @@ if only == "" or only == "S51" then
         end,
     })
 end
-if only == "" or only == "S52" then
+if only == "" or only == "P" or only == "S52" then
     protocol.run({
         id = "S52", needsClients = true,
         prepare = function() if #Wave.enemies == 0 then Wave.Spawn() end end,

@@ -58,9 +58,14 @@ PYCONTROL
  done
  (cd "$tmp/arena"; CLIENTS=1 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/one-client" 2>&1 || { cat "$tmp/one-client" >&2; exit 1; }
  grep -F 'RESULT S56: PASS clients=1' "$tmp/one-client" >/dev/null
- for selected in S51 S52 S55 S56 S57 S58; do
+ for selected in P S51 S52 S55 S56 S57 S58; do
   (cd "$tmp/arena"; ONLY="$selected" lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/selected" 2>&1 || { cat "$tmp/selected" >&2; exit 1; }
-  grep -F "RESULT $selected: PASS" "$tmp/selected" >/dev/null
+  if [[ "$selected" == P ]]; then
+   grep -F 'RESULT S51: PASS' "$tmp/selected" >/dev/null
+   grep -F 'RESULT S52: PASS' "$tmp/selected" >/dev/null
+  else
+   grep -F "RESULT $selected: PASS" "$tmp/selected" >/dev/null
+  fi
  done
  (cd "$tmp/arena"; ONLY=S59 S59_WINDOW=600 LIMIT=750 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/churn" 2>&1 || { cat "$tmp/churn" >&2; exit 1; }
  grep -F 'RESULT S59: PASS' "$tmp/churn" >/dev/null
