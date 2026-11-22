@@ -14,7 +14,6 @@ func BeginWave()
     phase = MatchPhase.Playing
 end
 func AddScore(amount: number)
-    if phase ~= MatchPhase.Playing then return end
     score += amount
 end
 func SetPhase(value: MatchPhase)

@@ -64,7 +64,9 @@ on Heartbeat(dt: number)
     if not playing then return end
     for _, enemy in ipairs(enemies) do
         enemy:Advance(dt)
-        if enemy.position.Magnitude <= 1.5 then
+        local x = enemy.position.X
+        local z = enemy.position.Z
+        if math.sqrt(x * x + z * z) <= 1.5 then
             LoseMatch()
             return
         end

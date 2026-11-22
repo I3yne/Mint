@@ -17,8 +17,11 @@ func SetPosition(value: Vector3)
 end
 func Advance(dt: number)
     if hp <= 0 then return end
-    local towardCenter = Vector3.new(-position.X, 0, -position.Z)
-    if towardCenter.Magnitude > 0.01 then
-        SetPosition(position + towardCenter.Unit * math.min(dt * 3, towardCenter.Magnitude))
+    local x = position.X
+    local z = position.Z
+    local radiusDistance = math.sqrt(x * x + z * z)
+    if radiusDistance > 0.01 then
+        local step = math.min(dt * 3, radiusDistance)
+        SetPosition(Vector3.new(x - x / radiusDistance * step, position.Y, z - z / radiusDistance * step))
     end
 end

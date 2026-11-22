@@ -13,6 +13,7 @@ local Replication = require(Shared.Mint.Replication)
 local BuildInfo = require(Shared.MintBuildInfo)
 local Score = require(ServerScriptService.ServerCode.ScoreSystem)
 local Wave = require(ServerScriptService.ServerCode.WaveSystem)
+local Lobby = require(ServerScriptService.ServerCode.LobbySystem)
 local LifecycleBase = require(ServerScriptService.ServerCode.ProbeLifecycleBase)
 local LifecycleDependent = require(ServerScriptService.ServerCode.ProbeLifecycleDependent)
 local Trace = require(ServerScriptService.ServerCode.ProbeTrace)
@@ -110,6 +111,9 @@ if only == "S53" then
         if #Players:GetPlayers() ~= 1 then
             protocol.record("S53", "FAIL", string.format("expected exactly one client before mutation; observed=%d", #Players:GetPlayers()))
         else
+        -- Hold the lobby transition during this isolated snapshot test; otherwise
+        -- client 2 would start/reset a real match between Prepare and Collect.
+        Lobby.started = true
         Score.AddScore(3)
         Wave.Spawn()
         local snapshotScore = Score.score
