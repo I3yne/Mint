@@ -2426,7 +2426,7 @@ frame/memory comparison and geometry remain deferred until D115 is implemented.
 
 ## Round 4 one-sitting Studio plan (P, L, M)
 
-**Status:** paste-ready plan only; no Round 4 Studio result is claimed. The current arena still has D115's first-live-enemy targeting, two phases only, and no visual model/HUD. Therefore P's requested spatial shooting, win/lose/restart checklist is not yet testable as specified; do not report it as a pass. Existing S51–S60 provide runtime/lifecycle/measurement coverage described above, but do not cover the new Round 4 requirements. Rojo does not set Script attributes: set them manually again after every connect. Use normal Play sessions for server-only checks and Stop there; do not use Test > Clients and Servers for server-only checks.
+**Status:** recipe only; no Round 4 Studio result is claimed. F1/F2 now implement replicated match phases, server-validated aimed hits, score/wave win/lose/restart, client enemy Parts, player-state views and a code-built HUD. Existing headless acceptance is not real Studio/network/playtest evidence. Rojo does not set Script attributes: set them manually again after every connect. Use normal Play sessions for server-only checks and Stop there; do not use Test > Clients and Servers for server-only checks. Run P, L and M in one sitting after code/probe acceptance, and leave all result fields below blank until the owner runs them.
 
 From a fish shell at the repository root:
 
@@ -2439,23 +2439,44 @@ rojo serve examples/arena/studio.project.json
 
 Connect the Studio Rojo plugin and sync. Open one client at a time because RAM is limited. On the server `ArenaProbe`, set `Only` and `ExpectedClients` by hand after every Rojo reconnect.
 
-### P — two-client human playtest (requested; currently PARTIAL / not implemented)
+### P — two-client playtest and server-authority probe
 
-Set `Only` to `S52` and `ExpectedClients` to `2`; start a local server and add two clients one at a time. S52 verifies the compiled arena path but is not a full gameplay test. Existing actions: aim with the camera and shoot using mouse-button 1 or gamepad R2; the server damages the first living enemy, not the aimed-at enemy. Observe replicated score/wave and cleanup. The game currently has no win/lose/restart flow or built HUD/model; mark those checklist items NOT IMPLEMENTED, not PASS. Expected existing probe line: `RESULT S52: PASS ...` and final `PROBE SUMMARY`; any FAIL must include its reason. Stop the normal Play session.
-
-### L — lifecycle (existing checks only; missing Round 4-specific kick/rejoin/long-shutdown probes)
-
-Set `Only` to `S54` and `ExpectedClients` to `1`; start normal Play. Expected `RESULT S54: PASS yielding base ready before dependent`; then press Stop and capture `RESULT S54-SHUTDOWN: PASS dependent,base`. Record total stop time, any timeout, and any missing output. In a separate normal Play session set `Only` to `S55`; expected `RESULT S55: PASS hooks, delegate, interface is/cast and component traceback`. Existing S54 does not test a handler exceeding `shutdownTimeout`; existing S55 is composition, not kick/rejoin. Do not infer these missing checks.
-
-### M — replication measurements (existing S58, not the requested full Round 4 instrument)
-
-Build release and resync:
+From fish, at the repository root:
 
 ```fish
-$CARGO_TARGET_DIR/debug/mint build examples/arena --mode release
+source tools/env.sh
+cargo build -p mint-cli
+$CARGO_TARGET_DIR/debug/mint build examples/arena --mode debug
+rojo serve examples/arena/studio.project.json
 ```
 
-Set `Only` to `S58` and `ExpectedClients` to `2`; reconnect Rojo, reapply attributes, start normal Play and add clients one at a time. Expected `RESULT S58: PASS clients=2 population=40`; capture the server and both client `S58` / `S58I` lines, including existing KB/s estimate, flush/apply timings, counts and loaded/idle ratio. Record Studio Network stats and whether loaded is above idle; there is no absolute budget. Stop normal Play.
+In Studio connect/sync Rojo, then open a normal Play session and add two clients one at a time. On `ArenaProbe`, reapply `Only="S51"`, `ExpectedClients=2` after each connect. Confirm S51 reports PASS on both clients with score, hitpoint and EnemyView match. Then run a human sequence: aim at an enemy and shoot, clear the wave, observe next wave/score, let an enemy reach the center to lose, then press R to restart. Record what happened, including anything visually or behaviorally odd; do not treat S51/S52 as proof of realistic latency or anti-cheat. Stop the normal Play session before the next part.
+
+Owner result (leave blank):
+- Build/mode:
+- Server summary:
+- Client 1 / Client 2 results:
+- Human play sequence and anomalies:
+
+
+### L — lifecycle (existing shutdown probe plus manual leave/rejoin)
+
+Set `Only="S54"`, `ExpectedClients=1`; run normal Play. Expect `RESULT S54: PASS yielding base ready before dependent`; press Stop and capture `RESULT S54-SHUTDOWN: PASS dependent,base`. Record total stop time. Then run a separate two-client session and have one client leave and rejoin using the same Roblox account where practical; note player-state view/score continuity. This manual observation is not currently represented by a dedicated Studio server-kick or long-Shutdown probe. Do not mark either as passed from headless tests.
+
+Owner result (leave blank):
+- S54 / shutdown output and elapsed time:
+- Leave/rejoin observation:
+- Server-initiated kick and >shutdownTimeout case (not currently probed):
+
+### M — idle versus loaded replication measurement (legacy S58)
+
+Build release and resync with Rojo, reapply `Only="S58"` and `ExpectedClients=2`, then start normal Play and add clients one at a time. S58 is the existing idle/loaded population measurement (40 enemies); it prints operation/byte-rate estimates and flush/apply durations, not a calibrated production bandwidth guarantee. Record server and both client lines, plus Studio Network stats and whether loaded differs from idle. No absolute threshold is a failure condition; large relative cost is a prompt to investigate.
+
+Owner result (leave blank):
+- Build/mode and both client lines:
+- Server S58 / S58I lines:
+- Studio Network stats and observations:
+- Paste-back: full server summary, all client P/L/M lines, exact FAIL reasons, mode and Stop time.
 
 ### Paste back
 
