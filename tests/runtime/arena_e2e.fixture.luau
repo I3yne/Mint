@@ -9,8 +9,21 @@ local function load(path, imports, extras)
     env.require = function(name) return assert(imports[name], tostring(name)) end
     env.task = env.task or { spawn = function(fn, ...) local co = coroutine.create(fn); assert(coroutine.resume(co, ...)); return co end, wait = function() coroutine.yield() end }
     local source = fs.readFile(path)
-    if process.env.MINT_ARENA_CONTROL == "score" and string.find(path, "server/ScoreSystem.luau", 1, true) then
-        local n; source, n = string.gsub(source, "ScoreSystem%.score %+= amount", "ScoreSystem.score += 0"); assert(n == 1)
+    local control = process.env.MINT_ARENA_CONTROL
+    local replacements = {
+        unit = { "if not WaveSystem.playing or not ArenaMath.IsValidDirection(shot.direction, 0.02) then return end", "if not WaveSystem.playing then return end", "server/ArenaRemote.luau" },
+        dead = { "enemy.hp > 0 and ArenaMath.RaySphere", "ArenaMath.RaySphere", "server/ArenaRemote.luau" },
+        range = { "enemy.position, 2, 100)", "enemy.position, 2, 1000)", "server/ArenaRemote.luau" },
+        nan = { "if direction.X ~= direction.X or direction.Y ~= direction.Y or direction.Z ~= direction.Z then return false end", "if false then return false end", "shared/ArenaMath.luau" },
+        origin = { 'hasExactFields(shot, { "direction" })', 'hasExactFields(shot, { "direction", "origin" })', "shared/ArenaRemoteRemotes.luau" },
+        spam = { "rate = 5,", "rate = 6,", "shared/ArenaRemoteRemotes.luau" },
+        score = { "ScoreSystem.score += amount", "ScoreSystem.score += 0", "server/ScoreSystem.luau" },
+    }
+    local mutation = replacements[control]
+    if mutation and string.find(path, mutation[3], 1, true) then
+        local i, j = string.find(source, mutation[1], 1, true)
+        assert(i, "control mutation target missing: " .. control)
+        source = string.sub(source, 1, i - 1) .. mutation[2] .. string.sub(source, j + 1)
     end
     local chunk = assert(loadstring(source))
     setfenv(chunk, setmetatable(env, { __index = getfenv() }))
@@ -25,8 +38,9 @@ end
 local Signal = { new = signal }
 local Maid = { new = function() local connections = {}; return {
     Connect = function(_, event, fn) table.insert(connections, event:Connect(fn)) end,
-    Clean = function() for _, c in connections do c:Disconnect() end end,
-} end }
+        Clean = function() for _, c in connections do c:Disconnect() end end,
+        Destroy = function(self) self:Clean() end,
+    } end }
 local Object = load("runtime/Object.luau", {})
 local Pool = load("runtime/Pool.luau", {})
 local Phase = load(root .. "shared/MatchPhase.luau", {})
@@ -50,6 +64,8 @@ local Scheduler = { configure = function() end, leakReport = function() end,
     register = function(_, _, host, method) return { host = host, method = method } end,
     add = function(batch, instance) batch.host[batch.method](instance, 0.1) end }
 local ArenaMath = load(root .. "shared/ArenaMath.luau", { ["./Mint/Object"] = Object })
+local nan = 0 / 0
+assert(not ArenaMath.IsValidDirection({ X = nan, Y = 0, Z = -1, Magnitude = 1 }, 0.02), "NaN direction is rejected")
 local PlayerPositions = load(root .. "server/PlayerPositions.luau", { ["../shared/Mint/Object"] = Object })
 local shared = { ["../shared/ArenaMath"] = ArenaMath, ["./PlayerPositions"] = PlayerPositions,
     ["../shared/Mint/Object"] = Object, ["../shared/Mint/Pool"] = Pool,
@@ -59,22 +75,27 @@ local shared = { ["../shared/ArenaMath"] = ArenaMath, ["./PlayerPositions"] = Pl
 shared["./Health"] = load(root .. "server/Health.luau", {})
 shared["./Movement"] = load(root .. "server/Movement.luau", {})
 shared["../shared/Damageable"] = load(root .. "shared/Damageable.luau", {})
+shared["./PlayerState"] = load(root .. "server/PlayerState.luau", shared)
 shared["./Enemy"] = load(root .. "server/Enemy.luau", shared)
 shared["./Projectile"] = load(root .. "server/Projectile.luau", shared)
 shared["./ScoreSystem"] = load(root .. "server/ScoreSystem.luau", shared)
 shared["./WaveSystem"] = load(root .. "server/WaveSystem.luau", shared)
 shared["../shared/Shot"] = load(root .. "shared/Shot.luau", {})
 local playerList = {}
-local players = { GetPlayers = function() return playerList end }
+local players = { GetPlayers = function() return playerList end, PlayerAdded = signal(), PlayerRemoving = signal() }
 local lobby = load(root .. "server/LobbySystem.luau", shared, { game = { GetService = function(_, name) assert(name == "Players"); return players end } })
 local controls = load(root .. "server/ArenaRemote.luau", shared)
 server.start({ folder = "MintRemotes", audit = 0 })
-local function connect()
-    local player = { Character = { FindFirstChild = function(_, name)
+local playerStateSystem = load(root .. "server/PlayerStateSystem.luau", {
+    ["./PlayerState"] = shared["./PlayerState"], ["../shared/Mint/Maid"] = Maid,
+}, { game = { GetService = function(_, name) assert(name == "Players"); return players end } })
+local function connect(userId)
+    local player = { UserId = userId or (#playerList + 1), Character = { FindFirstChild = function(_, name)
         assert(name == "HumanoidRootPart")
         return { Position = Vector3.new(0, 0, 0) }
     end } }
     table.insert(playerList, player)
+    players.PlayerAdded:Fire(player)
     local clientRemote = { OnClientEvent = { Connect = function(_, fn) callbacks[player] = fn; return { Disconnect = function() callbacks[player] = nil end } end }, FireServer = function() serverReady(player) end }
     local clientFolder = { FindFirstChild = function() return clientRemote end }
     local clientStorage = { FindFirstChild = function() return clientFolder end }
@@ -89,7 +110,9 @@ local function connect()
     local facadeEnv = { game = { GetService = function() return tree end } }
     local enemy = load(root .. "shared/EnemyReplica.luau", { rep = rep }, facadeEnv)
     local score = load(root .. "shared/ScoreSystemReplica.luau", { rep = rep, phase = Phase }, facadeEnv)
+    local playerState = load(root .. "shared/PlayerStateReplica.luau", { rep = rep }, facadeEnv)
     local imports = { ["../shared/EnemyReplica"] = enemy, ["../shared/ScoreSystemReplica"] = score,
+        ["../shared/PlayerStateReplica"] = playerState,
         ["../shared/Mint/Object"] = Object, ["../shared/Mint/Maid"] = Maid, ["../shared/Mint/Binding"] = binding }
     imports["./EnemyView"] = load(root .. "client/EnemyView.luau", imports)
     local hud = load(root .. "client/Hud.luau", imports)
@@ -122,7 +145,7 @@ local function connect()
     hud.__mint_phase_Startup()
     binding.start()
     rep.start({ folder = "MintRemotes" })
-    return { player = player, rep = rep, binding = binding, enemy = enemy, score = score, hud = hud, input = input, network = network, remotes = remotes }
+    return { player = player, rep = rep, binding = binding, enemy = enemy, score = score, playerState = playerState, hud = hud, input = input, network = network, remotes = remotes }
 end
 local alice = connect()
 lobby.__mint_static_handlers[1].run(0.1)
@@ -130,6 +153,7 @@ assert(not shared["./WaveSystem"].playing and alice.score.phase == "Lobby", "one
 local bob = connect()
 lobby.__mint_static_handlers[1].run(0.1)
 server.flush()
+assert(alice.playerState.count() == 2 and bob.playerState.count() == 2, "join creates one replicated player state per player")
 for _, client in { alice, bob } do
     assert(client.hud.ready and client.hud.wave == 1 and client.score.phase == "Playing", "match starts after two players")
     assert(client.enemy.count() == 1 and #client.binding.liveViews() == 1, "enemy view created")
@@ -144,7 +168,7 @@ alice.network.nextWindow()
 alice.remotes.Shoot({ direction = Vector3.new(0 / 0, 0, -1) })
 assert(enemy.hp == 100, "NaN direction rejected by server")
 -- Out-of-range origin comes from the server's PlayerPositions seam, never the shot.
-alice.player.Character = { FindFirstChild = function() return { Position = Vector3.new(0, 0, -200) } end }
+alice.player.Character = { FindFirstChild = function() return { Position = Vector3.new(0, 0, 200) } end }
 alice.network.nextWindow()
 alice.remotes.Shoot({ direction = Vector3.new(0, 0, -1) })
 assert(enemy.hp == 100, "out-of-range shot rejected")
@@ -163,13 +187,59 @@ alice.network.nextWindow()
 for _ = 1, 5 do alice.input.Shoot:Fire(true) end
 server.flush()
 for _, client in { alice, bob } do
-    assert(client.hud.score == 1 and #client.binding.liveViews() == 0 and client.enemy.count() == 0, "damage and score reach clients")
+    assert(client.hud.score == 1 and client.hud.wave == 2 and client.enemy.count() == 1 and #client.binding.liveViews() == 1, "wave clear starts next wave and replicates score")
 end
-shared["./WaveSystem"].__mint_static_handlers[1].run(10)
+shared["./WaveSystem"].__mint_static_handlers[1].run(0.01)
 server.flush()
 local late = connect()
+server.flush()
 assert(late.hud.ready and late.hud.score == 1 and late.hud.wave == 2 and late.enemy.count() == 1, "late join gets snapshot")
+assert(late.playerState.count() == 3, "late join snapshots every player state; got " .. tostring(late.playerState.count()) .. " server=" .. tostring(#playerStateSystem.states))
+local function stateFor(client, id)
+    for _, replica in ipairs(client.playerState.getAll()) do
+        if replica.userId == id then return replica end
+    end
+    return nil
+end
+local oldReplica = assert(stateFor(alice, alice.player.UserId), "alice state exists on herself")
+local oldReplicaId = oldReplica.Id
+players.PlayerRemoving:Fire(alice.player)
+server.flush()
+for _, client in { alice, bob, late } do
+    assert(client.playerState.count() == 2 and client.playerState.getById(oldReplicaId) == nil, "leave destroys player state for every client")
+end
+local rejoin = connect(alice.player.UserId)
+server.flush()
+assert(rejoin.playerState.count() == 3, "same UserId rejoin creates fresh state snapshot")
+for _, client in { alice, bob, late, rejoin } do
+    local replica = assert(stateFor(client, alice.player.UserId), "rejoined state visible on every client")
+    assert(replica.Id ~= oldReplicaId and replica.score == 0 and replica.alive, "rejoin state is a clean new object")
+end
+local function clearWave()
+    alice.network.nextWindow()
+    for _ = 1, 5 do alice.input.Shoot:Fire(true) end
+    alice.network.nextWindow()
+    for _ = 1, 5 do alice.input.Shoot:Fire(true) end
+    server.flush()
+end
+clearWave()
+assert(shared["./ScoreSystem"].score == 2 and shared["./ScoreSystem"].phase == "Playing" and shared["./ScoreSystem"].wave == 3, "second clear advances to final wave")
+clearWave()
+assert(shared["./ScoreSystem"].phase == "Won" and shared["./ScoreSystem"].score == 3 and not shared["./WaveSystem"].playing, "all waves cleared wins match")
+server.flush()
+for _, client in { alice, bob, late, rejoin } do assert(client.score.phase == "Won" and client.enemy.count() == 0, "win reaches all clients and clears views") end
+alice.network.nextWindow()
+alice.remotes.Restart()
+assert(shared["./ScoreSystem"].phase == "Playing" and shared["./ScoreSystem"].wave == 1 and shared["./ScoreSystem"].score == 0, "won match restarts cleanly")
+local current = shared["./WaveSystem"].enemies[1]
+current:SetPosition(Vector3.new(0, 0, 0))
+shared["./WaveSystem"].__mint_static_handlers[1].run(0.01)
+assert(shared["./ScoreSystem"].phase == "Lost" and not shared["./WaveSystem"].playing, "enemy reaching center loses match")
+alice.network.nextWindow()
+alice.remotes.Restart()
+assert(shared["./ScoreSystem"].phase == "Playing" and shared["./ScoreSystem"].wave == 1, "lost match restarts cleanly")
 shared["./WaveSystem"].__mint_phase_Shutdown()
 server.flush()
-for _, client in { alice, bob, late } do assert(client.enemy.count() == 0 and #client.binding.liveViews() == 0, "shutdown cleans views") end
-print("arena server, two clients and late join passed")
+for _, client in { alice, bob, late, rejoin } do assert(client.enemy.count() == 0 and #client.binding.liveViews() == 0, "shutdown cleans views") end
+playerStateSystem.__mint_phase_Shutdown()
+print("arena server, two clients, late join, leave/rejoin, win, loss and restart passed")
