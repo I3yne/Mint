@@ -1614,9 +1614,10 @@ control, omitted-final-sample, no-churn and missing-cleanup mutations. The owner
 observed flat data in the original run; the **corrected verdict has only been
 verified headlessly**, and no new Studio run is claimed.
 
-## D121 — Round 4 scope boundary and honest owner handoff
+## D121 — SUPERSEDED: Round 4 scope boundary and owner handoff
 
 - Question: Can the current Round 3 arena satisfy the Round 4 playable-game acceptance without implementing and validating a substantial new server simulation, client rendering/UI, player lifecycle model, and matching probe harness?
-- Choice: Do not claim those features or substitute the existing first-live-enemy skeleton as gameplay. For this run, keep the existing arena behavior and current S51–S60 harness intact, publish P/L/M recipes that explicitly identify missing coverage, and defer the unimplemented F1–F4 Round 4 requirements rather than writing untested Studio scripts or unsafe gameplay code. F0 housekeeping and F5 headless closeout are completed; F1–F4 are not accepted as done.
+- Choice (rejected and superseded): The earlier closeout deferred F1–F4. That choice violated Round 4's required continuous implementation. F5 is reopened and F1–F4 are mandatory; implement a deliberately simple deterministic version where full game fidelity is hard, and list only refinements as Deferred / simplified. No milestone may be skipped.
 - Reason: The current generated game is a D115 skeleton; its probes cannot prove hit geometry, match outcomes, player rejoin, new lifecycle paths, or the requested measurement scenarios. The Lune runtime cannot model Parts/raycast and Studio is owner-only. Pretending the old probes establish these requirements would be misleading.
-- How to flip: Implement the server-authoritative simulation and its deterministic debug/release mock-client suite, then views/HUD/Input/effects with both analyzers, language-limit fixes, and lockstep Rojo probes before claiming F1–F4.
+- Superseded by the user's rejection: F1–F4 are being implemented in sequence and F5 remains reopened until the full gate passes.
+- How to flip: Not applicable; this decision is superseded.
