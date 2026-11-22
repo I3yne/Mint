@@ -2461,7 +2461,7 @@ Owner result (leave blank):
 
 ### L — lifecycle (existing shutdown probe plus manual leave/rejoin)
 
-Set `Only="S54"`, `ExpectedClients=1`; run normal Play. Expect `RESULT S54: PASS yielding base ready before dependent`; press Stop and capture `RESULT S54-SHUTDOWN: PASS dependent,base`. Record total stop time. Then run a separate two-client session and have one client leave and rejoin using the same Roblox account where practical; note player-state view/score continuity. This manual observation is not currently represented by a dedicated Studio server-kick or long-Shutdown probe. Do not mark either as passed from headless tests.
+Set `Only="L"`, `ExpectedClients=1`; run normal Play. L runs S54; expect `RESULT S54: PASS yielding base ready before dependent`; press Stop and capture `RESULT S54-SHUTDOWN: PASS dependent,base`. Record total stop time. In a separate two-client normal Play session, use the Studio server command bar to run `game:GetService("Players"):GetPlayers()[1]:Kick("Round 4 lifecycle probe")`, then reconnect the same account. Observe server removal/rejoin and player-state view/score; this is a human check, not a synthesized pass. The existing L protocol covers dependency-ordered shutdown; the Lune `system_shutdown.test.luau` covers the timed-out handler and warning. To observe the same API in Studio's server command bar, run `local Mint = require(game:GetService("ReplicatedStorage").SharedContent.Mint.Mint); print("L shutdown returned", Mint.runSystemShutdown({ { { name = "ProbeLong", run = function() task.wait(3) end } } }, 1))`; expect a timeout warning naming ProbeLong and `false`. This direct API check does not substitute for BindToClose integration. Keep Play in normal mode, not Test > Clients and Servers.
 
 Owner result (leave blank):
 - S54 / shutdown output and elapsed time:
@@ -2470,7 +2470,7 @@ Owner result (leave blank):
 
 ### M — idle versus loaded replication measurement (legacy S58)
 
-Build release and resync with Rojo, reapply `Only="S58"` and `ExpectedClients=2`, then start normal Play and add clients one at a time. S58 is the existing idle/loaded population measurement (40 enemies); it prints operation/byte-rate estimates and flush/apply durations, not a calibrated production bandwidth guarantee. Record server and both client lines, plus Studio Network stats and whether loaded differs from idle. No absolute threshold is a failure condition; large relative cost is a prompt to investigate.
+Build release and resync with Rojo, reapply `Only="M"` and `ExpectedClients=2`, then start normal Play and add clients one at a time. M runs the S58/S58I existing idle/loaded population measurement (40 enemies); it prints operation/byte-rate estimates and flush/apply durations, not a calibrated production bandwidth guarantee. Record server and both client lines, plus Studio Network stats and whether loaded differs from idle. No absolute threshold is a failure condition; large relative cost is a prompt to investigate.
 
 Owner result (leave blank):
 - Build/mode and both client lines:
