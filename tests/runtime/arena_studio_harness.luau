@@ -503,9 +503,25 @@ local function makeEnv(world, inst)
             return type(value)
         end,
         Enum = { UserInputType = { MouseButton1 = "mouse", None = "none" }, KeyCode = { ButtonR2 = "r2", ButtonY = "y", R = "r" }, UserInputState = { Begin = "begin", End = "end", Cancel = "cancel" }, ContextActionResult = { Sink = "sink" } },
+        Enum = {
+            PartType = { Ball = "Ball" },
+            TextXAlignment = { Left = "Left" },
+            UserInputType = { MouseButton1 = "mouse", None = "none" },
+            KeyCode = { ButtonR2 = "r2", ButtonY = "y", R = "r" },
+            UserInputState = { Begin = "begin", End = "end", Cancel = "cancel" },
+            ContextActionResult = { Sink = "sink" },
+        },
         Vector3 = {
             new = function(x, y, z)
-                return { X = x, Y = y, Z = z }
+                local value = { X = x, Y = y, Z = z }
+                function value:Lerp(target, alpha)
+                    return self + (target - self) * alpha
+                end
+                return setmetatable(value, {
+                    __add = function(a, b) return env.Vector3.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
+                    __sub = function(a, b) return env.Vector3.new(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end,
+                    __mul = function(a, b) if type(a) == "number" then a, b = b, a end; return env.Vector3.new(a.X * b, a.Y * b, a.Z * b) end,
+                })
             end,
         },
         Instance = {
@@ -551,6 +567,7 @@ local clients = {}
 local function newPlayer(index)
     local attributes = {}
     local player = { Name = "Player" .. index, UserId = index, attributes = attributes }
+    player.PlayerGui = newInstance("PlayerGui", "PlayerGui")
     function player.GetAttribute(_self, name)
         return attributes[name]
     end
