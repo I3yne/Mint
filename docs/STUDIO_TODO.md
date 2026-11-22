@@ -2450,7 +2450,7 @@ $CARGO_TARGET_DIR/debug/mint build examples/arena --mode debug
 rojo serve examples/arena/studio.project.json
 ```
 
-In Studio connect/sync Rojo, then open a normal Play session and add two clients one at a time. On `ArenaProbe`, reapply `Only="S51"`, `ExpectedClients=2` after each connect. Confirm S51 reports PASS on both clients with score, hitpoint and EnemyView match. Then run a human sequence: aim at an enemy and shoot, clear the wave, observe next wave/score, let an enemy reach the center to lose, then press R to restart. Record what happened, including anything visually or behaviorally odd; do not treat S51/S52 as proof of realistic latency or anti-cheat. Stop the normal Play session before the next part.
+In Studio connect/sync Rojo, then open a normal Play session and add two clients one at a time. On `ArenaProbe`, reapply `Only="P"`, `ExpectedClients=2` after each connect. P runs S51 (server-owned hit changes score/HP and both client views) then S52 (destroy cleanup), each lockstep and reported by both clients. Confirm both lines PASS. Then run a human sequence: aim at an enemy and shoot, clear the wave, observe next wave/score, let an enemy reach the center to lose, then press R to restart. Record what happened, including anything visually or behaviorally odd; do not treat S51/S52 as proof of realistic latency or anti-cheat. Stop the normal Play session before the next part.
 
 Owner result (leave blank):
 - Build/mode:
