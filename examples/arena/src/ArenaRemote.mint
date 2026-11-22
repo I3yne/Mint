@@ -14,11 +14,16 @@ static func Shoot(player: Player, shot: Shot)
                 ScoreSystem.AddScore(1)
                 table.remove(WaveSystem.enemies, index)
                 enemy:Destroy()
+                WaveSystem.WaveCleared()
             end
             break
         end
     end
     projectile:Destroy()
+end
+@remote(rate = 1, window = 2)
+static func Restart(player: Player)
+    WaveSystem.RestartMatch()
 end
 @remote(rate = 1, window = 2)
 static func Respawn(player: Player)
