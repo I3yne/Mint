@@ -5,6 +5,7 @@ local Vector3 = require("@lune/roblox").Vector3
 local root = assert(process.env.MINT_ARENA_ROOT) .. "/out/"
 local function load(path, imports, extras)
     local env = extras or {}
+    env.Vector3 = Vector3
     env.require = function(name) return assert(imports[name], tostring(name)) end
     env.task = env.task or { spawn = function(fn, ...) local co = coroutine.create(fn); assert(coroutine.resume(co, ...)); return co end, wait = function() coroutine.yield() end }
     local source = fs.readFile(path)
@@ -48,7 +49,10 @@ local Mint = load("runtime/Mint.luau", { Signal = Signal }, { script = { Parent 
 local Scheduler = { configure = function() end, leakReport = function() end,
     register = function(_, _, host, method) return { host = host, method = method } end,
     add = function(batch, instance) batch.host[batch.method](instance, 0.1) end }
-local shared = { ["../shared/Mint/Object"] = Object, ["../shared/Mint/Pool"] = Pool,
+local ArenaMath = load(root .. "shared/ArenaMath.luau", { ["./Mint/Object"] = Object })
+local PlayerPositions = load(root .. "server/PlayerPositions.luau", { ["../shared/Mint/Object"] = Object })
+local shared = { ["../shared/ArenaMath"] = ArenaMath, ["./PlayerPositions"] = PlayerPositions,
+    ["../shared/Mint/Object"] = Object, ["../shared/Mint/Pool"] = Pool,
     ["../shared/Mint/Mint"] = Mint, ["../shared/Mint/Replication"] = server,
     ["../shared/Mint/Signal"] = Signal, ["../shared/Mint/Scheduler"] = Scheduler,
     ["../shared/Mint/MintSchedule"] = {}, ["../shared/MatchPhase"] = Phase }
@@ -66,7 +70,10 @@ local lobby = load(root .. "server/LobbySystem.luau", shared, { game = { GetServ
 local controls = load(root .. "server/ArenaRemote.luau", shared)
 server.start({ folder = "MintRemotes", audit = 0 })
 local function connect()
-    local player = {}
+    local player = { Character = { FindFirstChild = function(_, name)
+        assert(name == "HumanoidRootPart")
+        return { Position = Vector3.new(0, 0, 0) }
+    end } }
     table.insert(playerList, player)
     local clientRemote = { OnClientEvent = { Connect = function(_, fn) callbacks[player] = fn; return { Disconnect = function() callbacks[player] = nil end } end }, FireServer = function() serverReady(player) end }
     local clientFolder = { FindFirstChild = function() return clientRemote end }
@@ -127,7 +134,28 @@ for _, client in { alice, bob } do
     assert(client.hud.ready and client.hud.wave == 1 and client.score.phase == "Playing", "match starts after two players")
     assert(client.enemy.count() == 1 and #client.binding.liveViews() == 1, "enemy view created")
 end
+local enemy = shared["./WaveSystem"].enemies[1]
 assert(not alice.remotes.Shoot({ direction = "bad" }), "generated validator rejects invalid shot")
+assert(not alice.remotes.Shoot({ direction = Vector3.new(0, 0, -1), origin = Vector3.new(0, 0, 0) }), "origin is not an accepted client field")
+alice.network.nextWindow()
+alice.remotes.Shoot({ direction = Vector3.new(0, 0, -2) })
+assert(enemy.hp == 100, "non-unit direction rejected by server")
+alice.network.nextWindow()
+alice.remotes.Shoot({ direction = Vector3.new(0 / 0, 0, -1) })
+assert(enemy.hp == 100, "NaN direction rejected by server")
+-- Out-of-range origin comes from the server's PlayerPositions seam, never the shot.
+alice.player.Character = { FindFirstChild = function() return { Position = Vector3.new(0, 0, -200) } end }
+alice.network.nextWindow()
+alice.remotes.Shoot({ direction = Vector3.new(0, 0, -1) })
+assert(enemy.hp == 100, "out-of-range shot rejected")
+alice.player.Character = { FindFirstChild = function() return { Position = Vector3.new(0, 0, 0) } end }
+enemy:SetHp(0)
+alice.network.nextWindow()
+alice.remotes.Shoot({ direction = Vector3.new(0, 0, -1) })
+assert(enemy.hp == 0, "dead enemy hp changed: " .. tostring(enemy.hp))
+assert(alice.hud.score == 0, "dead enemy awarded score: " .. tostring(alice.hud.score))
+enemy:SetHp(100)
+alice.network.nextWindow()
 for _ = 1, 5 do alice.input.Shoot:Fire(true) end
 alice.input.Shoot:Fire(true) -- exceeds five shots per window
 assert(shared["./WaveSystem"].enemies[1].hp == 50, "shot rate limit blocks excess")

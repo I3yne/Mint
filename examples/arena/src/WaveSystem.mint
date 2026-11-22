@@ -7,7 +7,7 @@ var playing: boolean = false
 var automatic: boolean = true
 func Spawn()
     local enemy = Enemy.new()
-    enemy:SetPosition(Vector3.new((#enemies + 1) * 5, 0, 0))
+    enemy:SetPosition(Vector3.new(0, 0, -((#enemies + 1) * 5)))
     table.insert(enemies, enemy)
 end
 func RemoveFirst()
