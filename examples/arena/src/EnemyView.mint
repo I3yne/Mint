@@ -20,7 +20,14 @@ on target.HpChanged(new: number, old: number)
 end
 on Heartbeat(dt: number)
     if visual then
-        visual.Position = visual.Position:Lerp(target.position, math.min(dt * 12, 1))
+        local current = visual.Position
+        local destination = target.position
+        local alpha = math.min(dt * 12, 1)
+        visual.Position = Vector3.new(
+            current.X + (destination.X - current.X) * alpha,
+            current.Y + (destination.Y - current.Y) * alpha,
+            current.Z + (destination.Z - current.Z) * alpha
+        )
     end
 end
 func _destroy()
