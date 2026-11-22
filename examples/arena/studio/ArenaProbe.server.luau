@@ -137,7 +137,7 @@ if only == "S53" then
         end
     end
 end
-if only == "" or only == "P" or only == "S51" or only == "S52" or only == "S56" or only == "S58" or only == "S59" then protocol.awaitClients() end
+if only == "" or only == "P" or only == "S51" or only == "S52" or only == "S56" or only == "M" or only == "S58" or only == "S59" then protocol.awaitClients() end
 if only == "" or only == "P" or only == "S51" then
     local target = Score.score + 1
     protocol.run({
@@ -201,7 +201,7 @@ if only == "" or only == "S56" then
         end,
     })
 end
-if only == "" or only == "S58" then
+if only == "" or only == "M" or only == "S58" then
     protocol.run({
         id = "S58I", needsClients = true,
         prepare = function() Wave.SetAutomatic(false); Wave.Reset() end,
