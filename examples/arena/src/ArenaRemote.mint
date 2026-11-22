@@ -12,6 +12,7 @@ static func Shoot(player: Player, shot: Shot)
             enemy:Damage(projectile.damage)
             if enemy.hp <= 0 then
                 ScoreSystem.AddScore(1)
+                PlayerStateSystem.Award(player.UserId, 1)
                 table.remove(WaveSystem.enemies, index)
                 enemy:Destroy()
                 WaveSystem.WaveCleared()

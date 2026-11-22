@@ -1,13 +1,32 @@
 -- Run generated arena modules against one server and independent mock clients.
 local fs = require("@lune/fs")
 local process = require("@lune/process")
+local task = require("@lune/task")
 local Vector3 = require("@lune/roblox").Vector3
+local createdParts = {}
+local Instance = { new = function(className)
+    local part = { ClassName = className, Destroyed = false, Destroy = function(self) self.Destroyed = true end }
+    table.insert(createdParts, part)
+    return part
+end }
+local DefaultPlayerGui = {}
+local DefaultLocalPlayer = { PlayerGui = DefaultPlayerGui }
+function DefaultLocalPlayer:WaitForChild(name) assert(name == "PlayerGui"); return self.PlayerGui end
+local DefaultPlayers = { LocalPlayer = DefaultLocalPlayer }
+local DefaultEnum = { PartType = { Ball = "Ball" }, TextXAlignment = { Left = "Left" }, UserInputType = { MouseButton1 = "mouse" }, KeyCode = { ButtonR2 = "r2", R = "r", ButtonY = "y" } }
 local root = assert(process.env.MINT_ARENA_ROOT) .. "/out/"
 local function load(path, imports, extras)
     local env = extras or {}
     env.Vector3 = Vector3
+    env.Instance = Instance
+    env.workspace = env.workspace or {}
+    env.Enum = env.Enum or DefaultEnum
+    env.UDim2 = env.UDim2 or { new = function(...) return table.pack(...) end }
+    env.Color3 = env.Color3 or { new = function(...) return table.pack(...) end }
+    env.game = env.game or { GetService = function(_, name) if name == "Players" then return DefaultPlayers end; return {} end }
     env.require = function(name) return assert(imports[name], tostring(name)) end
     env.task = env.task or { spawn = function(fn, ...) local co = coroutine.create(fn); assert(coroutine.resume(co, ...)); return co end, wait = function() coroutine.yield() end }
+    env.task.delay = env.task.delay or function(_, fn) fn() end
     local source = fs.readFile(path)
     local control = process.env.MINT_ARENA_CONTROL
     local replacements = {
@@ -60,9 +79,11 @@ local function replication(services)
 end
 local server = replication(serverServices)
 local Mint = load("runtime/Mint.luau", { Signal = Signal }, { script = { Parent = { Signal = "Signal" } } })
+local scheduledBatches = {}
 local Scheduler = { configure = function() end, leakReport = function() end,
-    register = function(_, _, host, method) return { host = host, method = method } end,
-    add = function(batch, instance) batch.host[batch.method](instance, 0.1) end }
+    register = function(event, _, host, method) local batch = { event = event, host = host, method = method, instances = {} }; table.insert(scheduledBatches, batch); return batch end,
+    add = function(batch, instance) batch.host[batch.method](instance, 0.1); table.insert(batch.instances, instance) end,
+    tick = function(event, dt) for _, batch in scheduledBatches do if batch.event == event then for _, instance in batch.instances do if not instance.__destroyed then batch.host[batch.method](instance, dt) end end end end end }
 local ArenaMath = load(root .. "shared/ArenaMath.luau", { ["./Mint/Object"] = Object })
 local nan = 0 / 0
 assert(not ArenaMath.IsValidDirection({ X = nan, Y = 0, Z = -1, Magnitude = 1 }, 0.02), "NaN direction is rejected")
@@ -83,12 +104,13 @@ shared["./WaveSystem"] = load(root .. "server/WaveSystem.luau", shared)
 shared["../shared/Shot"] = load(root .. "shared/Shot.luau", {})
 local playerList = {}
 local players = { GetPlayers = function() return playerList end, PlayerAdded = signal(), PlayerRemoving = signal() }
-local lobby = load(root .. "server/LobbySystem.luau", shared, { game = { GetService = function(_, name) assert(name == "Players"); return players end } })
-local controls = load(root .. "server/ArenaRemote.luau", shared)
-server.start({ folder = "MintRemotes", audit = 0 })
 local playerStateSystem = load(root .. "server/PlayerStateSystem.luau", {
     ["./PlayerState"] = shared["./PlayerState"], ["../shared/Mint/Maid"] = Maid,
 }, { game = { GetService = function(_, name) assert(name == "Players"); return players end } })
+shared["./PlayerStateSystem"] = playerStateSystem
+local lobby = load(root .. "server/LobbySystem.luau", shared, { game = { GetService = function(_, name) assert(name == "Players"); return players end } })
+local controls = load(root .. "server/ArenaRemote.luau", shared)
+server.start({ folder = "MintRemotes", audit = 0 })
 local function connect(userId)
     local player = { UserId = userId or (#playerList + 1), Character = { FindFirstChild = function(_, name)
         assert(name == "HumanoidRootPart")
@@ -111,12 +133,18 @@ local function connect(userId)
     local enemy = load(root .. "shared/EnemyReplica.luau", { rep = rep }, facadeEnv)
     local score = load(root .. "shared/ScoreSystemReplica.luau", { rep = rep, phase = Phase }, facadeEnv)
     local playerState = load(root .. "shared/PlayerStateReplica.luau", { rep = rep }, facadeEnv)
-    local imports = { ["../shared/EnemyReplica"] = enemy, ["../shared/ScoreSystemReplica"] = score,
+    local imports = { ["../shared/EnemyReplica"] = enemy, ["../shared/ScoreSystemReplica"] = score, ["../shared/MatchPhase"] = Phase,
         ["../shared/PlayerStateReplica"] = playerState,
-        ["../shared/Mint/Object"] = Object, ["../shared/Mint/Maid"] = Maid, ["../shared/Mint/Binding"] = binding }
-    imports["./EnemyView"] = load(root .. "client/EnemyView.luau", imports)
+        ["../shared/Mint/Object"] = Object, ["../shared/Mint/Maid"] = Maid, ["../shared/Mint/Binding"] = binding,
+        ["../shared/Mint/Scheduler"] = Scheduler, ["../shared/Mint/MintSchedule"] = {}, ["../shared/Mint/Mint"] = Mint,
+        ["../shared/Mint/Pool"] = Pool }
+    local enemyViewClass = load(root .. "client/EnemyView.luau", imports)
+    imports["./EnemyView"] = enemyViewClass
+    imports["./PlayerStateView"] = load(root .. "client/PlayerStateView.luau", imports)
+    local clientEffectClass = load(root .. "client/ClientEffect.luau", imports)
+    imports["./ClientEffect"] = clientEffectClass
     local hud = load(root .. "client/Hud.luau", imports)
-    local input = { Shoot = signal(), Respawn = signal(), bind = function() end }
+    local input = { Shoot = signal(), Restart = signal(), Respawn = signal(), bind = function() end }
     imports["./Mint/Input"] = input
     -- Exercise the generated remote spec and validator through a mock transport.
     -- Net's actual transport/rate implementation is covered separately by its runtime suite.
@@ -139,15 +167,25 @@ local function connect(userId)
     imports["../shared/ArenaRemoteRemotes"] = remotes
     local inputSystem = load(root .. "client/ArenaInput.luau", imports, {
         Enum = { UserInputType = { MouseButton1 = "mouse" }, KeyCode = { ButtonR2 = "r2", R = "r", ButtonY = "y" } },
-        workspace = { CurrentCamera = { CFrame = { LookVector = Vector3.new(0, 0, -1) } } },
+        workspace = { CurrentCamera = { CFrame = { LookVector = Vector3.new(0, 0, -1), Position = Vector3.new(0, 0, 0) } } },
     })
     inputSystem.__mint_phase_Startup()
     hud.__mint_phase_Startup()
     binding.start()
     rep.start({ folder = "MintRemotes" })
-    return { player = player, rep = rep, binding = binding, enemy = enemy, score = score, playerState = playerState, hud = hud, input = input, network = network, remotes = remotes }
+    return { player = player, rep = rep, binding = binding, enemy = enemy, score = score, playerState = playerState, enemyViewClass = enemyViewClass, clientEffectClass = clientEffectClass, hud = hud, input = input, network = network, remotes = remotes }
 end
 local alice = connect()
+local function enemyViews(client)
+    local result = {}
+    for _, view in ipairs(client.binding.liveViews()) do if client.enemyViewClass.is(view) then table.insert(result, view) end end
+    return result
+end
+local function playerStateViews(client)
+    local result = {}
+    for _, view in ipairs(client.binding.liveViews()) do if not client.enemyViewClass.is(view) then table.insert(result, view) end end
+    return result
+end
 lobby.__mint_static_handlers[1].run(0.1)
 assert(not shared["./WaveSystem"].playing and alice.score.phase == "Lobby", "one player stays in lobby")
 local bob = connect()
@@ -156,9 +194,30 @@ server.flush()
 assert(alice.playerState.count() == 2 and bob.playerState.count() == 2, "join creates one replicated player state per player")
 for _, client in { alice, bob } do
     assert(client.hud.ready and client.hud.wave == 1 and client.score.phase == "Playing", "match starts after two players")
-    assert(client.enemy.count() == 1 and #client.binding.liveViews() == 1, "enemy view created")
+    assert(client.hud.screen and client.hud.scoreLabel and client.hud.waveLabel and client.hud.phaseLabel and string.find(client.hud.phaseLabel.Text, "Playing", 1, true), "code-built HUD displays match state")
+    assert(client.enemy.count() == 1 and #enemyViews(client) == 1 and #playerStateViews(client) == 2, "enemy Part view and per-player state views created")
+    assert(enemyViews(client)[1].visual and enemyViews(client)[1].visual.ClassName == "Part", "enemy binding constructs a Part")
 end
 local enemy = shared["./WaveSystem"].enemies[1]
+local firstView = enemyViews(alice)[1]
+local firstPart = firstView.visual
+local startX = firstPart.Position.X
+enemy:SetPosition(Vector3.new(10, 0, -5))
+task.wait(0.08)
+server.flush()
+Scheduler.tick("Heartbeat", 0.01)
+assert(firstPart.Position.X > startX and firstPart.Position.X < 10, "client Part interpolates toward replicated position")
+enemy:SetPosition(Vector3.new(0, 0, -5))
+task.wait(0.08)
+server.flush()
+Scheduler.tick("Heartbeat", 0.01)
+local beforeEffectEnemyHp = enemy.hp
+local beforeEffectScore = shared["./ScoreSystem"].score
+local isolatedEffect = alice.clientEffectClass.new()
+isolatedEffect:Play(Vector3.new(0, 0, 0), Vector3.new(0, 0, -1))
+assert(enemy.hp == beforeEffectEnemyHp and shared["./ScoreSystem"].score == beforeEffectScore, "client effect cannot mutate replicated server state")
+assert(#alice.enemy.getAll() == 1 and firstPart and firstPart.ClassName == "Part", "client effect is local-only while view remains")
+assert(alice.clientEffectClass.__pool:Available() >= 1, "client effect object returns to its pool")
 assert(not alice.remotes.Shoot({ direction = "bad" }), "generated validator rejects invalid shot")
 assert(not alice.remotes.Shoot({ direction = Vector3.new(0, 0, -1), origin = Vector3.new(0, 0, 0) }), "origin is not an accepted client field")
 alice.network.nextWindow()
@@ -187,7 +246,8 @@ alice.network.nextWindow()
 for _ = 1, 5 do alice.input.Shoot:Fire(true) end
 server.flush()
 for _, client in { alice, bob } do
-    assert(client.hud.score == 1 and client.hud.wave == 2 and client.enemy.count() == 1 and #client.binding.liveViews() == 1, "wave clear starts next wave and replicates score")
+    assert(client.hud.score == 1 and client.hud.wave == 2 and client.enemy.count() == 1 and #enemyViews(client) == 1 and #playerStateViews(client) == 2, "wave clear starts next wave and replicates score")
+    assert(firstPart.Destroyed, "destroying enemy cleans its client Part")
 end
 shared["./WaveSystem"].__mint_static_handlers[1].run(0.01)
 server.flush()
@@ -198,6 +258,12 @@ assert(late.playerState.count() == 3, "late join snapshots every player state; g
 local function stateFor(client, id)
     for _, replica in ipairs(client.playerState.getAll()) do
         if replica.userId == id then return replica end
+    end
+    return nil
+end
+local function stateViewFor(client, id)
+    for _, view in ipairs(playerStateViews(client)) do
+        if view.target.userId == id then return view end
     end
     return nil
 end
@@ -227,19 +293,23 @@ assert(shared["./ScoreSystem"].score == 2 and shared["./ScoreSystem"].phase == "
 clearWave()
 assert(shared["./ScoreSystem"].phase == "Won" and shared["./ScoreSystem"].score == 3 and not shared["./WaveSystem"].playing, "all waves cleared wins match")
 server.flush()
-for _, client in { alice, bob, late, rejoin } do assert(client.score.phase == "Won" and client.enemy.count() == 0, "win reaches all clients and clears views") end
+for _, client in { alice, bob, late, rejoin } do
+    assert(client.score.phase == "Won" and client.enemy.count() == 0 and #enemyViews(client) == 0, "win reaches all clients and clears enemy views")
+    local stateView = assert(stateViewFor(client, alice.player.UserId), "rejoined player state view remains on each client")
+    assert(stateView.displayedScore == 2 and stateView.target.score == 2, "per-player score view follows replicated changes after clean rejoin")
+end
 alice.network.nextWindow()
-alice.remotes.Restart()
+alice.input.Restart:Fire(true)
 assert(shared["./ScoreSystem"].phase == "Playing" and shared["./ScoreSystem"].wave == 1 and shared["./ScoreSystem"].score == 0, "won match restarts cleanly")
 local current = shared["./WaveSystem"].enemies[1]
 current:SetPosition(Vector3.new(0, 0, 0))
 shared["./WaveSystem"].__mint_static_handlers[1].run(0.01)
 assert(shared["./ScoreSystem"].phase == "Lost" and not shared["./WaveSystem"].playing, "enemy reaching center loses match")
 alice.network.nextWindow()
-alice.remotes.Restart()
+alice.input.Restart:Fire(true)
 assert(shared["./ScoreSystem"].phase == "Playing" and shared["./ScoreSystem"].wave == 1, "lost match restarts cleanly")
 shared["./WaveSystem"].__mint_phase_Shutdown()
+playerStateSystem.__mint_phase_Shutdown()
 server.flush()
 for _, client in { alice, bob, late, rejoin } do assert(client.enemy.count() == 0 and #client.binding.liveViews() == 0, "shutdown cleans views") end
-playerStateSystem.__mint_phase_Shutdown()
 print("arena server, two clients, late join, leave/rejoin, win, loss and restart passed")

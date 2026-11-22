@@ -9,6 +9,10 @@ func Find(userId: number): PlayerState?
     end
     return nil
 end
+func Award(userId: number, amount: number)
+    local state = Find(userId)
+    if state then state:AddScore(amount) end
+end
 on Players.PlayerAdded(player: Player)
     local old = Find(player.UserId)
     if old then old:Destroy() end
