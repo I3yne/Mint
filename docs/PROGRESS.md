@@ -1,8 +1,8 @@
 # Progress
 
-## Exact resume — F5 step 1/4; reconcile Round 4 plan/deferred notes before the final gate
-- F1–F4 headless acceptance complete: arena debug/release e2e, required negative cases, P/L/M lockstep probes, mutation controls, Rojo and both analyzers passed. F2, F3 and F4 each ran `check-all.sh` once and passed. F3 audited D109–D119; no language limitation blocked the actual arena surface, so no unrelated compiler feature was broadened. S53's stale all-bindings-equal-enemies assertion was corrected. Real Studio/Vinegar/client timing/human playtest have not been run; results stay blank in `STUDIO_TODO.md`.
-- F5 checklist: [ ] 1 reconcile plan, README, D115 and deferred notes against delivered features; [ ] 2 verify owner fish/Vinegar P/L/M recipe and preserve blank result fields; [ ] 3 run focused final diff/document checks and confirm all sub-checklists ticked; [ ] 4 run final `scripts/check-all.sh`, record exact result and push. Next: inspect README and round plan wording for stale D115 claims.
+## Exact resume — F5 step 4/4; run final `scripts/check-all.sh`, then record and push result
+- F1–F4 headless acceptance complete: arena debug/release e2e, required negative cases, P/L/M lockstep probes, mutation controls, Rojo and both analyzers passed. F2, F3 and F4 each ran `check-all.sh` once and passed. F3 audited D109–D119; no language limitation blocked the arena surface. S53's stale all-bindings-equal-enemies assertion was corrected. Real Studio/Vinegar/client timing/human playtest have not run; result fields stay blank in `STUDIO_TODO.md`.
+- F5 checklist: [x] 1 reconcile plan, README, D115 and deferred notes; [x] 2 verify fish/Vinegar P/L/M recipe and keep owner result fields blank; [x] 3 `git diff --check` clean and milestone checklists recorded; [ ] 4 run final `scripts/check-all.sh`, record exact result and push. Next: run final gate.
 
 ### Deferred / simplified
 - Server hit checks use the intentionally small math ray/sphere model and PlayerPositions seam; this is not production anti-cheat or real physics/line-of-sight. Enemy parts, HUD and tracer are code-built, no asset/UI framework.
