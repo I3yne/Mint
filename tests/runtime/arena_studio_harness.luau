@@ -515,13 +515,15 @@ local function makeEnv(world, inst)
             new = function(x, y, z)
                 local value = { X = x, Y = y, Z = z }
                 function value:Lerp(target, alpha)
-                    return self + (target - self) * alpha
+                    return setmetatable({ X = self.X + (target.X - self.X) * alpha, Y = self.Y + (target.Y - self.Y) * alpha, Z = self.Z + (target.Z - self.Z) * alpha }, getmetatable(self))
                 end
-                return setmetatable(value, {
-                    __add = function(a, b) return env.Vector3.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z) end,
-                    __sub = function(a, b) return env.Vector3.new(a.X - b.X, a.Y - b.Y, a.Z - b.Z) end,
-                    __mul = function(a, b) if type(a) == "number" then a, b = b, a end; return env.Vector3.new(a.X * b, a.Y * b, a.Z * b) end,
-                })
+                local mt
+                mt = {
+                    __add = function(a, b) return setmetatable({ X = a.X + b.X, Y = a.Y + b.Y, Z = a.Z + b.Z }, mt) end,
+                    __sub = function(a, b) return setmetatable({ X = a.X - b.X, Y = a.Y - b.Y, Z = a.Z - b.Z }, mt) end,
+                    __mul = function(a, b) if type(a) == "number" then a, b = b, a end; return setmetatable({ X = a.X * b, Y = a.Y * b, Z = a.Z * b }, mt) end,
+                }
+                return setmetatable(value, mt)
             end,
         },
         Instance = {
@@ -568,6 +570,10 @@ local function newPlayer(index)
     local attributes = {}
     local player = { Name = "Player" .. index, UserId = index, attributes = attributes }
     player.PlayerGui = newInstance("PlayerGui", "PlayerGui")
+    function player.WaitForChild(self, name)
+        assert(name == "PlayerGui", "unexpected Player child " .. tostring(name))
+        return self.PlayerGui
+    end
     function player.GetAttribute(_self, name)
         return attributes[name]
     end
