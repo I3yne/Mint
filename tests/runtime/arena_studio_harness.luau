@@ -511,6 +511,8 @@ local function makeEnv(world, inst)
             UserInputState = { Begin = "begin", End = "end", Cancel = "cancel" },
             ContextActionResult = { Sink = "sink" },
         },
+        UDim2 = { new = function(...) return table.pack(...) end },
+        Color3 = { new = function(...) return table.pack(...) end },
         Vector3 = {
             new = function(x, y, z)
                 local value = { X = x, Y = y, Z = z }

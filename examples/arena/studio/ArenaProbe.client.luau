@@ -19,6 +19,13 @@ local wire = found :: RemoteEvent
 local armedCheck, armedStep, oldScore, oldHp, enemyId = "", 0, 0, 0, 0
 local readyCount, changeCount, changeOld, changeNew = 0, 0, 0, 0
 local fastChanges, slowChanges = 0, 0
+local function enemyViewCount(id: number): number
+    local count = 0
+    for _, view in Binding.liveViews() do
+        if view.target.Id == id then count += 1 end
+    end
+    return count
+end
 local idleFrameMs = 0
 local churnSamples, churnPending = 0, 0
 local churnStable = true
@@ -160,8 +167,8 @@ wire.OnClientEvent:Connect(function(raw: any)
         if message.check == "S53" then
             local deadline = os.clock() + 30
             while (Score.score ~= oldScore + 1 or changeCount == 0) and os.clock() < deadline do task.wait(0.05) end
-            local ok = Score.isReady() and readyCount == 1 and changeCount == 1 and changeOld == oldScore and changeNew == oldScore + 1 and Enemy.count() > 0 and #Binding.liveViews() == Enemy.count()
-            local reason = (string.format :: any)("before=%d after=%d ready=%d events=%d old=%d new=%d replicas=%d views=%d", oldScore, Score.score, readyCount, changeCount, changeOld, changeNew, Enemy.count(), #Binding.liveViews())
+            local ok = Score.isReady() and readyCount == 1 and changeCount == 1 and changeOld == oldScore and changeNew == oldScore + 1 and Enemy.count() > 0 and enemyViewCount(enemyId) == 1
+            local reason = (string.format :: any)("before=%d after=%d ready=%d events=%d old=%d new=%d replicas=%d views=%d", oldScore, Score.score, readyCount, changeCount, changeOld, changeNew, Enemy.count(), enemyViewCount(enemyId))
             local verdict = if ok then "PASS" else "FAIL"
             print(string.format("RESULT S53: %s %s build=%s", verdict, reason, BuildInfo.mode))
             send("Result", message.check, message.step, { verdict = verdict, reason = reason, before = oldScore, after = Score.score })
