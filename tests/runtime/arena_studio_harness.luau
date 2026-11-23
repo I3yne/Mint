@@ -348,7 +348,8 @@ local function buildTree()
     walk(newInstance("Folder", "SharedContent", replicated), "out/shared")
     walk(newInstance("Folder", "StudioProbeShared", replicated), "../combat/studio/shared")
     walk(newInstance("Folder", "ServerCode", serverScriptService), "out/server")
-    walk(newInstance("Folder", "ClientCode", starterScripts), "out/client")
+    local clientCode = newInstance("Folder", "ClientCode", starterScripts)
+    walk(clientCode, "out/client")
 
     local probe = newInstance("Script", "ArenaProbe", serverScriptService)
     probe.file = "studio/ArenaProbe.server.luau"
@@ -391,6 +392,7 @@ local function buildTree()
         replicated = replicated,
         serverScriptService = serverScriptService,
         starterScripts = starterScripts,
+        clientCode = clientCode,
         probe = probe,
         clientProbe = clientProbe,
     }
@@ -568,13 +570,24 @@ local server = newWorld("server", true, nil)
 local clients = {}
 -- A fake Player: attributes are real (the server sets one, the client reads it), and
 -- `Kick` is the client's own exit. Only the calling client is removed, as Roblox does.
+local function cloneFolder(source, parent)
+    local clone = newInstance("Folder", source.Name, parent)
+    for _, child in methods.GetChildren(source) do
+        local copy = newInstance(child.ClassName, child.Name, clone)
+        copy.file, copy.source = child.file, child.source
+        if #methods.GetChildren(child) > 0 then cloneFolder(child, copy) end
+    end
+    return clone
+end
 local function newPlayer(index)
     local attributes = {}
     local player = { Name = "Player" .. index, UserId = index, attributes = attributes }
     player.PlayerGui = newInstance("PlayerGui", "PlayerGui")
+    player.PlayerScripts = newInstance("PlayerScripts", "PlayerScripts")
+    cloneFolder(tree.clientCode, player.PlayerScripts)
     function player.WaitForChild(self, name)
-        assert(name == "PlayerGui", "unexpected Player child " .. tostring(name))
-        return self.PlayerGui
+        assert(name == "PlayerGui" or name == "PlayerScripts", "unexpected Player child " .. tostring(name))
+        return self[name]
     end
     function player.GetAttribute(_self, name)
         return attributes[name]

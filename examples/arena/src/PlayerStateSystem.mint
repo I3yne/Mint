@@ -13,12 +13,17 @@ func Award(userId: number, amount: number)
     local state = Find(userId)
     if state then state:AddScore(amount) end
 end
-on Players.PlayerAdded(player: Player)
-    local old = Find(player.UserId)
-    if old then old:Destroy() end
+func AddPlayer(player: Player)
+    if Find(player.UserId) then return end
     local state = PlayerState.new()
     state:Initialize(player.UserId)
     table.insert(states, state)
+end
+on Startup()
+    for _, player in ipairs(Players:GetPlayers()) do AddPlayer(player) end
+end
+on Players.PlayerAdded(player: Player)
+    AddPlayer(player)
 end
 on Players.PlayerRemoving(player: Player)
     for index, state in ipairs(states) do

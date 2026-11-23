@@ -102,7 +102,8 @@ shared["./Projectile"] = load(root .. "server/Projectile.luau", shared)
 shared["./ScoreSystem"] = load(root .. "server/ScoreSystem.luau", shared)
 shared["./WaveSystem"] = load(root .. "server/WaveSystem.luau", shared)
 shared["../shared/Shot"] = load(root .. "shared/Shot.luau", {})
-local playerList = {}
+local preexistingPlayer = { UserId = 9001 }
+local playerList = { preexistingPlayer }
 local players = { GetPlayers = function() return playerList end, PlayerAdded = signal(), PlayerRemoving = signal() }
 local playerStateSystem = load(root .. "server/PlayerStateSystem.luau", {
     ["./PlayerState"] = shared["./PlayerState"], ["../shared/Mint/Maid"] = Maid,
@@ -111,6 +112,13 @@ shared["./PlayerStateSystem"] = playerStateSystem
 local lobby = load(root .. "server/LobbySystem.luau", shared, { game = { GetService = function(_, name) assert(name == "Players"); return players end } })
 local controls = load(root .. "server/ArenaRemote.luau", shared)
 server.start({ folder = "MintRemotes", audit = 0 })
+playerStateSystem.__mint_phase_Startup()
+assert(playerStateSystem.Find(preexistingPlayer.UserId) ~= nil, "startup snapshots players already connected before System startup")
+players.PlayerAdded:Fire(preexistingPlayer)
+assert(#playerStateSystem.states == 1, "duplicate PlayerAdded is idempotent")
+table.remove(playerList, 1)
+players.PlayerRemoving:Fire(preexistingPlayer)
+assert(#playerStateSystem.states == 0, "preexisting player cleanup is symmetric")
 local function connect(userId)
     local player = { UserId = userId or (#playerList + 1), Character = { FindFirstChild = function(_, name)
         assert(name == "HumanoidRootPart")
