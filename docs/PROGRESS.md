@@ -13,4 +13,4 @@ The arena is a systems test bed, not a playable-game acceptance. Do not claim Ro
 - [ ] G — targeted gates and one final full check-all.
 
 ## Exact resume
-Continue with D — new Rojo-synced lockstep probes. C's three-player generated-module scenario passes via `scripts/check-r8-arena.sh`; local-view intent is recorded in DECISIONS. B committed and pushed as `f4e11e6`; C changes are currently uncommitted.
+Continue D — add the scripted Lobby→Won, bounded no-shot Lost, hit-validation variants, and leave/state-cleanup probes to the existing self-reporting lockstep protocol, then extend the Studio harness/gate. D is not yet implemented. Current pushed HEAD is `8525571`; B and C targeted generated-module e2e/debug-release controls pass. The R9 probe gate passed after B; rerun it after D changes.
