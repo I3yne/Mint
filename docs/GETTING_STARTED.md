@@ -35,27 +35,26 @@ full gate and ripgrep (`rg`) for the scoped release grep; on Arch/CachyOS, use
 
 Open `combat.rbxlx` in Studio or sync `examples/combat/default.project.json` with Rojo. The project puts shared modules in ReplicatedStorage, server code in ServerScriptService and client code in StarterPlayerScripts. The generated bootstrap starts registered phases. Follow `STUDIO_TODO.md` S24 for an interactive test. The headless `examples/combat/run.luau` uses mocks; it is not a Roblox integration test.
 
-## Round 3 arena flow
+## Arena systems test bed
 
-`examples/arena` is a Round 3 dogfood project: its generated bootstrap runs a
-two-player lobby, wave and replicated score Systems, pooled composed enemies,
-bound client views, a Hud and Input actions. Build and analyze it with:
+`examples/arena` is a systems test bed, not a finished or production-ready game
+and not Round 3 real-use acceptance. It exercises generated server/client code,
+replicated state and views, match transitions, validation, lifecycle and load
+measurement. Its Lune scenarios are generated-module tests with mocks; they do
+not establish Roblox Studio behavior, true networking or human playability.
 
 ```sh
 mint build examples/arena
 mint check examples/arena
 rojo build examples/arena/default.project.json -o arena.rbxlx
 bash scripts/check-r8-arena.sh
+bash scripts/check-r9-arena-probe.sh
 ```
 
-The shooting path is deliberately a gameplay skeleton: the server currently
-selects the first live enemy rather than validating aim, distance or visibility;
-views store health but have no rendered UI or models. It is not production-safe
-hit detection. The generated validation and server authority do not replace
-server-side geometry checks. The debug/release two-client and late-join scenario
-uses mocks. The owner verified S51–S58 and S60 on Studio/Vinegar; the corrected
-S59 verdict remains headless-only, and geometry/playable-wave testing remains deferred. See
-`examples/arena/README.md` and `docs/STUDIO_TODO.md`.
+The Studio probes are self-reporting and must be run by the owner in a normal Play
+session; see `docs/STUDIO_TODO.md` for the one-sitting sequence, expected output,
+and blank paste-back fields. Do not infer any unrun Studio-only behavior from the
+headless checks.
 
 For state that every client should see, annotate a field in a `@server` class with
 `@replicated` (same plugin). `examples/combat` is the worked example: a pooled `Enemy`

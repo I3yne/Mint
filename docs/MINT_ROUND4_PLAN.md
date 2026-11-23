@@ -1,14 +1,14 @@
-# Mint Round 4 plan: a playable arena and the first real playtest
+# Mint Round 4 plan: arena systems test bed
 
 Put this file at `docs/MINT_ROUND4_PLAN.md`. It is a design plan. The agent follows the operating rules in `docs/MINT_IMPLEMENTATION_PLAN.md` section 0 and the Studio and test conventions in `docs/MINT_ROUND3_PLAN.md` section 0.2 (they apply unchanged). Where this plan and the repo disagree about existing behavior, the repo is right. Log every decision in `docs/DECISIONS.md`.
 
 ## 0. Goal, non-goals, platform
 
-**Implementation status (2026-11-21):** F1–F4 headless work is complete on the current PR branch; see `docs/PROGRESS.md` for the short resume and `docs/STUDIO_TODO.md` for the one-sitting owner recipe. No Round 4 Studio/Vinegar/human-play result is claimed. The final closeout gate is recorded after F5.
+**Revised scope (2026-11-21):** This plan's original playable-game / "ready for real use" acceptance is superseded by the owner's Round 4 revision. The arena is a systems test bed for compiler/runtime behavior, not a game acceptance. Tasks A–G in `docs/PROGRESS.md` govern; only mark a task complete after its targeted gate and commit/push. Keep Studio/Vinegar/network/human behavior explicitly unrun until the owner reports it. Do not claim Round 3 readiness or playable-game acceptance.
 
-**Goal.** `examples/arena` becomes a small multiplayer game that two people can actually play, built with Mint alone. This closes the "ready for real use" criterion agreed in Round 3: at least two Systems, replicated state, Input, Pool used in gameplay, no hand-written class boilerplate, verified with several clients in Studio, inside the frame budget. It also closes D115.
+**Goal.** Validate generated Mint modules, replication, lifecycle, probes, and measurable workload through deterministic headless and self-reporting Studio probes. Preserve the existing arena systems as a test fixture; do not add or tune game balance, difficulty, or timing. HUD clarity copy, restart debounce, and human playtest as an acceptance are dropped.
 
-**Non-goals (do not build; write them in the deferred list):** DataStore or any persistence, a UI framework, interest filtering, the buffer backend, unreliable replication, client prediction, `Entity`, release engineering (semver, binaries, `mint new`). They are done later, only when a real game hurts.
+**Current non-goals:** playable-game acceptance, human aiming/playtest as a gate, balance/difficulty/timing tuning, HUD clarity copy, restart debounce, DataStore/persistence, a UI framework, interest filtering, the buffer backend, unreliable replication, client prediction, `Entity`, and release engineering. The named "F" milestone sections below are historical planning context only where they conflict with the revised A–G checklist in `docs/PROGRESS.md`.
 
 **Owner platform.** Linux (CachyOS), fish shell, pinned toolchain, Studio through Vinegar (Wine) with limited RAM. Clients are opened one at a time; Studio can add clients at any moment and the number is free. A server-only check must use a normal Play session, because Test > Clients and Servers has no Stop button and loses its output when the session ends. Attributes on the probe scripts must be set again after every Rojo connect. `scripts/check-all.sh` needs node/npm and ripgrep (`rg`). The message "value of type Color3 cannot be converted to a number" is harmless Studio/plugin noise.
 
