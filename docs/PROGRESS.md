@@ -1,9 +1,9 @@
 # Progress
 
-## Exact resume — Round 4 implementation complete; owner Studio P/L/M remains unrun
-- F1–F5 complete. Final `source tools/env.sh && bash scripts/check-all.sh` passed (exit 0) after F5. Arena headless debug/release e2e, negative controls, P/L/M lockstep probes, Rojo and both analyzers pass. F2/F3/F4 also each ran their milestone full gate once. Remote push follows this progress update.
-- F5 checklist: [x] 1 reconcile plan, README, D115 and deferred notes; [x] 2 fish/Vinegar P/L/M recipe and blank owner result fields; [x] 3 clean `git diff --check` and all milestone lists recorded; [x] 4 final `check-all.sh` passed (exit 0).
-- Unrun on purpose: owner Studio/Vinegar session, human gameplay, live-client timing/network observations. See `docs/STUDIO_TODO.md`; do not infer results from Lune. Deferred simplifications and unrelated D109–D114/D118–D119 are listed below / in DECISIONS.md.
+## Exact resume — Fix round A step 1/6; reproduce per-player view counts in probes
+- Scope changed per owner: arena is a systems test bed, not a playable-game acceptance. Round 3 Mint-alone ready-for-real-use criterion is not claimed. Preserve working F1–F5 implementation, but fix/test criteria A–G below; HUD clarity, restart debounce and balance/timing tuning are explicitly dropped.
+- Fix-round checklist: [ ] A audit S51–S60/P/L/M and reproduce per-class view counts in Lune with negative control; [ ] B test/fix match restart freshness and bounded win/loss in debug/release with mutations; [ ] C validate 3-player late join mid-wave and decide cross-player view intent; [ ] D add server-driven lockstep S61+ match-flow/hit-validation/leave probes; [ ] E add real moving-enemy idle/loaded replication report (retain S58 as synthetic); [ ] F update scope/docs/Windows Studio recipe with blank self-report fields; [ ] G targeted checks and one final `check-all.sh` gate. Commit/push after each step.
+- Next: start A by inventorying every probe's replica/view count comparisons and per-player view binding semantics. Studio/Vinegar observations remain owner-only and are never simulated.
 
 ### Deferred / simplified
 - Server hit checks use the intentional math ray/sphere model and PlayerPositions seam; not production anti-cheat or world-physics line-of-sight. Parts/HUD/tracer are code-built; no asset/UI framework.
