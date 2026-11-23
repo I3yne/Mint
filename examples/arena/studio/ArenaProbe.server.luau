@@ -105,6 +105,35 @@ if only == "" or only == "S57" then
         end,
     })
 end
+if only == "S61" then
+    protocol.awaitClients()
+    protocol.run({
+        id = "S61", needsClients = true,
+        prepare = function()
+            Wave.SetAutomatic(false)
+            Wave.StartMatch()
+            if #Wave.enemies == 0 then Wave.Spawn() end
+        end,
+        act = function()
+            local enemy = Wave.enemies[1]
+            if enemy then enemy:SetPosition(Vector3.new(0, 0, 0)) end
+            local heartbeat = (Wave :: any).__mint_static_handlers[1]
+            if heartbeat then heartbeat.run(1 / 30) end
+        end,
+        judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
+            local reasons = {}
+            if missed then table.insert(reasons, "server settle timed out") end
+            if Score.phase ~= "Lost" or Wave.playing or #Wave.enemies ~= 0 then
+                table.insert(reasons, string.format("server phase=%s playing=%s enemies=%d expected=Lost,false,0", tostring(Score.phase), tostring(Wave.playing), #Wave.enemies))
+            end
+            for _, reply in replies do if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end end
+            Wave.SetAutomatic(true)
+            if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
+            return "PASS", string.format("clients=%d bounded forced-center loss", #replies)
+        end,
+        manual = { "With two clients connected, run Only=S61; expect a self-reported Lost result on server and clients." },
+    })
+end
 if only == "S53" then
     if expected < 2 then
         protocol.record("S53", "SKIP", "late-join check requires ExpectedClients=2")

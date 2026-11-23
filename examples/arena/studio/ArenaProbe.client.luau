@@ -108,6 +108,17 @@ wire.OnClientEvent:Connect(function(raw: any)
         churnSamples += 1; churnPending -= 1
         return
     elseif message.kind == "Collect" and message.check == armedCheck and message.step == armedStep then
+        if message.check == "S61" then
+            local deadline = os.clock() + 10
+            while Score.phase ~= "Lost" and os.clock() < deadline do task.wait(0.05) end
+            local replicas, views = Enemy.count(), enemyViewCount(nil)
+            local ok = Score.phase == "Lost" and replicas == 0 and views == 0 and PlayerState.count() == playerStateViewCount()
+            local verdict = if ok then "PASS" else "FAIL"
+            local reason = string.format("phase=%s enemy_replicas=%d enemy_views=%d player_states=%d player_state_views=%d expected=Lost,0,0,equal", tostring(Score.phase), replicas, views, PlayerState.count(), playerStateViewCount())
+            print(string.format("RESULT S61: %s %s build=%s", verdict, reason, BuildInfo.mode))
+            send("Result", message.check, message.step, { verdict = verdict, reason = reason })
+            return
+        end
         if message.check == "S59" then
             local deadline = os.clock() + 10
             while churnPending > 0 and os.clock() < deadline do task.wait(0.05) end

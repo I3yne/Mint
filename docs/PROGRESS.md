@@ -7,10 +7,10 @@ The arena is a systems test bed, not a playable-game acceptance. Do not claim Ro
 - [x] A — per-class Enemy/PlayerState view counts, negative control, startup snapshot.
 - [x] B — match restart freshness, bounded observed no-shot loss, and debug/release negative controls. Cause and fix recorded in `docs/DECISIONS.md`; observed no-shot loss 1.167s / 35 ticks.
 - [x] C — A/B/C late-joiner state/view comparison, B mid-wave leave, and global-per-client view intent documented in DECISIONS.
-- [ ] D — Rojo-synced self-reporting server-driven lockstep probes, continuing S numbers.
+- [ ] D — Rojo-synced self-reporting server-driven lockstep probes, continuing S numbers. Added S61 forced-center bounded-loss check and debug/release harness selection; scripted Lobby→Won, hit-validation variants, and leave/state-cleanup probes remain.
 - [ ] E — real moving-enemy workload and two-client idle-vs-loaded report.
 - [ ] F — scope/Studio/readme/getting-started documentation revisions.
 - [ ] G — targeted gates and one final full check-all.
 
 ## Exact resume
-Continue D — add the scripted Lobby→Won, bounded no-shot Lost, hit-validation variants, and leave/state-cleanup probes to the existing self-reporting lockstep protocol, then extend the Studio harness/gate. D is not yet implemented. Current pushed HEAD is `8525571`; B and C targeted generated-module e2e/debug-release controls pass. The R9 probe gate passed after B; rerun it after D changes.
+Continue D — finish scripted Lobby→Won, hit-validation variants, and leave/state-cleanup probes. Added S61 bounded forced-center loss; it is covered by the selected debug/release generated-module probe harness, and `scripts/check-r9-arena-probe.sh` passes after the addition. Do not mark D done until the remaining probes are implemented and gated. Current pushed HEAD is `fa04fb8`.
