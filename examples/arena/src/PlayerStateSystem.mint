@@ -13,6 +13,9 @@ func Award(userId: number, amount: number)
     local state = Find(userId)
     if state then state:AddScore(amount) end
 end
+func ResetMatchStats()
+    for _, state in ipairs(states) do state:Reset() end
+end
 func AddPlayer(player: Player)
     if Find(player.UserId) then return end
     local state = PlayerState.new()

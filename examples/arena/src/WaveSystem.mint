@@ -47,6 +47,7 @@ end
 func StartMatch()
     if playing then return end
     Reset()
+    PlayerStateSystem.ResetMatchStats()
     playing = true
     elapsed = 0
     ScoreSystem.BeginMatch()
@@ -55,6 +56,7 @@ end
 func RestartMatch()
     if ScoreSystem.phase ~= MatchPhase.Won and ScoreSystem.phase ~= MatchPhase.Lost then return end
     Reset()
+    PlayerStateSystem.ResetMatchStats()
     playing = true
     elapsed = 0
     ScoreSystem.BeginMatch()

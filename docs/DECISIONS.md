@@ -1,5 +1,9 @@
 # Decisions
 
+### Round 4 B — Restart resets match-scoped player state
+
+`WaveSystem.StartMatch` and `RestartMatch` now reset each existing `PlayerState` as well as resetting wave/score state. The stale-state cause was that restarting reset the match singleton but retained per-player scores/alive flags, so a fresh match could begin with prior-match stats. Tests assert a fresh enemy, zeroed player stats, restart rejection while playing, and a bounded observed no-shot loss (1.167 s in the current generated-module fixture); no timing or balance constants were changed. Reverse by removing `ResetMatchStats` calls only if player state is explicitly redefined as lifetime state and the fixture/replication contract is updated accordingly.
+
 The implementation plan is authoritative. Entries below record environment discoveries and choices not already fixed by it; each includes how to reverse the choice.
 
 ## D001 — Verify tool pins on the actual runner
