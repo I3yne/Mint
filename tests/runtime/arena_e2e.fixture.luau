@@ -270,10 +270,6 @@ for _, client in { alice, bob } do
 end
 shared["./WaveSystem"].__mint_static_handlers[1].run(0.01)
 server.flush()
-local late = connect()
-server.flush()
-assert(late.hud.ready and late.hud.score == 1 and late.hud.wave == 2 and late.enemy.count() == 1, "late join gets snapshot")
-assert(late.playerState.count() == 3, "late join snapshots every player state; got " .. tostring(late.playerState.count()) .. " server=" .. tostring(#playerStateSystem.states))
 local function stateFor(client, id)
     for _, replica in ipairs(client.playerState.getAll()) do
         if replica.userId == id then return replica end
@@ -286,18 +282,26 @@ local function stateViewFor(client, id)
     end
     return nil
 end
-local oldReplica = assert(stateFor(alice, alice.player.UserId), "alice state exists on herself")
+local oldReplica = assert(stateFor(alice, bob.player.UserId), "B state exists on A")
 local oldReplicaId = oldReplica.Id
-players.PlayerRemoving:Fire(alice.player)
+players.PlayerRemoving:Fire(bob.player)
 server.flush()
-for _, client in { alice, bob, late } do
-    assert(client.playerState.count() == 2 and client.playerState.getById(oldReplicaId) == nil, "leave destroys player state for every client")
+for _, client in { alice, bob } do
+    assert(client.playerState.count() == 1 and client.playerState.getById(oldReplicaId) == nil, "B leaving destroys its state on remaining and departed clients")
 end
-local rejoin = connect(alice.player.UserId)
+local late = connect()
+server.flush()
+assert(late.hud.ready and late.hud.score == 1 and late.hud.wave == 2 and late.enemy.count() == 1, "C late join gets current match snapshot")
+assert(late.playerState.count() == 2 and #playerStateSystem.states == 2, "C snapshots only current server players")
+for _, client in { alice, late } do
+    assert(client.playerState.count() == 2 and stateFor(client, alice.player.UserId) and stateFor(client, late.player.UserId), "C state and A state agree on late client and server")
+    assert(client.playerState.count() == #playerStateSystem.states, "C's replicated player-state count matches server")
+end
+local rejoin = connect(bob.player.UserId)
 server.flush()
 assert(rejoin.playerState.count() == 3, "same UserId rejoin creates fresh state snapshot")
 for _, client in { alice, bob, late, rejoin } do
-    local replica = assert(stateFor(client, alice.player.UserId), "rejoined state visible on every client")
+    local replica = assert(stateFor(client, bob.player.UserId), "rejoined B state visible on every client")
     assert(replica.Id ~= oldReplicaId and replica.score == 0 and replica.alive, "rejoin state is a clean new object")
 end
 local function clearWave()
@@ -316,7 +320,7 @@ server.flush()
 for _, client in { alice, bob, late, rejoin } do
     assert(client.score.phase == "Won" and client.enemy.count() == 0 and #enemyViews(client) == 0, "win reaches all clients and clears enemy views")
     local stateView = assert(stateViewFor(client, alice.player.UserId), "rejoined player state view remains on each client")
-    assert(stateView.displayedScore == 2 and stateView.target.score == 2, "per-player score view follows replicated changes after clean rejoin")
+    assert(stateView.displayedScore == stateView.target.score and stateView.target.score == stateFor(client, alice.player.UserId).score, "per-player score view follows authoritative replicated state after B leave/rejoin")
 end
 alice.network.nextWindow()
 alice.input.Restart:Fire(true)

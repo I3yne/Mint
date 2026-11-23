@@ -1,5 +1,9 @@
 # Decisions
 
+### Round 4 C — Player-state views are intentionally global per client
+
+The three-player fixture models A and B in the active match, removes B mid-wave, then joins C and compares C's PlayerState snapshot/counts against the server and A. Each connected client intentionally receives views of all connected players' replicated states, not only its own state; leaver state is removed everywhere, and a subsequent same-UserId test creates fresh state. This is a data/observation contract for the systems test bed, not a privacy boundary; gameplay should not put private fields in these replicated states. Reverse by introducing an owner-only/local projection with explicit replication filtering and changing the per-client count assertions.
+
 ### Round 4 B — Restart resets match-scoped player state
 
 `WaveSystem.StartMatch` and `RestartMatch` now reset each existing `PlayerState` as well as resetting wave/score state. The stale-state cause was that restarting reset the match singleton but retained per-player scores/alive flags, so a fresh match could begin with prior-match stats. Tests assert a fresh enemy, zeroed player stats, restart rejection while playing, and a bounded observed no-shot loss (1.167 s in the current generated-module fixture); no timing or balance constants were changed. Reverse by removing `ResetMatchStats` calls only if player state is explicitly redefined as lifetime state and the fixture/replication contract is updated accordingly.
