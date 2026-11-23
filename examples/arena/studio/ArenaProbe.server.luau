@@ -12,6 +12,7 @@ local Mint = require(Shared.Mint.Mint)
 local Replication = require(Shared.Mint.Replication)
 local BuildInfo = require(Shared.MintBuildInfo)
 local Score = require(ServerScriptService.ServerCode.ScoreSystem)
+local ArenaRemote = require(ServerScriptService.ServerCode.ArenaRemote)
 local MatchPhase = require(Shared.MatchPhase)
 local Wave = require(ServerScriptService.ServerCode.WaveSystem)
 local Lobby = require(ServerScriptService.ServerCode.LobbySystem)
@@ -104,6 +105,72 @@ if only == "" or only == "S57" then
             if value == 7 and absent == 0 then return "PASS", "narrowed host=7 nil=0" end
             return "FAIL", string.format("host=%s nil=%s expected=7,0", tostring(value), tostring(absent))
         end,
+    })
+end
+if only == "S64" then
+    protocol.awaitClients()
+    local departing: Player? = Players:GetPlayers()[1]
+    local oldCount = #PlayerStates.states
+    protocol.run({
+        id = "S64", needsClients = false,
+        act = function()
+            if departing then departing:Kick("S64 leave/state cleanup probe") end
+        end,
+        settle = function()
+            if not departing then return false end
+            return PlayerStates.Find((departing :: Player).UserId) == nil and #PlayerStates.states == oldCount - 1
+        end,
+        judge = function(_replies: {Protocol.Participant}, missed: boolean): (string, string)
+            if missed or not departing then return "FAIL", "missing departing player or cleanup timeout" end
+            local id = (departing :: Player).UserId
+            local removed = PlayerStates.Find(id) == nil and #PlayerStates.states == oldCount - 1
+            if not removed then return "FAIL", string.format("user=%d states=%d expected=%d", id, #PlayerStates.states, oldCount - 1) end
+            return "PASS", string.format("kicked_user=%d player-state removed; remaining=%d", id, #PlayerStates.states)
+        end,
+        manual = { "With two clients connected in a normal Play session, run Only=S64; the first client is deliberately kicked and the server must report PlayerState cleanup PASS." },
+    })
+end
+if only == "S63" then
+    protocol.awaitClients()
+    local observations = "not-run"
+    protocol.run({
+        id = "S63", needsClients = true,
+        prepare = function()
+            Wave.SetAutomatic(false); Wave.Reset(); Wave.StartMatch()
+            if #Wave.enemies == 0 then Wave.Spawn() end
+        end,
+        act = function()
+            local player = Players:GetPlayers()[1]
+            local character = player and player.Character
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            local enemy = Wave.enemies[1]
+            if not player or not root or not enemy then observations = "missing player/root/enemy"; return end
+            local origin = (root :: any).Position
+            enemy:SetPosition(origin + Vector3.new(0, 0, -10))
+            local before = enemy.hp
+            ArenaRemote.Shoot(player, { direction = Vector3.new(0, 0, -2) })
+            local nonUnitUnchanged = enemy.hp == before
+            ArenaRemote.Shoot(player, { direction = Vector3.new(0 / 0, 0, -1) })
+            local nanUnchanged = enemy.hp == before
+            enemy:SetPosition(origin + Vector3.new(0, 0, -110))
+            ArenaRemote.Shoot(player, { direction = Vector3.new(0, 0, -1) })
+            local rangeUnchanged = enemy.hp == before
+            enemy:SetPosition(origin + Vector3.new(0, 0, -10)); enemy.hp = 0
+            ArenaRemote.Shoot(player, { direction = Vector3.new(0, 0, -1) })
+            local deadUnchanged = enemy.hp == 0
+            observations = string.format("nonunit=%s nan=%s range=%s dead=%s", tostring(nonUnitUnchanged), tostring(nanUnchanged), tostring(rangeUnchanged), tostring(deadUnchanged))
+            if not (nonUnitUnchanged and nanUnchanged and rangeUnchanged and deadUnchanged) then observations = "FAIL " .. observations end
+        end,
+        judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
+            local reasons = {}
+            if missed then table.insert(reasons, "client settle timed out") end
+            if string.sub(observations, 1, 4) == "FAIL" or observations == "not-run" or observations == "missing player/root/enemy" then table.insert(reasons, observations) end
+            for _, reply in replies do if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end end
+            Wave.Reset(); Wave.SetAutomatic(true)
+            if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
+            return "PASS", string.format("clients=%d server hit-validation %s", #replies, observations)
+        end,
+        manual = { "With two spawned clients, run Only=S63; expect nonunit, NaN, out-of-range and dead-target controls to preserve health." },
     })
 end
 if only == "S62" then

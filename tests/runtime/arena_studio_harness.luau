@@ -525,6 +525,10 @@ local function makeEnv(world, inst)
                 end
                 local mt
                 mt = {
+                    __index = function(self, key)
+                        if key == "Magnitude" then return math.sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z) end
+                        if key == "Dot" then return function(a, b) return a.X * b.X + a.Y * b.Y + a.Z * b.Z end end
+                    end,
                     __add = function(a, b) return setmetatable({ X = a.X + b.X, Y = a.Y + b.Y, Z = a.Z + b.Z }, mt) end,
                     __sub = function(a, b) return setmetatable({ X = a.X - b.X, Y = a.Y - b.Y, Z = a.Z - b.Z }, mt) end,
                     __mul = function(a, b) if type(a) == "number" then a, b = b, a end; return setmetatable({ X = a.X * b, Y = a.Y * b, Z = a.Z * b }, mt) end,
@@ -581,9 +585,22 @@ local function cloneFolder(source, parent)
     end
     return clone
 end
+local function mockVector(x, y, z)
+    local value = { X = x, Y = y, Z = z }
+    local mt = {}
+    mt.__index = function(self, key)
+        if key == "Magnitude" then return math.sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z) end
+        if key == "Dot" then return function(a, b) return a.X * b.X + a.Y * b.Y + a.Z * b.Z end end
+    end
+    mt.__add = function(a, b) return setmetatable({ X = a.X + b.X, Y = a.Y + b.Y, Z = a.Z + b.Z }, mt) end
+    mt.__sub = function(a, b) return setmetatable({ X = a.X - b.X, Y = a.Y - b.Y, Z = a.Z - b.Z }, mt) end
+    return setmetatable(value, mt)
+end
 local function newPlayer(index)
     local attributes = {}
-    local player = { Name = "Player" .. index, UserId = index, attributes = attributes }
+    local rootPart = { Position = mockVector(0, 0, 0) }
+    local character = { FindFirstChild = function(_, name) if name == "HumanoidRootPart" then return rootPart end; return nil end }
+    local player = { Name = "Player" .. index, UserId = index, attributes = attributes, Character = character }
     player.PlayerGui = newInstance("PlayerGui", "PlayerGui")
     player.PlayerScripts = newInstance("PlayerScripts", "PlayerScripts")
     cloneFolder(tree.clientCode, player.PlayerScripts)
@@ -721,7 +738,7 @@ for _, line in ipairs(output) do
 end
 
 local expectedVerdict = if process.env.ARENA_PROBE_LEAVE == "1" then "PARTIAL" else "PASS"
-local checksOk = if process.env.ONLY == "L" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "M" then results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "P" then results.S51 == expectedVerdict and results.S52 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S62" then results.S62 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S61" then results.S61 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S51" then results.S51 == expectedVerdict and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S52" then results.S52 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S57" then results.S57 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S59" then results.S59 == expectedVerdict and results.S60 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S58" then results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S55" then results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S56" then results.S56 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results.S55 == "PASS" and results.S56 == "PASS" and results.S57 == "PASS" and results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
+local checksOk = if process.env.ONLY == "L" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "M" then results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "P" then results.S51 == expectedVerdict and results.S52 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S64" then results.S64 == "PASS" elseif process.env.ONLY == "S63" then results.S63 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S62" then results.S62 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S61" then results.S61 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S51" then results.S51 == expectedVerdict and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S52" then results.S52 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S57" then results.S57 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S59" then results.S59 == expectedVerdict and results.S60 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S58" then results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S55" then results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S56" then results.S56 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results.S55 == "PASS" and results.S56 == "PASS" and results.S57 == "PASS" and results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
 if not probeDone or redErrors > 0 or not checksOk then
     say(string.format("HARNESS GATE FAIL: finished=%s errors=%d S51=%s", tostring(probeDone), redErrors, tostring(results.S51)))
     process.exit(1)

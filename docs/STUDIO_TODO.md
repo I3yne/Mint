@@ -5,14 +5,14 @@
 1. On CachyOS/fish, ensure pinned tools are on `PATH`; build directly with `mint build examples/arena --mode debug` and then release. Do not source Bash `tools/env.sh` in fish.
 2. Start `rojo serve examples/arena/studio.project.json`; connect Studio on Windows, then manually re-set probe Script attributes after every Rojo reconnect.
 3. Run Normal Play (not Test > Clients and Servers). Open clients sequentially to stay within RAM; set `ExpectedClients=2` and the requested `Only` before Play.
-4. Run the S61/S62 state/loss probes, then the P/L and D-task probes listed in `docs/PROGRESS.md`; finish with M/S58 measurement. Follow each probe's printed add-client prompt and lockstep; do not use fixed waits as evidence.
+4. Run S61–S64 (bounded loss, scripted win, hit validation, leave cleanup), then P/L probes; finish with M/S58 measurement. Follow each probe's printed add-client prompt and lockstep; do not use fixed waits as evidence.
 5. Expect each completed probe to print `RESULT Sxx: PASS ... build=debug|release`; report any `FAIL`, timeout, or trace exactly. Leave the result fields below blank until owner execution.
 6. Same-player rejoin is not testable in Studio: adding a client creates a new Player. Headless rejoin coverage does not change that limitation. Geometry/human aiming playtest is optional, not acceptance.
 7. Paste back Studio version, build mode, probe id, server/client output, and error trace here. Harmless Color3-to-number plugin noise may be noted but is not a Mint failure.
 
 **Round 4 owner results (blank until run):**
 - Studio/version and build mode:
-- S61/S62 results:
+- S61/S62/S63/S64 results:
 - Remaining D probes:
 - M/S58 idle-vs-loaded output:
 - Errors / notes:

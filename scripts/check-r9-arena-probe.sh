@@ -58,7 +58,7 @@ PYCONTROL
  done
  (cd "$tmp/arena"; CLIENTS=1 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/one-client" 2>&1 || { cat "$tmp/one-client" >&2; exit 1; }
  grep -F 'RESULT S56: PASS clients=1' "$tmp/one-client" >/dev/null
- for selected in P L M S51 S52 S55 S56 S57 S58 S61 S62; do
+ for selected in P L M S51 S52 S55 S56 S57 S58 S61 S62 S63 S64; do
   (cd "$tmp/arena"; ONLY="$selected" lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/selected" 2>&1 || { cat "$tmp/selected" >&2; exit 1; }
   if [[ "$selected" == P ]]; then
    grep -F 'RESULT S51: PASS' "$tmp/selected" >/dev/null
@@ -73,6 +73,10 @@ PYCONTROL
    grep -F 'RESULT S61: PASS' "$tmp/selected" >/dev/null
   elif [[ "$selected" == S62 ]]; then
    grep -F 'RESULT S62: PASS' "$tmp/selected" >/dev/null
+  elif [[ "$selected" == S63 ]]; then
+   grep -F 'RESULT S63: PASS' "$tmp/selected" >/dev/null
+  elif [[ "$selected" == S64 ]]; then
+   grep -F 'RESULT S64: PASS' "$tmp/selected" >/dev/null
   else
    grep -F "RESULT $selected: PASS" "$tmp/selected" >/dev/null
   fi
@@ -119,4 +123,4 @@ PYCONTROL
   grep -F "RESULT $failed: FAIL" "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
  done
 done
-echo 'S51–S60 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'
+echo 'S51–S64 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'
