@@ -12,6 +12,7 @@ local Mint = require(Shared.Mint.Mint)
 local Replication = require(Shared.Mint.Replication)
 local BuildInfo = require(Shared.MintBuildInfo)
 local Score = require(ServerScriptService.ServerCode.ScoreSystem)
+local MatchPhase = require(Shared.MatchPhase)
 local Wave = require(ServerScriptService.ServerCode.WaveSystem)
 local Lobby = require(ServerScriptService.ServerCode.LobbySystem)
 local LifecycleBase = require(ServerScriptService.ServerCode.ProbeLifecycleBase)
@@ -103,6 +104,36 @@ if only == "" or only == "S57" then
             if value == 7 and absent == 0 then return "PASS", "narrowed host=7 nil=0" end
             return "FAIL", string.format("host=%s nil=%s expected=7,0", tostring(value), tostring(absent))
         end,
+    })
+end
+if only == "S62" then
+    protocol.awaitClients()
+    local sawLobby, sawPlaying, sawWon = false, false, false
+    protocol.run({
+        id = "S62", needsClients = true,
+        prepare = function()
+            Wave.SetAutomatic(false); Wave.Reset(); Score.SetPhase(MatchPhase.Lobby)
+            sawLobby = Score.phase == MatchPhase.Lobby
+        end,
+        act = function()
+            Wave.SetAutomatic(true); Wave.StartMatch()
+            sawPlaying = Score.phase == MatchPhase.Playing
+            for _ = 1, 3 do
+                if #Wave.enemies > 0 then Wave.RemoveFirst() end
+                Wave.WaveCleared()
+                if Score.phase == MatchPhase.Won then break end
+            end
+            sawWon = Score.phase == MatchPhase.Won
+        end,
+        judge = function(replies: {Protocol.Participant}, missed: boolean): (string, string)
+            local reasons = {}
+            if missed or not (sawLobby and sawPlaying and sawWon) then table.insert(reasons, string.format("missed=%s observed=%s,%s,%s", tostring(missed), tostring(sawLobby), tostring(sawPlaying), tostring(sawWon))) end
+            for _, reply in replies do if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end end
+            Wave.SetAutomatic(true)
+            if #reasons > 0 then return "FAIL", table.concat(reasons, "; ") end
+            return "PASS", string.format("clients=%d scripted Lobby->Playing->Won", #replies)
+        end,
+        manual = { "With two clients connected, run Only=S62; expect a self-reported Lobby→Playing→Won result." },
     })
 end
 if only == "S61" then
