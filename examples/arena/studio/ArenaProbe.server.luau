@@ -294,6 +294,9 @@ if only == "" or only == "M" or only == "S58" then
             local frames, frameSum, frameMax = 0, 0, 0
             local connection = RunService.Heartbeat:Connect(function(dt: number)
                 frames += 1; frameSum += dt; frameMax = math.max(frameMax, dt)
+                -- Exercise the real Enemy.Advance path during measurement; S58
+                -- retains its synthetic population, but no longer measures idle models.
+                for _, enemy in Wave.enemies do enemy:Advance(dt) end
             end)
             task.spawn(function()
                 while running do

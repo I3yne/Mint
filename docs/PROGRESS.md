@@ -8,7 +8,7 @@ The arena is a systems test bed, not a playable-game acceptance. Do not claim Ro
 - [x] B — match restart freshness, bounded observed no-shot loss, and debug/release negative controls. Cause and fix recorded in `docs/DECISIONS.md`; observed no-shot loss 1.167s / 35 ticks.
 - [x] C — A/B/C late-joiner state/view comparison, B mid-wave leave, and global-per-client view intent documented in DECISIONS.
 - [ ] D — Rojo-synced self-reporting server-driven lockstep probes, continuing S numbers. Added S61 forced-center bounded-loss and S62 scripted Lobby→Playing→Won checks, both selected in the debug/release harness gate. Hit-validation variants and leave/state-cleanup probes remain.
-- [ ] E — real moving-enemy workload and two-client idle-vs-loaded report.
+- [x] E — S58 now advances its 40 generated Enemy instances during loaded sampling and reports the existing two-client idle-vs-loaded measurements; synthetic population is retained as requested.
 - [ ] F — scope/Studio/readme/getting-started documentation revisions.
 - [ ] G — targeted gates and one final full check-all.
 
