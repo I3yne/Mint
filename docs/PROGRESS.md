@@ -1,9 +1,9 @@
 # Progress
 
-## Exact resume — Fix round A step 1/6; reproduce per-player view counts in probes
-- Scope changed per owner: arena is a systems test bed, not a playable-game acceptance. Round 3 Mint-alone ready-for-real-use criterion is not claimed. Preserve working F1–F5 implementation, but fix/test criteria A–G below; HUD clarity, restart debounce and balance/timing tuning are explicitly dropped.
-- Fix-round checklist: [ ] A audit S51–S60/P/L/M and reproduce per-class view counts in Lune with negative control; [ ] B test/fix match restart freshness and bounded win/loss in debug/release with mutations; [ ] C validate 3-player late join mid-wave and decide cross-player view intent; [ ] D add server-driven lockstep S61+ match-flow/hit-validation/leave probes; [ ] E add real moving-enemy idle/loaded replication report (retain S58 as synthetic); [ ] F update scope/docs/Windows Studio recipe with blank self-report fields; [ ] G targeted checks and one final `check-all.sh` gate. Commit/push after each step.
-- Next: start A by inventorying every probe's replica/view count comparisons and per-player view binding semantics. Studio/Vinegar observations remain owner-only and are never simulated.
+## Exact resume — Fix round B step 1/5; add match-state assertions and bounded time observations
+- Scope changed per owner: arena is a systems test bed, not a playable-game acceptance. Round 3 Mint-alone ready-for-real-use criterion is not claimed. Preserve F1–F5 work, but address A–G; HUD clarity, restart debounce and balance/timing tuning are dropped.
+- Fix-round checklist: [x] A audited S51–S60/P/L/M, added per-class Enemy vs PlayerState replica/view comparisons; S51/S58I/S58 now run with two player-state objects/views each; all-views negative control fails. `check-r9-arena-probe.sh` passes debug/release/Rojo/both solvers. [ ] B test/fix match restart freshness and bounded win/loss in debug/release with mutations; [ ] C validate 3-player late join mid-wave and decide cross-player view intent; [ ] D add server-driven lockstep S61+ match-flow/hit-validation/leave probes; [ ] E add real moving-enemy idle/loaded report (retain S58 synthetic); [ ] F update scope/docs/Windows Studio recipe with blank results; [ ] G targeted checks and final `check-all.sh`. Commit/push after each step.
+- Next: inspect current MatchPhase/Restart flows and expand deterministic generated-module tests with tick-by-tick stale-state assertions. Studio observations remain owner-only, never simulated.
 
 ### Deferred / simplified
 - Server hit checks use the intentional math ray/sphere model and PlayerPositions seam; not production anti-cheat or world-physics line-of-sight. Parts/HUD/tracer are code-built; no asset/UI framework.

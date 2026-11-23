@@ -383,7 +383,9 @@ local function buildTree()
     local clientProbe = newInstance("LocalScript", "ArenaProbe", starterScripts)
     clientProbe.file = "studio/ArenaProbe.client.luau"
     clientProbe.source = fs.readFile(clientProbe.file)
-    if process.env.ARENA_PROBE_CONTROL == "no-idle" then
+    if process.env.ARENA_PROBE_CONTROL == "all-views" then
+        local n; clientProbe.source, n = string.gsub(clientProbe.source, "return countViews%(EnemyView, id%)", "return #Binding.liveViews()"); assert(n == 1, "all-views mutation target changed")
+    elseif process.env.ARENA_PROBE_CONTROL == "no-idle" then
         local n; clientProbe.source, n = string.gsub(clientProbe.source, "idleFrameMs = if frames > 0 then total %* 1000 / frames else 0", "idleFrameMs = 0"); assert(n == 1)
     end
 

@@ -73,6 +73,8 @@ PYCONTROL
    grep -F "RESULT $selected: PASS" "$tmp/selected" >/dev/null
   fi
  done
+ if (cd "$tmp/arena"; ONLY=S51 ARENA_PROBE_CONTROL=all-views LIMIT=100 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/all-views-control" 2>&1; then echo 'all-binding-views control escaped S51 per-class assertion' >&2; exit 1; fi
+ grep -F 'RESULT S51: FAIL' "$tmp/all-views-control" >/dev/null || { cat "$tmp/all-views-control" >&2; exit 1; }
  (cd "$tmp/arena"; ONLY=S59 S59_WINDOW=600 LIMIT=750 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/churn" 2>&1 || { cat "$tmp/churn" >&2; exit 1; }
  grep -F 'RESULT S59: PASS' "$tmp/churn" >/dev/null
  grep -F 'RESULT S60: PASS' "$tmp/churn" >/dev/null

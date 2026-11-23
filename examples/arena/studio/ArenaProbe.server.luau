@@ -23,6 +23,7 @@ local ProbeFast = require(ServerScriptService.ServerCode.ProbeFast)
 local ProbeSlow = require(ServerScriptService.ServerCode.ProbeSlow)
 local ProbeNarrow = require(ServerScriptService.ServerCode.ProbeNarrow)
 local EnemyServer = require(ServerScriptService.ServerCode.Enemy)
+local PlayerStates = require(ServerScriptService.ServerCode.PlayerStateSystem)
 local expected = (script:GetAttribute("ExpectedClients") :: number?) or 2
 local only = (script:GetAttribute("Only") :: string?) or ""
 local churnWindow = if script:GetAttribute("ClockKind") == "virtual" then math.max(1, (script:GetAttribute("S59Window") :: number?) or 600) else 600
@@ -54,6 +55,7 @@ end)
 while not Mint.started do task.wait(0.1) end
 local runtimeDebug = Replication.isDebug()
 print(string.format("S51 build=%s runtime_debug=%s expected_clients=%d", BuildInfo.mode, tostring(runtimeDebug), expected))
+print(string.format("ARENA PLAYER STATES server=%d tracked=%d", #PlayerStates.states, Replication.stats().trackedPlayers))
 if runtimeDebug ~= (BuildInfo.mode == "debug") then warn("S51 BUILD MISMATCH: rebuild and resync") end
 if only == "" or only == "L" or only == "S54" then
     protocol.run({
@@ -261,7 +263,7 @@ if only == "" or only == "M" or only == "S58" then
     })
 end
 if only == "S59" then
-    local baseline = 0
+    local baseline, baselineTracked = 0, 0
     local churned, samples = 0, 0
     local stable = true
     local baselinePool, cleanupPool = 0, 0
@@ -275,7 +277,8 @@ if only == "S59" then
         id = "S59", needsClients = true,
         prepare = function()
             Wave.SetAutomatic(false); Wave.Reset()
-            baseline = Replication.stats().objects
+            local initialStats = Replication.stats()
+            baseline, baselineTracked = initialStats.objects, initialStats.trackedPlayers
             cleanupPool = (EnemyServer :: any).__pool:Available()
             for _ = 1, 10 do Wave.Spawn() end
             baselinePool = (EnemyServer :: any).__pool:Available()
@@ -289,7 +292,9 @@ if only == "S59" then
             local started, previous, credit, nextSample = os.clock(), os.clock(), 0, 60
             local function sample(label: string)
                 local objects, roster, pool = registry(label)
-                stable = stable and objects == baseline + 10 and roster == 10 and pool == baselinePool and Replication.stats().trackedPlayers == #protocol.readyList() and Replication.stats().syncingPlayers == 0
+                local stats = Replication.stats()
+                local expectedBaseline = baseline - math.max(0, baselineTracked - stats.trackedPlayers)
+                stable = stable and objects == expectedBaseline + 10 and roster == 10 and pool == baselinePool and stats.trackedPlayers == #protocol.readyList() and stats.syncingPlayers == 0
                 samples += 1
                 protocol.broadcast("Progress", "S59", step, { label = label })
             end
@@ -338,8 +343,9 @@ if only == "S59" then
             local reasons = {}
             local objects, roster, pool = registry("post-cleanup")
             local stats = Replication.stats()
-            if missed or objects ~= baseline or roster ~= 0 or pool ~= cleanupPool or stats.trackedPlayers ~= #protocol.readyList() or stats.syncingPlayers ~= 0 then
-                table.insert(reasons, ((string.format :: any)("server objects=%d expected=%d roster=%d expected=0 pool=%d expected=%d tracked=%d expected=%d syncing=%d expected=0", objects, baseline, roster, pool, cleanupPool, stats.trackedPlayers, #protocol.readyList(), stats.syncingPlayers)))
+            local expectedBaseline = baseline - math.max(0, baselineTracked - stats.trackedPlayers)
+            if missed or objects ~= expectedBaseline or roster ~= 0 or pool ~= cleanupPool or stats.trackedPlayers ~= #protocol.readyList() or stats.syncingPlayers ~= 0 then
+                table.insert(reasons, ((string.format :: any)("server objects=%d expected=%d roster=%d expected=0 pool=%d expected=%d tracked=%d expected=%d syncing=%d expected=0", objects, expectedBaseline, roster, pool, cleanupPool, stats.trackedPlayers, #protocol.readyList(), stats.syncingPlayers)))
             end
             for _, reply in replies do if reply.payload.verdict ~= "PASS" then table.insert(reasons, reply.name .. ": " .. tostring(reply.payload.reason)) end end
             Wave.SetAutomatic(true)

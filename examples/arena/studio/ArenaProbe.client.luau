@@ -11,7 +11,8 @@ local Binding = require(Shared.Mint.Binding)
 local Score = require(Shared.ScoreSystemReplica)
 local Enemy = require(Shared.EnemyReplica)
 local PlayerState = require(Shared.PlayerStateReplica)
-local ClientCode = game:GetService("Players").LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("ClientCode")
+local Players = game:GetService("Players")
+local ClientCode = Players.LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("ClientCode")
 local EnemyView = require(ClientCode:WaitForChild("EnemyView"))
 local PlayerStateView = require(ClientCode:WaitForChild("PlayerStateView"))
 local Fast = require(Shared.ProbeFastReplica)
@@ -53,21 +54,21 @@ wire.OnClientEvent:Connect(function(raw: any)
             if message.check == "S59" then churnSamples = 0; churnPending = 0; churnStable = true end
             local expected = if message.check == "S59" then 10 else 0
             local deadline = os.clock() + 30
-            while (Enemy.count() ~= expected or enemyViewCount(nil) ~= expected or playerStateViewCount() ~= PlayerState.count()) and os.clock() < deadline do task.wait(0.05) end
+            while (Enemy.count() ~= expected or enemyViewCount(nil) ~= expected or playerStateViewCount() ~= PlayerState.count() or PlayerState.count() ~= #Players:GetPlayers()) and os.clock() < deadline do task.wait(0.05) end
             armedCheck, armedStep = message.check, message.step
             send("Armed", message.check, message.step)
             return
         end
         if message.check == "S58I" then
             local deadline = os.clock() + 30
-            while (Enemy.count() ~= 0 or enemyViewCount(nil) ~= 0 or playerStateViewCount() ~= PlayerState.count()) and os.clock() < deadline do task.wait(0.05) end
+            while (Enemy.count() ~= 0 or enemyViewCount(nil) ~= 0 or playerStateViewCount() ~= PlayerState.count() or PlayerState.count() ~= #Players:GetPlayers()) and os.clock() < deadline do task.wait(0.05) end
             armedCheck, armedStep = message.check, message.step
             send("Armed", message.check, message.step)
             return
         end
         if message.check == "S58" then
             local deadline = os.clock() + 30
-            while (Enemy.count() ~= 40 or enemyViewCount(nil) ~= 40 or playerStateViewCount() ~= PlayerState.count()) and os.clock() < deadline do task.wait(0.05) end
+            while (Enemy.count() ~= 40 or enemyViewCount(nil) ~= 40 or playerStateViewCount() ~= PlayerState.count() or PlayerState.count() ~= #Players:GetPlayers()) and os.clock() < deadline do task.wait(0.05) end
             armedCheck, armedStep = message.check, message.step
             send("Armed", message.check, message.step)
             return
@@ -99,7 +100,7 @@ wire.OnClientEvent:Connect(function(raw: any)
     elseif message.kind == "Progress" and message.check == "S59" and message.check == armedCheck and message.step == armedStep then
         churnPending += 1
         local deadline = os.clock() + 5
-        while (Enemy.count() ~= 10 or enemyViewCount(nil) ~= 10 or playerStateViewCount() ~= PlayerState.count()) and os.clock() < deadline do task.wait(0.05) end
+        while (Enemy.count() ~= 10 or enemyViewCount(nil) ~= 10 or playerStateViewCount() ~= PlayerState.count() or PlayerState.count() ~= #Players:GetPlayers()) and os.clock() < deadline do task.wait(0.05) end
         local replicas, views = Enemy.count(), enemyViewCount(nil)
         local label = if message.payload then tostring(message.payload.label) else "missing-label"
         print(string.format("REGISTRY S59 %s client replicas=%d views=%d", label, replicas, views))
@@ -181,7 +182,7 @@ wire.OnClientEvent:Connect(function(raw: any)
         if message.check == "S53" then
             local deadline = os.clock() + 30
             while (Score.score ~= oldScore + 1 or changeCount == 0) and os.clock() < deadline do task.wait(0.05) end
-            local ok = Score.isReady() and readyCount == 1 and changeCount == 1 and changeOld == oldScore and changeNew == oldScore + 1 and Enemy.count() > 0 and enemyViewCount(enemyId) == 1 and PlayerState.count() == playerStateViewCount()
+            local ok = Score.isReady() and readyCount == 1 and changeCount == 1 and changeOld == oldScore and changeNew == oldScore + 1 and Enemy.count() > 0 and enemyViewCount(enemyId) == 1 and PlayerState.count() == playerStateViewCount() and PlayerState.count() == #Players:GetPlayers()
             local reason = (string.format :: any)("before=%d after=%d ready=%d events=%d old=%d new=%d enemy_replicas=%d enemy_views=%d player_states=%d player_state_views=%d", oldScore, Score.score, readyCount, changeCount, changeOld, changeNew, Enemy.count(), enemyViewCount(enemyId), PlayerState.count(), playerStateViewCount())
             local verdict = if ok then "PASS" else "FAIL"
             print(string.format("RESULT S53: %s %s build=%s", verdict, reason, BuildInfo.mode))
@@ -197,7 +198,7 @@ wire.OnClientEvent:Connect(function(raw: any)
                 if not Enemy.getById(enemyId) and not viewExists then break end
                 task.wait(0.05)
             until os.clock() >= deadline
-            local ok = enemyId ~= 0 and not Enemy.getById(enemyId) and not viewExists and PlayerState.count() == playerStateViewCount()
+            local ok = enemyId ~= 0 and not Enemy.getById(enemyId) and not viewExists and PlayerState.count() == playerStateViewCount() and PlayerState.count() == #Players:GetPlayers()
             local reason = string.format("enemy=%d replica_removed=%s enemy_view_removed=%s player_states=%d player_state_views=%d", enemyId, tostring(not Enemy.getById(enemyId)), tostring(not viewExists), PlayerState.count(), playerStateViewCount())
             local verdict = if ok then "PASS" else "FAIL"
             print(string.format("RESULT S52: %s %s build=%s", verdict, reason, BuildInfo.mode))
