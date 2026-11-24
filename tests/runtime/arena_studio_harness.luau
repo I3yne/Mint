@@ -348,7 +348,8 @@ local function buildTree()
     walk(newInstance("Folder", "SharedContent", replicated), "out/shared")
     walk(newInstance("Folder", "StudioProbeShared", replicated), "../combat/studio/shared")
     walk(newInstance("Folder", "ServerCode", serverScriptService), "out/server")
-    walk(newInstance("Folder", "ClientCode", starterScripts), "out/client")
+    local clientCode = newInstance("Folder", "ClientCode", starterScripts)
+    walk(clientCode, "out/client")
 
     local probe = newInstance("Script", "ArenaProbe", serverScriptService)
     probe.file = "studio/ArenaProbe.server.luau"
@@ -382,7 +383,9 @@ local function buildTree()
     local clientProbe = newInstance("LocalScript", "ArenaProbe", starterScripts)
     clientProbe.file = "studio/ArenaProbe.client.luau"
     clientProbe.source = fs.readFile(clientProbe.file)
-    if process.env.ARENA_PROBE_CONTROL == "no-idle" then
+    if process.env.ARENA_PROBE_CONTROL == "all-views" then
+        local n; clientProbe.source, n = string.gsub(clientProbe.source, "return countViews%(EnemyView, id%)", "return #Binding.liveViews()"); assert(n == 1, "all-views mutation target changed")
+    elseif process.env.ARENA_PROBE_CONTROL == "no-idle" then
         local n; clientProbe.source, n = string.gsub(clientProbe.source, "idleFrameMs = if frames > 0 then total %* 1000 / frames else 0", "idleFrameMs = 0"); assert(n == 1)
     end
 
@@ -391,6 +394,7 @@ local function buildTree()
         replicated = replicated,
         serverScriptService = serverScriptService,
         starterScripts = starterScripts,
+        clientCode = clientCode,
         probe = probe,
         clientProbe = clientProbe,
     }
@@ -503,9 +507,33 @@ local function makeEnv(world, inst)
             return type(value)
         end,
         Enum = { UserInputType = { MouseButton1 = "mouse", None = "none" }, KeyCode = { ButtonR2 = "r2", ButtonY = "y", R = "r" }, UserInputState = { Begin = "begin", End = "end", Cancel = "cancel" }, ContextActionResult = { Sink = "sink" } },
+        Enum = {
+            PartType = { Ball = "Ball" },
+            TextXAlignment = { Left = "Left" },
+            UserInputType = { MouseButton1 = "mouse", None = "none" },
+            KeyCode = { ButtonR2 = "r2", ButtonY = "y", R = "r" },
+            UserInputState = { Begin = "begin", End = "end", Cancel = "cancel" },
+            ContextActionResult = { Sink = "sink" },
+        },
+        UDim2 = { new = function(...) return table.pack(...) end },
+        Color3 = { new = function(...) return table.pack(...) end },
         Vector3 = {
             new = function(x, y, z)
-                return { X = x, Y = y, Z = z }
+                local value = { X = x, Y = y, Z = z }
+                function value:Lerp(target, alpha)
+                    return setmetatable({ X = self.X + (target.X - self.X) * alpha, Y = self.Y + (target.Y - self.Y) * alpha, Z = self.Z + (target.Z - self.Z) * alpha }, getmetatable(self))
+                end
+                local mt
+                mt = {
+                    __index = function(self, key)
+                        if key == "Magnitude" then return math.sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z) end
+                        if key == "Dot" then return function(a, b) return a.X * b.X + a.Y * b.Y + a.Z * b.Z end end
+                    end,
+                    __add = function(a, b) return setmetatable({ X = a.X + b.X, Y = a.Y + b.Y, Z = a.Z + b.Z }, mt) end,
+                    __sub = function(a, b) return setmetatable({ X = a.X - b.X, Y = a.Y - b.Y, Z = a.Z - b.Z }, mt) end,
+                    __mul = function(a, b) if type(a) == "number" then a, b = b, a end; return setmetatable({ X = a.X * b, Y = a.Y * b, Z = a.Z * b }, mt) end,
+                }
+                return setmetatable(value, mt)
             end,
         },
         Instance = {
@@ -548,9 +576,38 @@ local server = newWorld("server", true, nil)
 local clients = {}
 -- A fake Player: attributes are real (the server sets one, the client reads it), and
 -- `Kick` is the client's own exit. Only the calling client is removed, as Roblox does.
+local function cloneFolder(source, parent)
+    local clone = newInstance("Folder", source.Name, parent)
+    for _, child in methods.GetChildren(source) do
+        local copy = newInstance(child.ClassName, child.Name, clone)
+        copy.file, copy.source = child.file, child.source
+        if #methods.GetChildren(child) > 0 then cloneFolder(child, copy) end
+    end
+    return clone
+end
+local function mockVector(x, y, z)
+    local value = { X = x, Y = y, Z = z }
+    local mt = {}
+    mt.__index = function(self, key)
+        if key == "Magnitude" then return math.sqrt(self.X * self.X + self.Y * self.Y + self.Z * self.Z) end
+        if key == "Dot" then return function(a, b) return a.X * b.X + a.Y * b.Y + a.Z * b.Z end end
+    end
+    mt.__add = function(a, b) return setmetatable({ X = a.X + b.X, Y = a.Y + b.Y, Z = a.Z + b.Z }, mt) end
+    mt.__sub = function(a, b) return setmetatable({ X = a.X - b.X, Y = a.Y - b.Y, Z = a.Z - b.Z }, mt) end
+    return setmetatable(value, mt)
+end
 local function newPlayer(index)
     local attributes = {}
-    local player = { Name = "Player" .. index, UserId = index, attributes = attributes }
+    local rootPart = { Position = mockVector(0, 0, 0) }
+    local character = { FindFirstChild = function(_, name) if name == "HumanoidRootPart" then return rootPart end; return nil end }
+    local player = { Name = "Player" .. index, UserId = index, attributes = attributes, Character = character }
+    player.PlayerGui = newInstance("PlayerGui", "PlayerGui")
+    player.PlayerScripts = newInstance("PlayerScripts", "PlayerScripts")
+    cloneFolder(tree.clientCode, player.PlayerScripts)
+    function player.WaitForChild(self, name)
+        assert(name == "PlayerGui" or name == "PlayerScripts", "unexpected Player child " .. tostring(name))
+        return self[name]
+    end
     function player.GetAttribute(_self, name)
         return attributes[name]
     end
@@ -681,7 +738,7 @@ for _, line in ipairs(output) do
 end
 
 local expectedVerdict = if process.env.ARENA_PROBE_LEAVE == "1" then "PARTIAL" else "PASS"
-local checksOk = if process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S51" then results.S51 == expectedVerdict and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S52" then results.S52 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S57" then results.S57 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S59" then results.S59 == expectedVerdict and results.S60 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S58" then results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S55" then results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S56" then results.S56 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results.S55 == "PASS" and results.S56 == "PASS" and results.S57 == "PASS" and results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
+local checksOk = if process.env.ONLY == "L" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "M" then results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "P" then results.S51 == expectedVerdict and results.S52 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S53" then results.S53 == "PASS" elseif process.env.ONLY == "S64" then results.S64 == "PASS" elseif process.env.ONLY == "S63" then results.S63 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S62" then results.S62 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S61" then results.S61 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S51" then results.S51 == expectedVerdict and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S52" then results.S52 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S57" then results.S57 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S59" then results.S59 == expectedVerdict and results.S60 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S58" then results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S54" then results.S54 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S55" then results.S55 == "PASS" and results["S54-SHUTDOWN"] == "PASS" elseif process.env.ONLY == "S56" then results.S56 == "PASS" and results["S54-SHUTDOWN"] == "PASS" else results.S51 == expectedVerdict and results.S52 == "PASS" and results.S54 == "PASS" and results.S55 == "PASS" and results.S56 == "PASS" and results.S57 == "PASS" and results.S58I == "PASS" and results.S58 == "PASS" and results["S54-SHUTDOWN"] == "PASS"
 if not probeDone or redErrors > 0 or not checksOk then
     say(string.format("HARNESS GATE FAIL: finished=%s errors=%d S51=%s", tostring(probeDone), redErrors, tostring(results.S51)))
     process.exit(1)

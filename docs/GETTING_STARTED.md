@@ -35,27 +35,29 @@ full gate and ripgrep (`rg`) for the scoped release grep; on Arch/CachyOS, use
 
 Open `combat.rbxlx` in Studio or sync `examples/combat/default.project.json` with Rojo. The project puts shared modules in ReplicatedStorage, server code in ServerScriptService and client code in StarterPlayerScripts. The generated bootstrap starts registered phases. Follow `STUDIO_TODO.md` S24 for an interactive test. The headless `examples/combat/run.luau` uses mocks; it is not a Roblox integration test.
 
-## Round 3 arena flow
+## Arena systems test bed
 
-`examples/arena` is a Round 3 dogfood project: its generated bootstrap runs a
-two-player lobby, wave and replicated score Systems, pooled composed enemies,
-bound client views, a Hud and Input actions. Build and analyze it with:
+`examples/arena` is a systems test bed, not a finished or production-ready game
+and not Round 3 real-use acceptance. It exercises generated server/client code,
+replicated state and views, match transitions, validation, lifecycle and load
+measurement. Its Lune scenarios are generated-module tests with mocks; they do
+not establish Roblox Studio behavior, true networking or human playability.
 
 ```sh
 mint build examples/arena
 mint check examples/arena
 rojo build examples/arena/default.project.json -o arena.rbxlx
 bash scripts/check-r8-arena.sh
+bash scripts/check-r9-arena-probe.sh
 ```
 
-The shooting path is deliberately a gameplay skeleton: the server currently
-selects the first live enemy rather than validating aim, distance or visibility;
-views store health but have no rendered UI or models. It is not production-safe
-hit detection. The generated validation and server authority do not replace
-server-side geometry checks. The debug/release two-client and late-join scenario
-uses mocks. The owner verified S51–S58 and S60 on Studio/Vinegar; the corrected
-S59 verdict remains headless-only, and geometry/playable-wave testing remains deferred. See
-`examples/arena/README.md` and `docs/STUDIO_TODO.md`.
+The optional Round 4 Studio recipe is UNRUN by owner decision; see `docs/STUDIO_TODO.md` for its exact attributes and mode requirements. Multi-client tests require Test > Clients and Servers; only S54 shutdown uses normal Play. Do not infer Studio behavior from headless checks.
+
+## Verification status
+
+Studio verification from Rounds 1–3 includes Round 1 S01–S24 except S25, replication S26–S38, and the Round 2/3 probes recorded in `docs/STUDIO_TODO.md`. Round 4 owner observations on Windows Studio 0.745.0.7451137: debug/two-client S57, S52, S54 and S54-SHUTDOWN passed; S51/S58I/S58 initially failed because probes counted all views, later fixed per class but not rerun. Release/one-client S58 measured idle 5.016 ms, loaded 5.079 ms, server 805 frames at 5.10 ms average, 155.94 ops/s, 6237 estimated bytes/s, 159.59 flush µs/s and client apply 495 µs/s (40 synthetic enemies; short single-machine sample, not a budget). Human play showed Lost within seconds (bounded no-shot loss by design); quick restart was rate-limited as configured.
+
+All remaining Round 3/Round 4 behavior is verified headlessly only, including arena match logic and S61–S64. Never verified in Studio: server kick; Shutdown beyond `shutdownTimeout`; `Destroying` on disconnect; LocalScript cleanup on destroy; S25, S49, S50; same-player rejoin (Studio assigns a new Player per added client). Late-join player-object visibility remains unresolved and was not confirmed by headless tests.
 
 For state that every client should see, annotate a field in a `@server` class with
 `@replicated` (same plugin). `examples/combat` is the worked example: a pooled `Enemy`

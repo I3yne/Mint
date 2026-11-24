@@ -58,10 +58,31 @@ PYCONTROL
  done
  (cd "$tmp/arena"; CLIENTS=1 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/one-client" 2>&1 || { cat "$tmp/one-client" >&2; exit 1; }
  grep -F 'RESULT S56: PASS clients=1' "$tmp/one-client" >/dev/null
- for selected in S51 S52 S55 S56 S57 S58; do
+ for selected in P L M S51 S52 S55 S56 S57 S58 S61 S62 S63 S64; do
   (cd "$tmp/arena"; ONLY="$selected" lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/selected" 2>&1 || { cat "$tmp/selected" >&2; exit 1; }
-  grep -F "RESULT $selected: PASS" "$tmp/selected" >/dev/null
+  if [[ "$selected" == P ]]; then
+   grep -F 'RESULT S51: PASS' "$tmp/selected" >/dev/null
+   grep -F 'RESULT S52: PASS' "$tmp/selected" >/dev/null
+  elif [[ "$selected" == L ]]; then
+   grep -F 'RESULT S54: PASS' "$tmp/selected" >/dev/null
+   grep -F 'RESULT S54-SHUTDOWN: PASS dependent,base' "$tmp/selected" >/dev/null
+  elif [[ "$selected" == M ]]; then
+   grep -F 'RESULT S58I: PASS' "$tmp/selected" >/dev/null
+   grep -F 'RESULT S58: PASS' "$tmp/selected" >/dev/null
+  elif [[ "$selected" == S61 ]]; then
+   grep -F 'RESULT S61: PASS' "$tmp/selected" >/dev/null
+  elif [[ "$selected" == S62 ]]; then
+   grep -F 'RESULT S62: PASS' "$tmp/selected" >/dev/null
+  elif [[ "$selected" == S63 ]]; then
+   grep -F 'RESULT S63: PASS' "$tmp/selected" >/dev/null
+  elif [[ "$selected" == S64 ]]; then
+   grep -F 'RESULT S64: PASS' "$tmp/selected" >/dev/null
+  else
+   grep -F "RESULT $selected: PASS" "$tmp/selected" >/dev/null
+  fi
  done
+ if (cd "$tmp/arena"; ONLY=S51 ARENA_PROBE_CONTROL=all-views LIMIT=100 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/all-views-control" 2>&1; then echo 'all-binding-views control escaped S51 per-class assertion' >&2; exit 1; fi
+ grep -F 'RESULT S51: FAIL' "$tmp/all-views-control" >/dev/null || { cat "$tmp/all-views-control" >&2; exit 1; }
  (cd "$tmp/arena"; ONLY=S59 S59_WINDOW=600 LIMIT=750 lune run "$ROOT/tests/runtime/arena_studio_harness.luau") >"$tmp/churn" 2>&1 || { cat "$tmp/churn" >&2; exit 1; }
  grep -F 'RESULT S59: PASS' "$tmp/churn" >/dev/null
  grep -F 'RESULT S60: PASS' "$tmp/churn" >/dev/null
@@ -102,4 +123,4 @@ PYCONTROL
   grep -F "RESULT $failed: FAIL" "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
  done
 done
-echo 'S51–S60 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'
+echo 'S51–S64 debug/release real probe scripts: normal, slow and leaver; mutations detected; Rojo and both solvers passed'

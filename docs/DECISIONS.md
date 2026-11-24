@@ -1,5 +1,16 @@
 # Decisions
 
+### Round 4 C — Late-join player-state visibility remains unresolved in Studio
+
+The headless three-player fixture models A and B in the active match, removes B mid-wave, then joins C and compares C's PlayerState snapshot/counts with the server and A. The owner later reported that a Studio late joiner saw no other players' objects, only its own. Studio did not confirm the headless fixture's cross-client visibility result, so do not treat global-per-client views as established intent. This is an open question to check in Studio only if the behavior matters in a real game; avoid placing private fields in replicated states regardless. The same-player rejoin portion remains headless-only because Studio gives each added client a new Player.
+
+### Round 4 B — Restart resets match-scoped player state
+
+`WaveSystem.StartMatch` and `RestartMatch` now reset each existing `PlayerState` as well as resetting wave/score state. The stale-state cause was that restarting reset the match singleton but retained per-player scores/alive flags, so a fresh match could begin with prior-match stats. Tests assert a fresh enemy, zeroed player stats, restart rejection while playing, and a bounded observed no-shot loss (1.167 s in the current generated-module fixture); no timing or balance constants were changed. Reverse by removing `ResetMatchStats` calls only if player state is explicitly redefined as lifetime state and the fixture/replication contract is updated accordingly.
+
+### Round 4 owner closeout — Studio behavior and optional follow-up
+
+The owner’s actual Round 4 Studio observations are recorded in `docs/STUDIO_TODO.md`; the owner decided not to run the remaining optional S61–S64/PLAY/S58 recipe. Human play showed Lost within seconds because the no-shot loss is deliberately bounded (~1.2 s); no balance or timing tuning is warranted. A quick restart was rate-limited as configured. The reported late-join view discrepancy remains unresolved (see Round 4 C above), not evidence for a global/local replication design decision.
 The implementation plan is authoritative. Entries below record environment discoveries and choices not already fixed by it; each includes how to reverse the choice.
 
 ## D001 — Verify tool pins on the actual runner
@@ -1532,17 +1543,17 @@ return to it after T9 by tracking per-class snapshot budgets without violating
 snapshot ordering/Ready or per-player synchronization, and add mixed-class,
 late-join and disconnect tests in both modes. Until then configure the global limit.
 
-## D115: Arena dogfood uses a non-spatial hit-selection skeleton
+## D115: Arena dogfood uses a non-spatial hit-selection skeleton (superseded by Round 4)
 
-The T8 arena demonstrates generated Systems, components, pooling, replicas,
-bindings, Input and validated remotes end to end, but the server currently applies
-a fixed amount of damage to the first live enemy instead of raycasting the aim;
-projectiles and client views have no world geometry or UI. The server never trusts
-the client to choose damage, and the README explicitly warns that this is not
-production-safe hit validation. Defer a spatial, playable game until after T9:
-add server-owned enemy positions, authoritative raycast/range/line-of-sight and
-cooldown checks, world projectile/view/UI assets, and positive/negative Studio and
-headless tests. Do not claim the skeleton proves anti-cheat or real network timing.
+Historical T8 state: the server applied damage to the first live enemy without
+world geometry or UI. Round 4 F1/F2 replaced that path with server-owned positions,
+ray/sphere and range validation, direction-only Shoot intent, client Part views,
+code-built HUD, score/wave win/lose/restart, and pooled client tracer effects.
+Generated-module debug/release tests cover positive and negative cases; F4 P
+covers replicated hit/view state and cleanup. This remains a deliberately simple
+math-only sphere model, not a production anti-cheat or real network claim. The
+human Studio playtest remains unrun; PlayerPositions is the explicit server-origin
+seam. These are simplifications, not a deferred milestone.
 
 ## D116: Replica signal compatibility with the real Maid/Trove
 
@@ -1613,3 +1624,15 @@ budget. The harness tests a 101-ms-per-operation model, exact-rate negative
 control, omitted-final-sample, no-churn and missing-cleanup mutations. The owner
 observed flat data in the original run; the **corrected verdict has only been
 verified headlessly**, and no new Studio run is claimed.
+
+## D121 — SUPERSEDED: Round 4 scope boundary and owner handoff
+
+- Question: Can the current Round 3 arena satisfy the Round 4 playable-game acceptance without implementing and validating a substantial new server simulation, client rendering/UI, player lifecycle model, and matching probe harness?
+- Choice (rejected and superseded): The earlier closeout deferred F1–F4. That choice violated Round 4's required continuous implementation. F5 is reopened and F1–F4 are mandatory; implement a deliberately simple deterministic version where full game fidelity is hard, and list only refinements as Deferred / simplified. No milestone may be skipped.
+- Reason: The current generated game is a D115 skeleton; its probes cannot prove hit geometry, match outcomes, player rejoin, new lifecycle paths, or the requested measurement scenarios. The Lune runtime cannot model Parts/raycast and Studio is owner-only. Pretending the old probes establish these requirements would be misleading.
+- Superseded by the user's rejection: F1–F4 are being implemented in sequence and F5 remains reopened until the full gate passes.
+- How to flip: Not applicable; this decision is superseded.
+
+## D122 — Round 4 closeout and owner decision
+
+The revised A–G systems-test-bed scope and final full gate are complete; no playable-game acceptance is claimed. The owner decided there will be no further Round 4 Studio runs. Preserve the S61–S64/PLAY/legacy-S58 instructions only as an optional UNRUN recipe, alongside the actual Studio data already reported. The late-join observation that a client saw only its own player objects remains unresolved; headless results do not establish global-view intent. Same-player rejoin is not testable in Studio because each added client receives a new Player.

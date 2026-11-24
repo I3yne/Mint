@@ -30,7 +30,22 @@ for mode in debug release; do
   done
   "$mint" build "$tmp/arena" --target lune --mode "$mode" >/dev/null
   MINT_ARENA_ROOT="$tmp/arena" lune run tests/runtime/arena_e2e.fixture.luau
-  if MINT_ARENA_ROOT="$tmp/arena" MINT_ARENA_CONTROL=score lune run tests/runtime/arena_e2e.fixture.luau >"$tmp/control" 2>&1; then echo 'arena scoring mutation escaped' >&2; exit 1; fi
-  grep -F 'damage and score reach clients' "$tmp/control" >/dev/null || { cat "$tmp/control" >&2; exit 1; }
+  for control in score unit dead range nan origin spam restart-open restart-reset restart-stale no-loss; do
+    if MINT_ARENA_ROOT="$tmp/arena" MINT_ARENA_CONTROL="$control" lune run tests/runtime/arena_e2e.fixture.luau >"$tmp/control.log" 2>&1; then echo "arena $control mutation escaped" >&2; exit 1; fi
+    case "$control" in
+      score) expected='wave clear starts next wave';;
+      unit) expected='non-unit direction rejected';;
+      dead) expected='dead enemy';;
+      range) expected='out-of-range shot rejected';;
+      nan) expected='NaN direction is rejected';;
+      origin) expected='origin is not an accepted client field';;
+      spam) expected='shot rate limit blocks excess';;
+      restart-open) expected='Restart is rejected while Playing';;
+      restart-reset) expected='restart resets per-player match stats';;
+      restart-stale) expected='restart survives its first tick without stale-loss state';;
+      no-loss) expected='no-shot match eventually loses';;
+    esac
+    grep -F "$expected" "$tmp/control.log" >/dev/null || { cat "$tmp/control.log" >&2; exit 1; }
+  done
 done
-echo 'arena debug/release e2e, Rojo and both analyzers passed; scoring mutation detected'
+echo 'arena debug/release e2e, both analyzers and seven negative-control mutations passed'

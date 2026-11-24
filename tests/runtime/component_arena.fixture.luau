@@ -1,5 +1,6 @@
 local fs = require("@lune/fs")
 local process = require("@lune/process")
+local Vector3 = require("@lune/roblox").Vector3
 local root = assert(process.env.MINT_ARENA_ROOT) .. "/out/server/"
 local marks, registered, unregistered = {}, 0, 0
 local rep = {
@@ -15,7 +16,7 @@ local function load(path, imports)
         local n; source, n = string.gsub(source, '__rmark%(self, 0%)', 'print("mark omitted")'); assert(n == 1)
     end
     local chunk = assert(loadstring(source))
-    setfenv(chunk, setmetatable({ script = { Parent = { Signal = "Signal" } },
+    setfenv(chunk, setmetatable({ Vector3 = Vector3, script = { Parent = { Signal = "Signal" } },
         task = { spawn = function(fn) local co = coroutine.create(fn); assert(coroutine.resume(co)); return co end },
         require = function(name) return assert(imports[name], name) end,
     }, { __index = getfenv() }))

@@ -1,8 +1,10 @@
-# MINT Round 3 Plan: the game-building layer (for the repo agent)
+# MINT Round 3 Plan: the game-building layer (historical plan)
+
+> Historical planning document. Its original arena-based "ready for real use" acceptance was a Round 3 target, not evidence that the arena is a finished game. Round 4 superseded that framing with a systems test bed; current verification and deferred scope are in `docs/PROGRESS.md`.
 
 Put this file at `docs/MINT_ROUND3_PLAN.md`. It extends `docs/MINT_IMPLEMENTATION_PLAN.md`, `docs/MINT_REPLICATION_PLAN.md` (Round 1) and `docs/MINT_REPLICATION_R2_PLAN.md` (Round 2). **Section 0 and 0.1b of the main plan apply unchanged**: do not end your turn after checkpoints, never wait for the owner, small commits, short `docs/PROGRESS.md` entries (add a "Round 3" section with milestones T1 to T9), Studio-only checks go to `docs/STUDIO_TODO.md` continuing the numbering after the highest existing S-number, run `scripts/check-all.sh` only at milestone boundaries, write whole files per call.
 
-**This plan is a design plan only.** It was written without knowledge of the repo's current state, open bugs, or earlier Studio results, and it deliberately contains no bug-fix work. Whoever adopts it (a chat or agent that can see the repo) must first reconcile it with the current code, `docs/PROGRESS.md`, `docs/DECISIONS.md` and `docs/STUDIO_TODO.md`: update names, decision numbers, error-code ranges, file paths and milestone order where the repo differs, add any fix work that is still open, and log the changes in `docs/DECISIONS.md`. Where this plan and the repo disagree about existing behavior, the repo is right.
+**This plan is a historical design plan only; its arena-based real-game acceptance is superseded and was not fulfilled as a finished-game claim.** It was written without knowledge of the repo's current state, open bugs, or earlier Studio results, and it deliberately contains no bug-fix work. Whoever adopts it (a chat or agent that can see the repo) must first reconcile it with the current code, `docs/PROGRESS.md`, `docs/DECISIONS.md` and `docs/STUDIO_TODO.md`: update names, decision numbers, error-code ranges, file paths and milestone order where the repo differs, add any fix work that is still open, and log the changes in `docs/DECISIONS.md`. Where this plan and the repo disagree about existing behavior, the repo is right.
 
 ### 0.1 Repo state to reconcile (facts from the Round 2 closeout; verify each against the repo)
 - **Base branch**: Round 3 starts from `main` after the Round 1 + Round 2 PR (#3) is merged. First action: `git log` against the remote, confirm R0 to R8 of both rounds are present. The sandbox has been re-provisioned mid-session before; the remote branch is the source of truth.
@@ -26,7 +28,7 @@ Put this file at `docs/MINT_ROUND3_PLAN.md`. It extends `docs/MINT_IMPLEMENTATIO
 
 ## 1. Goal and acceptance
 
-Make Mint usable to build a real multiplayer game without hand-written class boilerplate. **Acceptance vehicle: the demo game `examples/arena`** (wave survival) built entirely in Mint, exercising every Round 3 feature (section 10, T8). "Mint is ready for real use" means: the owner can build a small multiplayer game with server/client split, at least two Systems, replicated state, input, pooled projectiles, and pass multi-client tests in Studio within a performance budget the owner sets from the measurement tooling in section 7.
+**Historical Round 3 aspiration only—not a statement of current state or acceptance:** make Mint usable to build a real multiplayer game without hand-written class boilerplate. The original plan named `examples/arena` as an acceptance vehicle; Round 4 superseded that target. The arena is a systems test bed, and no finished-game or "ready for real use" claim is made.
 
 ## 2. Scope
 
@@ -288,7 +290,7 @@ Build the acceptance game entirely in Mint (no hand-written Luau classes):
   - measurement report in Studio next to Network stats (record numbers);
   - narrowing rewrite analyzer behavior in Studio;
   - Windows native run of `mint build/check` and the documented commands;
-  - **the full arena game**: 2 clients in Studio, play a wave, check frame time, memory over 10 minutes, then compare against the replication measurement report from section 7.
+  - Historical acceptance proposal (superseded; not current): try a full arena session with two Studio clients and compare frame/memory observations with the replication report. This is not a Round 4 acceptance or claim that the arena is a finished game.
 - [ ] Final `docs/PROGRESS.md` summary, DECISIONS audit, `scripts/check-all.sh` green, everything pushed.
 **Final reply:** milestones done and not done, and the first three Studio tests the owner should run.
 

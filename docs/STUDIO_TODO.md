@@ -1,5 +1,40 @@
 # Studio verification queue
 
+## Round 4 Studio recipe — optional and UNRUN (owner decision)
+
+The owner decided there will be no further Studio testing for Round 4. Keep the following recipe only as an optional reference; do not treat it as a required closeout or imply it was run.
+
+### Round 4 Studio data actually obtained
+
+On Windows Studio 0.745.0.7451137, the owner ran debug with two clients, then release with one client. S57, S52, S54 and S54-SHUTDOWN passed. Debug S51 (`replicas=1 views=3`), S58I (`views=1`) and S58 (`views=41`) failed because the probes counted all bound views rather than per-class views; task A fixed this, but it was not rerun in Studio. Release, one-client S58I/S58: idle 5.016 ms, loaded 5.079 ms (ratio 1.013); server frames=805, avg=5.10 ms, ops_s=155.94, est_bytes_s=6237, flush_us_s=159.59; client apply_us_s=495. These are 40 synthetic enemies, a short window and one machine—not a performance budget. During human play, HUD showed Lobby, Playing, then Lost within seconds; bounded no-shot loss (~1.2 s) is by design, with no balance tuning. A quick restart hit the server rate limit as designed.
+
+**Open observation, not a resolved design:** a late-joining client reported seeing no other players' objects, only its own. Headless fixture observations do not confirm the Studio report. Revisit this only if it matters in a real game, with an explicit Studio check; do not claim all clients globally see every player object.
+
+1. In fish at the repo root, use the installed `mint` and pinned tools already on `PATH`; do not source `tools/env.sh` or use `$CARGO_TARGET_DIR`.
+2. Build functional probes: `mint build examples/arena --mode debug`; start `rojo serve examples/arena/studio.project.json` and connect Studio on Windows.
+3. After every Rojo reconnect, manually re-set `ArenaProbe` attributes `Only` and `ExpectedClients` before starting a session.
+4. Any check needing more than one client uses **Test > Clients and Servers**; start with one and add the next when prompted. Normal Play has exactly one client and is reserved for the Stop-button shutdown check (S54-SHUTDOWN) with `ExpectedClients=1`. Copy multi-client output before closing: session output is lost at close.
+5. Run **S61**, **Only=`S61`**, `ExpectedClients=2`, Test > Clients and Servers, debug. Expect `RESULT S61: PASS` on server and both clients; server says `bounded forced-center loss`.
+6. Run **S62**, **Only=`S62`**, `ExpectedClients=2`, Test > Clients and Servers, debug. Expect `RESULT S62: PASS` on server and both clients; server says `scripted Lobby->Playing->Won`.
+7. Run **S63**, **Only=`S63`**, `ExpectedClients=2`, Test > Clients and Servers, debug. Expect server `RESULT S63: PASS ... nonunit=true nan=true range=true dead=true` and client `RESULT S63: PASS` lines.
+8. Run **S64**, **Only=`S64`**, `ExpectedClients=2`, Test > Clients and Servers, debug. It deliberately kicks the first client; expect server `RESULT S64: PASS kicked_user=... player-state removed`.
+9. Run **S53**, **Only=`S53`**, `ExpectedClients=2`, Test > Clients and Servers, debug. Start with one client and add the second at the server prompt; expect `RESULT S53: PASS clients=2 snapshot=3 changed=4` and client results.
+10. Run **S54**, **Only=`S54`**, `ExpectedClients=1`, **normal Play**. This is the only Stop-button check; expect `RESULT S54: PASS yielding base ready before dependent`.
+11. Press Studio **Stop** and copy `RESULT S54-SHUTDOWN: PASS dependent,base` before closing the output.
+12. Build the measurement mode: `mint build examples/arena --mode release`.
+13. For real gameplay measurement, use Test > Clients and Servers with two clients, **Only=`PLAY`**, `ExpectedClients=2`, release. Expect server `S51 build=release runtime_debug=false expected_clients=2` and both HUDs to show Playing after client two; play the arena flow and record Studio Network stats/output. No `RESULT` line is expected for `PLAY`; this is a smoke/measurement session, not gameplay acceptance.
+14. For the legacy synthetic comparison, use a fresh Test > Clients and Servers session, **Only=`S58`**, `ExpectedClients=2`, release. Expect `RESULT S58I: PASS`, `RESULT S58: PASS`, `S58 server frames=...`, and client idle/loaded lines; label these as the 40-enemy synthetic workload, not real-gameplay results.
+15. Paste back Studio version, build/mode, every `Only`/`ExpectedClients`, full server output, each client result, Stop/shutdown output, S58 idle/loaded numbers, real-gameplay Network stats, and exact failures/traces.
+16. Same-player rejoin cannot be tested in Studio: each added client receives a new Player. Human aiming/playtest is optional, not acceptance. The known Color3-to-number plugin noise is harmless.
+
+**Optional recipe results (not run; owner decision):**
+- Studio/version and mode:
+- S61–S64 / S53 / S54 and shutdown output:
+- PLAY real-gameplay Network stats:
+- S58I/S58 synthetic report:
+- Errors / notes:
+
+
 These items require Roblox Studio or a human. They do not block implementation. Report your Studio build, server/client role, exact output, and any error trace for each test.
 
 ## Round 3 owner results — reported 2026-11-16
