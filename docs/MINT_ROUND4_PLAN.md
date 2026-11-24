@@ -4,7 +4,7 @@ Put this file at `docs/MINT_ROUND4_PLAN.md`. It is a design plan. The agent foll
 
 ## 0. Goal, non-goals, platform
 
-**Revised scope (2026-11-21):** This plan's original playable-game / "ready for real use" acceptance is superseded by the owner's Round 4 revision. The arena is a systems test bed for compiler/runtime behavior, not a game acceptance. Tasks A–G in `docs/PROGRESS.md` govern; only mark a task complete after its targeted gate and commit/push. Keep Studio/Vinegar/network/human behavior explicitly unrun until the owner reports it. Do not claim Round 3 readiness or playable-game acceptance.
+**Revised scope (2026-11-21):** This plan's original playable-game / "ready for real use" acceptance is superseded by the owner's Round 4 revision. The arena is a systems test bed for compiler/runtime behavior, not a game acceptance. Tasks A–G in `docs/PROGRESS.md` govern; only mark a task complete after its targeted gate and commit/push. Record only owner-reported Studio results; explicitly mark the remaining owner recipe unrun and do not infer real-network or gameplay acceptance. Do not claim Round 3 readiness or playable-game acceptance.
 
 **Goal.** Validate generated Mint modules, replication, lifecycle, probes, and measurable workload through deterministic headless and self-reporting Studio probes. Preserve the existing arena systems as a test fixture; do not add or tune game balance, difficulty, or timing. HUD clarity copy, restart debounce, and human playtest as an acceptance are dropped.
 
@@ -49,16 +49,17 @@ Follow the Round 3 working rules: no full gate until a milestone's acceptance is
 - [x] Audit only language limits hit by F1/F2. None blocked the arena surface; corrected the legacy S53 view-count assertion, documented unrelated carry-forward compiler limits, and did not expand unrelated language scope.
 
 ### F4: Probes and recipes
-- [x] Rojo-synced lockstep P/L/M entry points reuse ProbeProtocol/ProbeBus/attributes and the real probe harness: P covers hit/view state and cleanup; L covers startup/shutdown order; M runs idle then loaded `Replication.report()`. Leave/rejoin and server kick have explicit owner-run human steps; shutdown timeout is covered by Lune runtime regression and a Studio command-bar recipe. `Net` request timeout returns nil after its configured wait slices; existing runtime tests cover a never-returning request.
-- [x] M measurement uses 40 enemies and two clients, idle versus loaded, printing `Replication.report()` rows (estimated bytes/s, flush/apply timings); no absolute pass threshold.
-- [x] `docs/STUDIO_TODO.md` has the fish/Vinegar one-sitting P/L/M recipe, exact expected output, per-client setup guidance and blank owner paste-back fields.
+- [x] Rojo-synced, server-driven lockstep probes reuse ProbeProtocol/ProbeBus/attributes and the real harness, including S61–S64 for loss, win, hit validation, and player-state cleanup. Their harness checks are headless only; the optional Studio recipe is unrun by owner decision.
+- [x] S58 retains the 40-enemy synthetic workload and idle-vs-loaded report. The owner's Studio measurements and their limited interpretation are recorded in `docs/STUDIO_TODO.md`; they are not a performance budget.
+- [x] Fish-friendly optional Studio recipe records modes, client counts, expected output, prior Round 4 results, and the owner's no-further-testing decision.
 
 ### F5: Closeout
-- [ ] Docs, `PROGRESS.md` short, deferred list current, one full gate.
+- [x] Revised-scope docs, final progress/backlog, targeted gates, and one full `scripts/check-all.sh` gate complete.
+- [x] Owner elected no further Round 4 Studio run; the optional recipe and previously obtained Studio observations are clearly separated.
 
-## 3. Acceptance
-- Headless: F1 and F2 criteria in debug and release, both analyzer solvers, negative controls, `scripts/check-all.sh` green.
-- Studio (owner, one sitting after the agent finishes): P, L and M results pasted back; one fix round afterwards.
+## 3. Acceptance status
+- Headless: generated-module scenarios in debug/release, both analyzer solvers, negative controls, and `scripts/check-all.sh` passed.
+- Studio: only the historical results listed in `docs/STUDIO_TODO.md` were obtained. The remaining S61–S64/PLAY/legacy-S58 recipe is optional and UNRUN; no game-playability, real-network, or other Studio behavior is inferred.
 
 ## 4. Deferred after Round 4
 DataStore as a separate plugin with one System; UI via an existing library; interest filtering and the buffer backend, only when a real game's measurements justify them; unreliable replication; client prediction; `Entity`; release process.

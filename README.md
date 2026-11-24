@@ -26,6 +26,12 @@ on Heartbeat(dt)
 end
 ```
 
+## Verification status
+
+Roblox Studio verification was performed in Rounds 1–3: Round 1 S01–S24 (S25 remains unverified), replication probes S26–S38, and the recorded Round 2/3 probe sessions; exact passes, failures and limitations are listed in [STUDIO_TODO.md](docs/STUDIO_TODO.md). Round 4 owner data: Windows Studio 0.745.0.7451137, debug with two clients then release with one. S57, S52, S54 and S54-SHUTDOWN passed. Initial S51 (`replicas=1 views=3`), S58I (`views=1`) and S58 (`views=41`) failed due to all-bound-view counting; task A fixed the counts, but those probes were not rerun. Release S58 reported idle 5.016 ms, loaded 5.079 ms (ratio 1.013), server 805 frames / 5.10 ms average / 155.94 ops/s / 6237 estimated bytes/s / 159.59 flush µs/s, client apply 495 µs/s. This was a short, one-machine run of 40 synthetic enemies, not a performance budget. Human play showed Lobby→Playing→Lost within seconds (bounded no-shot loss by design); a quick restart was rate-limited as configured. Remaining Round 4 Studio recipe is optional and UNRUN by owner decision.
+
+Everything else in Round 3 and Round 4 is verified headlessly only, including arena match logic and S61–S64; these checks do not establish Studio, live-network or human-play behavior. Never verified in Studio: server kick; a Shutdown handler longer than `shutdownTimeout`; `Destroying` on disconnect; LocalScript cleanup on destroy; S25, S49 or S50; same-player rejoin (Studio creates a new Player for each added client). A reported late joiner seeing only its own player objects remains unresolved; the headless test does not confirm that observation.
+
 ## Install
 
 Mint is a single Rust binary. From a checkout:

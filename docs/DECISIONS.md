@@ -1,13 +1,16 @@
 # Decisions
 
-### Round 4 C — Player-state views are intentionally global per client
+### Round 4 C — Late-join player-state visibility remains unresolved in Studio
 
-The three-player fixture models A and B in the active match, removes B mid-wave, then joins C and compares C's PlayerState snapshot/counts against the server and A. Each connected client intentionally receives views of all connected players' replicated states, not only its own state; leaver state is removed everywhere, and a subsequent same-UserId test creates fresh state. This is a data/observation contract for the systems test bed, not a privacy boundary; gameplay should not put private fields in these replicated states. Reverse by introducing an owner-only/local projection with explicit replication filtering and changing the per-client count assertions.
+The headless three-player fixture models A and B in the active match, removes B mid-wave, then joins C and compares C's PlayerState snapshot/counts with the server and A. The owner later reported that a Studio late joiner saw no other players' objects, only its own. Studio did not confirm the headless fixture's cross-client visibility result, so do not treat global-per-client views as established intent. This is an open question to check in Studio only if the behavior matters in a real game; avoid placing private fields in replicated states regardless. The same-player rejoin portion remains headless-only because Studio gives each added client a new Player.
 
 ### Round 4 B — Restart resets match-scoped player state
 
 `WaveSystem.StartMatch` and `RestartMatch` now reset each existing `PlayerState` as well as resetting wave/score state. The stale-state cause was that restarting reset the match singleton but retained per-player scores/alive flags, so a fresh match could begin with prior-match stats. Tests assert a fresh enemy, zeroed player stats, restart rejection while playing, and a bounded observed no-shot loss (1.167 s in the current generated-module fixture); no timing or balance constants were changed. Reverse by removing `ResetMatchStats` calls only if player state is explicitly redefined as lifetime state and the fixture/replication contract is updated accordingly.
 
+### Round 4 owner closeout — Studio behavior and optional follow-up
+
+The owner’s actual Round 4 Studio observations are recorded in `docs/STUDIO_TODO.md`; the owner decided not to run the remaining optional S61–S64/PLAY/S58 recipe. Human play showed Lost within seconds because the no-shot loss is deliberately bounded (~1.2 s); no balance or timing tuning is warranted. A quick restart was rate-limited as configured. The reported late-join view discrepancy remains unresolved (see Round 4 C above), not evidence for a global/local replication design decision.
 The implementation plan is authoritative. Entries below record environment discoveries and choices not already fixed by it; each includes how to reverse the choice.
 
 ## D001 — Verify tool pins on the actual runner
@@ -1629,3 +1632,7 @@ verified headlessly**, and no new Studio run is claimed.
 - Reason: The current generated game is a D115 skeleton; its probes cannot prove hit geometry, match outcomes, player rejoin, new lifecycle paths, or the requested measurement scenarios. The Lune runtime cannot model Parts/raycast and Studio is owner-only. Pretending the old probes establish these requirements would be misleading.
 - Superseded by the user's rejection: F1–F4 are being implemented in sequence and F5 remains reopened until the full gate passes.
 - How to flip: Not applicable; this decision is superseded.
+
+## D122 — Round 4 closeout and owner decision
+
+The revised A–G systems-test-bed scope and final full gate are complete; no playable-game acceptance is claimed. The owner decided there will be no further Round 4 Studio runs. Preserve the S61–S64/PLAY/legacy-S58 instructions only as an optional UNRUN recipe, alongside the actual Studio data already reported. The late-join observation that a client saw only its own player objects remains unresolved; headless results do not establish global-view intent. Same-player rejoin is not testable in Studio because each added client receives a new Player.

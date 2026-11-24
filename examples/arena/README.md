@@ -22,4 +22,4 @@ two mock clients and a late joiner, full match outcomes, leave/rejoin and negati
 controls. Run `bash scripts/check-r9-arena-probe.sh` for the Rojo-synced P/L/M
 probe aliases, legacy S51–S60 checks, mutation controls and both Luau analyzer
 solvers. These harnesses are headless and do not simulate Studio/Vinegar results.
-See `docs/STUDIO_TODO.md` for the owner-run fish/Windows-Studio probe sitting and measurement recipes; Studio results remain blank until the owner runs them. Human playtesting is optional and is not an acceptance criterion.
+See `docs/STUDIO_TODO.md` for the optional, UNRUN Round 4 fish/Windows-Studio probe recipe and the historical Studio results actually obtained. The owner decided no further Round 4 Studio testing; human playtesting is optional and not an acceptance criterion.

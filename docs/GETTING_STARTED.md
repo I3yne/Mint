@@ -51,10 +51,13 @@ bash scripts/check-r8-arena.sh
 bash scripts/check-r9-arena-probe.sh
 ```
 
-The Studio probes are self-reporting and must be run by the owner in a normal Play
-session; see `docs/STUDIO_TODO.md` for the one-sitting sequence, expected output,
-and blank paste-back fields. Do not infer any unrun Studio-only behavior from the
-headless checks.
+The optional Round 4 Studio recipe is UNRUN by owner decision; see `docs/STUDIO_TODO.md` for its exact attributes and mode requirements. Multi-client tests require Test > Clients and Servers; only S54 shutdown uses normal Play. Do not infer Studio behavior from headless checks.
+
+## Verification status
+
+Studio verification from Rounds 1–3 includes Round 1 S01–S24 except S25, replication S26–S38, and the Round 2/3 probes recorded in `docs/STUDIO_TODO.md`. Round 4 owner observations on Windows Studio 0.745.0.7451137: debug/two-client S57, S52, S54 and S54-SHUTDOWN passed; S51/S58I/S58 initially failed because probes counted all views, later fixed per class but not rerun. Release/one-client S58 measured idle 5.016 ms, loaded 5.079 ms, server 805 frames at 5.10 ms average, 155.94 ops/s, 6237 estimated bytes/s, 159.59 flush µs/s and client apply 495 µs/s (40 synthetic enemies; short single-machine sample, not a budget). Human play showed Lost within seconds (bounded no-shot loss by design); quick restart was rate-limited as configured.
+
+All remaining Round 3/Round 4 behavior is verified headlessly only, including arena match logic and S61–S64. Never verified in Studio: server kick; Shutdown beyond `shutdownTimeout`; `Destroying` on disconnect; LocalScript cleanup on destroy; S25, S49, S50; same-player rejoin (Studio assigns a new Player per added client). Late-join player-object visibility remains unresolved and was not confirmed by headless tests.
 
 For state that every client should see, annotate a field in a `@server` class with
 `@replicated` (same plugin). `examples/combat` is the worked example: a pooled `Enemy`
