@@ -1,20 +1,29 @@
 # Studio verification queue
 
-## Revised Round 4 owner sitting (probe verification; human playtest optional)
+## Round 4 Studio recipe — one owner sitting
 
-1. On CachyOS/fish, ensure pinned tools are on `PATH`; build directly with `mint build examples/arena --mode debug` and then release. Do not source Bash `tools/env.sh` in fish.
-2. Start `rojo serve examples/arena/studio.project.json`; connect Studio on Windows, then manually re-set probe Script attributes after every Rojo reconnect.
-3. Run Normal Play (not Test > Clients and Servers). Open clients sequentially to stay within RAM; set `ExpectedClients=2` and the requested `Only` before Play.
-4. Run S61–S64 (bounded loss, scripted win, hit validation, leave cleanup), then P/L probes; finish with M/S58 measurement. Follow each probe's printed add-client prompt and lockstep; do not use fixed waits as evidence.
-5. Expect each completed probe to print `RESULT Sxx: PASS ... build=debug|release`; report any `FAIL`, timeout, or trace exactly. Leave the result fields below blank until owner execution.
-6. Same-player rejoin is not testable in Studio: adding a client creates a new Player. Headless rejoin coverage does not change that limitation. Geometry/human aiming playtest is optional, not acceptance.
-7. Paste back Studio version, build mode, probe id, server/client output, and error trace here. Harmless Color3-to-number plugin noise may be noted but is not a Mint failure.
+1. In fish at the repo root, use the installed `mint` and pinned tools already on `PATH`; do not source `tools/env.sh` or use `$CARGO_TARGET_DIR`.
+2. Build functional probes: `mint build examples/arena --mode debug`; start `rojo serve examples/arena/studio.project.json` and connect Studio on Windows.
+3. After every Rojo reconnect, manually re-set `ArenaProbe` attributes `Only` and `ExpectedClients` before starting a session.
+4. For all multi-client checks use **Test > Clients and Servers**; start with one client, add the next when prompted. Copy server/client output before closing: session output is lost at close.
+5. Run **S61**, **Only=`S61`**, `ExpectedClients=2`, Test > Clients and Servers, debug. Expect `RESULT S61: PASS` on server and both clients; server says `bounded forced-center loss`.
+6. Run **S62**, **Only=`S62`**, `ExpectedClients=2`, Test > Clients and Servers, debug. Expect `RESULT S62: PASS` on server and both clients; server says `scripted Lobby->Playing->Won`.
+7. Run **S63**, **Only=`S63`**, `ExpectedClients=2`, Test > Clients and Servers, debug. Expect server `RESULT S63: PASS ... nonunit=true nan=true range=true dead=true` and client `RESULT S63: PASS` lines.
+8. Run **S64**, **Only=`S64`**, `ExpectedClients=2`, Test > Clients and Servers, debug. It deliberately kicks the first client; expect server `RESULT S64: PASS kicked_user=... player-state removed`.
+9. Run **S53**, **Only=`S53`**, `ExpectedClients=2`, Test > Clients and Servers, debug. Start with one client and add the second at the server prompt; expect `RESULT S53: PASS clients=2 snapshot=3 changed=4` and client results.
+10. Run **S54**, **Only=`S54`**, `ExpectedClients=1`, **normal Play**. This is the only Stop-button check; expect `RESULT S54: PASS yielding base ready before dependent`.
+11. Press Studio **Stop** and copy `RESULT S54-SHUTDOWN: PASS dependent,base` before closing the output.
+12. Build the measurement mode: `mint build examples/arena --mode release`.
+13. For real gameplay measurement, use Test > Clients and Servers with two clients, **Only=`PLAY`**, `ExpectedClients=2`, release. Expect server `S51 build=release runtime_debug=false expected_clients=2` and both HUDs to show Playing after client two; play the arena flow and record Studio Network stats/output. No `RESULT` line is expected for `PLAY`; this is a smoke/measurement session, not gameplay acceptance.
+14. For the legacy synthetic comparison, use a fresh Test > Clients and Servers session, **Only=`S58`**, `ExpectedClients=2`, release. Expect `RESULT S58I: PASS`, `RESULT S58: PASS`, `S58 server frames=...`, and client idle/loaded lines; label these as the 40-enemy synthetic workload, not real-gameplay results.
+15. Paste back Studio version, build/mode, every `Only`/`ExpectedClients`, full server output, each client result, Stop/shutdown output, S58 idle/loaded numbers, real-gameplay Network stats, and exact failures/traces.
+16. Same-player rejoin cannot be tested in Studio: each added client receives a new Player. Human aiming/playtest is optional, not acceptance. The known Color3-to-number plugin noise is harmless.
 
-**Round 4 owner results (blank until run):**
-- Studio/version and build mode:
-- S61/S62/S63/S64 results:
-- Remaining D probes:
-- M/S58 idle-vs-loaded output:
+**Round 4 owner results (leave blank until run):**
+- Studio/version and mode:
+- S61–S64 / S53 / S54 and shutdown output:
+- PLAY real-gameplay Network stats:
+- S58I/S58 synthetic report:
 - Errors / notes:
 
 
@@ -2441,61 +2450,3 @@ registry lines as above; compare process memory only as coarse context. The
 current D115 arena is a nonvisual, non-spatial gameplay skeleton: S58/S59 are
 load/churn tests, **not** a playable-wave or anti-cheat test. Full wave play,
 frame/memory comparison and geometry remain deferred until D115 is implemented.
-
-## Round 4 one-sitting Studio plan (P, L, M)
-
-**Status:** recipe only; no Round 4 Studio result is claimed. F1/F2 now implement replicated match phases, server-validated aimed hits, score/wave win/lose/restart, client enemy Parts, player-state views and a code-built HUD. Existing headless acceptance is not real Studio/network/playtest evidence. Rojo does not set Script attributes: set them manually again after every connect. Use normal Play sessions for server-only checks and Stop there; do not use Test > Clients and Servers for server-only checks. Run P, L and M in one sitting after code/probe acceptance, and leave all result fields below blank until the owner runs them.
-
-From a fish shell at the repository root:
-
-```fish
-source tools/env.sh
-cargo build -p mint-cli
-$CARGO_TARGET_DIR/debug/mint build examples/arena --mode debug
-rojo serve examples/arena/studio.project.json
-```
-
-Connect the Studio Rojo plugin and sync. Open one client at a time because RAM is limited. On the server `ArenaProbe`, set `Only` and `ExpectedClients` by hand after every Rojo reconnect.
-
-### P — two-client playtest and server-authority probe
-
-From fish, at the repository root:
-
-```fish
-source tools/env.sh
-cargo build -p mint-cli
-$CARGO_TARGET_DIR/debug/mint build examples/arena --mode debug
-rojo serve examples/arena/studio.project.json
-```
-
-In Studio connect/sync Rojo, then open a normal Play session and add two clients one at a time. On `ArenaProbe`, reapply `Only="P"`, `ExpectedClients=2` after each connect. P runs S51 (server-owned hit changes score/HP and both client views) then S52 (destroy cleanup), each lockstep and reported by both clients. Confirm both lines PASS. Then run a human sequence: aim at an enemy and shoot, clear the wave, observe next wave/score, let an enemy reach the center to lose, then press R to restart. Record what happened, including anything visually or behaviorally odd; do not treat S51/S52 as proof of realistic latency or anti-cheat. Stop the normal Play session before the next part.
-
-Owner result (leave blank):
-- Build/mode:
-- Server summary:
-- Client 1 / Client 2 results:
-- Human play sequence and anomalies:
-
-
-### L — lifecycle (existing shutdown probe plus manual leave/rejoin)
-
-Set `Only="L"`, `ExpectedClients=1`; run normal Play. L runs S54; expect `RESULT S54: PASS yielding base ready before dependent`; press Stop and capture `RESULT S54-SHUTDOWN: PASS dependent,base`. Record total stop time. In a separate two-client normal Play session, use the Studio server command bar to run `game:GetService("Players"):GetPlayers()[1]:Kick("Round 4 lifecycle probe")`, then reconnect the same account. Observe server removal/rejoin and player-state view/score; this is a human check, not a synthesized pass. The existing L protocol covers dependency-ordered shutdown; the Lune `system_shutdown.test.luau` covers the timed-out handler and warning. To observe the same API in Studio's server command bar, run `local Mint = require(game:GetService("ReplicatedStorage").SharedContent.Mint.Mint); print("L shutdown returned", Mint.runSystemShutdown({ { { name = "ProbeLong", run = function() task.wait(3) end } } }, 1))`; expect a timeout warning naming ProbeLong and `false`. This direct API check does not substitute for BindToClose integration. Keep Play in normal mode, not Test > Clients and Servers.
-
-Owner result (leave blank):
-- S54 / shutdown output and elapsed time:
-- Leave/rejoin observation:
-- Server-initiated kick and >shutdownTimeout case (not currently probed):
-
-### M — idle versus loaded replication measurement (legacy S58)
-
-Build release and resync with Rojo, reapply `Only="M"` and `ExpectedClients=2`, then start normal Play and add clients one at a time. M runs the S58/S58I existing idle/loaded population measurement (40 enemies); it prints operation/byte-rate estimates and flush/apply durations, not a calibrated production bandwidth guarantee. Record server and both client lines, plus Studio Network stats and whether loaded differs from idle. No absolute threshold is a failure condition; large relative cost is a prompt to investigate.
-
-Owner result (leave blank):
-- Build/mode and both client lines:
-- Server S58 / S58I lines:
-- Studio Network stats and observations:
-- Paste-back: full server summary, all client P/L/M lines, exact FAIL reasons, mode and Stop time.
-
-### Paste back
-
-Paste the full server `PROBE SUMMARY`, all client lines for P/L/M, each FAIL reason (or explicitly say none), mode/build lines, Stop/shutdown output and elapsed time, and S58/S58I measurements with Studio Network stats. Mark P's unimplemented win/lose/restart and L's kick/rejoin/long-shutdown items NOT IMPLEMENTED. The harmless Studio message `value of type Color3 cannot be converted to a number` is known plugin noise.
