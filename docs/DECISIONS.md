@@ -1636,3 +1636,24 @@ verified headlessly**, and no new Studio run is claimed.
 ## D122 — Round 4 closeout and owner decision
 
 The revised A–G systems-test-bed scope and final full gate are complete; no playable-game acceptance is claimed. The owner decided there will be no further Round 4 Studio runs. Preserve the S61–S64/PLAY/legacy-S58 instructions only as an optional UNRUN recipe, alongside the actual Studio data already reported. The late-join observation that a client saw only its own player objects remains unresolved; headless results do not establish global-view intent. Same-player rejoin is not testable in Studio because each added client receives a new Player.
+
+## D123 — Round 5 plan D-new-1: "type strict" is luau-lsp's job
+
+- Question: Should Mint grow its own type checker, or lean on luau-lsp?
+- Choice: Mint forwards luau-lsp flags, maps positions back through the source map, and adds Mint-only lints (`requires`, `@replicated`, `@bind`, ...). No Mint type checker is built. The `type` lint category (Round 5 M5) only forwards/sets luau-lsp flags and holds Mint-only lints; it never re-implements Luau type rules.
+- Reason: The feasibility run measured the analyzer at ~1.0 s on 50 files; duplicating it would be large, wrong, and liability. Mint's value is the Mint-specific rules and the mapping of analyzer output back to `.mint` lines.
+- How to flip: Revisit only if luau-lsp disappears or we need checking inside generated code that is invalid Luau.
+
+## D124 — Round 5 plan D-new-2: honesty rule for diagnostics
+
+- Question: When may a diagnostic carry a direct fix, and how is uncertainty shown?
+- Choice: Every diagnostic has `certainty`: `definite | probable | possible`. A concrete `help` fix is allowed only when `certainty == definite`. `probable`/`possible` diagnostics render as "possible causes, check yourself", never as an instruction. Fixes also carry `applicability`: `machine_applicable | maybe_incorrect | none`.
+- Reason: An over-confident wrong fix is worse than no fix; the owner asked for honest diagnostics over confident ones.
+- How to flip: Relax per-code after evidence that the current `probable` assignment is measurably wrong; change data/errors.json and the M4 rule test together.
+
+## D125 — Round 5 plan D-new-3: lint levels
+
+- Question: What lint levels exist and who may lower them?
+- Choice: `allow | warn | deny | forbid`. `forbid` cannot be lowered by config, per-lint, per-category, or inline. Default levels are per lint in the registry; presets (`relaxed | default | strict`) map over them; unknown lint/category in config is an error with a "did you mean" suggestion; inline `allow` is for one line or item and requires a reason string.
+- Reason: A lint system without a floor is not a guardrail. `forbid` is the contract that a rule is load-bearing (e.g. unsafe replication writes).
+- How to flip: Add `warn_once` or `deny_by_default` presets if real use demands them; never weaken `forbid` semantics.
