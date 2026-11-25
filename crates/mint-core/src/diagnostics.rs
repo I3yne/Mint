@@ -156,52 +156,79 @@ impl Diagnostic {
         self.severity = Severity::Warning;
         self
     }
-    pub fn render(&self, source: &str) -> String {
-        use ariadne::{Config, IndexType, Label, Report, ReportKind, Source};
-        let mut out = Vec::new();
-        let kind = match self.severity {
-            Severity::Error => ReportKind::Error,
-            Severity::Warning => ReportKind::Warning,
+    /// The data the renderer draws. `source` is the text of the file this
+    /// diagnostic is in; without it the source line is left out.
+    pub fn view(&self, source: Option<&str>) -> crate::render::View {
+        let mut view = crate::render::View {
+            warning: self.severity == Severity::Warning,
+            code: self.code.to_owned(),
+            message: self.message.clone(),
+            file: self.file.clone(),
+            line: self.span.line.max(1),
+            column: self.span.column.max(1),
+            notes: self.notes.clone(),
+            ..Default::default()
         };
-        let mut report = Report::build(kind, (self.file.clone(), self.span.start..self.span.end))
-            .with_code(self.code)
-            .with_message(&self.message)
-            .with_config(
-                Config::default()
-                    .with_color(false)
-                    .with_compact(true)
-                    .with_index_type(IndexType::Byte),
-            )
-            .with_label(
-                Label::new((self.file.clone(), self.span.start..self.span.end))
-                    .with_message(self.help()),
-            );
-        if !self.notes.is_empty() {
-            report = report.with_note(self.notes.join("; "));
+        if self.certainty == Certainty::Definite {
+            view.fix = self.fix.clone();
+        } else {
+            view.causes = self.causes.clone();
         }
-        let _ = report
-            .finish()
-            .write((self.file.clone(), Source::from(source)), &mut out);
-        String::from_utf8_lossy(&out).into_owned()
+        view.notes.extend(
+            self.related
+                .iter()
+                .map(|related| format!("related: {related}")),
+        );
+        if let Some(source) = source {
+            // Found by line number, not by byte offset, so a diagnostic that
+            // was built without the text (a project-level one) still shows
+            // the line it names.
+            let mut start = 0;
+            for (index, raw) in source.split_inclusive('\n').enumerate() {
+                if index + 1 == view.line {
+                    let text = raw.trim_end_matches(['\n', '\r']);
+                    let end = start + text.len();
+                    if (start..=end).contains(&self.span.start)
+                        && source.is_char_boundary(self.span.start)
+                    {
+                        let stop = self.span.end.clamp(self.span.start, end);
+                        if source.is_char_boundary(stop) {
+                            view.width = source[self.span.start..stop].chars().count();
+                        }
+                        // Many checks report a position (no width, or one
+                        // character), not a range. When it is the start of a
+                        // name, underline the name.
+                        if view.width <= 1 {
+                            let rest = &source[self.span.start..end];
+                            if rest.starts_with(|ch: char| ch.is_alphabetic() || ch == '_') {
+                                view.width = rest
+                                    .chars()
+                                    .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                                    .count();
+                            }
+                        }
+                    }
+                    view.source_line = Some(text.to_owned());
+                    break;
+                }
+                start += raw.len();
+            }
+            // A position just past the last line (end of file).
+            if view.source_line.is_none() && view.line == source.split_inclusive('\n').count() + 1 {
+                view.source_line = Some(String::new());
+            }
+        }
+        view
+    }
+    /// The diagnostic drawn with its source line, without colour.
+    pub fn render(&self, source: &str) -> String {
+        crate::render::render(&self.view(Some(source)), false)
     }
 }
 impl fmt::Display for Diagnostic {
+    /// The rendered form without the source line (the text is not at hand).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{}: {:?}: {}: {}:{}:{}\n{}",
-            self.code,
-            self.severity,
-            self.message,
-            self.file,
-            self.span.line,
-            self.span.column,
-            self.help()
-        )?;
-        for note in &self.notes {
-            write!(f, "\nnote: {note}")?;
-        }
-        Ok(())
+        f.write_str(crate::render::render(&self.view(None), false).trim_end())
     }
 }
 
@@ -492,5 +519,57 @@ mod tests {
         let mut silent = at("MINT0314", "a.mint", "abc\n", 0, 3);
         silent.fix.clear();
         assert!(!silent.obeys_honesty_rule());
+    }
+
+    #[test]
+    fn view_finds_the_line_and_measures_the_underline_in_characters() {
+        let source = "className A\nvar héllo = wörld + 1\n";
+        let start = source.find("wörld").unwrap();
+        // A range: its own width, in characters.
+        let ranged = at("MINT0314", "a.mint", source, start, start + "wörld".len());
+        let view = ranged.view(Some(source));
+        assert_eq!((view.line, view.column, view.width), (2, 13, 5));
+        assert_eq!(view.source_line.as_deref(), Some("var héllo = wörld + 1"));
+        // A position at the start of a name underlines the name ...
+        let point = at("MINT0314", "a.mint", source, start, start);
+        assert_eq!(point.view(Some(source)).width, 5);
+        let one = at("MINT0314", "a.mint", source, start, start + 1);
+        assert_eq!(one.view(Some(source)).width, 5);
+        // ... and a position at anything else stays one caret.
+        let plus = source.find('+').unwrap();
+        assert_eq!(
+            at("MINT0314", "a.mint", source, plus, plus)
+                .view(Some(source))
+                .width,
+            0
+        );
+        // A range that runs past the line is cut at the end of the line.
+        let long = at("MINT0314", "a.mint", source, start, source.len());
+        assert_eq!(long.view(Some(source)).width, "wörld + 1".chars().count());
+        // No source, or a source that does not have the line: no snippet,
+        // and nothing panics on offsets that do not fit the text.
+        assert_eq!(ranged.view(None).source_line, None);
+        assert_eq!(ranged.view(Some("")).source_line, None);
+        let stale = at("MINT0314", "a.mint", source, start, start + 5);
+        let view = stale.view(Some("x\ny\n"));
+        assert_eq!((view.source_line.as_deref(), view.width), (Some("y"), 0));
+        // End of file: the position just past the last line still draws.
+        let eof = at("MINT0314", "a.mint", source, source.len(), source.len());
+        assert_eq!(eof.view(Some(source)).source_line.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn display_is_the_rendered_form_without_a_source_line() {
+        let sure = at("MINT0314", "a.mint", "abc\n", 0, 3);
+        assert_eq!(
+            sure.to_string(),
+            "error[MINT0314]: MINT0314\n --> a.mint:1:1\n  = help: fix"
+        );
+        let mut unsure = at("MINT1214", "a.mint", "abc\n", 0, 3).warning();
+        unsure.related.push("b.mint:3".into());
+        let text = unsure.to_string();
+        assert!(text.starts_with("warning[MINT1214]: MINT1214\n --> a.mint:1:1\n  = possible causes (Mint cannot tell which applies; check each):\n    - "), "{text}");
+        assert!(text.ends_with("\n  = note: related: b.mint:3"), "{text}");
+        assert!(!text.contains("help"));
     }
 }

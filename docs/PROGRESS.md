@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M5 done and gated. Next: M6.1 (human renderer in `mint_core::diagnostics`, replacing ariadne output; golden tests). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Resume point:** M6 code done. Next: run the gate, tick M6.5, then M7.1 (GitHub Actions workflow) and M7.2 (property tests in `crates/mint-core/tests/robustness.rs`). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -74,10 +74,10 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - [x] M5.7 Gate green (exit 0, 13m16s); committed; pushed.
 
 ## M6 Rust-style rendering
-- [ ] M6.1 Human renderer: code, message, file:line:col, snippet with underline, secondary labels, help/note; source-map aware for `.mint`; NO_COLOR respected.
-- [ ] M6.2 probable/possible render "possible causes" list + "check yourself", never one confident fix.
-- [ ] M6.3 `--message-format json` (versioned schema from M4).
-- [ ] M6.4 Golden tests: human (no color) definite/probable/possible + JSON; multi-error M3 output renders in one pass.
+- [x] M6.1 `mint_core::render`: `error[CODE]: message`, ` --> file:line:col`, source line with the marked text underlined, `:::` related locations with their own line, `= help` / `= note`. `mint check` draws luau-lsp findings on the `.mint` line through the source map with the same code. Colour only on a terminal; `NO_COLOR` off, `CLICOLOR_FORCE` on. ariadne removed (D133).
+- [x] M6.2 A diagnostic that is not `definite` shows `= possible causes (Mint cannot tell which applies; check each):` and a list, never a help line (unit test, golden, and the M4 rule tests).
+- [x] M6.3 `--message-format json`: schema version 2 from M4, plus `end_column`, `notes`, `lint`. The extension underlines `column..end_column`.
+- [x] M6.4 Goldens in `crates/mint-cli/tests/golden/` (7 tests, real binary): definite + probable + possible in one run (human and JSON), a warning on a passing build, the M3 five-error project in one pass with the count line, a related location, tabs + CRLF + non-ASCII alignment, colour on/off, analyzer findings through the source map (human and JSON). 12 renderer unit tests.
 - [ ] M6.5 Gate green; commit; push.
 
 ## M7 CI and property tests
@@ -89,6 +89,7 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 
 ## Round 5 Deferred / simplified (agent fills in)
 
+- **M6 renderer limits.** A range spanning several lines is underlined on its first line only; related locations are `file:line` strings, so they have no labelled span; cell widths come from a small table, not full Unicode data; no `--color` flag (D133).
 - **M5 lint stages.** Every lint runs at `compile`; `save` and `post-compile` are accepted by the registry and unused. `mint schema` does not report lints (D132).
 - **M5 luau-lsp findings have no lint level.** `Luau.*` diagnostics are outside the registry; `--deny-warnings` is the only switch for them (D132).
 - **M5 unused inline `allow` is not reported**, and a directive is recognised by text, not by token (D132).

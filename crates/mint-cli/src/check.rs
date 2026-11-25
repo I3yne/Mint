@@ -1,4 +1,5 @@
 use mint_core::invariant::Invariant;
+use mint_core::render::View;
 use mint_core::{
     build::{self, BuildTarget},
     diagnostics::{Diagnostic, Severity},
@@ -24,6 +25,10 @@ pub fn mint_diagnostic(d: &Diagnostic) -> Value {
     let mut value = json!({"code": d.code, "severity": d.severity, "message": d.message, "file": d.file,
         "line": d.span.line, "column": d.span.column, "related": d.related, "generated": false,
         "certainty": d.certainty, "applicability": d.applicability, "causes": d.causes});
+    // `end_column` is the column just past the marked text on `line`; equal to
+    // `column` when the diagnostic marks a position rather than a range.
+    let width = crate::read_source(&d.file).map_or(0, |source| d.view(Some(&source)).width);
+    value["end_column"] = json!(d.span.column + width);
     if !d.fix.is_empty() {
         value["fix"] = json!(d.fix);
     }
@@ -133,12 +138,23 @@ fn parse_analyzer(
 ) -> Option<Value> {
     let (location, description) = line.split_once(": ")?;
     let (file, range) = location.rsplit_once(':')?;
-    let (line, column) = range.split('-').next()?.split_once('.')?;
+    let (start, end) = range.split_once('-').unwrap_or((range, ""));
+    let (line, column) = start.split_once('.')?;
     let line: usize = line.parse().ok()?;
     let column: usize = column.parse().ok()?;
     if line == 0 || column == 0 {
         return None;
     }
+    // luau-lsp prints `line.column-line.column`; the end column is the last
+    // marked character. A range that spans lines marks one character here.
+    let width = end
+        .split_once('.')
+        .and_then(|(end_line, end_column)| {
+            let end_line: usize = end_line.parse().ok()?;
+            let end_column: usize = end_column.parse().ok()?;
+            (end_line == line && end_column >= column).then(|| end_column - column + 1)
+        })
+        .unwrap_or(1);
     let (code, message) = description
         .split_once(": ")
         .unwrap_or(("Luau", description));
@@ -171,7 +187,8 @@ fn parse_analyzer(
     let code = format!("Luau.{code}");
     let mut diagnostic = json!({"code": code, "severity": if failed && matches!(code.as_str(), "Luau.TypeError" | "Luau.SyntaxError" | "Luau.ParseError") { "error" } else { "warning" },
         "message": message, "file": mint_core::paths::display_path(&source), "line": source_line,
-        "column": source_column, "generated": generated});
+        "column": source_column, "end_column": source_column + if generated { 1 } else { width },
+        "generated": generated});
     // luau-lsp does the type checking (D123); Mint only maps the position. A
     // finding on a line the author wrote is the analyzer's own verdict, and a
     // fix is added only for the messages `luau_fix` recognises. A finding in
@@ -195,58 +212,87 @@ fn parse_analyzer(
     Some(diagnostic)
 }
 
+/// One JSON diagnostic as the renderer's input. The source line is read from
+/// the `.mint` file the diagnostic was mapped to, so a finding in generated
+/// Luau is shown on the line the author wrote.
+fn view(d: &Value) -> View {
+    let text = |key: &str| d[key].as_str().unwrap_or("").to_owned();
+    let list = |key: &str| -> Vec<String> {
+        d.get(key)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let line = d["line"].as_u64().unwrap_or(1).max(1) as usize;
+    let column = d["column"].as_u64().unwrap_or(1).max(1) as usize;
+    let generated = d["generated"].as_bool().unwrap_or(false);
+    let file = text("file");
+    let source_line = crate::read_source(&file)
+        .and_then(|source| source.lines().nth(line - 1).map(str::to_owned));
+    let mut view = View {
+        warning: d["severity"] != "error",
+        code: text("code"),
+        message: text("message"),
+        line,
+        column,
+        width: (d["end_column"].as_u64().unwrap_or(0) as usize).saturating_sub(column),
+        source_line,
+        label: if generated {
+            "in code Mint generated for this line".to_owned()
+        } else {
+            String::new()
+        },
+        // A fix is drawn only when there is one; otherwise the causes.
+        fix: text("fix"),
+        causes: list("causes"),
+        notes: list("notes"),
+        file,
+        ..View::default()
+    };
+    if !view.causes.is_empty() {
+        view.fix.clear();
+    }
+    view.notes.extend(
+        list("related")
+            .into_iter()
+            .map(|related| format!("related: {related}")),
+    );
+    mint_core::render::attach_related(&mut view, crate::read_source);
+    view
+}
+
+/// The human output for a list of diagnostics: each one drawn, then a count.
+pub fn human(diagnostics: &[Value], color: bool) -> String {
+    let mut out = String::new();
+    for d in diagnostics {
+        out.push_str(&mint_core::render::render(&view(d), color));
+        out.push('\n');
+    }
+    let errors = diagnostics
+        .iter()
+        .filter(|d| d["severity"] == "error")
+        .count();
+    let summary = mint_core::render::summary(errors, diagnostics.len() - errors, color);
+    if !summary.is_empty() {
+        out.push_str(&summary);
+        out.push('\n');
+    }
+    out
+}
+
 fn render(diagnostics: &[Value], json_format: bool) {
     if json_format {
         println!("{}", json_document(diagnostics));
+    } else if diagnostics.is_empty() {
+        println!("Mint check passed.");
     } else {
-        for d in diagnostics {
-            eprintln!(
-                "{}:{}:{}: {}: {}: {}{}",
-                d["file"].as_str().unwrap_or(""),
-                d["line"],
-                d["column"],
-                d["severity"].as_str().unwrap_or("error"),
-                d["code"].as_str().unwrap_or(""),
-                d["message"].as_str().unwrap_or(""),
-                if d["generated"].as_bool().unwrap_or(false) {
-                    " (generated code)"
-                } else {
-                    ""
-                }
-            );
-            if let (Some(file), Some(line), Some(column)) =
-                (d["file"].as_str(), d["line"].as_u64(), d["column"].as_u64())
-                && let Ok(source) = mint_core::paths::read_text(Path::new(file))
-                && let Some(text) = source.lines().nth(line.saturating_sub(1) as usize)
-            {
-                let indent: String = text
-                    .chars()
-                    .take(column.saturating_sub(1) as usize)
-                    .map(|ch| if ch == '\t' { '\t' } else { ' ' })
-                    .collect();
-                eprintln!("  {text}\n  {indent}^");
-            }
-            // A fix is printed only when there is one. Otherwise the possible
-            // causes are listed, and nothing is said that reads as an order.
-            if let Some(fix) = d.get("fix").and_then(Value::as_str) {
-                eprintln!("fix: {fix}");
-            } else if let Some(causes) = d.get("causes").and_then(Value::as_array)
-                && !causes.is_empty()
-            {
-                eprintln!("possible causes (check which applies):");
-                for cause in causes.iter().filter_map(Value::as_str) {
-                    eprintln!("  - {cause}");
-                }
-            }
-            if let Some(related) = d.get("related").and_then(Value::as_array) {
-                for location in related.iter().filter_map(Value::as_str) {
-                    eprintln!("related: {location}");
-                }
-            }
-        }
-        if diagnostics.is_empty() {
-            println!("Mint check passed.");
-        }
+        eprint!("{}", human(diagnostics, crate::color()));
     }
 }
 

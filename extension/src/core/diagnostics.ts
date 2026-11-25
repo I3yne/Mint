@@ -1,6 +1,8 @@
 export interface MintDiagnostic {
   code: string; severity: 'error' | 'warning' | 'info'; message: string; file: string;
   line: number; column: number; fix?: string; related?: string[]; generated?: boolean;
+  /** The column just past the marked text on `line`; equal to `column` for a position. */
+  end_column?: number;
   /** How sure Mint is (schema version 2). Absent in version 1 output. */
   certainty?: 'definite' | 'probable' | 'possible';
   applicability?: 'machine_applicable' | 'maybe_incorrect' | 'none';
@@ -34,6 +36,7 @@ export function parseDiagnostics(text: string): MintDiagnostic[] {
     if (typeof d.code !== 'string' || typeof d.message !== 'string' || typeof d.file !== 'string' ||
         !['error', 'warning', 'info'].includes(String(d.severity)) ||
         !Number.isInteger(d.line) || (d.line as number) < 1 || !Number.isInteger(d.column) || (d.column as number) < 1 ||
+        (d.end_column !== undefined && (!Number.isInteger(d.end_column) || (d.end_column as number) < 1)) ||
         !strings(d.related) || !strings(d.causes) || !strings(d.notes) ||
         (d.certainty !== undefined && !['definite', 'probable', 'possible'].includes(String(d.certainty)))) {
       throw new Error('invalid Mint diagnostic fields');
@@ -44,6 +47,16 @@ export function parseDiagnostics(text: string): MintDiagnostic[] {
 /** Mint columns count Unicode scalar values; VS Code positions count UTF-16 units. */
 export function utf16Column(line: string, oneBasedColumn: number): number {
   return Array.from(line).slice(0, Math.max(0, oneBasedColumn - 1)).join('').length;
+}
+/**
+ * The UTF-16 range a diagnostic marks on its line: up to `end_column` when Mint
+ * reports one, otherwise the single character at `column`. Never past the line.
+ */
+export function diagnosticColumns(line: string, d: Pick<MintDiagnostic, 'column' | 'end_column'>): [number, number] {
+  const start = Math.min(line.length, utf16Column(line, d.column));
+  const one = Math.min(line.length, start + (Array.from(line.slice(start))[0]?.length ?? 0));
+  if (d.end_column === undefined || d.end_column <= d.column) return [start, one];
+  return [start, Math.max(one, Math.min(line.length, utf16Column(line, d.end_column)))];
 }
 export function diagnosticMessage(d: MintDiagnostic): string {
   const lines = [d.message + (d.generated ? ' (generated code)' : '')];

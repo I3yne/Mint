@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { composedSchema, parseSchema, visible, type MintSchema } from '../core/schema';
 import { annotationCompletion, connectCompletion, memberCompletion, planConnect, remoteCompletion, replicaCompletion } from '../core/completion';
-import { diagnosticMessage, parseDiagnostics, utf16Column } from '../core/diagnostics';
+import { diagnosticColumns, diagnosticMessage, parseDiagnostics, utf16Column } from '../core/diagnostics';
 import { parseTrace, resolveRojoPath } from '../core/navigation';
 import { fieldTokens, isBareReference } from '../core/semantic';
 import { callableRemotes, facadeVisible, normalisePath, resolveRemoteClass, sameFile } from '../core/remoteClass';
@@ -60,6 +60,23 @@ test('a lint shows the setting that decided its level', () => {
   assert.equal(lint.lint?.name, 'class-snapshot-chunk-ignored');
   assert.equal(diagnosticMessage(lint), 'chunk is ignored\nFix: remove it\nNote: lint `network::class-snapshot-chunk-ignored` is `deny` (`lint.network` in mint.config)');
   assert.throws(() => parseDiagnostics(`{"schema_version":2,"diagnostics":[{"code":"X","severity":"error","message":"m",${base},"notes":"text"}]}`));
+});
+test('a diagnostic marks the range Mint reports, in UTF-16 units, never past the line', () => {
+  const line = '    print("h\u00e9llo, \u4e16\u754c \ud83d\ude00", hpp)';
+  // `hpp` starts at character column 26 (the emoji is one character, two UTF-16 units).
+  assert.deepEqual(diagnosticColumns(line, { column: 26, end_column: 29 }), [26, 29]);
+  assert.equal(line.slice(26, 29), 'hpp');
+  // Without an end, or with an end that is not after the start: one character.
+  assert.deepEqual(diagnosticColumns(line, { column: 26 }), [26, 27]);
+  assert.deepEqual(diagnosticColumns(line, { column: 26, end_column: 26 }), [26, 27]);
+  assert.deepEqual(diagnosticColumns(line, { column: 26, end_column: 3 }), [26, 27]);
+  // One character that is two UTF-16 units is marked whole.
+  assert.deepEqual(diagnosticColumns(line, { column: 22 }), [21, 23]);
+  // An end past the line is cut at the line; a start past the line marks nothing beyond it.
+  assert.deepEqual(diagnosticColumns('abc', { column: 2, end_column: 99 }), [1, 3]);
+  assert.deepEqual(diagnosticColumns('abc', { column: 9, end_column: 12 }), [3, 3]);
+  assert.deepEqual(diagnosticColumns('', { column: 1 }), [0, 0]);
+  assert.throws(() => parseDiagnostics('[{"code":"X","severity":"error","message":"m","file":"x","line":1,"column":1,"end_column":0}]'));
 });
 test('Roblox and Windows stack trace mapping paths', () => {
   assert.deepEqual(parseTrace("Script 'ReplicatedStorage.Shared.Hero', Line 12"), {path:'ReplicatedStorage.Shared.Hero', line:12, column:1});

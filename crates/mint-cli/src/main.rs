@@ -33,6 +33,22 @@ impl CliError {
     }
 }
 
+/// Whether diagnostics are coloured: stderr is a terminal and `NO_COLOR` is
+/// not set (`CLICOLOR_FORCE` forces colour on).
+pub(crate) fn color() -> bool {
+    use std::io::IsTerminal;
+    mint_core::render::use_color(std::io::stderr().is_terminal(), |name| {
+        std::env::var(name).ok()
+    })
+}
+
+/// The text of a file as the compiler saw it. Spans are offsets into the
+/// normalised text (BOM stripped, LF line endings), so the snippet has to be
+/// cut from the same text; a CRLF file read raw would shift the underline.
+pub(crate) fn read_source(file: &str) -> Option<String> {
+    mint_core::paths::read_text(Path::new(file)).ok()
+}
+
 fn format_diagnostic(diagnostic: &mint_core::diagnostics::Diagnostic) -> String {
     format_diagnostic_with(diagnostic, None)
 }
@@ -42,38 +58,41 @@ fn format_diagnostic_with(
     diagnostic: &mint_core::diagnostics::Diagnostic,
     memory: Option<&str>,
 ) -> String {
-    let mut output = match memory {
-        Some(source) => diagnostic.render(source),
-        // The caret spans are byte offsets into the source, so the file has to be
-        // read through the same normalisation the parser used -- a CRLF file read
-        // raw would shift every offset by one per line and point the caret at the
-        // wrong character. `diagnostic.file` is a display path (D082), which names
-        // the same file, so reading it is still correct.
-        None => match mint_core::paths::read_text(std::path::Path::new(&diagnostic.file)) {
-            Ok(source) => diagnostic.render(&source),
-            Err(_) => diagnostic.to_string(),
-        },
+    let source = match memory {
+        Some(source) => Some(source.to_owned()),
+        None => read_source(&diagnostic.file),
     };
-    for related in &diagnostic.related {
-        output.push_str(&format!("\nrelated: {related}"));
-    }
-    output
+    let mut view = diagnostic.view(source.as_deref());
+    mint_core::render::attach_related(&mut view, read_source);
+    mint_core::render::render(&view, color())
 }
 
 fn format_diagnostics(diagnostics: &mint_core::diagnostics::Diagnostics) -> String {
     format_diagnostics_with(diagnostics, None)
 }
 
+/// Every diagnostic, a blank line between them, then one line with the count.
 fn format_diagnostics_with(
     diagnostics: &mint_core::diagnostics::Diagnostics,
     memory: Option<&str>,
 ) -> String {
-    diagnostics
+    let mut output = diagnostics
         .0
         .iter()
         .map(|diagnostic| format_diagnostic_with(diagnostic, memory))
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    let warnings = diagnostics
+        .0
+        .iter()
+        .filter(|d| d.severity == mint_core::diagnostics::Severity::Warning)
+        .count();
+    let summary = mint_core::render::summary(diagnostics.0.len() - warnings, warnings, color());
+    if !summary.is_empty() {
+        output.push('\n');
+        output.push_str(&summary);
+    }
+    output
 }
 
 fn build_once(
@@ -100,12 +119,17 @@ fn build_once(
             }
         }
     }
-    let has_warnings = report
+    let warnings = report
         .warnings
         .iter()
-        .any(|warning| warning.severity == mint_core::diagnostics::Severity::Warning);
-    for warning in report.warnings {
-        eprintln!("{}", format_diagnostic(&warning));
+        .filter(|warning| warning.severity == mint_core::diagnostics::Severity::Warning)
+        .count();
+    let has_warnings = warnings != 0;
+    for warning in &report.warnings {
+        eprintln!("{}", format_diagnostic(warning));
+    }
+    if has_warnings {
+        eprintln!("{}", mint_core::render::summary(0, warnings, color()));
     }
     for file in &report.files {
         println!("{}", mint_core::paths::display_path(file));

@@ -127,10 +127,20 @@ fn assert_build_fails_cleanly(dir: &Project, errors: &[(&str, u64, u64, &str)]) 
         );
     }
     assert_eq!(
-        stderr.matches("] Error:").count(),
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("error["))
+            .count(),
         errors.len(),
         "build reported a different number of errors than check:\n{stderr}"
     );
+    // The closing line states the same count.
+    let summary = if errors.len() == 1 {
+        "error: 1 error reported".to_owned()
+    } else {
+        format!("error: {} errors reported", errors.len())
+    };
+    assert_eq!(stderr.lines().last(), Some(summary.as_str()), "{stderr}");
     assert_eq!(
         count_files(&dir.0.join("out")),
         0,

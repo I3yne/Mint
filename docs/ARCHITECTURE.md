@@ -47,12 +47,42 @@ A diagnostic that is not `definite` never carries a fix. It lists the possible c
 {"schema_version": 2, "diagnostics": [{
   "code": "MINT0320", "severity": "error", "message": "unknown name 'heath'",
   "file": "/game/src/Enemy.mint", "line": 12, "column": 9, "generated": false, "related": [],
-  "certainty": "probable", "applicability": "none",
+  "end_column": 14, "certainty": "probable", "applicability": "none",
   "causes": ["the name is misspelled", "the local, member or class has not been declared"]
 }]}
 ```
 
-`fix` is present only for `definite` diagnostics; `applicability` is `maybe_incorrect` when there is a fix (written for a person) and `none` otherwise. `machine_applicable` is reserved: no diagnostic carries an exact edit yet. Version 1 was the bare array without the three new fields; the VS Code extension reads both.
+`end_column` is the column just past the marked text on `line` (equal to `column` when only a position is known). A lint also carries `lint` (`name`, `category`) and `notes` (which setting decided its level). `fix` is present only for `definite` diagnostics; `applicability` is `maybe_incorrect` when there is a fix (written for a person) and `none` otherwise. `machine_applicable` is reserved: no diagnostic carries an exact edit yet. Version 1 was the bare array without the three new fields; the VS Code extension reads both.
+
+### Errors: how they are drawn
+
+`mint_core::render` draws every diagnostic the same way, for `mint build`, `mint check` (including luau-lsp findings mapped back to `.mint` lines) and `mint schema`:
+
+```text
+error[MINT0314]: super:Method() is not supported; use super.Method()
+ --> src/Child.mint:4:5
+  |
+4 |     super:Up()
+  |     ^^^^^
+  |
+  = help: use super.Method(...) with a dot
+
+warning[MINT0410]: field 'owner' has no default or assignment in _init
+ --> src/Pet.mint:2:1
+  |
+2 | var owner: string
+  | ^^^^^^^^^^^^^^^^^
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - the field is read before anything assigns it
+    - the field is assigned by a helper function or a parent class, which Mint does not follow
+    - the field is deliberately filled in later and its type should be optional
+  = note: lint `type::uninitialized-field` is `warn` (the default)
+
+error: 1 error and 1 warning reported
+```
+
+A `help` line appears only for a `definite` diagnostic. Colour is used when stderr is a terminal; `NO_COLOR` switches it off and `CLICOLOR_FORCE=1` forces it on. The complete output of seven small projects is pinned in `crates/mint-cli/tests/golden/` (D133).
 
 ### Lints: checks whose level the project chooses
 

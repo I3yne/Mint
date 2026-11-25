@@ -1,0 +1,35 @@
+{
+  "diagnostics": [
+    {
+      "applicability": "maybe_incorrect",
+      "causes": [],
+      "certainty": "definite",
+      "code": "Luau.TypeError",
+      "column": 18,
+      "end_column": 22,
+      "file": "<root>/src/Hello.mint",
+      "fix": "the value is 'string' but the position expects 'number': change the declared type if 'string' is right, or the value if 'number' is",
+      "generated": false,
+      "line": 4,
+      "message": "Expected this to be 'number', but got 'string'",
+      "severity": "error"
+    },
+    {
+      "applicability": "none",
+      "causes": [
+        "a declaration in this class makes the code Mint generates for it fail the Luau type check",
+        "a defect in the code Mint generates; if the class looks right, this is Mint's to fix"
+      ],
+      "certainty": "probable",
+      "code": "Luau.TypeError",
+      "column": 1,
+      "end_column": 2,
+      "file": "<root>/src/Hello.mint",
+      "generated": true,
+      "line": 2,
+      "message": "generated issue",
+      "severity": "error"
+    }
+  ],
+  "schema_version": 2
+}

@@ -1,0 +1,13 @@
+warning[MINT0410]: field 'owner' has no default or assignment in _init
+ --> <root>/src/Pet.mint:2:1
+  |
+2 | var owner: string
+  | ^^^^^^^^^^^^^^^^^
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - the field is read before anything assigns it
+    - the field is assigned by a helper function or a parent class, which Mint does not follow
+    - the field is deliberately filled in later and its type should be optional
+  = note: lint `type::uninitialized-field` is `warn` (the default)
+
+warning: 1 warning reported

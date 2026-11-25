@@ -1,0 +1,21 @@
+error[MINT0314]: super:Method() is not supported; use super.Method()
+ --> <root>/src/Child.mint:4:3
+  |
+4 |         super:Up()
+  |         ^^^^^
+  |
+  = help: use super.Method(...) with a dot
+
+error[MINT0320]: unknown name 'hpp'; did you mean 'hp'?
+ --> <root>/src/Hero.mint:4:24
+  |
+4 |     print("héllo, 世界", hpp)
+  |                          ^^^
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - the name is misspelled
+    - the local, member or class has not been declared
+    - the class exists but is not visible from this side
+    - it is a Roblox global or service that Mint's data does not list
+
+error: 2 errors reported
