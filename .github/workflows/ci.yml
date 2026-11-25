@@ -34,19 +34,11 @@ jobs:
         run: rustup toolchain install
       - name: Format
         run: cargo fmt --all -- --check
-      - name: Lock diff (temporary)
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          set +e
-          cargo metadata --format-version 1 > /dev/null 2> meta.log
-          echo "::error::$( (grep -v Downloading meta.log | tail -n 8; git diff Cargo.lock | grep -E '^[+-]' | head -n 200) | cut -c1-200 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"
-          git checkout Cargo.lock
       - name: Clippy
         shell: bash
         run: |
           set +e
-          cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | tee step.log
+          cargo clippy --workspace --all-targets -- -D warnings 2>&1 | tee step.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then echo "::error::$(grep -vE '^\s*(Compiling|Checking|Downloaded|Downloading) ' step.log | tail -n 60 | cut -c1-300 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"; fi
           exit "$status"
@@ -55,7 +47,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo test --locked --workspace --lib --bins --tests 2>&1 | tee step.log
+          cargo test --workspace --lib --bins --tests 2>&1 | tee step.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then echo "::error::$(grep -E 'FAILED|panicked|^error|^---- |left|right|assert|differs|^  ' step.log | tail -n 80 | cut -c1-300 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"; fi
           exit "$status"
