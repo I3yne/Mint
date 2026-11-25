@@ -33,11 +33,13 @@ impl Drop for Project {
 }
 
 fn project_with(config: &str, files: &[(&str, &[u8])]) -> Project {
-    let root = std::env::temp_dir().join(format!(
-        "mint-collect-all-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-collect-all-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), config).unwrap();

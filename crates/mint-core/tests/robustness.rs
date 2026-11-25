@@ -103,11 +103,13 @@ impl Drop for Scratch {
 }
 
 fn scratch(project: &Path) -> Scratch {
-    let root = std::env::temp_dir().join(format!(
-        "mint-robust-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-robust-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
     let _ = fs::remove_dir_all(&root);
     copy_tree(project, &root);
     Scratch(root)
@@ -418,7 +420,9 @@ fn mutated_projects_never_panic() {
                 .join(", ")
         };
         let keep_reproducer = || {
-            let keep = std::env::temp_dir().join(format!("mint-fuzz-repro-{round}"));
+            let keep = mint_core::paths::canonical(&std::env::temp_dir())
+                .unwrap()
+                .join(format!("mint-fuzz-repro-{round}"));
             let _ = fs::create_dir_all(&keep);
             for (index, (_, mutated)) in touched.iter().enumerate() {
                 let _ = fs::write(keep.join(format!("{index}.mint")), mutated);

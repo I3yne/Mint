@@ -402,7 +402,9 @@ fn the_ir_written_to_disk_holds_project_relative_paths() {
     // project produce different IR, and every consumer that keys on `file`
     // would see a change that is not one. `Remote.file` stays absolute in
     // memory (the build opens it); only the written form is relative.
-    let root = std::env::temp_dir().join(format!("mint-ir-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-ir-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).unwrap();
     let mut remote = collect_one(

@@ -41,14 +41,16 @@ fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/slice")
 }
 fn temp() -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
-        "mint-test-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let p = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
     fs::create_dir_all(p.join("src")).unwrap();
     fs::copy(
         fixture().join("default.project.json"),
@@ -2618,7 +2620,9 @@ fn map_location_parsing_agrees_with_the_command() {
 
 #[test]
 fn interface_schema_exposes_contract_members() {
-    let root = std::env::temp_dir().join(format!("mint-interface-schema-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-interface-schema-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let file = root.join("Damageable.mint");
     fs::write(&file, "interface Damageable\nfunc Hit(amount: number): boolean\nsignal Died(reason: string)\nend\n").unwrap();

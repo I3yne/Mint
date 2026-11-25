@@ -1288,11 +1288,13 @@ fn check(root: &Path, sources: &[Source]) -> Result<(), String> {
 }
 
 fn scratch_root(label: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "mint-prop-{label}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
+    mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-prop-{label}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
 }
 
 #[test]

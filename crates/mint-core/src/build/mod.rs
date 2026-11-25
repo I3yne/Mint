@@ -576,11 +576,13 @@ pub(crate) mod test_support {
     }
 
     pub(crate) fn project(config: &str, files: &[(&str, &str)]) -> TempProject {
-        let root = std::env::temp_dir().join(format!(
-            "mint-build-stage-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let root = crate::paths::canonical(&std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "mint-build-stage-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("mint.config"), config).unwrap();

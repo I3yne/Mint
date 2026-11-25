@@ -8,7 +8,9 @@ use std::fs;
 fn narrowing_maps_branches_and_warns_on_reassignment() {
     let persistent = std::env::var_os("MINT_NARROW_FIXTURES").map(std::path::PathBuf::from);
     let root = persistent.clone().unwrap_or_else(|| {
-        std::env::temp_dir().join(format!("mint-narrow-{}", std::process::id()))
+        mint_core::paths::canonical(&std::env::temp_dir())
+            .unwrap()
+            .join(format!("mint-narrow-{}", std::process::id()))
     });
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

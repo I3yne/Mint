@@ -22,11 +22,13 @@ impl Drop for Project {
 }
 
 fn project(extra_config: &str, hero: &str) -> Project {
-    let root = std::env::temp_dir().join(format!(
-        "mint-lints-cli-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-lints-cli-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), format!("{CONFIG}{extra_config}")).unwrap();
@@ -134,11 +136,16 @@ fn mint_lints_lists_levels_for_the_project_and_defaults_elsewhere() {
         assert!(stdout.contains(line), "missing {line:?} in\n{stdout}");
     }
     // The project directory may be given as an argument.
-    let elsewhere = mint(&["lints", dir.0.to_str().unwrap()], &std::env::temp_dir());
+    let elsewhere = mint(
+        &["lints", dir.0.to_str().unwrap()],
+        &mint_core::paths::canonical(&std::env::temp_dir()).unwrap(),
+    );
     assert_eq!(text(&elsewhere.stdout), stdout);
 
     // Outside a project: the defaults, said plainly.
-    let empty = std::env::temp_dir().join(format!("mint-lints-cli-empty-{}", std::process::id()));
+    let empty = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-lints-cli-empty-{}", std::process::id()));
     fs::create_dir_all(&empty).unwrap();
     let output = mint(&["lints"], &empty);
     let defaults = text(&output.stdout);

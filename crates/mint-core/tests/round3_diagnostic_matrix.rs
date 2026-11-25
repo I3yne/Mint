@@ -709,7 +709,9 @@ fn build_only_diagnostics_have_exact_locations() {
             "tagsStrict = true\ntags = Friend\n",
         ),
     ];
-    let root = std::env::temp_dir().join(format!("mint-matrix-build-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-build-{}", std::process::id()));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
     for (code, line, column, source, extra) in cases {
@@ -779,7 +781,9 @@ fn rojo_and_remote_shape_diagnostic_locations() {
 fn build_warning_and_exhaustive_match_have_locations() {
     use mint_core::build::{BuildTarget, build_report};
     use std::fs;
-    let root = std::env::temp_dir().join(format!("mint-matrix-match-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-match-{}", std::process::id()));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\nregistry = lazy\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
@@ -821,7 +825,9 @@ fn build_warning_and_exhaustive_match_have_locations() {
 fn facade_and_replication_write_diagnostic_locations() {
     use mint_core::build::{BuildTarget, build_report};
     use std::fs;
-    let root = std::env::temp_dir().join(format!("mint-matrix-facade-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-facade-{}", std::process::id()));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\nplugins = replication\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
@@ -1016,7 +1022,9 @@ fn basic_diagnostic_locations() {
     )
     .unwrap_err();
     // MINT0003: a source that is not UTF-8, located at the first bad byte.
-    let utf8_root = std::env::temp_dir().join(format!("mint-matrix-utf8-{}", std::process::id()));
+    let utf8_root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-utf8-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&utf8_root);
     std::fs::create_dir_all(utf8_root.join("src")).unwrap();
     std::fs::write(utf8_root.join("mint.config"), "src = src\nout = out\n").unwrap();
@@ -1089,7 +1097,9 @@ fn remote_duplicate_and_limit_warning_locations() {
 fn narrowing_and_external_write_warning_locations() {
     use mint_core::build::{BuildTarget, build_report};
     use std::fs;
-    let root = std::env::temp_dir().join(format!("mint-matrix-warnings-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-warnings-{}", std::process::id()));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\nplugins = replication\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();

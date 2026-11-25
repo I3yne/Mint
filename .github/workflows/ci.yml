@@ -49,7 +49,7 @@ jobs:
           set +e
           cargo test --workspace --lib --bins --tests --no-fail-fast 2>&1 | tee step.log
           status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then echo "::error::$(grep -E -A4 'panicked at|^error' step.log | head -n 400 | cut -c1-300 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"; fi
+          if [ "$status" -ne 0 ]; then echo "::error::$( (grep -E '^test .* FAILED$' step.log | sed -e 's/^test //' -e 's/ \.\.\. FAILED$//' | cut -c1-70; grep -E -A3 'panicked at' step.log | grep -vE '^--$|RUST_BACKTRACE' | cut -c1-230) | head -n 60 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"; fi
           exit "$status"
 
   catalog:
