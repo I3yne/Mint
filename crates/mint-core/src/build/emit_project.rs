@@ -8,6 +8,7 @@
 //! `remote_sides` (the binding loader may add the client loader).
 use super::{BuildContext, RequireResolver, io_error};
 use crate::diagnostics::Result;
+use crate::invariant::Invariant;
 
 /// Upper bound on how long the generated client bootstrap waits for its
 /// ReplicatedStorage root before warning and continuing.
@@ -88,7 +89,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             ));
         }
         if let Some((_, bytes)) = ctx.outputs.iter_mut().find(|(path, _)| *path == loader) {
-            let existing = String::from_utf8(bytes.clone()).expect("generated loader utf8");
+            let existing = String::from_utf8(bytes.clone()).invariant("generated loader utf8");
             let marker = "    return MintRemotes\nend\n\nreturn MintRemotes\n";
             assert!(existing.contains(marker), "remote loader marker");
             *bytes = existing
@@ -197,7 +198,8 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             if side == crate::config::Side::Client
                 && let Some(root_name) = shared_root.clone()
             {
-                let root = serde_json::to_string(&root_name).unwrap();
+                let root = serde_json::to_string(&root_name)
+                    .invariant("a string always serializes to JSON");
                 contents.push_str(&format!(
                     "local __mint_replicated = game:GetService(\"ReplicatedStorage\")\n\
                      if not __mint_replicated:FindFirstChild({root}) then\n\
@@ -320,7 +322,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                     let schema = &ctx.parsed[*id].header.schema;
                     let identity =
                         serde_json::to_string(schema.class_name.as_deref().unwrap_or(&schema.name))
-                            .unwrap();
+                            .invariant("a string always serializes to JSON");
                     for phase in ["PreStartup", "PostStartup"] {
                         contents.push_str(&format!("if __mint_system_{id}.__mint_phase_{phase} then Mint.registerPhase(\"{phase}\", {identity}, __mint_system_{id}.__mint_phase_{phase}) end\n"));
                     }
@@ -356,7 +358,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                             let identity = serde_json::to_string(
                                 schema.class_name.as_deref().unwrap_or(&schema.name),
                             )
-                            .unwrap();
+                            .invariant("a string always serializes to JSON");
                             let callback = if schema.is_system() {
                                 format!("__mint_system_{id}.__mint_phase_{phase}")
                             } else {
@@ -546,7 +548,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                             == name
                             && candidate.header.schema.is_system()
                     })
-                    .expect("singleton source class");
+                    .invariant("singleton source class");
                 let enums = ctx
                     .parsed
                     .iter()
@@ -591,7 +593,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
     // case-only collisions before persistence instead of silently overwriting.
     let mut folded_outputs = std::collections::BTreeMap::<String, &std::path::Path>::new();
     for (path, _) in &ctx.outputs {
-        let relative = path.strip_prefix(&ctx.out).expect("output under root");
+        let relative = path.strip_prefix(&ctx.out).invariant("output under root");
         let folded = crate::paths::display_path(relative).to_lowercase();
         if let Some(previous) = folded_outputs.insert(folded, relative)
             && previous != relative

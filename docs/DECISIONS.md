@@ -1657,3 +1657,33 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 - Choice: `allow | warn | deny | forbid`. `forbid` cannot be lowered by config, per-lint, per-category, or inline. Default levels are per lint in the registry; presets (`relaxed | default | strict`) map over them; unknown lint/category in config is an error with a "did you mean" suggestion; inline `allow` is for one line or item and requires a reason string.
 - Reason: A lint system without a floor is not a guardrail. `forbid` is the contract that a rule is load-bearing (e.g. unsafe replication writes).
 - How to flip: Add `warn_once` or `deny_by_default` presets if real use demands them; never weaken `forbid` semantics.
+
+## D126 — Round 5 M1: stage split shape, and codegen split deferred
+
+- Question: How is `build_report_with_mode` (about 2,030 lines) split without changing output, and is `codegen.rs` split with it?
+- Choice: `crates/mint-core/src/build/` holds one module per stage (`discover`, `validate`, `remote_ir`, `replication_ir`, `emit_classes`, `emit_project`, `persist`). Each stage takes `&mut BuildContext` and documents the fields it reads and writes; `build_report_with_mode` is 36 lines of sequencing. One `RequireResolver` replaces every repeated Rojo/Lune require block. The replication stage is two calls (`collect`, `commit`) with `validate::replicated_writes` between them, because the old function ran the external-write scan before writing the IR file. `codegen.rs` is **not** split: `compile_project` is one function of about 3,170 lines whose features share locals and one output buffer, so a feature split is a rewrite of the body, not a move.
+- Reason: The acceptance was "byte-identical snapshot". A context struct keeps the move mechanical (a normalized line diff of old against new shows only re-wrapped lines and the require blocks). The plan allows the codegen split only if it changes no behavior.
+- How to flip: Split `compile_project` feature by feature against `scripts/check-snapshot.sh`, which now exists.
+
+## D127 — Round 5 M2: kept panics go through `.invariant("...")`, checked against an allowlist
+
+- Question: How do `clippy::unwrap_used`/`expect_used` stay on for non-test code while keeping the sites that genuinely cannot fail?
+- Choice: Both crates carry `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]`. A kept site calls `.invariant("<the invariant>")` (`crates/mint-core/src/invariant.rs`), the one function that panics on purpose. `data/panic-allowlist.json` maps every invariant message to the category that explains why it holds; `scripts/check-panic-allowlist.py --check` (in the gate) fails when the source has a site the list lacks, the list has an entry the source lacks, a raw `.unwrap()`/`.expect(` appears outside tests, or `docs/PANIC_ALLOWLIST.md` is stale. The CLI installs a panic hook that reports an internal compiler error and exits 3.
+- Reason: Per-site `#[allow]` attributes would put 104 attributes in the code and no reasons anywhere. One named method keeps the reason at the site and makes the list checkable. Measured at the start of M2: clippy reports 105 non-test sites (the M0 figure of 186 was a text search that also counted test helpers).
+- Limit: Indexing and slicing are not lint-enforced (`clippy::indexing_slicing` flags thousands of sites here). They are covered by the malformed-project suite and the mutation fuzzer instead. The 32 "validated-earlier" sites are classified by reading the code and by 4,000 mutated builds that did not reach them; that is evidence, not proof.
+- How to flip: Turn on `clippy::indexing_slicing` module by module, starting with the parsers.
+
+## D128 — Round 5 M2: MINT0003 (not UTF-8), MINT0004 (nesting/expression limit), compiler stack
+
+- Question: What did the malformed-project suite find, and how is each handled?
+- Choice: (1) A `.mint` file that is not UTF-8 was `MINT0002 I/O error: stream did not contain valid UTF-8` with no position; it is now `MINT0003` at the first invalid byte. (2) About 400 nested parentheses overflowed the stack and aborted the process. `lexer::tokenize` now rejects more than 200 nested brackets/blocks, or more than 4,000 tokens in one expression, as `MINT0004`, before any recursive parser runs; the CLI also runs the compiler on a thread with a 256 MB stack. (3) `replication::write_ir` wrote `replication.ir.json` relative to the process's working directory instead of the project root; fixed. (4) Tokenizing was quadratic (`Span::new` recounted lines from the start of the file for every token): a 1,000-field class took 17 s in a debug build and now takes 1.2 s. Spans are identical; the snapshot is byte-identical.
+- Reason: A crash cannot be reported, so the bound has to be checked before the recursion. The limits are measured, not guessed: on a debug build the costliest shape (a unary chain) uses about 32 KB of stack per level and a nested block about 130 KB, so 4,000 tokens and 200 levels stay well inside 256 MB.
+- Not changed: a corrupt `.mint/manifest.json` still fails the build with `MINT0002`. The manifest records which files in `out/` Mint owns, so guessing would risk deleting or keeping the wrong files. Corrupt maps and artifacts are rebuilt.
+- How to flip: Raise `MAX_NESTING`/`MAX_EXPRESSION_TOKENS` in `lexer.rs` together with `COMPILER_STACK` in the CLI.
+
+## D129 — Round 5 M7: property tests without `proptest`
+
+- Question: The plan asks for property tests with "proptest or equivalent"; the development sandbox cannot reach crates.io.
+- Choice: `crates/mint-core/tests/robustness.rs` uses a deterministic xorshift generator. It mutates real project sources (truncate, delete/duplicate/swap lines, insert fragments, mixed line endings) and checks: no panic; every generated `.luau` re-parses; every source map covers every generated line and never points past its source; a second build writes nothing and leaves `out/` byte-identical. `MINT_FUZZ_ITERS` and `MINT_FUZZ_SEED` control it; the gate runs 60 mutated builds (about 20 s).
+- Reason: No new dependency can be fetched here, and a seeded generator gives the two things the gate needs: reproducible failures and a bounded run time. It has no shrinking; a failing case writes its input to a reproducer file instead.
+- How to flip: Replace the generator with `proptest` strategies when the dependency is available; the properties stay the same.

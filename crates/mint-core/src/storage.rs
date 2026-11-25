@@ -1,5 +1,6 @@
 //! Safe compiler-owned manifest, stale cleanup, and content-addressed artifacts.
 use crate::diagnostics::{Diagnostic, Diagnostics, Result, Span};
+use crate::invariant::Invariant;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -96,7 +97,7 @@ fn write_changed(root: &Path, path: &Path, bytes: &[u8]) -> Result<bool> {
     if fs::read(path).is_ok_and(|existing| existing == bytes) {
         return Ok(false);
     }
-    let parent = path.parent().expect("file parent");
+    let parent = path.parent().invariant("file parent");
     fs::create_dir_all(parent).map_err(|e| error(parent, e))?;
     safe(root, path)?;
     fs::write(path, bytes).map_err(|e| error(path, e))?;
@@ -181,9 +182,9 @@ pub fn persist(
         outputs: current.into_iter().collect(),
         system_startup: system_startup.clone(),
     };
-    let bytes = serde_json::to_vec_pretty(&manifest).expect("manifest serializes");
+    let bytes = serde_json::to_vec_pretty(&manifest).invariant("manifest serializes");
     if !fs::read(&manifest_path).is_ok_and(|existing| existing == bytes) {
-        let parent = manifest_path.parent().expect("manifest parent");
+        let parent = manifest_path.parent().invariant("manifest parent");
         fs::create_dir_all(parent).map_err(|e| error(parent, e))?;
         let temporary = cache.join(".manifest.json.tmp");
         safe(root, &manifest_path)?;

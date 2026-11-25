@@ -16,6 +16,7 @@ cargo test -j2 --workspace --lib --bins --tests
 before=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 python3 scripts/gen-data.py
 python3 scripts/gen-errors.py --check
+python3 scripts/check-panic-allowlist.py --check
 python3 scripts/gen-extension-grammar.py --check
 after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 [[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }

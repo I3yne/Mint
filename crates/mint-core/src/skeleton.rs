@@ -1,4 +1,5 @@
 //! Token-based class skeleton parsing; Luau bodies remain exact source slices.
+use crate::invariant::Invariant;
 use crate::{
     config::{Side, valid_identifier},
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
@@ -60,7 +61,12 @@ fn text(source: &str, tokens: &[&Token<'_>]) -> String {
     if tokens.is_empty() {
         String::new()
     } else {
-        source[tokens[0].span.start..tokens.last().unwrap().span.end]
+        source[tokens[0].span.start
+            ..tokens
+                .last()
+                .invariant("a logical line holds at least one token")
+                .span
+                .end]
             .trim()
             .to_owned()
     }
@@ -1083,7 +1089,7 @@ pub fn parse_class_with_plugins(
         signal_ranges.push(None);
     }
     let event_data: serde_json::Value =
-        serde_json::from_str(include_str!("../../../data/events.json")).expect("event data");
+        serde_json::from_str(include_str!("../../../data/events.json")).invariant("event data");
     if header.schema.ons.iter().any(|handler| {
         handler.target.contains('.')
             || !event_data["events"]

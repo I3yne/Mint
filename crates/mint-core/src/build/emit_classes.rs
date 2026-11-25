@@ -10,6 +10,7 @@
 //! compile loop (with the artifact cache), and the per-side registries.
 use super::{BuildContext, RequireResolver};
 use crate::diagnostics::{Diagnostic, Result};
+use crate::invariant::Invariant;
 use crate::sourcemap::SourceMap;
 
 const PLUGIN_RUNTIME: [&str; 11] = [
@@ -357,7 +358,9 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
         let require = ctx.parents[id].map(require_for).transpose()?;
         let parent = ctx.parents[id].map(|parent| crate::codegen::Parent {
             class: &ctx.parsed[parent],
-            require: require.as_deref().unwrap(),
+            require: require
+                .as_deref()
+                .invariant("a class with a parent has a parent require"),
         });
         let interface_ids = if class.header.schema.is_component() {
             Vec::new()
@@ -387,7 +390,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                     .schema
                     .class_name
                     .as_deref()
-                    .expect("named interface"),
+                    .invariant("named interface"),
                 require,
                 facade: false,
                 replica: false,
@@ -443,7 +446,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                     .schema
                     .class_name
                     .as_deref()
-                    .expect("named class reference"),
+                    .invariant("named class reference"),
                 require,
                 // A class on the other side is reachable only through the module
                 // generated for it: `<Class>Remotes` when it owns remotes, and
@@ -692,12 +695,12 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
         let mut map_path = ctx
             .cache
             .join("maps")
-            .join(target.strip_prefix(&ctx.out).expect("output under root"));
+            .join(target.strip_prefix(&ctx.out).invariant("output under root"));
         map_path.set_extension("mintmap");
         let mut artifact_path = ctx
             .cache
             .join("artifacts")
-            .join(target.strip_prefix(&ctx.out).expect("output under root"));
+            .join(target.strip_prefix(&ctx.out).invariant("output under root"));
         artifact_path.set_extension("mintcache");
         let dependencies: Vec<_> = ctx
             .index
@@ -715,7 +718,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             "parentRequire": require, "components": component_requires, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
             "usedAsParent": ctx.parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require, "bindingRequire": binding_require,
         }))
-        .expect("cache key serializes");
+        .invariant("cache key serializes");
         let cached = if ctx.compiler_hash.is_some() {
             crate::storage::load_artifact(&ctx.root, &artifact_path, &key)?
         } else {
@@ -795,7 +798,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             };
             let source_rel = path
                 .strip_prefix(&ctx.root)
-                .expect("source under root")
+                .invariant("source under root")
                 .to_string_lossy()
                 .replace('\\', "/");
             let mut map = SourceMap::from_offsets(source_rel, source, &output, &offsets, class);
@@ -851,7 +854,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                     map.remap_line(line + 1, field.line);
                 }
             }
-            let map = serde_json::to_string_pretty(&map).expect("source map serializes");
+            let map = serde_json::to_string_pretty(&map).invariant("source map serializes");
             crate::storage::Artifact {
                 version: 1,
                 hash: crate::storage::hash(key.as_bytes()),
@@ -870,7 +873,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
         ));
         ctx.warnings
             .extend(crate::codegen::initialization_warnings(path, source, class));
-        let artifact = serde_json::to_vec(&entry).expect("artifact serializes");
+        let artifact = serde_json::to_vec(&entry).invariant("artifact serializes");
         ctx.outputs.push((target, entry.output.into_bytes()));
         ctx.maps.push((map_path, entry.map.into_bytes()));
         ctx.artifacts.push((artifact_path, artifact));
@@ -906,7 +909,12 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                 &class.header.schema.side,
             )?;
             entries.push(crate::registry::Entry {
-                name: class.header.schema.class_name.clone().unwrap(),
+                name: class
+                    .header
+                    .schema
+                    .class_name
+                    .clone()
+                    .invariant("registry entries are filtered to named classes"),
                 require,
             });
         }

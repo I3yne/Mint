@@ -2,6 +2,7 @@
 //!
 //! The parser/build pipeline supplies edges; this module does not guess imports
 //! by searching source text and does not itself read or write project files.
+use crate::invariant::Invariant;
 use crate::{
     config::Side,
     diagnostics::{Diagnostic, Diagnostics, Span},
@@ -262,7 +263,7 @@ impl ProjectIndex {
                             let start = stack
                                 .iter()
                                 .position(|n| *n == next)
-                                .expect("active node is on the stack");
+                                .invariant("active node is on the stack");
                             let system_cycle = stack[start..]
                                 .iter()
                                 .all(|id| index.classes[*id].schema.parent == "System");
@@ -309,10 +310,10 @@ fn reserved_globals() -> &'static BTreeSet<String> {
     SET.get_or_init(|| {
         let data: serde_json::Value =
             serde_json::from_str(include_str!("../../../data/reserved-globals.json"))
-                .expect("generated global data must be valid JSON");
+                .invariant("generated global data must be valid JSON");
         data["names"]
             .as_array()
-            .expect("names array")
+            .invariant("names array")
             .iter()
             .filter_map(|v| v.as_str())
             .map(str::to_owned)

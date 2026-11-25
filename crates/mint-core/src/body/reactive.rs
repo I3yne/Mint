@@ -1,4 +1,5 @@
 //! Line-preserving instrumentation of resolved reactive assignment statements.
+use crate::invariant::Invariant;
 use crate::{body::free_references, diagnostics::Span};
 use full_moon::{
     ast::{Assignment, CompoundAssignment, Expression, Index, Prefix, Suffix, Var},
@@ -147,7 +148,7 @@ pub fn instrument_for_root(
         .collect();
     const PREFIX: &str = "local function __mint_reactive()\n";
     let ast =
-        full_moon::parse(&format!("{PREFIX}{body}\nend")).expect("resolved body already parsed");
+        full_moon::parse(&format!("{PREFIX}{body}\nend")).invariant("resolved body already parsed");
     let mut collector = Collector {
         fields,
         free_root,

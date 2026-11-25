@@ -9,6 +9,7 @@
 //! build without half-written output.
 use super::{BuildContext, io_error};
 use crate::diagnostics::Result;
+use crate::invariant::Invariant;
 use std::{fs, path::Path};
 
 /// Collect the remote manifest, annotate schemas with it, and emit the
@@ -97,7 +98,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                 let mut map_path = ctx
                     .cache
                     .join("maps")
-                    .join(target.strip_prefix(&ctx.out).expect("output under root"));
+                    .join(target.strip_prefix(&ctx.out).invariant("output under root"));
                 map_path.set_extension("mintmap");
                 if let Some(parent) = map_path.parent() {
                     fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
@@ -116,7 +117,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                     .unwrap_or("");
                 let map =
                     crate::remote_backend::generated_map(file, source, &generated.source, *line);
-                let encoded = serde_json::to_vec_pretty(&map).expect("map serializes");
+                let encoded = serde_json::to_vec_pretty(&map).invariant("map serializes");
                 fs::write(&map_path, encoded).map_err(|e| io_error(&map_path, e))?;
             }
             ctx.outputs

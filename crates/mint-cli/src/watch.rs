@@ -1,3 +1,4 @@
+use mint_core::invariant::Invariant;
 use mint_core::{build::BuildTarget, config::Config};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
@@ -26,7 +27,7 @@ fn watch_paths(root: &Path) -> Paths {
     }
 }
 fn root_for(config: &Path) -> &Path {
-    config.parent().expect("config parent")
+    config.parent().invariant("config parent")
 }
 fn relevant(event: &Event, paths: &Paths) -> bool {
     if matches!(event.kind, EventKind::Access(_)) {

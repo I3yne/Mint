@@ -1,3 +1,4 @@
+use mint_core::invariant::Invariant;
 use mint_core::{
     build::{self, BuildTarget},
     diagnostics::{Diagnostic, Severity},
@@ -138,7 +139,7 @@ fn render(diagnostics: &[Value], json_format: bool) {
     if json_format {
         println!(
             "{}",
-            serde_json::to_string(diagnostics).expect("diagnostics serialize")
+            serde_json::to_string(diagnostics).invariant("diagnostics serialize")
         );
     } else {
         for d in diagnostics {

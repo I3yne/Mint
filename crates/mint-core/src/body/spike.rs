@@ -6,6 +6,7 @@
     clippy::collapsible_if,
     reason = "incremental port retains the feasibility collector structure"
 )]
+use crate::invariant::Invariant;
 use full_moon::{ast, node::Node, parse, tokenizer::TokenReference, visitors::Visitor};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -241,7 +242,10 @@ impl Visitor for ResolverCollector {
         let (start, mut end) = range_of(block).unwrap_or((0, usize::MAX));
         if let Some(Some(repeat_end)) = self.repeat_extensions.last_mut() {
             end = *repeat_end;
-            *self.repeat_extensions.last_mut().unwrap() = None;
+            *self
+                .repeat_extensions
+                .last_mut()
+                .invariant("the repeat-extension stack was just observed to be non-empty") = None;
         }
         self.block_stack.push((start, end));
     }

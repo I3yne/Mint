@@ -11,6 +11,7 @@
 //! calling-convention bug, whereas a misplaced replicated field is a *data*
 //! bug, and the diagnostics say so.
 
+use crate::invariant::Invariant;
 use crate::{
     config::Side,
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
@@ -590,7 +591,12 @@ pub fn annotate_schemas(index: &mut ProjectIndex, manifest: &ReplicationManifest
 
 /// Write `remotes.ir.json`'s sibling, `replication.ir.json`, under the cache.
 pub fn write_ir(root: &Path, cache: &Path, manifest: &ReplicationManifest) -> std::io::Result<()> {
-    let path = cache.join("replication.ir.json");
+    // Under the project root, like `remotes.ir.json`. `cache` is the configured
+    // (relative) cache directory; joining it alone wrote the file relative to
+    // the process's working directory, so `mint build some/project` from
+    // anywhere else left `.mint/replication.ir.json` in the wrong place.
+    let dir = root.join(cache);
+    let path = dir.join("replication.ir.json");
     if manifest.is_empty() {
         // A project without replicated classes must not keep a stale IR that a
         // later incremental build could read.
@@ -599,9 +605,8 @@ pub fn write_ir(root: &Path, cache: &Path, manifest: &ReplicationManifest) -> st
         }
         return Ok(());
     }
-    std::fs::create_dir_all(cache)?;
+    std::fs::create_dir_all(&dir)?;
     std::fs::write(&path, manifest.to_json())?;
-    let _ = root;
     Ok(())
 }
 
@@ -831,7 +836,7 @@ fn replace_word(text: &str, word: &str, replacement: &str) -> String {
                 continue;
             }
         }
-        let ch = text[index..].chars().next().expect("valid utf-8");
+        let ch = text[index..].chars().next().invariant("valid utf-8");
         out.push(ch);
         index += ch.len_utf8();
     }

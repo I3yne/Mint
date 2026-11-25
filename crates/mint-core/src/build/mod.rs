@@ -17,6 +17,7 @@
 //! 8. `emit_classes::run` — schedule, runtime assets, per-class emission.
 //! 9. `emit_project::run` — registry, binding loader, bootstrap, facades.
 //! 10. `persist::run` — write everything to disk.
+use crate::invariant::Invariant;
 mod discover;
 mod emit_classes;
 mod emit_project;
@@ -47,7 +48,7 @@ pub(crate) fn io_error(path: &Path, error: impl std::fmt::Display) -> Diagnostic
 }
 
 fn lune_require(from: &Path, to: &Path) -> String {
-    let from_dir = from.parent().expect("output parent");
+    let from_dir = from.parent().invariant("output parent");
     let a: Vec<_> = from_dir.components().collect();
     let b: Vec<_> = to.components().collect();
     let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
@@ -66,7 +67,10 @@ fn lune_require(from: &Path, to: &Path) -> String {
     if !path.starts_with('.') {
         path = format!("./{path}");
     }
-    format!("require({})", serde_json::to_string(&path).unwrap())
+    format!(
+        "require({})",
+        serde_json::to_string(&path).invariant("a string always serializes to JSON")
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -255,7 +259,7 @@ impl BuildContext {
         let rel = self.inputs[id]
             .0
             .strip_prefix(&self.src)
-            .expect("source under project src");
+            .invariant("source under project src");
         let mut target = self
             .out
             .join(self.parsed[id].header.schema.side.as_str())

@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M1 done and gated. Next: M2.1 panic inventory (script `scripts/panic-inventory.py`), then classify.
+**Resume point:** M2 code done and committed. Next: run `bash scripts/check-all.sh` (M2 gate), tick M2.5, then start M3.1 (collect-all diagnostics: make `project_loader::index_sources_with_plugins` collect per-file errors).
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -43,10 +43,10 @@ M3 design consequence: collect-all = index collects per-file errors and keeps pa
 M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::collect` and `write_ir` in the old function. To keep "no IR file for a project that fails the scan", the replication stage is two calls (`collect`, `commit`) with `validate::replicated_writes` between them.
 
 ## M2 Panic audit
-- [ ] M2.1 Inventory every non-test unwrap/expect/indexing panic; classify invariant vs input-dependent.
-- [ ] M2.2 Input-dependent ones → diagnostics with codes in ERRORS.md + fixtures.
-- [ ] M2.3 clippy::unwrap_used + clippy::expect_used for non-test code; allowlist file with per-site reason.
-- [ ] M2.4 Malformed-project suite (empty, BOM-only, invalid UTF-8, CRLF mix, huge line, unterminated constructs, duplicate classes, symlink): diagnostic, never panic.
+- [x] M2.1 Inventory: clippy (`unwrap_used`, `expect_used`, non-test targets) reported **105** sites at the start of M2 (86 `expect`, 19 `unwrap`); 7 `assert!`/`unreachable!` lines. Classified by category in `data/panic-allowlist.json`: bundled-data 20, serialization 15, path-prefix 11, validated-earlier 32, token-line 6, reparse 10, graph 6, local 4. One site (`mint map` argument parsing) was rewritten without an unwrap. The M0 figure of 186 was a text search that also counted test helpers.
+- [x] M2.2 Input-dependent failures found by the new tests, each now a diagnostic with a catalog entry and a location fixture in `round3_diagnostic_matrix`: **MINT0003** (source not UTF-8; was an unlocated MINT0002) and **MINT0004** (more than 200 nested brackets/blocks or more than 4,000 tokens in one expression; was a stack overflow that aborted the process). Also fixed: `replication.ir.json` written relative to the working directory instead of the project root; quadratic tokenizer (1,000-field class: 17 s → 1.2 s in a debug build, spans identical).
+- [x] M2.3 `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]` in both crates. Kept sites use `.invariant("...")`; `data/panic-allowlist.json` + generated `docs/PANIC_ALLOWLIST.md` list all 104 sites and 7 assertions with reasons; `scripts/check-panic-allowlist.py --check` is in the gate. The CLI reports a panic as an internal compiler error (exit 3) and runs the compiler on a 256 MB stack.
+- [x] M2.4 Malformed-project suite: `crates/mint-cli/tests/malformed_projects.rs`, 7 tests, about 200 cases through the real binary (empty, BOM-only, invalid UTF-8, CRLF mix, huge line, deep nesting, long chains, 77 unterminated/dangling constructs, duplicate and conflicting classes, odd layouts, bad `mint.config` and Rojo project files, symlinks, unreadable files, corrupt cache, bad CLI arguments). Each asserts exit code 0–2 and no panic; error cases also assert the code and that `out/` is empty. Mutation fuzzer `crates/mint-core/tests/robustness.rs`: 4,000 mutated builds over two seeds during the audit, no panic; 60 per gate run.
 - [ ] M2.5 Gate green; commit; push.
 
 ## M3 Collect-all diagnostics
@@ -89,6 +89,9 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 
 ## Round 5 Deferred / simplified (agent fills in)
 
+- **M2 indexing/slicing — inventoried by category, not per site, and not lint-enforced.** `clippy::indexing_slicing` flags several thousand sites. They are covered by the malformed-project suite and the mutation fuzzer instead of a list (D127).
+- **M2 "validated-earlier" invariants (32 sites) — classified by reading plus fuzz evidence, not proven.** None was reached by about 200 malformed cases and 4,000 mutated builds.
+- **M7 property tests use an in-repo seeded generator, not `proptest`** (crates.io is unreachable from the sandbox; D129). No shrinking: a failing case writes a reproducer file.
 - **M1.4 codegen.rs split by feature — deferred.** `compile_project` (crates/mint-core/src/codegen.rs) is a single ~3170-line function whose features share dozens of local variables and one output buffer. Splitting it by feature is a restructuring of the function body, not a move, and the plan allows the split only "if it can be done without behavior change". The snapshot oracle now exists, so a later round can do it stage by stage against the oracle.
 
 ---

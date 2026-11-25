@@ -1,4 +1,5 @@
 //! Assemble a side-aware project index from parsed sources before code generation.
+use crate::invariant::Invariant;
 use crate::{
     body::{
         ParamSpec, direct_service_references, event_references, free_references, prepass,
@@ -414,8 +415,8 @@ pub fn index_sources_with_plugins(
             .into());
         }
         index
-            .add_value_import(id, target_id.expect("validated target"))
-            .expect("replica facade visible to client");
+            .add_value_import(id, target_id.invariant("validated target"))
+            .invariant("replica facade visible to client");
     }
     crate::owned::resolve(inputs, &mut parsed, &mut index)?;
     crate::component::resolve_uses(inputs, &parsed, &mut index)?;
@@ -531,7 +532,7 @@ pub fn index_sources_with_plugins(
         }
         index
             .add_import(id, target)
-            .expect("validated class indices and sides");
+            .invariant("validated class indices and sides");
     }
     crate::interface_file::validate_implementations(inputs, &parsed, &mut index)?;
     // Discover value-level class references using lexical scope information.
@@ -673,7 +674,7 @@ pub fn index_sources_with_plugins(
                         if id != target {
                             index
                                 .add_value_import(id, target)
-                                .expect("resolved visible class");
+                                .invariant("resolved visible class");
                         }
                     } else if index
                         .classes()
@@ -814,7 +815,7 @@ pub fn index_sources_with_plugins(
                         if id != target {
                             index
                                 .add_value_import(id, target)
-                                .expect("resolved visible class");
+                                .invariant("resolved visible class");
                         }
                     } else if index
                         .classes()
@@ -922,7 +923,7 @@ pub fn index_sources_with_plugins(
                         if id != target {
                             index
                                 .add_value_import(id, target)
-                                .expect("resolved visible class");
+                                .invariant("resolved visible class");
                         }
                     } else if index
                         .classes()
@@ -1090,7 +1091,7 @@ pub fn index_sources_with_plugins(
                 if id != target {
                     index
                         .add_value_import(id, target)
-                        .expect("resolved visible class");
+                        .invariant("resolved visible class");
                 }
             } else if index
                 .classes()
@@ -1292,7 +1293,7 @@ pub fn index_sources_with_plugins(
                 }
                 index
                     .add_value_import(id, target)
-                    .expect("resolved visible class");
+                    .invariant("resolved visible class");
             } else if index
                 .classes()
                 .iter()
@@ -1695,7 +1696,7 @@ pub fn index_sources_with_plugins(
                     if target != id {
                         index
                             .add_value_import(id, target)
-                            .expect("visible data dependency");
+                            .invariant("visible data dependency");
                     }
                 } else if index
                     .classes()

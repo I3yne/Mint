@@ -1,4 +1,5 @@
 //! Resolve generated filesystem modules through the configured Rojo project.
+use crate::invariant::Invariant;
 use crate::{
     config::{Side, valid_identifier},
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
@@ -182,13 +183,13 @@ impl RojoMap {
         } else {
             let mut s = format!(
                 "game:GetService({})",
-                serde_json::to_string(&to[0]).unwrap()
+                serde_json::to_string(&to[0]).invariant("a string always serializes to JSON")
             );
             for part in &to[1..] {
                 if wait {
                     s.push_str(&format!(
                         ":WaitForChild({})",
-                        serde_json::to_string(part).unwrap()
+                        serde_json::to_string(part).invariant("a string always serializes to JSON")
                     ));
                 } else {
                     access(&mut s, part);
@@ -232,7 +233,10 @@ fn access(expr: &mut String, part: &str) {
         expr.push('.');
         expr.push_str(part);
     } else {
-        expr.push_str(&format!("[{}]", serde_json::to_string(part).unwrap()));
+        expr.push_str(&format!(
+            "[{}]",
+            serde_json::to_string(part).invariant("a string always serializes to JSON")
+        ));
     }
 }
 

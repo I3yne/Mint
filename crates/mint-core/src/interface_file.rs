@@ -1,4 +1,5 @@
 //! Interface signatures are compile-time contracts, not executable bodies.
+use crate::invariant::Invariant;
 use crate::{
     config::valid_identifier,
     diagnostics::{Diagnostic, Result, Span},
@@ -115,7 +116,12 @@ pub fn parse(path: &Path, source: &str) -> Result<InterfaceFile> {
                 .into());
             }
             Some(
-                source[line[close + 2].span.start..line.last().unwrap().span.end]
+                source[line[close + 2].span.start
+                    ..line
+                        .last()
+                        .invariant("a logical line holds at least one token")
+                        .span
+                        .end]
                     .trim()
                     .to_owned(),
             )
@@ -345,7 +351,7 @@ pub(crate) fn validate_implementations(
             if schema.is_component() {
                 index
                     .add_import(host, target)
-                    .expect("interface visibility was checked");
+                    .invariant("interface visibility was checked");
                 continue;
             }
             let mut available = Vec::new();
@@ -399,7 +405,7 @@ pub(crate) fn validate_implementations(
             }
             index
                 .add_import(host, target)
-                .expect("interface visibility was checked");
+                .invariant("interface visibility was checked");
         }
     }
     Ok(())

@@ -1,4 +1,5 @@
 //! Declarative plugins: configuration, dependency validation, and safe templates.
+use crate::invariant::Invariant;
 pub mod template;
 
 use crate::{
@@ -621,7 +622,7 @@ impl PluginSet {
         class: &crate::schema::ClassSchema,
         phase: &str,
     ) -> Result<Vec<String>> {
-        let schema = serde_json::to_value(class).expect("schema serializes");
+        let schema = serde_json::to_value(class).invariant("schema serializes");
         let order: Box<dyn Iterator<Item = &Plugin>> = if phase == "destroy" {
             Box::new(self.plugins.iter().rev())
         } else {
@@ -786,7 +787,7 @@ impl PluginSet {
                 let next = plugins
                     .iter()
                     .position(|p| &p.name == dependency)
-                    .expect("dependencies checked");
+                    .invariant("dependencies checked");
                 visit(next, plugins, marks)?;
             }
             marks[index] = 2;

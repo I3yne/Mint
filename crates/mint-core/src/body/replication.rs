@@ -10,6 +10,7 @@
 //! the caller can emit MINT1207 at the right line. It never rewrites text: the
 //! caller inserts at byte offsets, which is what keeps line numbers intact.
 
+use crate::invariant::Invariant;
 use full_moon::{
     ast::{Expression, FunctionArgs, FunctionCall, Index, Prefix, Suffix, Var},
     node::Node,
@@ -250,7 +251,7 @@ pub fn explicit_marks_for_roots(
     fields: &[String],
     roots: &[&str],
 ) -> (Vec<(String, usize, usize)>, Option<usize>) {
-    let ast = full_moon::parse(body).expect("resolved body already parsed");
+    let ast = full_moon::parse(body).invariant("resolved body already parsed");
     // The results live on `Scan`, which is what walks the AST; declaring them
     // here as well was dead weight that read like the scan was unwired.
     struct Scan<'a> {
@@ -357,7 +358,7 @@ pub fn collect(body: &str, fields: &[String]) -> Vec<Write> {
     if fields.is_empty() {
         return Vec::new();
     }
-    let ast = full_moon::parse(body).expect("resolved body already parsed");
+    let ast = full_moon::parse(body).invariant("resolved body already parsed");
     let mut collector = Collector {
         fields,
         writes: Vec::new(),
@@ -384,7 +385,7 @@ pub fn collect_for_root(body: &str, fields: &[String], root: &str) -> Vec<Write>
         .collect();
     const PREFIX: &str = "local function __mint_replication()\n";
     let ast =
-        full_moon::parse(&format!("{PREFIX}{body}\nend")).expect("resolved body already parsed");
+        full_moon::parse(&format!("{PREFIX}{body}\nend")).invariant("resolved body already parsed");
     struct Scan<'a> {
         root: &'a str,
         fields: &'a [String],

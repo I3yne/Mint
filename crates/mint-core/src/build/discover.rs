@@ -5,6 +5,7 @@
 //! in `outputs`.
 use super::{BuildContext, io_error};
 use crate::diagnostics::{Diagnostic, Result, Span};
+use crate::invariant::Invariant;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -30,7 +31,7 @@ fn discover(dir: &Path, root: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
         } else if ty.is_file() && p.extension().is_some_and(|e| e == "mint" || e == "luau") {
             files.push(
                 p.strip_prefix(root)
-                    .expect("discovered under source")
+                    .invariant("discovered under source")
                     .to_owned(),
             );
         }

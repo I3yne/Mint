@@ -1,4 +1,5 @@
 //! Resolve owned fields and copy delegated signatures before body resolution.
+use crate::invariant::Invariant;
 use crate::{
     diagnostics::{Diagnostic, Result, Span},
     project::ProjectIndex,
@@ -30,9 +31,9 @@ fn builtin_type(name: &str) -> bool {
             serde_json::from_str::<serde_json::Value>(include_str!(
                 "../../../data/reserved-globals.json"
             ))
-            .expect("global names")["names"]
+            .invariant("global names")["names"]
                 .as_array()
-                .expect("names")
+                .invariant("names")
                 .iter()
                 .filter_map(|value| value.as_str().map(str::to_owned))
                 .collect()
@@ -125,11 +126,11 @@ pub(crate) fn resolve(
                 .fields
                 .iter()
                 .find(|f| f.name == field.name)
-                .expect("owned field declaration");
+                .invariant("owned field declaration");
             let initializer = declaration
                 .initializer
                 .as_deref()
-                .expect("owned initializer");
+                .invariant("owned initializer");
             let inferred = crate::codegen::infer_type(initializer, &class_refs, &[]);
             let target = inferred
                 .as_deref()
@@ -160,11 +161,11 @@ pub(crate) fn resolve(
                     .fields
                     .iter_mut()
                     .find(|f| f.name == field.name)
-                    .expect("owned schema")
+                    .invariant("owned schema")
                     .type_name = inferred;
                 index
                     .add_value_import(id, target)
-                    .expect("visible owned class");
+                    .invariant("visible owned class");
                 for name in &field.delegates {
                     if matches!(
                         name.as_str(),
@@ -241,7 +242,7 @@ pub(crate) fn resolve(
                                 if dependency != id {
                                     index
                                         .add_value_import(id, dependency)
-                                        .expect("visible delegate type");
+                                        .invariant("visible delegate type");
                                 }
                             } else if class_names.contains(&reference.name)
                                 || !builtin_type(&reference.name)

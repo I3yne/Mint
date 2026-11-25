@@ -1,4 +1,4 @@
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 pub mod body;
 pub mod build;
 pub mod builtins;
@@ -8,6 +8,7 @@ pub mod config;
 pub mod data_file;
 pub mod diagnostics;
 pub mod interface_file;
+pub mod invariant;
 pub mod lexer;
 mod owned;
 pub mod parser;

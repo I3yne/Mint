@@ -1,4 +1,5 @@
 //! Shared diagnostic catalog used by the CLI and generated documentation.
+use mint_core::invariant::Invariant;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -12,7 +13,7 @@ struct Explanation {
 
 pub fn run(code: &str) -> Result<(), String> {
     let entries: Vec<Explanation> = serde_json::from_str(include_str!("../../../data/errors.json"))
-        .expect("bundled diagnostic catalog must be valid");
+        .invariant("bundled diagnostic catalog must be valid");
     let entry = entries
         .iter()
         .find(|entry| entry.code == code)

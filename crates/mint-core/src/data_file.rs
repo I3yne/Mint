@@ -1,4 +1,5 @@
 //! Parsing for standalone Mint enum and struct files. Code generation is M7.
+use crate::invariant::Invariant;
 use crate::{
     config::valid_identifier,
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
@@ -165,7 +166,12 @@ pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
                     .trim()
                     .to_owned();
                 let default = equal.map(|n| {
-                    source[line[n + 1].span.start..line.last().unwrap().span.end]
+                    source[line[n + 1].span.start
+                        ..line
+                            .last()
+                            .invariant("a logical line holds at least one token")
+                            .span
+                            .end]
                         .trim()
                         .to_owned()
                 });
@@ -176,7 +182,14 @@ pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
             name: name.into(),
             type_name,
             default,
-            span: Span::new(source, line[0].span.start, line.last().unwrap().span.end),
+            span: Span::new(
+                source,
+                line[0].span.start,
+                line.last()
+                    .invariant("a logical line holds at least one token")
+                    .span
+                    .end,
+            ),
         });
     }
     let end = ending.ok_or_else(|| {
@@ -258,15 +271,15 @@ pub fn emit_with_imports(
     let header = significant
         .iter()
         .find(|token| token.span.start == data.span.start)
-        .expect("data header");
+        .invariant("data header");
     let name = significant
         .iter()
         .find(|token| token.span.start > header.span.start && token.text == data.name)
-        .expect("data name");
+        .invariant("data name");
     let end = significant
         .iter()
         .find(|token| token.span.end == data.span.end && token.text == "end")
-        .expect("data end");
+        .invariant("data end");
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut prologue = String::new();
     for service in services {
@@ -315,7 +328,7 @@ pub fn emit_with_imports(
                     format!(
                         "{}: {},",
                         member.name,
-                        member.type_name.as_deref().expect("struct type")
+                        member.type_name.as_deref().invariant("struct type")
                     ),
                 ));
             }
@@ -356,7 +369,7 @@ pub fn emit_with_imports(
                 .members
                 .iter()
                 .map(|member| {
-                    let ty = member.type_name.as_deref().expect("struct type");
+                    let ty = member.type_name.as_deref().invariant("struct type");
                     if member.default.is_some() {
                         format!("{}: ({ty})?", member.name)
                     } else {
@@ -374,7 +387,7 @@ pub fn emit_with_imports(
                             "{} = {} :: {}",
                             member.name,
                             member.name,
-                            member.type_name.as_deref().expect("struct type")
+                            member.type_name.as_deref().invariant("struct type")
                         )
                     } else {
                         format!("{} = {}", member.name, member.name)

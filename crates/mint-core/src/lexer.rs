@@ -3,6 +3,7 @@
 //! Keywords are not reserved here. Consumers decide whether a word is active
 //! from its position, so `obj.match` and `local on = 1` remain ordinary Luau.
 use crate::diagnostics::{Diagnostic, Diagnostics, Result, Span};
+use crate::invariant::Invariant;
 use full_moon::{
     LuaVersion,
     tokenizer::{Lexer, LexerResult, TokenKind},
@@ -200,7 +201,7 @@ pub fn is_contextual_keyword(word: &str) -> bool {
         .get_or_init(|| {
             let json: serde_json::Value =
                 serde_json::from_str(include_str!("../../../data/keywords.json"))
-                    .expect("generated keyword data must be valid JSON");
+                    .invariant("generated keyword data must be valid JSON");
             [
                 "headers",
                 "declarations",

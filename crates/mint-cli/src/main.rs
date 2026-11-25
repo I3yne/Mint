@@ -1,4 +1,4 @@
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 mod check;
 mod doctor;
 mod explain;
@@ -170,9 +170,12 @@ fn run() -> std::result::Result<(), CliError> {
             if args.next().is_some() { return Err("usage: mint map <out-file>:<line>[:<col>]".into()); }
             let (prefix, last) = location.rsplit_once(':').ok_or("expected <out-file>:<line>[:<col>]")?;
             let last: usize = last.parse().map_err(|_| "line or column is not a positive integer")?;
-            let (file, line, column) = match prefix.rsplit_once(':') {
-                Some((file, maybe_line)) if maybe_line.parse::<usize>().is_ok() => (file, maybe_line.parse::<usize>().unwrap(), last),
-                _ => (prefix, last, 1),
+            let (file, line, column) = match prefix
+                .rsplit_once(':')
+                .and_then(|(file, maybe_line)| Some((file, maybe_line.parse::<usize>().ok()?)))
+            {
+                Some((file, line)) => (file, line, last),
+                None => (prefix, last, 1),
             };
             let output = mint_core::paths::canonical(Path::new(file)).map_err(|e| format!("{file}: {e}"))?;
             let root = output.ancestors().find(|p| p.join("mint.config").is_file()).ok_or("cannot find mint.config above output file")?;

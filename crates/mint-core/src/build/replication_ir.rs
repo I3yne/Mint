@@ -90,6 +90,8 @@ mod tests {
         assert_eq!(ctx.replicated.replicated_classes.len(), 1);
         assert_eq!(ctx.replicated.replicated_classes[0].qualified_name, "Enemy");
         commit(&mut ctx).unwrap();
+        // The IR lands in the project's cache, wherever the process runs from.
+        assert!(ctx.cache.join("replication.ir.json").is_file());
         // `commit` copies the manifest into the class schema.
         let schema = &ctx.index.classes()[0].schema;
         assert!(schema.replication_id.is_some());
