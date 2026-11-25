@@ -1,13 +1,30 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M0 not started. Next: M0.2 (snapshot oracle) — M0.1 numbers are recorded below.
+**Resume point:** M0 done except gate+commit. Next: run `bash scripts/check-all.sh` (M0 gate), then commit+push M0 (snapshot oracle + this table).
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
-- [ ] M0.2 Snapshot command exists and passes: byte-for-byte `out/` for every example + fixture project, plus `mint schema` JSON per `.mint` file; manifest committed under tests/snapshot/.
-- [ ] M0.3 M3 stage table (which stages can continue after an error) written into this file.
+- [x] M0.2 Snapshot oracle exists and passes: `scripts/mint-snapshot.py write|check` + `scripts/check-snapshot.sh` (wired into check-all.sh). 25 projects × debug/release = 50 builds (48 ok; r3-system-cycle intentionally fails both modes, writes nothing), 932 output files hashed, 133 `.mint` files schema-snapshotted (132 ok; bad-side.mint intentionally fails strict schema). Manifest: tests/snapshot/manifest.json. Verified: `check` byte-identical after `write`.
+- [x] M0.3 M3 stage table written below ("Stage-continue table").
 - [x] M0.4 Decisions D123 (D-new-1, luau-lsp owns type checking), D124 (D-new-2, certainty/applicability), D125 (D-new-3, lint levels) recorded in DECISIONS.md.
+
+### Stage-continue table (M0.3, read from build_report_with_mode)
+Stages in pipeline order. "Can continue" = can still run and produce diagnostics after that stage errors. Since nothing is emitted when any error exists (M3 rule), continuing only serves diagnostic collection.
+
+| Stage | Depends on | If it errors, these can still run | Notes |
+|---|---|---|---|
+| config/load + path validation | — | nothing | Fatal. Everything needs config + canonical paths. |
+| discover + read | config | nothing | Fatal. No inputs, no index. |
+| index (parse + resolve) | discover | nothing today; per-file: files that parsed can still be checked by later stages (M3 work) | `index_sources_with_plugins` returns first error via `?` per file. All downstream stages take `&index`/`&parsed`. |
+| remote_ir | index | replication_ir, schedule | `remote::collect` + `annotate_schemas`. replication::collect does NOT read remote annotations (works off schemas + data shapes), so the two IR stages are independent given the index. emit_classes needs remote info (facades, `has_remotes`, `opposite_module`) → blocked. |
+| replication_ir | index | remote_ir, schedule | `replication::collect` + external-write scan (MINT1206) + tags-strict (MINT0731). emit_classes needs `replicated.for_class` → blocked. |
+| schedule | index | remote_ir, replication_ir, emit_classes (mechanically) | `build_composed` ×2. emit_classes only needs the `schedule_require` string (computed from schema flags, not schedule content), but the generated code would require a missing MintSchedule.luau → cascade. emit_project (bootstrap) blocked. |
+| emit_classes | index, remote_ir, replication_ir | other classes (per-class independent) | One class failing does not block other classes' diagnostics. Registry/bootstrap reference all classes → emit_project blocked. |
+| emit_project | all above | nothing | Registry, binding loader, bootstrap, replica facades, stamp. |
+| persist | emit_project | nothing | `storage::persist`. Fatal. |
+
+M3 design consequence: collect-all = index collects per-file errors and keeps parsed files; remote_ir/replication_ir/schedule run independently and each may fail; emit_classes runs per class and collects per-class errors; emit_project runs only if everything above succeeded; persist runs only if zero errors.
 
 ### M0 numbers (measured, not from the review)
 - `build_report_with_mode()`: starts at line 133 of crates/mint-core/src/build.rs, body is ~2029 lines (runs to end of file, 2162 lines total). build.rs = 2162 lines. codegen.rs = 4042 lines.
