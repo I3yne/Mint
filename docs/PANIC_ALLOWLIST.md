@@ -7,7 +7,7 @@ A site that cannot fail says so with `.invariant("...")` (`crates/mint-core/src/
 and is listed here with the reason the invariant holds. Anything that depends on user input is a
 diagnostic instead. If one of these ever fires, the CLI reports an internal compiler error (exit 3).
 
-105 `.invariant` sites, 73 distinct invariants, 7 assertions.
+105 `.invariant` sites, 73 distinct invariants, 8 assertions.
 
 ## Why each category holds
 
@@ -157,6 +157,7 @@ Established by the lines immediately above in the same function (the value was j
 
 | File | Function | Macro | Why it holds |
 |---|---|---|---|
+| `crates/mint-cli/src/lsp/server.rs` | `test_panic` | `panic!` | Test hook. Reached only through the `mint/debug/panic` and `mint/debug/panicInCheck` requests, which exist only when the server was started with `MINT_LSP_TEST_HOOKS` set; the tests use it to prove that a panic in a handler or in a check does not end the session. |
 | `crates/mint-core/src/body/prepass.rs` | `apply` | `debug_assert_eq!` | Debug builds only: a prepass edit must keep the line count, which is what makes generated code line-preserving. It checks Mint's own edit list, not user input. |
 | `crates/mint-core/src/build/emit_project.rs` | `run` | `assert!` | The marker is the fixed tail of the loader text that `remote_backend` generated earlier in the same build. |
 | `crates/mint-core/src/codegen.rs` | `compile_project` | `assert_eq!` | The byte-offset map is spliced with exactly `replacement.len()` entries for every edit applied to the body, so both have the same length by construction. |

@@ -153,11 +153,9 @@ pub fn classify(value: Value) -> Message {
     let method = fields.remove("method");
     let params = fields.remove("params").unwrap_or(Value::Null);
     match (method, id) {
-        (Some(Value::String(method)), Some(id)) if usable_id(&id) => Message::Request {
-            id,
-            method,
-            params,
-        },
+        (Some(Value::String(method)), Some(id)) if usable_id(&id) => {
+            Message::Request { id, method, params }
+        }
         (Some(Value::String(_)), Some(id)) => Message::Invalid {
             id: Value::Null,
             reason: format!("request id must be a string or a number, not {id}"),
@@ -294,8 +292,11 @@ mod tests {
         let length = MAX_BODY as u64 + 1;
         let header = format!("Content-Length: {length}\r\n\r\n").into_bytes();
         let tail = frame("{}");
-        let mut input =
-            io::BufReader::new(Cursor::new(header).chain(Zeros(length)).chain(Cursor::new(tail)));
+        let mut input = io::BufReader::new(
+            Cursor::new(header)
+                .chain(Zeros(length))
+                .chain(Cursor::new(tail)),
+        );
         assert!(matches!(read_frame(&mut input), Frame::Malformed(_)));
         assert_eq!(read_frame(&mut input), Frame::Body(b"{}".to_vec()));
     }

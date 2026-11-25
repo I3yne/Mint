@@ -93,7 +93,11 @@ pub fn to_lsp(
             Some(locations) => {
                 for (file, line) in locations {
                     let path = PathBuf::from(&file);
-                    let path = if path.is_absolute() { path } else { root.join(path) };
+                    let path = if path.is_absolute() {
+                        path
+                    } else {
+                        root.join(path)
+                    };
                     related.push(json!({
                         "location": {
                             "uri": text::path_to_uri(&path),
@@ -102,7 +106,7 @@ pub fn to_lsp(
                                 "end": text::position(line - 1, 0),
                             },
                         },
-                        "message": "related",
+                        "message": "related location",
                     }));
                 }
             }
@@ -144,18 +148,14 @@ pub fn to_lsp(
     value
 }
 
-/// Whether a diagnostic is shown for text that is not saved.
+/// Whether a diagnostic waits for a save (D137).
 ///
-/// Errors always are. A lint is shown while typing only when its stage is
-/// `save`; `compile` and `post-compile` lints are reported for saved text
-/// (D137). `all` turns the filter off.
-pub fn shown_on_change(diagnostic: &Diagnostic, all: bool) -> bool {
-    if all || diagnostic.severity == Severity::Error {
-        return true;
-    }
-    match mint_core::lints::find(diagnostic.code) {
-        Some(lint) => lint.stage == mint_core::lints::Stage::Save,
-        // A warning that is not a lint (none today) has no stage to wait for.
-        None => true,
-    }
+/// A lint's stage decides when it appears: `save`-stage lints are reported
+/// for unsaved text, `compile` and `post-compile` lints for saved text. This
+/// holds whatever the lint's level is, so a lint raised to `deny` waits for
+/// the save like the warning it was. Everything that is not a lint is an
+/// error in the text and is reported at once.
+pub fn waits_for_save(diagnostic: &Diagnostic) -> bool {
+    mint_core::lints::find(diagnostic.code)
+        .is_some_and(|lint| lint.stage != mint_core::lints::Stage::Save)
 }

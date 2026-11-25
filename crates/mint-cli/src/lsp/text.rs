@@ -84,7 +84,13 @@ pub fn line_text<'a>(text: &'a str, starts: &[usize], line: usize) -> &'a str {
 }
 
 /// The byte offset of an LSP position, clamped into the document.
-pub fn offset(text: &str, starts: &[usize], line: u64, character: u64, encoding: Encoding) -> usize {
+pub fn offset(
+    text: &str,
+    starts: &[usize],
+    line: u64,
+    character: u64,
+    encoding: Encoding,
+) -> usize {
     let line = usize::try_from(line).unwrap_or(usize::MAX);
     let Some(&start) = starts.get(line) else {
         return text.len();
@@ -314,7 +320,10 @@ mod tests {
         assert_eq!(offset(text, &starts, 0, 99, Encoding::Utf16), 2);
         assert_eq!(offset(text, &starts, 1, 0, Encoding::Utf16), 3);
         assert_eq!(offset(text, &starts, 9, 0, Encoding::Utf16), 5);
-        assert_eq!(offset(text, &starts, u64::MAX, u64::MAX, Encoding::Utf16), 5);
+        assert_eq!(
+            offset(text, &starts, u64::MAX, u64::MAX, Encoding::Utf16),
+            5
+        );
     }
 
     fn change(start: (u64, u64), end: (u64, u64), text: &str) -> Value {
@@ -336,7 +345,11 @@ mod tests {
         ));
         assert_eq!(text, "one!\n2\n");
         // A change with no range replaces everything.
-        assert!(apply_changes(&mut text, &[json!({"text": "new"})], Encoding::Utf16));
+        assert!(apply_changes(
+            &mut text,
+            &[json!({"text": "new"})],
+            Encoding::Utf16
+        ));
         assert_eq!(text, "new");
     }
 
@@ -344,20 +357,40 @@ mod tests {
     fn a_change_after_an_emoji_lands_on_a_character_boundary() {
         let mut text = "x = \"😀\" -- note".to_owned();
         // UTF-16: the closing quote is at unit 7.
-        assert!(apply_changes(&mut text, &[change((0, 7), (0, 8), "'")], Encoding::Utf16));
+        assert!(apply_changes(
+            &mut text,
+            &[change((0, 7), (0, 8), "'")],
+            Encoding::Utf16
+        ));
         assert_eq!(text, "x = \"😀' -- note");
         // A position in the middle of the pair does not split it.
-        assert!(apply_changes(&mut text, &[change((0, 6), (0, 6), "!")], Encoding::Utf16));
+        assert!(apply_changes(
+            &mut text,
+            &[change((0, 6), (0, 6), "!")],
+            Encoding::Utf16
+        ));
         assert_eq!(text, "x = \"😀!' -- note");
     }
 
     #[test]
     fn strange_changes_never_panic() {
         let mut text = "ab\ncd".to_owned();
-        assert!(apply_changes(&mut text, &[change((5, 5), (0, 0), "X")], Encoding::Utf16));
+        assert!(apply_changes(
+            &mut text,
+            &[change((5, 5), (0, 0), "X")],
+            Encoding::Utf16
+        ));
         assert_eq!(text, "ab\ncdX");
-        assert!(!apply_changes(&mut text, &[json!({"range": 3, "text": "y"})], Encoding::Utf16));
-        assert!(!apply_changes(&mut text, &[json!({"range": {}})], Encoding::Utf16));
+        assert!(!apply_changes(
+            &mut text,
+            &[json!({"range": 3, "text": "y"})],
+            Encoding::Utf16
+        ));
+        assert!(!apply_changes(
+            &mut text,
+            &[json!({"range": {}})],
+            Encoding::Utf16
+        ));
         assert!(!apply_changes(&mut text, &[json!(7)], Encoding::Utf16));
         assert_eq!(text, "ab\ncdX");
     }
@@ -401,8 +434,14 @@ mod tests {
     fn encodings_follow_the_clients_order() {
         assert_eq!(Encoding::negotiate(None), Encoding::Utf16);
         assert_eq!(Encoding::negotiate(Some(&json!([]))), Encoding::Utf16);
-        assert_eq!(Encoding::negotiate(Some(&json!(["utf-8", "utf-16"]))), Encoding::Utf8);
-        assert_eq!(Encoding::negotiate(Some(&json!(["x", "utf-32"]))), Encoding::Utf32);
+        assert_eq!(
+            Encoding::negotiate(Some(&json!(["utf-8", "utf-16"]))),
+            Encoding::Utf8
+        );
+        assert_eq!(
+            Encoding::negotiate(Some(&json!(["x", "utf-32"]))),
+            Encoding::Utf32
+        );
         assert_eq!(Encoding::negotiate(Some(&json!("utf-8"))), Encoding::Utf16);
     }
 }

@@ -3,6 +3,7 @@ mod check;
 mod doctor;
 mod explain;
 mod lints;
+mod lsp;
 mod scaffold;
 mod watch;
 use mint_core::{build, config::Side, skeleton};
@@ -346,6 +347,17 @@ fn run() -> std::result::Result<(), CliError> {
             }
             lints::run(&root, json_format).map_err(CliError::diagnostic)
         }
+        Some("lsp") => {
+            // `--stdio` is what editors pass by convention; stdio is the only
+            // transport, so the flag changes nothing.
+            if args.any(|arg| arg != "--stdio") {
+                return Err("usage: mint lsp [--stdio]".into());
+            }
+            match lsp::run() {
+                0 => Ok(()),
+                _ => Err(CliError::diagnostic(String::new())),
+            }
+        }
         Some("explain") => {
             let code = args.next().ok_or("usage: mint explain <code>")?;
             if args.next().is_some() { return Err("usage: mint explain <code>".into()); }
@@ -356,7 +368,7 @@ fn run() -> std::result::Result<(), CliError> {
             Ok(())
         }
         _ => Err(
-            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> [--stdin] [--tolerant] | mint map <out-file>:<line>[:<col>] | mint lints [project-directory] | mint explain <code> | mint --version"
+            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> [--stdin] [--tolerant] | mint map <out-file>:<line>[:<col>] | mint lints [project-directory] | mint explain <code> | mint lsp | mint --version"
                 .into(),
         ),
     }

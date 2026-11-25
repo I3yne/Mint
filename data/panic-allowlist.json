@@ -85,12 +85,13 @@
     "bundled lint registry must be valid": "bundled-data"
   },
   "assertions": {
+    "crates/mint-cli/src/lsp/server.rs::test_panic::panic!": "Test hook. Reached only through the `mint/debug/panic` and `mint/debug/panicInCheck` requests, which exist only when the server was started with `MINT_LSP_TEST_HOOKS` set; the tests use it to prove that a panic in a handler or in a check does not end the session.",
     "crates/mint-core/src/body/prepass.rs::apply::debug_assert_eq!": "Debug builds only: a prepass edit must keep the line count, which is what makes generated code line-preserving. It checks Mint's own edit list, not user input.",
-    "crates/mint-core/src/codegen.rs::compile_project::assert_eq!": "The byte-offset map is spliced with exactly `replacement.len()` entries for every edit applied to the body, so both have the same length by construction.",
-    "crates/mint-core/src/parser.rs::parse_header_uncached::unreachable!": "The match arm is reached only for the keywords listed in the enclosing `match`'s guard, all of which have an arm above.",
-    "crates/mint-core/src/project.rs::dependency_layers::assert!": "Class indices come from the same index, and `check_cycles` returned no cycle just above, so every remaining set has a member with no remaining dependency.",
     "crates/mint-core/src/build/emit_project.rs::run::assert!": "The marker is the fixed tail of the loader text that `remote_backend` generated earlier in the same build.",
-    "crates/mint-core/src/codegen/system.rs::emit_basic_with_types::assert_eq!": "Same construction as in `compile_project`: the mapping is spliced in step with every edit to the body."
+    "crates/mint-core/src/codegen.rs::compile_project::assert_eq!": "The byte-offset map is spliced with exactly `replacement.len()` entries for every edit applied to the body, so both have the same length by construction.",
+    "crates/mint-core/src/codegen/system.rs::emit_basic_with_types::assert_eq!": "Same construction as in `compile_project`: the mapping is spliced in step with every edit to the body.",
+    "crates/mint-core/src/parser.rs::parse_header_uncached::unreachable!": "The match arm is reached only for the keywords listed in the enclosing `match`'s guard, all of which have an arm above.",
+    "crates/mint-core/src/project.rs::dependency_layers::assert!": "Class indices come from the same index, and `check_cycles` returned no cycle just above, so every remaining set has a member with no remaining dependency."
   },
   "indexing": "Indexing (`x[i]`) and slicing (`&source[a..b]`) are not lint-enforced: `clippy::indexing_slicing` flags several thousand sites in this codebase, almost all of them one of three shapes that hold by construction — a class id produced by `enumerate()` over the same vector, a token span produced by the lexer for the same source string, or a JSON value from bundled data. They are covered by tests instead of by a list: the malformed-project suite (`crates/mint-cli/tests/malformed_projects.rs`, about 200 hostile inputs through the real binary) and the mutation fuzzer (`crates/mint-core/tests/robustness.rs`), which ran 4,000 mutated project builds during the audit without a panic. This is recorded as a simplification in docs/PROGRESS.md."
 }
