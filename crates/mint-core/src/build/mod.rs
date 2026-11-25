@@ -141,7 +141,13 @@ fn run_stages(ctx: &mut BuildContext) -> Result<()> {
     // Three calls, in this order: the external-write scan needs the collected
     // IR, and the IR file is written only when the scan is clean.
     let replication = stage(ctx, "replication_ir_collect", replication_ir::collect)
-        .and_then(|()| stage(ctx, "validate_replicated_writes", validate::replicated_writes))
+        .and_then(|()| {
+            stage(
+                ctx,
+                "validate_replicated_writes",
+                validate::replicated_writes,
+            )
+        })
         .and_then(|()| stage(ctx, "replication_ir_commit", replication_ir::commit));
     if let Err(found) = replication {
         errors.extend(found);

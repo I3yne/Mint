@@ -114,8 +114,8 @@ Established by the lines immediately above in the same function (the value was j
 | `crates/mint-core/src/owned.rs` | `resolve` | owned schema | validated-earlier |
 | `crates/mint-core/src/owned.rs` | `resolve` | visible delegate type | validated-earlier |
 | `crates/mint-core/src/owned.rs` | `resolve` | visible owned class | validated-earlier |
-| `crates/mint-core/src/parser.rs` | `parse_header_with_plugins` | a logical line holds at least one token | token-line |
-| `crates/mint-core/src/parser.rs` | `parse_header_with_plugins` | a logical line holds at least one token | token-line |
+| `crates/mint-core/src/parser.rs` | `parse_header_uncached` | a logical line holds at least one token | token-line |
+| `crates/mint-core/src/parser.rs` | `parse_header_uncached` | a logical line holds at least one token | token-line |
 | `crates/mint-core/src/plugins/mod.rs` | `render_hooks` | schema serializes | serialization |
 | `crates/mint-core/src/plugins/mod.rs` | `visit` | dependencies checked | graph |
 | `crates/mint-core/src/plugins/template.rs` | `parse_nodes` | found directive | local |
@@ -147,7 +147,7 @@ Established by the lines immediately above in the same function (the value was j
 | `crates/mint-core/src/sides.rs` | `service_map` | generated side data | bundled-data |
 | `crates/mint-core/src/sides.rs` | `service_map` | services object | bundled-data |
 | `crates/mint-core/src/sides.rs` | `service_map` | sides array | bundled-data |
-| `crates/mint-core/src/skeleton.rs` | `parse_class_with_plugins` | event data | bundled-data |
+| `crates/mint-core/src/skeleton.rs` | `parse_class_uncached` | event data | bundled-data |
 | `crates/mint-core/src/skeleton.rs` | `text` | a logical line holds at least one token | token-line |
 | `crates/mint-core/src/storage.rs` | `persist` | manifest parent | path-prefix |
 | `crates/mint-core/src/storage.rs` | `persist` | manifest serializes | serialization |
@@ -161,7 +161,7 @@ Established by the lines immediately above in the same function (the value was j
 | `crates/mint-core/src/build/emit_project.rs` | `run` | `assert!` | The marker is the fixed tail of the loader text that `remote_backend` generated earlier in the same build. |
 | `crates/mint-core/src/codegen.rs` | `compile_project` | `assert_eq!` | The byte-offset map is spliced with exactly `replacement.len()` entries for every edit applied to the body, so both have the same length by construction. |
 | `crates/mint-core/src/codegen/system.rs` | `emit_basic_with_types` | `assert_eq!` | Same construction as in `compile_project`: the mapping is spliced in step with every edit to the body. |
-| `crates/mint-core/src/parser.rs` | `parse_header_with_plugins` | `unreachable!` | The match arm is reached only for the keywords listed in the enclosing `match`'s guard, all of which have an arm above. |
+| `crates/mint-core/src/parser.rs` | `parse_header_uncached` | `unreachable!` | The match arm is reached only for the keywords listed in the enclosing `match`'s guard, all of which have an arm above. |
 | `crates/mint-core/src/project.rs` | `dependency_layers` | `assert!` | Class indices come from the same index, and `check_cycles` returned no cycle just above, so every remaining set has a member with no remaining dependency. |
 | `crates/mint-core/src/project.rs` | `dependency_layers` | `assert!` | Class indices come from the same index, and `check_cycles` returned no cycle just above, so every remaining set has a member with no remaining dependency. |
 

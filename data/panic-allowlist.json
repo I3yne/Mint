@@ -87,7 +87,7 @@
   "assertions": {
     "crates/mint-core/src/body/prepass.rs::apply::debug_assert_eq!": "Debug builds only: a prepass edit must keep the line count, which is what makes generated code line-preserving. It checks Mint's own edit list, not user input.",
     "crates/mint-core/src/codegen.rs::compile_project::assert_eq!": "The byte-offset map is spliced with exactly `replacement.len()` entries for every edit applied to the body, so both have the same length by construction.",
-    "crates/mint-core/src/parser.rs::parse_header_with_plugins::unreachable!": "The match arm is reached only for the keywords listed in the enclosing `match`'s guard, all of which have an arm above.",
+    "crates/mint-core/src/parser.rs::parse_header_uncached::unreachable!": "The match arm is reached only for the keywords listed in the enclosing `match`'s guard, all of which have an arm above.",
     "crates/mint-core/src/project.rs::dependency_layers::assert!": "Class indices come from the same index, and `check_cycles` returned no cycle just above, so every remaining set has a member with no remaining dependency.",
     "crates/mint-core/src/build/emit_project.rs::run::assert!": "The marker is the fixed tail of the loader text that `remote_backend` generated earlier in the same build.",
     "crates/mint-core/src/codegen/system.rs::emit_basic_with_types::assert_eq!": "Same construction as in `compile_project`: the mapping is spliced in step with every edit to the body."

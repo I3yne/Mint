@@ -65,8 +65,7 @@ impl Memo {
             sources.iter().map(|(path, _)| path.as_path()).collect();
         self.parsed.retain(|path, _| keep.contains(path.as_path()));
         self.files.retain(|path, _| keep.contains(path.as_path()));
-        let keep: std::collections::HashSet<&Path> =
-            outputs.iter().map(PathBuf::as_path).collect();
+        let keep: std::collections::HashSet<&Path> = outputs.iter().map(PathBuf::as_path).collect();
         self.emitted.retain(|path, _| keep.contains(path.as_path()));
     }
 
@@ -106,7 +105,8 @@ pub(crate) fn install(memo: Shared, cancel: Option<Arc<AtomicBool>>, keep: bool)
 /// A memo is only ever extended with complete values, so one that was locked
 /// while a check unwound is still consistent.
 pub(crate) fn lock(memo: &Shared) -> MutexGuard<'_, Memo> {
-    memo.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    memo.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn with<T>(run: impl FnOnce(&mut Memo) -> T) -> Option<T> {
@@ -136,12 +136,15 @@ fn parsed_entry<'a>(
     source: &str,
     side: Option<Side>,
 ) -> &'a mut Parsed {
-    let entry = memo.parsed.entry(path.to_owned()).or_insert_with(|| Parsed {
-        source: source.to_owned(),
-        side,
-        header: None,
-        class: None,
-    });
+    let entry = memo
+        .parsed
+        .entry(path.to_owned())
+        .or_insert_with(|| Parsed {
+            source: source.to_owned(),
+            side,
+            header: None,
+            class: None,
+        });
     if entry.source != source || entry.side != side {
         *entry = Parsed {
             source: source.to_owned(),
@@ -160,9 +163,7 @@ pub(crate) fn header(
     side: Option<Side>,
     compute: impl FnOnce() -> Result<Header>,
 ) -> Result<Header> {
-    if let Some(Some(found)) =
-        with(|memo| parsed_entry(memo, path, source, side).header.clone())
-    {
+    if let Some(Some(found)) = with(|memo| parsed_entry(memo, path, source, side).header.clone()) {
         return found;
     }
     let computed = compute();
@@ -177,8 +178,7 @@ pub(crate) fn class(
     side: Option<Side>,
     compute: impl FnOnce() -> Result<ParsedClass>,
 ) -> Result<ParsedClass> {
-    if let Some(Some(found)) = with(|memo| parsed_entry(memo, path, source, side).class.clone())
-    {
+    if let Some(Some(found)) = with(|memo| parsed_entry(memo, path, source, side).class.clone()) {
         return found;
     }
     let computed = compute();
@@ -243,9 +243,7 @@ pub(crate) fn source(path: &Path, read: impl FnOnce(&Path) -> Result<String>) ->
     if let Some(Some(found)) = with(|memo| {
         memo.files
             .get(path)
-            .filter(|file| {
-                file.length == length && file.modified == modified && modified.is_some()
-            })
+            .filter(|file| file.length == length && file.modified == modified && modified.is_some())
             .map(|file| file.text.clone())
     }) {
         return found;

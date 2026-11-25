@@ -1,23 +1,40 @@
 # Round 6 — Mint language server (`mint lsp`)
 
 **Branch:** `arena/da4b3903-mint-extension` (new for this round; branched from `main` @ 45e73fa, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M0.1 (dependency decision). After an environment reset run `git fetch origin && git reset --mixed origin/arena/da4b3903-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Resume point:** M1.6 (run the gate for M0 + M1, then tick M0.5 and M1.6; next is M2.1). After an environment reset run `git fetch origin && git reset --mixed origin/arena/da4b3903-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 Plan: `docs/MINT_ROUND6_PLAN.md`. Each milestone below has at most 7 steps, upstream first. One full gate (`scripts/check-all.sh`) per milestone.
 
 ## R6 M0 Spike
-- [ ] M0.1 Dependencies: test whether an LSP crate set can be fetched; decide (crate or hand-written JSON-RPC); log in DECISIONS.
-- [ ] M0.2 Overlay spike: Mint diagnostics for an unsaved buffer with nothing written to disk; time on `examples/arena` and on a generated 1k-class project.
-- [ ] M0.3 Source map direction: both ways at column level? List the spans that map nowhere.
-- [ ] M0.4 Is luau-lsp available in the sandbox (batch `analyze` and `lsp` mode)?
-- [ ] M0.5 Spike note with the measurements and decisions below; gate; commit; push.
+- [x] M0.1 Dependencies: test whether an LSP crate set can be fetched; decide (crate or hand-written JSON-RPC); log in DECISIONS. → D135: hand-written JSON-RPC on `serde_json`.
+- [x] M0.2 Overlay spike: Mint diagnostics for an unsaved buffer with nothing written to disk; time on `examples/arena` and on a generated 1k-class project.
+- [x] M0.3 Source map direction: both ways at column level? List the spans that map nowhere.
+- [x] M0.4 Is luau-lsp available in the sandbox (batch `analyze` and `lsp` mode)?
+- [ ] M0.5 Spike note with the measurements and decisions below; gate; commit; push. (The spike prototype became the M1 code, so M0 and M1 share one gate.)
+
+### M0 spike note (measured 2026-11-25, release build, 2 CPUs, 3.9 GB RAM)
+
+**1. Dependencies (D135).** crates.io is not reachable from the sandbox (`index.crates.io`, `crates.io`, `static.crates.io`: no connection). GitHub is. Decision: no LSP crates; JSON-RPC by hand on `serde_json`. `Cargo.lock` untouched.
+
+**2. In-memory overlay (D136).** `mint_core::build::Session`: editor buffers replace files, every stage runs, nothing is written. Time for Mint diagnostics after one edit in an unsaved buffer (`cargo test --release -p mint-core --test session_cost -- --ignored --nocapture`):
+
+| project | first check | one buffer edited, idle | same, both CPUs busy | buffer with a syntax error | resident memory |
+|---|---|---|---|---|---|
+| `examples/arena` (30 classes) | 92 ms | 43 ms | 72 ms | 24 ms | 9 MB |
+| generated, 1000 classes | 2.87 s | 1.60 s | 2.37 s | 0.85 s | 100 MB |
+
+The cost is linear in the project: about 1.6 ms per class for a check that compiles one class. Before the memo (batch `mint build`, nothing to do) the same projects took 91 ms and 2.6 s. Where the 1.6 s goes at 1000 classes: indexing passes 0.74 s, class emission 0.69 s (0.34 s built-in usage scan, 0.20 s cache keys), replicated-write scan 0.09 s. These passes look across files and run again in full; see D136 for why they are not remembered.
+
+**3. Source map.** One direction only: generated position → source position (`SourceMap::lookup`). Lines are preserved for the lines of the source file; columns are corrected by per-line edits. Generated lines after the last source line (constructor, `is`, `cast`, type exports) map to a declaration line, column 1. There is no source → generated lookup; M5 has to build it by inverting the per-line edits. Measured on `examples/arena`: of 11 629 non-blank source characters, 7 617 (65 %) have a generated position and 7 402 (64 %) are the same character there. What maps nowhere is every declaration Mint rewrites: header lines (`className`, `extends`, `use`, `tags`, annotations), `var` lines, `func`/`static func`/`on` signature lines, and all of `enum`, `struct` and `interface` files. Function bodies map both ways. Of 1 131 generated lines, 562 (50 %) are after the source and have no column mapping.
+
+**4. luau-lsp.** Present: `tools/luau-lsp` 1.70.1, built from source by `scripts/setup-tools.sh` (the release download host is blocked). Both `analyze` and `lsp` mode run; `initialize` answers in 2 ms. So M4 and M5 can run against the real binary here; CI has no luau-lsp and uses a stand-in.
 
 ## R6 M1 Session API
-- [ ] M1.1 `BuildContext` gains overlays and a no-write mode; every stage honours them.
-- [ ] M1.2 `Session`: holds config, plugins, compiler hash and an in-memory artifact cache; `check()` returns diagnostics without writing; `build()` is the batch path.
-- [ ] M1.3 `mint build` and `mint check` run on the same code path as `Session`.
-- [ ] M1.4 Dependents: which files must be re-diagnosed when a class changes (import graph).
-- [ ] M1.5 Tests: snapshot byte-identical; overlay == save + `mint check`; dependents re-diagnosed; nothing written.
+- [x] M1.1 `BuildContext` gains overlays and a no-write mode; every stage honours them.
+- [x] M1.2 `Session`: holds config, plugins, compiler hash and an in-memory artifact cache; `check()` returns diagnostics without writing; `build()` is the batch path.
+- [x] M1.3 `mint build` and `mint check` run on the same code path as `Session`.
+- [x] M1.4 Dependents: which files must be re-diagnosed when a class changes (import graph).
+- [x] M1.5 Tests: snapshot byte-identical; overlay == save + `mint check`; dependents re-diagnosed; nothing written.
 - [ ] M1.6 Gate; commit; push.
 
 ## R6 M2 Server skeleton
