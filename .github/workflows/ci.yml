@@ -34,6 +34,14 @@ jobs:
         run: rustup toolchain install
       - name: Format
         run: cargo fmt --all -- --check
+      - name: Lock diff (temporary)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set +e
+          cargo metadata --format-version 1 > /dev/null 2> meta.log
+          echo "::error::$( (grep -v Downloading meta.log | tail -n 8; git diff Cargo.lock | grep -E '^[+-]' | head -n 200) | cut -c1-200 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"
+          git checkout Cargo.lock
       - name: Clippy
         shell: bash
         run: |
