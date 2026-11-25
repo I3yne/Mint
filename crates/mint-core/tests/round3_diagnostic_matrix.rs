@@ -467,6 +467,23 @@ fn parser_and_body_diagnostic_locations() {
         ("MINT0502", 1, 1, "@ready local x = 1\n"),
         ("MINT0811", 3, 2, "func F(x: any)\n match x\n end\nend\n"),
     ];
+    // MINT0004: the 201st nested bracket, and the 4001st token of one
+    // expression. Both are reported before any recursive parser runs.
+    let too_deep = format!("var x: any = {}1{}\n", "(".repeat(201), ")".repeat(201));
+    let too_long = format!("func F(): number\n return 1{}\nend\n", " + 1".repeat(2000));
+    let cases = cases
+        .into_iter()
+        .chain([
+            ("MINT0004", 1, 14 + 200, too_deep.as_str()),
+            // `return` starts the run, so the 4001st token is the last `1`.
+            (
+                "MINT0004",
+                2,
+                " return 1".len() + 4 * 2000,
+                too_long.as_str(),
+            ),
+        ])
+        .collect::<Vec<_>>();
     for (expected, line, column, source) in cases {
         let errors = mint_core::codegen::compile(Path::new("A.mint"), source, Some(Side::Shared))
             .unwrap_err();
@@ -998,9 +1015,23 @@ fn basic_diagnostic_locations() {
         &plugins,
     )
     .unwrap_err();
+    // MINT0003: a source that is not UTF-8, located at the first bad byte.
+    let utf8_root = std::env::temp_dir().join(format!("mint-matrix-utf8-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&utf8_root);
+    std::fs::create_dir_all(utf8_root.join("src")).unwrap();
+    std::fs::write(utf8_root.join("mint.config"), "src = src\nout = out\n").unwrap();
+    std::fs::write(
+        utf8_root.join("src/Bad.mint"),
+        b"className Bad\nvar s = \"\xff\"\n",
+    )
+    .unwrap();
+    let f = mint_core::build::build(&utf8_root).unwrap_err();
+    assert!(f.0[0].file.ends_with("src/Bad.mint"), "{:?}", f.0[0]);
+    std::fs::remove_dir_all(&utf8_root).unwrap();
     for (errors, code, line, column) in [
         (&a, "MINT0001", 1, 1),
         (&b, "MINT0002", 1, 1),
+        (&f, "MINT0003", 2, 10),
         (&c, "MINT0905", 1, 1),
         (&d, "MINT9001", 1, 1),
         (&e, "MINT1501", 2, 1),

@@ -4,7 +4,7 @@
 //! Writes: `inputs`, `index`, `parsed`, and the pass-through `.luau` outputs
 //! in `outputs`.
 use super::{BuildContext, io_error};
-use crate::diagnostics::Result;
+use crate::diagnostics::{Diagnostic, Result, Span};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -64,6 +64,30 @@ fn passthrough_side(path: &Path, bytes: &[u8]) -> crate::config::Side {
     }
 }
 
+/// Read one `.mint` source. A file that is not UTF-8 is `MINT0003`, pointing
+/// at the first invalid byte, instead of an opaque I/O error: an editor that
+/// saved the file as UTF-16 or Latin-1 is something the author can fix, and
+/// "stream did not contain valid UTF-8" does not say which file or where.
+pub(crate) fn read_source(path: &Path) -> Result<String> {
+    let bytes = fs::read(path).map_err(|e| io_error(path, e))?;
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(crate::paths::normalise_text(&text)),
+        Err(error) => {
+            let valid = error.utf8_error().valid_up_to();
+            let prefix = String::from_utf8_lossy(&error.as_bytes()[..valid]).into_owned();
+            Err(Diagnostic::error(
+                "MINT0003",
+                path,
+                &prefix,
+                Span::new(&prefix, valid, valid),
+                format!("source file is not valid UTF-8 (first invalid byte at offset {valid})"),
+                "save the file as UTF-8",
+            )
+            .into())
+        }
+    }
+}
+
 /// Find every `.mint`/`.luau` file under `src`, read them, and index the
 /// project so forward references, duplicate names, side violations and
 /// inheritance cycles are detected before anything is emitted.
@@ -81,7 +105,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
         } else {
             // `paths::read_text` strips a BOM and CRLF: both are things an editor
             // or a checkout adds, and neither is something the parser should see.
-            let source = crate::paths::read_text(&path).map_err(|e| io_error(&path, e))?;
+            let source = read_source(&path)?;
             inputs.push((path, source));
         }
     }

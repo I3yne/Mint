@@ -22,6 +22,26 @@ A required file or directory cannot be read, created, or safely used.
 src = missing-folder
 ```
 
+## MINT0003 — Source file is not valid UTF-8
+
+A `.mint` file contains bytes that are not UTF-8, usually because an editor saved it as UTF-16 or a legacy code page. The diagnostic points at the first invalid byte.
+
+**Fix:** Save the file as UTF-8 (with or without a byte-order mark).
+
+```
+-- a file saved as UTF-16 or Latin-1
+```
+
+## MINT0004 — Nesting too deep or expression too long
+
+Brackets and blocks may nest at most 200 levels, and a single expression may hold at most 4000 tokens. The compiler's parser is recursive, so deeper input would exhaust the stack instead of producing a diagnostic.
+
+**Fix:** Split the expression or block into smaller named pieces.
+
+```
+local x = ((((((( ... 201 levels ... )))))))
+```
+
 ## MINT0101 — Invalid Mint declaration
 
 A declaration, header, modifier, parameter, or feature is malformed or unsupported.
@@ -1077,4 +1097,4 @@ The `round3_diagnostic_matrix` test runs real diagnostic fixtures and checks
 their code, line and column against expected values. It fails if any catalog
 entry is not exercised; see that test for the fixtures.
 
-101 catalog codes are subject to this check.
+103 catalog codes are subject to this check.

@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 mod check;
 mod doctor;
 mod explain;
@@ -300,14 +301,52 @@ fn run() -> std::result::Result<(), CliError> {
         ),
     }
 }
+/// Stack for the compiler thread. The parser and the AST walks are recursive;
+/// `MINT0004` bounds nesting, and this gives that bound a wide margin on every
+/// platform (the main thread's stack is 1 MB on Windows). The memory is only
+/// reserved, not committed.
+const COMPILER_STACK: usize = 256 * 1024 * 1024;
+
+/// Exit code for an internal compiler error, distinct from a diagnostic (1)
+/// and a usage error (2).
+const INTERNAL_ERROR: u8 = 3;
+
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
+    // A panic is a bug in Mint, never in the project. Say so, name the
+    // invariant, and keep the location so the report is actionable.
+    std::panic::set_hook(Box::new(|info| {
+        let message = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("unknown panic");
+        let location = info
+            .location()
+            .map(|location| format!(" at {}:{}", location.file(), location.line()))
+            .unwrap_or_default();
+        eprintln!(
+            "mint: internal compiler error: {message}{location}\nThis is a bug in Mint, not in your project. Please report it with the input that caused it."
+        );
+    }));
+    let outcome = std::thread::Builder::new()
+        .name("mint".to_owned())
+        .stack_size(COMPILER_STACK)
+        .spawn(run)
+        .map(std::thread::JoinHandle::join);
+    match outcome {
+        Ok(Ok(Ok(()))) => ExitCode::SUCCESS,
+        Ok(Ok(Err(error))) => {
             if !error.message.is_empty() {
                 eprintln!("{}", error.message);
             }
             ExitCode::from(error.code)
+        }
+        // The hook already printed the report.
+        Ok(Err(_)) => ExitCode::from(INTERNAL_ERROR),
+        Err(error) => {
+            eprintln!("mint: cannot start the compiler thread: {error}");
+            ExitCode::from(INTERNAL_ERROR)
         }
     }
 }
