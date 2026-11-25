@@ -24,7 +24,10 @@ mod emit_project;
 mod persist;
 mod remote_ir;
 mod replication_ir;
+mod session;
 mod validate;
+
+pub use session::{Check, Session, Source};
 
 use crate::{
     config::Config,
@@ -106,35 +109,14 @@ pub fn build_report(root: &Path, target_kind: BuildTarget) -> Result<BuildReport
     build_report_with_mode(root, target_kind, None)
 }
 
-/// Orchestration only: load config, then call each stage in order. All the
-/// work lives in the stage modules; this function contains no logic of its
-/// own beyond sequencing and the Lune/lazy-registry warning.
+/// `mint build`: load the configuration, run every stage, write the result.
+/// The work is `Session::build` on a session that is used once.
 pub fn build_report_with_mode(
     root: &Path,
     target_kind: BuildTarget,
     mode: Option<crate::config::Mode>,
 ) -> Result<BuildReport> {
-    let (mut config, config_diagnostics) = Config::load(root)?;
-    if let Some(mode) = mode {
-        config.mode = mode;
-    }
-    let plugins = crate::plugins::PluginSet::load(root, &config.plugins)?;
-    let mut ctx = BuildContext::new(root, config, plugins, target_kind, config_diagnostics.0)?;
-    if target_kind == BuildTarget::Lune && ctx.config.registry == crate::config::Registry::Lazy {
-        ctx.warnings.push(
-            Diagnostic::error(
-                "MINT0603",
-                root.join("mint.config"),
-                "",
-                Span::new("", 0, 0),
-                "Lune may not allow uncached require inside a lazy registry metamethod",
-                "use registry = eager or preload modules before accessing a lazy registry",
-            )
-            .warning(),
-        );
-    }
-    run_stages(&mut ctx).map_err(Diagnostics::normalized)?;
-    Ok(ctx.report())
+    session::build_once(root, target_kind, mode)
 }
 
 /// The stage sequence. Every independent error is collected before the build
@@ -150,21 +132,21 @@ pub fn build_report_with_mode(
 /// * `emit_project` and `persist` run only when there is no error at all, so
 ///   nothing is written on a failed build.
 fn run_stages(ctx: &mut BuildContext) -> Result<()> {
-    validate::paths(ctx)?;
-    discover::run(ctx)?;
+    stage(ctx, "validate_paths", |ctx| validate::paths(ctx))?;
+    stage(ctx, "discover", discover::run)?;
     let mut errors = Diagnostics::default();
-    if let Err(found) = remote_ir::run(ctx) {
+    if let Err(found) = stage(ctx, "remote_ir", remote_ir::run) {
         errors.extend(found);
     }
     // Three calls, in this order: the external-write scan needs the collected
     // IR, and the IR file is written only when the scan is clean.
-    let replication = replication_ir::collect(ctx)
-        .and_then(|()| validate::replicated_writes(ctx))
-        .and_then(|()| replication_ir::commit(ctx));
+    let replication = stage(ctx, "replication_ir_collect", replication_ir::collect)
+        .and_then(|()| stage(ctx, "validate_replicated_writes", validate::replicated_writes))
+        .and_then(|()| stage(ctx, "replication_ir_commit", replication_ir::commit));
     if let Err(found) = replication {
         errors.extend(found);
     }
-    if let Err(found) = validate::project(ctx) {
+    if let Err(found) = stage(ctx, "validate_project", validate::project) {
         errors.extend(found);
     }
     if !errors.0.is_empty() {
@@ -178,7 +160,7 @@ fn run_stages(ctx: &mut BuildContext) -> Result<()> {
         errors.extend(apply_lint_levels(ctx));
         return Err(errors);
     }
-    if let Err(mut found) = emit_classes::run(ctx) {
+    if let Err(mut found) = stage(ctx, "emit_classes", emit_classes::run) {
         // Code generation stops at the first failing function of a class; the
         // syntax errors in its other functions are independent of that one.
         for ((path, source), class) in ctx.inputs.iter().zip(&ctx.parsed) {
@@ -195,9 +177,23 @@ fn run_stages(ctx: &mut BuildContext) -> Result<()> {
     if !denied.0.is_empty() {
         return Err(denied);
     }
-    emit_project::run(ctx)?;
-    persist::run(ctx)?;
+    stage(ctx, "emit_project", emit_project::run)?;
+    stage(ctx, "persist", persist::run)?;
     Ok(())
+}
+
+/// Run one stage: stop first if the check was cancelled, and record how long
+/// the stage took.
+fn stage<T>(
+    ctx: &mut BuildContext,
+    name: &'static str,
+    run: impl FnOnce(&mut BuildContext) -> T,
+) -> T {
+    crate::memo::checkpoint();
+    let started = std::time::Instant::now();
+    let outcome = run(ctx);
+    ctx.stages.push((name, started.elapsed()));
+    outcome
 }
 
 /// Apply the project's lint levels (`crate::lints`) to the warnings collected
@@ -223,6 +219,12 @@ pub(crate) struct BuildContext {
     pub plugins: crate::plugins::PluginSet,
     pub target_kind: BuildTarget,
     pub compiler_hash: Option<String>,
+    /// Whether this run may change anything on disk. A `Session` check sets
+    /// it to `false`: every stage still runs, and nothing is created, written
+    /// or removed.
+    pub write: bool,
+    /// Editor buffers that stand in for files under `src`, by absolute path.
+    pub overlays: BTreeMap<PathBuf, String>,
     // `discover` outputs.
     pub inputs: Vec<(PathBuf, String)>,
     pub index: crate::project::ProjectIndex,
@@ -231,6 +233,8 @@ pub(crate) struct BuildContext {
     pub data_shapes: Vec<crate::remote::DataShape>,
     pub remotes: crate::remote::RemoteManifest,
     pub remote_sides: (bool, bool),
+    /// Source maps of the generated facades, as (map path, JSON).
+    pub facade_maps: Vec<(PathBuf, Vec<u8>)>,
     // `replication_ir` outputs.
     pub replicated: crate::replication::ReplicationManifest,
     // `validate::project` outputs.
@@ -255,15 +259,36 @@ pub(crate) struct BuildContext {
     pub output_paths: Vec<PathBuf>,
     // `persist` outputs.
     pub written: usize,
+    /// Wall time of each stage that ran, in order.
+    pub stages: Vec<(&'static str, std::time::Duration)>,
 }
 
 impl BuildContext {
+    /// A context that hashes the running executable itself (the stage tests).
+    #[cfg(test)]
     pub(crate) fn new(
         root: &Path,
         config: Config,
         plugins: crate::plugins::PluginSet,
         target_kind: BuildTarget,
         warnings: Vec<Diagnostic>,
+    ) -> Result<Self> {
+        let compiler_hash = std::env::current_exe()
+            .ok()
+            .and_then(|path| std::fs::read(path).ok())
+            .map(|bytes| crate::storage::hash(&bytes));
+        Self::with_hash(root, config, plugins, target_kind, warnings, compiler_hash)
+    }
+
+    /// `compiler_hash` identifies the compiler in every cache key; `None`
+    /// turns the disk cache off.
+    pub(crate) fn with_hash(
+        root: &Path,
+        config: Config,
+        plugins: crate::plugins::PluginSet,
+        target_kind: BuildTarget,
+        warnings: Vec<Diagnostic>,
+        compiler_hash: Option<String>,
     ) -> Result<Self> {
         // `paths::canonical`, not `fs::canonicalize`: on Windows the latter returns a
         // `\\?\` verbatim path, and `src`/`out`/`cache` below all derive from this one,
@@ -272,10 +297,6 @@ impl BuildContext {
         let src = root.join(&config.src);
         let out = root.join(&config.out);
         let cache = root.join(&config.cache);
-        let compiler_hash = std::env::current_exe()
-            .ok()
-            .and_then(|path| std::fs::read(path).ok())
-            .map(|bytes| crate::storage::hash(&bytes));
         Ok(Self {
             root,
             src,
@@ -285,6 +306,9 @@ impl BuildContext {
             plugins,
             target_kind,
             compiler_hash,
+            write: true,
+            overlays: BTreeMap::new(),
+            facade_maps: Vec::new(),
             inputs: Vec::new(),
             index: crate::project::ProjectIndex::default(),
             parsed: Vec::new(),
@@ -310,6 +334,7 @@ impl BuildContext {
             system_startup: BTreeMap::new(),
             output_paths: Vec::new(),
             written: 0,
+            stages: Vec::new(),
         })
     }
 

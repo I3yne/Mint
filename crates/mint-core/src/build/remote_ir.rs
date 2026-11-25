@@ -3,7 +3,8 @@
 //! Reads: `inputs`, `index`, `parsed`, `config`, `plugins`, `src`, `out`,
 //! `cache`, `root`.
 //! Writes: `data_shapes`, `remotes`, `remote_sides`, facade/loader outputs in
-//! `outputs`, generated maps under `cache/maps`, and `remotes.ir.json`.
+//! `outputs`, `facade_maps` (also written under `cache/maps`), and
+//! `remotes.ir.json`. Nothing is written to disk unless `write` is set.
 //!
 //! The IR is built before anything is emitted, so a bad `@remote` fails the
 //! build without half-written output.
@@ -56,8 +57,11 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
     let remote_config = crate::remote::RemoteConfig::from_config(&ctx.config);
     let mut remotes =
         crate::remote::collect(&ctx.index, &data_shapes, &remote_config, remote_enabled)?;
-    ctx.warnings
-        .extend(crate::remote::limit_warnings(&remotes, &remote_config));
+    ctx.warnings.extend(crate::remote::limit_warnings(
+        &remotes,
+        &remote_config,
+        &ctx.inputs,
+    ));
     // Facade placement mirrors the class's folder below `src`, so both sides and
     // the loader agree on one path without any generated Luau knowing about it.
     for remote in &mut remotes.remotes {
@@ -103,7 +107,9 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                     .join("maps")
                     .join(target.strip_prefix(&ctx.out).invariant("output under root"));
                 map_path.set_extension("mintmap");
-                if let Some(parent) = map_path.parent() {
+                if ctx.write
+                    && let Some(parent) = map_path.parent()
+                {
                     fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
                 }
                 // Compared through `display_path` on both sides rather than as raw
@@ -121,13 +127,16 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                 let map =
                     crate::remote_backend::generated_map(file, source, &generated.source, *line);
                 let encoded = serde_json::to_vec_pretty(&map).invariant("map serializes");
-                fs::write(&map_path, encoded).map_err(|e| io_error(&map_path, e))?;
+                if ctx.write {
+                    fs::write(&map_path, &encoded).map_err(|e| io_error(&map_path, e))?;
+                }
+                ctx.facade_maps.push((map_path, encoded));
             }
             ctx.outputs
                 .push((ctx.out.join(&generated.path), generated.source.into_bytes()));
         }
     }
-    if !remotes.is_empty() {
+    if !remotes.is_empty() && ctx.write {
         crate::remote::write_ir(&ctx.root, &ctx.config.cache, &remotes)
             .map_err(|e| io_error(&ctx.root.join(&ctx.config.cache), e))?;
     }

@@ -1,8 +1,8 @@
 //! Stage: validation.
 //!
 //! `paths` runs before discovery: canonical paths, overlap and symlink
-//! checks. Reads: `root`, `src`, `out`, `cache`, `config`. Writes: nothing
-//! (it creates the output directory components, as before).
+//! checks. Reads: `root`, `src`, `out`, `cache`, `config`, `write`. Writes:
+//! nothing (it creates the output directory components when `write` is set).
 //!
 //! `replicated_writes` runs between the two halves of the replication IR
 //! stage: the external-write scan. Reads: `inputs`, `parsed`, `replicated`.
@@ -54,6 +54,12 @@ pub(crate) fn paths(ctx: &BuildContext) -> Result<()> {
             }
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !ctx.write {
+                    // A check writes nothing. A directory that does not exist
+                    // is not a symbolic link and cannot overlap the sources, so
+                    // the remaining path checks have nothing to look at.
+                    return Ok(());
+                }
                 fs::create_dir(&checked).map_err(|e| io_error(&checked, e))?
             }
             Err(e) => return Err(io_error(&checked, e)),

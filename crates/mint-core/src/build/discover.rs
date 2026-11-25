@@ -1,6 +1,6 @@
 //! Stage: discover and index the project.
 //!
-//! Reads: `root`, `src`, `out`, `config`, `plugins`.
+//! Reads: `root`, `src`, `out`, `config`, `plugins`, `overlays`.
 //! Writes: `inputs`, `index`, `parsed`, and the pass-through `.luau` outputs
 //! in `outputs`.
 use super::{BuildContext, io_error};
@@ -95,6 +95,18 @@ pub(crate) fn read_source(path: &Path) -> Result<String> {
 pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
     let mut files = vec![];
     discover(&ctx.src, &ctx.src, &mut files)?;
+    // An unsaved buffer for a file that is not on disk yet takes the place it
+    // will have once saved: the walk is depth first with names in order, which
+    // is the order of the relative paths.
+    for path in ctx.overlays.keys() {
+        if let Ok(rel) = path.strip_prefix(&ctx.src)
+            && rel.extension().is_some_and(|e| e == "mint")
+            && let Err(at) = files.binary_search_by(|found| found.as_path().cmp(rel))
+            && !files.iter().any(|found| found == rel)
+        {
+            files.insert(at, rel.to_owned());
+        }
+    }
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     // A file that cannot be read does not stop the others from being checked
@@ -116,7 +128,13 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
         } else {
             // `read_source` strips a BOM and CRLF: both are things an editor
             // or a checkout adds, and neither is something the parser should see.
-            match read_source(&path) {
+            crate::memo::checkpoint();
+            // An editor buffer replaces the file on disk, saved or not.
+            let text = match ctx.overlays.get(&path) {
+                Some(text) => Ok(text.clone()),
+                None => crate::memo::source(&path, read_source),
+            };
+            match text {
                 Ok(source) => inputs.push((path, source)),
                 Err(found) => {
                     unreadable.extend(found);

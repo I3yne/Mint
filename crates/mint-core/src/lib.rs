@@ -12,6 +12,7 @@ pub mod interface_file;
 pub mod invariant;
 pub mod lexer;
 pub mod lints;
+pub mod memo;
 mod owned;
 pub mod parser;
 pub mod paths;
