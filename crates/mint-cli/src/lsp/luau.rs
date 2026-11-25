@@ -37,6 +37,8 @@ const START_PATIENCE: Duration = Duration::from_secs(30);
 /// Three unexpected exits within this window end the restarts.
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
 const CRASH_LIMIT: usize = 3;
+/// How long luau-lsp gets to exit by itself when the server stops.
+const STOP_PATIENCE: Duration = Duration::from_millis(300);
 
 pub enum Event {
     /// A message from the process started as number `.0`.
@@ -309,6 +311,13 @@ pub struct Proxy {
     restarts: u64,
 }
 
+impl Drop for Proxy {
+    /// However the server ends, luau-lsp does not outlive it.
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
 impl Proxy {
     pub fn new(root: &Path) -> Self {
         Self {
@@ -341,10 +350,24 @@ impl Proxy {
         }
     }
 
-    /// Stop for good.
+    /// Stop for good: ask it to shut down, and kill it if it has not gone
+    /// within a moment.
     pub fn stop(&mut self) {
+        let asked = matches!(self.state, State::Ready | State::Starting);
         self.state = State::Stopped;
         self.restart_at = None;
+        if asked && self.child.is_some() {
+            self.next_id += 1;
+            self.write(&rpc::request(self.next_id, "shutdown", Value::Null));
+            self.notify("exit", Value::Null);
+            let until = Instant::now() + STOP_PATIENCE;
+            while let Some(child) = &mut self.child {
+                if !matches!(child.try_wait(), Ok(None)) || Instant::now() >= until {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         self.kill();
     }
 
@@ -800,9 +823,12 @@ fn map_findings(
                 // Generated code: Mint cannot tell whose mistake it is. The
                 // finding goes on the declaration the code was generated
                 // for, or on the class when the map names none.
+                let class = pair.class_line();
                 let (at, place) = match pair.to_source(line, column) {
-                    Place::Exact(at, _) | Place::Declaration(at) => (at, "this declaration"),
-                    Place::Nowhere => (pair.class_line(), "this class"),
+                    Place::Exact(at, _) | Place::Declaration(at) if at != class => {
+                        (at, "this declaration")
+                    }
+                    _ => (class, "this class"),
                 };
                 let mut text = message.clone();
                 text.push_str("\npossible causes (Mint cannot tell which applies; check each):");

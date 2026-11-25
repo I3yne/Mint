@@ -498,3 +498,51 @@ impl Drop for Client {
         let _ = self.child.wait();
     }
 }
+
+/// The stand-in luau-lsp (`tests/support/fake_luau_lsp.rs`). `cargo test`
+/// builds examples; when a single test target was asked for it may not be
+/// there yet, so it is built on demand.
+pub fn fake_luau_lsp() -> PathBuf {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let mint = Path::new(env!("CARGO_BIN_EXE_mint"));
+            let name = format!("fake-luau-lsp{}", std::env::consts::EXE_SUFFIX);
+            let path = mint.parent().unwrap().join("examples").join(name);
+            if !path.is_file() {
+                let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+                let status = Command::new(cargo)
+                    .args(["build", "--quiet", "--example", "fake-luau-lsp"])
+                    .current_dir(env!("CARGO_MANIFEST_DIR"))
+                    .status()
+                    .expect("cargo runs");
+                assert!(status.success(), "building the stand-in luau-lsp failed");
+            }
+            assert!(path.is_file(), "{} was not built", path.display());
+            path
+        })
+        .clone()
+}
+
+/// Run `mint build` in a project, so that `out/` exists.
+pub fn build(root: &Path) {
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("build")
+        .current_dir(root)
+        .output()
+        .expect("mint runs");
+    assert!(
+        output.status.success(),
+        "mint build failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The messages the stand-in luau-lsp recorded (`FAKE_LUAU_LOG`).
+pub fn fake_log(path: &Path) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}

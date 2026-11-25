@@ -113,7 +113,10 @@ impl<'a> Pair<'a> {
         if !rewritten && self.same_word((line, column), (source_line, source_column)) {
             Place::Exact(source_line, source_column)
         } else if source_line >= 1 && source_line <= self.source.len().max(1) {
-            Place::Declaration(source_line)
+            // The map sends code that no member stands for (the module
+            // prologue, `is`, `cast`) to line 1, which may be a comment or
+            // an annotation: the declaration that stands for it is the class.
+            Place::Declaration(source_line.max(self.class_line()))
         } else {
             Place::Nowhere
         }
