@@ -1,7 +1,7 @@
 # Round 6 — Mint language server (`mint lsp`)
 
 **Branch:** `arena/da4b3903-mint-extension` (new for this round; branched from `main` @ 45e73fa, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M1.6 (run the gate for M0 + M1, then tick M0.5 and M1.6; next is M2.1). After an environment reset run `git fetch origin && git reset --mixed origin/arena/da4b3903-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Resume point:** M2.1 (M0 and M1 are gated: `scripts/check-all.sh` exit 0 on `7ffc045`). After an environment reset run `git fetch origin && git reset --mixed origin/arena/da4b3903-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 Plan: `docs/MINT_ROUND6_PLAN.md`. Each milestone below has at most 7 steps, upstream first. One full gate (`scripts/check-all.sh`) per milestone.
 
@@ -10,7 +10,7 @@ Plan: `docs/MINT_ROUND6_PLAN.md`. Each milestone below has at most 7 steps, upst
 - [x] M0.2 Overlay spike: Mint diagnostics for an unsaved buffer with nothing written to disk; time on `examples/arena` and on a generated 1k-class project.
 - [x] M0.3 Source map direction: both ways at column level? List the spans that map nowhere.
 - [x] M0.4 Is luau-lsp available in the sandbox (batch `analyze` and `lsp` mode)?
-- [ ] M0.5 Spike note with the measurements and decisions below; gate; commit; push. (The spike prototype became the M1 code, so M0 and M1 share one gate.)
+- [x] M0.5 Spike note with the measurements and decisions below; gate; commit; push. (The spike prototype became the M1 code, so M0 and M1 share one gate.)
 
 ### M0 spike note (measured 2026-11-25, release build, 2 CPUs, 3.9 GB RAM)
 
@@ -27,7 +27,7 @@ The cost is linear in the project: about 1.6 ms per class for a check that compi
 
 **3. Source map.** One direction only: generated position → source position (`SourceMap::lookup`). Lines are preserved for the lines of the source file; columns are corrected by per-line edits. Generated lines after the last source line (constructor, `is`, `cast`, type exports) map to a declaration line, column 1. There is no source → generated lookup; M5 has to build it by inverting the per-line edits. Measured on `examples/arena`: of 11 629 non-blank source characters, 7 617 (65 %) have a generated position and 7 402 (64 %) are the same character there. What maps nowhere is every declaration Mint rewrites: header lines (`className`, `extends`, `use`, `tags`, annotations), `var` lines, `func`/`static func`/`on` signature lines, and all of `enum`, `struct` and `interface` files. Function bodies map both ways. Of 1 131 generated lines, 562 (50 %) are after the source and have no column mapping.
 
-**4. luau-lsp.** Present: `tools/luau-lsp` 1.70.1, built from source by `scripts/setup-tools.sh` (the release download host is blocked). Both `analyze` and `lsp` mode run; `initialize` answers in 2 ms. So M4 and M5 can run against the real binary here; CI has no luau-lsp and uses a stand-in.
+**4. luau-lsp.** Present: `tools/luau-lsp` 1.70.1, built from source by `scripts/setup-tools.sh` (the release download host is blocked). Both `analyze` and `lsp` mode run; the `initialize` latency is measured in M6 (the spike probe timed the first log notification, not the response, so its figure is not reported). So M4 and M5 can run against the real binary here; CI has no luau-lsp and uses a stand-in.
 
 ## R6 M1 Session API
 - [x] M1.1 `BuildContext` gains overlays and a no-write mode; every stage honours them.
@@ -35,7 +35,7 @@ The cost is linear in the project: about 1.6 ms per class for a check that compi
 - [x] M1.3 `mint build` and `mint check` run on the same code path as `Session`.
 - [x] M1.4 Dependents: which files must be re-diagnosed when a class changes (import graph).
 - [x] M1.5 Tests: snapshot byte-identical; overlay == save + `mint check`; dependents re-diagnosed; nothing written.
-- [ ] M1.6 Gate; commit; push.
+- [x] M1.6 Gate green (`scripts/check-all.sh` exit 0 on `7ffc045`); committed; pushed.
 
 ## R6 M2 Server skeleton
 - [ ] M2.1 Message layer: Content-Length framing, JSON-RPC requests, notifications, errors.

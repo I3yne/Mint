@@ -1,0 +1,919 @@
+//! The server proper: one thread owns all state and handles one event at a
+//! time. Events are messages from the editor, results from a project's
+//! compiler thread, and messages from a project's luau-lsp process.
+//!
+//! Nothing here blocks on a compile. A change marks the project stale, sets
+//! the cancel flag of the check that is running, and (re)starts a timer; when
+//! the timer runs out the newest text is sent to the project's compiler
+//! thread. A result that arrives for text that has since changed is dropped.
+use super::convert::{self, Client};
+use super::rpc::{self, Frame, Message};
+use super::text::{self, Encoding};
+use mint_core::build::{BuildTarget, Check, Session};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Stack for a project's compiler thread; see `COMPILER_STACK` in `main.rs`.
+const COMPILER_STACK: usize = 256 * 1024 * 1024;
+
+/// Settings from `initializationOptions`.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// Quiet time after the last change before a check starts.
+    pub debounce: Duration,
+    /// Show `compile` and `post-compile` lints for unsaved text too.
+    pub on_change_all: bool,
+    /// Run `mint build` (write `out/`) after a save that compiles.
+    pub build_on_save: bool,
+    /// Start luau-lsp for type checking, hover and go-to-definition.
+    pub luau: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            debounce: Duration::from_millis(150),
+            on_change_all: false,
+            build_on_save: false,
+            luau: true,
+        }
+    }
+}
+
+impl Options {
+    /// Unknown keys and values of the wrong type are ignored: an editor
+    /// configuration written for a newer server must not stop this one.
+    fn from_json(value: Option<&Value>) -> Self {
+        let mut options = Self::default();
+        let Some(value) = value else {
+            return options;
+        };
+        if let Some(ms) = value.get("debounceMs").and_then(Value::as_u64) {
+            options.debounce = Duration::from_millis(ms.min(10_000));
+        }
+        if let Some(mode) = value.get("onChange").and_then(Value::as_str) {
+            options.on_change_all = mode == "all";
+        }
+        if let Some(build) = value.get("buildOnSave").and_then(Value::as_bool) {
+            options.build_on_save = build;
+        }
+        if let Some(luau) = value.get("luauLsp").and_then(Value::as_bool) {
+            options.luau = luau;
+        }
+        options
+    }
+}
+
+/// Everything the main loop can be woken by.
+pub enum Event {
+    /// A frame from the editor.
+    Frame(Frame),
+    /// A project's compiler thread finished a job.
+    Checked(Checked),
+    /// Something from a project's luau-lsp process.
+    Luau(PathBuf, super::luau::Event),
+}
+
+pub struct Checked {
+    root: PathBuf,
+    generation: u64,
+    save: bool,
+    outcome: Outcome,
+}
+
+enum Outcome {
+    Done(Box<Check>),
+    Cancelled,
+    Panicked(String),
+}
+
+/// One unit of work for a compiler thread.
+struct Job {
+    generation: u64,
+    /// Buffers to set (`Some`) or drop (`None`) before checking.
+    changes: Vec<(PathBuf, Option<String>)>,
+    cancel: Arc<AtomicBool>,
+    /// The check is for saved text: all lints are reported, and luau-lsp is
+    /// brought up to date.
+    save: bool,
+    /// Write the build output after a check that compiles.
+    build: bool,
+    /// Test hook: panic inside the check.
+    panic: bool,
+}
+
+/// Where framed messages for the editor go. Shared with nothing that writes
+/// anything else: stdout carries protocol frames only.
+#[derive(Clone)]
+pub struct Outbox(Arc<Mutex<Box<dyn Write + Send>>>);
+
+impl Outbox {
+    pub fn new(output: Box<dyn Write + Send>) -> Self {
+        Self(Arc::new(Mutex::new(output)))
+    }
+
+    /// A write error means the editor is gone; the read side notices and the
+    /// server exits, so there is nothing to do with the error here.
+    pub fn send(&self, message: &Value) {
+        let mut output = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = rpc::write_frame(&mut *output, message);
+    }
+}
+
+/// LSP `MessageType`.
+const LOG_ERROR: u8 = 1;
+const LOG_WARNING: u8 = 2;
+const LOG_INFO: u8 = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lifecycle {
+    Uninitialized,
+    Running,
+    ShuttingDown,
+}
+
+pub(super) struct Document {
+    pub(super) path: PathBuf,
+    pub(super) root: Option<PathBuf>,
+    pub(super) version: Value,
+    pub(super) text: String,
+}
+
+pub(super) struct Project {
+    jobs: Sender<Job>,
+    /// Counts every change to the project's text. A result is used only if
+    /// it was computed for the current generation.
+    generation: u64,
+    /// The cancel flag of the job that was sent last.
+    cancel: Arc<AtomicBool>,
+    /// When to send the next job; `None` when nothing changed since the last.
+    deadline: Option<Instant>,
+    save: bool,
+    build: bool,
+    panic: bool,
+    pending: Vec<(PathBuf, Option<String>)>,
+    /// Mint's diagnostics by file, as last computed.
+    mint: BTreeMap<PathBuf, Vec<Value>>,
+    /// luau-lsp's diagnostics by `.mint` file, mapped back.
+    pub(super) luau_findings: BTreeMap<PathBuf, Vec<Value>>,
+    /// What the editor was last told, by file.
+    published: BTreeMap<PathBuf, Vec<Value>>,
+    /// The last check that ran to the end.
+    pub(super) last: Option<Arc<Check>>,
+    /// The last check that compiled: generated text and maps for navigation.
+    pub(super) compiled: Option<Arc<Check>>,
+    pub(super) luau: super::luau::Proxy,
+}
+
+pub struct Server {
+    out: Outbox,
+    events: Sender<Event>,
+    lifecycle: Lifecycle,
+    pub(super) encoding: Encoding,
+    pub(super) options: Options,
+    client: Client,
+    watch_registration: bool,
+    pub(super) documents: HashMap<String, Document>,
+    pub(super) projects: BTreeMap<PathBuf, Project>,
+    next_request: i64,
+    test_hooks: bool,
+    /// Messages already shown with `window/showMessage`, so each is shown once.
+    shown: Vec<String>,
+    /// Set when the server should exit, with the process exit code.
+    pub exit: Option<u8>,
+}
+
+/// A path as the compiler names it: the directory resolved (symbolic links,
+/// case on Windows), the file name kept, because the file may not exist yet.
+fn canonical_file(path: &Path) -> PathBuf {
+    if let Ok(found) = mint_core::paths::canonical(path) {
+        return found;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => mint_core::paths::canonical(parent)
+            .map(|parent| parent.join(name))
+            .unwrap_or_else(|_| path.to_owned()),
+        _ => path.to_owned(),
+    }
+}
+
+/// The project a file belongs to: the nearest directory above it that holds
+/// a `mint.config`.
+fn project_root(path: &Path) -> Option<PathBuf> {
+    path.ancestors()
+        .skip(1)
+        .find(|ancestor| ancestor.join("mint.config").is_file())
+        .map(Path::to_owned)
+}
+
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+        .unwrap_or_else(|| "unknown panic".to_owned())
+}
+
+/// The compiler thread of one project: it owns the `Session`.
+fn compiler(root: PathBuf, jobs: Receiver<Job>, events: Sender<Event>) {
+    let mut session = Session::new(&root, BuildTarget::Roblox, None);
+    while let Ok(mut job) = jobs.recv() {
+        // Only the newest job matters, but every job's buffers do.
+        loop {
+            for (path, text) in job.changes.drain(..) {
+                match text {
+                    Some(text) => session.set_overlay(&path, &text),
+                    None => session.clear_overlay(&path),
+                }
+            }
+            match jobs.try_recv() {
+                Ok(next) => job = next,
+                Err(_) => break,
+            }
+        }
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if job.panic {
+                panic!("requested by mint/debug/panicInCheck");
+            }
+            let check = session.check(Some(job.cancel.clone()));
+            if let Ok(check) = &check
+                && job.build
+                && !check.failed
+                && let Err(errors) = session.build()
+            {
+                // The check passed on the buffers; the files on disk did not.
+                for error in errors.0 {
+                    eprintln!("mint lsp: build on save: {}: {}", error.code, error.message);
+                }
+            }
+            check
+        }));
+        let outcome = match outcome {
+            Ok(Ok(check)) => Outcome::Done(Box::new(check)),
+            Ok(Err(_)) => Outcome::Cancelled,
+            Err(payload) => Outcome::Panicked(panic_text(payload.as_ref())),
+        };
+        let sent = events.send(Event::Checked(Checked {
+            root: root.clone(),
+            generation: job.generation,
+            save: job.save,
+            outcome,
+        }));
+        if sent.is_err() {
+            return;
+        }
+    }
+}
+
+impl Server {
+    pub fn new(out: Outbox, events: Sender<Event>) -> Self {
+        Self {
+            out,
+            events,
+            lifecycle: Lifecycle::Uninitialized,
+            encoding: Encoding::Utf16,
+            options: Options::default(),
+            client: Client::default(),
+            watch_registration: false,
+            documents: HashMap::new(),
+            projects: BTreeMap::new(),
+            next_request: 0,
+            test_hooks: std::env::var_os("MINT_LSP_TEST_HOOKS").is_some(),
+            shown: Vec::new(),
+            exit: None,
+        }
+    }
+
+    pub(super) fn send(&self, message: &Value) {
+        self.out.send(message);
+    }
+
+    /// Logs go to stderr (the editor's server log) and, from warnings up, to
+    /// the editor as `window/logMessage`. Never to stdout.
+    pub(super) fn log(&self, level: u8, message: &str) {
+        eprintln!("mint lsp: {message}");
+        if self.lifecycle != Lifecycle::Uninitialized && level <= LOG_WARNING {
+            self.send(&rpc::notification(
+                "window/logMessage",
+                json!({"type": level, "message": message}),
+            ));
+        }
+    }
+
+    /// Tell the user something once per server run.
+    pub(super) fn show_once(&mut self, level: u8, message: &str) {
+        if self.shown.iter().any(|shown| shown == message) {
+            return;
+        }
+        self.shown.push(message.to_owned());
+        eprintln!("mint lsp: {message}");
+        self.send(&rpc::notification(
+            "window/showMessage",
+            json!({"type": level, "message": message}),
+        ));
+    }
+
+    pub(super) fn info_once(&mut self, message: &str) {
+        self.show_once(LOG_INFO, message);
+    }
+
+    pub(super) fn next_id(&mut self) -> i64 {
+        self.next_request += 1;
+        self.next_request
+    }
+
+    /// When the main loop has to wake up without an event.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.projects
+            .values()
+            .filter_map(|project| project.deadline)
+            .chain(self.projects.values().filter_map(|p| p.luau.deadline()))
+            .min()
+    }
+
+    pub fn handle(&mut self, event: Event) {
+        match event {
+            Event::Frame(frame) => self.frame(frame),
+            Event::Checked(checked) => {
+                let outcome =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.checked(checked)));
+                if let Err(payload) = outcome {
+                    self.log(
+                        LOG_ERROR,
+                        &format!("internal error while publishing: {}", panic_text(payload.as_ref())),
+                    );
+                }
+            }
+            Event::Luau(root, event) => {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    self.luau_event(&root, event)
+                }));
+                if let Err(payload) = outcome {
+                    self.log(
+                        LOG_ERROR,
+                        &format!("internal error in the luau-lsp proxy: {}", panic_text(payload.as_ref())),
+                    );
+                }
+            }
+        }
+    }
+
+    fn frame(&mut self, frame: Frame) {
+        let body = match frame {
+            Frame::Body(body) => body,
+            Frame::Malformed(reason) => {
+                self.log(LOG_ERROR, &format!("malformed message: {reason}"));
+                self.send(&rpc::error(&Value::Null, rpc::PARSE_ERROR, reason));
+                return;
+            }
+            Frame::End(_) => {
+                // The editor closed the pipe. That is a clean exit only after
+                // `shutdown`.
+                self.exit = Some(u8::from(self.lifecycle != Lifecycle::ShuttingDown));
+                return;
+            }
+        };
+        match rpc::parse(&body) {
+            Err(reason) => {
+                self.log(LOG_ERROR, &format!("malformed message: {reason}"));
+                self.send(&rpc::error(&Value::Null, rpc::PARSE_ERROR, reason));
+            }
+            Ok(Message::Invalid { id, reason }) => {
+                self.send(&rpc::error(&id, rpc::INVALID_REQUEST, reason));
+            }
+            Ok(Message::Request { id, method, params }) => {
+                // A handler that panics answers with an error and the server
+                // carries on: one bad request must not take the editor's
+                // diagnostics away.
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    self.request(&id, &method, &params)
+                }));
+                match outcome {
+                    Ok(Some(reply)) => self.send(&reply),
+                    Ok(None) => {}
+                    Err(payload) => {
+                        let text = panic_text(payload.as_ref());
+                        self.log(LOG_ERROR, &format!("internal error in {method}: {text}"));
+                        self.send(&rpc::error(
+                            &id,
+                            rpc::INTERNAL_ERROR,
+                            format!("internal error in {method}: {text}"),
+                        ));
+                    }
+                }
+            }
+            Ok(Message::Notification { method, params }) => {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    self.notification(&method, &params)
+                }));
+                if let Err(payload) = outcome {
+                    self.log(
+                        LOG_ERROR,
+                        &format!("internal error in {method}: {}", panic_text(payload.as_ref())),
+                    );
+                }
+            }
+            // Answers to the two requests this server sends
+            // (`client/registerCapability`); nothing depends on them.
+            Ok(Message::Response { .. }) => {}
+        }
+    }
+
+    /// Handle a request. `Some` is the reply; `None` means the reply is sent
+    /// later (a request forwarded to luau-lsp).
+    fn request(&mut self, id: &Value, method: &str, params: &Value) -> Option<Value> {
+        match (self.lifecycle, method) {
+            (Lifecycle::Uninitialized, "initialize") => Some(self.initialize(id, params)),
+            (Lifecycle::Uninitialized, _) => Some(rpc::error(
+                id,
+                rpc::SERVER_NOT_INITIALIZED,
+                "the server has not been initialized",
+            )),
+            (Lifecycle::ShuttingDown, _) => Some(rpc::error(
+                id,
+                rpc::INVALID_REQUEST,
+                "the server is shutting down",
+            )),
+            (Lifecycle::Running, "initialize") => Some(rpc::error(
+                id,
+                rpc::INVALID_REQUEST,
+                "the server is already initialized",
+            )),
+            (Lifecycle::Running, "shutdown") => {
+                self.lifecycle = Lifecycle::ShuttingDown;
+                for project in self.projects.values_mut() {
+                    project.cancel.store(true, Ordering::Relaxed);
+                    project.deadline = None;
+                    project.luau.stop();
+                }
+                Some(rpc::response(id, Value::Null))
+            }
+            (Lifecycle::Running, "textDocument/documentSymbol") => {
+                Some(rpc::response(id, self.document_symbols(params)))
+            }
+            (Lifecycle::Running, "textDocument/definition") => self.definition(id, params),
+            (Lifecycle::Running, "textDocument/hover") => self.hover(id, params),
+            (Lifecycle::Running, "mint/debug/panic") if self.test_hooks => {
+                panic!("requested by mint/debug/panic")
+            }
+            (Lifecycle::Running, "mint/debug/panicInCheck") if self.test_hooks => {
+                for (root, project) in &mut self.projects {
+                    project.panic = true;
+                    let _ = root;
+                }
+                let roots: Vec<PathBuf> = self.projects.keys().cloned().collect();
+                for root in roots {
+                    self.schedule(&root, true, Duration::ZERO);
+                }
+                Some(rpc::response(id, Value::Null))
+            }
+            (Lifecycle::Running, "mint/debug/state") if self.test_hooks => {
+                Some(rpc::response(id, self.debug_state()))
+            }
+            (Lifecycle::Running, _) => Some(rpc::error(
+                id,
+                rpc::METHOD_NOT_FOUND,
+                format!("method not supported: {method}"),
+            )),
+        }
+    }
+
+    fn debug_state(&self) -> Value {
+        json!({
+            "documents": self.documents.len(),
+            "projects": self.projects.iter().map(|(root, project)| json!({
+                "root": mint_core::paths::display_path(root),
+                "generation": project.generation,
+                "published": project.published.len(),
+                "luau": project.luau.state(),
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    fn initialize(&mut self, id: &Value, params: &Value) -> Value {
+        let capabilities = &params["capabilities"];
+        self.encoding = Encoding::negotiate(capabilities["general"].get("positionEncodings"));
+        self.client.related_information = capabilities["textDocument"]["publishDiagnostics"]
+            ["relatedInformation"]
+            .as_bool()
+            .unwrap_or(false);
+        self.watch_registration = capabilities["workspace"]["didChangeWatchedFiles"]
+            ["dynamicRegistration"]
+            .as_bool()
+            .unwrap_or(false);
+        self.options = Options::from_json(params.get("initializationOptions"));
+        self.lifecycle = Lifecycle::Running;
+        rpc::response(
+            id,
+            json!({
+                "capabilities": {
+                    "positionEncoding": self.encoding.name(),
+                    "textDocumentSync": {
+                        "openClose": true,
+                        // 2 = incremental
+                        "change": 2,
+                        "save": {"includeText": false},
+                    },
+                    "hoverProvider": true,
+                    "definitionProvider": true,
+                    "documentSymbolProvider": true,
+                },
+                "serverInfo": {"name": "mint", "version": env!("CARGO_PKG_VERSION")},
+            }),
+        )
+    }
+
+    fn notification(&mut self, method: &str, params: &Value) {
+        if method == "exit" {
+            self.exit = Some(u8::from(self.lifecycle != Lifecycle::ShuttingDown));
+            return;
+        }
+        if self.lifecycle != Lifecycle::Running {
+            // Before `initialize` and after `shutdown` notifications are dropped.
+            return;
+        }
+        match method {
+            "initialized" => {
+                if self.watch_registration {
+                    let id = self.next_id();
+                    self.send(&rpc::request(
+                        id,
+                        "client/registerCapability",
+                        json!({"registrations": [{
+                            "id": "mint-watch",
+                            "method": "workspace/didChangeWatchedFiles",
+                            "registerOptions": {"watchers": [
+                                {"globPattern": "**/*.mint"},
+                                {"globPattern": "**/mint.config"},
+                                {"globPattern": "**/plugin.config"},
+                            ]},
+                        }]}),
+                    ));
+                }
+            }
+            "textDocument/didOpen" => self.did_open(params),
+            "textDocument/didChange" => self.did_change(params),
+            "textDocument/didSave" => self.did_save(params),
+            "textDocument/didClose" => self.did_close(params),
+            "workspace/didChangeWatchedFiles" => {
+                // Something changed on disk outside the editor: every loaded
+                // project is checked again (file texts are re-read by
+                // modification time, so this is cheap when nothing changed).
+                let roots: Vec<PathBuf> = self.projects.keys().cloned().collect();
+                for root in roots {
+                    self.schedule(&root, true, Duration::ZERO);
+                }
+            }
+            "$/cancelRequest" => self.cancel_request(params),
+            // `$/setTrace`, `workspace/didChangeConfiguration` and anything
+            // newer than this server: a notification is never answered.
+            _ => {}
+        }
+    }
+
+    fn project(&mut self, root: &Path) -> &mut Project {
+        if !self.projects.contains_key(root) {
+            let (jobs, receiver) = std::sync::mpsc::channel();
+            let events = self.events.clone();
+            let thread_root = root.to_owned();
+            let spawned = std::thread::Builder::new()
+                .name("mint-check".to_owned())
+                .stack_size(COMPILER_STACK)
+                .spawn(move || compiler(thread_root, receiver, events));
+            if let Err(error) = spawned {
+                self.log(LOG_ERROR, &format!("cannot start a compiler thread: {error}"));
+            }
+            self.projects.insert(
+                root.to_owned(),
+                Project {
+                    jobs,
+                    generation: 0,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    deadline: None,
+                    save: false,
+                    build: false,
+                    panic: false,
+                    pending: Vec::new(),
+                    mint: BTreeMap::new(),
+                    luau_findings: BTreeMap::new(),
+                    published: BTreeMap::new(),
+                    last: None,
+                    compiled: None,
+                    luau: super::luau::Proxy::new(root),
+                },
+            );
+        }
+        self.projects
+            .get_mut(root)
+            .unwrap_or_else(|| unreachable!("the project was inserted above"))
+    }
+
+    /// Mark a project stale and (re)start its timer. The check in flight, if
+    /// any, is cancelled: its answer would be about text that is gone.
+    fn schedule(&mut self, root: &Path, save: bool, delay: Duration) {
+        let Some(project) = self.projects.get_mut(root) else {
+            return;
+        };
+        project.generation += 1;
+        project.cancel.store(true, Ordering::Relaxed);
+        project.save = save;
+        project.deadline = Some(Instant::now() + delay);
+    }
+
+    /// Send a job for every project whose timer ran out.
+    pub fn run_due(&mut self) {
+        let now = Instant::now();
+        for project in self.projects.values_mut() {
+            if project.deadline.is_none_or(|deadline| deadline > now) {
+                continue;
+            }
+            project.deadline = None;
+            project.cancel = Arc::new(AtomicBool::new(false));
+            let job = Job {
+                generation: project.generation,
+                changes: std::mem::take(&mut project.pending),
+                cancel: project.cancel.clone(),
+                save: project.save,
+                build: std::mem::take(&mut project.build),
+                panic: std::mem::take(&mut project.panic),
+            };
+            // A send fails only if the compiler thread is gone; the next
+            // event for the project reports that.
+            let _ = project.jobs.send(job);
+        }
+        let roots: Vec<PathBuf> = self.projects.keys().cloned().collect();
+        for root in roots {
+            self.luau_tick(&root);
+        }
+    }
+
+    fn set_buffer(&mut self, root: &Path, path: &Path, text: Option<String>) {
+        let project = self.project(root);
+        project.pending.retain(|(pending, _)| pending != path);
+        project.pending.push((path.to_owned(), text));
+    }
+
+    fn did_open(&mut self, params: &Value) {
+        let document = &params["textDocument"];
+        let (Some(uri), Some(text)) = (document["uri"].as_str(), document["text"].as_str()) else {
+            self.log(LOG_WARNING, "didOpen without a uri or text; ignored");
+            return;
+        };
+        let Some(path) = text::uri_to_path(uri) else {
+            // Not a file (an untitled buffer, a diff view): nothing to check.
+            return;
+        };
+        let path = canonical_file(&path);
+        let is_mint = path.extension().is_some_and(|extension| extension == "mint");
+        let root = project_root(&path).filter(|_| is_mint);
+        if is_mint && root.is_none() {
+            self.log(
+                LOG_INFO,
+                &format!(
+                    "{} is not inside a Mint project (no mint.config above it); not checked",
+                    mint_core::paths::display_path(&path)
+                ),
+            );
+        }
+        self.documents.insert(
+            uri.to_owned(),
+            Document {
+                path: path.clone(),
+                root: root.clone(),
+                version: document["version"].clone(),
+                text: text.to_owned(),
+            },
+        );
+        if let Some(root) = root {
+            self.set_buffer(&root, &path, Some(text.to_owned()));
+            // Opening shows the file as it is on disk: a save-stage check.
+            self.schedule(&root, true, Duration::ZERO);
+        }
+    }
+
+    fn did_change(&mut self, params: &Value) {
+        let Some(uri) = params["textDocument"]["uri"].as_str() else {
+            return;
+        };
+        let encoding = self.encoding;
+        let Some(document) = self.documents.get_mut(uri) else {
+            self.log(LOG_WARNING, &format!("didChange for a document that is not open: {uri}"));
+            return;
+        };
+        let changes = params["contentChanges"].as_array().cloned().unwrap_or_default();
+        let applied = text::apply_changes(&mut document.text, &changes, encoding);
+        document.version = params["textDocument"]["version"].clone();
+        let (path, root, text) = (
+            document.path.clone(),
+            document.root.clone(),
+            document.text.clone(),
+        );
+        if !applied {
+            self.log(
+                LOG_ERROR,
+                &format!("didChange for {uri} has a change this server cannot apply; the document may be out of step until it is reopened"),
+            );
+        }
+        if let Some(root) = root {
+            self.set_buffer(&root, &path, Some(text));
+            let debounce = self.options.debounce;
+            self.schedule(&root, false, debounce);
+        }
+    }
+
+    fn did_save(&mut self, params: &Value) {
+        let Some(uri) = params["textDocument"]["uri"].as_str() else {
+            return;
+        };
+        let Some(document) = self.documents.get_mut(uri) else {
+            return;
+        };
+        let (path, root) = (document.path.clone(), document.root.clone());
+        if let Some(text) = params["text"].as_str() {
+            document.text = text.to_owned();
+            if let Some(root) = &root {
+                let text = text.to_owned();
+                self.set_buffer(root, &path, Some(text));
+            }
+        }
+        match root {
+            Some(root) => {
+                let build = self.options.build_on_save;
+                self.project(&root).build |= build;
+                self.schedule(&root, true, Duration::ZERO);
+            }
+            // `mint.config`, a plugin file or the Rojo project was saved:
+            // every loaded project it may belong to is checked again.
+            None => {
+                let roots: Vec<PathBuf> = self
+                    .projects
+                    .keys()
+                    .filter(|root| path.starts_with(root))
+                    .cloned()
+                    .collect();
+                for root in roots {
+                    self.schedule(&root, true, Duration::ZERO);
+                }
+            }
+        }
+    }
+
+    fn did_close(&mut self, params: &Value) {
+        let Some(uri) = params["textDocument"]["uri"].as_str() else {
+            return;
+        };
+        let Some(document) = self.documents.remove(uri) else {
+            return;
+        };
+        let Some(root) = document.root else {
+            return;
+        };
+        let still_open = self
+            .documents
+            .values()
+            .any(|other| other.root.as_deref() == Some(root.as_path()));
+        if still_open {
+            self.set_buffer(&root, &document.path, None);
+            self.luau_closed(&root, &document.path);
+            self.schedule(&root, true, Duration::ZERO);
+            return;
+        }
+        // The last document of the project closed: let the project go. Its
+        // compiler thread ends when the job channel is dropped, and nothing
+        // it reported stays on screen.
+        if let Some(mut project) = self.projects.remove(&root) {
+            project.cancel.store(true, Ordering::Relaxed);
+            project.luau.stop();
+            for path in project.published.keys() {
+                self.publish(path, Vec::new());
+            }
+        }
+    }
+
+    /// The URI and version the editor knows a file by, when it is open.
+    pub(super) fn open_document(&self, path: &Path) -> Option<(&String, &Document)> {
+        self.documents
+            .iter()
+            .find(|(_, document)| document.path == path)
+    }
+
+    /// The text of a file as the compiler read it: the editor's buffer when
+    /// the file is open, else the file on disk.
+    pub(super) fn source_text(&self, path: &Path) -> Option<String> {
+        match self.open_document(path) {
+            Some((_, document)) => Some(mint_core::paths::normalise_text(&document.text)),
+            None => mint_core::paths::read_text(path).ok(),
+        }
+    }
+
+    fn publish(&self, path: &Path, diagnostics: Vec<Value>) {
+        let mut params = json!({"diagnostics": diagnostics});
+        match self.open_document(path) {
+            Some((uri, document)) => {
+                params["uri"] = json!(uri);
+                if document.version.is_number() {
+                    params["version"] = document.version.clone();
+                }
+            }
+            None => params["uri"] = json!(text::path_to_uri(path)),
+        }
+        self.send(&rpc::notification("textDocument/publishDiagnostics", params));
+    }
+
+    /// Tell the editor about every file whose diagnostics changed, including
+    /// files that have none any more.
+    pub(super) fn publish_changes(&mut self, root: &Path) {
+        let Some(project) = self.projects.get(root) else {
+            return;
+        };
+        let mut wanted: BTreeMap<PathBuf, Vec<Value>> = project.mint.clone();
+        for (path, findings) in &project.luau_findings {
+            wanted.entry(path.clone()).or_default().extend(findings.iter().cloned());
+        }
+        wanted.retain(|_, diagnostics| !diagnostics.is_empty());
+        let mut changed: Vec<(PathBuf, Vec<Value>)> = Vec::new();
+        for (path, diagnostics) in &wanted {
+            if project.published.get(path) != Some(diagnostics) {
+                changed.push((path.clone(), diagnostics.clone()));
+            }
+        }
+        for path in project.published.keys() {
+            if !wanted.contains_key(path) {
+                changed.push((path.clone(), Vec::new()));
+            }
+        }
+        for (path, diagnostics) in changed {
+            self.publish(&path, diagnostics);
+        }
+        if let Some(project) = self.projects.get_mut(root) {
+            project.published = wanted;
+        }
+    }
+
+    fn checked(&mut self, checked: Checked) {
+        let Checked {
+            root,
+            generation,
+            save,
+            outcome,
+        } = checked;
+        let Some(project) = self.projects.get(&root) else {
+            return;
+        };
+        if project.generation != generation {
+            // The text changed while this ran; a newer job is on its way.
+            return;
+        }
+        let check = match outcome {
+            Outcome::Done(check) => Arc::new(*check),
+            Outcome::Cancelled => return,
+            Outcome::Panicked(text) => {
+                // A bug in the compiler. Say so once, keep what is on screen,
+                // and keep serving: the next edit may well not hit it.
+                let message = format!(
+                    "Mint internal compiler error: {text}. This is a bug in Mint, not in your project. The language server keeps running; diagnostics may be out of date until the next edit."
+                );
+                self.log(LOG_ERROR, &message);
+                self.show_once(LOG_ERROR, &message);
+                return;
+            }
+        };
+        let all = save || self.options.on_change_all;
+        let mut mint: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
+        let mut texts: HashMap<PathBuf, Option<String>> = HashMap::new();
+        for diagnostic in &check.diagnostics {
+            if !convert::shown_on_change(diagnostic, all) {
+                continue;
+            }
+            let path = convert::file_of(diagnostic, &root);
+            let source = texts
+                .entry(path.clone())
+                .or_insert_with(|| self.source_text(&path));
+            mint.entry(path).or_default().push(convert::to_lsp(
+                diagnostic,
+                source.as_deref(),
+                &root,
+                self.encoding,
+                self.client,
+            ));
+        }
+        if let Some(project) = self.projects.get_mut(&root) {
+            project.mint = mint;
+            if !check.failed {
+                project.compiled = Some(check.clone());
+            }
+            project.last = Some(check.clone());
+        }
+        self.luau_after_check(&root, &check, all);
+        self.publish_changes(&root);
+    }
+}
