@@ -6,6 +6,7 @@
 mod convert;
 mod features;
 mod luau;
+mod map;
 mod rpc;
 mod server;
 mod text;

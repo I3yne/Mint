@@ -30,6 +30,8 @@ use std::time::Duration;
 pub struct Source {
     /// Absolute path of the `.mint` file.
     pub path: PathBuf,
+    /// The text that was checked (the editor buffer when there was one).
+    pub text: String,
     /// Absolute path of the module generated for it.
     pub output: PathBuf,
     /// The resolved schema: name, side, members and their lines.
@@ -303,6 +305,7 @@ impl Session {
                     depends_on.dedup();
                     Source {
                         path: ctx.inputs[id].0.clone(),
+                        text: ctx.inputs[id].1.clone(),
                         output: ctx.output_path(id),
                         schema: ctx.index.classes()[id].schema.clone(),
                         depends_on,
