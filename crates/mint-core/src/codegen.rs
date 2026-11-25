@@ -3886,7 +3886,12 @@ mod tests {
         let source = "func Damage()\n local x = +\nend\n";
         let errors = compile(Path::new("A.mint"), source, Some(Side::Shared)).unwrap_err();
         assert_eq!(errors.0[0].code, "MINT0301");
-        assert!(errors.0[0].fix.contains("full-moon 3.0.0"));
+        // A body that does not parse is usually a syntax mistake and only
+        // sometimes a parser gap, so there is no fix, only the two causes.
+        assert_eq!(errors.0[0].certainty, crate::catalog::Certainty::Probable);
+        assert!(errors.0[0].fix.is_empty());
+        assert!(errors.0[0].causes[0].contains("syntax mistake"));
+        assert!(errors.0[0].causes[1].contains("plain `.luau` module"));
     }
     #[test]
     fn private_functions_and_statics_are_lowered() {

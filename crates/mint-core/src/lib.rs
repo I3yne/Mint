@@ -2,6 +2,7 @@
 pub mod body;
 pub mod build;
 pub mod builtins;
+pub mod catalog;
 pub mod codegen;
 mod component;
 pub mod config;

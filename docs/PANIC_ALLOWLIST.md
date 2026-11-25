@@ -47,8 +47,7 @@ Established by the lines immediately above in the same function (the value was j
 
 | File | Function | Invariant | Category |
 |---|---|---|---|
-| `crates/mint-cli/src/check.rs` | `render` | diagnostics serialize | serialization |
-| `crates/mint-cli/src/explain.rs` | `run` | bundled diagnostic catalog must be valid | bundled-data |
+| `crates/mint-cli/src/check.rs` | `json_document` | diagnostics serialize | serialization |
 | `crates/mint-cli/src/watch.rs` | `root_for` | config parent | path-prefix |
 | `crates/mint-core/src/body/reactive.rs` | `instrument_for_root` | resolved body already parsed | reparse |
 | `crates/mint-core/src/body/replication.rs` | `collect` | resolved body already parsed | reparse |
@@ -77,6 +76,7 @@ Established by the lines immediately above in the same function (the value was j
 | `crates/mint-core/src/build/mod.rs` | `output_path` | source under project src | path-prefix |
 | `crates/mint-core/src/build/remote_ir.rs` | `run` | map serializes | serialization |
 | `crates/mint-core/src/build/remote_ir.rs` | `run` | output under root | path-prefix |
+| `crates/mint-core/src/catalog.rs` | `table` | bundled diagnostic catalog must be valid | bundled-data |
 | `crates/mint-core/src/codegen.rs` | `compile_project` | body resolver does not edit its wrapper | reparse |
 | `crates/mint-core/src/codegen.rs` | `compile_project` | body resolver does not edit its wrapper | reparse |
 | `crates/mint-core/src/codegen.rs` | `compile_project` | event data | bundled-data |

@@ -1,4 +1,5 @@
 //! Stable, source-mapped diagnostics. Human rendering uses ariadne; JSON is ours.
+pub use crate::catalog::{Applicability, Certainty};
 use serde::Serialize;
 use std::{fmt, path::Path};
 
@@ -73,6 +74,14 @@ pub struct Diagnostic {
     #[serde(flatten)]
     pub span: Span,
     pub related: Vec<String>,
+    /// How sure Mint is about what is wrong; taken from the catalog entry of
+    /// `code` (D124).
+    pub certainty: Certainty,
+    /// What a tool may do with `fix`.
+    pub applicability: Applicability,
+    /// Possible causes. Filled, and `fix` left empty, exactly when `certainty`
+    /// is not `Definite`.
+    pub causes: Vec<String>,
 }
 impl Diagnostic {
     pub fn error(
@@ -83,17 +92,61 @@ impl Diagnostic {
         message: impl Into<String>,
         fix: impl Into<String>,
     ) -> Self {
+        // The catalog decides whether this code may carry a fix (D124). When
+        // Mint is not sure what is wrong, the text written at the call site is
+        // dropped and the catalog's list of possible causes is reported
+        // instead: an instruction that may be wrong is worse than none.
+        let entry = crate::catalog::entry(code);
+        let certainty = entry.map(|entry| entry.certainty).unwrap_or_default();
+        let (fix, causes, applicability) = match entry {
+            Some(entry) if certainty != Certainty::Definite => {
+                (String::new(), entry.causes.clone(), Applicability::None)
+            }
+            Some(entry) => (fix.into(), Vec::new(), entry.applicability),
+            None => (fix.into(), Vec::new(), Applicability::MaybeIncorrect),
+        };
         Self {
             code,
             severity: Severity::Error,
             message: message.into(),
-            fix: fix.into(),
+            fix,
             // The one place a diagnostic's path becomes text. `paths::display`
             // drops a Windows verbatim prefix and normalises separators, so a
             // diagnostic never shows `\\?\C:\...` or `C:\...\src/a.mint`.
             file: crate::paths::display_path(file.as_ref()),
             span,
             related: Vec::new(),
+            certainty,
+            applicability,
+            causes,
+        }
+    }
+    /// D124 for one diagnostic: a fix is present exactly when Mint is sure;
+    /// otherwise there is no fix and at least two possible causes, none of
+    /// them worded as an instruction.
+    pub fn obeys_honesty_rule(&self) -> bool {
+        if self.certainty == Certainty::Definite {
+            !self.fix.trim().is_empty() && self.causes.is_empty()
+        } else {
+            self.fix.is_empty()
+                && self.applicability == Applicability::None
+                && self.causes.len() >= 2
+                && !self
+                    .causes
+                    .iter()
+                    .any(|cause| crate::catalog::is_imperative(cause))
+        }
+    }
+    /// The help line of this diagnostic: the fix when Mint is sure, otherwise
+    /// the possible causes, worded so that they cannot be read as an order.
+    pub fn help(&self) -> String {
+        if self.certainty == Certainty::Definite {
+            format!("fix: {}", self.fix)
+        } else {
+            format!(
+                "possible causes (check which applies): {}",
+                self.causes.join("; ")
+            )
         }
     }
     pub fn warning(mut self) -> Self {
@@ -118,7 +171,7 @@ impl Diagnostic {
             )
             .with_label(
                 Label::new((self.file.clone(), self.span.start..self.span.end))
-                    .with_message(format!("fix: {}", self.fix)),
+                    .with_message(self.help()),
             );
         let _ = report
             .finish()
@@ -130,14 +183,14 @@ impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}: {:?}: {}: {}:{}:{}\nfix: {}",
+            "{}: {:?}: {}: {}:{}:{}\n{}",
             self.code,
             self.severity,
             self.message,
             self.file,
             self.span.line,
             self.span.column,
-            self.fix
+            self.help()
         )
     }
 }
@@ -355,5 +408,79 @@ mod tests {
         ])
         .normalized();
         assert_eq!(mixed.0.len(), 2);
+    }
+
+    #[test]
+    fn certainty_comes_from_the_catalog_and_decides_between_fix_and_causes() {
+        let sure = at("MINT0314", "a.mint", "abc\n", 0, 3);
+        assert_eq!(sure.certainty, Certainty::Definite);
+        assert_eq!(sure.applicability, Applicability::MaybeIncorrect);
+        assert_eq!(sure.fix, "fix");
+        assert!(sure.causes.is_empty());
+        assert_eq!(sure.help(), "fix: fix");
+
+        // The call site's fix text is dropped for a code Mint is not sure about.
+        let unsure = at("MINT0320", "a.mint", "abc\n", 0, 3);
+        assert_eq!(unsure.certainty, Certainty::Probable);
+        assert_eq!(unsure.applicability, Applicability::None);
+        assert!(unsure.fix.is_empty());
+        assert!(unsure.causes.len() >= 2);
+        assert!(
+            unsure
+                .help()
+                .starts_with("possible causes (check which applies): the name is misspelled; ")
+        );
+        assert!(!unsure.help().contains("fix"));
+
+        // Changing severity does not change certainty.
+        let warning = at("MINT1214", "a.mint", "abc\n", 0, 3).warning();
+        assert_eq!(warning.certainty, Certainty::Possible);
+        assert!(warning.fix.is_empty());
+    }
+
+    #[test]
+    fn every_catalog_code_obeys_the_honesty_rule_when_reported() {
+        for entry in crate::catalog::entries() {
+            let code: &'static str = Box::leak(entry.code.clone().into_boxed_str());
+            let diagnostic = Diagnostic::error(
+                code,
+                "a.mint",
+                "abc\n",
+                Span::new("abc\n", 0, 3),
+                "message",
+                "do this",
+            );
+            assert!(diagnostic.obeys_honesty_rule(), "{code}: {diagnostic:?}");
+            assert_eq!(diagnostic.certainty, entry.certainty);
+            let text = diagnostic.to_string();
+            assert_eq!(
+                text.contains("do this"),
+                entry.certainty == Certainty::Definite,
+                "{code}"
+            );
+            let rendered = diagnostic.render("abc\n");
+            assert_eq!(
+                rendered.contains("do this"),
+                entry.certainty == Certainty::Definite,
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_honesty_rule_rejects_a_fix_on_an_uncertain_diagnostic() {
+        // Negative control: build the forbidden combinations by hand.
+        let mut forged = at("MINT0320", "a.mint", "abc\n", 0, 3);
+        forged.fix = "rename it".into();
+        assert!(!forged.obeys_honesty_rule());
+        let mut order = at("MINT0320", "a.mint", "abc\n", 0, 3);
+        order.causes = vec!["rename the local".into(), "the name is misspelled".into()];
+        assert!(!order.obeys_honesty_rule());
+        let mut single = at("MINT0320", "a.mint", "abc\n", 0, 3);
+        single.causes.truncate(1);
+        assert!(!single.obeys_honesty_rule());
+        let mut silent = at("MINT0314", "a.mint", "abc\n", 0, 3);
+        silent.fix.clear();
+        assert!(!silent.obeys_honesty_rule());
     }
 }

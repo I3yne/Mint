@@ -31,6 +31,29 @@ Three rules keep the list to what the author actually has to fix:
 
 A failed build writes nothing under `out/`.
 
+### Errors: how sure Mint is
+
+Every diagnostic code has a certainty, recorded in `data/errors.json` with the reason for it (D124, D131):
+
+- `definite`: Mint has established what is wrong. The diagnostic carries a fix.
+- `probable`: the reported condition is real, but it has several possible causes and Mint cannot tell which (an unknown name, a body that does not parse), or the check is a heuristic that is usually right.
+- `possible`: the reported condition may not be a problem at all (for example a write to a field that merely shares its name with a replicated one).
+
+A diagnostic that is not `definite` never carries a fix. It lists the possible causes instead, in the terminal, in `mint explain <code>`, in `docs/ERRORS.md`, and in the editor. Tests enforce this for the catalog, for every diagnostic the fuzzer produces, and for the JSON output.
+
+`mint check --message-format json` prints one document, schema version 2:
+
+```json
+{"schema_version": 2, "diagnostics": [{
+  "code": "MINT0320", "severity": "error", "message": "unknown name 'heath'",
+  "file": "/game/src/Enemy.mint", "line": 12, "column": 9, "generated": false, "related": [],
+  "certainty": "probable", "applicability": "none",
+  "causes": ["the name is misspelled", "the local, member or class has not been declared"]
+}]}
+```
+
+`fix` is present only for `definite` diagnostics; `applicability` is `maybe_incorrect` when there is a fix (written for a person) and `none` otherwise. `machine_applicable` is reserved: no diagnostic carries an exact edit yet. Version 1 was the bare array without the three new fields; the VS Code extension reads both.
+
 ## Round 3 composition and replication
 
 Systems are singleton modules with ordered startup and reverse shutdown; the

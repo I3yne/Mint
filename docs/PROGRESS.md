@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M3 done and gated. Next: M4.1 (`certainty` + `applicability` on `Diagnostic`, JSON schema version bump).
+**Resume point:** M4 code done. Next: run `bash scripts/check-all.sh` (M4 gate), tick M4.5, then M5.1 (lint registry). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -58,10 +58,10 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - [x] M3.6 Gate green (exit 0, 11m19s); committed; pushed.
 
 ## M4 Certainty and applicability
-- [ ] M4.1 `certainty` + `applicability` on Diagnostic + JSON schema bump (version logged in DECISIONS.md).
-- [ ] M4.2 Every ERRORS.md code audited: certainty assigned; over-confident `help` downgraded to possible-causes lists.
-- [ ] M4.3 Rule test: direct-fix help ⇒ definite; not definite ⇒ no imperative fix.
-- [ ] M4.4 `mint explain <code>` shows certainty + reasoning.
+- [x] M4.1 `Certainty` (definite/probable/possible) and `Applicability` (machine_applicable/maybe_incorrect/none) in `mint_core::catalog`; `Diagnostic` gained `certainty`, `applicability`, `causes`, set from the catalog entry of its code. JSON schema version 2 (`{"schema_version": 2, "diagnostics": [...]}`), decision D131; the extension reads versions 1 and 2 and refuses a newer one.
+- [x] M4.2 All 103 codes audited in `data/errors.json`: 88 definite, 12 probable, 3 possible (list in D131). The 15 non-definite codes lost their fix and gained a list of causes; the most visible is MINT0301, whose help no longer tells every author with a typing mistake to move the code into a `.luau` module. `docs/ERRORS.md` regenerated with certainty and reason per code.
+- [x] M4.3 Rule tests: catalog (`a_fix_requires_definite_and_anything_else_lists_causes_without_instructions`, pinned audit list, imperative detection); per reported diagnostic (`every_catalog_code_obeys_the_honesty_rule_when_reported`, with a negative control that forges the forbidden combinations); every diagnostic of every failed fuzz build; JSON output in `vertical_slice`; the extension's rendering (a fix on a non-definite diagnostic is not shown).
+- [x] M4.4 `mint explain <code>` prints `Certainty: <level>` with the reason, then either `Fix:` or the list of possible causes (3 tests).
 - [ ] M4.5 Gate green; fixtures per code still pass; commit; push.
 
 ## M5 Lint registry and levels
@@ -89,6 +89,8 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 
 ## Round 5 Deferred / simplified (agent fills in)
 
+- **M4 `machine_applicable` is defined but unused.** No diagnostic carries a structured edit, so every fix is `maybe_incorrect` (for a person to apply) and a test rejects any catalog entry that claims more (D131).
+- **M4 certainty is per code, not per call site.** A code reported from several places takes the certainty of its least certain one.
 - **M3 cascade suppression is by name and by dependency, not by proof.** An error that names a class from a file that failed to load is dropped by matching the class name in the message text. A class that depends on a failed class is not checked further, so an independent error in it shows up one run later (D130).
 - **M3 code generation reports one error per class** (the first failing function), plus all body syntax errors. A schedule error is not combined with per-class code-generation errors.
 - **M2 indexing/slicing — inventoried by category, not per site, and not lint-enforced.** `clippy::indexing_slicing` flags several thousand sites. They are covered by the malformed-project suite and the mutation fuzzer instead of a list (D127).

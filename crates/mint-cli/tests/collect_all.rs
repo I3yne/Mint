@@ -90,7 +90,8 @@ fn check_errors(dir: &Project) -> Vec<(String, u64, u64, String)> {
     );
     let value: serde_json::Value = serde_json::from_str(stdout.trim())
         .unwrap_or_else(|error| panic!("check output is not JSON ({error}):\n{stdout}\n{stderr}"));
-    value
+    assert_eq!(value["schema_version"], 2, "{stdout}");
+    value["diagnostics"]
         .as_array()
         .expect("a JSON array of diagnostics")
         .iter()
@@ -377,7 +378,7 @@ fn the_report_is_ordered_by_file_line_column_and_is_the_same_every_run() {
     assert_eq!(first.stdout, second.stdout);
     let value: serde_json::Value =
         serde_json::from_str(String::from_utf8_lossy(&first.stdout).trim()).unwrap();
-    let keys: Vec<(String, u64, u64, String)> = value
+    let keys: Vec<(String, u64, u64, String)> = value["diagnostics"]
         .as_array()
         .unwrap()
         .iter()

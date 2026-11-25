@@ -13,10 +13,38 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-fn mint_diagnostic(d: &Diagnostic) -> Value {
-    json!({"code": d.code, "severity": d.severity, "message": d.message, "file": d.file,
-        "line": d.span.line, "column": d.span.column, "fix": d.fix, "related": d.related, "generated": false})
+/// Version of the `--message-format json` document. Version 1 was a bare array
+/// of diagnostics without `certainty`, `applicability` or `causes`; version 2
+/// (Round 5 M4, D131) wraps the array and adds those fields.
+pub const JSON_SCHEMA_VERSION: u32 = 2;
+
+/// One Mint diagnostic in the JSON form. `fix` is present exactly when the
+/// diagnostic is `definite`; otherwise `causes` lists what may be wrong.
+pub fn mint_diagnostic(d: &Diagnostic) -> Value {
+    let mut value = json!({"code": d.code, "severity": d.severity, "message": d.message, "file": d.file,
+        "line": d.span.line, "column": d.span.column, "related": d.related, "generated": false,
+        "certainty": d.certainty, "applicability": d.applicability, "causes": d.causes});
+    if !d.fix.is_empty() {
+        value["fix"] = json!(d.fix);
+    }
+    value
 }
+
+/// The whole JSON document for a list of diagnostics.
+pub fn json_document(diagnostics: &[Value]) -> String {
+    serde_json::to_string(&json!({
+        "schema_version": JSON_SCHEMA_VERSION,
+        "diagnostics": diagnostics,
+    }))
+    .invariant("diagnostics serialize")
+}
+
+/// What may be behind an analyzer finding that points into code Mint generated
+/// rather than at a line the author wrote.
+const GENERATED_CAUSES: [&str; 2] = [
+    "a declaration in this class makes the code Mint generates for it fail the Luau type check",
+    "a defect in the code Mint generates; if the class looks right, this is Mint's to fix",
+];
 
 /// A concrete next step for the Luau messages whose text already says what is
 /// wrong. `None` means the message is one this does not recognise, and the
@@ -129,18 +157,32 @@ fn parse_analyzer(
     let mut diagnostic = json!({"code": code, "severity": if failed && matches!(code.as_str(), "Luau.TypeError" | "Luau.SyntaxError" | "Luau.ParseError") { "error" } else { "warning" },
         "message": message, "file": mint_core::paths::display_path(&source), "line": source_line,
         "column": source_column, "generated": generated});
-    if let Some(fix) = luau_fix(&code, message) {
-        diagnostic["fix"] = json!(fix);
+    // luau-lsp does the type checking (D123); Mint only maps the position. A
+    // finding on a line the author wrote is the analyzer's own verdict, and a
+    // fix is added only for the messages `luau_fix` recognises. A finding in
+    // generated code has no line of the author's to point at, so Mint does not
+    // know whose mistake it is and offers causes instead of a fix.
+    if generated {
+        diagnostic["certainty"] = json!("probable");
+        diagnostic["applicability"] = json!("none");
+        diagnostic["causes"] = json!(GENERATED_CAUSES);
+    } else {
+        diagnostic["certainty"] = json!("definite");
+        diagnostic["causes"] = json!([]);
+        match luau_fix(&code, message) {
+            Some(fix) => {
+                diagnostic["fix"] = json!(fix);
+                diagnostic["applicability"] = json!("maybe_incorrect");
+            }
+            None => diagnostic["applicability"] = json!("none"),
+        }
     }
     Some(diagnostic)
 }
 
 fn render(diagnostics: &[Value], json_format: bool) {
     if json_format {
-        println!(
-            "{}",
-            serde_json::to_string(diagnostics).invariant("diagnostics serialize")
-        );
+        println!("{}", json_document(diagnostics));
     } else {
         for d in diagnostics {
             eprintln!(
@@ -169,10 +211,17 @@ fn render(diagnostics: &[Value], json_format: bool) {
                     .collect();
                 eprintln!("  {text}\n  {indent}^");
             }
+            // A fix is printed only when there is one. Otherwise the possible
+            // causes are listed, and nothing is said that reads as an order.
             if let Some(fix) = d.get("fix").and_then(Value::as_str) {
                 eprintln!("fix: {fix}");
-            } else {
-                eprintln!("fix: correct the reported Luau issue");
+            } else if let Some(causes) = d.get("causes").and_then(Value::as_array)
+                && !causes.is_empty()
+            {
+                eprintln!("possible causes (check which applies):");
+                for cause in causes.iter().filter_map(Value::as_str) {
+                    eprintln!("  - {cause}");
+                }
             }
             if let Some(related) = d.get("related").and_then(Value::as_array) {
                 for location in related.iter().filter_map(Value::as_str) {
@@ -285,6 +334,12 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
                     && d["code"] == "Luau.TypeError"
                 {
                     d["severity"] = json!("warning");
+                    if let Some(fields) = d.as_object_mut() {
+                        // Unchanged vendor source: there is nothing for the
+                        // author to fix.
+                        fields.remove("fix");
+                    }
+                    d["applicability"] = json!("none");
                     d["message"] = json!(
                         "upstream Trove Once type error (unchanged vendor source); see decision D017"
                     );
@@ -315,6 +370,12 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
                     && d["code"] == "Luau.TypeError"
                 {
                     d["severity"] = json!("warning");
+                    if let Some(fields) = d.as_object_mut() {
+                        // Unchanged vendor source: there is nothing for the
+                        // author to fix.
+                        fields.remove("fix");
+                    }
+                    d["applicability"] = json!("none");
                     d["message"] = json!(
                         "upstream SignalPlus type error (unchanged vendor source); see decisions D018 and D021"
                     );

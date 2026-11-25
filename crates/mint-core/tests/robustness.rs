@@ -412,6 +412,12 @@ fn mutated_projects_never_panic() {
                     .collect();
                 unique.sort();
                 unique.dedup();
+                if let Some(liar) = errors.0.iter().find(|d| !d.obeys_honesty_rule()) {
+                    failures.push(format!(
+                        "round {round} seed {seed}: {} breaks the fix/causes rule (D124): {liar:?}",
+                        liar.code
+                    ));
+                }
                 if errors.0.is_empty() || keys != sorted || unique.len() != errors.0.len() {
                     failures.push(format!(
                         "round {round} seed {seed}: unordered, repeated or empty error list in {} -> {} (reproducer {}): {keys:?}",

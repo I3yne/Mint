@@ -42,7 +42,7 @@ fn expect_error(source: &str, side: Side, code: &str, line: usize) {
         collect_one(source, side, true).expect_err(&format!("expected {code} for {source:?}"));
     let found = &error.0[0];
     assert_eq!(found.code, code, "{source:?}");
-    assert!(!found.fix.is_empty(), "{code} needs a fix line");
+    assert!(found.obeys_honesty_rule(), "{code}: fix or causes");
     assert_eq!(found.span.column, 1, "{code}: {source:?}");
     assert_eq!(
         found.span.line, line,

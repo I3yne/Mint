@@ -34,6 +34,23 @@ test('diagnostics parse and UTF-16 column conversion', () => {
   assert.throws(() => parseDiagnostics('{"error":"bad"}'));
   assert.throws(() => parseDiagnostics('[{"line":0}]'));
 });
+test('schema version 2: certainty decides whether a fix or the possible causes are shown', () => {
+  const base = '"severity":"error","file":"x.mint","line":2,"column":3,"related":[],"generated":false';
+  const [sure, unsure, mislabelled] = parseDiagnostics(`{"schema_version":2,"diagnostics":[
+    {"code":"MINT0314","message":"bad super",${base},"certainty":"definite","applicability":"maybe_incorrect","causes":[],"fix":"use a dot"},
+    {"code":"MINT0320","message":"unknown name 'heath'",${base},"certainty":"probable","applicability":"none","causes":["the name is misspelled","it has not been declared"]},
+    {"code":"MINT0320","message":"m",${base},"certainty":"possible","applicability":"none","causes":["a"],"fix":"do this"}]}`);
+  assert.equal(diagnosticMessage(sure), 'bad super\nFix: use a dot');
+  assert.equal(diagnosticMessage(unsure), "unknown name 'heath'\nPossible causes (Mint cannot tell which applies):\n  - the name is misspelled\n  - it has not been declared");
+  // Negative control: a fix on a diagnostic that is not definite is never shown.
+  assert.ok(!diagnosticMessage(mislabelled).includes('do this'));
+  assert.deepEqual(parseDiagnostics('{"schema_version":2,"diagnostics":[]}'), []);
+  // A newer schema is refused, not half-read; so is a malformed document.
+  assert.throws(() => parseDiagnostics('{"schema_version":3,"diagnostics":[]}'), /Update the Mint extension/);
+  assert.throws(() => parseDiagnostics('{"schema_version":2}'));
+  assert.throws(() => parseDiagnostics(`{"schema_version":2,"diagnostics":[{"code":"X","message":"m",${base},"certainty":"certain"}]}`));
+  assert.throws(() => parseDiagnostics(`{"schema_version":2,"diagnostics":[{"code":"X","message":"m",${base},"causes":[1]}]}`));
+});
 test('Roblox and Windows stack trace mapping paths', () => {
   assert.deepEqual(parseTrace("Script 'ReplicatedStorage.Shared.Hero', Line 12"), {path:'ReplicatedStorage.Shared.Hero', line:12, column:1});
   // The exact shape a `[mint net]` handler-error warning carries in Studio: a
