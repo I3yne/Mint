@@ -1,0 +1,51 @@
+error[MINT0301]: expected an expression
+ --> <root>/src/Broken.mint:4:13
+  |
+4 |     local a = = 1
+  |             ^
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - a syntax mistake at or just before the marked position (the usual case)
+    - newer Luau syntax that Mint's parser does not support yet; such code works in a plain `.luau` module that the class requires
+
+error[MINT0301]: expected an expression
+ --> <root>/src/Broken.mint:7:13
+  |
+7 |     local b = ) 2
+  |             ^
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - a syntax mistake at or just before the marked position (the usual case)
+    - newer Luau syntax that Mint's parser does not support yet; such code works in a plain `.luau` module that the class requires
+
+error[MINT0202]: parent 'Nope' is not visible on the shared side
+ --> <root>/src/Orphan.mint:1:1
+  |
+1 | extends Nope
+  | ^^^^^^^
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - the parent name is misspelled
+    - the parent class is in a file that is missing or is not under the source directory
+    - the parent exists but is declared for another side
+    - the name belongs to an enum, struct or interface, which cannot be extended
+
+error[MINT0901]: class 'Server' is not visible on the client side
+ --> <root>/src/View.mint:4:15
+  |
+4 |     local s = Server.new()
+  |               ^^^^^^
+  |
+  = help: move the reference to a compatible side or make the dependency shared
+
+error[MINT0301]: expected an expression
+ --> <root>/src/View.mint:7:13
+  |
+7 |     local c = = 3
+  |             ^
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - a syntax mistake at or just before the marked position (the usual case)
+    - newer Luau syntax that Mint's parser does not support yet; such code works in a plain `.luau` module that the class requires
+
+error: 5 errors reported

@@ -1,0 +1,64 @@
+{
+  "diagnostics": [
+    {
+      "applicability": "maybe_incorrect",
+      "causes": [],
+      "certainty": "definite",
+      "code": "MINT0314",
+      "column": 5,
+      "end_column": 10,
+      "file": "<root>/src/Child.mint",
+      "fix": "use super.Method(...) with a dot",
+      "generated": false,
+      "line": 4,
+      "message": "super:Method() is not supported; use super.Method()",
+      "related": [],
+      "severity": "error"
+    },
+    {
+      "applicability": "none",
+      "causes": [
+        "the name is misspelled",
+        "the local, member or class has not been declared",
+        "the class exists but is not visible from this side",
+        "it is a Roblox global or service that Mint's data does not list"
+      ],
+      "certainty": "probable",
+      "code": "MINT0320",
+      "column": 11,
+      "end_column": 14,
+      "file": "<root>/src/Hero.mint",
+      "generated": false,
+      "line": 4,
+      "message": "unknown name 'hpp'; did you mean 'hp'?",
+      "related": [],
+      "severity": "error"
+    },
+    {
+      "applicability": "none",
+      "causes": [
+        "the field is read before anything assigns it",
+        "the field is assigned by a helper function or a parent class, which Mint does not follow",
+        "the field is deliberately filled in later and its type should be optional"
+      ],
+      "certainty": "possible",
+      "code": "MINT0410",
+      "column": 1,
+      "end_column": 18,
+      "file": "<root>/src/Pet.mint",
+      "generated": false,
+      "line": 2,
+      "lint": {
+        "category": "type",
+        "name": "uninitialized-field"
+      },
+      "message": "field 'owner' has no default or assignment in _init",
+      "notes": [
+        "lint `type::uninitialized-field` is `deny` (`lint.uninitialized-field` in mint.config)"
+      ],
+      "related": [],
+      "severity": "error"
+    }
+  ],
+  "schema_version": 2
+}

@@ -3,6 +3,9 @@
     "code": "MINT0001",
     "title": "Unknown configuration key",
     "explanation": "The config key is not recognized or its value is invalid.",
+    "certainty": "definite",
+    "reason": "Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
     "fix": "Check spelling and allowed values in mint.config.",
     "example": "defautSide = shared"
   },
@@ -10,13 +13,69 @@
     "code": "MINT0002",
     "title": "I/O or project path error",
     "explanation": "A required file or directory cannot be read, created, or safely used.",
+    "certainty": "definite",
+    "reason": "Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
     "fix": "Check paths, permissions, symlinks, and project layout.",
     "example": "src = missing-folder"
+  },
+  {
+    "code": "MINT0003",
+    "title": "Source file is not valid UTF-8",
+    "explanation": "A `.mint` file contains bytes that are not UTF-8, usually because an editor saved it as UTF-16 or a legacy code page. The diagnostic points at the first invalid byte.",
+    "certainty": "definite",
+    "reason": "Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
+    "fix": "Save the file as UTF-8 (with or without a byte-order mark).",
+    "example": "-- a file saved as UTF-16 or Latin-1"
+  },
+  {
+    "code": "MINT0004",
+    "title": "Nesting too deep or expression too long",
+    "explanation": "Brackets and blocks may nest at most 200 levels, and a single expression may hold at most 4000 tokens. The compiler's parser is recursive, so deeper input would exhaust the stack instead of producing a diagnostic.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
+    "fix": "Split the expression or block into smaller named pieces.",
+    "example": "local x = ((((((( ... 201 levels ... )))))))"
+  },
+  {
+    "code": "MINT0005",
+    "title": "Unknown lint, lint category, level or preset",
+    "explanation": "A `lint.<name> = <level>` line in mint.config, a `lints = <preset>` line, or an inline `-- mint:allow(<name>, \"reason\")` comment names something Mint does not know. An unknown name is an error rather than ignored, so that a misspelled setting cannot silently leave a check on or off.",
+    "certainty": "definite",
+    "reason": "Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
+    "fix": "Use a lint name, lint code or category listed by `mint lints`; a level of allow, warn, deny or forbid; a preset of relaxed, default or strict.",
+    "example": "lint.netwrok = deny"
+  },
+  {
+    "code": "MINT0006",
+    "title": "Lint directive without a reason",
+    "explanation": "An inline directive is written `-- mint:allow(<lint>, \"reason\")`. The reason is required and must be a non-empty quoted string, so that a reader of the code can tell why the check was switched off at that place.",
+    "certainty": "definite",
+    "reason": "The comment starts with `mint:allow` and does not have the documented form. The form is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
+    "fix": "Write the lint name, a comma, and a quoted reason inside the parentheses.",
+    "example": "-- mint:allow(yield-in-init)"
+  },
+  {
+    "code": "MINT0007",
+    "title": "A forbidden lint cannot be allowed or lowered",
+    "explanation": "`forbid` is `deny` that nothing more specific may change. When mint.config sets a lint or its category to `forbid`, a `lint.<name>` line that lowers one lint of that category and an inline `-- mint:allow` for it are both errors, wherever they appear.",
+    "certainty": "definite",
+    "reason": "Both settings are written in the project and Mint read both; `forbid` is defined as not overridable.",
+    "applicability": "maybe_incorrect",
+    "fix": "Remove the override and fix what the lint reports, or change `forbid` to `deny` in mint.config if overrides should be possible.",
+    "example": "lint.network = forbid\nlint.remote-default-limit = allow"
   },
   {
     "code": "MINT0101",
     "title": "Invalid Mint declaration",
     "explanation": "A declaration, header, modifier, parameter, or feature is malformed or unsupported.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use the syntax shown in the language reference and the diagnostic.",
     "example": "var 123 = 1"
   },
@@ -24,13 +83,23 @@
     "code": "MINT0102",
     "title": "Invalid token or top-level code",
     "explanation": "The lexer found invalid text, or executable code appeared outside a class method.",
-    "fix": "Correct the token or move the statement inside a func.",
+    "certainty": "probable",
+    "reason": "The text cannot be read as a declaration, but an error like this is often caused by something earlier in the file, and Mint cannot tell which.",
+    "applicability": "none",
+    "causes": [
+      "an unterminated string or comment, or a character Luau does not accept, on this line",
+      "a statement outside any func; only declarations and `local` statements are allowed at the top level",
+      "a misspelled declaration keyword, or a missing or extra `end` above this line"
+    ],
     "example": "print(\"outside\")"
   },
   {
     "code": "MINT0110",
     "title": "Duplicate class name",
     "explanation": "Two visible files declare the same className or data-module name on overlapping sides.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Choose distinct names or non-overlapping sides.",
     "example": "className Enemy  -- repeated in two shared files"
   },
@@ -38,6 +107,9 @@
     "code": "MINT0111",
     "title": "Name conflicts with a global",
     "explanation": "A declared project name collides with a reserved Luau or Roblox global.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Rename the class, enum, or struct.",
     "example": "className workspace"
   },
@@ -45,6 +117,9 @@
     "code": "MINT0120",
     "title": "Unknown annotation",
     "explanation": "An annotation is not recognized by Mint or an enabled plugin.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Remove it or enable the plugin that owns it.",
     "example": "@unknown"
   },
@@ -52,6 +127,9 @@
     "code": "MINT0121",
     "title": "Plugin annotation unavailable",
     "explanation": "The annotation is reserved for a plugin that is not enabled or implemented.",
+    "certainty": "definite",
+    "reason": "Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
     "fix": "Enable the appropriate supported plugin or remove the annotation.",
     "example": "@replicated"
   },
@@ -59,6 +137,9 @@
     "code": "MINT0201",
     "title": "Unsupported inheritance depth or cycle",
     "explanation": "The inheritance chain is cyclic or exceeds the current supported depth.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Use an acyclic hierarchy with at most one user-class parent.",
     "example": "A extends B, B extends A"
   },
@@ -66,13 +147,24 @@
     "code": "MINT0202",
     "title": "Invalid parent",
     "explanation": "The parent is missing, invisible, or is a data module rather than a class.",
-    "fix": "Extend an existing visible class.",
+    "certainty": "probable",
+    "reason": "The parent name did not resolve to a class on this side. Mint knows that the lookup failed, not which name was meant.",
+    "applicability": "none",
+    "causes": [
+      "the parent name is misspelled",
+      "the parent class is in a file that is missing or is not under the source directory",
+      "the parent exists but is declared for another side",
+      "the name belongs to an enum, struct or interface, which cannot be extended"
+    ],
     "example": "extends MissingClass"
   },
   {
     "code": "MINT0210",
     "title": "Inherited member conflict",
     "explanation": "A field, method, or signal conflicts with an inherited member.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Rename the declaration or use override for a valid parent method.",
     "example": "var name: number  -- when parent already has name"
   },
@@ -80,27 +172,46 @@
     "code": "MINT0211",
     "title": "Invalid override",
     "explanation": "An override has no matching overridable parent method.",
-    "fix": "Remove override or select a valid parent method.",
+    "certainty": "probable",
+    "reason": "The override did not match a parent method. Mint cannot tell whether the method name, the parent, or the `override` keyword is the mistake.",
+    "applicability": "none",
+    "causes": [
+      "the method name is misspelled",
+      "the parent class has no such method, so `override` does not belong here",
+      "the parent method is static (or private) and this one is not"
+    ],
     "example": "override func Missing() end"
   },
   {
     "code": "MINT0212",
     "title": "Private parent member",
     "explanation": "A child references a private member belonging to its parent.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Expose a public parent method instead.",
     "example": "super.privateMethod()"
   },
   {
     "code": "MINT0301",
     "title": "Luau parser gap",
-    "explanation": "The body cannot be parsed by Mint\u2019s pinned full-moon parser.",
-    "fix": "Fix syntax or move supported newer Luau syntax to a passthrough .luau file.",
+    "explanation": "The body cannot be parsed by Mint’s pinned full-moon parser.",
+    "certainty": "probable",
+    "reason": "The body does not parse. Most of the time that is a syntax mistake, but Mint's Luau parser (full-moon 3.0.0) also rejects some newer Luau syntax, and the parser's message does not say which case this is.",
+    "applicability": "none",
+    "causes": [
+      "a syntax mistake at or just before the marked position (the usual case)",
+      "newer Luau syntax that Mint's parser does not support yet; such code works in a plain `.luau` module that the class requires"
+    ],
     "example": "func F()\n  local x =\nend"
   },
   {
     "code": "MINT0310",
     "title": "Class member captured by a plain helper",
     "explanation": "A plain local function cannot implicitly capture a Mint instance member.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use a private func or pass the needed value explicitly.",
     "example": "local function helper() return hp end"
   },
@@ -108,6 +219,9 @@
     "code": "MINT0311",
     "title": "Binding shadows a class member",
     "explanation": "A local, parameter, import, or generated alias conflicts with a Mint member or binding.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Rename the conflicting local or member.",
     "example": "var hp := 1\nfunc F(hp: number) end"
   },
@@ -115,6 +229,9 @@
     "code": "MINT0312",
     "title": "Instance method used as a value",
     "explanation": "An instance method needs an explicit receiver when used as a callback.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Wrap the call in a closure.",
     "example": "signal:Connect(Damage)"
   },
@@ -122,6 +239,9 @@
     "code": "MINT0313",
     "title": "Instance member in static context",
     "explanation": "Static functions and startup phase handlers have no instance.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use a static member or move the access into an instance func.",
     "example": "static func F() return hp end"
   },
@@ -129,6 +249,9 @@
     "code": "MINT0314",
     "title": "Invalid super call",
     "explanation": "The super expression has an unsupported form or no usable parent.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Call super.Method(...) with dot syntax.",
     "example": "super:Move()"
   },
@@ -136,13 +259,24 @@
     "code": "MINT0320",
     "title": "Unknown name",
     "explanation": "A referenced name cannot be resolved to a local, member, import, service, or global.",
-    "fix": "Declare or import it, or correct the spelling.",
+    "certainty": "probable",
+    "reason": "The name is not declared anywhere Mint looked. Mint knows the lookup failed, not what was meant.",
+    "applicability": "none",
+    "causes": [
+      "the name is misspelled",
+      "the local, member or class has not been declared",
+      "the class exists but is not visible from this side",
+      "it is a Roblox global or service that Mint's data does not list"
+    ],
     "example": "func F() print(unknownName) end"
   },
   {
     "code": "MINT0330",
     "title": "Unsupported is operand",
     "explanation": "An is operand is ambiguous, spans lines, or needs explicit parentheses.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Place the complete operand on one line and parenthesize calls.",
     "example": "f(x) is Character"
   },
@@ -150,13 +284,19 @@
     "code": "MINT0331",
     "title": "Narrowing skipped for assigned variable",
     "explanation": "A branch assigns to the tested local or parameter, so introducing a narrowed shadow could change program behavior.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Use a separate local for the narrowed value or avoid assigning the tested variable in the branch.",
     "example": "if x is Enemy then x = nil end"
   },
   {
     "code": "MINT0401",
     "title": "Field type cannot be inferred",
-    "explanation": "Mint cannot infer a field\u2019s exported type from its initializer.",
+    "explanation": "Mint cannot infer a field’s exported type from its initializer.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Add an explicit type annotation.",
     "example": "var value := someComplexCall()"
   },
@@ -164,20 +304,36 @@
     "code": "MINT0410",
     "title": "Field may be uninitialized",
     "explanation": "A typed field has no initializer visible to the compiler.",
-    "fix": "Initialize it or use an optional type.",
+    "certainty": "possible",
+    "reason": "Mint looks for a default value or an assignment written directly in `_init`. A field assigned by a helper, by a parent class or later in the object's life is reported too.",
+    "applicability": "none",
+    "causes": [
+      "the field is read before anything assigns it",
+      "the field is assigned by a helper function or a parent class, which Mint does not follow",
+      "the field is deliberately filled in later and its type should be optional"
+    ],
     "example": "var score: number"
   },
   {
     "code": "MINT0420",
     "title": "Yield in _init",
     "explanation": "A direct yielding call occurs in _init, which should finish promptly.",
-    "fix": "Move yielding work to _ready or another task.",
+    "certainty": "probable",
+    "reason": "Mint recognises yielding calls by name. It does not follow calls into other functions, and a local with the same name as a yielding function would also match.",
+    "applicability": "none",
+    "causes": [
+      "`_init` calls a yielding function such as `task.wait` or `:WaitForChild` directly",
+      "a local or member merely shares its name with a yielding function"
+    ],
     "example": "func _init() task.wait() end"
   },
   {
     "code": "MINT0501",
     "title": "Ready field used too early",
     "explanation": "An @ready field is read directly from _init before ready initialization.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Access it from _ready or later.",
     "example": "@ready var target := workspace.Part\nfunc _init() print(target) end"
   },
@@ -185,6 +341,9 @@
     "code": "MINT0502",
     "title": "Invalid @ready target",
     "explanation": "The @ready annotation is applied to something other than a suitable instance field.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Apply @ready to an initialized instance var.",
     "example": "@ready func Start() end"
   },
@@ -192,6 +351,9 @@
     "code": "MINT0601",
     "title": "Project dependency cycle",
     "explanation": "Imports or inheritance create a dependency cycle.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Split shared state into a third System or module, or communicate by signal to break the cycle.",
     "example": "A imports B, B imports A"
   },
@@ -199,6 +361,9 @@
     "code": "MINT0602",
     "title": "Invalid Rojo mapping",
     "explanation": "Generated paths cannot be mapped unambiguously into the DataModel.",
+    "certainty": "definite",
+    "reason": "Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
     "fix": "Map shared, server, and client output paths in the configured Rojo project.",
     "example": "project = missing.project.json"
   },
@@ -206,13 +371,22 @@
     "code": "MINT0603",
     "title": "Lazy registry Lune warning",
     "explanation": "Uncached requires in a lazy registry metamethod may yield in Lune.",
-    "fix": "Use an eager registry or preload modules in Lune tests.",
+    "certainty": "possible",
+    "reason": "Whether an uncached `require` inside a metamethod yields depends on the Lune version and on what the required module does. Mint does not run it.",
+    "applicability": "none",
+    "causes": [
+      "a class is first required through the lazy registry while Lune does not allow yielding",
+      "every class is already loaded before the registry is used, in which case nothing goes wrong"
+    ],
     "example": "registry = lazy"
   },
   {
     "code": "MINT0701",
     "title": "Duplicate scheduled handler",
     "explanation": "A class has more than one handler for the same scheduled event.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Combine handlers or use distinct events.",
     "example": "on Heartbeat() end\non Heartbeat() end"
   },
@@ -220,13 +394,23 @@
     "code": "MINT0702",
     "title": "Missing ordering target",
     "explanation": "A before/after target has no visible handler for that event and side.",
-    "fix": "Use the name of a class with a matching event handler.",
+    "certainty": "probable",
+    "reason": "The ordering target did not resolve to a class with a handler for this event on this side.",
+    "applicability": "none",
+    "causes": [
+      "the class name after `before`/`after` is misspelled",
+      "the target class has no handler for this event",
+      "the target's handler runs on the other side"
+    ],
     "example": "on Heartbeat() after Missing"
   },
   {
     "code": "MINT0703",
     "title": "Ordering cycle",
     "explanation": "Handler before/after constraints cannot be topologically sorted.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Remove a constraint to break the cycle.",
     "example": "A after B, B after A"
   },
@@ -234,6 +418,9 @@
     "code": "MINT0710",
     "title": "Event used on the wrong side",
     "explanation": "The event is unavailable on the declared side.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Move the handler to the correct side.",
     "example": "@server\non RenderStepped(dt) end"
   },
@@ -241,13 +428,22 @@
     "code": "MINT0711",
     "title": "Yield in a per-frame handler",
     "explanation": "A direct yield in a RunService handler may delay dispatch.",
-    "fix": "Move yielding work to a separate task.",
+    "certainty": "probable",
+    "reason": "Mint recognises yielding calls by name. It does not follow calls into other functions, and a local with the same name as a yielding function would also match.",
+    "applicability": "none",
+    "causes": [
+      "the handler calls a yielding function such as `task.wait` directly",
+      "a local or member merely shares its name with a yielding function"
+    ],
     "example": "on Heartbeat(dt) task.wait() end"
   },
   {
     "code": "MINT0712",
     "title": "Signal conflicts with an event",
     "explanation": "A signal name is reserved for an exposed event.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Rename the signal.",
     "example": "signal Heartbeat()"
   },
@@ -255,6 +451,9 @@
     "code": "MINT0720",
     "title": "Reactive multi-assignment",
     "explanation": "A reactive field is assigned as part of a multiple assignment.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Split the assignment into individual statements.",
     "example": "health, x = 1, 2"
   },
@@ -262,6 +461,9 @@
     "code": "MINT0721",
     "title": "Unsupported reactive field type",
     "explanation": "A reactive field is static or its type is not a supported scalar, vector, or enum.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Use a supported instance field type.",
     "example": "reactive var items: {number} = {}"
   },
@@ -269,6 +471,9 @@
     "code": "MINT0722",
     "title": "Dynamic reactive assignment",
     "explanation": "A dynamic self[key] write may bypass reactive notifications.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Use a named field assignment.",
     "example": "self[key] = value"
   },
@@ -276,6 +481,9 @@
     "code": "MINT0730",
     "title": "Dynamic tag API not enabled",
     "explanation": "AddTag or RemoveTag is used on a class without dynamic tags.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Add dynamic tags to the receiver class header.",
     "example": "func F() self:AddTag(\"Enemy\") end"
   },
@@ -283,13 +491,22 @@
     "code": "MINT0731",
     "title": "Undeclared strict tag",
     "explanation": "A statically checked tag is absent from the tags list while tagsStrict is enabled.",
-    "fix": "Add it to mint.config or disable tagsStrict.",
+    "certainty": "probable",
+    "reason": "The tag is not in the `tags` list. Mint cannot tell a typing mistake from a tag that has not been listed yet.",
+    "applicability": "none",
+    "causes": [
+      "the tag is misspelled here",
+      "the tag is new and has not been added to `tags` in mint.config"
+    ],
     "example": "tagsStrict = true; tags = Enemy  -- then use Flying"
   },
   {
     "code": "MINT0810",
     "title": "Non-exhaustive enum match",
     "explanation": "A match with no else omits members of its known enum.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Add the missing cases or an else arm.",
     "example": "match state\ncase State.Idle\nend"
   },
@@ -297,6 +514,9 @@
     "code": "MINT0811",
     "title": "Invalid match case",
     "explanation": "A case is malformed, misplaced, or names an unknown known-enum member.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use valid qualified enum members and valid case/else ordering.",
     "example": "case Idle"
   },
@@ -304,6 +524,9 @@
     "code": "MINT0901",
     "title": "Side-incompatible reference",
     "explanation": "A referenced class or service is not visible on this side.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Move the reference or change the dependency side.",
     "example": "-- reference a server class from a client class"
   },
@@ -311,6 +534,9 @@
     "code": "MINT0902",
     "title": "Side-incompatible reference",
     "explanation": "A referenced class or service is not visible on this side.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Move the reference or change the dependency side.",
     "example": "-- reference a client class from a server class"
   },
@@ -318,6 +544,9 @@
     "code": "MINT0903",
     "title": "Shared or cross-side dependency",
     "explanation": "A shared module or class references a side-specific dependency.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Make the dependency shared or use the correct side.",
     "example": "-- shared class references a server-only class"
   },
@@ -325,6 +554,9 @@
     "code": "MINT0904",
     "title": "Conflicting side annotations",
     "explanation": "A file declares multiple or conflicting sides.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Choose one side annotation.",
     "example": "@server\n@client"
   },
@@ -332,6 +564,9 @@
     "code": "MINT0905",
     "title": "Missing side annotation",
     "explanation": "defaultSide is none and the class has no side annotation.",
+    "certainty": "definite",
+    "reason": "Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
     "fix": "Add @server or @client, or change defaultSide.",
     "example": "defaultSide = none  -- class has no side"
   },
@@ -339,6 +574,9 @@
     "code": "MINT1001",
     "title": "Remote on a non-static function",
     "explanation": "`@remote` applies only to a `static func`. Instance methods cannot be remotes, because the receiving side has no instance to call them on.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Declare the function as `static func`, or remove `@remote`.",
     "example": "@remote\nfunc Buy(player: Player)\nend"
   },
@@ -346,6 +584,9 @@
     "code": "MINT1002",
     "title": "Remote needs an explicit class side",
     "explanation": "A class with `@remote` members must carry `@server` or `@client` in its header, even when `defaultSide` would supply one. A shared class cannot own a remote because neither direction is defined.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Add `@server` or `@client` to the class header.",
     "example": "className Shop\n@remote\nstatic func Buy(player: Player)\nend"
   },
@@ -353,6 +594,9 @@
     "code": "MINT1003",
     "title": "Missing or misplaced `player: Player`",
     "explanation": "A client-to-server remote must declare `player: Player` as its first parameter. The engine supplies the real sender, so the generated client stub omits it and a client cannot spoof it.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Declare `player: Player` first in the handler.",
     "example": "@remote\nstatic func Buy(itemId: string)\nend"
   },
@@ -360,6 +604,9 @@
     "code": "MINT1004",
     "title": "Unsupported remote parameter type",
     "explanation": "Only numbers, strings, booleans, Vector2/Vector3/CFrame/Color3, shared enums and structs, literals, optionals and arrays of those can cross the network. Instances, tables, functions and `any` cannot.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Send a supported type; to send an object, send its id and look it up on the receiver.",
     "example": "@remote\nstatic func Give(player: Player, part: Instance)\nend"
   },
@@ -367,6 +614,9 @@
     "code": "MINT1005",
     "title": "Enum or struct parameter is not shared",
     "explanation": "A remote parameter names an enum or struct that lives on a one-sided module, so the other side cannot see its values.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Move the enum or struct into a shared file.",
     "example": "@server\nenum Rarity  -- see the local file below\n..."
   },
@@ -374,6 +624,9 @@
     "code": "MINT1006",
     "title": "Invalid `@remote(...)` argument",
     "explanation": "An argument to `@remote(...)` is unknown or ill-typed. Accepted arguments are `to`, `reliable`, `rate`, `window`, `timeout`, and one nested table per parameter for limits.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use a supported argument; per-parameter limits are written `count = { min = 1, max = 99 }`.",
     "example": "@remote(to = everyone)\nstatic func Show(text: string)\nend"
   },
@@ -381,6 +634,9 @@
     "code": "MINT1007",
     "title": "Duplicate remote name",
     "explanation": "A `@server` and a `@client` class share a `className` and both declare a remote with the same function name, so the transport name is ambiguous.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Rename one of the two remote functions.",
     "example": "@server className Shop: static func Buy\n@client className Shop: static func Buy"
   },
@@ -388,6 +644,9 @@
     "code": "MINT1008",
     "title": "Return type on a server-to-client remote",
     "explanation": "A server-to-client remote cannot return a value: the client cannot send a result back, and Mint never implements `InvokeClient`.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Remove the return type; client-to-server remotes are the ones that may return.",
     "example": "@remote(to = player)\nstatic func Ask(text: string): number\nend"
   },
@@ -395,6 +654,9 @@
     "code": "MINT1009",
     "title": "`to` on a client-to-server remote",
     "explanation": "`to` selects the recipient of a server-to-client call. A client-to-server call always targets the server.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Remove `to`, or make the class `@client` if the direction is wrong.",
     "example": "@server\n@remote(to = all)\nstatic func Buy(player: Player)\nend"
   },
@@ -402,6 +664,9 @@
     "code": "MINT1010",
     "title": "Non-remote member used on an opposite-side class",
     "explanation": "A file references a class from the opposite side and uses a member that is not a remote. Only the remote functions of an opposite-side class are callable.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Call a remote, or move the shared value into a shared module.",
     "example": "local prices = Shop.Prices  -- Prices is not @remote"
   },
@@ -409,6 +674,9 @@
     "code": "MINT1011",
     "title": "Opposite-side class used as a type",
     "explanation": "Only an opposite-side class's remote functions are available through its facade; the class type itself lives on the other side.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use the class only for remote calls, or move the shared type into a shared module.",
     "example": "local s: Shop = nil"
   },
@@ -416,6 +684,9 @@
     "code": "MINT1013",
     "title": "`player` declared on a server-to-client remote",
     "explanation": "A server-to-client handler runs with no sender to report: the recipient is chosen by the caller, not the engine.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Remove `player`; the server-side stub in the facade takes the target player.",
     "example": "@client\n@remote\nstatic func Show(player: Player, text: string)\nend"
   },
@@ -423,6 +694,9 @@
     "code": "MINT1014",
     "title": "Optional return type on a request remote",
     "explanation": "The generated stub already returns `T?`, where nil means timeout, validation failure or handler error. Declaring `T?` would produce `T??`.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Declare `: T` and rely on the stub's optional result.",
     "example": "@remote\nstatic func Get(player: Player, id: string): string?\nend"
   },
@@ -430,6 +704,9 @@
     "code": "MINT1101",
     "title": "Remote without parameter limits",
     "explanation": "A string or array parameter uses the configured default limit (`remoteMaxString`, `remoteMaxArray`). This is a warning: the default is applied, but an explicit limit documents intent.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Set an explicit limit: `ids = { maxCount = 16 }`.",
     "example": "@remote\nstatic func Send(player: Player, ids: {string})\nend"
   },
@@ -437,6 +714,9 @@
     "code": "MINT1201",
     "title": "`@replicated` on an unsupported member",
     "explanation": "`@replicated` marks an instance `var` field, or a class header for options. It cannot be used on a `private var`, a `static var`, or a function.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Move `@replicated` to a public instance `var`, or drop the annotation.",
     "example": "@replicated private var hp: number = 100"
   },
@@ -444,6 +724,9 @@
     "code": "MINT1202",
     "title": "Replicated class is not `@server`",
     "explanation": "Replication flows from the server to clients, so a class with replicated fields must be an explicit `@server` class.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Mark the class `@server`, or remove `@replicated`.",
     "example": "@client\nclassName EnemyView\n\n@replicated var hp: number = 100"
   },
@@ -451,6 +734,9 @@
     "code": "MINT1203",
     "title": "Unsupported replicated field type",
     "explanation": "A replicated field crosses the wire, so its type must be one the transport can send: number, string, boolean, Vector2/3, CFrame, Color3, a shared enum or struct, an optional, or an array of these. Fields without an explicit type cannot be replicated either, because the client needs the type to validate what it receives.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Give the field a supported explicit type, or send an id and look the object up on the client instead.",
     "example": "@replicated var target: Enemy = nil"
   },
@@ -458,6 +744,9 @@
     "code": "MINT1204",
     "title": "Too many replicated fields",
     "explanation": "A class may replicate at most 32 fields including inherited ones, because the wire format sends a 32-bit field mask.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Group related fields into a struct, or split the class.",
     "example": "# a 33rd replicated field\n@replicated var extra: number = 0"
   },
@@ -465,6 +754,9 @@
     "code": "MINT1205",
     "title": "`@replicated` combined with `@ready`",
     "explanation": "`@ready var` is created by a server call that returns a value, so it has no value at construction time and cannot be part of the create message.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use a plain `@replicated var`, or keep the `@ready` field unreplicated.",
     "example": "@replicated @ready var config: Config = load()"
   },
@@ -472,6 +764,9 @@
     "code": "MINT1206",
     "title": "External write to a replicated field",
     "explanation": "Only the declaring class can write a replicated field reliably: an outside write is not instrumented, so the client would keep a stale value until the debug auditor notices.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Move the write into a method of the declaring class, and have callers invoke that method.",
     "example": "func Damage(enemy: Enemy)\n    enemy.hp -= 10"
   },
@@ -479,6 +774,9 @@
     "code": "MINT1207",
     "title": "Unsupported write form to a replicated field",
     "explanation": "The compiler instruments assignments, compound assignments, in-place member and index writes, and the mutating `table.*` calls. A multi-assignment that includes a replicated field has no unambiguous place for the dirty mark.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Assign the field on its own line, or wrap the value in a single assignment.",
     "example": "hp, x = 1, 2"
   },
@@ -486,6 +784,9 @@
     "code": "MINT1208",
     "title": "Misuse of `replicate(...)`",
     "explanation": "`replicate(field)` marks a replicated field dirty for the cases the compiler cannot see. It takes exactly one argument, which must be a replicated field of the enclosing class, and it must be used as a statement.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Write `replicate(loot)` with no other arguments, inside the class that declares `loot`.",
     "example": "replicate(1)"
   },
@@ -493,6 +794,9 @@
     "code": "MINT1209",
     "title": "Client code writes a replica field",
     "explanation": "A replica is a read-only view of server state. Writing it on the client cannot change the server, and the next update would overwrite it anyway.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Send an intent to the server with `@remote`, and let the server write the field.",
     "example": "@client\nfunc Paint(enemy: Enemy)\n    enemy.hp = 0"
   },
@@ -500,6 +804,9 @@
     "code": "MINT1210",
     "title": "Reserved or colliding replica name",
     "explanation": "The replica API uses `Id`, `Destroyed`, `Added`, `Removed`, `getAll`, `getById` and `onEach`, and every replicated field also gets a `<Field>Changed` signal. A field with one of those names, or one ending in `Changed`, would collide.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Rename the field.",
     "example": "@replicated var Id: number = 0"
   },
@@ -507,6 +814,9 @@
     "code": "MINT1211",
     "title": "Bad `@replicated(...)` arguments",
     "explanation": "The class-level annotation accepts `rate = <hz>` (1 to 120) and `chunk = <objects per snapshot message>` (a whole number, at least 1).",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Write `@replicated(rate = 20)` or `@replicated(rate = 20, chunk = 50)`.",
     "example": "@replicated(rate = 0)\nclassName Enemy"
   },
@@ -514,6 +824,9 @@
     "code": "MINT1212",
     "title": "Reserved `__r` prefix in user code",
     "explanation": "The runtime keeps replication bookkeeping on server objects in fields whose names start with `__r`.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Rename the field so it does not start with `__r`.",
     "example": "@replicated var __rshadow: number = 0"
   },
@@ -521,6 +834,9 @@
     "code": "MINT1213",
     "title": "Duplicate replication class key",
     "explanation": "A class's wire key is a 32-bit FNV-1a hash of its qualified name. Two replicated classes hashing to the same key would be indistinguishable on the wire.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Rename one of the classes.",
     "example": "# two class names hashing to the same 32-bit key\n@replicated var hp: number = 100"
   },
@@ -528,13 +844,22 @@
     "code": "MINT1214",
     "title": "Possible external write to a replicated field",
     "explanation": "Replication Warning: this assignment targets a field name that is replicated somewhere in the project, and the receiver's type could not be determined. It may be a harmless write to an unrelated object.",
-    "fix": "Write the field only from its declaring class, or ignore this warning if the receiver is not that class.",
+    "certainty": "possible",
+    "reason": "The receiver has no type Mint can read, and the field name is replicated in at least one class. Mint cannot tell whether this object is one of those.",
+    "applicability": "none",
+    "causes": [
+      "the receiver is an instance of the replicated class, so this write is not sent to clients",
+      "the receiver is an unrelated object that happens to have a field of the same name"
+    ],
     "example": "func Touch(other)\n    other.hp = 0"
   },
   {
     "code": "MINT1215",
     "title": "Class-level snapshot chunk is ignored",
     "explanation": "The per-class chunk option is stored in replication IR but is not enforced by the snapshot sender. The project-wide replicationSnapshotChunk applies instead.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Remove the class-level chunk option and set replicationSnapshotChunk in mint.config.",
     "example": "@replicated(rate = 20, chunk = 5)"
   },
@@ -542,6 +867,9 @@
     "code": "MINT1301",
     "title": "Component is a reserved base name",
     "explanation": "Component is reserved as the compile-time composition base and cannot be a project className.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Choose another className. Tagged instance binding continues to use @component and ComponentService.",
     "example": "className Component"
   },
@@ -549,6 +877,9 @@
     "code": "MINT1302",
     "title": "Tagged binding on a Component mixin",
     "explanation": "The component annotation binds tagged Roblox instances and is distinct from a compile-time Component mixin.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Remove @component from the mixin and use it on a normal host class instead.",
     "example": "@component(\"Enemy\")\nextends Component"
   },
@@ -556,6 +887,9 @@
     "code": "MINT1303",
     "title": "Replicated field in a Component mixin",
     "explanation": "Replicated fields use host-specific bit positions; a separately compiled component cannot instrument them safely.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Declare the replicated field on the host and mutate it through a requires func implemented by the host.",
     "example": "extends Component\n@replicated var hp: number = 100"
   },
@@ -563,13 +897,23 @@
     "code": "MINT1304",
     "title": "Invalid component use",
     "explanation": "A use target must name a visible Component mixin or a relative path to one.",
-    "fix": "Use a visible extends Component file.",
+    "certainty": "probable",
+    "reason": "The `use` target did not resolve to a Component mixin visible from this class.",
+    "applicability": "none",
+    "causes": [
+      "the component name or path is misspelled",
+      "the target is not declared with `extends Component`",
+      "the component is declared for a side this class cannot see"
+    ],
     "example": "use NotAComponent"
   },
   {
     "code": "MINT1305",
     "title": "Requirement outside a Component",
     "explanation": "Only Component mixins may declare requires var or requires func.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Move the requirement into a Component.",
     "example": "requires var owner: Instance"
   },
@@ -577,6 +921,9 @@
     "code": "MINT1306",
     "title": "Component cycle or nesting limit",
     "explanation": "Components cannot form a use cycle or nest more than two levels.",
+    "certainty": "definite",
+    "reason": "The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.",
+    "applicability": "maybe_incorrect",
     "fix": "Break the cycle or flatten the use graph.",
     "example": "use A  -- A uses this component"
   },
@@ -584,6 +931,9 @@
     "code": "MINT1307",
     "title": "Component member collision",
     "explanation": "Flattened public component members must not collide with host, parent, or sibling members.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Rename one of the conflicting members.",
     "example": "use Health  -- both Health and host declare hp"
   },
@@ -591,6 +941,9 @@
     "code": "MINT1308",
     "title": "Unsatisfied Component requirement",
     "explanation": "A host must provide every component requirement with its declared signature.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Provide a public member with the required type and signature.",
     "example": "requires var owner: Instance"
   },
@@ -598,6 +951,9 @@
     "code": "MINT1309",
     "title": "Component writes a host replicated field",
     "explanation": "Separately compiled component writes cannot mark a host-specific replication bit safely. Escaping `self` and accesses to required non-scalar replicated fields are also conservatively rejected because mutable aliases could write without instrumentation (D109).",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use a requires func implemented by the host to update its replicated field.",
     "example": "requires var hp: number  -- do not write hp if the host replicates it"
   },
@@ -605,6 +961,9 @@
     "code": "MINT1312",
     "title": "Component cannot be subclassed",
     "explanation": "A Component is composed with use, not inherited as a parent.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use the component in a use header.",
     "example": "extends Health"
   },
@@ -612,13 +971,24 @@
     "code": "MINT1313",
     "title": "Invalid interface reference",
     "explanation": "The implements header refers to a missing, invisible, duplicate, or non-interface declaration.",
-    "fix": "Name each visible interface once.",
+    "certainty": "probable",
+    "reason": "The `implements` entry did not resolve to exactly one visible interface.",
+    "applicability": "none",
+    "causes": [
+      "the interface name is misspelled",
+      "the interface is listed twice",
+      "the name belongs to a class, enum or struct rather than an interface",
+      "the interface is declared for a side this class cannot see"
+    ],
     "example": "implements Damageable"
   },
   {
     "code": "MINT1314",
     "title": "Interface signature mismatch",
     "explanation": "A required interface method or signal is missing or its parameter or return types do not match.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Provide a public instance member with the required signature.",
     "example": "func Hit(amount: number): boolean"
   },
@@ -626,13 +996,25 @@
     "code": "MINT1315",
     "title": "Invalid owned field or delegate",
     "explanation": "An owned field has an unsupported host, an unresolvable delegated class, a missing or non-public delegate, an inherited collision, or a signature type that is not visible.",
-    "fix": "Declare the owned object on an ordinary class, initialize delegates from a visible class and choose visible public methods and types.",
+    "certainty": "probable",
+    "reason": "An owned field or delegate could not be tied to a class and member. Several different mistakes produce this code; the message says which check failed, not which declaration is wrong.",
+    "applicability": "none",
+    "causes": [
+      "the initializer is not a plain `Class.new(...)` of a visible class, so the owned type cannot be inferred",
+      "the delegated member does not exist or is private in the owned class",
+      "the delegated name collides with a member of this class or its parent",
+      "a type in the delegated signature is not visible from this class",
+      "the owned field is declared on a System or a Component rather than an ordinary class"
+    ],
     "example": "has inventory := Inventory.new() delegates Add"
   },
   {
     "code": "MINT1401",
     "title": "System cannot be pooled",
     "explanation": "A System is a singleton, not a pool of class instances.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Remove pooled from the System header.",
     "example": "extends System\npooled 5"
   },
@@ -640,6 +1022,9 @@
     "code": "MINT1402",
     "title": "System cannot have instance tags",
     "explanation": "A System is a singleton and does not have instance tags.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Remove tags, dynamic tags or tracked tags from the System header.",
     "example": "extends System\ntags Enemy"
   },
@@ -647,6 +1032,9 @@
     "code": "MINT1403",
     "title": "Non-server System shutdown handler",
     "explanation": "System shutdown is a server-only phase driven by BindToClose; shared Systems also run on the client.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Move the shutdown handler to a server System or remove it.",
     "example": "@client\nextends System\non Shutdown()\nend"
   },
@@ -654,6 +1042,9 @@
     "code": "MINT1404",
     "title": "System has no implicit self",
     "explanation": "A System is a singleton whose members are static, not instance members.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use bare member names rather than self in a System.",
     "example": "extends System\nfunc Tick()\n    print(self.hp)\nend"
   },
@@ -661,6 +1052,9 @@
     "code": "MINT1405",
     "title": "System cannot be subclassed",
     "explanation": "A System is a singleton, not an inheritable class.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Declare an independent System or share state through a separate System or signal.",
     "example": "extends ScoreSystem"
   },
@@ -668,6 +1062,9 @@
     "code": "MINT1406",
     "title": "System is a reserved base name",
     "explanation": "System is reserved as the singleton base and cannot be a project className.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Choose a different className.",
     "example": "className System"
   },
@@ -675,6 +1072,9 @@
     "code": "MINT1407",
     "title": "System initialization dependency",
     "explanation": "A System _init runs at module load and cannot reference another System.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Move cross-System work into _ready, which runs in dependency order.",
     "example": "func _init() OtherSystem.Start() end"
   },
@@ -682,6 +1082,9 @@
     "code": "MINT1408",
     "title": "System override",
     "explanation": "Systems have no inherited instance methods to override.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Remove override or use an ordinary class.",
     "example": "extends System\noverride func Run()\nend"
   },
@@ -689,6 +1092,9 @@
     "code": "MINT1409",
     "title": "System instance operation",
     "explanation": "Systems are module-level singletons and do not have new or Destroy instance operations.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use the System module directly, and rename any member that conflicts with an instance operation.",
     "example": "ScoreSystem.new()"
   },
@@ -696,6 +1102,9 @@
     "code": "MINT1501",
     "title": "Invalid binding view",
     "explanation": "A binding view has an invalid target, side, host, constructor, pool, or reserved member.",
+    "certainty": "definite",
+    "reason": "Mint checked a rule of the language against declarations it read completely. Whether the rule is broken does not depend on anything Mint cannot see.",
+    "applicability": "maybe_incorrect",
     "fix": "Use @bind with one replicated class on an unpooled client Object; _init takes no parameters and target is reserved.",
     "example": "@client\n@bind(Enemy)\nclassName EnemyView"
   },
@@ -703,6 +1112,9 @@
     "code": "MINT9001",
     "title": "Runtime or vendor unavailable",
     "explanation": "A required runtime module or owner-supplied vendor library is missing.",
+    "certainty": "definite",
+    "reason": "Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
     "fix": "Restore the required vendor source and license, or fix the runtime manifest.",
     "example": "-- missing Trove when a class needs maid"
   }

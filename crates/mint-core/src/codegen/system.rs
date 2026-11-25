@@ -2,6 +2,7 @@
 //! The build pipeline deliberately does not call this until all System features
 //! and lifecycle wiring have been integrated.
 use super::*;
+use crate::invariant::Invariant;
 
 #[allow(
     dead_code,
@@ -399,7 +400,7 @@ pub(super) fn emit_basic_with_types(
             .strip_prefix(&prefix)
             .and_then(|s| s.strip_suffix("\nend\n"))
             .and_then(|s| s.strip_prefix('\n'))
-            .expect("resolver wrapper");
+            .invariant("resolver wrapper");
         let mut mapping = (0..lowered.text.len())
             .map(|offset| f.body.start + lowered.original_offset(offset))
             .collect::<Vec<_>>();
@@ -488,7 +489,7 @@ pub(super) fn emit_basic_with_types(
                     .fields
                     .iter()
                     .find(|known| known.name == field)
-                    .unwrap()
+                    .invariant("a replicated write names a field of the replication manifest")
                     .index;
                 inserts.push(crate::body::reactive::Insertion {
                     offset: start,

@@ -1,0 +1,59 @@
+# Small on purpose: format, lint and test on Linux and Windows. No release
+# artifacts. The full gate (scripts/check-all.sh) also needs Rojo, Lune and
+# luau-lsp and stays a local command.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      # rust-toolchain.toml names the version and the rustfmt and clippy components.
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Format
+        run: cargo fmt --all -- --check
+      # No `--locked`: the committed Cargo.lock lacks three optional packages that
+      # are never built (borsh, bytes, cfg_aliases), so cargo adds them here (D134).
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      # The same targets as scripts/check-all.sh. There are no doctests.
+      - name: Test
+        run: cargo test --workspace --lib --bins --tests --no-fail-fast
+
+  catalog:
+    name: Catalog and extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Error catalog and panic allowlist are current
+        run: |
+          python3 scripts/gen-errors.py --check
+          python3 scripts/check-panic-allowlist.py --check
+      - name: Extension tests
+        working-directory: extension
+        run: |
+          npm ci
+          npm test

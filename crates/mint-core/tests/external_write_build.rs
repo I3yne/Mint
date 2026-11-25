@@ -6,7 +6,9 @@ use std::fs;
 
 #[test]
 fn typed_external_writes_error_and_unknown_receivers_warn() {
-    let root = std::env::temp_dir().join(format!("mint-external-write-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-external-write-{}", std::process::id()));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\nplugins = replication\n").unwrap();
@@ -31,8 +33,7 @@ fn typed_external_writes_error_and_unknown_receivers_warn() {
     for (source, line, column) in cases {
         fs::write(&writer, source).unwrap();
         let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-            .err()
-            .expect("expected external write error");
+            .expect_err("expected external write error");
         let error = errors
             .0
             .iter()

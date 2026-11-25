@@ -1,4 +1,5 @@
 //! Project-level composition graph and use-site checks for Component mixins.
+use crate::invariant::Invariant;
 use crate::{
     diagnostics::{Diagnostic, Result, Span},
     project::ProjectIndex,
@@ -192,7 +193,7 @@ pub(crate) fn resolve_uses(
         for target in targets {
             index
                 .add_component_use(from, target)
-                .expect("validated component use");
+                .invariant("validated component use");
         }
     }
     Ok(())

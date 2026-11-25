@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { execFile } from 'node:child_process';
 import { annotationCompletion, connectCompletion, memberCompletion, parseRemoteIdentifier, planConnect, remoteCompletion, replicaCompletion } from './core/completion';
 import { resolveRemoteClass } from './core/remoteClass';
-import { diagnosticMessage, parseDiagnostics, utf16Column, type MintDiagnostic } from './core/diagnostics';
+import { diagnosticColumns, diagnosticMessage, parseDiagnostics, utf16Column, type MintDiagnostic } from './core/diagnostics';
 import { outputPath, parseTrace, resolveRojoPath, type RojoNode } from './core/navigation';
 import { fieldTokens, isBareReference } from './core/semantic';
 import { composedSchema, parseSchema, visible, type MintSchema } from './core/schema';
@@ -141,8 +141,7 @@ export function activate(context: vscode.ExtensionContext): void {
         const line = Math.max(0, item.line - 1);
         const actualLine = document ? Math.min(line, Math.max(0, document.lineCount - 1)) : line;
         const text = document?.lineAt(actualLine).text ?? '';
-        const character = document ? utf16Column(text, item.column) : Math.max(0, item.column - 1);
-        const end = document ? Math.min(text.length, character + (Array.from(text.slice(character))[0]?.length ?? 0)) : character + 1;
+        const [character, end] = document ? diagnosticColumns(text, item) : [Math.max(0, item.column - 1), Math.max(item.column, (item.end_column ?? 0) - 1)];
         const value = new vscode.Diagnostic(new vscode.Range(actualLine, character, actualLine, end), diagnosticMessage(item),
           item.severity === 'warning' ? vscode.DiagnosticSeverity.Warning : item.severity === 'info' ? vscode.DiagnosticSeverity.Information : vscode.DiagnosticSeverity.Error);
         value.code = item.code; value.source = 'Mint'; return value;

@@ -1,3 +1,112 @@
+# Round 5 — pipeline refactor, honest diagnostics, lint registry
+
+**Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
+**Resume point:** Round 5 is complete: M0–M7 ticked and gated; pull request 6 is open. Nothing is in progress. Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+
+## M0 Spike and safety net
+- [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
+- [x] M0.2 Snapshot oracle exists and passes: `scripts/mint-snapshot.py write|check` + `scripts/check-snapshot.sh` (wired into check-all.sh). 25 projects × debug/release = 50 builds (48 ok; r3-system-cycle intentionally fails both modes, writes nothing), 932 output files hashed, 133 `.mint` files schema-snapshotted (132 ok; bad-side.mint intentionally fails strict schema). Manifest: tests/snapshot/manifest.json. Verified: `check` byte-identical after `write`.
+- [x] M0.3 M3 stage table written below ("Stage-continue table").
+- [x] M0.4 Decisions D123 (D-new-1, luau-lsp owns type checking), D124 (D-new-2, certainty/applicability), D125 (D-new-3, lint levels) recorded in DECISIONS.md.
+
+### Stage-continue table (M0.3, read from build_report_with_mode)
+Stages in pipeline order. "Can continue" = can still run and produce diagnostics after that stage errors. Since nothing is emitted when any error exists (M3 rule), continuing only serves diagnostic collection.
+
+| Stage | Depends on | If it errors, these can still run | Notes |
+|---|---|---|---|
+| config/load + path validation | — | nothing | Fatal. Everything needs config + canonical paths. |
+| discover + read | config | nothing | Fatal. No inputs, no index. |
+| index (parse + resolve) | discover | nothing today; per-file: files that parsed can still be checked by later stages (M3 work) | `index_sources_with_plugins` returns first error via `?` per file. All downstream stages take `&index`/`&parsed`. |
+| remote_ir | index | replication_ir, schedule | `remote::collect` + `annotate_schemas`. replication::collect does NOT read remote annotations (works off schemas + data shapes), so the two IR stages are independent given the index. emit_classes needs remote info (facades, `has_remotes`, `opposite_module`) → blocked. |
+| replication_ir | index | remote_ir, schedule | `replication::collect` + external-write scan (MINT1206) + tags-strict (MINT0731). emit_classes needs `replicated.for_class` → blocked. |
+| schedule | index | remote_ir, replication_ir, emit_classes (mechanically) | `build_composed` ×2. emit_classes only needs the `schedule_require` string (computed from schema flags, not schedule content), but the generated code would require a missing MintSchedule.luau → cascade. emit_project (bootstrap) blocked. |
+| emit_classes | index, remote_ir, replication_ir | other classes (per-class independent) | One class failing does not block other classes' diagnostics. Registry/bootstrap reference all classes → emit_project blocked. |
+| emit_project | all above | nothing | Registry, binding loader, bootstrap, replica facades, stamp. |
+| persist | emit_project | nothing | `storage::persist`. Fatal. |
+
+M3 design consequence: collect-all = index collects per-file errors and keeps parsed files; remote_ir/replication_ir/schedule run independently and each may fail; emit_classes runs per class and collects per-class errors; emit_project runs only if everything above succeeded; persist runs only if zero errors.
+
+### M0 numbers (measured, not from the review)
+- `build_report_with_mode()`: starts at line 133 of crates/mint-core/src/build.rs, body is ~2029 lines (runs to end of file, 2162 lines total). build.rs = 2162 lines. codegen.rs = 4042 lines.
+- Non-test `unwrap`/`expect` in `crates/*/src`: 186 (build.rs 22, codegen.rs 12, project_loader.rs 9, owned.rs 7, schedule.rs 7, ... full list in DECISIONS/M2 inventory). Integration tests under `tests/` are test code and excluded (vertical_slice.rs alone has 456).
+- CI config (.github/workflows): **absent**.
+- `mint schema` output includes the path as passed on the command line; snapshot must invoke with repo-relative paths.
+
+## M1 Split build.rs into stages
+- [x] M1.1 Stage modules under `crates/mint-core/src/build/`: `discover`, `validate` (`paths`, `replicated_writes`, `project`), `remote_ir`, `replication_ir` (`collect`, `commit`), `emit_classes`, `emit_project`, `persist`. Each takes `&mut BuildContext`, documents the fields it reads and writes, and returns `Result<()>` (diagnostics).
+- [x] M1.2 One `RequireResolver` (root, config, target, rojo map loaded only when a require is needed) replaces every repeated `if let Some(rojo)` / Lune block (object, pool, maid, signal, scheduler, schedule, mint, binding, replication, builtins, registry, bootstrap, binding loader).
+- [x] M1.3 `build_report_with_mode` is 36 lines: load config, MINT0603 warning, then ten stage calls. No inner closures, no boolean vectors (they are `BuildContext` fields written by `emit_classes`).
+- [x] M1.4 codegen.rs split: **deferred** (see Deferred list). `compile_project` is one ~3170-line function; a feature split means restructuring its body, not moving code.
+- [x] M1.5 Snapshot byte-identical (`scripts/check-snapshot.sh`: 25 projects, 133 schema files). 20 direct stage unit tests (`cargo test -p mint-core --lib build::`), at least two per stage, through a shared `build::test_support`. A normalized line diff of old `build.rs` against the new modules shows only line-wrapping differences and the require blocks replaced by `RequireResolver`.
+- [x] M1.6 Gate green (`scripts/check-all.sh` exit 0, 10m36s); committed `9cefc7d`; pushed.
+
+M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::collect` and `write_ir` in the old function. To keep "no IR file for a project that fails the scan", the replication stage is two calls (`collect`, `commit`) with `validate::replicated_writes` between them.
+
+## M2 Panic audit
+- [x] M2.1 Inventory: clippy (`unwrap_used`, `expect_used`, non-test targets) reported **105** sites at the start of M2 (86 `expect`, 19 `unwrap`); 7 `assert!`/`unreachable!` lines. Classified by category in `data/panic-allowlist.json`: bundled-data 20, serialization 15, path-prefix 11, validated-earlier 32, token-line 6, reparse 10, graph 6, local 4. One site (`mint map` argument parsing) was rewritten without an unwrap. The M0 figure of 186 was a text search that also counted test helpers.
+- [x] M2.2 Input-dependent failures found by the new tests, each now a diagnostic with a catalog entry and a location fixture in `round3_diagnostic_matrix`: **MINT0003** (source not UTF-8; was an unlocated MINT0002) and **MINT0004** (more than 200 nested brackets/blocks or more than 4,000 tokens in one expression; was a stack overflow that aborted the process). Also fixed: `replication.ir.json` written relative to the working directory instead of the project root; quadratic tokenizer (1,000-field class: 17 s → 1.2 s in a debug build, spans identical).
+- [x] M2.3 `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]` in both crates. Kept sites use `.invariant("...")`; `data/panic-allowlist.json` + generated `docs/PANIC_ALLOWLIST.md` list all 104 sites and 7 assertions with reasons; `scripts/check-panic-allowlist.py --check` is in the gate. The CLI reports a panic as an internal compiler error (exit 3) and runs the compiler on a 256 MB stack.
+- [x] M2.4 Malformed-project suite: `crates/mint-cli/tests/malformed_projects.rs`, 7 tests, about 200 cases through the real binary (empty, BOM-only, invalid UTF-8, CRLF mix, huge line, deep nesting, long chains, 77 unterminated/dangling constructs, duplicate and conflicting classes, odd layouts, bad `mint.config` and Rojo project files, symlinks, unreadable files, corrupt cache, bad CLI arguments). Each asserts exit code 0–2 and no panic; error cases also assert the code and that `out/` is empty. Mutation fuzzer `crates/mint-core/tests/robustness.rs`: 4,000 mutated builds over two seeds during the audit, no panic; 60 per gate run.
+- [x] M2.5 Gate green (exit 0, 11m11s); committed; pushed.
+
+## M3 Collect-all diagnostics
+- [x] M3.1 Stages keep going (table "Errors: one build reports every independent error" in docs/ARCHITECTURE.md): `discover` reads every file; `project_loader::index_project` collects per file and per class per pass; remote IR, replication IR and validation all run; `emit_classes` compiles every class. Nothing is written when any error exists. Differences from the M0 table: the schedule is built inside `emit_classes`, so a schedule error is not combined with per-class code-generation errors; an index error stops the IR stages (they read the index), but body syntax errors are still reported.
+- [x] M3.2 Cascade suppression (dropped, not marked): errors naming a class from a file that failed to load; later checks of a failed class and of classes that extend/compose it; the parser's recovery errors after the first in a body; later errors on the same non-empty span.
+- [x] M3.3 `Diagnostics::normalized()`: exact duplicates removed, order (file, line, column, code); applied once in `build_report_with_mode`.
+- [x] M3.4 Decision D130: always on, no flag. Documented in docs/ARCHITECTURE.md and docs/GETTING_STARTED.md.
+- [x] M3.5 `crates/mint-cli/tests/collect_all.rs` (10 tests, real binary, exact error lists): 5 independent errors in 3 files in one run; fixing files one at a time removes exactly their errors; a class that fails to load is reported once (and the project builds once it is fixed); unreadable file; missing parent not repeated for children; one syntax mistake is one error; 3 classes failing in code generation; remote + replication + validation errors together; stable order; and the limit (an independent error in a dependent class appears on the next run). Each failing case asserts zero files under `out/`. Unit tests: 4 for `normalized`, 7 in `project_loader`. Fuzzer now mutates 1–3 files per round and checks order and no repeats: 1,200 rounds, no panic.
+- [x] M3.6 Gate green (exit 0, 11m19s); committed; pushed.
+
+## M4 Certainty and applicability
+- [x] M4.1 `Certainty` (definite/probable/possible) and `Applicability` (machine_applicable/maybe_incorrect/none) in `mint_core::catalog`; `Diagnostic` gained `certainty`, `applicability`, `causes`, set from the catalog entry of its code. JSON schema version 2 (`{"schema_version": 2, "diagnostics": [...]}`), decision D131; the extension reads versions 1 and 2 and refuses a newer one.
+- [x] M4.2 All 103 codes audited in `data/errors.json`: 88 definite, 12 probable, 3 possible (list in D131). The 15 non-definite codes lost their fix and gained a list of causes; the most visible is MINT0301, whose help no longer tells every author with a typing mistake to move the code into a `.luau` module. `docs/ERRORS.md` regenerated with certainty and reason per code.
+- [x] M4.3 Rule tests: catalog (`a_fix_requires_definite_and_anything_else_lists_causes_without_instructions`, pinned audit list, imperative detection); per reported diagnostic (`every_catalog_code_obeys_the_honesty_rule_when_reported`, with a negative control that forges the forbidden combinations); every diagnostic of every failed fuzz build; JSON output in `vertical_slice`; the extension's rendering (a fix on a non-definite diagnostic is not shown).
+- [x] M4.4 `mint explain <code>` prints `Certainty: <level>` with the reason, then either `Fix:` or the list of possible causes (3 tests).
+- [x] M4.5 Gate green (exit 0, 12m41s); the per-code location fixtures pass unchanged; committed; pushed.
+
+## M5 Lint registry and levels
+- [x] M5.1 Registry `data/lints.json`: code, name, category, stage, default level, rationale. Eight lints, all of them warnings Mint already had (MINT0331, 0410, 0420, 0603, 0711, 1101, 1214, 1215). Eight categories; memory, syntax and project are empty.
+- [x] M5.2 `type` category holds Mint-only lints; `analyzerFlags` forwards Luau flags to luau-lsp (tested with a recording analyzer, and run once against the real one on `examples/arena`). No lint invented.
+- [x] M5.3 `mint.config`: `lints = relaxed|default|strict`, `lint.<name|code|category> = allow|warn|deny|forbid`; `forbid` not overridable (MINT0007); unknown name = MINT0005 with "did you mean"; inline `-- mint:allow(<lint>, "reason")` for a line or a function, reason required (MINT0006).
+- [x] M5.4 `mint lints [project] [--message-format json]` lists every lint with its level in that project and the setting that decided it; `mint explain <code>` adds a `Lint:` section for lints.
+- [x] M5.5 `docs/LINTS.md` is generated from the registry and test-checked; `docs/ERRORS.md` marks the lint codes from the same registry; `gen-errors.py` fails on a lint that is not in the catalog.
+- [x] M5.6 Acceptance: `mint-core/tests/lints.rs` (13 tests, exact lists per level, per category, per preset, forbid, inline scopes with negative controls, unknown names with suggestions, cache independence), `mint-cli/tests/lints_cli.rs` (5 tests, real binary), 10 unit tests in `lints.rs`, 3 in `mint-cli/src/lints.rs`; fuzzer inserts directives and checks every warning is a registered lint (700 rounds, 0 failures).
+- [x] M5.7 Gate green (exit 0, 13m16s); committed; pushed.
+
+## M6 Rust-style rendering
+- [x] M6.1 `mint_core::render`: `error[CODE]: message`, ` --> file:line:col`, source line with the marked text underlined, `:::` related locations with their own line, `= help` / `= note`. `mint check` draws luau-lsp findings on the `.mint` line through the source map with the same code. Colour only on a terminal; `NO_COLOR` off, `CLICOLOR_FORCE` on. ariadne removed (D133).
+- [x] M6.2 A diagnostic that is not `definite` shows `= possible causes (Mint cannot tell which applies; check each):` and a list, never a help line (unit test, golden, and the M4 rule tests).
+- [x] M6.3 `--message-format json`: schema version 2 from M4, plus `end_column`, `notes`, `lint`. The extension underlines `column..end_column`.
+- [x] M6.4 Goldens in `crates/mint-cli/tests/golden/` (7 tests, real binary): definite + probable + possible in one run (human and JSON), a warning on a passing build, the M3 five-error project in one pass with the count line, a related location, tabs + CRLF + non-ASCII alignment, colour on/off, analyzer findings through the source map (human and JSON). 12 renderer unit tests.
+- [x] M6.5 Gate green (exit 0, 13m26s; two gate scripts and one test that matched the old text format were updated); committed; pushed.
+
+## M7 CI and property tests
+- [x] M7.1 `.github/workflows/ci.yml`: fmt --check, clippy -D warnings, cargo test on `ubuntu-latest` and `windows-latest`; a second Linux job for the catalog checks and the extension tests. No artifacts, no cache (D134).
+- [x] M7.2 `crates/mint-core/tests/generated_properties.rs`: whole projects written by a grammar; six properties (builds, re-parses, markers on the same line, source map returns line and column, second build writes nothing, same bytes in another directory) and a negative control. 24 projects per gate run (about 30 s); `MINT_PROP_CASES` / `MINT_PROP_SEED` for more. `robustness.rs` keeps the mutation fuzzer and the checked-in projects.
+- [x] M7.3 Bugs found. By the generated projects: none in the compiler (580 projects in four passing runs with two seeds, while the generator grew); every build failure was a language rule the generator had broken (MINT0311, 0212, 0201, 0310, 0501). By the first CI runs: three defects in tests that made them fail or not compile on Windows (D134), fixed; the fixed tests are their own regression check on the Windows job. The compiler bugs found by fuzzing in this round are the M2 fixtures (MINT0003, MINT0004, the `replication.ir.json` path, the quadratic tokenizer).
+- [x] M7.4 Workflow verified twice. Locally: its commands on a fresh `git clone` of the committed tree with no Rojo/Lune/luau-lsp on `PATH` (Rust 1.97.0): fmt, clippy, test (27 test binaries), catalog, allowlist all exit 0; `npm test` 45 passed. On GitHub (pull request 6, Rust 1.99.1): `Rust (ubuntu-latest)`, `Rust (windows-latest)` and `Catalog and extension` all pass.
+- [x] M7.5 Gate green (`scripts/check-all.sh` exit 0, 13m11s; the property tests took 30 s of it); committed; pushed; pull request 6 open with all three CI jobs passing.
+
+## Round 5 Deferred / simplified (agent fills in)
+
+- **M6 renderer limits.** A range spanning several lines is underlined on its first line only; related locations are `file:line` strings, so they have no labelled span; cell widths come from a small table, not full Unicode data; no `--color` flag (D133).
+- **M5 lint stages.** Every lint runs at `compile`; `save` and `post-compile` are accepted by the registry and unused. `mint schema` does not report lints (D132).
+- **M5 luau-lsp findings have no lint level.** `Luau.*` diagnostics are outside the registry; `--deny-warnings` is the only switch for them (D132).
+- **M5 unused inline `allow` is not reported**, and a directive is recognised by text, not by token (D132).
+- **M4 `machine_applicable` is defined but unused.** No diagnostic carries a structured edit, so every fix is `maybe_incorrect` (for a person to apply) and a test rejects any catalog entry that claims more (D131).
+- **M4 certainty is per code, not per call site.** A code reported from several places takes the certainty of its least certain one.
+- **M3 cascade suppression is by name and by dependency, not by proof.** An error that names a class from a file that failed to load is dropped by matching the class name in the message text. A class that depends on a failed class is not checked further, so an independent error in it shows up one run later (D130).
+- **M3 code generation reports one error per class** (the first failing function), plus all body syntax errors. A schedule error is not combined with per-class code-generation errors.
+- **M2 indexing/slicing — inventoried by category, not per site, and not lint-enforced.** `clippy::indexing_slicing` flags several thousand sites. They are covered by the malformed-project suite and the mutation fuzzer instead of a list (D127).
+- **M2 "validated-earlier" invariants (32 sites) — classified by reading plus fuzz evidence, not proven.** None was reached by about 200 malformed cases and 4,000 mutated builds.
+- **M7 property tests use an in-repo seeded generator, not `proptest`** (crates.io is unreachable from the sandbox; D129). No shrinking: a failing case keeps its project on disk. Generated projects are shared-side classes only; sides, remotes, replication, Systems and components are covered by the checked-in projects (D134).
+- **M7 CI does not run `scripts/check-all.sh`** (it needs Rojo, Lune and luau-lsp). CI covers fmt, clippy, cargo tests, catalog checks and extension tests (D134).
+- **M7 CI runs without `--locked`.** The committed `Cargo.lock` lacks three optional, never-built packages (`borsh`, `bytes`, `cfg_aliases`) because the sandbox resolves from a vendor tree without them; `cargo clippy --locked` therefore fails against crates.io. To fix: on a machine with crates.io access run `cargo metadata` once and commit `Cargo.lock`, then stop the sandbox bootstrap from dropping those entries (D134).
+- **M7 Windows coverage is the Rust tests only.** Six tests that need a shell-script stand-in for an analyzer or symlinks are `#[cfg(unix)]`. `mint check` with a real luau-lsp, `--watch`, and the Bash gate have not run on Windows.
+- **M1.4 codegen.rs split by feature — deferred.** `compile_project` (crates/mint-core/src/codegen.rs) is a single ~3170-line function whose features share dozens of local variables and one output buffer. Splitting it by feature is a restructuring of the function body, not a move, and the plan allows the split only "if it can be done without behavior change". The snapshot oracle now exists, so a later round can do it stage by stage against the oracle.
+
+---
+
 # Final closeout
 
 **Resume:** Mint closed for now; next work only when a real game hurts. The arena remains a systems test bed, not a finished playable game. The owner decided no further Round 4 Studio testing; the S61–S64, PLAY and legacy-S58 recipe is optional and UNRUN. Actual Round 4 Studio data is recorded in `docs/STUDIO_TODO.md`.

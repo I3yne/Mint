@@ -13,14 +13,16 @@ fn component_modules_build_with_nested_imports_and_maps() {
     let persistent =
         std::env::var_os("MINT_COMPONENT_BUILD_FIXTURES").map(std::path::PathBuf::from);
     let root = persistent.clone().unwrap_or_else(|| {
-        std::env::temp_dir().join(format!(
-            "mint-component-build-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ))
+        mint_core::paths::canonical(&std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "mint-component-build-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ))
     });
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();
@@ -114,7 +116,9 @@ fn component_shutdown_manual_lifecycle() {
     let root = persistent
         .clone()
         .unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("mint-component-phase-{}", std::process::id()))
+            mint_core::paths::canonical(&std::env::temp_dir())
+                .unwrap()
+                .join(format!("mint-component-phase-{}", std::process::id()))
         })
         .join("shutdown");
     fs::create_dir_all(root.join("src")).unwrap();
@@ -153,8 +157,7 @@ fn component_shutdown_manual_lifecycle() {
     }
     fs::write(root.join("src/Mixin.mint"), "@server\nextends Component\nclassName Mixin\nvar value: number = 1\non Shutdown()\n    print(value)\nend\n").unwrap();
     let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-        .err()
-        .expect("static phase must reject instance access");
+        .expect_err("static phase must reject instance access");
     assert!(format!("{errors:?}").contains("MINT0313"), "{errors:?}");
     if persistent.is_none() {
         fs::remove_dir_all(root.parent().unwrap()).unwrap();

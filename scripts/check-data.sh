@@ -52,4 +52,4 @@ import sys
 p = Path(sys.argv[1]); p.write_text(p.read_text().replace('dmg: number = 5', 'dmg: number = "invalid"'))
 PY
 if "$mint" check "$tmp" > "$tmp/bad.log" 2>&1; then echo 'invalid default unexpectedly passed' >&2; exit 1; fi
-grep -E 'Hit\.mint:4:1: error: Luau.TypeError:' "$tmp/bad.log" >/dev/null || { cat "$tmp/bad.log" >&2; exit 1; }
+grep -F -A1 'error[Luau.TypeError]' "$tmp/bad.log" | grep -F 'Hit.mint:4:1' >/dev/null || { cat "$tmp/bad.log" >&2; exit 1; }

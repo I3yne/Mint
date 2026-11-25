@@ -1,11 +1,5 @@
 [
   {
-    "package": "ariadne-0.6.0",
-    "repository": "zesterer/ariadne",
-    "revision": "afeff531d1571316cbe23cf41cc23be0a117be8e",
-    "archive_sha256": "30607cbea5d56e8bfdd65e7e1407bfa9ef2cba25127080f31deddb916a206f09"
-  },
-  {
     "package": "autocfg-1.5.1",
     "repository": "cuviper/autocfg",
     "revision": "2799b09c24e6632f8e653c5cd8fc303e85a906ba",
@@ -144,22 +138,10 @@
     "archive_sha256": "8d22265e168da4dc80a233d0757647e40f84298be64fb051f2b838f7b781bfa0"
   },
   {
-    "package": "unicode-width-0.2.3",
-    "repository": "unicode-rs/unicode-width",
-    "revision": "f8c8b20d0ef0102dc4c136bcd5a1b39d2aef8a69",
-    "archive_sha256": "049e72204eb7049e7e618ea9b386d2a231dc2d959bf6f0abb42980f1d1215136"
-  },
-  {
     "package": "unicode-xid-0.2.6",
     "repository": "unicode-rs/unicode-xid",
     "revision": "5d50587f19713cd35f1f48e5d4d011aa9c54dbff",
     "archive_sha256": "3a5f04806846590af47647f4ee010ca466f0dd4bcc7e39c3bf86a2fafc1f195d"
-  },
-  {
-    "package": "yansi-1.0.1",
-    "repository": "SergioBenitez/yansi",
-    "revision": "3e35184fc181fef63bc11dedb22413e821168255",
-    "archive_sha256": "f25921e53ad799330d320a78d0fadf4fe865ee0aa63c34e58b219854f81cb08d"
   },
   {
     "package": "zmij-1.0.23",

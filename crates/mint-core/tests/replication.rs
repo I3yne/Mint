@@ -42,7 +42,7 @@ fn expect_error(source: &str, side: Side, code: &str, line: usize) {
         collect_one(source, side, true).expect_err(&format!("expected {code} for {source:?}"));
     let found = &error.0[0];
     assert_eq!(found.code, code, "{source:?}");
-    assert!(!found.fix.is_empty(), "{code} needs a fix line");
+    assert!(found.obeys_honesty_rule(), "{code}: fix or causes");
     assert_eq!(found.span.column, 1, "{code}: {source:?}");
     assert_eq!(
         found.span.line, line,
@@ -402,7 +402,9 @@ fn the_ir_written_to_disk_holds_project_relative_paths() {
     // project produce different IR, and every consumer that keys on `file`
     // would see a change that is not one. `Remote.file` stays absolute in
     // memory (the build opens it); only the written form is relative.
-    let root = std::env::temp_dir().join(format!("mint-ir-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-ir-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("src")).unwrap();
     let mut remote = collect_one(

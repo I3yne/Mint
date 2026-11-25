@@ -13,14 +13,16 @@ use std::{
 fn system_build_basic_project_in_both_modes() {
     let persistent = std::env::var_os("MINT_SYSTEM_BUILD_FIXTURES").map(PathBuf::from);
     let root = persistent.clone().unwrap_or_else(|| {
-        std::env::temp_dir().join(format!(
-            "mint-system-basic-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ))
+        mint_core::paths::canonical(&std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "mint-system-basic-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ))
     });
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -64,14 +66,16 @@ fn system_build_basic_project_in_both_modes() {
 
 #[test]
 fn system_bootstrap_emits_transitive_layers_for_both_sides() {
-    let root = std::env::temp_dir().join(format!(
-        "mint-system-layers-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-system-layers-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\nbootstrap = true\ndefaultSide = shared\nshutdownTimeout = 12\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();
@@ -209,14 +213,16 @@ fn system_lifecycle_project_fixture() {
 
 #[test]
 fn system_shutdown_only_and_manual_bootstrap_safety() {
-    let root = std::env::temp_dir().join(format!(
-        "mint-shutdown-only-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-shutdown-only-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();
     fs::write(
@@ -258,8 +264,7 @@ fn system_shutdown_only_and_manual_bootstrap_safety() {
     )
     .unwrap();
     let error = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-        .err()
-        .expect("must reject generated output collision");
+        .expect_err("must reject generated output collision");
     assert!(
         error
             .to_string()
@@ -270,14 +275,16 @@ fn system_shutdown_only_and_manual_bootstrap_safety() {
 
 #[test]
 fn system_diagnostics_report_real_build_locations() {
-    let root = std::env::temp_dir().join(format!(
-        "mint-system-diags-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-system-diags-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
     type DiagnosticCase<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, usize, usize);
     let cases: &[DiagnosticCase<'_>] = &[
         (
@@ -404,8 +411,7 @@ fn system_diagnostics_report_real_build_locations() {
             fs::write(project.join("src").join(name), source).unwrap();
         }
         let errors = build_report_with_mode(&project, BuildTarget::Lune, Some(Mode::Debug))
-            .err()
-            .expect("expected diagnostic");
+            .expect_err("expected diagnostic");
         let d = &errors.0[0];
         assert_eq!(
             (d.code, d.span.line, d.span.column),
@@ -426,8 +432,9 @@ fn system_diagnostics_report_real_build_locations() {
 
 #[test]
 fn replicated_system_client_writes_report_mint1209_at_source() {
-    let root =
-        std::env::temp_dir().join(format!("mint-system-replica-diag-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-system-replica-diag-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\nplugins = replication\n").unwrap();
@@ -444,8 +451,7 @@ fn replicated_system_client_writes_report_mint1209_at_source() {
             format!("@client\nextends System\nclassName Hud\non Startup()\n    {write}\nend\n");
         fs::write(root.join("src/Hud.mint"), text).unwrap();
         let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-            .err()
-            .expect("expected MINT1209");
+            .expect_err("expected MINT1209");
         let diag = &errors.0[0];
         assert_eq!(
             (diag.code, diag.span.line, diag.span.column),
@@ -461,10 +467,12 @@ fn replicated_system_client_writes_report_mint1209_at_source() {
 
 #[test]
 fn replicated_system_facade_defaults_and_reserved_names() {
-    let root = std::env::temp_dir().join(format!(
-        "mint-system-replica-defaults-{}",
-        std::process::id()
-    ));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-system-replica-defaults-{}",
+            std::process::id()
+        ));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\nbootstrap = false\ndefaultSide = shared\nplugins = replication\n").unwrap();
@@ -505,8 +513,7 @@ fn replicated_system_facade_defaults_and_reserved_names() {
     ] {
         fs::write(root.join("src/World.mint"), format!("@server\nextends System\nclassName World\n{other}@replicated var {field}: number = 0\n")).unwrap();
         let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-            .err()
-            .expect("reserved name must fail");
+            .expect_err("reserved name must fail");
         assert_eq!(errors.0[0].code, "MINT1210", "{field}: {errors:?}");
     }
     fs::remove_dir_all(root).unwrap();

@@ -105,7 +105,6 @@ REPOS = {
     "autocfg": "cuviper/autocfg", "bytecount": "llogiq/bytecount", "cfg-if": "rust-lang/cfg-if",
     "cfg_aliases": "katharostech/cfg_aliases", "paste": "dtolnay/paste", "borsh": "near/borsh-rs",
     "bytes": "tokio-rs/bytes", "itoa": "dtolnay/itoa", "memchr": "BurntSushi/memchr", "ryu": "dtolnay/ryu",
-    "ariadne": "zesterer/ariadne", "yansi": "SergioBenitez/yansi", "unicode-width": "unicode-rs/unicode-width",
 }
 
 def index_path(name):
@@ -140,8 +139,6 @@ def revision(repo, name, version):
             return next(x.split()[0] for x in refs.splitlines() if x.endswith(key + "^{}"))
         if any(x.endswith(key) for x in refs.splitlines()):
             return next(x.split()[0] for x in refs.splitlines() if x.endswith(key))
-    if repo == "zesterer/ariadne" and version == "0.6.0":
-        return "afeff531d1571316cbe23cf41cc23be0a117be8e"
     if repo == "Kampfkarren/full-moon" and version == "3.0.0":
         # full-moon publishes no Git tags. This is the commit whose tree
         # crates.io 3.0.0 was published from ("3.0.0 CHANGELOG", after the
@@ -333,7 +330,6 @@ def crates():
             key = name if name not in seed else f"{name}@{version}"
             seed[key] = version
     seed["serde_json"] = "1.0.154"
-    seed["ariadne"] = "0.6.0"
     seed["notify"] = "6.1.1"
     seed["kqueue"] = "1.1.1"
     seed["kqueue-sys"] = "1.0.4"

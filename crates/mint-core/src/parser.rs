@@ -1,5 +1,6 @@
 //! Incremental Mint skeleton parser. Header parsing is implemented here first;
 //! declaration and body parsing are deliberately not exposed as complete yet.
+use crate::invariant::Invariant;
 use crate::{
     config::{Side, valid_identifier},
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
@@ -126,9 +127,14 @@ pub fn parse_header_with_plugins(
             }
             schema.annotations.push(name.to_owned());
             schema.annotation_args.insert(name.to_owned(), args);
-            header
-                .annotation_ranges
-                .push(line[0].span.start..line.last().unwrap().span.end);
+            header.annotation_ranges.push(
+                line[0].span.start
+                    ..line
+                        .last()
+                        .invariant("a logical line holds at least one token")
+                        .span
+                        .end,
+            );
             continue;
         }
         if matches!(first, "enum" | "struct" | "interface") && seen.is_empty() {
@@ -175,7 +181,14 @@ pub fn parse_header_with_plugins(
             header.member_offset = line[0].span.start;
             break;
         };
-        let span = Span::new(source, line[0].span.start, line.last().unwrap().span.end);
+        let span = Span::new(
+            source,
+            line[0].span.start,
+            line.last()
+                .invariant("a logical line holds at least one token")
+                .span
+                .end,
+        );
         let mut error = |message: String, fix: &str| {
             errors.push(Diagnostic::error(
                 "MINT0101",

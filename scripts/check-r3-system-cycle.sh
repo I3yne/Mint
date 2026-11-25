@@ -7,7 +7,7 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -R tests/fixtures/r3-system-cycle/. "$tmp/"
 cargo build -q -j1 -p mint-cli
 if "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --target lune --verbose >"$tmp/error" 2>&1; then echo 'cycle build unexpectedly passed' >&2; exit 1; fi
-grep -F '[MINT0601] Error: cyclic class imports: Alpha -> Beta -> Alpha' "$tmp/error" >/dev/null
+grep -F 'error[MINT0601]: cyclic class imports: Alpha -> Beta -> Alpha' "$tmp/error" >/dev/null
 grep -F '/src/Beta.mint:2:11' "$tmp/error" >/dev/null
 grep -F 'split shared state into a third System or module, or communicate by signal' "$tmp/error" >/dev/null
 [[ ! -d "$tmp/out" || -z "$(find "$tmp/out" -type f -print -quit)" ]] || { echo 'cycle wrote output' >&2; exit 1; }

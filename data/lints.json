@@ -1,0 +1,78 @@
+{
+  "categories": {
+    "type": "Mint-only checks around types. Luau type checking itself is done by luau-lsp when `mint check` runs (D123); its findings are reported as `Luau.*` and are not lints.",
+    "memory": "Leaks and lifetime mistakes. No lint yet.",
+    "syntax": "Constructs that parse but are likely not what was meant. No lint yet.",
+    "lifecycle": "Construction, readiness and teardown order.",
+    "network": "Remotes and replication.",
+    "performance": "Code on hot paths.",
+    "compat": "Behaviour that differs between Roblox and Lune.",
+    "project": "Project layout and configuration. No lint yet."
+  },
+  "lints": [
+    {
+      "code": "MINT0331",
+      "name": "narrowing-skipped",
+      "category": "type",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "An `is` test did not narrow the variable because the branch assigns to it, so later uses in the branch keep the wider type."
+    },
+    {
+      "code": "MINT0410",
+      "name": "uninitialized-field",
+      "category": "type",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "A field with a non-optional type and no visible initial value is `nil` at run time until something assigns it."
+    },
+    {
+      "code": "MINT0420",
+      "name": "yield-in-init",
+      "category": "lifecycle",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "A constructor that yields hands out an object before it is fully built, and stalls whoever called `new`."
+    },
+    {
+      "code": "MINT0603",
+      "name": "lazy-registry-on-lune",
+      "category": "compat",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "A lazy registry requires a module on first access, inside a metamethod, where Lune may not allow a yield."
+    },
+    {
+      "code": "MINT0711",
+      "name": "yield-in-frame-handler",
+      "category": "performance",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "A per-frame handler that yields delays every handler scheduled after it in the same frame."
+    },
+    {
+      "code": "MINT1101",
+      "name": "remote-default-limit",
+      "category": "network",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "A string or array parameter of a remote is bounded only by the project-wide default, which hides how much a client is allowed to send."
+    },
+    {
+      "code": "MINT1214",
+      "name": "possible-external-replicated-write",
+      "category": "network",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "A write to a replicated field from outside its class is not sent to clients, so server and client state drift apart silently."
+    },
+    {
+      "code": "MINT1215",
+      "name": "class-snapshot-chunk-ignored",
+      "category": "network",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "A per-class snapshot chunk size is accepted but has no effect; the project-wide setting applies."
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 //! Deterministic per-side ordering of RunService and startup handlers.
+use crate::invariant::Invariant;
 use crate::{
     config::Side,
     diagnostics::{Diagnostic, Result, Span},
@@ -22,10 +23,10 @@ pub fn event_kind(name: &str) -> Option<EventKind> {
         .get_or_init(|| {
             let data: serde_json::Value =
                 serde_json::from_str(include_str!("../../../data/events.json"))
-                    .expect("event metadata");
+                    .invariant("event metadata");
             data["events"]
                 .as_array()
-                .expect("event list")
+                .invariant("event list")
                 .iter()
                 .filter_map(|event| {
                     let kind = match event["kind"].as_str()? {
@@ -52,7 +53,7 @@ fn class_name(class: &ParsedClass) -> &str {
 
 pub fn event_parameter_types(name: &str) -> Vec<String> {
     let data: serde_json::Value =
-        serde_json::from_str(include_str!("../../../data/events.json")).expect("event metadata");
+        serde_json::from_str(include_str!("../../../data/events.json")).invariant("event metadata");
     data["events"]
         .as_array()
         .into_iter()
@@ -150,8 +151,8 @@ fn sort_events(
                     .into());
                 };
                 let (from, to) = if before { (*id, *other) } else { (*other, *id) };
-                if edges.get_mut(&from).expect("event node").insert(to) {
-                    *indegree.get_mut(&to).expect("event node") += 1;
+                if edges.get_mut(&from).invariant("event node").insert(to) {
+                    *indegree.get_mut(&to).invariant("event node") += 1;
                 }
             }
         }
@@ -173,7 +174,7 @@ fn sort_events(
             let (id, _) = ready.remove(0);
             ordered.push(class_name(&classes[id]).to_owned());
             for next in &edges[&id] {
-                let count = indegree.get_mut(next).expect("event node");
+                let count = indegree.get_mut(next).invariant("event node");
                 *count -= 1;
                 if *count == 0 {
                     ready.push((*next, priorities[next]));
@@ -184,7 +185,7 @@ fn sort_events(
             let (id, handler) = handlers
                 .iter()
                 .find(|(id, _)| indegree[id] > 0)
-                .expect("cycle node");
+                .invariant("cycle node");
             let blocked = handlers
                 .iter()
                 .filter(|(id, _)| indegree[id] > 0)

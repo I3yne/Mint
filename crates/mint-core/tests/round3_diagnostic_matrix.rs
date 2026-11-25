@@ -467,6 +467,23 @@ fn parser_and_body_diagnostic_locations() {
         ("MINT0502", 1, 1, "@ready local x = 1\n"),
         ("MINT0811", 3, 2, "func F(x: any)\n match x\n end\nend\n"),
     ];
+    // MINT0004: the 201st nested bracket, and the 4001st token of one
+    // expression. Both are reported before any recursive parser runs.
+    let too_deep = format!("var x: any = {}1{}\n", "(".repeat(201), ")".repeat(201));
+    let too_long = format!("func F(): number\n return 1{}\nend\n", " + 1".repeat(2000));
+    let cases = cases
+        .into_iter()
+        .chain([
+            ("MINT0004", 1, 14 + 200, too_deep.as_str()),
+            // `return` starts the run, so the 4001st token is the last `1`.
+            (
+                "MINT0004",
+                2,
+                " return 1".len() + 4 * 2000,
+                too_long.as_str(),
+            ),
+        ])
+        .collect::<Vec<_>>();
     for (expected, line, column, source) in cases {
         let errors = mint_core::codegen::compile(Path::new("A.mint"), source, Some(Side::Shared))
             .unwrap_err();
@@ -692,12 +709,14 @@ fn build_only_diagnostics_have_exact_locations() {
             "tagsStrict = true\ntags = Friend\n",
         ),
     ];
-    let root = std::env::temp_dir().join(format!("mint-matrix-build-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-build-{}", std::process::id()));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
     for (code, line, column, source, extra) in cases {
         fs::write(root.join("mint.config"), format!("src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\n{extra}")).unwrap();
-        fs::write(root.join("src/Test.mint"), source).unwrap();
+        fs::write(root.join("src").join("Test.mint"), source).unwrap();
         let e = build_report(&root, BuildTarget::Roblox)
             .err()
             .unwrap_or_else(|| panic!("{code} unexpectedly succeeded"));
@@ -709,7 +728,7 @@ fn build_only_diagnostics_have_exact_locations() {
             (d.code, d.file.as_str(), d.span.line, d.span.column),
             (
                 code,
-                root.join("src/Test.mint").to_str().unwrap(),
+                root.join("src").join("Test.mint").to_str().unwrap(),
                 line,
                 column
             )
@@ -762,11 +781,17 @@ fn rojo_and_remote_shape_diagnostic_locations() {
 fn build_warning_and_exhaustive_match_have_locations() {
     use mint_core::build::{BuildTarget, build_report};
     use std::fs;
-    let root = std::env::temp_dir().join(format!("mint-matrix-match-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-match-{}", std::process::id()));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\nregistry = lazy\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
-    fs::write(root.join("src/Example.mint"), "var hp: number = 1\n").unwrap();
+    fs::write(
+        root.join("src").join("Example.mint"),
+        "var hp: number = 1\n",
+    )
+    .unwrap();
     let report = build_report(&root, BuildTarget::Lune).unwrap();
     let d = report
         .warnings
@@ -778,11 +803,11 @@ fn build_warning_and_exhaustive_match_have_locations() {
         ("MINT0603", root.join("mint.config").to_str().unwrap(), 1, 1)
     );
     fs::write(
-        root.join("src/Phase.mint"),
+        root.join("src").join("Phase.mint"),
         "enum Phase\n Idle\n Live\nend\n",
     )
     .unwrap();
-    fs::write(root.join("src/Example.mint"), "func Go(value: any)\n    match value\n    case Phase.Idle\n        print(value)\n    end\nend\n").unwrap();
+    fs::write(root.join("src").join("Example.mint"), "func Go(value: any)\n    match value\n    case Phase.Idle\n        print(value)\n    end\nend\n").unwrap();
     let errors = build_report(&root, BuildTarget::Roblox).err().unwrap();
     let d = errors
         .0
@@ -793,7 +818,7 @@ fn build_warning_and_exhaustive_match_have_locations() {
         (d.code, d.file.as_str(), d.span.line, d.span.column),
         (
             "MINT0810",
-            root.join("src/Example.mint").to_str().unwrap(),
+            root.join("src").join("Example.mint").to_str().unwrap(),
             2,
             5
         )
@@ -804,7 +829,9 @@ fn build_warning_and_exhaustive_match_have_locations() {
 fn facade_and_replication_write_diagnostic_locations() {
     use mint_core::build::{BuildTarget, build_report};
     use std::fs;
-    let root = std::env::temp_dir().join(format!("mint-matrix-facade-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-facade-{}", std::process::id()));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\nplugins = replication\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
@@ -859,8 +886,8 @@ fn facade_and_replication_write_diagnostic_locations() {
         ),
     ];
     for (code, file, line, column, server, client) in cases {
-        fs::write(root.join("src/Server.mint"), server).unwrap();
-        fs::write(root.join("src/View.mint"), client).unwrap();
+        fs::write(root.join("src").join("Server.mint"), server).unwrap();
+        fs::write(root.join("src").join("View.mint"), client).unwrap();
         let errors = build_report(&root, BuildTarget::Roblox)
             .err()
             .unwrap_or_else(|| panic!("{code} unexpectedly succeeded"));
@@ -998,9 +1025,30 @@ fn basic_diagnostic_locations() {
         &plugins,
     )
     .unwrap_err();
+    // MINT0003: a source that is not UTF-8, located at the first bad byte.
+    let utf8_root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-utf8-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&utf8_root);
+    std::fs::create_dir_all(utf8_root.join("src")).unwrap();
+    std::fs::write(utf8_root.join("mint.config"), "src = src\nout = out\n").unwrap();
+    std::fs::write(
+        utf8_root.join("src").join("Bad.mint"),
+        b"className Bad\nvar s = \"\xff\"\n",
+    )
+    .unwrap();
+    let f = mint_core::build::build(&utf8_root).unwrap_err();
+    // Compared as path components, so either separator matches.
+    assert!(
+        Path::new(&f.0[0].file).ends_with("src/Bad.mint"),
+        "{:?}",
+        f.0[0]
+    );
+    std::fs::remove_dir_all(&utf8_root).unwrap();
     for (errors, code, line, column) in [
         (&a, "MINT0001", 1, 1),
         (&b, "MINT0002", 1, 1),
+        (&f, "MINT0003", 2, 10),
         (&c, "MINT0905", 1, 1),
         (&d, "MINT9001", 1, 1),
         (&e, "MINT1501", 2, 1),
@@ -1058,20 +1106,22 @@ fn remote_duplicate_and_limit_warning_locations() {
 fn narrowing_and_external_write_warning_locations() {
     use mint_core::build::{BuildTarget, build_report};
     use std::fs;
-    let root = std::env::temp_dir().join(format!("mint-matrix-warnings-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-warnings-{}", std::process::id()));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\nplugins = replication\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
     fs::write(
-        root.join("src/Enemy.mint"),
+        root.join("src").join("Enemy.mint"),
         "@server\n@replicated\nclassName Enemy\n@replicated var hp: number = 1\n",
     )
     .unwrap();
-    fs::write(root.join("src/Friend.mint"), "className Friend\n").unwrap();
-    fs::write(root.join("src/Writer.mint"), "@server\nclassName Writer\nfunc Hit(other: any)\n other.hp = 3\n if other is Friend then\n  other = nil\n end\nend\n").unwrap();
-    fs::write(root.join("src/Chunked.mint"), "@server\n@replicated(rate = 20, chunk = 5)\nclassName Chunked\n@replicated var value: number = 1\n").unwrap();
+    fs::write(root.join("src").join("Friend.mint"), "className Friend\n").unwrap();
+    fs::write(root.join("src").join("Writer.mint"), "@server\nclassName Writer\nfunc Hit(other: any)\n other.hp = 3\n if other is Friend then\n  other = nil\n end\nend\n").unwrap();
+    fs::write(root.join("src").join("Chunked.mint"), "@server\n@replicated(rate = 20, chunk = 5)\nclassName Chunked\n@replicated var value: number = 1\n").unwrap();
     fs::write(
-        root.join("src/RateOnly.mint"),
+        root.join("src").join("RateOnly.mint"),
         "@server\n@replicated(rate = 10)\nclassName RateOnly\n@replicated var value: number = 1\n",
     )
     .unwrap();
@@ -1091,7 +1141,7 @@ fn narrowing_and_external_write_warning_locations() {
         (d.code, d.file.as_str(), d.span.line, d.span.column),
         (
             "MINT1215",
-            root.join("src/Chunked.mint").to_str().unwrap(),
+            root.join("src").join("Chunked.mint").to_str().unwrap(),
             2,
             24
         )
@@ -1108,13 +1158,49 @@ fn narrowing_and_external_write_warning_locations() {
             (d.code, d.file.as_str(), d.span.line, d.span.column),
             (
                 code,
-                root.join("src/Writer.mint").to_str().unwrap(),
+                root.join("src").join("Writer.mint").to_str().unwrap(),
                 line,
                 column
             )
         );
     }
     fs::remove_dir_all(root).unwrap();
+}
+
+fn lint_setting_diagnostic_locations() {
+    use mint_core::{config::Config, lints};
+    // MINT0005 in the config: an unknown lint name, on its own line.
+    let unknown = Config::parse(
+        Path::new("mint.config"),
+        "mode = debug\nlint.netwrok = deny\n",
+    )
+    .unwrap_err();
+    // MINT0007 in the config: the override sits on line 3.
+    let lowered = Config::parse(
+        Path::new("mint.config"),
+        "mode = debug\nlint.network = forbid\nlint.MINT1214 = allow\n",
+    )
+    .unwrap_err();
+    for (errors, code, line, column) in [(&unknown, "MINT0005", 2, 1), (&lowered, "MINT0007", 3, 1)]
+    {
+        std::assert_eq!(errors.0.len(), 1);
+        let got = &errors.0[0];
+        assert_diagnostic!(
+            (got.code, got.span.line, got.span.column),
+            (code, line, column)
+        );
+    }
+    // MINT0006: a directive without a reason, located at the directive.
+    let (_, errors) = lints::directives(
+        Path::new("A.mint"),
+        "className A\nvar hp: number -- mint:allow(uninitialized-field)\n",
+        &[],
+    );
+    std::assert_eq!(errors.len(), 1);
+    assert_diagnostic!(
+        (errors[0].code, errors[0].span.line, errors[0].span.column),
+        ("MINT0006", 2, 19)
+    );
 }
 
 #[test]
@@ -1134,6 +1220,7 @@ fn catalog_codes_have_exercised_location_fixtures() {
     basic_diagnostic_locations();
     remote_duplicate_and_limit_warning_locations();
     narrowing_and_external_write_warning_locations();
+    lint_setting_diagnostic_locations();
     let catalog: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../../../data/errors.json")).unwrap();
     let expected: BTreeSet<&str> = catalog

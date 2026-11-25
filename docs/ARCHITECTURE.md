@@ -11,6 +11,90 @@ Mint is a source-to-source compiler, runtime and editor integration for Roblox L
 5. Record schemas, source maps, dependency fingerprints and manifests outside `out/`. Incremental builds invalidate dependencies and remove stale generated files. Watch mode rebuilds on relevant changes.
 6. `mint check` runs luau-lsp against the Rojo sourcemap and maps diagnostics back to Mint; JSON is consumed by the VS Code extension. Narrow, documented upstream vendor TypeErrors remain warnings. CLI diagnostics and exit codes distinguish source problems from tool failures.
 
+### Errors: one build reports every independent error
+
+`mint build` and `mint check` do not stop at the first error. There is no flag for this; it is always on (D130). The stages live in `crates/mint-core/src/build/` and continue as follows:
+
+| Stage | What it reports in one run | If it reports an error |
+|---|---|---|
+| Config, path checks | The first problem. | The build stops: nothing else can run without a valid project layout. |
+| Read and index (`discover`, `project_loader::index_project`) | Every unreadable file; every file whose header or members do not parse; for each cross-file check, every class that fails it. | The stages below do not run, because they all read the index. Luau syntax errors in bodies are still reported (see below). |
+| `@remote` IR, `@replicated` IR and external-write scan, tag and component validation | All three groups run; their errors are reported together. Every undeclared tag and every uninstrumented write is listed. | Code generation does not run. Body syntax errors are still reported. |
+| Code generation (`emit_classes`) | Every class that fails, one error per class (the first failing function), plus body syntax errors in its other functions. | Nothing is written. |
+| Project files, writing to disk | The first problem. | Only reached when there is no error at all. |
+
+Three rules keep the list to what the author actually has to fix:
+
+- **Root cause only.** A file that failed to load is absent from the index, so other files would report its classes as unknown. Errors that name a class declared by such a file are dropped. A class that fails a check is skipped by the later checks, together with every class that extends or composes it. For a body that does not parse, only the parser's first error is reported; the rest is its own recovery. Several errors on exactly the same text keep only the first.
+- **The cost of that rule.** An independent error in a class that depends on a failed class is reported on the next run, after the first is fixed. `collect_all.rs` has a test that shows this.
+- **Stable order.** Errors are ordered by file, line, column and code, with exact duplicates removed, so the output is the same on every run.
+
+A failed build writes nothing under `out/`.
+
+### Errors: how sure Mint is
+
+Every diagnostic code has a certainty, recorded in `data/errors.json` with the reason for it (D124, D131):
+
+- `definite`: Mint has established what is wrong. The diagnostic carries a fix.
+- `probable`: the reported condition is real, but it has several possible causes and Mint cannot tell which (an unknown name, a body that does not parse), or the check is a heuristic that is usually right.
+- `possible`: the reported condition may not be a problem at all (for example a write to a field that merely shares its name with a replicated one).
+
+A diagnostic that is not `definite` never carries a fix. It lists the possible causes instead, in the terminal, in `mint explain <code>`, in `docs/ERRORS.md`, and in the editor. Tests enforce this for the catalog, for every diagnostic the fuzzer produces, and for the JSON output.
+
+`mint check --message-format json` prints one document, schema version 2:
+
+```json
+{"schema_version": 2, "diagnostics": [{
+  "code": "MINT0320", "severity": "error", "message": "unknown name 'heath'",
+  "file": "/game/src/Enemy.mint", "line": 12, "column": 9, "generated": false, "related": [],
+  "end_column": 14, "certainty": "probable", "applicability": "none",
+  "causes": ["the name is misspelled", "the local, member or class has not been declared"]
+}]}
+```
+
+`end_column` is the column just past the marked text on `line` (equal to `column` when only a position is known). A lint also carries `lint` (`name`, `category`) and `notes` (which setting decided its level). `fix` is present only for `definite` diagnostics; `applicability` is `maybe_incorrect` when there is a fix (written for a person) and `none` otherwise. `machine_applicable` is reserved: no diagnostic carries an exact edit yet. Version 1 was the bare array without the three new fields; the VS Code extension reads both.
+
+### Errors: how they are drawn
+
+`mint_core::render` draws every diagnostic the same way, for `mint build`, `mint check` (including luau-lsp findings mapped back to `.mint` lines) and `mint schema`:
+
+```text
+error[MINT0314]: super:Method() is not supported; use super.Method()
+ --> src/Child.mint:4:5
+  |
+4 |     super:Up()
+  |     ^^^^^
+  |
+  = help: use super.Method(...) with a dot
+
+warning[MINT0410]: field 'owner' has no default or assignment in _init
+ --> src/Pet.mint:2:1
+  |
+2 | var owner: string
+  | ^^^^^^^^^^^^^^^^^
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - the field is read before anything assigns it
+    - the field is assigned by a helper function or a parent class, which Mint does not follow
+    - the field is deliberately filled in later and its type should be optional
+  = note: lint `type::uninitialized-field` is `warn` (the default)
+
+error: 1 error and 1 warning reported
+```
+
+A `help` line appears only for a `definite` diagnostic. Colour is used when stderr is a terminal; `NO_COLOR` switches it off and `CLICOLOR_FORCE=1` forces it on. The complete output of seven small projects is pinned in `crates/mint-cli/tests/golden/` (D133).
+
+### Lints: checks whose level the project chooses
+
+A lint is a diagnostic with a level: `allow`, `warn`, `deny` or `forbid`. Everything else Mint reports is a hard error with no level. The registry is `data/lints.json` (code, name, category, stage, default level, rationale); `docs/LINTS.md` and `mint lints` are generated from it. Round 5 added no new checks: the eight lints are the warnings Mint already had.
+
+- Settings, from least to most specific: the lint's default, the preset (`lints = relaxed | default | strict`), the category (`lint.network = deny`), the lint (`lint.yield-in-init = allow`, by name or code), then an inline `-- mint:allow(<lint>, "reason")` for one line or one function.
+- `forbid` is `deny` that nothing more specific may lower. An override in `mint.config` and an inline `allow` for a forbidden lint are errors (`MINT0007`).
+- Unknown lint, category, level or preset: `MINT0005`, with the nearest known name. Inline directive without a quoted reason: `MINT0006`.
+- Presets follow certainty. `strict` makes a lint an error only when Mint is sure (`definite`); `relaxed` switches off the lints that may be false alarms (`possible`).
+- Levels are applied in `build::run_stages` after code generation and before anything is written (`lints::apply`). A lint at `deny` stops the build like any error and is reported together with the other errors of that run. Levels are not part of the cache key: changing a level recompiles nothing and changes no generated byte.
+- The `type` category holds Mint-only lints. Mint does not type-check Luau: `mint check` runs luau-lsp on the generated code and maps its findings back to `.mint` lines as `Luau.*` diagnostics. `analyzerFlags = LuauSolverV2=true` in `mint.config` forwards Luau flags to luau-lsp unchanged.
+
 ## Round 3 composition and replication
 
 Systems are singleton modules with ordered startup and reverse shutdown; the

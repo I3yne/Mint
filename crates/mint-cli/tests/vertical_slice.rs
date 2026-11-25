@@ -41,14 +41,16 @@ fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/slice")
 }
 fn temp() -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
-        "mint-test-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let p = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
     fs::create_dir_all(p.join("src")).unwrap();
     fs::copy(
         fixture().join("default.project.json"),
@@ -270,9 +272,9 @@ fn uninitialized_field_is_warning_not_build_failure() {
     assert!(output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("MINT0410")
-            && stderr.contains("Warning")
-            && stderr.contains("Warn.mint:1:1"),
+        stderr.contains("warning[MINT0410]")
+            && stderr.contains("Warn.mint:1:1")
+            && stderr.contains("warning: 1 warning reported"),
         "{stderr}"
     );
     assert!(root.join("out/shared/Warn.luau").exists());
@@ -590,6 +592,24 @@ fn doctor_validates_config_tools_and_versions() {
 }
 
 #[cfg(unix)]
+/// The `diagnostics` array of a `mint check --message-format json` document,
+/// after checking the envelope (schema version 2, D131).
+fn check_diagnostics(stdout: &[u8]) -> serde_json::Value {
+    let document: serde_json::Value = serde_json::from_slice(stdout).unwrap();
+    assert_eq!(document["schema_version"], 2, "{document}");
+    for diagnostic in document["diagnostics"].as_array().unwrap() {
+        let certainty = diagnostic["certainty"].as_str().unwrap();
+        assert!(["definite", "probable", "possible"].contains(&certainty));
+        // D124: a fix only when sure; otherwise causes.
+        if certainty != "definite" {
+            assert!(diagnostic.get("fix").is_none(), "{diagnostic}");
+            assert!(!diagnostic["causes"].as_array().unwrap().is_empty());
+        }
+    }
+    document["diagnostics"].clone()
+}
+
+#[cfg(unix)]
 #[test]
 fn check_maps_analyzer_diagnostics_and_emits_json() {
     use std::os::unix::fs::PermissionsExt;
@@ -631,7 +651,7 @@ fn check_maps_analyzer_diagnostics_and_emits_json() {
     };
     let output = run();
     assert!(!output.status.success());
-    let diagnostics: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diagnostics: serde_json::Value = check_diagnostics(&output.stdout);
     assert_eq!(
         diagnostics[0]["file"],
         root.join("src/Hello.mint").to_string_lossy().as_ref()
@@ -650,8 +670,7 @@ fn check_maps_analyzer_diagnostics_and_emits_json() {
         + 1;
     fs::write(&analyzer, format!("#!/bin/sh\nprintf '%s\n' \"$PWD/out/shared/Hello.luau:{constructor}.1-{constructor}.4: TypeError: generated issue\"\nexit 1\n")).unwrap();
     let generated_output = run();
-    let generated_diagnostics: serde_json::Value =
-        serde_json::from_slice(&generated_output.stdout).unwrap();
+    let generated_diagnostics: serde_json::Value = check_diagnostics(&generated_output.stdout);
     assert_eq!(generated_diagnostics[0]["generated"], true);
     assert_eq!(generated_diagnostics[0]["line"], 4);
     fs::write(&analyzer, "#!/bin/sh\nprintf '%s\n' \"$PWD/out/shared/Mint/vendor/SignalPlus.luau:97.10-97.15: TypeError: known upstream error\" \"$PWD/out/shared/Hello.luau:7.1-7.2: LocalUnused: unrelated warning\"\nexit 1\n").unwrap();
@@ -661,7 +680,7 @@ fn check_maps_analyzer_diagnostics_and_emits_json() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let diagnostics: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diagnostics: serde_json::Value = check_diagnostics(&output.stdout);
     assert_eq!(diagnostics.as_array().unwrap().len(), 2);
     assert!(
         diagnostics
@@ -678,12 +697,12 @@ fn check_maps_analyzer_diagnostics_and_emits_json() {
         .output()
         .unwrap();
     assert_eq!(denied.status.code(), Some(1));
-    let diagnostics: serde_json::Value = serde_json::from_slice(&denied.stdout).unwrap();
+    let diagnostics: serde_json::Value = check_diagnostics(&denied.stdout);
     assert_eq!(diagnostics.as_array().unwrap().len(), 2);
     fs::write(root.join("src/Hello.mint"), "className 123\n").unwrap();
     let output = run();
     assert!(!output.status.success());
-    let diagnostics: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diagnostics: serde_json::Value = check_diagnostics(&output.stdout);
     assert!(diagnostics[0]["code"].as_str().unwrap().starts_with("MINT"));
     fs::remove_dir_all(root).unwrap();
 }
@@ -2601,7 +2620,9 @@ fn map_location_parsing_agrees_with_the_command() {
 
 #[test]
 fn interface_schema_exposes_contract_members() {
-    let root = std::env::temp_dir().join(format!("mint-interface-schema-{}", std::process::id()));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-interface-schema-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let file = root.join("Damageable.mint");
     fs::write(&file, "interface Damageable\nfunc Hit(amount: number): boolean\nsignal Died(reason: string)\nend\n").unwrap();

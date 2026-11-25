@@ -18,14 +18,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// containing `ThreadId(5)` is itself a path-shape test, and it belongs in its own
 /// assertion rather than in the setup of every other test.
 fn temp(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "mint-eol-{name}-{}-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-eol-{name}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).expect("create src");
     root
@@ -186,14 +188,16 @@ fn a_temp_directory_with_parentheses_in_its_name_is_handled() {
     // in Mint should treat a path as a pattern, but a `(` in a path breaks anything
     // that builds a regex or a glob out of it -- so this builds a real project in
     // such a directory.
-    let root = std::env::temp_dir().join(format!(
-        "mint-eol-parens-({})-{}",
-        std::process::id(),
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!(
+            "mint-eol-parens-({})-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).expect("create src");
     fs::write(root.join("mint.config"), CONFIG).unwrap();

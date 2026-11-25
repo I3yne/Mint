@@ -6,6 +6,7 @@
     clippy::collapsible_if,
     reason = "incremental port retains the feasibility collector structure"
 )]
+use crate::invariant::Invariant;
 use full_moon::{ast, node::Node, parse, tokenizer::TokenReference, visitors::Visitor};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -241,7 +242,10 @@ impl Visitor for ResolverCollector {
         let (start, mut end) = range_of(block).unwrap_or((0, usize::MAX));
         if let Some(Some(repeat_end)) = self.repeat_extensions.last_mut() {
             end = *repeat_end;
-            *self.repeat_extensions.last_mut().unwrap() = None;
+            *self
+                .repeat_extensions
+                .last_mut()
+                .invariant("the repeat-extension stack was just observed to be non-empty") = None;
         }
         self.block_stack.push((start, end));
     }
@@ -597,6 +601,30 @@ pub fn resolve_body_with_context(
         .map(|(output, edits)| (output, edits.len()))
 }
 
+/// The syntax error to report for a body that does not parse.
+///
+/// full-moon keeps going after the first error and reports what its recovery
+/// trips over next ("expected `end` to close function body block", "unexpected
+/// token"). Those follow from the first error rather than from the source, so
+/// only the first one, the root cause, is reported (Round 5 M3).
+fn syntax_errors(errors: &[full_moon::Error]) -> Vec<ResolveDiagnostic> {
+    errors
+        .iter()
+        .take(1)
+        .map(|error| {
+            let (start, _) = error.range();
+            ResolveDiagnostic {
+                code: "MINT0301",
+                location: SourceLocation {
+                    line: start.line(),
+                    column: start.character(),
+                },
+                message: error.error_message().to_string(),
+            }
+        })
+        .collect()
+}
+
 /// Return edits relative to the supplied body, retaining the wrapped output.
 pub fn resolve_body_with_context_edits(
     body: &str,
@@ -619,20 +647,7 @@ pub fn resolve_body_with_context_edits(
     let parsed = match parse(&wrapped) {
         Ok(ast) => ast,
         Err(errors) => {
-            return Err(errors
-                .iter()
-                .map(|error| {
-                    let (start, _) = error.range();
-                    ResolveDiagnostic {
-                        code: "MINT0301",
-                        location: SourceLocation {
-                            line: start.line(),
-                            column: start.character(),
-                        },
-                        message: error.error_message().to_string(),
-                    }
-                })
-                .collect());
+            return Err(syntax_errors(&errors));
         }
     };
 
@@ -869,22 +884,7 @@ fn collect_references(
         "{}local function __mint_body({param_names}) {body}\nend\n",
         "\n".repeat(method_line.max(1) - 1)
     );
-    let parsed = parse(&wrapped).map_err(|errors| {
-        errors
-            .iter()
-            .map(|error| {
-                let (start, _) = error.range();
-                ResolveDiagnostic {
-                    code: "MINT0301",
-                    location: SourceLocation {
-                        line: start.line(),
-                        column: start.character(),
-                    },
-                    message: error.error_message().to_string(),
-                }
-            })
-            .collect::<Vec<_>>()
-    })?;
+    let parsed = parse(&wrapped).map_err(|errors| syntax_errors(&errors))?;
     let mut collector = ResolverCollector {
         capture_typeof,
         ..ResolverCollector::default()

@@ -44,7 +44,10 @@ fn check(source: &str, code: &str, where_: Where) {
     let error = parse_class(Path::new("Test.mint"), source, Some(Side::Shared)).unwrap_err();
     let found = &error.0[0];
     assert_eq!(found.code, code, "{source:?}");
-    assert!(!found.fix.is_empty(), "{code} must carry a fix: {source:?}");
+    assert!(
+        found.obeys_honesty_rule(),
+        "{code}: fix or causes: {source:?}"
+    );
     let expected = where_.resolve(source);
     assert_eq!(
         found.span.line, expected,
@@ -115,7 +118,7 @@ fn diagnostic_code_fixtures() {
     for (code, tag, source, where_) in fixtures {
         let error = parse_class(Path::new("Test.mint"), source, Some(Side::Shared)).unwrap_err();
         assert_eq!(error.0[0].code, code, "{tag}: {source:?}");
-        assert!(!error.0[0].fix.is_empty(), "{tag} must carry a fix");
+        assert!(error.0[0].obeys_honesty_rule(), "{tag}: fix or causes");
         let expected = where_.resolve(source);
         assert_eq!(
             error.0[0].span.line, expected,

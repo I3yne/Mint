@@ -29,11 +29,13 @@ struct Project {
 
 impl Project {
     fn new(name: &str, files: &[(&str, &str)]) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "mint-r4-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
+        let root = mint_core::paths::canonical(&std::env::temp_dir())
+            .unwrap()
+            .join(format!(
+                "mint-r4-{name}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("src")).expect("create src");
         // The default config is the template projects start from, so a test that

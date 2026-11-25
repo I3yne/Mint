@@ -1,13 +1,17 @@
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 pub mod body;
 pub mod build;
 pub mod builtins;
+pub mod catalog;
 pub mod codegen;
 mod component;
 pub mod config;
 pub mod data_file;
 pub mod diagnostics;
 pub mod interface_file;
+pub mod invariant;
 pub mod lexer;
+pub mod lints;
 mod owned;
 pub mod parser;
 pub mod paths;
@@ -21,6 +25,7 @@ pub mod skeleton;
 pub mod registry;
 pub mod remote;
 pub mod remote_backend;
+pub mod render;
 pub mod replication;
 pub mod rojo;
 pub mod sides;

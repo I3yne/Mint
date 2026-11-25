@@ -1,0 +1,33 @@
+error[MINT0314]: super:Method() is not supported; use super.Method()
+ --> <root>/src/Child.mint:4:5
+  |
+4 |     super:Up()
+  |     ^^^^^
+  |
+  = help: use super.Method(...) with a dot
+
+error[MINT0320]: unknown name 'hpp'; did you mean 'hp'?
+ --> <root>/src/Hero.mint:4:11
+  |
+4 |     print(hpp)
+  |           ^^^
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - the name is misspelled
+    - the local, member or class has not been declared
+    - the class exists but is not visible from this side
+    - it is a Roblox global or service that Mint's data does not list
+
+error[MINT0410]: field 'owner' has no default or assignment in _init
+ --> <root>/src/Pet.mint:2:1
+  |
+2 | var owner: string
+  | ^^^^^^^^^^^^^^^^^
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - the field is read before anything assigns it
+    - the field is assigned by a helper function or a parent class, which Mint does not follow
+    - the field is deliberately filled in later and its type should be optional
+  = note: lint `type::uninitialized-field` is `deny` (`lint.uninitialized-field` in mint.config)
+
+error: 3 errors reported

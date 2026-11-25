@@ -1,6 +1,8 @@
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 mod check;
 mod doctor;
 mod explain;
+mod lints;
 mod scaffold;
 mod watch;
 use mint_core::{build, config::Side, skeleton};
@@ -31,6 +33,22 @@ impl CliError {
     }
 }
 
+/// Whether diagnostics are coloured: stderr is a terminal and `NO_COLOR` is
+/// not set (`CLICOLOR_FORCE` forces colour on).
+pub(crate) fn color() -> bool {
+    use std::io::IsTerminal;
+    mint_core::render::use_color(std::io::stderr().is_terminal(), |name| {
+        std::env::var(name).ok()
+    })
+}
+
+/// The text of a file as the compiler saw it. Spans are offsets into the
+/// normalised text (BOM stripped, LF line endings), so the snippet has to be
+/// cut from the same text; a CRLF file read raw would shift the underline.
+pub(crate) fn read_source(file: &str) -> Option<String> {
+    mint_core::paths::read_text(Path::new(file)).ok()
+}
+
 fn format_diagnostic(diagnostic: &mint_core::diagnostics::Diagnostic) -> String {
     format_diagnostic_with(diagnostic, None)
 }
@@ -40,38 +58,41 @@ fn format_diagnostic_with(
     diagnostic: &mint_core::diagnostics::Diagnostic,
     memory: Option<&str>,
 ) -> String {
-    let mut output = match memory {
-        Some(source) => diagnostic.render(source),
-        // The caret spans are byte offsets into the source, so the file has to be
-        // read through the same normalisation the parser used -- a CRLF file read
-        // raw would shift every offset by one per line and point the caret at the
-        // wrong character. `diagnostic.file` is a display path (D082), which names
-        // the same file, so reading it is still correct.
-        None => match mint_core::paths::read_text(std::path::Path::new(&diagnostic.file)) {
-            Ok(source) => diagnostic.render(&source),
-            Err(_) => diagnostic.to_string(),
-        },
+    let source = match memory {
+        Some(source) => Some(source.to_owned()),
+        None => read_source(&diagnostic.file),
     };
-    for related in &diagnostic.related {
-        output.push_str(&format!("\nrelated: {related}"));
-    }
-    output
+    let mut view = diagnostic.view(source.as_deref());
+    mint_core::render::attach_related(&mut view, read_source);
+    mint_core::render::render(&view, color())
 }
 
 fn format_diagnostics(diagnostics: &mint_core::diagnostics::Diagnostics) -> String {
     format_diagnostics_with(diagnostics, None)
 }
 
+/// Every diagnostic, a blank line between them, then one line with the count.
 fn format_diagnostics_with(
     diagnostics: &mint_core::diagnostics::Diagnostics,
     memory: Option<&str>,
 ) -> String {
-    diagnostics
+    let mut output = diagnostics
         .0
         .iter()
         .map(|diagnostic| format_diagnostic_with(diagnostic, memory))
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    let warnings = diagnostics
+        .0
+        .iter()
+        .filter(|d| d.severity == mint_core::diagnostics::Severity::Warning)
+        .count();
+    let summary = mint_core::render::summary(diagnostics.0.len() - warnings, warnings, color());
+    if !summary.is_empty() {
+        output.push('\n');
+        output.push_str(&summary);
+    }
+    output
 }
 
 fn build_once(
@@ -98,12 +119,17 @@ fn build_once(
             }
         }
     }
-    let has_warnings = report
+    let warnings = report
         .warnings
         .iter()
-        .any(|warning| warning.severity == mint_core::diagnostics::Severity::Warning);
-    for warning in report.warnings {
-        eprintln!("{}", format_diagnostic(&warning));
+        .filter(|warning| warning.severity == mint_core::diagnostics::Severity::Warning)
+        .count();
+    let has_warnings = warnings != 0;
+    for warning in &report.warnings {
+        eprintln!("{}", format_diagnostic(warning));
+    }
+    if has_warnings {
+        eprintln!("{}", mint_core::render::summary(0, warnings, color()));
     }
     for file in &report.files {
         println!("{}", mint_core::paths::display_path(file));
@@ -169,9 +195,12 @@ fn run() -> std::result::Result<(), CliError> {
             if args.next().is_some() { return Err("usage: mint map <out-file>:<line>[:<col>]".into()); }
             let (prefix, last) = location.rsplit_once(':').ok_or("expected <out-file>:<line>[:<col>]")?;
             let last: usize = last.parse().map_err(|_| "line or column is not a positive integer")?;
-            let (file, line, column) = match prefix.rsplit_once(':') {
-                Some((file, maybe_line)) if maybe_line.parse::<usize>().is_ok() => (file, maybe_line.parse::<usize>().unwrap(), last),
-                _ => (prefix, last, 1),
+            let (file, line, column) = match prefix
+                .rsplit_once(':')
+                .and_then(|(file, maybe_line)| Some((file, maybe_line.parse::<usize>().ok()?)))
+            {
+                Some((file, line)) => (file, line, last),
+                None => (prefix, last, 1),
             };
             let output = mint_core::paths::canonical(Path::new(file)).map_err(|e| format!("{file}: {e}"))?;
             let root = output.ancestors().find(|p| p.join("mint.config").is_file()).ok_or("cannot find mint.config above output file")?;
@@ -210,7 +239,18 @@ fn run() -> std::result::Result<(), CliError> {
                 // at the front; the parser must see what it would see on disk.
                 mint_core::paths::normalise_text(&text)
             } else {
-                mint_core::paths::read_text(path).map_err(|e| format!("{}: {e}", path.display()))?
+                match mint_core::paths::read_text(path) {
+                    Ok(text) => text,
+                    // Not UTF-8: the same MINT0003 the build reports, with the
+                    // position of the first bad byte.
+                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                        return match build::read_source(path) {
+                            Err(found) => Err(CliError::diagnostic(format_diagnostics(&found))),
+                            Ok(_) => Err(format!("{}: {error}", path.display()).into()),
+                        };
+                    }
+                    Err(error) => return Err(format!("{}: {error}", path.display()).into()),
+                }
             };
             // An unsaved buffer may have no file on disk yet; resolve its parent instead so
             // config lookup still works (a relative path against the current directory).
@@ -285,6 +325,27 @@ fn run() -> std::result::Result<(), CliError> {
             println!("{}", serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?);
             Ok(())
         }
+        Some("lints") => {
+            let usage = "usage: mint lints [project-directory] [--message-format human|json]";
+            let mut root = std::path::PathBuf::from(".");
+            let mut root_set = false;
+            let mut json_format = false;
+            while let Some(arg) = args.next() {
+                if arg == "--message-format" {
+                    json_format = match args.next().as_deref() {
+                        Some("json") => true,
+                        Some("human") => false,
+                        _ => return Err(usage.into()),
+                    };
+                } else if arg.starts_with('-') || root_set {
+                    return Err(usage.into());
+                } else {
+                    root = std::path::PathBuf::from(arg);
+                    root_set = true;
+                }
+            }
+            lints::run(&root, json_format).map_err(CliError::diagnostic)
+        }
         Some("explain") => {
             let code = args.next().ok_or("usage: mint explain <code>")?;
             if args.next().is_some() { return Err("usage: mint explain <code>".into()); }
@@ -295,19 +356,57 @@ fn run() -> std::result::Result<(), CliError> {
             Ok(())
         }
         _ => Err(
-            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> [--stdin] [--tolerant] | mint map <out-file>:<line>[:<col>] | mint explain <code> | mint --version"
+            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> [--stdin] [--tolerant] | mint map <out-file>:<line>[:<col>] | mint lints [project-directory] | mint explain <code> | mint --version"
                 .into(),
         ),
     }
 }
+/// Stack for the compiler thread. The parser and the AST walks are recursive;
+/// `MINT0004` bounds nesting, and this gives that bound a wide margin on every
+/// platform (the main thread's stack is 1 MB on Windows). The memory is only
+/// reserved, not committed.
+const COMPILER_STACK: usize = 256 * 1024 * 1024;
+
+/// Exit code for an internal compiler error, distinct from a diagnostic (1)
+/// and a usage error (2).
+const INTERNAL_ERROR: u8 = 3;
+
 fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
+    // A panic is a bug in Mint, never in the project. Say so, name the
+    // invariant, and keep the location so the report is actionable.
+    std::panic::set_hook(Box::new(|info| {
+        let message = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("unknown panic");
+        let location = info
+            .location()
+            .map(|location| format!(" at {}:{}", location.file(), location.line()))
+            .unwrap_or_default();
+        eprintln!(
+            "mint: internal compiler error: {message}{location}\nThis is a bug in Mint, not in your project. Please report it with the input that caused it."
+        );
+    }));
+    let outcome = std::thread::Builder::new()
+        .name("mint".to_owned())
+        .stack_size(COMPILER_STACK)
+        .spawn(run)
+        .map(std::thread::JoinHandle::join);
+    match outcome {
+        Ok(Ok(Ok(()))) => ExitCode::SUCCESS,
+        Ok(Ok(Err(error))) => {
             if !error.message.is_empty() {
                 eprintln!("{}", error.message);
             }
             ExitCode::from(error.code)
+        }
+        // The hook already printed the report.
+        Ok(Err(_)) => ExitCode::from(INTERNAL_ERROR),
+        Err(error) => {
+            eprintln!("mint: cannot start the compiler thread: {error}");
+            ExitCode::from(INTERNAL_ERROR)
         }
     }
 }

@@ -1,0 +1,13 @@
+error[MINT0110]: duplicate className 'Enemy' on overlapping sides
+ --> <root>/src/Other.mint:3:13
+  |
+3 |   className Enemy
+  |             ^^^^^
+ ::: <root>/src/Enemy.mint:1
+  |
+1 | className Enemy
+  | --------------- related
+  |
+  = help: rename one class or use distinct client and server sides
+
+error: 1 error reported

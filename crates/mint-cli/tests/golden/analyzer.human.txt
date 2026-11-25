@@ -1,0 +1,19 @@
+error[Luau.TypeError]: Expected this to be 'number', but got 'string'
+ --> <root>/src/Hello.mint:4:18
+  |
+4 |     self.count = name
+  |                  ^^^^
+  |
+  = help: the value is 'string' but the position expects 'number': change the declared type if 'string' is right, or the value if 'number' is
+
+error[Luau.TypeError]: generated issue
+ --> <root>/src/Hello.mint:2:1
+  |
+2 | var count: number = 1
+  | ^ in code Mint generated for this line
+  |
+  = possible causes (Mint cannot tell which applies; check each):
+    - a declaration in this class makes the code Mint generates for it fail the Luau type check
+    - a defect in the code Mint generates; if the class looks right, this is Mint's to fix
+
+error: 2 errors reported

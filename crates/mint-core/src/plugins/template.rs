@@ -1,6 +1,7 @@
 //! Small, deterministic, non-executable schema template language.
 //! Supports {{ dotted.path }}, {% for x in dotted.path %}...{% endfor %},
 //! and {% if dotted.path %}...{% else %}...{% endif %}.
+use crate::invariant::Invariant;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -49,7 +50,7 @@ fn parse_nodes(
             *cursor += 2 + end + 2;
             continue;
         }
-        let rest = rest.strip_prefix("{%").expect("found directive");
+        let rest = rest.strip_prefix("{%").invariant("found directive");
         let end = rest.find("%}").ok_or("unclosed template directive")?;
         let directive = rest[..end].trim().to_owned();
         *cursor += 2 + end + 2;

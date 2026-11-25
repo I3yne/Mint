@@ -7,7 +7,9 @@ use std::fs;
 fn binding_project_builds_in_both_modes() {
     let persistent = std::env::var_os("MINT_BINDING_FIXTURES").map(std::path::PathBuf::from);
     let root = persistent.clone().unwrap_or_else(|| {
-        std::env::temp_dir().join(format!("mint-binding-build-{}", std::process::id()))
+        mint_core::paths::canonical(&std::env::temp_dir())
+            .unwrap()
+            .join(format!("mint-binding-build-{}", std::process::id()))
     });
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"Test","tree":{"$className":"DataModel","ReplicatedStorage":{"SharedContent":{"$path":"out/shared"}},"ServerScriptService":{"ServerCode":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"ClientCode":{"$path":"out/client"}}}}}"#).unwrap();

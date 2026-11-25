@@ -1,5 +1,6 @@
 //! A deliberately limited vertical slice for self-contained classes.
 //! Unsupported features are rejected rather than silently miscompiled.
+use crate::invariant::Invariant;
 use crate::{
     body::{
         ParamSpec, ResolveContext, SourceLocation, prepass, resolve_body_with_context_edits,
@@ -94,10 +95,10 @@ fn instance_class_exists(class: &str) -> bool {
         .get_or_init(|| {
             let data: serde_json::Value =
                 serde_json::from_str(include_str!("../../../data/instance-classes.json"))
-                    .expect("generated classes JSON");
+                    .invariant("generated classes JSON");
             data["classes"]
                 .as_array()
-                .expect("classes array")
+                .invariant("classes array")
                 .iter()
                 .filter_map(|item| item.as_str())
                 .map(str::to_owned)
@@ -362,10 +363,10 @@ fn known_globals() -> &'static Vec<String> {
     GLOBALS.get_or_init(|| {
         let data: serde_json::Value =
             serde_json::from_str(include_str!("../../../data/reserved-globals.json"))
-                .expect("generated globals JSON");
+                .invariant("generated globals JSON");
         let mut names: Vec<String> = data["names"]
             .as_array()
-            .expect("names array")
+            .invariant("names array")
             .iter()
             .filter_map(|v| v.as_str())
             .map(str::to_owned)
@@ -449,7 +450,7 @@ fn resolve_expression(
     Ok(resolved
         .strip_prefix(&prefix)
         .and_then(|s| s.strip_suffix("\nend\n"))
-        .expect("resolver preserves expression wrapper")
+        .invariant("resolver preserves expression wrapper")
         .to_owned())
 }
 
@@ -778,7 +779,7 @@ fn system_replication_inserts(
             .fields
             .iter()
             .find(|field| field.name == write.field)
-            .unwrap()
+            .invariant("a replicated write names a field of the replication manifest")
             .index;
         let mark = format!("({root} :: any).__mint_repmark({root}, {bit})");
         if write.form == crate::body::replication::WriteForm::Direct {
@@ -1068,7 +1069,7 @@ pub fn compile_project(
         ));
     }
     let event_data: serde_json::Value =
-        serde_json::from_str(include_str!("../../../data/events.json")).expect("event data");
+        serde_json::from_str(include_str!("../../../data/events.json")).invariant("event data");
     for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
         let span = range
             .as_ref()
@@ -1836,7 +1837,7 @@ pub fn compile_project(
             let value = field
                 .initializer
                 .as_deref()
-                .expect("ready initializer validated");
+                .invariant("ready initializer validated");
             let range = &source[field.range.clone()];
             let base = field.range.start + range.rfind(value).unwrap_or(0);
             let context = ResolveContext {
@@ -2250,7 +2251,7 @@ pub fn compile_project(
             .strip_prefix(&prefix)
             .and_then(|s| s.strip_suffix("\nend\n"))
             .and_then(|s| s.strip_prefix('\n'))
-            .expect("resolver preserves wrapper");
+            .invariant("resolver preserves wrapper");
         let mut body_map: Vec<usize> = (0..lowered.text.len())
             .map(|offset| f.body.start + lowered.original_offset(offset))
             .collect();
@@ -2258,11 +2259,11 @@ pub fn compile_project(
             let start = edit
                 .start
                 .checked_sub(1)
-                .expect("body resolver does not edit its wrapper");
+                .invariant("body resolver does not edit its wrapper");
             let end = edit
                 .end
                 .checked_sub(1)
-                .expect("body resolver does not edit its wrapper");
+                .invariant("body resolver does not edit its wrapper");
             let mapped = f.body.start + lowered.original_offset(start);
             body_map.splice(
                 start..end,
@@ -3182,7 +3183,7 @@ pub fn compile_project(
                 .methods
                 .iter()
                 .find(|method| method.name == *method_name)
-                .expect("resolved delegated method");
+                .invariant("resolved delegated method");
             let decl = param_decl(&method.params);
             let comma = if decl.is_empty() { "" } else { ", " };
             let args = method
@@ -3885,7 +3886,12 @@ mod tests {
         let source = "func Damage()\n local x = +\nend\n";
         let errors = compile(Path::new("A.mint"), source, Some(Side::Shared)).unwrap_err();
         assert_eq!(errors.0[0].code, "MINT0301");
-        assert!(errors.0[0].fix.contains("full-moon 3.0.0"));
+        // A body that does not parse is usually a syntax mistake and only
+        // sometimes a parser gap, so there is no fix, only the two causes.
+        assert_eq!(errors.0[0].certainty, crate::catalog::Certainty::Probable);
+        assert!(errors.0[0].fix.is_empty());
+        assert!(errors.0[0].causes[0].contains("syntax mistake"));
+        assert!(errors.0[0].causes[1].contains("plain `.luau` module"));
     }
     #[test]
     fn private_functions_and_statics_are_lowered() {

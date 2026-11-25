@@ -1,5 +1,6 @@
 //! Component descriptor emitter. Kept separate while host wiring is integrated.
 use super::*;
+use crate::invariant::Invariant;
 
 /// Locate private instance accesses without touching strings or comments.
 fn private_accesses(
@@ -314,7 +315,7 @@ pub(super) fn emit_basic_with_types(
             .strip_prefix(&prefix)
             .and_then(|s| s.strip_suffix("\nend\n"))
             .and_then(|s| s.strip_prefix('\n'))
-            .expect("resolver wrapper")
+            .invariant("resolver wrapper")
             .to_owned();
         let mut mapping = (0..lowered.text.len())
             .map(|at| f.body.start + lowered.original_offset(at))
@@ -650,7 +651,7 @@ pub(super) fn emit_basic_with_types(
     for tag in &schema.tags {
         tail.push_str(&format!(
             "[{}] = true, ",
-            serde_json::to_string(tag).expect("tag string")
+            serde_json::to_string(tag).invariant("tag string")
         ));
     }
     tail.push_str("}\n");

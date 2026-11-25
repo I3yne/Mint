@@ -87,6 +87,17 @@ pub struct Config {
     pub replication_max_batch_values: usize,
     pub replication_audit: f64,
     pub replication_report: f64,
+    /// Lint levels (`lints = <preset>`, `lint.<name or category> = <level>`).
+    /// Not serialized: levels decide what is reported, never what is
+    /// generated, so changing them must not invalidate the build cache.
+    #[serde(skip)]
+    pub lints: crate::lints::Settings,
+    /// Luau FFlags passed to `luau-lsp analyze` as `--flag:NAME=VALUE`, in the
+    /// order written. Mint does not type-check Luau; this only forwards
+    /// settings to the tool that does (D123). Not serialized: it changes what
+    /// `mint check` reports, not what is generated.
+    #[serde(skip)]
+    pub analyzer_flags: Vec<(String, String)>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -123,6 +134,8 @@ impl Default for Config {
             replication_max_batch_values: 2000,
             replication_audit: 5.0,
             replication_report: 0.0,
+            lints: crate::lints::Settings::default(),
+            analyzer_flags: Vec::new(),
         }
     }
 }
@@ -176,7 +189,7 @@ impl Config {
             };
             let key = key.trim();
             let raw_value = value.trim();
-            let value_owned = if key == "tags" || key == "plugins" {
+            let value_owned = if key == "tags" || key == "plugins" || key == "analyzerFlags" {
                 raw_value.to_owned()
             } else {
                 unquote(raw_value)
@@ -191,6 +204,12 @@ impl Config {
                     format!("duplicate key '{key}'"),
                     "keep one declaration of each key",
                 ));
+                continue;
+            }
+            if key == "lints" || key.starts_with("lint.") {
+                if let Err((code, message, fix)) = c.lints.set(key, value) {
+                    ds.push(Diagnostic::error(code, path, text, at, message, fix));
+                }
                 continue;
             }
             let mut bad = |message: String, fix: &str| {
@@ -258,6 +277,25 @@ impl Config {
                     ),
                 },
                 "analyzer" => c.analyzer = value.into(),
+                "analyzerFlags" => {
+                    for item in split_list(value.trim()) {
+                        let flag = item.split_once('=').filter(|(name, value)| {
+                            valid_identifier(name)
+                                && (matches!(*value, "true" | "false")
+                                    || (!value.is_empty()
+                                        && value.bytes().all(|byte| byte.is_ascii_digit())))
+                        });
+                        match flag {
+                            Some((name, value)) => {
+                                c.analyzer_flags.push((name.to_owned(), value.to_owned()))
+                            }
+                            None => bad(
+                                format!("analyzerFlags entry '{item}' is not NAME=VALUE"),
+                                "write Luau flags as a comma-separated list such as LuauSolverV2=true; a value is true, false or a whole number",
+                            ),
+                        }
+                    }
+                }
                 "definitions" => c.definitions = value.into(),
                 "allowFakeVendor" => boolean!(allow_fake_vendor),
                 "remoteBackend" => match value {
@@ -405,6 +443,17 @@ impl Config {
                 "use a name such as Classes",
             ));
         }
+        for (key, message) in c.lints.forbid_conflicts() {
+            let line = seen.get(key.as_str()).copied().unwrap_or(1);
+            ds.push(Diagnostic::error(
+                "MINT0007",
+                path,
+                text,
+                Span::line(text, line),
+                message,
+                "remove this line, or lower the category from forbid to deny",
+            ));
+        }
         ds.clone().finish()?;
         Ok((c, ds))
     }
@@ -543,6 +592,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn analyzer_flags_are_a_checked_list_and_lint_settings_are_read() {
+        let (c, _) = Config::parse(
+            Path::new("mint.config"),
+            "analyzerFlags = LuauSolverV2=true, LuauTypeInferRecursionLimit=300\nlints = strict\nlint.network = deny\n",
+        )
+        .unwrap();
+        assert_eq!(
+            c.analyzer_flags,
+            vec![
+                ("LuauSolverV2".to_owned(), "true".to_owned()),
+                ("LuauTypeInferRecursionLimit".to_owned(), "300".to_owned())
+            ]
+        );
+        assert_eq!(c.lints.preset, crate::lints::Preset::Strict);
+        // Neither setting changes generated code, so neither is in the cache key.
+        let plain = Config::parse(Path::new("mint.config"), "mode = debug\n")
+            .unwrap()
+            .0;
+        assert_eq!(
+            serde_json::to_string(&c).unwrap(),
+            serde_json::to_string(&plain).unwrap()
+        );
+        let (empty, _) = Config::parse(Path::new("mint.config"), "analyzerFlags =\n").unwrap();
+        assert!(empty.analyzer_flags.is_empty());
+        for bad in [
+            "LuauSolverV2",
+            "=true",
+            "Luau Solver=true",
+            "LuauSolverV2=yes",
+            "A=1; rm -rf",
+        ] {
+            let error = Config::parse(
+                Path::new("mint.config"),
+                &format!("analyzerFlags = {bad}\n"),
+            )
+            .unwrap_err();
+            assert_eq!(error.0[0].code, "MINT0001", "{bad}");
+            assert_eq!((error.0[0].span.line, error.0[0].span.column), (1, 1));
+            assert!(error.0[0].message.contains("is not NAME=VALUE"), "{bad}");
+        }
+    }
     #[test]
     fn native_scheduler_is_opt_in_and_parsed() {
         let (c, d) = Config::parse(Path::new("mint.config"), "nativeScheduler = true\n").unwrap();

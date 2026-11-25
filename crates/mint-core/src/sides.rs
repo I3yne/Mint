@@ -1,5 +1,6 @@
 //! Initial, unverified service/event side metadata generated from the API dump.
 use crate::config::Side;
+use crate::invariant::Invariant;
 use std::{collections::BTreeMap, sync::OnceLock};
 
 fn service_map() -> &'static BTreeMap<String, Vec<String>> {
@@ -7,17 +8,17 @@ fn service_map() -> &'static BTreeMap<String, Vec<String>> {
     SERVICES.get_or_init(|| {
         let data: serde_json::Value =
             serde_json::from_str(include_str!("../../../data/sides.json"))
-                .expect("generated side data");
+                .invariant("generated side data");
         data["services"]
             .as_object()
-            .expect("services object")
+            .invariant("services object")
             .iter()
             .map(|(name, data)| {
                 (
                     name.clone(),
                     data["sides"]
                         .as_array()
-                        .expect("sides array")
+                        .invariant("sides array")
                         .iter()
                         .filter_map(|s| s.as_str().map(str::to_owned))
                         .collect(),
@@ -44,10 +45,10 @@ pub fn event_required_side(name: &str) -> Option<Side> {
     let events = EVENTS.get_or_init(|| {
         let data: serde_json::Value =
             serde_json::from_str(include_str!("../../../data/events.json"))
-                .expect("generated event data");
+                .invariant("generated event data");
         data["events"]
             .as_array()
-            .expect("events array")
+            .invariant("events array")
             .iter()
             .filter_map(|event| {
                 Some((
