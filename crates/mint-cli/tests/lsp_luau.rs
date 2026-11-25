@@ -99,7 +99,9 @@ fn a_finding_on_text_the_author_wrote_is_shown_at_that_text() {
     assert_eq!(luau[0]["severity"], 1);
     assert_eq!(luau[0]["data"]["certainty"], "definite");
     assert_eq!(luau[0]["data"]["generated"], false);
-    assert_eq!(luau[0]["data"]["luau"]["file"], "shared/Hero.luau");
+    // A path a person reads: the system's own separator (docs/WINDOWS.md).
+    let file = format!("shared{}Hero.luau", std::path::MAIN_SEPARATOR);
+    assert_eq!(luau[0]["data"]["luau"]["file"], file);
     assert_eq!(luau[0]["data"]["luau"]["line"], 8);
     let message = luau[0]["message"].as_str().unwrap();
     assert!(
@@ -158,8 +160,10 @@ fn a_finding_in_generated_code_goes_on_the_declaration_and_claims_little() {
         "{message}"
     );
     assert!(
-        message.contains("luau-lsp reported this in the code Mint generates for this declaration (shared/Hero.luau:")
-            && message.contains("not in text you wrote"),
+        message.contains(&format!(
+            "luau-lsp reported this in the code Mint generates for this declaration (shared{}Hero.luau:",
+            std::path::MAIN_SEPARATOR
+        )) && message.contains("not in text you wrote"),
         "{message}"
     );
     assert!(!message.contains("help:"), "{message}");

@@ -132,6 +132,7 @@ fn session(
     label: &str,
     file: &Path,
     edit: &dyn Fn(usize) -> String,
+    broken: &str,
     hover_at: Option<Value>,
     options: Value,
     loaded: bool,
@@ -158,6 +159,28 @@ fn session(
         client.change(file, round as i64 + 2, &text);
         client.settle();
         edits.push(sent.elapsed());
+    }
+    // With luau-lsp: a type error is typed and then taken back. The times
+    // are from the keystroke to the moment the editor shows the change.
+    let mut type_error = None;
+    if hover_at.is_some() {
+        let sent = Instant::now();
+        client.change(file, EDITS as i64 + 2, broken);
+        client.settle();
+        let appeared = sent.elapsed();
+        assert!(
+            client
+                .codes(file)
+                .iter()
+                .any(|code| code == "Luau.TypeError"),
+            "luau-lsp did not report the type error: {:?}",
+            client.codes(file)
+        );
+        let sent = Instant::now();
+        client.change(file, EDITS as i64 + 3, &edit(EDITS));
+        client.settle();
+        assert!(client.codes(file).is_empty(), "{:?}", client.codes(file));
+        type_error = Some((appeared, sent.elapsed()));
     }
     let mut hovers = Vec::new();
     if let Some(position) = &hover_at {
@@ -191,6 +214,13 @@ fn session(
     );
     println!("  open to settled (first results)  {:>8.1} ms", ms(first));
     println!("  didChange to settled             {}", summary(edits));
+    if let Some((appeared, cleared)) = type_error {
+        println!(
+            "  type error typed to shown        {:>8.1} ms; taken back to cleared {:.1} ms",
+            ms(appeared),
+            ms(cleared)
+        );
+    }
     if !hovers.is_empty() {
         println!("  hover round trip                 {}", summary(hovers));
     }
@@ -219,6 +249,7 @@ fn project(
     label: &str,
     file: &Path,
     edit: &dyn Fn(usize) -> String,
+    broken: &str,
     hover_at: Value,
     tools: Option<&Tools>,
 ) {
@@ -227,6 +258,7 @@ fn project(
             &format!("{label}: Mint only, debounce 0"),
             file,
             edit,
+            broken,
             None,
             json!({"luauLsp": false, "debounceMs": 0}),
             loaded,
@@ -236,6 +268,7 @@ fn project(
         &format!("{label}: Mint only, default debounce (150 ms)"),
         file,
         edit,
+        broken,
         None,
         json!({"luauLsp": false}),
         false,
@@ -247,6 +280,7 @@ fn project(
                     &format!("{label}: with luau-lsp, debounce 0"),
                     file,
                     edit,
+                    broken,
                     Some(hover_at.clone()),
                     json!({"debounceMs": 0, "rojo": tools.rojo.display().to_string()}),
                     loaded,
@@ -333,6 +367,7 @@ fn language_server_cost() {
         "examples/arena (30 classes)",
         &enemy,
         &edit,
+        &text.replace("    hp = value\n", "    hp = value .. \"\"\n"),
         json!({"line": line, "character": 9}),
         tools.as_ref(),
     );
@@ -357,6 +392,7 @@ fn language_server_cost() {
         &format!("generated ({classes} classes)"),
         &file,
         &edit,
+        &text.replace("    return sum\n", "    return label\n"),
         json!({"line": line, "character": 9}),
         tools.as_ref(),
     );

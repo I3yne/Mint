@@ -130,13 +130,25 @@ impl Preparer {
         let relative = sourcemap
             .strip_prefix(root)
             .map_or_else(|_| sourcemap.clone(), Path::to_owned);
+        // luau-lsp resolves these two against the workspace URI, so they are
+        // written with `/` on every system. (They are settings for a program,
+        // not text for a person; `display_path` is for the latter.)
+        // (`\` is a separator only on Windows; elsewhere it can be in a name.)
+        let portable = |path: &Path| {
+            let text = path.to_string_lossy();
+            if cfg!(windows) {
+                text.replace('\\', "/")
+            } else {
+                text.into_owned()
+            }
+        };
         let settings = json!({
             "platform": {"type": "roblox"},
             "sourcemap": {
                 "enabled": true,
                 "autogenerate": false,
-                "sourcemapFile": mint_core::paths::display_path(&relative),
-                "rojoProjectFile": mint_core::paths::display_path(&config.project),
+                "sourcemapFile": portable(&relative),
+                "rojoProjectFile": portable(&config.project),
             },
             "diagnostics": {"workspace": false, "includeDependents": true},
         });
