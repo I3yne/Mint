@@ -270,9 +270,9 @@ fn uninitialized_field_is_warning_not_build_failure() {
     assert!(output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("MINT0410")
-            && stderr.contains("Warning")
-            && stderr.contains("Warn.mint:1:1"),
+        stderr.contains("warning[MINT0410]")
+            && stderr.contains("Warn.mint:1:1")
+            && stderr.contains("warning: 1 warning reported"),
         "{stderr}"
     );
     assert!(root.join("out/shared/Warn.luau").exists());
