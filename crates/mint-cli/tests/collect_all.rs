@@ -99,7 +99,8 @@ fn check_errors(dir: &Project) -> Vec<(String, u64, u64, String)> {
         .map(|item| {
             let file = item["file"].as_str().unwrap();
             (
-                file.rsplit('/').next().unwrap().to_owned(),
+                // The last component, whichever separator the platform prints.
+                file.rsplit(['/', '\\']).next().unwrap().to_owned(),
                 item["line"].as_u64().unwrap(),
                 item["column"].as_u64().unwrap(),
                 item["code"].as_str().unwrap().to_owned(),

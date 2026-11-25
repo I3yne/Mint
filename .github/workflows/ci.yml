@@ -47,9 +47,9 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo test --workspace --lib --bins --tests 2>&1 | tee step.log
+          cargo test --workspace --lib --bins --tests --no-fail-fast 2>&1 | tee step.log
           status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then echo "::error::$(grep -E 'FAILED|panicked|^error|^---- |left|right|assert|differs|^  ' step.log | tail -n 80 | cut -c1-300 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"; fi
+          if [ "$status" -ne 0 ]; then echo "::error::$(grep -E -A4 'panicked at|^error' step.log | head -n 400 | cut -c1-300 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"; fi
           exit "$status"
 
   catalog:
