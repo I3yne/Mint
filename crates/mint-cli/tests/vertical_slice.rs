@@ -607,6 +607,7 @@ fn check_diagnostics(stdout: &[u8]) -> serde_json::Value {
     document["diagnostics"].clone()
 }
 
+#[cfg(unix)]
 #[test]
 fn check_maps_analyzer_diagnostics_and_emits_json() {
     use std::os::unix::fs::PermissionsExt;
