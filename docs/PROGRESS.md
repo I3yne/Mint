@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M6 done and gated. Next: M7.1 (GitHub Actions workflow) and M7.2 (property tests in `crates/mint-core/tests/robustness.rs`). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Resume point:** M7 code done. Next: final gate, tick M7.5, record the GitHub Actions result, final report. Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -81,10 +81,10 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - [x] M6.5 Gate green (exit 0, 13m26s; two gate scripts and one test that matched the old text format were updated); committed; pushed.
 
 ## M7 CI and property tests
-- [ ] M7.1 GitHub Actions: fmt --check, clippy -D warnings, cargo test; Linux + Windows; small.
-- [ ] M7.2 Property tests (proptest or equivalent): generated .mint inputs re-parse; line count preserved where promised; source map round-trips; double compile idempotent; bounded time.
-- [ ] M7.3 Any real bug → fixture with code + negative control.
-- [ ] M7.4 Workflow commands verified locally.
+- [x] M7.1 `.github/workflows/ci.yml`: fmt --check, clippy -D warnings, cargo test on `ubuntu-latest` and `windows-latest`; a second Linux job for the catalog checks and the extension tests. No artifacts, no cache (D134).
+- [x] M7.2 `crates/mint-core/tests/generated_properties.rs`: whole projects written by a grammar; six properties (builds, re-parses, markers on the same line, source map returns line and column, second build writes nothing, same bytes in another directory) and a negative control. 24 projects per gate run (about 35 s); `MINT_PROP_CASES` / `MINT_PROP_SEED` for more. `robustness.rs` keeps the mutation fuzzer and the checked-in projects.
+- [x] M7.3 Bugs found: none in the compiler by the generated projects (about 900 projects over five seeds while the generator grew). The bugs the fuzzing of this round did find are fixtures from M2 (MINT0003, MINT0004, the `replication.ir.json` path, the quadratic tokenizer). Every build failure of a generated project was a language rule the generator had broken (MINT0311, 0212, 0201, 0310, 0501), not a defect.
+- [x] M7.4 Workflow commands run on a fresh `git clone` of the committed tree with no Rojo/Lune/luau-lsp on `PATH`: fmt 0, clippy 0, test 0 (27 test binaries), catalog 0, allowlist 0, `npm test` 46 passed. Local toolchain is Rust 1.97.0; the pinned 1.99.1 and the Windows job run only on GitHub (result recorded below).
 - [ ] M7.5 Gate green; commit; push.
 
 ## Round 5 Deferred / simplified (agent fills in)
@@ -99,7 +99,8 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - **M3 code generation reports one error per class** (the first failing function), plus all body syntax errors. A schedule error is not combined with per-class code-generation errors.
 - **M2 indexing/slicing — inventoried by category, not per site, and not lint-enforced.** `clippy::indexing_slicing` flags several thousand sites. They are covered by the malformed-project suite and the mutation fuzzer instead of a list (D127).
 - **M2 "validated-earlier" invariants (32 sites) — classified by reading plus fuzz evidence, not proven.** None was reached by about 200 malformed cases and 4,000 mutated builds.
-- **M7 property tests use an in-repo seeded generator, not `proptest`** (crates.io is unreachable from the sandbox; D129). No shrinking: a failing case writes a reproducer file.
+- **M7 property tests use an in-repo seeded generator, not `proptest`** (crates.io is unreachable from the sandbox; D129). No shrinking: a failing case keeps its project on disk. Generated projects are shared-side classes only; sides, remotes, replication, Systems and components are covered by the checked-in projects (D134).
+- **M7 CI does not run `scripts/check-all.sh`** (it needs Rojo, Lune and luau-lsp). CI covers fmt, clippy, cargo tests, catalog checks and extension tests (D134).
 - **M1.4 codegen.rs split by feature — deferred.** `compile_project` (crates/mint-core/src/codegen.rs) is a single ~3170-line function whose features share dozens of local variables and one output buffer. Splitting it by feature is a restructuring of the function body, not a move, and the plan allows the split only "if it can be done without behavior change". The snapshot oracle now exists, so a later round can do it stage by stage against the oracle.
 
 ---

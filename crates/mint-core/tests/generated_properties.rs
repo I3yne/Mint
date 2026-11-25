@@ -146,6 +146,39 @@ const TRAPS: &[&str] = &[
     "on Heartbeat(dt)",
 ];
 
+/// Member names start with a word the language gives a meaning to. A line
+/// such as `matchA2 += 1` or `caseA0()` must not be read as that keyword.
+const STEMS: &[&str] = &[
+    "end",
+    "func",
+    "self",
+    "super",
+    "on",
+    "case",
+    "match",
+    "var",
+    "signal",
+    "static",
+    "is",
+    "local",
+    "private",
+    "override",
+    "elseif",
+    "then",
+    "do",
+    "tags",
+    "pooled",
+    "extends",
+    "enum",
+    "struct",
+    "replicate",
+    "maid",
+    "reactive",
+    "not",
+    "nil",
+    "return",
+];
+
 struct Writer<'a> {
     rng: &'a mut Rng,
     lines: Vec<String>,
@@ -910,7 +943,7 @@ fn class(
     for field in 0..1 + writer.rng.below(6) {
         writer.noise();
         let kind = *writer.rng.pick(&kinds);
-        let member = format!("f{letter}{field}");
+        let member = format!("{}{letter}{field}", writer.rng.pick(STEMS));
         let is_static = writer.rng.chance(20) && kind != Kind::Mode;
         let default = kind_default(kind, enum_name, writer.rng);
         let tail = writer.trailing();
@@ -974,7 +1007,7 @@ fn class(
     }
     for method in 0..1 + writer.rng.below(4) {
         writer.noise();
-        let method_name = format!("M{letter}{method}");
+        let method_name = format!("{}M{letter}{method}", writer.rng.pick(STEMS));
         let is_static = writer.rng.chance(25);
         let returns = if writer.rng.chance(50) {
             Some(Kind::Number)

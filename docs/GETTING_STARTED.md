@@ -53,6 +53,16 @@ bash scripts/check-r9-arena-probe.sh
 
 The optional Round 4 Studio recipe is UNRUN by owner decision; see `docs/STUDIO_TODO.md` for its exact attributes and mode requirements. Multi-client tests require Test > Clients and Servers; only S54 shutdown uses normal Play. Do not infer Studio behavior from headless checks.
 
+## Tests and CI
+
+`bash scripts/check-all.sh` is the full local gate (about 13 minutes; it needs the tools from `scripts/setup-tools.sh`). GitHub Actions (`.github/workflows/ci.yml`) runs the part that needs only Rust on every pull request, on Linux and Windows: `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace --lib --bins --tests`, plus the catalog checks and the extension tests on Linux.
+
+The property tests build projects written by a generator and check that the output re-parses, keeps its lines, maps back to the source, and is identical on a second build. To run more cases, or to replay a failure with the seed it printed:
+
+```bash
+MINT_PROP_CASES=300 MINT_PROP_SEED=7 cargo test -p mint-core --test generated_properties
+```
+
 ## Verification status
 
 Studio verification from Rounds 1–3 includes Round 1 S01–S24 except S25, replication S26–S38, and the Round 2/3 probes recorded in `docs/STUDIO_TODO.md`. Round 4 owner observations on Windows Studio 0.745.0.7451137: debug/two-client S57, S52, S54 and S54-SHUTDOWN passed; S51/S58I/S58 initially failed because probes counted all views, later fixed per class but not rerun. Release/one-client S58 measured idle 5.016 ms, loaded 5.079 ms, server 805 frames at 5.10 ms average, 155.94 ops/s, 6237 estimated bytes/s, 159.59 flush µs/s and client apply 495 µs/s (40 synthetic enemies; short single-machine sample, not a budget). Human play showed Lost within seconds (bounded no-shot loss by design); quick restart was rate-limited as configured.
