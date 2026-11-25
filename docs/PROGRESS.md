@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M1 code done, snapshot byte-identical, stage tests pass. Next: run `bash scripts/check-all.sh` (M1 gate), tick M1.6, then start M2.1 (panic inventory; first item: `replication::write_ir` writes `replication.ir.json` relative to the process cwd instead of the project root — found while writing the M1 stage test).
+**Resume point:** M1 done and gated. Next: M2.1 panic inventory (script `scripts/panic-inventory.py`), then classify.
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -38,7 +38,7 @@ M3 design consequence: collect-all = index collects per-file errors and keeps pa
 - [x] M1.3 `build_report_with_mode` is 36 lines: load config, MINT0603 warning, then ten stage calls. No inner closures, no boolean vectors (they are `BuildContext` fields written by `emit_classes`).
 - [x] M1.4 codegen.rs split: **deferred** (see Deferred list). `compile_project` is one ~3170-line function; a feature split means restructuring its body, not moving code.
 - [x] M1.5 Snapshot byte-identical (`scripts/check-snapshot.sh`: 25 projects, 133 schema files). 20 direct stage unit tests (`cargo test -p mint-core --lib build::`), at least two per stage, through a shared `build::test_support`. A normalized line diff of old `build.rs` against the new modules shows only line-wrapping differences and the require blocks replaced by `RequireResolver`.
-- [ ] M1.6 Gate green; commit; push.
+- [x] M1.6 Gate green (`scripts/check-all.sh` exit 0, 10m36s); committed `9cefc7d`; pushed.
 
 M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::collect` and `write_ir` in the old function. To keep "no IR file for a project that fails the scan", the replication stage is two calls (`collect`, `commit`) with `validate::replicated_writes` between them.
 
