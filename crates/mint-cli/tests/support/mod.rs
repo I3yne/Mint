@@ -487,6 +487,11 @@ impl Client {
         self.stdin = None;
     }
 
+    /// The server's process id.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub fn is_running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
@@ -499,33 +504,41 @@ impl Drop for Client {
     }
 }
 
-/// The stand-in luau-lsp (`tests/support/fake_luau_lsp.rs`). `cargo test`
-/// builds examples, but not when a single test target was asked for, and
-/// then an older build may be lying there: it is built again here, which
-/// costs nothing when it is fresh.
+/// The stand-in luau-lsp (`crates/fake-luau-lsp`). `cargo test --workspace`
+/// builds it next to `mint`. When only this package's tests were asked for
+/// it may be missing or older than its source; then it is built here.
 pub fn fake_luau_lsp() -> PathBuf {
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BUILT
         .get_or_init(|| {
             let folder = Path::new(env!("CARGO_BIN_EXE_mint")).parent().unwrap();
             let name = format!("fake-luau-lsp{}", std::env::consts::EXE_SUFFIX);
-            let path = folder.join("examples").join(name);
-            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-            let mut command = Command::new(cargo);
-            command
-                .args(["build", "--quiet", "--example", "fake-luau-lsp"])
-                .current_dir(env!("CARGO_MANIFEST_DIR"));
-            if folder.file_name().is_some_and(|name| name == "release") {
-                command.arg("--release");
+            let path = folder.join(name);
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fake-luau-lsp/src/main.rs");
+            let modified = |path: &Path| {
+                std::fs::metadata(path)
+                    .and_then(|meta| meta.modified())
+                    .ok()
+            };
+            let fresh = match (modified(&path), modified(&source)) {
+                (Some(built), Some(written)) => built >= written,
+                // No source to compare with: take the program as it is.
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            if !fresh {
+                let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+                let mut command = Command::new(cargo);
+                command
+                    .args(["build", "--quiet", "-p", "fake-luau-lsp"])
+                    .current_dir(env!("CARGO_MANIFEST_DIR"));
+                if folder.file_name().is_some_and(|name| name == "release") {
+                    command.arg("--release");
+                }
+                let built = command.status().is_ok_and(|status| status.success());
+                assert!(built, "building crates/fake-luau-lsp failed");
             }
-            // Without cargo (a test binary run by hand) the existing build
-            // is used as it is.
-            let built = command.status().is_ok_and(|status| status.success());
-            assert!(
-                path.is_file(),
-                "{} is missing (cargo build succeeded: {built})",
-                path.display()
-            );
+            assert!(path.is_file(), "{} is missing", path.display());
             path
         })
         .clone()

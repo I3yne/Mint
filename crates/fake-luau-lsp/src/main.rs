@@ -1,4 +1,5 @@
-//! A stand-in for luau-lsp (and for `rojo sourcemap`), for the LSP tests.
+//! A stand-in for luau-lsp (and for `rojo sourcemap`), for the language
+//! server tests in `crates/mint-cli/tests`.
 //!
 //! CI has no luau-lsp, and a real one would make the tests depend on its
 //! version. This program speaks enough of the protocol for `mint lsp` to

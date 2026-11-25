@@ -1,5 +1,5 @@
 //! M5: hover, go-to-definition and document symbols. What goes through
-//! luau-lsp is driven with the stand-in (`tests/support/fake_luau_lsp.rs`).
+//! luau-lsp is driven with the stand-in (`crates/fake-luau-lsp`).
 mod support;
 
 use serde_json::{Value, json};

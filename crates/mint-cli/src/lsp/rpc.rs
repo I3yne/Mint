@@ -362,4 +362,71 @@ mod tests {
         };
         assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), message);
     }
+
+    /// xorshift64*, so the fuzz tests are the same on every run.
+    fn next(state: &mut u64) -> u64 {
+        *state ^= *state >> 12;
+        *state ^= *state << 25;
+        *state ^= *state >> 27;
+        state.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    #[test]
+    fn random_bytes_are_read_to_the_end_without_holding_more_than_was_sent() {
+        let pieces: [&[u8]; 12] = [
+            b"Content-Length: ",
+            b"content-length:",
+            b"\r\n",
+            b"\n",
+            b"\r\n\r\n",
+            b"7",
+            b"99999999999",
+            b"18446744073709551616",
+            b"{\"jsonrpc\":\"2.0\"}",
+            b": ",
+            b"\x00\xff\xfe",
+            b"Content-Type: x\r\n",
+        ];
+        let mut state = 0x1234_5678_9abc_def1u64;
+        for _ in 0..4_000 {
+            let mut input = Vec::new();
+            for _ in 0..next(&mut state) % 24 {
+                if next(&mut state).is_multiple_of(5) {
+                    for _ in 0..next(&mut state) % 40 {
+                        input.push(next(&mut state) as u8);
+                    }
+                } else {
+                    input.extend_from_slice(pieces[(next(&mut state) % 12) as usize]);
+                }
+            }
+            let mut cursor = Cursor::new(&input);
+            // Every call consumes at least one byte or reports the end, so
+            // the number of frames is bounded by the number of bytes.
+            let mut frames = 0;
+            loop {
+                match read_frame(&mut cursor) {
+                    Frame::End(_) => break,
+                    Frame::Body(body) => {
+                        assert!(body.len() <= input.len());
+                        // Whatever it is, classifying it does not panic.
+                        let _ = parse(&body);
+                    }
+                    Frame::Malformed(reason) => assert!(!reason.is_empty()),
+                }
+                frames += 1;
+                assert!(frames <= input.len() + 1, "no progress on {input:?}");
+            }
+            assert_eq!(cursor.position() as usize, input.len(), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn a_declared_length_far_beyond_the_input_is_not_allocated() {
+        // 60 MB is under the limit, so the body is read; only 3 bytes exist.
+        let input = b"Content-Length: 60000000\r\n\r\nabc".to_vec();
+        assert_eq!(read_frame(&mut Cursor::new(input)), Frame::End(true));
+        // Over the limit: skipped without being stored; the input ends in it.
+        let input = b"Content-Length: 9000000000000\r\n\r\nabc".to_vec();
+        assert_eq!(read_frame(&mut Cursor::new(input)), Frame::End(true));
+    }
 }

@@ -1,5 +1,5 @@
 //! M4: type checking through luau-lsp, driven with a stand-in luau-lsp
-//! (`tests/support/fake_luau_lsp.rs`). Nothing here runs the real program;
+//! (`crates/fake-luau-lsp`). Nothing here runs the real program;
 //! `docs/LSP.md` lists what that leaves unproven.
 mod support;
 

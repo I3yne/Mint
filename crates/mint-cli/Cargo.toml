@@ -13,9 +13,3 @@ mint-core = { path = "../mint-core" }
 serde_json.workspace = true
 serde.workspace = true
 notify = { version = "=6.1.1", default-features = false, features = ["macos_kqueue"] }
-
-# A stand-in for luau-lsp and `rojo sourcemap`, used only by the LSP tests.
-# It is an example so that it is built with the tests and never installed.
-[[example]]
-name = "fake-luau-lsp"
-path = "tests/support/fake_luau_lsp.rs"

@@ -444,4 +444,65 @@ mod tests {
         );
         assert_eq!(Encoding::negotiate(Some(&json!("utf-8"))), Encoding::Utf16);
     }
+
+    #[test]
+    fn random_edits_at_random_positions_keep_the_text_valid_in_every_encoding() {
+        // xorshift64*
+        let mut state = 0x0bad_cafe_dead_beefu64;
+        let mut next = move || {
+            state ^= state >> 12;
+            state ^= state << 25;
+            state ^= state >> 27;
+            state.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        };
+        let alphabet = [
+            'a', 'é', '𝄞', '\n', '\r', '\t', ' ', '\u{feff}', '字', '\u{0}',
+        ];
+        for _ in 0..3_000 {
+            let mut text: String = (0..next() % 60)
+                .map(|_| alphabet[(next() % 10) as usize])
+                .collect();
+            let encoding =
+                [Encoding::Utf8, Encoding::Utf16, Encoding::Utf32][(next() % 3) as usize];
+            for _ in 0..4 {
+                let mut point = || {
+                    let big = next() % 9 == 0;
+                    json!({
+                        "line": if big { u64::MAX } else { next() % 8 },
+                        "character": if big { u64::MAX - 1 } else { next() % 12 },
+                    })
+                };
+                let (start, end) = (point(), point());
+                let insert: String = (0..next() % 5)
+                    .map(|_| alphabet[(next() % 10) as usize])
+                    .collect();
+                let before = text.chars().count();
+                let change = json!({"range": {"start": start, "end": end}, "text": insert});
+                assert!(apply_changes(&mut text, &[change], encoding));
+                // The result is a `String`, so it is valid UTF-8 by type; an
+                // edit removes a stretch and inserts the new text, no more.
+                let after = text.chars().count();
+                assert!(after <= before + insert.chars().count());
+                assert!(text.contains(&insert));
+            }
+            // Positions convert both ways without leaving the line.
+            let starts = line_starts(&text);
+            for line in 0..starts.len() {
+                let content = line_text(&text, &starts, line);
+                let length = content.chars().count();
+                for column in 1..=length + 1 {
+                    let units = character(content, column, encoding);
+                    assert_eq!(
+                        super::column(content, units, encoding),
+                        column,
+                        "{content:?}"
+                    );
+                }
+                assert_eq!(super::column(content, u64::MAX, encoding), length + 1);
+                let far = offset(&text, &starts, line as u64, u64::MAX, encoding);
+                assert!(text.is_char_boundary(far) && far <= text.len());
+            }
+            assert_eq!(offset(&text, &starts, u64::MAX, 0, encoding), text.len());
+        }
+    }
 }

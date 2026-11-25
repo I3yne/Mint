@@ -1,7 +1,7 @@
 # Round 6 — Mint language server (`mint lsp`)
 
 **Branch:** `arena/da4b3903-mint-extension` (new for this round; branched from `main` @ 45e73fa, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M2.1 (M0 and M1 are gated: `scripts/check-all.sh` exit 0 on `7ffc045`). After an environment reset run `git fetch origin && git reset --mixed origin/arena/da4b3903-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Resume point:** M6.1. M0 and M1 are gated on `7ffc045`, M2 to M5 on `a895a0b` (`scripts/check-all.sh` exit 0). After an environment reset run `git fetch origin && git reset --mixed origin/arena/da4b3903-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 Plan: `docs/MINT_ROUND6_PLAN.md`. Each milestone below has at most 7 steps, upstream first. One full gate (`scripts/check-all.sh`) per milestone.
 
@@ -38,37 +38,41 @@ The cost is linear in the project: about 1.6 ms per class for a check that compi
 - [x] M1.6 Gate green (`scripts/check-all.sh` exit 0 on `7ffc045`); committed; pushed.
 
 ## R6 M2 Server skeleton
-- [ ] M2.1 Message layer: Content-Length framing, JSON-RPC requests, notifications, errors.
-- [ ] M2.2 `mint lsp` over stdio: initialize/initialized, shutdown/exit, didOpen/didChange/didSave/didClose, root from `mint.config`.
-- [ ] M2.3 Never panic: handler isolation, internal error to the client, logs to stderr or a file, never stdout.
-- [ ] M2.4 Debounce on-change work; cancel stale work when a newer edit arrives.
-- [ ] M2.5 Scripted LSP client for tests (real process over pipes); tests: open/edit/save/close, malformed message, handler panic.
-- [ ] M2.6 Gate; commit; push.
+- [x] M2.1 Message layer: Content-Length framing, JSON-RPC requests, notifications, errors. (`crates/mint-cli/src/lsp/rpc.rs`)
+- [x] M2.2 `mint lsp` over stdio: initialize/initialized, shutdown/exit, didOpen/didChange/didSave/didClose, root from `mint.config`.
+- [x] M2.3 Never panic: handler isolation, internal error to the client, logs to stderr, never stdout.
+- [x] M2.4 Debounce on-change work; cancel stale work when a newer edit arrives. (D137)
+- [x] M2.5 Scripted LSP client for tests (real process over pipes, `crates/mint-cli/tests/support/mod.rs`); `tests/lsp_session.rs`: open/edit/save/close, malformed message, handler panic, compiler panic.
+- [x] M2.6 Gate; commit; push. (M2 to M5 share one gate, see M5.6.)
 
 ## R6 M3 Mint diagnostics
-- [ ] M3.1 Diagnostic to LSP: range, severity, code, certainty in `data`, causes in the message, related information.
-- [ ] M3.2 Stage mapping: `save`-stage lints on change, `compile` and `post-compile` on save.
-- [ ] M3.3 Stale diagnostics cleared; dependents re-published.
-- [ ] M3.4 Fixtures per severity and certainty.
-- [ ] M3.5 Property test: after a random edit sequence the server's diagnostics equal `mint check` on the final text.
-- [ ] M3.6 Gate; commit; push.
+- [x] M3.1 Diagnostic to LSP: range, severity, code, certainty in `data`, causes in the message, related information. (`lsp/convert.rs`)
+- [x] M3.2 Stage mapping: `save`-stage lints on change, `compile` and `post-compile` on save. (D137; all eight lints are `compile` stage today, so every lint waits for the save unless `onChange: "all"`.)
+- [x] M3.3 Stale diagnostics cleared; dependents re-published.
+- [x] M3.4 Fixtures per severity and certainty. (`tests/lsp_diagnostics.rs`)
+- [x] M3.5 Property test: after a random edit sequence the server's diagnostics equal a fresh check of the final text. It found one real defect (an unchanged list kept an old document version), fixed.
+- [x] M3.6 Gate; commit; push. (Shared gate, see M5.6.)
 
 ## R6 M4 luau-lsp proxy
-- [ ] M4.1 Run luau-lsp on the generated output; missing binary degrades to one informational message.
-- [ ] M4.2 Map findings back through the source map; unmapped ones go to the class declaration, certainty `possible`, no fix.
-- [ ] M4.3 Unsaved buffers: decide and log the approach.
-- [ ] M4.4 `type` category: forward luau-lsp flags from `mint.config`.
-- [ ] M4.5 Mint and luau-lsp findings on one span are both kept, labelled by source.
-- [ ] M4.6 Tests with a stand-in luau-lsp: mapping, missing binary, crash and restart; real run if the sandbox has the binary.
-- [ ] M4.7 Gate; commit; push.
+- [x] M4.1 Run luau-lsp on the generated output; a missing program is one informational message and Mint's diagnostics go on. (`lsp/luau.rs`, D138)
+- [x] M4.2 Map findings back through the source map; what is not text the author wrote goes on the declaration it was generated for, else on the class declaration, certainty `possible`, no fix.
+- [x] M4.3 Unsaved buffers: the generated text is sent to luau-lsp in memory; `out/` is not written (D138).
+- [x] M4.4 `analyzerFlags` from `mint.config` are forwarded as `--flag:NAME=VALUE`. (There is no separate setting under the `type` lint category: Mint has no type lints of its own to configure, D123.)
+- [x] M4.5 Mint and luau-lsp findings on one span are both kept, labelled by `source` (`mint`, `luau-lsp`).
+- [x] M4.6 Tests with a stand-in luau-lsp (`crates/fake-luau-lsp`, `tests/lsp_luau.rs`, 13 tests): mapping in both encodings, generated-code findings, missing program, crash and restart, crash loop, waiting for a build, failing Rojo, flags. Real luau-lsp 1.70.1: run by hand on `examples/arena` in the sandbox (see "M4 real run" below); not part of the gate.
+- [x] M4.7 Gate; commit; push. (Shared gate, see M5.6.)
+
+### M4 real run (luau-lsp 1.70.1, `examples/arena`, by hand, not in the gate)
+
+A built copy of `examples/arena`, `Enemy.mint` open, two wrong lines typed into an unsaved buffer (`local wrong: number = "text"`, `local other: string = value`). Result: two `Luau.TypeError` and two `Luau.LocalUnused`, each on the exact words in the `.mint` buffer, with the fix text for the type mismatches; `out/` untouched. First answer after opening: 3.1 s (luau-lsp starting and loading the Roblox definitions). After an edit: 0.34 s. Hover on a parameter answered `local value: number`; hover on `Vector3` answered its type; go-to-definition of a parameter went to its `func` line. Without the Rojo sourcemap luau-lsp reported false errors on every generated `require`, which is why the proxy does not start it without one.
 
 ## R6 M5 Navigation
-- [ ] M5.1 Reverse position mapping (`.mint` to generated) with "maps nowhere" as no answer.
-- [ ] M5.2 Hover and definition proxied through luau-lsp.
-- [ ] M5.3 Mint-side definition and document symbols from the index, across files.
-- [ ] M5.4 Completion: decide from the spike; implement or record under Deferred.
-- [ ] M5.5 Scripted tests for each request, including the "maps nowhere" case.
-- [ ] M5.6 Gate; commit; push.
+- [x] M5.1 Reverse position mapping (`.mint` to generated) with "maps nowhere" as no answer. (`lsp/map.rs`: a column is trusted only when the same word is at both positions at the same offset.)
+- [x] M5.2 Hover and definition proxied through luau-lsp. (`lsp/features.rs`, D139)
+- [x] M5.3 Mint-side definition and document symbols from the index, across files: class names, `Class.member`, `self.member`, bare members (after luau-lsp, because a local may shadow them), inherited members; symbols for funcs, `var`, signals, `@replicated` fields.
+- [x] M5.4 Completion: not implemented, recorded under Deferred with the reason.
+- [x] M5.5 Scripted tests for each request, including the "maps nowhere" cases (`tests/lsp_navigation.rs`, 10 tests).
+- [x] M5.6 Gate; commit; push. (`scripts/check-all.sh` exit 0 on `a895a0b`, covering M2 to M5.)
 
 ## R6 M6 Robustness and cost
 - [ ] M6.1 Fuzz the message layer: random valid and invalid sequences never crash or hang.
@@ -84,7 +88,13 @@ The cost is linear in the project: about 1.6 ms per class for a check that compi
 
 ## Round 6 Deferred / simplified (agent fills in)
 
-(nothing yet)
+- **Completion (M5.4): not done.** Completion is asked for at the cursor while a line is half typed. At that moment the buffer usually does not compile, so there is no generated text for luau-lsp that matches it, and the last text that did compile has other positions. Answering from the older text would offer names at the wrong place. Needs: a way to generate code for a body that is incomplete at the cursor.
+- **The edited file is not parsed alone first (D136 said it would be).** A check that fails in the first stage already returns early (24 ms on `examples/arena`, 0.85 s at 1000 classes). A second, faster source of syntax errors for one file needs a rule for merging with the full check's list; not written.
+- **Type checking needs `out/` to exist (D138).** luau-lsp finds modules through the Rojo sourcemap, which lists files on disk. Before the first `mint build`, or after a new class is added and not yet built, type checking waits and says so once. The server does not build by itself unless `buildOnSave` is set.
+- **Only open documents are sent to luau-lsp.** A type error in a class that is not open is not shown until the file is opened (`mint check` shows all). luau-lsp's workspace diagnostics are off, on purpose: with 1000 generated modules they would be analysed on every start.
+- **Hover is luau-lsp's text, unchanged.** It shows Luau types (`HeroInternal`, `self` parameters), not Mint syntax. Hover on declarations (`var`, `func` signatures, `signal`) answers nothing, because those lines are rewritten.
+- **Go-to-definition on `Class.new`, `is`, `cast` answers nothing.** They are generated; there is no line that declares them.
+- **luau-lsp is not restarted when the definitions file changes on disk**, only when its command line changes (`analyzer`, `definitions` path, `analyzerFlags`).
 
 ---
 
