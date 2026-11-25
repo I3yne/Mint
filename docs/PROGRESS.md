@@ -78,7 +78,7 @@ A built copy of `examples/arena`, `Enemy.mint` open, two wrong lines typed into 
 - [x] M6.1 Fuzz the message layer. `tests/lsp_fuzz.rs` starts the real `mint lsp` and sends a seeded random sequence (10 to 59 steps) of valid, invalid and out-of-order messages: lifecycle messages at the wrong time, edits with positions outside the document, unknown URIs, wrong types in every field, raw bytes, bad `Content-Length`, responses nobody asked for, the panic hook. After each run: the process is alive, every request got exactly one answer with a result or an error, stderr holds no panic outside the hook, the process exits on `exit`, the run took under 60 s. 40 runs in the gate (13 s); 340 runs with two seed ranges passed and found nothing. Three seeded unit tests on `read_frame` and `apply_changes` (random bytes, a declared length far beyond the input, random edits in all three encodings). Limit: the fuzzer runs with `luauLsp: false`; the proxy has its scripted tests only.
 - [x] M6.2 Measured with `tests/lsp_cost.rs` (see "M6 numbers").
 - [x] M6.3 `tests/lsp_load.rs`: a 6,600-line file (200 funcs) is checked, broken on its last body line, repaired, outlined and navigated; 120 files open at once, one renamed class reported in exactly the 11 files that name it, all closed again and the server left with 0 documents. Both in the gate, 13 s together.
-- [x] M6.4 Numbers recorded below; gate; commit; push.
+- [x] M6.4 Numbers recorded below; gate; commit; push. (Shared gate, see M7.4.)
 
 ### M6 numbers
 
@@ -113,7 +113,7 @@ What the numbers say:
 - [x] M7.1 `docs/LSP.md`: how to run it, a generic client configuration, options, what Mint answers and what luau-lsp answers, luau-lsp setup, behaviour when something is missing, limits, protocol details, what was tested and how. No editor-specific claims.
 - [x] M7.2 The LSP tests are ordinary test targets of `mint-cli`, so the existing CI Test step runs them on Linux and Windows. The stand-in luau-lsp became its own workspace package (`crates/fake-luau-lsp`), so `cargo test --workspace` builds it; as an example target it was not built by the CI command (D140). The Test step now keeps its output and a following step turns each failed test into an annotation on the run. `check-all.sh` is unchanged and remains the local gate.
 - [x] M7.3 Nothing new for `ERRORS.md` or `LINTS.md`: Round 6 adds no `MINT` code and no lint. `PANIC_ALLOWLIST.md` gained the test-hook panic. `README.md` points to `docs/LSP.md`.
-- [x] M7.4 Final gate; commit; push; pull request checks. (Results in the pull request description.)
+- [x] M7.4 Final gate: `scripts/check-all.sh` exit 0 on `41889a4` (15m19s; 576 Rust tests, 42 of them LSP session tests in 6 targets, plus 24 unit tests in `lsp/`). Pull request 7 checks on `41889a4`: `Rust (ubuntu-latest)`, `Rust (windows-latest)`, `Catalog and extension` all pass. The Windows job failed on the two commits before it; cause and fix in D140.
 
 ## Round 6 Deferred / simplified (agent fills in)
 
