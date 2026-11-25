@@ -1,3 +1,76 @@
+# Round 6 — Mint language server (`mint lsp`)
+
+**Branch:** `arena/da4b3903-mint-extension` (new for this round; branched from `main` @ 45e73fa, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
+**Resume point:** M0.1 (dependency decision). After an environment reset run `git fetch origin && git reset --mixed origin/arena/da4b3903-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+
+Plan: `docs/MINT_ROUND6_PLAN.md`. Each milestone below has at most 7 steps, upstream first. One full gate (`scripts/check-all.sh`) per milestone.
+
+## R6 M0 Spike
+- [ ] M0.1 Dependencies: test whether an LSP crate set can be fetched; decide (crate or hand-written JSON-RPC); log in DECISIONS.
+- [ ] M0.2 Overlay spike: Mint diagnostics for an unsaved buffer with nothing written to disk; time on `examples/arena` and on a generated 1k-class project.
+- [ ] M0.3 Source map direction: both ways at column level? List the spans that map nowhere.
+- [ ] M0.4 Is luau-lsp available in the sandbox (batch `analyze` and `lsp` mode)?
+- [ ] M0.5 Spike note with the measurements and decisions below; gate; commit; push.
+
+## R6 M1 Session API
+- [ ] M1.1 `BuildContext` gains overlays and a no-write mode; every stage honours them.
+- [ ] M1.2 `Session`: holds config, plugins, compiler hash and an in-memory artifact cache; `check()` returns diagnostics without writing; `build()` is the batch path.
+- [ ] M1.3 `mint build` and `mint check` run on the same code path as `Session`.
+- [ ] M1.4 Dependents: which files must be re-diagnosed when a class changes (import graph).
+- [ ] M1.5 Tests: snapshot byte-identical; overlay == save + `mint check`; dependents re-diagnosed; nothing written.
+- [ ] M1.6 Gate; commit; push.
+
+## R6 M2 Server skeleton
+- [ ] M2.1 Message layer: Content-Length framing, JSON-RPC requests, notifications, errors.
+- [ ] M2.2 `mint lsp` over stdio: initialize/initialized, shutdown/exit, didOpen/didChange/didSave/didClose, root from `mint.config`.
+- [ ] M2.3 Never panic: handler isolation, internal error to the client, logs to stderr or a file, never stdout.
+- [ ] M2.4 Debounce on-change work; cancel stale work when a newer edit arrives.
+- [ ] M2.5 Scripted LSP client for tests (real process over pipes); tests: open/edit/save/close, malformed message, handler panic.
+- [ ] M2.6 Gate; commit; push.
+
+## R6 M3 Mint diagnostics
+- [ ] M3.1 Diagnostic to LSP: range, severity, code, certainty in `data`, causes in the message, related information.
+- [ ] M3.2 Stage mapping: `save`-stage lints on change, `compile` and `post-compile` on save.
+- [ ] M3.3 Stale diagnostics cleared; dependents re-published.
+- [ ] M3.4 Fixtures per severity and certainty.
+- [ ] M3.5 Property test: after a random edit sequence the server's diagnostics equal `mint check` on the final text.
+- [ ] M3.6 Gate; commit; push.
+
+## R6 M4 luau-lsp proxy
+- [ ] M4.1 Run luau-lsp on the generated output; missing binary degrades to one informational message.
+- [ ] M4.2 Map findings back through the source map; unmapped ones go to the class declaration, certainty `possible`, no fix.
+- [ ] M4.3 Unsaved buffers: decide and log the approach.
+- [ ] M4.4 `type` category: forward luau-lsp flags from `mint.config`.
+- [ ] M4.5 Mint and luau-lsp findings on one span are both kept, labelled by source.
+- [ ] M4.6 Tests with a stand-in luau-lsp: mapping, missing binary, crash and restart; real run if the sandbox has the binary.
+- [ ] M4.7 Gate; commit; push.
+
+## R6 M5 Navigation
+- [ ] M5.1 Reverse position mapping (`.mint` to generated) with "maps nowhere" as no answer.
+- [ ] M5.2 Hover and definition proxied through luau-lsp.
+- [ ] M5.3 Mint-side definition and document symbols from the index, across files.
+- [ ] M5.4 Completion: decide from the spike; implement or record under Deferred.
+- [ ] M5.5 Scripted tests for each request, including the "maps nowhere" case.
+- [ ] M5.6 Gate; commit; push.
+
+## R6 M6 Robustness and cost
+- [ ] M6.1 Fuzz the message layer: random valid and invalid sequences never crash or hang.
+- [ ] M6.2 Measure idle vs loaded: memory, didChange-to-diagnostics latency, luau-lsp round trip (arena and 1k classes).
+- [ ] M6.3 Large file and many open files smoke tests.
+- [ ] M6.4 Numbers recorded below; gate; commit; push.
+
+## R6 M7 Docs and CI
+- [ ] M7.1 `docs/LSP.md`.
+- [ ] M7.2 LSP tests in the CI workflow; `check-all.sh` stays the local gate.
+- [ ] M7.3 `ERRORS.md` and lint docs for anything new.
+- [ ] M7.4 Final gate; commit; push; pull request checks.
+
+## Round 6 Deferred / simplified (agent fills in)
+
+(nothing yet)
+
+---
+
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
