@@ -6,7 +6,7 @@ use crate::{
         type_references, typeof_value_references,
     },
     config::Side,
-    diagnostics::{Diagnostic, Result, Span},
+    diagnostics::{Diagnostic, Diagnostics, Result, Span},
     project::{ProjectClass, ProjectIndex},
     schema::MethodKind,
     skeleton::{self, ParsedClass},
@@ -62,756 +62,1324 @@ pub fn index_sources_with_plugins(
     default_side: Option<Side>,
     plugins: &crate::plugins::PluginSet,
 ) -> Result<(ProjectIndex, Vec<ParsedClass>)> {
-    let mut index = ProjectIndex::default();
-    let mut parsed = Vec::new();
-    for (path, source) in inputs {
-        let header = crate::parser::parse_header_with_plugins(path, source, default_side, plugins)?;
-        let mut class = if header.kind == crate::parser::FileKind::Class {
-            skeleton::parse_class_with_plugins(path, source, default_side, plugins)?
-        } else if header.kind == crate::parser::FileKind::Interface {
-            let interface = crate::interface_file::parse(path, source)?;
-            let mut header = header;
-            header.schema.name = interface.name.clone();
-            header.schema.class_name = Some(interface.name);
-            for member in interface.members {
-                if member.signal {
-                    header.schema.signals.push(crate::schema::Signal {
-                        name: member.name,
-                        params: member.params,
-                        line: member.span.line,
-                    });
-                } else {
-                    header.schema.methods.push(crate::schema::Method {
-                        name: member.name,
-                        kind: MethodKind::Public,
-                        params: member.params,
-                        returns: member.returns,
-                        annotations: vec![],
-                        annotation_args: Default::default(),
-                        line: member.span.line,
-                        remote: None,
-                    });
-                }
-            }
-            skeleton::ParsedClass {
-                header,
-                fields: vec![],
-                functions: vec![],
-                signal_ranges: vec![],
-                passthrough: vec![],
-                annotation_ranges: vec![],
-                requirement_ranges: vec![],
-            }
-        } else {
-            let data = crate::data_file::parse(path, source)?;
-            let mut header = header;
-            header.schema.name = data.name.clone();
-            header.schema.class_name = Some(data.name);
-            skeleton::ParsedClass {
-                header,
-                fields: vec![],
-                functions: vec![],
-                signal_ranges: vec![],
-                passthrough: vec![],
-                annotation_ranges: vec![],
-                requirement_ranges: vec![],
-            }
-        };
-        // Reject instance-only System headers before resolving the builtin base.
-        // Full System lowering is still separate; these checks prevent invalid
-        // programs from being mistaken for a missing parent in the meantime.
-        if class.header.schema.parent == "System" {
-            if class.header.pooled
-                || !class.header.schema.tags.is_empty()
-                || class.header.schema.dynamic_tags
-                || !class.header.schema.tracked_tags.is_empty()
-            {
-                let tokens = crate::lexer::tokenize(path, source)?;
-                let (word, code, message) = if class.header.pooled {
-                    (
-                        "pooled",
-                        "MINT1401",
-                        "a System is a singleton and cannot be pooled",
-                    )
-                } else {
-                    (
-                        "tags",
-                        "MINT1402",
-                        "a System is a singleton and cannot have instance tags",
-                    )
-                };
-                let span = tokens
-                    .iter()
-                    .find(|token| {
-                        !token.trivia
-                            && token.text == word
-                            && token.span.start < class.header.member_offset
-                    })
-                    .map(|token| token.span.clone())
-                    .unwrap_or_default();
-                return Err(Diagnostic::error(
-                    code,
-                    path,
-                    source,
-                    span,
-                    message,
-                    "remove this instance-only header from the System",
-                )
-                .into());
-            }
-            if class.header.schema.side != Side::Server
-                && let Some(handler) = class
-                    .functions
-                    .iter()
-                    .find(|f| f.handler && f.name == "Shutdown")
-            {
-                return Err(Diagnostic::error(
-                    "MINT1403",
-                    path,
-                    source,
-                    Span::new(source, handler.header.start, handler.header.end),
-                    "System Shutdown runs on the server, not the client",
-                    "move the shutdown handler to a server System or remove it",
-                )
-                .into());
-            }
+    index_project(inputs, default_side, plugins, &[])
+}
+
+/// Names a file declares, found without parsing it: the file stem plus any
+/// `className`/`name`/`enum`/`struct`/`interface` line. Used only for files
+/// that failed to load, to recognise errors elsewhere that follow from them.
+pub(crate) fn declared_names(path: &Path, source: &str) -> Vec<String> {
+    let mut names: Vec<String> = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
+    for line in source.lines() {
+        let mut words = line.split_whitespace();
+        if matches!(
+            words.next(),
+            Some("className" | "name" | "enum" | "struct" | "interface")
+        ) && let Some(name) = words.next()
+            && crate::config::valid_identifier(name)
+        {
+            names.push(name.to_owned());
         }
-        if class.header.schema.parent == "System" {
-            for (name, range) in class
-                .fields
-                .iter()
-                .map(|field| (&field.name, &field.range))
-                .chain(
-                    class
-                        .functions
-                        .iter()
-                        .filter(|function| !function.handler)
-                        .map(|function| (&function.name, &function.header)),
-                )
-            {
-                if matches!(name.as_str(), "new" | "Destroy") {
-                    let tokens = crate::lexer::tokenize(path, &source[range.clone()])?;
-                    let start = tokens
-                        .iter()
-                        .find(|token| !token.trivia && token.text == name)
-                        .map_or(range.start, |token| range.start + token.span.start);
-                    return Err(Diagnostic::error(
-                        "MINT1409",
-                        path,
-                        source,
-                        Span::new(source, start, start + name.len()),
-                        format!("a System has no '{name}' instance operation"),
-                        "rename the member; Systems are module-level singletons",
-                    )
-                    .into());
-                }
-            }
-            for function in &class.functions {
-                let body = &source[function.body.clone()];
-                let lowered = prepass::transform(path, body, source, function.body.start)?;
-                let params = function
-                    .params
-                    .iter()
-                    .map(|parameter| ParamSpec {
-                        name: parameter.name.clone(),
-                        source_location: None,
-                    })
-                    .collect::<Vec<_>>();
-                let wrapped = format!("\n{}", lowered.text);
-                if let Ok(references) = free_references(&wrapped, &params, function.line)
-                    && let Some(reference) = references.iter().find(|r| r.name == "self")
-                {
-                    return Err(Diagnostic::error(
-                        "MINT1404",
-                        path,
-                        source,
-                        lowered.original_span(
-                            source,
-                            function.body.start,
-                            reference.location.line.saturating_sub(function.line).max(1),
-                            reference.location.column,
-                        ),
-                        "a System has no implicit self",
-                        "use bare member names in a System",
-                    )
-                    .into());
-                }
-            }
-        }
-        // The annotation is parsed now, but remains guarded until the binding
-        // constructor and lifecycle integration are implemented.
-        if class.header.schema.annotations.iter().any(|a| a == "bind") {
-            let span = class
-                .header
-                .annotation_ranges
-                .iter()
-                .find(|range| source[(*range).clone()].starts_with("@bind"))
-                .map(|range| Span::new(source, range.start, range.end))
-                .unwrap_or_default();
-            let schema = &class.header.schema;
-            let argument = schema.annotation_args["bind"].trim();
-            let problem = if !crate::config::valid_identifier(argument) {
-                Some("@bind requires exactly one replicated class name")
-            } else if schema.side != Side::Client || !schema.explicit_side {
-                Some("a binding view must explicitly declare @client")
-            } else if schema.is_system() || schema.is_component() {
-                Some("a binding view must be an Object class")
-            } else if schema.parent != "Object" || !schema.components.is_empty() {
-                Some("binding views currently require a root Object without components")
-            } else if class.header.pooled {
-                Some("a binding view cannot be pooled")
-            } else if class
-                .functions
-                .iter()
-                .any(|f| f.name == "_init" && !f.params.is_empty())
-            {
-                Some("a binding view _init cannot take parameters")
-            } else if schema.fields.iter().any(|f| f.name == "target")
-                || schema.methods.iter().any(|m| m.name == "target")
-                || schema.signals.iter().any(|signal| signal.name == "target")
-            {
-                Some("target is reserved for the binding replica")
-            } else {
-                None
-            };
-            if let Some(problem) = problem {
-                return Err(Diagnostic::error("MINT1501", path, source, span, problem, "use @client @bind(ReplicatedClass) on an unpooled Object with parameterless _init and no target member").into());
-            }
-        }
-        // Validate composition-specific prohibitions before parent resolution:
-        // the mixin base is compiler-owned and must not be mistaken for the
-        // unrelated tagged-instance plugin, nor own host-indexed wire fields.
-        if class.header.schema.parent == "Component" {
-            if class
-                .header
-                .schema
-                .annotations
-                .iter()
-                .any(|a| a == "component")
-            {
-                let tokens = crate::lexer::tokenize(path, source)?;
-                let tokens: Vec<_> = tokens.iter().filter(|token| !token.trivia).collect();
-                let span = tokens
-                    .windows(2)
-                    .find(|pair| pair[0].text == "@" && pair[1].text == "component")
-                    .map(|pair| Span::new(source, pair[0].span.start, pair[1].span.end))
-                    .unwrap_or_default();
-                return Err(Diagnostic::error(
-                    "MINT1302",
-                    path,
-                    source,
-                    span,
-                    "a Component mixin cannot use @component tagged instance binding",
-                    "remove @component from the mixin and apply it to a normal host class instead",
-                )
-                .into());
-            }
-            if let Some(field) = class
-                .header
-                .schema
-                .fields
-                .iter()
-                .find(|field| field.annotations.iter().any(|a| a == "replicated"))
-            {
-                return Err(Diagnostic::error(
-                    "MINT1303", path, source, Span::line(source, field.line),
-                    format!("Component field '{}' cannot be @replicated", field.name),
-                    "put the replicated field on the host and mutate it through a requires func implemented by the host",
-                ).into());
-            }
-        }
-        plugins.apply_fields(path, source, &mut class)?;
-        let tokens = crate::lexer::tokenize(path, source)?;
-        let tokens: Vec<_> = tokens.iter().filter(|token| !token.trivia).collect();
-        let declaration = class
-            .header
-            .schema
-            .class_name
-            .as_ref()
-            .and_then(|name| {
-                tokens
-                    .windows(2)
-                    .find(|pair| {
-                        matches!(
-                            pair[0].text,
-                            "className" | "name" | "enum" | "struct" | "interface"
-                        ) && pair[1].text == name
-                            && !source[pair[0].span.end..pair[1].span.start].contains('\n')
-                    })
-                    .map(|pair| pair[1].span.clone())
-            })
-            .unwrap_or_else(|| Span::new(source, 0, 0));
-        let declares_remote = class
-            .header
-            .schema
-            .methods
-            .iter()
-            .any(|method| method.annotations.iter().any(|name| name == "remote"));
-        let index_of = index.insert(ProjectClass {
-            schema: class.header.schema.clone(),
-            source: source.clone(),
-            declaration,
-        })?;
-        if declares_remote {
-            // Recorded here, not after the IR is built: side resolution runs
-            // during indexing, and it is this flag that decides whether an
-            // opposite-side reference is a facade import or a side error.
-            index.mark_remote(index_of);
-        }
-        // Same rule for `@replicated`: the class generates `<Class>Replica.luau`
-        // for every side, so a client naming it must resolve through the facade
-        // rather than fail as an invisible class. Recorded at index time for the
-        // same reason as above.
-        let declares_replicated = class
-            .header
-            .schema
-            .fields
-            .iter()
-            .any(|field| field.annotations.iter().any(|name| name == "replicated"));
-        if declares_replicated {
-            index.mark_replica(index_of);
-        }
-        parsed.push(class);
     }
-    // All classes are indexed now, so a binding may refer forward to its
-    // replicated server target. Keep valid views guarded until lowering exists.
-    for (id, class) in parsed.iter().enumerate() {
-        let schema = &class.header.schema;
-        if !schema.annotations.iter().any(|a| a == "bind") {
-            continue;
+    names
+}
+
+/// True when `diagnostic` names a class whose file failed to load. Such a
+/// class is absent from the index, so the only thing another file can report
+/// about it is that it is missing, which the file's own error already says.
+fn follows_from_missing(
+    diagnostic: &Diagnostic,
+    missing: &std::collections::BTreeSet<String>,
+) -> bool {
+    diagnostic
+        .message
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| missing.contains(word))
+}
+
+/// Mark every class that extends or composes a failed class as failed too.
+fn spread_failures(parsed: &[ParsedClass], failed: &mut [bool]) {
+    loop {
+        let names: Vec<&str> = parsed
+            .iter()
+            .zip(failed.iter())
+            .filter(|(_, failed)| **failed)
+            .filter_map(|(class, _)| class.header.schema.class_name.as_deref())
+            .collect();
+        let mut changed = false;
+        for (id, class) in parsed.iter().enumerate() {
+            let schema = &class.header.schema;
+            if !failed[id]
+                && (names.contains(&schema.parent.as_str())
+                    || schema
+                        .components
+                        .iter()
+                        .any(|component| names.contains(&component.target.as_str())))
+            {
+                failed[id] = true;
+                changed = true;
+            }
         }
-        let (path, source) = &inputs[id];
-        let span = class
-            .header
-            .annotation_ranges
+        if !changed {
+            return;
+        }
+    }
+}
+
+/// Keep the errors of a whole-project pass, except those in a file whose class
+/// already failed (or depends on one that did): those follow from the earlier
+/// error.
+fn absorb_barrier(
+    found: Diagnostics,
+    inputs: &[(PathBuf, String)],
+    failed: &[bool],
+    errors: &mut Diagnostics,
+) {
+    let skipped: Vec<String> = inputs
+        .iter()
+        .zip(failed)
+        .filter(|(_, failed)| **failed)
+        .map(|((path, _), _)| crate::paths::display_path(path))
+        .collect();
+    errors.0.extend(
+        found
+            .0
+            .into_iter()
+            .filter(|diagnostic| !skipped.contains(&diagnostic.file)),
+    );
+}
+
+/// Luau syntax errors (`MINT0301`) in the bodies of one class, exactly as code
+/// generation reports them. Indexing ignores them because code generation
+/// reports them later; when indexing itself fails, code generation never runs,
+/// so this is how they still reach the user in the same build.
+pub(crate) fn body_syntax_errors(
+    path: &Path,
+    source: &str,
+    class: &ParsedClass,
+) -> Vec<Diagnostic> {
+    let mut errors = Vec::new();
+    for function in &class.functions {
+        let body = &source[function.body.clone()];
+        let Ok(lowered) = prepass::transform(path, body, source, function.body.start) else {
+            continue;
+        };
+        let params = function
+            .params
             .iter()
-            .find(|range| source[(*range).clone()].starts_with("@bind"))
-            .map(|range| Span::new(source, range.start, range.end))
-            .unwrap_or_default();
-        let target = schema.annotation_args["bind"].trim();
-        let target_id = index
-            .classes()
-            .iter()
-            .enumerate()
-            .find_map(|(target_id, item)| {
-                (item.schema.class_name.as_deref() == Some(target)
-                    && item.schema.side == Side::Server
-                    && !item.schema.is_system()
-                    && index.has_replicas(target_id))
-                .then_some(target_id)
-            });
-        if target_id.is_none() {
-            return Err(Diagnostic::error(
-                "MINT1501",
+            .map(|parameter| ParamSpec {
+                name: parameter.name.clone(),
+                source_location: None,
+            })
+            .collect::<Vec<_>>();
+        let wrapped = format!("\n{}", lowered.text);
+        let Err(found) = free_references(&wrapped, &params, function.line) else {
+            continue;
+        };
+        for diagnostic in found {
+            if diagnostic.code != "MINT0301" {
+                continue;
+            }
+            let span = if diagnostic.location.line <= function.line {
+                Span::at_line_column(source, diagnostic.location.line, diagnostic.location.column)
+            } else {
+                lowered.original_span(
+                    source,
+                    function.body.start,
+                    diagnostic.location.line - function.line,
+                    diagnostic.location.column,
+                )
+            };
+            errors.push(Diagnostic::error(
+                "MINT0301",
                 path,
                 source,
                 span,
-                format!(
-                    "binding target '{}' is not a replicated server class",
-                    target
-                ),
-                "bind to a server Object class with replicated fields",
-            )
-            .into());
+                diagnostic.message,
+                "Mint's parser (full-moon 3.0.0) does not support this syntax. Move this code into a plain .luau module and call it.",
+            ));
         }
-        index
-            .add_value_import(id, target_id.invariant("validated target"))
-            .invariant("replica facade visible to client");
     }
-    crate::owned::resolve(inputs, &mut parsed, &mut index)?;
-    crate::component::resolve_uses(inputs, &parsed, &mut index)?;
-    for (id, class) in parsed.iter().enumerate() {
-        let parent = &class.header.schema.parent;
-        if parent == "Object" || parent == "System" || parent == "Component" {
-            // System is a compiler-owned base, not an importable class file.
-            continue;
-        }
-        let side = &class.header.schema.side;
-        let relative = inputs[id]
-            .0
-            .parent()
-            .unwrap_or(Path::new(""))
-            .join(parent)
-            .with_extension("mint");
-        let target = index
-            .resolve(parent, side)
-            .or_else(|| inputs.iter().position(|(p, _)| *p == relative));
-        let Some(target) = target else {
-            let present = index
-                .classes()
-                .iter()
-                .any(|entry| entry.schema.class_name.as_ref() == Some(parent));
-            let code = if present {
-                match side {
-                    Side::Shared => "MINT0903",
-                    Side::Server => "MINT0902",
-                    Side::Client => "MINT0901",
+    errors
+}
+
+/// Index a project, collecting every independent error instead of stopping at
+/// the first (Round 5 M3).
+///
+/// * Each file is parsed and checked on its own; a file that fails is left out
+///   and the others continue.
+/// * Each cross-file pass checks every class; a class that fails is skipped by
+///   the later passes, together with the classes that extend or compose it.
+/// * A whole-project pass (ownership order, component composition, interface
+///   implementations, import cycles) that fails ends indexing: the passes
+///   after it need its result.
+///
+/// `missing` names classes whose files could not even be read.
+pub fn index_project(
+    inputs: &[(PathBuf, String)],
+    default_side: Option<Side>,
+    plugins: &crate::plugins::PluginSet,
+    missing: &[String],
+) -> Result<(ProjectIndex, Vec<ParsedClass>)> {
+    let mut index = ProjectIndex::default();
+    let mut parsed = Vec::new();
+    let mut errors = Diagnostics::default();
+    // Positions in `inputs` of the files that parsed and were indexed.
+    let mut loaded = Vec::new();
+    // Names declared by files that did not load.
+    let mut poisoned = std::collections::BTreeSet::new();
+    for (position, (path, source)) in inputs.iter().enumerate() {
+        let outcome: Result<ParsedClass> = (|| {
+            let header =
+                crate::parser::parse_header_with_plugins(path, source, default_side, plugins)?;
+            let mut class = if header.kind == crate::parser::FileKind::Class {
+                skeleton::parse_class_with_plugins(path, source, default_side, plugins)?
+            } else if header.kind == crate::parser::FileKind::Interface {
+                let interface = crate::interface_file::parse(path, source)?;
+                let mut header = header;
+                header.schema.name = interface.name.clone();
+                header.schema.class_name = Some(interface.name);
+                for member in interface.members {
+                    if member.signal {
+                        header.schema.signals.push(crate::schema::Signal {
+                            name: member.name,
+                            params: member.params,
+                            line: member.span.line,
+                        });
+                    } else {
+                        header.schema.methods.push(crate::schema::Method {
+                            name: member.name,
+                            kind: MethodKind::Public,
+                            params: member.params,
+                            returns: member.returns,
+                            annotations: vec![],
+                            annotation_args: Default::default(),
+                            line: member.span.line,
+                            remote: None,
+                        });
+                    }
+                }
+                skeleton::ParsedClass {
+                    header,
+                    fields: vec![],
+                    functions: vec![],
+                    signal_ranges: vec![],
+                    passthrough: vec![],
+                    annotation_ranges: vec![],
+                    requirement_ranges: vec![],
                 }
             } else {
-                "MINT0202"
+                let data = crate::data_file::parse(path, source)?;
+                let mut header = header;
+                header.schema.name = data.name.clone();
+                header.schema.class_name = Some(data.name);
+                skeleton::ParsedClass {
+                    header,
+                    fields: vec![],
+                    functions: vec![],
+                    signal_ranges: vec![],
+                    passthrough: vec![],
+                    annotation_ranges: vec![],
+                    requirement_ranges: vec![],
+                }
             };
-            return Err(Diagnostic::error(
-                code,
-                &inputs[id].0,
-                &inputs[id].1,
-                Span::new(&inputs[id].1, 0, 0),
-                format!(
-                    "parent '{parent}' is not visible on the {} side",
-                    side.as_str()
-                ),
-                "choose a visible parent or correct the side annotation",
-            )
-            .into());
-        };
-        if parsed[target].header.schema.is_component() {
-            let tokens = crate::lexer::tokenize(&inputs[id].0, &inputs[id].1)?;
-            let span = tokens
-                .iter()
-                .find(|token| {
-                    !token.trivia
-                        && token.text == parent
-                        && token.span.start < class.header.member_offset
-                })
-                .map(|token| token.span.clone())
-                .unwrap_or_default();
-            return Err(Diagnostic::error(
-                "MINT1312",
-                &inputs[id].0,
-                &inputs[id].1,
-                span,
-                format!("Component '{}' cannot be subclassed", parent),
-                "use it with a use header instead of extends",
-            )
-            .into());
-        }
-        if parsed[target].header.schema.parent == "System" {
-            let tokens = crate::lexer::tokenize(&inputs[id].0, &inputs[id].1)?;
-            let span = tokens
-                .iter()
-                .find(|token| {
-                    !token.trivia
-                        && token.text == parent
-                        && token.span.start < class.header.member_offset
-                })
-                .map(|token| token.span.clone())
-                .unwrap_or_default();
-            return Err(Diagnostic::error(
-                "MINT1405",
-                &inputs[id].0,
-                &inputs[id].1,
-                span,
-                format!("System '{parent}' cannot be subclassed"),
-                "declare an independent System or share state through a separate System or signal",
-            )
-            .into());
-        }
-        if parsed[target].header.kind != crate::parser::FileKind::Class {
-            return Err(Diagnostic::error(
-                "MINT0202",
-                &inputs[id].0,
-                &inputs[id].1,
-                Span::new(&inputs[id].1, 0, 0),
-                format!("'{}' is a data module, not a class", parent),
-                "extend a class instead of an enum or struct",
-            )
-            .into());
-        }
-        if !side.sees(&index.classes()[target].schema.side) {
-            return Err(Diagnostic::error(
-                "MINT0903",
-                &inputs[id].0,
-                &inputs[id].1,
-                Span::new(&inputs[id].1, 0, 0),
-                format!(
-                    "parent '{parent}' is not visible on the {} side",
-                    side.as_str()
-                ),
-                "use a parent visible to this side",
-            )
-            .into());
-        }
-        index
-            .add_import(id, target)
-            .invariant("validated class indices and sides");
-    }
-    crate::interface_file::validate_implementations(inputs, &parsed, &mut index)?;
-    // Discover value-level class references using lexical scope information.
-    // Bodies that need the Mint prepass are deferred to the M2 parser gate.
-    for (id, class) in parsed.iter().enumerate() {
-        let schema = &class.header.schema;
-        let inherited = if matches!(schema.parent.as_str(), "Object" | "System" | "Component") {
-            None
-        } else {
-            let relative = inputs[id]
-                .0
-                .parent()
-                .unwrap_or(Path::new(""))
-                .join(&schema.parent)
-                .with_extension("mint");
-            index
-                .resolve(&schema.parent, &schema.side)
-                .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
-                .map(|parent| &parsed[parent].header.schema)
-        };
-        for function in &class.functions {
-            let file_locals =
-                crate::codegen::file_locals_before(class, &inputs[id].1, function.header.start);
-            let params = function
-                .params
-                .iter()
-                .map(|p| ParamSpec {
-                    name: p.name.clone(),
-                    source_location: None,
-                })
-                .collect::<Vec<_>>();
-            let original_body = &inputs[id].1[function.body.clone()];
-            let lowered = prepass::transform(
-                &inputs[id].0,
-                original_body,
-                &inputs[id].1,
-                function.body.start,
-            )?;
-            let body = format!("\n{}", lowered.text);
-            let lowered_tokens = crate::lexer::tokenize(&inputs[id].0, &lowered.text)?;
-            let words = lowered_tokens
-                .iter()
-                .filter(|token| !token.trivia && !token.text.is_empty())
-                .collect::<Vec<_>>();
-            if let Ok(references) = free_references(&body, &params, function.line) {
-                for reference in references {
-                    if schema.fields.iter().any(|f| f.name == reference.name)
-                        || schema
-                            .signals
-                            .iter()
-                            .any(|signal| signal.name == reference.name)
-                        || schema.methods.iter().any(|m| m.name == reference.name)
-                        || schema.requirements.iter().any(|r| r.name == reference.name)
-                        || composed_member(&index, &parsed, id, &reference.name)
-                        || inherited.is_some_and(|parent| {
-                            parent
-                                .signals
-                                .iter()
-                                .any(|signal| signal.name == reference.name)
-                                || parent
-                                    .fields
-                                    .iter()
-                                    .any(|field| !field.private && field.name == reference.name)
-                                || parent.methods.iter().any(|method| {
-                                    !matches!(method.kind, MethodKind::Private)
-                                        && method.name == reference.name
-                                })
-                        })
-                        || file_locals.contains(&reference.name)
-                        || crate::sides::is_service(&reference.name)
-                    {
-                        continue;
-                    }
-                    let target = if schema.is_system() && reference.name == schema.name {
-                        Some(id)
+            // Reject instance-only System headers before resolving the builtin base.
+            // Full System lowering is still separate; these checks prevent invalid
+            // programs from being mistaken for a missing parent in the meantime.
+            if class.header.schema.parent == "System" {
+                if class.header.pooled
+                    || !class.header.schema.tags.is_empty()
+                    || class.header.schema.dynamic_tags
+                    || !class.header.schema.tracked_tags.is_empty()
+                {
+                    let tokens = crate::lexer::tokenize(path, source)?;
+                    let (word, code, message) = if class.header.pooled {
+                        (
+                            "pooled",
+                            "MINT1401",
+                            "a System is a singleton and cannot be pooled",
+                        )
                     } else {
-                        index.resolve(&reference.name, &schema.side)
+                        (
+                            "tags",
+                            "MINT1402",
+                            "a System is a singleton and cannot have instance tags",
+                        )
                     };
-                    if let Some(target) = target {
-                        if parsed[target].header.schema.is_component() {
-                            let root = Span::at_line_column(
-                                &lowered.text,
-                                reference.location.line.saturating_sub(function.line).max(1),
-                                reference.location.column,
-                            )
-                            .start;
-                            if let Some(member) = system_instance_member(&words, root) {
-                                let start = function.body.start
-                                    + lowered.original_offset(member.span.start);
-                                return Err(Diagnostic::error(
-                                    "MINT1312",
-                                    &inputs[id].0,
-                                    &inputs[id].1,
-                                    Span::new(&inputs[id].1, start, start + member.text.len()),
-                                    "a Component cannot be constructed or destroyed directly",
-                                    "compose it with use and construct or destroy its host",
-                                )
-                                .into());
-                            }
-                        }
-                        if parsed[target].header.schema.is_system() {
-                            let root = Span::at_line_column(
-                                &lowered.text,
-                                reference.location.line.saturating_sub(function.line).max(1),
-                                reference.location.column,
-                            )
-                            .start;
-                            if let Some(member) = system_instance_member(&words, root) {
-                                let member_name = member.text.trim_matches(['\"', '\'']);
-                                let start = function.body.start
-                                    + lowered.original_offset(member.span.start);
-                                return Err(Diagnostic::error("MINT1409", &inputs[id].0, &inputs[id].1, Span::new(&inputs[id].1, start, start + member.text.len()), format!("a System has no '{member_name}' instance operation"), "use the System module directly; it is not constructed or destroyed").into());
-                            }
-                        }
-                        if id != target
-                            && schema.parent == "System"
-                            && function.name == "_init"
-                            && !function.handler
-                            && parsed[target].header.schema.parent == "System"
-                        {
-                            return Err(Diagnostic::error(
-                                "MINT1407",
-                                &inputs[id].0,
-                                &inputs[id].1,
-                                lowered.original_span(
-                                    &inputs[id].1,
-                                    function.body.start,
-                                    reference.location.line.saturating_sub(function.line).max(1),
-                                    reference.location.column,
-                                ),
-                                format!(
-                                    "System _init cannot reference System '{}'",
-                                    reference.name
-                                ),
-                                "move cross-System work to _ready, which runs in dependency order",
-                            )
-                            .into());
-                        }
-                        if id != target {
-                            index
-                                .add_value_import(id, target)
-                                .invariant("resolved visible class");
-                        }
-                    } else if index
-                        .classes()
+                    let span = tokens
                         .iter()
-                        .any(|c| c.schema.class_name.as_ref() == Some(&reference.name))
-                    {
-                        let code = match schema.side {
-                            Side::Shared => "MINT0903",
-                            Side::Server => "MINT0902",
-                            Side::Client => "MINT0901",
-                        };
+                        .find(|token| {
+                            !token.trivia
+                                && token.text == word
+                                && token.span.start < class.header.member_offset
+                        })
+                        .map(|token| token.span.clone())
+                        .unwrap_or_default();
+                    return Err(Diagnostic::error(
+                        code,
+                        path,
+                        source,
+                        span,
+                        message,
+                        "remove this instance-only header from the System",
+                    )
+                    .into());
+                }
+                if class.header.schema.side != Side::Server
+                    && let Some(handler) = class
+                        .functions
+                        .iter()
+                        .find(|f| f.handler && f.name == "Shutdown")
+                {
+                    return Err(Diagnostic::error(
+                        "MINT1403",
+                        path,
+                        source,
+                        Span::new(source, handler.header.start, handler.header.end),
+                        "System Shutdown runs on the server, not the client",
+                        "move the shutdown handler to a server System or remove it",
+                    )
+                    .into());
+                }
+            }
+            if class.header.schema.parent == "System" {
+                for (name, range) in class
+                    .fields
+                    .iter()
+                    .map(|field| (&field.name, &field.range))
+                    .chain(
+                        class
+                            .functions
+                            .iter()
+                            .filter(|function| !function.handler)
+                            .map(|function| (&function.name, &function.header)),
+                    )
+                {
+                    if matches!(name.as_str(), "new" | "Destroy") {
+                        let tokens = crate::lexer::tokenize(path, &source[range.clone()])?;
+                        let start = tokens
+                            .iter()
+                            .find(|token| !token.trivia && token.text == name)
+                            .map_or(range.start, |token| range.start + token.span.start);
                         return Err(Diagnostic::error(
-                            code,
-                            &inputs[id].0,
-                            &inputs[id].1,
+                            "MINT1409",
+                            path,
+                            source,
+                            Span::new(source, start, start + name.len()),
+                            format!("a System has no '{name}' instance operation"),
+                            "rename the member; Systems are module-level singletons",
+                        )
+                        .into());
+                    }
+                }
+                for function in &class.functions {
+                    let body = &source[function.body.clone()];
+                    let lowered = prepass::transform(path, body, source, function.body.start)?;
+                    let params = function
+                        .params
+                        .iter()
+                        .map(|parameter| ParamSpec {
+                            name: parameter.name.clone(),
+                            source_location: None,
+                        })
+                        .collect::<Vec<_>>();
+                    let wrapped = format!("\n{}", lowered.text);
+                    if let Ok(references) = free_references(&wrapped, &params, function.line)
+                        && let Some(reference) = references.iter().find(|r| r.name == "self")
+                    {
+                        return Err(Diagnostic::error(
+                            "MINT1404",
+                            path,
+                            source,
                             lowered.original_span(
-                                &inputs[id].1,
+                                source,
                                 function.body.start,
                                 reference.location.line.saturating_sub(function.line).max(1),
                                 reference.location.column,
                             ),
-                            format!(
-                                "class '{}' is not visible on the {} side",
-                                reference.name,
-                                schema.side.as_str()
-                            ),
-                            "move the reference to a compatible side or make the dependency shared",
+                            "a System has no implicit self",
+                            "use bare member names in a System",
                         )
                         .into());
                     }
                 }
             }
-        }
-    }
-    // Initializers and parameter defaults also execute in class modules and
-    // must contribute real dependency edges (including cycle detection).
-    for (id, class) in parsed.iter().enumerate() {
-        let schema = &class.header.schema;
-        let mut expressions: Vec<(&str, usize, usize)> = Vec::new();
-        for (field, metadata) in class.fields.iter().zip(&schema.fields) {
-            if let Some(value) = field.initializer.as_deref() {
-                let at =
-                    field.range.start + inputs[id].1[field.range.clone()].rfind(value).unwrap_or(0);
-                expressions.push((value, at, metadata.line));
-            }
-        }
-        for function in &class.functions {
-            let header = &inputs[id].1[function.header.clone()];
-            let mut offset = 0;
-            for parameter in &function.params {
-                if let Some(value) = parameter.default.as_deref() {
-                    let at = header[offset..]
-                        .find(value)
-                        .map(|n| n + offset)
-                        .unwrap_or(0);
-                    offset = at + value.len();
-                    expressions.push((value, function.header.start + at, function.line));
+            // The annotation is parsed now, but remains guarded until the binding
+            // constructor and lifecycle integration are implemented.
+            if class.header.schema.annotations.iter().any(|a| a == "bind") {
+                let span = class
+                    .header
+                    .annotation_ranges
+                    .iter()
+                    .find(|range| source[(*range).clone()].starts_with("@bind"))
+                    .map(|range| Span::new(source, range.start, range.end))
+                    .unwrap_or_default();
+                let schema = &class.header.schema;
+                let argument = schema.annotation_args["bind"].trim();
+                let problem = if !crate::config::valid_identifier(argument) {
+                    Some("@bind requires exactly one replicated class name")
+                } else if schema.side != Side::Client || !schema.explicit_side {
+                    Some("a binding view must explicitly declare @client")
+                } else if schema.is_system() || schema.is_component() {
+                    Some("a binding view must be an Object class")
+                } else if schema.parent != "Object" || !schema.components.is_empty() {
+                    Some("binding views currently require a root Object without components")
+                } else if class.header.pooled {
+                    Some("a binding view cannot be pooled")
+                } else if class
+                    .functions
+                    .iter()
+                    .any(|f| f.name == "_init" && !f.params.is_empty())
+                {
+                    Some("a binding view _init cannot take parameters")
+                } else if schema.fields.iter().any(|f| f.name == "target")
+                    || schema.methods.iter().any(|m| m.name == "target")
+                    || schema.signals.iter().any(|signal| signal.name == "target")
+                {
+                    Some("target is reserved for the binding replica")
+                } else {
+                    None
+                };
+                if let Some(problem) = problem {
+                    return Err(Diagnostic::error("MINT1501", path, source, span, problem, "use @client @bind(ReplicatedClass) on an unpooled Object with parameterless _init and no target member").into());
                 }
             }
-        }
-        for handler in class
-            .functions
-            .iter()
-            .filter(|function| function.handler && function.name.contains('.'))
-        {
-            let at = handler.header.start
-                + inputs[id].1[handler.header.clone()]
-                    .find(&handler.name)
-                    .unwrap_or(0);
-            expressions.push((&handler.name, at, handler.line));
-        }
-        for (expression, base, line) in expressions {
-            let file_locals = crate::codegen::file_locals_before(class, &inputs[id].1, base);
-            let lowered = prepass::transform(&inputs[id].0, expression, &inputs[id].1, base)?;
-            let body = format!("\nreturn {}", lowered.text);
-            let tokens = crate::lexer::tokenize(&inputs[id].0, &lowered.text)?;
-            let words = tokens
+            // Validate composition-specific prohibitions before parent resolution:
+            // the mixin base is compiler-owned and must not be mistaken for the
+            // unrelated tagged-instance plugin, nor own host-indexed wire fields.
+            if class.header.schema.parent == "Component" {
+                if class
+                    .header
+                    .schema
+                    .annotations
+                    .iter()
+                    .any(|a| a == "component")
+                {
+                    let tokens = crate::lexer::tokenize(path, source)?;
+                    let tokens: Vec<_> = tokens.iter().filter(|token| !token.trivia).collect();
+                    let span = tokens
+                        .windows(2)
+                        .find(|pair| pair[0].text == "@" && pair[1].text == "component")
+                        .map(|pair| Span::new(source, pair[0].span.start, pair[1].span.end))
+                        .unwrap_or_default();
+                    return Err(Diagnostic::error(
+                        "MINT1302",
+                        path,
+                        source,
+                        span,
+                        "a Component mixin cannot use @component tagged instance binding",
+                        "remove @component from the mixin and apply it to a normal host class instead",
+                    )
+                    .into());
+                }
+                if let Some(field) = class
+                    .header
+                    .schema
+                    .fields
+                    .iter()
+                    .find(|field| field.annotations.iter().any(|a| a == "replicated"))
+                {
+                    return Err(Diagnostic::error(
+                        "MINT1303", path, source, Span::line(source, field.line),
+                        format!("Component field '{}' cannot be @replicated", field.name),
+                        "put the replicated field on the host and mutate it through a requires func implemented by the host",
+                    ).into());
+                }
+            }
+            plugins.apply_fields(path, source, &mut class)?;
+            let tokens = crate::lexer::tokenize(path, source)?;
+            let tokens: Vec<_> = tokens.iter().filter(|token| !token.trivia).collect();
+            let declaration = class
+                .header
+                .schema
+                .class_name
+                .as_ref()
+                .and_then(|name| {
+                    tokens
+                        .windows(2)
+                        .find(|pair| {
+                            matches!(
+                                pair[0].text,
+                                "className" | "name" | "enum" | "struct" | "interface"
+                            ) && pair[1].text == name
+                                && !source[pair[0].span.end..pair[1].span.start].contains('\n')
+                        })
+                        .map(|pair| pair[1].span.clone())
+                })
+                .unwrap_or_else(|| Span::new(source, 0, 0));
+            let declares_remote = class
+                .header
+                .schema
+                .methods
                 .iter()
-                .filter(|token| !token.trivia && !token.text.is_empty())
-                .collect::<Vec<_>>();
-            if let Ok(references) = free_references(&body, &[], line) {
-                for reference in references {
-                    if crate::sides::is_service(&reference.name)
-                        || file_locals.contains(&reference.name)
-                        || schema.fields.iter().any(|f| f.name == reference.name)
-                        || schema.methods.iter().any(|m| m.name == reference.name)
-                        || schema.requirements.iter().any(|r| r.name == reference.name)
-                        || composed_member(&index, &parsed, id, &reference.name)
+                .any(|method| method.annotations.iter().any(|name| name == "remote"));
+            let index_of = index.insert(ProjectClass {
+                schema: class.header.schema.clone(),
+                source: source.clone(),
+                declaration,
+            })?;
+            if declares_remote {
+                // Recorded here, not after the IR is built: side resolution runs
+                // during indexing, and it is this flag that decides whether an
+                // opposite-side reference is a facade import or a side error.
+                index.mark_remote(index_of);
+            }
+            // Same rule for `@replicated`: the class generates `<Class>Replica.luau`
+            // for every side, so a client naming it must resolve through the facade
+            // rather than fail as an invisible class. Recorded at index time for the
+            // same reason as above.
+            let declares_replicated = class
+                .header
+                .schema
+                .fields
+                .iter()
+                .any(|field| field.annotations.iter().any(|name| name == "replicated"));
+            if declares_replicated {
+                index.mark_replica(index_of);
+            }
+            Ok(class)
+        })();
+        match outcome {
+            Ok(class) => {
+                parsed.push(class);
+                loaded.push(position);
+            }
+            Err(found) => {
+                errors.extend(found);
+                poisoned.extend(declared_names(path, source));
+            }
+        }
+    }
+    // A file that failed above is not in the index. The cross-file passes run
+    // on the files that did load; anything they report that only follows from
+    // a missing file is dropped at the end (`follows_from_missing`).
+    poisoned.extend(missing.iter().cloned());
+    poisoned.retain(|name| {
+        !index
+            .classes()
+            .iter()
+            .any(|class| class.schema.class_name.as_deref() == Some(name.as_str()))
+    });
+    let all_inputs = inputs;
+    let subset: Vec<(PathBuf, String)>;
+    let inputs: &[(PathBuf, String)] = if loaded.len() == inputs.len() {
+        inputs
+    } else {
+        subset = loaded.iter().map(|&at| all_inputs[at].clone()).collect();
+        &subset
+    };
+    let per_file_errors = errors.0.len();
+    // A class that reported an error in one pass is skipped by the later ones,
+    // and so is every class that extends or composes it: the later passes rely
+    // on what the earlier ones established for that class.
+    let mut failed = vec![false; parsed.len()];
+    'cross: {
+        // All classes are indexed now, so a binding may refer forward to its
+        // replicated server target. Keep valid views guarded until lowering exists.
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
+                continue;
+            }
+            let outcome: Result<()> = (|| {
+                let schema = &class.header.schema;
+                if !schema.annotations.iter().any(|a| a == "bind") {
+                    return Ok(());
+                }
+                let (path, source) = &inputs[id];
+                let span = class
+                    .header
+                    .annotation_ranges
+                    .iter()
+                    .find(|range| source[(*range).clone()].starts_with("@bind"))
+                    .map(|range| Span::new(source, range.start, range.end))
+                    .unwrap_or_default();
+                let target = schema.annotation_args["bind"].trim();
+                let target_id = index
+                    .classes()
+                    .iter()
+                    .enumerate()
+                    .find_map(|(target_id, item)| {
+                        (item.schema.class_name.as_deref() == Some(target)
+                            && item.schema.side == Side::Server
+                            && !item.schema.is_system()
+                            && index.has_replicas(target_id))
+                        .then_some(target_id)
+                    });
+                if target_id.is_none() {
+                    return Err(Diagnostic::error(
+                        "MINT1501",
+                        path,
+                        source,
+                        span,
+                        format!(
+                            "binding target '{}' is not a replicated server class",
+                            target
+                        ),
+                        "bind to a server Object class with replicated fields",
+                    )
+                    .into());
+                }
+                index
+                    .add_value_import(id, target_id.invariant("validated target"))
+                    .invariant("replica facade visible to client");
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
+            }
+        }
+        spread_failures(&parsed, &mut failed);
+        if let Err(found) = crate::owned::resolve(inputs, &mut parsed, &mut index) {
+            absorb_barrier(found, inputs, &failed, &mut errors);
+            break 'cross;
+        }
+        if let Err(found) = crate::component::resolve_uses(inputs, &parsed, &mut index) {
+            absorb_barrier(found, inputs, &failed, &mut errors);
+            break 'cross;
+        }
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
+                continue;
+            }
+            let outcome: Result<()> = (|| {
+                let parent = &class.header.schema.parent;
+                if parent == "Object" || parent == "System" || parent == "Component" {
+                    // System is a compiler-owned base, not an importable class file.
+                    return Ok(());
+                }
+                let side = &class.header.schema.side;
+                let relative = inputs[id]
+                    .0
+                    .parent()
+                    .unwrap_or(Path::new(""))
+                    .join(parent)
+                    .with_extension("mint");
+                let target = index
+                    .resolve(parent, side)
+                    .or_else(|| inputs.iter().position(|(p, _)| *p == relative));
+                let Some(target) = target else {
+                    let present = index
+                        .classes()
+                        .iter()
+                        .any(|entry| entry.schema.class_name.as_ref() == Some(parent));
+                    let code = if present {
+                        match side {
+                            Side::Shared => "MINT0903",
+                            Side::Server => "MINT0902",
+                            Side::Client => "MINT0901",
+                        }
+                    } else {
+                        "MINT0202"
+                    };
+                    return Err(Diagnostic::error(
+                        code,
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        Span::new(&inputs[id].1, 0, 0),
+                        format!(
+                            "parent '{parent}' is not visible on the {} side",
+                            side.as_str()
+                        ),
+                        "choose a visible parent or correct the side annotation",
+                    )
+                    .into());
+                };
+                if parsed[target].header.schema.is_component() {
+                    let tokens = crate::lexer::tokenize(&inputs[id].0, &inputs[id].1)?;
+                    let span = tokens
+                        .iter()
+                        .find(|token| {
+                            !token.trivia
+                                && token.text == parent
+                                && token.span.start < class.header.member_offset
+                        })
+                        .map(|token| token.span.clone())
+                        .unwrap_or_default();
+                    return Err(Diagnostic::error(
+                        "MINT1312",
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        span,
+                        format!("Component '{}' cannot be subclassed", parent),
+                        "use it with a use header instead of extends",
+                    )
+                    .into());
+                }
+                if parsed[target].header.schema.parent == "System" {
+                    let tokens = crate::lexer::tokenize(&inputs[id].0, &inputs[id].1)?;
+                    let span = tokens
+                        .iter()
+                        .find(|token| {
+                            !token.trivia
+                                && token.text == parent
+                                && token.span.start < class.header.member_offset
+                        })
+                        .map(|token| token.span.clone())
+                        .unwrap_or_default();
+                    return Err(Diagnostic::error(
+                        "MINT1405",
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        span,
+                        format!("System '{parent}' cannot be subclassed"),
+                        "declare an independent System or share state through a separate System or signal",
+                    )
+                    .into());
+                }
+                if parsed[target].header.kind != crate::parser::FileKind::Class {
+                    return Err(Diagnostic::error(
+                        "MINT0202",
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        Span::new(&inputs[id].1, 0, 0),
+                        format!("'{}' is a data module, not a class", parent),
+                        "extend a class instead of an enum or struct",
+                    )
+                    .into());
+                }
+                if !side.sees(&index.classes()[target].schema.side) {
+                    return Err(Diagnostic::error(
+                        "MINT0903",
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        Span::new(&inputs[id].1, 0, 0),
+                        format!(
+                            "parent '{parent}' is not visible on the {} side",
+                            side.as_str()
+                        ),
+                        "use a parent visible to this side",
+                    )
+                    .into());
+                }
+                index
+                    .add_import(id, target)
+                    .invariant("validated class indices and sides");
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
+            }
+        }
+        spread_failures(&parsed, &mut failed);
+        if let Err(found) =
+            crate::interface_file::validate_implementations(inputs, &parsed, &mut index)
+        {
+            absorb_barrier(found, inputs, &failed, &mut errors);
+            break 'cross;
+        }
+        // Discover value-level class references using lexical scope information.
+        // Bodies that need the Mint prepass are deferred to the M2 parser gate.
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
+                continue;
+            }
+            let outcome: Result<()> = (|| {
+                let schema = &class.header.schema;
+                let inherited =
+                    if matches!(schema.parent.as_str(), "Object" | "System" | "Component") {
+                        None
+                    } else {
+                        let relative = inputs[id]
+                            .0
+                            .parent()
+                            .unwrap_or(Path::new(""))
+                            .join(&schema.parent)
+                            .with_extension("mint");
+                        index
+                            .resolve(&schema.parent, &schema.side)
+                            .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
+                            .map(|parent| &parsed[parent].header.schema)
+                    };
+                for function in &class.functions {
+                    let file_locals = crate::codegen::file_locals_before(
+                        class,
+                        &inputs[id].1,
+                        function.header.start,
+                    );
+                    let params = function
+                        .params
+                        .iter()
+                        .map(|p| ParamSpec {
+                            name: p.name.clone(),
+                            source_location: None,
+                        })
+                        .collect::<Vec<_>>();
+                    let original_body = &inputs[id].1[function.body.clone()];
+                    let lowered = prepass::transform(
+                        &inputs[id].0,
+                        original_body,
+                        &inputs[id].1,
+                        function.body.start,
+                    )?;
+                    let body = format!("\n{}", lowered.text);
+                    let lowered_tokens = crate::lexer::tokenize(&inputs[id].0, &lowered.text)?;
+                    let words = lowered_tokens
+                        .iter()
+                        .filter(|token| !token.trivia && !token.text.is_empty())
+                        .collect::<Vec<_>>();
+                    if let Ok(references) = free_references(&body, &params, function.line) {
+                        for reference in references {
+                            if schema.fields.iter().any(|f| f.name == reference.name)
+                                || schema
+                                    .signals
+                                    .iter()
+                                    .any(|signal| signal.name == reference.name)
+                                || schema.methods.iter().any(|m| m.name == reference.name)
+                                || schema.requirements.iter().any(|r| r.name == reference.name)
+                                || composed_member(&index, &parsed, id, &reference.name)
+                                || inherited.is_some_and(|parent| {
+                                    parent
+                                        .signals
+                                        .iter()
+                                        .any(|signal| signal.name == reference.name)
+                                        || parent.fields.iter().any(|field| {
+                                            !field.private && field.name == reference.name
+                                        })
+                                        || parent.methods.iter().any(|method| {
+                                            !matches!(method.kind, MethodKind::Private)
+                                                && method.name == reference.name
+                                        })
+                                })
+                                || file_locals.contains(&reference.name)
+                                || crate::sides::is_service(&reference.name)
+                            {
+                                continue;
+                            }
+                            let target = if schema.is_system() && reference.name == schema.name {
+                                Some(id)
+                            } else {
+                                index.resolve(&reference.name, &schema.side)
+                            };
+                            if let Some(target) = target {
+                                if parsed[target].header.schema.is_component() {
+                                    let root = Span::at_line_column(
+                                        &lowered.text,
+                                        reference
+                                            .location
+                                            .line
+                                            .saturating_sub(function.line)
+                                            .max(1),
+                                        reference.location.column,
+                                    )
+                                    .start;
+                                    if let Some(member) = system_instance_member(&words, root) {
+                                        let start = function.body.start
+                                            + lowered.original_offset(member.span.start);
+                                        return Err(Diagnostic::error(
+                                            "MINT1312",
+                                            &inputs[id].0,
+                                            &inputs[id].1,
+                                            Span::new(&inputs[id].1, start, start + member.text.len()),
+                                            "a Component cannot be constructed or destroyed directly",
+                                            "compose it with use and construct or destroy its host",
+                                        )
+                                        .into());
+                                    }
+                                }
+                                if parsed[target].header.schema.is_system() {
+                                    let root = Span::at_line_column(
+                                        &lowered.text,
+                                        reference
+                                            .location
+                                            .line
+                                            .saturating_sub(function.line)
+                                            .max(1),
+                                        reference.location.column,
+                                    )
+                                    .start;
+                                    if let Some(member) = system_instance_member(&words, root) {
+                                        let member_name = member.text.trim_matches(['\"', '\'']);
+                                        let start = function.body.start
+                                            + lowered.original_offset(member.span.start);
+                                        return Err(Diagnostic::error("MINT1409", &inputs[id].0, &inputs[id].1, Span::new(&inputs[id].1, start, start + member.text.len()), format!("a System has no '{member_name}' instance operation"), "use the System module directly; it is not constructed or destroyed").into());
+                                    }
+                                }
+                                if id != target
+                                    && schema.parent == "System"
+                                    && function.name == "_init"
+                                    && !function.handler
+                                    && parsed[target].header.schema.parent == "System"
+                                {
+                                    return Err(Diagnostic::error(
+                                        "MINT1407",
+                                        &inputs[id].0,
+                                        &inputs[id].1,
+                                        lowered.original_span(
+                                            &inputs[id].1,
+                                            function.body.start,
+                                            reference.location.line.saturating_sub(function.line).max(1),
+                                            reference.location.column,
+                                        ),
+                                        format!(
+                                            "System _init cannot reference System '{}'",
+                                            reference.name
+                                        ),
+                                        "move cross-System work to _ready, which runs in dependency order",
+                                    )
+                                    .into());
+                                }
+                                if id != target {
+                                    index
+                                        .add_value_import(id, target)
+                                        .invariant("resolved visible class");
+                                }
+                            } else if index
+                                .classes()
+                                .iter()
+                                .any(|c| c.schema.class_name.as_ref() == Some(&reference.name))
+                            {
+                                let code = match schema.side {
+                                    Side::Shared => "MINT0903",
+                                    Side::Server => "MINT0902",
+                                    Side::Client => "MINT0901",
+                                };
+                                return Err(Diagnostic::error(
+                                    code,
+                                    &inputs[id].0,
+                                    &inputs[id].1,
+                                    lowered.original_span(
+                                        &inputs[id].1,
+                                        function.body.start,
+                                        reference.location.line.saturating_sub(function.line).max(1),
+                                        reference.location.column,
+                                    ),
+                                    format!(
+                                        "class '{}' is not visible on the {} side",
+                                        reference.name,
+                                        schema.side.as_str()
+                                    ),
+                                    "move the reference to a compatible side or make the dependency shared",
+                                )
+                                .into());
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
+            }
+        }
+        spread_failures(&parsed, &mut failed);
+        // Initializers and parameter defaults also execute in class modules and
+        // must contribute real dependency edges (including cycle detection).
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
+                continue;
+            }
+            let outcome: Result<()> = (|| {
+                let schema = &class.header.schema;
+                let mut expressions: Vec<(&str, usize, usize)> = Vec::new();
+                for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+                    if let Some(value) = field.initializer.as_deref() {
+                        let at = field.range.start
+                            + inputs[id].1[field.range.clone()].rfind(value).unwrap_or(0);
+                        expressions.push((value, at, metadata.line));
+                    }
+                }
+                for function in &class.functions {
+                    let header = &inputs[id].1[function.header.clone()];
+                    let mut offset = 0;
+                    for parameter in &function.params {
+                        if let Some(value) = parameter.default.as_deref() {
+                            let at = header[offset..]
+                                .find(value)
+                                .map(|n| n + offset)
+                                .unwrap_or(0);
+                            offset = at + value.len();
+                            expressions.push((value, function.header.start + at, function.line));
+                        }
+                    }
+                }
+                for handler in class
+                    .functions
+                    .iter()
+                    .filter(|function| function.handler && function.name.contains('.'))
+                {
+                    let at = handler.header.start
+                        + inputs[id].1[handler.header.clone()]
+                            .find(&handler.name)
+                            .unwrap_or(0);
+                    expressions.push((&handler.name, at, handler.line));
+                }
+                for (expression, base, line) in expressions {
+                    let file_locals =
+                        crate::codegen::file_locals_before(class, &inputs[id].1, base);
+                    let lowered =
+                        prepass::transform(&inputs[id].0, expression, &inputs[id].1, base)?;
+                    let body = format!("\nreturn {}", lowered.text);
+                    let tokens = crate::lexer::tokenize(&inputs[id].0, &lowered.text)?;
+                    let words = tokens
+                        .iter()
+                        .filter(|token| !token.trivia && !token.text.is_empty())
+                        .collect::<Vec<_>>();
+                    if let Ok(references) = free_references(&body, &[], line) {
+                        for reference in references {
+                            if crate::sides::is_service(&reference.name)
+                                || file_locals.contains(&reference.name)
+                                || schema.fields.iter().any(|f| f.name == reference.name)
+                                || schema.methods.iter().any(|m| m.name == reference.name)
+                                || schema.requirements.iter().any(|r| r.name == reference.name)
+                                || composed_member(&index, &parsed, id, &reference.name)
+                            {
+                                continue;
+                            }
+                            let target = if schema.is_system() && reference.name == schema.name {
+                                Some(id)
+                            } else {
+                                index.resolve(&reference.name, &schema.side)
+                            };
+                            if let Some(target) = target {
+                                if parsed[target].header.schema.is_component() {
+                                    let column = reference
+                                        .location
+                                        .column
+                                        .saturating_sub("return ".len())
+                                        .max(1);
+                                    let root = Span::at_line_column(&lowered.text, 1, column).start;
+                                    if let Some(member) = system_instance_member(&words, root) {
+                                        let start =
+                                            base + lowered.original_offset(member.span.start);
+                                        return Err(Diagnostic::error(
+                                            "MINT1312",
+                                            &inputs[id].0,
+                                            &inputs[id].1,
+                                            Span::new(&inputs[id].1, start, start + member.text.len()),
+                                            "a Component cannot be constructed or destroyed directly",
+                                            "compose it with use and construct or destroy its host",
+                                        )
+                                        .into());
+                                    }
+                                }
+                                if parsed[target].header.schema.is_system() {
+                                    let column = reference
+                                        .location
+                                        .column
+                                        .saturating_sub("return ".len())
+                                        .max(1);
+                                    let root = Span::at_line_column(&lowered.text, 1, column).start;
+                                    if let Some(member) = system_instance_member(&words, root) {
+                                        let start =
+                                            base + lowered.original_offset(member.span.start);
+                                        return Err(Diagnostic::error(
+                                            "MINT1409",
+                                            &inputs[id].0,
+                                            &inputs[id].1,
+                                            Span::new(
+                                                &inputs[id].1,
+                                                start,
+                                                start + member.text.len(),
+                                            ),
+                                            "a System has no new or Destroy instance operation",
+                                            "use the System module directly",
+                                        )
+                                        .into());
+                                    }
+                                }
+                                if id != target {
+                                    index
+                                        .add_value_import(id, target)
+                                        .invariant("resolved visible class");
+                                }
+                            } else if index
+                                .classes()
+                                .iter()
+                                .any(|c| c.schema.class_name.as_ref() == Some(&reference.name))
+                            {
+                                let code = match schema.side {
+                                    Side::Shared => "MINT0903",
+                                    Side::Server => "MINT0902",
+                                    Side::Client => "MINT0901",
+                                };
+                                let column = reference
+                                    .location
+                                    .column
+                                    .saturating_sub("return ".len())
+                                    .max(1);
+                                return Err(Diagnostic::error(
+                                    code,
+                                    &inputs[id].0,
+                                    &inputs[id].1,
+                                    lowered.original_span(&inputs[id].1, base, 1, column),
+                                    format!(
+                                        "class '{}' is not visible on the {} side",
+                                        reference.name,
+                                        schema.side.as_str()
+                                    ),
+                                    "move the reference to a compatible side or make the dependency shared",
+                                )
+                                .into());
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
+            }
+        }
+        spread_failures(&parsed, &mut failed);
+        // Top-level Luau locals and plain local functions may use project classes
+        // too; resolve their free names without scanning comments or table keys.
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
+                continue;
+            }
+            let outcome: Result<()> = (|| {
+                let schema = &class.header.schema;
+                let source = &inputs[id].1;
+                for range in &class.passthrough {
+                    let locals = crate::codegen::file_locals_before(class, source, range.start);
+                    let declaration = &source[range.clone()];
+                    let tokens = crate::lexer::tokenize(&inputs[id].0, declaration)?;
+                    let words = tokens
+                        .iter()
+                        .filter(|token| !token.trivia && !token.text.is_empty())
+                        .collect::<Vec<_>>();
+                    if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
+                        for reference in references {
+                            if locals.contains(&reference.name)
+                                || crate::sides::is_service(&reference.name)
+                                || schema.fields.iter().any(|f| f.name == reference.name)
+                                || schema.methods.iter().any(|m| m.name == reference.name)
+                                || schema.requirements.iter().any(|r| r.name == reference.name)
+                                || composed_member(&index, &parsed, id, &reference.name)
+                            {
+                                continue;
+                            }
+                            let target = if schema.is_system() && reference.name == schema.name {
+                                Some(id)
+                            } else {
+                                index.resolve(&reference.name, &schema.side)
+                            };
+                            if let Some(target) = target {
+                                if parsed[target].header.schema.is_component() {
+                                    let root = Span::at_line_column(
+                                        declaration,
+                                        reference.location.line.saturating_sub(1),
+                                        reference.location.column,
+                                    )
+                                    .start;
+                                    if let Some(member) = system_instance_member(&words, root) {
+                                        let start = range.start + member.span.start;
+                                        return Err(Diagnostic::error(
+                                            "MINT1312",
+                                            &inputs[id].0,
+                                            source,
+                                            Span::new(source, start, start + member.text.len()),
+                                            "a Component cannot be constructed or destroyed directly",
+                                            "compose it with use and construct or destroy its host",
+                                        )
+                                        .into());
+                                    }
+                                }
+                                if parsed[target].header.schema.is_system() {
+                                    let root = Span::at_line_column(
+                                        declaration,
+                                        reference.location.line.saturating_sub(1),
+                                        reference.location.column,
+                                    )
+                                    .start;
+                                    if let Some(member) = system_instance_member(&words, root) {
+                                        let start = range.start + member.span.start;
+                                        return Err(Diagnostic::error(
+                                            "MINT1409",
+                                            &inputs[id].0,
+                                            source,
+                                            Span::new(source, start, start + member.text.len()),
+                                            "a System has no new or Destroy instance operation",
+                                            "use the System module directly",
+                                        )
+                                        .into());
+                                    }
+                                }
+                                if id != target {
+                                    index
+                                        .add_value_import(id, target)
+                                        .invariant("resolved visible class");
+                                }
+                            } else if index.classes().iter().any(|entry| {
+                                entry.schema.class_name.as_ref() == Some(&reference.name)
+                            }) {
+                                let code = match schema.side {
+                                    Side::Shared => "MINT0903",
+                                    Side::Server => "MINT0902",
+                                    Side::Client => "MINT0901",
+                                };
+                                let local_span = Span::at_line_column(
+                                    declaration,
+                                    reference.location.line.saturating_sub(1),
+                                    reference.location.column,
+                                );
+                                let span = Span::new(
+                                    source,
+                                    range.start + local_span.start,
+                                    range.start + local_span.end,
+                                );
+                                return Err(Diagnostic::error(
+                                    code,
+                                    &inputs[id].0,
+                                    source,
+                                    span,
+                                    format!(
+                                        "class '{}' is not visible on the {} side",
+                                        reference.name,
+                                        schema.side.as_str()
+                                    ),
+                                    "move the reference to a compatible side or make the dependency shared",
+                                )
+                                .into());
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
+            }
+        }
+        spread_failures(&parsed, &mut failed);
+        // typeof contains value expressions. Resolve their free names using the
+        // same lexical collector as ordinary code, without rewriting the type.
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
+                continue;
+            }
+            let outcome: Result<()> = (|| {
+                let schema = &class.header.schema;
+                let source = &inputs[id].1;
+                let mut references: Vec<(String, usize)> = Vec::new();
+                let mut type_expression = |ty: &str, base: usize| {
+                    const PREFIX: &str = "type __MintType = ";
+                    let chunk = format!("{PREFIX}{ty}");
+                    if let Ok(found) = typeof_value_references(&chunk, &[]) {
+                        references.extend(found.into_iter().filter_map(|(name, offset)| {
+                            offset
+                                .checked_sub(PREFIX.len())
+                                .map(|offset| (name, base + offset))
+                        }));
+                    }
+                };
+                for (decl, field) in class.fields.iter().zip(&schema.fields) {
+                    if let Some(ty) = field.type_name.as_deref() {
+                        let at = source[decl.range.clone()]
+                            .find(ty)
+                            .map(|offset| decl.range.start + offset)
+                            .unwrap_or(decl.range.start);
+                        type_expression(ty, at);
+                    }
+                }
+                if !matches!(schema.parent.as_str(), "Object" | "System") {
+                    let relative = inputs[id]
+                        .0
+                        .parent()
+                        .unwrap_or(Path::new(""))
+                        .join(&schema.parent)
+                        .with_extension("mint");
+                    if let Some(parent) = index
+                        .resolve(&schema.parent, &schema.side)
+                        .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
+                    {
+                        for handler in class.functions.iter().filter(|function| function.handler) {
+                            if let Some(signal) = parsed[parent]
+                                .header
+                                .schema
+                                .signals
+                                .iter()
+                                .find(|signal| signal.name == handler.name)
+                            {
+                                for (param, original) in handler.params.iter().zip(&signal.params) {
+                                    if param.type_name.is_none()
+                                        && let Some(ty) = original.type_name.as_deref()
+                                    {
+                                        type_expression(ty, handler.header.start);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
+                    let Some(range) = range else { continue };
+                    let header = &source[range.clone()];
+                    let mut position = 0;
+                    for ty in signal.params.iter().filter_map(|p| p.type_name.as_deref()) {
+                        let at = header[position..]
+                            .find(ty)
+                            .map(|offset| position + offset)
+                            .unwrap_or(0);
+                        position = at + ty.len();
+                        type_expression(ty, range.start + at);
+                    }
+                }
+                for function in &class.functions {
+                    let header = &source[function.header.clone()];
+                    let mut position = 0;
+                    for ty in function
+                        .params
+                        .iter()
+                        .filter_map(|p| p.type_name.as_deref())
+                        .chain(function.returns.as_deref())
+                    {
+                        let at = header[position..]
+                            .find(ty)
+                            .map(|offset| position + offset)
+                            .unwrap_or(0);
+                        position = at + ty.len();
+                        type_expression(ty, function.header.start + at);
+                    }
+                }
+                for range in &class.passthrough {
+                    if let Ok(found) = typeof_value_references(&source[range.clone()], &[]) {
+                        references.extend(
+                            found
+                                .into_iter()
+                                .map(|(name, offset)| (name, range.start + offset)),
+                        );
+                    }
+                }
+                for function in &class.functions {
+                    let lowered = prepass::transform(
+                        &inputs[id].0,
+                        &source[function.body.clone()],
+                        source,
+                        function.body.start,
+                    )?;
+                    let params = function
+                        .params
+                        .iter()
+                        .map(|p| ParamSpec {
+                            name: p.name.clone(),
+                            source_location: None,
+                        })
+                        .collect::<Vec<_>>();
+                    if let Ok(found) = typeof_value_references(&lowered.text, &params) {
+                        references.extend(found.into_iter().map(|(name, offset)| {
+                            (name, function.body.start + lowered.original_offset(offset))
+                        }));
+                    }
+                }
+                for (name, offset) in references {
+                    let locals = crate::codegen::file_locals_before(class, source, offset);
+                    if locals.contains(&name)
+                        || schema.fields.iter().any(|f| f.name == name)
+                        || schema.methods.iter().any(|m| m.name == name)
                     {
                         continue;
                     }
-                    let target = if schema.is_system() && reference.name == schema.name {
-                        Some(id)
-                    } else {
-                        index.resolve(&reference.name, &schema.side)
-                    };
-                    if let Some(target) = target {
-                        if parsed[target].header.schema.is_component() {
-                            let column = reference
-                                .location
-                                .column
-                                .saturating_sub("return ".len())
-                                .max(1);
-                            let root = Span::at_line_column(&lowered.text, 1, column).start;
-                            if let Some(member) = system_instance_member(&words, root) {
-                                let start = base + lowered.original_offset(member.span.start);
-                                return Err(Diagnostic::error(
-                                    "MINT1312",
-                                    &inputs[id].0,
-                                    &inputs[id].1,
-                                    Span::new(&inputs[id].1, start, start + member.text.len()),
-                                    "a Component cannot be constructed or destroyed directly",
-                                    "compose it with use and construct or destroy its host",
-                                )
-                                .into());
-                            }
-                        }
-                        if parsed[target].header.schema.is_system() {
-                            let column = reference
-                                .location
-                                .column
-                                .saturating_sub("return ".len())
-                                .max(1);
-                            let root = Span::at_line_column(&lowered.text, 1, column).start;
-                            if let Some(member) = system_instance_member(&words, root) {
-                                let start = base + lowered.original_offset(member.span.start);
-                                return Err(Diagnostic::error(
-                                    "MINT1409",
-                                    &inputs[id].0,
-                                    &inputs[id].1,
-                                    Span::new(&inputs[id].1, start, start + member.text.len()),
-                                    "a System has no new or Destroy instance operation",
-                                    "use the System module directly",
-                                )
-                                .into());
-                            }
-                        }
+                    if let Some(target) = index.resolve(&name, &schema.side) {
                         if id != target {
                             index
                                 .add_value_import(id, target)
@@ -820,26 +1388,20 @@ pub fn index_sources_with_plugins(
                     } else if index
                         .classes()
                         .iter()
-                        .any(|c| c.schema.class_name.as_ref() == Some(&reference.name))
+                        .any(|entry| entry.schema.class_name.as_ref() == Some(&name))
                     {
                         let code = match schema.side {
                             Side::Shared => "MINT0903",
                             Side::Server => "MINT0902",
                             Side::Client => "MINT0901",
                         };
-                        let column = reference
-                            .location
-                            .column
-                            .saturating_sub("return ".len())
-                            .max(1);
                         return Err(Diagnostic::error(
                             code,
                             &inputs[id].0,
-                            &inputs[id].1,
-                            lowered.original_span(&inputs[id].1, base, 1, column),
+                            source,
+                            Span::new(source, offset, offset + name.len()),
                             format!(
-                                "class '{}' is not visible on the {} side",
-                                reference.name,
+                                "class '{name}' is not visible on the {} side",
                                 schema.side.as_str()
                             ),
                             "move the reference to a compatible side or make the dependency shared",
@@ -847,84 +1409,194 @@ pub fn index_sources_with_plugins(
                         .into());
                     }
                 }
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
             }
         }
-    }
-    // Top-level Luau locals and plain local functions may use project classes
-    // too; resolve their free names without scanning comments or table keys.
-    for (id, class) in parsed.iter().enumerate() {
-        let schema = &class.header.schema;
-        let source = &inputs[id].1;
-        for range in &class.passthrough {
-            let locals = crate::codegen::file_locals_before(class, source, range.start);
-            let declaration = &source[range.clone()];
-            let tokens = crate::lexer::tokenize(&inputs[id].0, declaration)?;
-            let words = tokens
-                .iter()
-                .filter(|token| !token.trivia && !token.text.is_empty())
-                .collect::<Vec<_>>();
-            if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
-                for reference in references {
-                    if locals.contains(&reference.name)
-                        || crate::sides::is_service(&reference.name)
-                        || schema.fields.iter().any(|f| f.name == reference.name)
-                        || schema.methods.iter().any(|m| m.name == reference.name)
-                        || schema.requirements.iter().any(|r| r.name == reference.name)
-                        || composed_member(&index, &parsed, id, &reference.name)
+        spread_failures(&parsed, &mut failed);
+        // Type positions are a separate namespace from values. Traverse parsed
+        // Luau type nodes rather than scanning text (which mistakes table keys,
+        // generic binders and member names for classes).
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
+                continue;
+            }
+            let outcome: Result<()> = (|| {
+                let schema = &class.header.schema;
+                let source = &inputs[id].1;
+                let locals = crate::codegen::file_locals(class, source);
+                let aliases = crate::codegen::file_type_aliases(class, source);
+                let mut refs: Vec<(crate::body::TypeReference, usize)> = Vec::new();
+                let mut type_expression = |ty: &str, base: usize| {
+                    const PREFIX: &str = "type __MintType = ";
+                    let chunk = format!("{PREFIX}{ty}");
+                    if let Some(found) = type_references(&chunk) {
+                        refs.extend(found.into_iter().filter_map(|mut reference| {
+                            reference.offset = reference.offset.checked_sub(PREFIX.len())?;
+                            Some((reference, base))
+                        }));
+                    }
+                };
+                if class.header.kind == crate::parser::FileKind::Interface {
+                    for ty in schema
+                        .methods
+                        .iter()
+                        .flat_map(|method| {
+                            method
+                                .params
+                                .iter()
+                                .filter_map(|param| param.type_name.as_deref())
+                                .chain(method.returns.as_deref())
+                        })
+                        .chain(schema.signals.iter().flat_map(|signal| {
+                            signal
+                                .params
+                                .iter()
+                                .filter_map(|param| param.type_name.as_deref())
+                        }))
                     {
+                        type_expression(ty, source.find(ty).unwrap_or(0));
+                    }
+                }
+                for (decl, field) in class.fields.iter().zip(&schema.fields) {
+                    if let Some(ty) = field.type_name.as_deref() {
+                        let at = source[decl.range.clone()]
+                            .find(ty)
+                            .map(|offset| decl.range.start + offset)
+                            .unwrap_or(decl.range.start);
+                        type_expression(ty, at);
+                    }
+                }
+                if !matches!(schema.parent.as_str(), "Object" | "System") {
+                    let relative = inputs[id]
+                        .0
+                        .parent()
+                        .unwrap_or(Path::new(""))
+                        .join(&schema.parent)
+                        .with_extension("mint");
+                    if let Some(parent) = index
+                        .resolve(&schema.parent, &schema.side)
+                        .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
+                    {
+                        for handler in class.functions.iter().filter(|function| function.handler) {
+                            if let Some(signal) = parsed[parent]
+                                .header
+                                .schema
+                                .signals
+                                .iter()
+                                .find(|signal| signal.name == handler.name)
+                            {
+                                for (param, original) in handler.params.iter().zip(&signal.params) {
+                                    if param.type_name.is_none()
+                                        && let Some(ty) = original.type_name.as_deref()
+                                    {
+                                        type_expression(ty, handler.header.start);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
+                    let Some(range) = range else { continue };
+                    let header = &source[range.clone()];
+                    let mut position = 0;
+                    for ty in signal.params.iter().filter_map(|p| p.type_name.as_deref()) {
+                        let at = header[position..]
+                            .find(ty)
+                            .map(|offset| position + offset)
+                            .unwrap_or(0);
+                        position = at + ty.len();
+                        type_expression(ty, range.start + at);
+                    }
+                }
+                for function in &class.functions {
+                    let header = &source[function.header.clone()];
+                    let mut position = 0;
+                    for ty in function
+                        .params
+                        .iter()
+                        .filter_map(|p| p.type_name.as_deref())
+                        .chain(function.returns.as_deref())
+                    {
+                        let at = header[position..]
+                            .find(ty)
+                            .map(|offset| position + offset)
+                            .unwrap_or(0);
+                        position = at + ty.len();
+                        type_expression(ty, function.header.start + at);
+                    }
+                }
+                for passthrough in &class.passthrough {
+                    if let Some(found) = type_references(&source[passthrough.clone()]) {
+                        refs.extend(
+                            found
+                                .into_iter()
+                                .map(|reference| (reference, passthrough.start)),
+                        );
+                    }
+                }
+                for function in &class.functions {
+                    let lowered = prepass::transform(
+                        &inputs[id].0,
+                        &source[function.body.clone()],
+                        source,
+                        function.body.start,
+                    )?;
+                    const PREFIX: &str = "local function __mint_type_body()\n";
+                    let chunk = format!("{PREFIX}{}\nend", lowered.text);
+                    if let Some(found) = type_references(&chunk) {
+                        refs.extend(found.into_iter().filter_map(|mut reference| {
+                            let offset = reference.offset.checked_sub(PREFIX.len())?;
+                            reference.offset = lowered.original_offset(offset);
+                            Some((reference, function.body.start))
+                        }));
+                    }
+                }
+                for (reference, base) in refs {
+                    if aliases.contains(&reference.name) {
                         continue;
                     }
-                    let target = if schema.is_system() && reference.name == schema.name {
-                        Some(id)
-                    } else {
-                        index.resolve(&reference.name, &schema.side)
-                    };
-                    if let Some(target) = target {
-                        if parsed[target].header.schema.is_component() {
-                            let root = Span::at_line_column(
-                                declaration,
-                                reference.location.line.saturating_sub(1),
-                                reference.location.column,
+                    if locals.contains(&reference.name) && reference.module_qualified {
+                        continue;
+                    }
+                    let span = Span::new(
+                        source,
+                        (base + reference.offset).min(source.len()),
+                        (base + reference.offset + reference.name.len()).min(source.len()),
+                    );
+                    if let Some(target) = index.resolve(&reference.name, &schema.side) {
+                        if id == target {
+                            continue;
+                        }
+                        if locals.contains(&reference.name) {
+                            return Err(Diagnostic::error("MINT0311", &inputs[id].0, source, span, format!("type '{}' conflicts with a file-local value needed for its class import", reference.name), "rename the file-local value or declare your own type alias").into());
+                        }
+                        // A class reachable only through its facade has no type here:
+                        // the facade exports stubs, not the class. Using it as a type is
+                        // a mistake even though a *value* reference to it would resolve.
+                        if index.has_remotes(target)
+                            && !schema.side.sees(&parsed[target].header.schema.side)
+                        {
+                            return Err(Diagnostic::error(
+                                "MINT1011",
+                                &inputs[id].0,
+                                source,
+                                span,
+                                format!(
+                                    "class '{}' is not visible on this side; only its @remote functions are callable",
+                                    reference.name
+                                ),
+                                "call a remote instead, or move the shared type into a shared module",
                             )
-                            .start;
-                            if let Some(member) = system_instance_member(&words, root) {
-                                let start = range.start + member.span.start;
-                                return Err(Diagnostic::error(
-                                    "MINT1312",
-                                    &inputs[id].0,
-                                    source,
-                                    Span::new(source, start, start + member.text.len()),
-                                    "a Component cannot be constructed or destroyed directly",
-                                    "compose it with use and construct or destroy its host",
-                                )
-                                .into());
-                            }
+                            .into());
                         }
-                        if parsed[target].header.schema.is_system() {
-                            let root = Span::at_line_column(
-                                declaration,
-                                reference.location.line.saturating_sub(1),
-                                reference.location.column,
-                            )
-                            .start;
-                            if let Some(member) = system_instance_member(&words, root) {
-                                let start = range.start + member.span.start;
-                                return Err(Diagnostic::error(
-                                    "MINT1409",
-                                    &inputs[id].0,
-                                    source,
-                                    Span::new(source, start, start + member.text.len()),
-                                    "a System has no new or Destroy instance operation",
-                                    "use the System module directly",
-                                )
-                                .into());
-                            }
-                        }
-                        if id != target {
-                            index
-                                .add_value_import(id, target)
-                                .invariant("resolved visible class");
-                        }
+                        index
+                            .add_value_import(id, target)
+                            .invariant("resolved visible class");
                     } else if index
                         .classes()
                         .iter()
@@ -935,16 +1607,6 @@ pub fn index_sources_with_plugins(
                             Side::Server => "MINT0902",
                             Side::Client => "MINT0901",
                         };
-                        let local_span = Span::at_line_column(
-                            declaration,
-                            reference.location.line.saturating_sub(1),
-                            reference.location.column,
-                        );
-                        let span = Span::new(
-                            source,
-                            range.start + local_span.start,
-                            range.start + local_span.end,
-                        );
                         return Err(Diagnostic::error(
                             code,
                             &inputs[id].0,
@@ -960,1031 +1622,770 @@ pub fn index_sources_with_plugins(
                         .into());
                     }
                 }
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
             }
         }
-    }
-    // typeof contains value expressions. Resolve their free names using the
-    // same lexical collector as ordinary code, without rewriting the type.
-    for (id, class) in parsed.iter().enumerate() {
-        let schema = &class.header.schema;
-        let source = &inputs[id].1;
-        let mut references: Vec<(String, usize)> = Vec::new();
-        let mut type_expression = |ty: &str, base: usize| {
-            const PREFIX: &str = "type __MintType = ";
-            let chunk = format!("{PREFIX}{ty}");
-            if let Ok(found) = typeof_value_references(&chunk, &[]) {
-                references.extend(found.into_iter().filter_map(|(name, offset)| {
-                    offset
-                        .checked_sub(PREFIX.len())
-                        .map(|offset| (name, base + offset))
-                }));
-            }
-        };
-        for (decl, field) in class.fields.iter().zip(&schema.fields) {
-            if let Some(ty) = field.type_name.as_deref() {
-                let at = source[decl.range.clone()]
-                    .find(ty)
-                    .map(|offset| decl.range.start + offset)
-                    .unwrap_or(decl.range.start);
-                type_expression(ty, at);
-            }
-        }
-        if !matches!(schema.parent.as_str(), "Object" | "System") {
-            let relative = inputs[id]
-                .0
-                .parent()
-                .unwrap_or(Path::new(""))
-                .join(&schema.parent)
-                .with_extension("mint");
-            if let Some(parent) = index
-                .resolve(&schema.parent, &schema.side)
-                .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
-            {
-                for handler in class.functions.iter().filter(|function| function.handler) {
-                    if let Some(signal) = parsed[parent]
-                        .header
-                        .schema
-                        .signals
-                        .iter()
-                        .find(|signal| signal.name == handler.name)
-                    {
-                        for (param, original) in handler.params.iter().zip(&signal.params) {
-                            if param.type_name.is_none()
-                                && let Some(ty) = original.type_name.as_deref()
-                            {
-                                type_expression(ty, handler.header.start);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
-            let Some(range) = range else { continue };
-            let header = &source[range.clone()];
-            let mut position = 0;
-            for ty in signal.params.iter().filter_map(|p| p.type_name.as_deref()) {
-                let at = header[position..]
-                    .find(ty)
-                    .map(|offset| position + offset)
-                    .unwrap_or(0);
-                position = at + ty.len();
-                type_expression(ty, range.start + at);
-            }
-        }
-        for function in &class.functions {
-            let header = &source[function.header.clone()];
-            let mut position = 0;
-            for ty in function
-                .params
-                .iter()
-                .filter_map(|p| p.type_name.as_deref())
-                .chain(function.returns.as_deref())
-            {
-                let at = header[position..]
-                    .find(ty)
-                    .map(|offset| position + offset)
-                    .unwrap_or(0);
-                position = at + ty.len();
-                type_expression(ty, function.header.start + at);
-            }
-        }
-        for range in &class.passthrough {
-            if let Ok(found) = typeof_value_references(&source[range.clone()], &[]) {
-                references.extend(
-                    found
-                        .into_iter()
-                        .map(|(name, offset)| (name, range.start + offset)),
-                );
-            }
-        }
-        for function in &class.functions {
-            let lowered = prepass::transform(
-                &inputs[id].0,
-                &source[function.body.clone()],
-                source,
-                function.body.start,
-            )?;
-            let params = function
-                .params
-                .iter()
-                .map(|p| ParamSpec {
-                    name: p.name.clone(),
-                    source_location: None,
-                })
-                .collect::<Vec<_>>();
-            if let Ok(found) = typeof_value_references(&lowered.text, &params) {
-                references.extend(found.into_iter().map(|(name, offset)| {
-                    (name, function.body.start + lowered.original_offset(offset))
-                }));
-            }
-        }
-        for (name, offset) in references {
-            let locals = crate::codegen::file_locals_before(class, source, offset);
-            if locals.contains(&name)
-                || schema.fields.iter().any(|f| f.name == name)
-                || schema.methods.iter().any(|m| m.name == name)
-            {
+        spread_failures(&parsed, &mut failed);
+        // Infer service dependencies from unbound value references, plus explicit
+        // service declarations. Data is provisional and must be Studio-verified.
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
                 continue;
             }
-            if let Some(target) = index.resolve(&name, &schema.side) {
-                if id != target {
-                    index
-                        .add_value_import(id, target)
-                        .invariant("resolved visible class");
-                }
-            } else if index
-                .classes()
-                .iter()
-                .any(|entry| entry.schema.class_name.as_ref() == Some(&name))
-            {
-                let code = match schema.side {
-                    Side::Shared => "MINT0903",
-                    Side::Server => "MINT0902",
-                    Side::Client => "MINT0901",
-                };
-                return Err(Diagnostic::error(
-                    code,
-                    &inputs[id].0,
-                    source,
-                    Span::new(source, offset, offset + name.len()),
-                    format!(
-                        "class '{name}' is not visible on the {} side",
-                        schema.side.as_str()
-                    ),
-                    "move the reference to a compatible side or make the dependency shared",
-                )
-                .into());
-            }
-        }
-    }
-    // Type positions are a separate namespace from values. Traverse parsed
-    // Luau type nodes rather than scanning text (which mistakes table keys,
-    // generic binders and member names for classes).
-    for (id, class) in parsed.iter().enumerate() {
-        let schema = &class.header.schema;
-        let source = &inputs[id].1;
-        let locals = crate::codegen::file_locals(class, source);
-        let aliases = crate::codegen::file_type_aliases(class, source);
-        let mut refs: Vec<(crate::body::TypeReference, usize)> = Vec::new();
-        let mut type_expression = |ty: &str, base: usize| {
-            const PREFIX: &str = "type __MintType = ";
-            let chunk = format!("{PREFIX}{ty}");
-            if let Some(found) = type_references(&chunk) {
-                refs.extend(found.into_iter().filter_map(|mut reference| {
-                    reference.offset = reference.offset.checked_sub(PREFIX.len())?;
-                    Some((reference, base))
-                }));
-            }
-        };
-        if class.header.kind == crate::parser::FileKind::Interface {
-            for ty in schema
-                .methods
-                .iter()
-                .flat_map(|method| {
-                    method
-                        .params
-                        .iter()
-                        .filter_map(|param| param.type_name.as_deref())
-                        .chain(method.returns.as_deref())
-                })
-                .chain(schema.signals.iter().flat_map(|signal| {
-                    signal
-                        .params
-                        .iter()
-                        .filter_map(|param| param.type_name.as_deref())
-                }))
-            {
-                type_expression(ty, source.find(ty).unwrap_or(0));
-            }
-        }
-        for (decl, field) in class.fields.iter().zip(&schema.fields) {
-            if let Some(ty) = field.type_name.as_deref() {
-                let at = source[decl.range.clone()]
-                    .find(ty)
-                    .map(|offset| decl.range.start + offset)
-                    .unwrap_or(decl.range.start);
-                type_expression(ty, at);
-            }
-        }
-        if !matches!(schema.parent.as_str(), "Object" | "System") {
-            let relative = inputs[id]
-                .0
-                .parent()
-                .unwrap_or(Path::new(""))
-                .join(&schema.parent)
-                .with_extension("mint");
-            if let Some(parent) = index
-                .resolve(&schema.parent, &schema.side)
-                .or_else(|| inputs.iter().position(|(path, _)| *path == relative))
-            {
-                for handler in class.functions.iter().filter(|function| function.handler) {
-                    if let Some(signal) = parsed[parent]
-                        .header
-                        .schema
-                        .signals
-                        .iter()
-                        .find(|signal| signal.name == handler.name)
-                    {
-                        for (param, original) in handler.params.iter().zip(&signal.params) {
-                            if param.type_name.is_none()
-                                && let Some(ty) = original.type_name.as_deref()
-                            {
-                                type_expression(ty, handler.header.start);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        for (signal, range) in schema.signals.iter().zip(&class.signal_ranges) {
-            let Some(range) = range else { continue };
-            let header = &source[range.clone()];
-            let mut position = 0;
-            for ty in signal.params.iter().filter_map(|p| p.type_name.as_deref()) {
-                let at = header[position..]
-                    .find(ty)
-                    .map(|offset| position + offset)
-                    .unwrap_or(0);
-                position = at + ty.len();
-                type_expression(ty, range.start + at);
-            }
-        }
-        for function in &class.functions {
-            let header = &source[function.header.clone()];
-            let mut position = 0;
-            for ty in function
-                .params
-                .iter()
-                .filter_map(|p| p.type_name.as_deref())
-                .chain(function.returns.as_deref())
-            {
-                let at = header[position..]
-                    .find(ty)
-                    .map(|offset| position + offset)
-                    .unwrap_or(0);
-                position = at + ty.len();
-                type_expression(ty, function.header.start + at);
-            }
-        }
-        for passthrough in &class.passthrough {
-            if let Some(found) = type_references(&source[passthrough.clone()]) {
-                refs.extend(
-                    found
-                        .into_iter()
-                        .map(|reference| (reference, passthrough.start)),
-                );
-            }
-        }
-        for function in &class.functions {
-            let lowered = prepass::transform(
-                &inputs[id].0,
-                &source[function.body.clone()],
-                source,
-                function.body.start,
-            )?;
-            const PREFIX: &str = "local function __mint_type_body()\n";
-            let chunk = format!("{PREFIX}{}\nend", lowered.text);
-            if let Some(found) = type_references(&chunk) {
-                refs.extend(found.into_iter().filter_map(|mut reference| {
-                    let offset = reference.offset.checked_sub(PREFIX.len())?;
-                    reference.offset = lowered.original_offset(offset);
-                    Some((reference, function.body.start))
-                }));
-            }
-        }
-        for (reference, base) in refs {
-            if aliases.contains(&reference.name) {
-                continue;
-            }
-            if locals.contains(&reference.name) && reference.module_qualified {
-                continue;
-            }
-            let span = Span::new(
-                source,
-                (base + reference.offset).min(source.len()),
-                (base + reference.offset + reference.name.len()).min(source.len()),
-            );
-            if let Some(target) = index.resolve(&reference.name, &schema.side) {
-                if id == target {
-                    continue;
-                }
-                if locals.contains(&reference.name) {
-                    return Err(Diagnostic::error("MINT0311", &inputs[id].0, source, span, format!("type '{}' conflicts with a file-local value needed for its class import", reference.name), "rename the file-local value or declare your own type alias").into());
-                }
-                // A class reachable only through its facade has no type here:
-                // the facade exports stubs, not the class. Using it as a type is
-                // a mistake even though a *value* reference to it would resolve.
-                if index.has_remotes(target)
-                    && !schema.side.sees(&parsed[target].header.schema.side)
-                {
-                    return Err(Diagnostic::error(
-                        "MINT1011",
-                        &inputs[id].0,
-                        source,
-                        span,
-                        format!(
-                            "class '{}' is not visible on this side; only its @remote functions are callable",
-                            reference.name
-                        ),
-                        "call a remote instead, or move the shared type into a shared module",
-                    )
-                    .into());
-                }
-                index
-                    .add_value_import(id, target)
-                    .invariant("resolved visible class");
-            } else if index
-                .classes()
-                .iter()
-                .any(|entry| entry.schema.class_name.as_ref() == Some(&reference.name))
-            {
-                let code = match schema.side {
-                    Side::Shared => "MINT0903",
-                    Side::Server => "MINT0902",
-                    Side::Client => "MINT0901",
-                };
-                return Err(Diagnostic::error(
-                    code,
-                    &inputs[id].0,
-                    source,
-                    span,
-                    format!(
-                        "class '{}' is not visible on the {} side",
-                        reference.name,
-                        schema.side.as_str()
-                    ),
-                    "move the reference to a compatible side or make the dependency shared",
-                )
-                .into());
-            }
-        }
-    }
-    // Infer service dependencies from unbound value references, plus explicit
-    // service declarations. Data is provisional and must be Studio-verified.
-    for (id, class) in parsed.iter().enumerate() {
-        let schema = &class.header.schema;
-        let source = &inputs[id].1;
-        let locals = crate::codegen::file_locals(class, source);
-        let mut candidates: Vec<(String, Span)> = Vec::new();
-        let mut event_candidates: Vec<(String, Span)> = Vec::new();
-        let mut direct_candidates: Vec<(String, Span)> = Vec::new();
-        for name in &class.header.services {
-            let at = source.find(name).unwrap_or(0);
-            let span = Span::new(source, at, at + name.len());
-            if !crate::sides::is_service(name) {
-                return Err(Diagnostic::error(
-                    "MINT0320",
-                    &inputs[id].0,
-                    source,
-                    span,
-                    format!("unknown Roblox service '{name}'"),
-                    "use a service listed in data/services.json",
-                )
-                .into());
-            }
-            if locals.contains(name) {
-                return Err(Diagnostic::error(
-                    "MINT0311",
-                    &inputs[id].0,
-                    source,
-                    span,
-                    format!("service '{name}' conflicts with a file-local binding"),
-                    "rename the local or remove the explicit service declaration",
-                )
-                .into());
-            }
-            candidates.push((name.clone(), span));
-        }
-        for function in &class.functions {
-            let locals = crate::codegen::file_locals_before(class, source, function.header.start);
-            let game_is_file_local = locals.iter().any(|name| name == "game")
-                || schema.fields.iter().any(|field| field.name == "game")
-                || schema.methods.iter().any(|method| method.name == "game");
-            let original = &source[function.body.clone()];
-            let lowered = prepass::transform(&inputs[id].0, original, source, function.body.start)?;
-            let params = function
-                .params
-                .iter()
-                .map(|p| ParamSpec {
-                    name: p.name.clone(),
-                    source_location: None,
-                })
-                .collect::<Vec<_>>();
-            let body = format!("\n{}", lowered.text);
-            if let Ok(refs) = event_references(&body, &params, function.line) {
-                for reference in refs {
-                    if locals.contains(&reference.receiver)
-                        || schema.fields.iter().any(|f| f.name == reference.receiver)
-                        || schema.methods.iter().any(|m| m.name == reference.receiver)
-                    {
-                        continue;
-                    }
-                    let span = lowered.original_span(
-                        source,
-                        function.body.start,
-                        reference.location.line.saturating_sub(function.line).max(1),
-                        reference.location.column,
-                    );
-                    event_candidates.push((reference.name, span));
-                }
-            }
-            if !game_is_file_local
-                && let Ok(refs) = direct_service_references(&body, &params, function.line)
-            {
-                for reference in refs {
-                    let span = lowered.original_span(
-                        source,
-                        function.body.start,
-                        reference.location.line.saturating_sub(function.line).max(1),
-                        reference.location.column,
-                    );
-                    direct_candidates.push((reference.name, span));
-                }
-            }
-            if let Ok(refs) = free_references(&body, &params, function.line) {
-                for reference in refs {
-                    if crate::sides::is_service(&reference.name)
-                        && !locals.contains(&reference.name)
-                        && !schema.fields.iter().any(|f| f.name == reference.name)
-                        && !schema
-                            .signals
-                            .iter()
-                            .any(|signal| signal.name == reference.name)
-                        && !schema.methods.iter().any(|m| m.name == reference.name)
-                    {
-                        let span = lowered.original_span(
-                            source,
-                            function.body.start,
-                            reference.location.line.saturating_sub(function.line).max(1),
-                            reference.location.column,
-                        );
-                        candidates.push((reference.name, span));
-                    }
-                }
-            }
-        }
-        let mut expressions = Vec::new();
-        for (field, metadata) in class.fields.iter().zip(&schema.fields) {
-            if let Some(value) = field.initializer.as_deref() {
-                expressions.push((
-                    value,
-                    field.range.start + source[field.range.clone()].rfind(value).unwrap_or(0),
-                    metadata.line,
-                ));
-            }
-        }
-        for function in &class.functions {
-            for value in function.params.iter().filter_map(|p| p.default.as_deref()) {
-                expressions.push((
-                    value,
-                    function.header.start
-                        + source[function.header.clone()].find(value).unwrap_or(0),
-                    function.line,
-                ));
-            }
-        }
-        for handler in class
-            .functions
-            .iter()
-            .filter(|function| function.handler && function.name.contains('.'))
-        {
-            let at = handler.header.start
-                + source[handler.header.clone()]
-                    .find(&handler.name)
-                    .unwrap_or(0);
-            expressions.push((&handler.name, at, handler.line));
-        }
-        for (value, base, line) in expressions {
-            let locals = crate::codegen::file_locals_before(class, source, base);
-            let game_is_file_local = locals.iter().any(|name| name == "game")
-                || schema.fields.iter().any(|field| field.name == "game")
-                || schema.methods.iter().any(|method| method.name == "game");
-            let lowered = prepass::transform(&inputs[id].0, value, source, base)?;
-            let body = format!("\nreturn {}", lowered.text);
-            if let Ok(refs) = event_references(&body, &[], line) {
-                for reference in refs {
-                    if locals.contains(&reference.receiver)
-                        || schema.fields.iter().any(|f| f.name == reference.receiver)
-                        || schema.methods.iter().any(|m| m.name == reference.receiver)
-                    {
-                        continue;
-                    }
-                    let column = reference
-                        .location
-                        .column
-                        .saturating_sub("return ".len())
-                        .max(1);
-                    event_candidates.push((
-                        reference.name,
-                        lowered.original_span(source, base, 1, column),
-                    ));
-                }
-            }
-            if !game_is_file_local && let Ok(refs) = direct_service_references(&body, &[], line) {
-                for reference in refs {
-                    let column = reference
-                        .location
-                        .column
-                        .saturating_sub("return ".len())
-                        .max(1);
-                    direct_candidates.push((
-                        reference.name,
-                        lowered.original_span(source, base, 1, column),
-                    ));
-                }
-            }
-            if let Ok(refs) = free_references(&body, &[], line) {
-                for reference in refs {
-                    if crate::sides::is_service(&reference.name)
-                        && !locals.contains(&reference.name)
-                        && !schema.fields.iter().any(|f| f.name == reference.name)
-                        && !schema.methods.iter().any(|m| m.name == reference.name)
-                    {
-                        let column = reference
-                            .location
-                            .column
-                            .saturating_sub("return ".len())
-                            .max(1);
-                        candidates.push((
-                            reference.name,
-                            lowered.original_span(source, base, 1, column),
-                        ));
-                    }
-                }
-            }
-        }
-        for range in &class.passthrough {
-            let locals = crate::codegen::file_locals_before(class, source, range.start);
-            let game_is_file_local = locals.iter().any(|name| name == "game")
-                || schema.fields.iter().any(|field| field.name == "game")
-                || schema.methods.iter().any(|method| method.name == "game");
-            let declaration = &source[range.clone()];
-            if let Ok(refs) = event_references(&format!("\n{declaration}"), &[], 1) {
-                for reference in refs {
-                    if locals.contains(&reference.receiver)
-                        || schema.fields.iter().any(|f| f.name == reference.receiver)
-                        || schema.methods.iter().any(|m| m.name == reference.receiver)
-                    {
-                        continue;
-                    }
-                    let local_span = Span::at_line_column(
-                        declaration,
-                        reference.location.line.saturating_sub(1),
-                        reference.location.column,
-                    );
-                    event_candidates.push((
-                        reference.name,
-                        Span::new(
-                            source,
-                            range.start + local_span.start,
-                            range.start + local_span.end,
-                        ),
-                    ));
-                }
-            }
-            if !game_is_file_local
-                && let Ok(refs) = direct_service_references(&format!("\n{declaration}"), &[], 1)
-            {
-                for reference in refs {
-                    let local_span = Span::at_line_column(
-                        declaration,
-                        reference.location.line.saturating_sub(1),
-                        reference.location.column,
-                    );
-                    direct_candidates.push((
-                        reference.name,
-                        Span::new(
-                            source,
-                            range.start + local_span.start,
-                            range.start + local_span.end,
-                        ),
-                    ));
-                }
-            }
-            if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
-                for reference in references {
-                    if crate::sides::is_service(&reference.name)
-                        && !locals.contains(&reference.name)
-                        && !schema.fields.iter().any(|f| f.name == reference.name)
-                        && !schema.methods.iter().any(|m| m.name == reference.name)
-                    {
-                        let local_span = Span::at_line_column(
-                            declaration,
-                            reference.location.line.saturating_sub(1),
-                            reference.location.column,
-                        );
-                        candidates.push((
-                            reference.name,
-                            Span::new(
-                                source,
-                                range.start + local_span.start,
-                                range.start + local_span.end,
-                            ),
-                        ));
-                    }
-                }
-            }
-        }
-        for (name, span) in event_candidates {
-            if let Some(required) = crate::sides::event_required_side(&name)
-                && schema.side != required
-            {
-                let code = if required == Side::Server {
-                    "MINT0901"
-                } else {
-                    "MINT0902"
-                };
-                return Err(Diagnostic::error(
-                    code,
-                    &inputs[id].0,
-                    source,
-                    span,
-                    format!("event '{name}' requires the {} side", required.as_str()),
-                    "move this class to the required side",
-                )
-                .into());
-            }
-        }
-        for (name, span) in direct_candidates {
-            if let Some(required) = crate::sides::required_side(&name)
-                && schema.side != required
-            {
-                let code = if required == Side::Server {
-                    "MINT0901"
-                } else {
-                    "MINT0902"
-                };
-                return Err(Diagnostic::error(
-                    code,
-                    &inputs[id].0,
-                    source,
-                    span,
-                    format!("service '{name}' requires the {} side", required.as_str()),
-                    "move this class to the required side",
-                )
-                .into());
-            }
-        }
-        for (name, span) in candidates {
-            if let Some(required) = crate::sides::required_side(&name)
-                && schema.side != required
-            {
-                let code = if required == Side::Server {
-                    "MINT0901"
-                } else {
-                    "MINT0902"
-                };
-                return Err(Diagnostic::error(
-                    code,
-                    &inputs[id].0,
-                    source,
-                    span,
-                    format!("service '{name}' requires the {} side", required.as_str()),
-                    "move this class to the required side",
-                )
-                .into());
-            }
-            index.add_service(id, &name);
-        }
-        for handler in &schema.ons {
-            let event = handler
-                .target
-                .strip_prefix("RunService.")
-                .unwrap_or(&handler.target);
-            if let Some(required) = crate::sides::event_required_side(event)
-                && schema.side != required
-            {
-                return Err(Diagnostic::error(
-                    "MINT0710",
-                    &inputs[id].0,
-                    source,
-                    Span::line(source, handler.line),
-                    format!("event '{event}' requires the {} side", required.as_str()),
-                    "move this class to the required side",
-                )
-                .into());
-            }
-        }
-    }
-    // Data field types and defaults can reference other project modules too.
-    for (id, class) in parsed
-        .iter()
-        .enumerate()
-        .filter(|(_, class)| class.header.kind == crate::parser::FileKind::Struct)
-    {
-        let (path, source) = &inputs[id];
-        let data = crate::data_file::parse(path, source)?;
-        for member in &data.members {
-            let mut names = Vec::new();
-            if let Some(ty) = member.type_name.as_deref() {
-                let chunk = format!("type __MintField = {ty}");
-                if let Some(found) = type_references(&chunk) {
-                    names.extend(found.into_iter().map(|reference| reference.name));
-                }
-            }
-            if let Some(default) = member.default.as_deref()
-                && let Ok(found) = free_references(&format!("\nreturn {default}"), &[], 1)
-            {
-                names.extend(found.into_iter().map(|reference| reference.name));
-            }
-            for name in names {
-                if data.members.iter().any(|field| field.name == name) || name == data.name {
-                    continue;
-                }
-                if let Some(target) = index.resolve(&name, &class.header.schema.side) {
-                    if target != id {
-                        index
-                            .add_value_import(id, target)
-                            .invariant("visible data dependency");
-                    }
-                } else if index
-                    .classes()
-                    .iter()
-                    .any(|entry| entry.schema.class_name.as_deref() == Some(&name))
-                {
-                    return Err(Diagnostic::error(
-                        "MINT0903",
-                        path,
-                        source,
-                        member.span.clone(),
-                        format!("data dependency '{name}' is not visible on the shared side"),
-                        "use a shared dependency",
-                    )
-                    .into());
-                } else if crate::sides::is_service(&name) {
-                    if let Some(side) = crate::sides::required_side(&name) {
+            let outcome: Result<()> = (|| {
+                let schema = &class.header.schema;
+                let source = &inputs[id].1;
+                let locals = crate::codegen::file_locals(class, source);
+                let mut candidates: Vec<(String, Span)> = Vec::new();
+                let mut event_candidates: Vec<(String, Span)> = Vec::new();
+                let mut direct_candidates: Vec<(String, Span)> = Vec::new();
+                for name in &class.header.services {
+                    let at = source.find(name).unwrap_or(0);
+                    let span = Span::new(source, at, at + name.len());
+                    if !crate::sides::is_service(name) {
                         return Err(Diagnostic::error(
-                            "MINT0903",
-                            path,
+                            "MINT0320",
+                            &inputs[id].0,
                             source,
-                            member.span.clone(),
-                            format!("service '{name}' requires the {} side", side.as_str()),
-                            "use a shared service in data modules",
+                            span,
+                            format!("unknown Roblox service '{name}'"),
+                            "use a service listed in data/services.json",
+                        )
+                        .into());
+                    }
+                    if locals.contains(name) {
+                        return Err(Diagnostic::error(
+                            "MINT0311",
+                            &inputs[id].0,
+                            source,
+                            span,
+                            format!("service '{name}' conflicts with a file-local binding"),
+                            "rename the local or remove the explicit service declaration",
+                        )
+                        .into());
+                    }
+                    candidates.push((name.clone(), span));
+                }
+                for function in &class.functions {
+                    let locals =
+                        crate::codegen::file_locals_before(class, source, function.header.start);
+                    let game_is_file_local = locals.iter().any(|name| name == "game")
+                        || schema.fields.iter().any(|field| field.name == "game")
+                        || schema.methods.iter().any(|method| method.name == "game");
+                    let original = &source[function.body.clone()];
+                    let lowered =
+                        prepass::transform(&inputs[id].0, original, source, function.body.start)?;
+                    let params = function
+                        .params
+                        .iter()
+                        .map(|p| ParamSpec {
+                            name: p.name.clone(),
+                            source_location: None,
+                        })
+                        .collect::<Vec<_>>();
+                    let body = format!("\n{}", lowered.text);
+                    if let Ok(refs) = event_references(&body, &params, function.line) {
+                        for reference in refs {
+                            if locals.contains(&reference.receiver)
+                                || schema.fields.iter().any(|f| f.name == reference.receiver)
+                                || schema.methods.iter().any(|m| m.name == reference.receiver)
+                            {
+                                continue;
+                            }
+                            let span = lowered.original_span(
+                                source,
+                                function.body.start,
+                                reference.location.line.saturating_sub(function.line).max(1),
+                                reference.location.column,
+                            );
+                            event_candidates.push((reference.name, span));
+                        }
+                    }
+                    if !game_is_file_local
+                        && let Ok(refs) = direct_service_references(&body, &params, function.line)
+                    {
+                        for reference in refs {
+                            let span = lowered.original_span(
+                                source,
+                                function.body.start,
+                                reference.location.line.saturating_sub(function.line).max(1),
+                                reference.location.column,
+                            );
+                            direct_candidates.push((reference.name, span));
+                        }
+                    }
+                    if let Ok(refs) = free_references(&body, &params, function.line) {
+                        for reference in refs {
+                            if crate::sides::is_service(&reference.name)
+                                && !locals.contains(&reference.name)
+                                && !schema.fields.iter().any(|f| f.name == reference.name)
+                                && !schema
+                                    .signals
+                                    .iter()
+                                    .any(|signal| signal.name == reference.name)
+                                && !schema.methods.iter().any(|m| m.name == reference.name)
+                            {
+                                let span = lowered.original_span(
+                                    source,
+                                    function.body.start,
+                                    reference.location.line.saturating_sub(function.line).max(1),
+                                    reference.location.column,
+                                );
+                                candidates.push((reference.name, span));
+                            }
+                        }
+                    }
+                }
+                let mut expressions = Vec::new();
+                for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+                    if let Some(value) = field.initializer.as_deref() {
+                        expressions.push((
+                            value,
+                            field.range.start
+                                + source[field.range.clone()].rfind(value).unwrap_or(0),
+                            metadata.line,
+                        ));
+                    }
+                }
+                for function in &class.functions {
+                    for value in function.params.iter().filter_map(|p| p.default.as_deref()) {
+                        expressions.push((
+                            value,
+                            function.header.start
+                                + source[function.header.clone()].find(value).unwrap_or(0),
+                            function.line,
+                        ));
+                    }
+                }
+                for handler in class
+                    .functions
+                    .iter()
+                    .filter(|function| function.handler && function.name.contains('.'))
+                {
+                    let at = handler.header.start
+                        + source[handler.header.clone()]
+                            .find(&handler.name)
+                            .unwrap_or(0);
+                    expressions.push((&handler.name, at, handler.line));
+                }
+                for (value, base, line) in expressions {
+                    let locals = crate::codegen::file_locals_before(class, source, base);
+                    let game_is_file_local = locals.iter().any(|name| name == "game")
+                        || schema.fields.iter().any(|field| field.name == "game")
+                        || schema.methods.iter().any(|method| method.name == "game");
+                    let lowered = prepass::transform(&inputs[id].0, value, source, base)?;
+                    let body = format!("\nreturn {}", lowered.text);
+                    if let Ok(refs) = event_references(&body, &[], line) {
+                        for reference in refs {
+                            if locals.contains(&reference.receiver)
+                                || schema.fields.iter().any(|f| f.name == reference.receiver)
+                                || schema.methods.iter().any(|m| m.name == reference.receiver)
+                            {
+                                continue;
+                            }
+                            let column = reference
+                                .location
+                                .column
+                                .saturating_sub("return ".len())
+                                .max(1);
+                            event_candidates.push((
+                                reference.name,
+                                lowered.original_span(source, base, 1, column),
+                            ));
+                        }
+                    }
+                    if !game_is_file_local
+                        && let Ok(refs) = direct_service_references(&body, &[], line)
+                    {
+                        for reference in refs {
+                            let column = reference
+                                .location
+                                .column
+                                .saturating_sub("return ".len())
+                                .max(1);
+                            direct_candidates.push((
+                                reference.name,
+                                lowered.original_span(source, base, 1, column),
+                            ));
+                        }
+                    }
+                    if let Ok(refs) = free_references(&body, &[], line) {
+                        for reference in refs {
+                            if crate::sides::is_service(&reference.name)
+                                && !locals.contains(&reference.name)
+                                && !schema.fields.iter().any(|f| f.name == reference.name)
+                                && !schema.methods.iter().any(|m| m.name == reference.name)
+                            {
+                                let column = reference
+                                    .location
+                                    .column
+                                    .saturating_sub("return ".len())
+                                    .max(1);
+                                candidates.push((
+                                    reference.name,
+                                    lowered.original_span(source, base, 1, column),
+                                ));
+                            }
+                        }
+                    }
+                }
+                for range in &class.passthrough {
+                    let locals = crate::codegen::file_locals_before(class, source, range.start);
+                    let game_is_file_local = locals.iter().any(|name| name == "game")
+                        || schema.fields.iter().any(|field| field.name == "game")
+                        || schema.methods.iter().any(|method| method.name == "game");
+                    let declaration = &source[range.clone()];
+                    if let Ok(refs) = event_references(&format!("\n{declaration}"), &[], 1) {
+                        for reference in refs {
+                            if locals.contains(&reference.receiver)
+                                || schema.fields.iter().any(|f| f.name == reference.receiver)
+                                || schema.methods.iter().any(|m| m.name == reference.receiver)
+                            {
+                                continue;
+                            }
+                            let local_span = Span::at_line_column(
+                                declaration,
+                                reference.location.line.saturating_sub(1),
+                                reference.location.column,
+                            );
+                            event_candidates.push((
+                                reference.name,
+                                Span::new(
+                                    source,
+                                    range.start + local_span.start,
+                                    range.start + local_span.end,
+                                ),
+                            ));
+                        }
+                    }
+                    if !game_is_file_local
+                        && let Ok(refs) =
+                            direct_service_references(&format!("\n{declaration}"), &[], 1)
+                    {
+                        for reference in refs {
+                            let local_span = Span::at_line_column(
+                                declaration,
+                                reference.location.line.saturating_sub(1),
+                                reference.location.column,
+                            );
+                            direct_candidates.push((
+                                reference.name,
+                                Span::new(
+                                    source,
+                                    range.start + local_span.start,
+                                    range.start + local_span.end,
+                                ),
+                            ));
+                        }
+                    }
+                    if let Ok(references) = free_references(&format!("\n{declaration}"), &[], 1) {
+                        for reference in references {
+                            if crate::sides::is_service(&reference.name)
+                                && !locals.contains(&reference.name)
+                                && !schema.fields.iter().any(|f| f.name == reference.name)
+                                && !schema.methods.iter().any(|m| m.name == reference.name)
+                            {
+                                let local_span = Span::at_line_column(
+                                    declaration,
+                                    reference.location.line.saturating_sub(1),
+                                    reference.location.column,
+                                );
+                                candidates.push((
+                                    reference.name,
+                                    Span::new(
+                                        source,
+                                        range.start + local_span.start,
+                                        range.start + local_span.end,
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                }
+                for (name, span) in event_candidates {
+                    if let Some(required) = crate::sides::event_required_side(&name)
+                        && schema.side != required
+                    {
+                        let code = if required == Side::Server {
+                            "MINT0901"
+                        } else {
+                            "MINT0902"
+                        };
+                        return Err(Diagnostic::error(
+                            code,
+                            &inputs[id].0,
+                            source,
+                            span,
+                            format!("event '{name}' requires the {} side", required.as_str()),
+                            "move this class to the required side",
+                        )
+                        .into());
+                    }
+                }
+                for (name, span) in direct_candidates {
+                    if let Some(required) = crate::sides::required_side(&name)
+                        && schema.side != required
+                    {
+                        let code = if required == Side::Server {
+                            "MINT0901"
+                        } else {
+                            "MINT0902"
+                        };
+                        return Err(Diagnostic::error(
+                            code,
+                            &inputs[id].0,
+                            source,
+                            span,
+                            format!("service '{name}' requires the {} side", required.as_str()),
+                            "move this class to the required side",
+                        )
+                        .into());
+                    }
+                }
+                for (name, span) in candidates {
+                    if let Some(required) = crate::sides::required_side(&name)
+                        && schema.side != required
+                    {
+                        let code = if required == Side::Server {
+                            "MINT0901"
+                        } else {
+                            "MINT0902"
+                        };
+                        return Err(Diagnostic::error(
+                            code,
+                            &inputs[id].0,
+                            source,
+                            span,
+                            format!("service '{name}' requires the {} side", required.as_str()),
+                            "move this class to the required side",
                         )
                         .into());
                     }
                     index.add_service(id, &name);
                 }
+                for handler in &schema.ons {
+                    let event = handler
+                        .target
+                        .strip_prefix("RunService.")
+                        .unwrap_or(&handler.target);
+                    if let Some(required) = crate::sides::event_required_side(event)
+                        && schema.side != required
+                    {
+                        return Err(Diagnostic::error(
+                            "MINT0710",
+                            &inputs[id].0,
+                            source,
+                            Span::line(source, handler.line),
+                            format!("event '{event}' requires the {} side", required.as_str()),
+                            "move this class to the required side",
+                        )
+                        .into());
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
             }
         }
-    }
-    index.check_cycles().finish()?;
-    for (id, class) in parsed.iter().enumerate() {
-        let parent = &class.header.schema.parent;
-        if parent == "Object" || parent == "System" {
-            // System is a compiler-owned base, not an importable class file.
-            continue;
-        }
-        let side = &class.header.schema.side;
-        let relative = inputs[id]
-            .0
-            .parent()
-            .unwrap_or(Path::new(""))
-            .join(parent)
-            .with_extension("mint");
-        if let Some(target) = index
-            .resolve(parent, side)
-            .or_else(|| inputs.iter().position(|(p, _)| *p == relative))
-            && parsed[target].header.schema.parent != "Object"
+        spread_failures(&parsed, &mut failed);
+        // Data field types and defaults can reference other project modules too.
+        for (id, class) in parsed
+            .iter()
+            .enumerate()
+            .filter(|(_, class)| class.header.kind == crate::parser::FileKind::Struct)
         {
-            return Err(Diagnostic::error(
-                "MINT0201",
-                &inputs[id].0,
-                &inputs[id].1,
-                Span::new(&inputs[id].1, 0, 0),
-                "inheritance exceeds one user-class level",
-                "extend Object or a direct child of Object",
-            )
-            .into());
-        }
-    }
-    // Check inherited visibility and override declarations against the indexed
-    // parent before any output is emitted.
-    for (id, class) in parsed.iter().enumerate() {
-        let schema = &class.header.schema;
-        let parent_id = if matches!(schema.parent.as_str(), "Object" | "System") {
-            None
-        } else {
-            let relative = inputs[id]
-                .0
-                .parent()
-                .unwrap_or(Path::new(""))
-                .join(&schema.parent)
-                .with_extension("mint");
-            index
-                .resolve(&schema.parent, &schema.side)
-                .or_else(|| inputs.iter().position(|(p, _)| *p == relative))
-        };
-        let parent = parent_id.map(|n| &parsed[n].header.schema);
-        let visible_methods: Vec<_> = parent
-            .into_iter()
-            .flat_map(|p| p.methods.iter())
-            .filter(|m| !matches!(m.kind, MethodKind::Private))
-            .collect();
-        for owned in &schema.owned_fields {
-            for name in &owned.delegates {
-                if visible_methods.iter().any(|method| method.name == *name)
-                    || parent.is_some_and(|parent| {
-                        parent.fields.iter().any(|field| field.name == *name)
-                            || parent.signals.iter().any(|signal| signal.name == *name)
-                    })
-                {
-                    return Err(Diagnostic::error(
-                        "MINT1315",
-                        &inputs[id].0,
-                        &inputs[id].1,
-                        Span::at_line_column(&inputs[id].1, owned.line, owned.column),
-                        format!("delegate '{}' conflicts with an inherited member", name),
-                        "choose a different delegated method",
-                    )
-                    .into());
-                }
+            if failed[id] {
+                continue;
             }
-        }
-        for function in class.functions.iter().filter(|function| !function.handler) {
-            let inherited = visible_methods.iter().find(|m| m.name == function.name);
-            let span = Span::new(&inputs[id].1, function.header.start, function.header.end);
-            if inherited.is_some() && !matches!(function.kind, MethodKind::Override) {
-                return Err(Diagnostic::error(
-                    "MINT0210",
-                    &inputs[id].0,
-                    &inputs[id].1,
-                    span,
-                    format!(
-                        "'{}' overrides a parent method without 'override'",
-                        function.name
-                    ),
-                    "add override before func",
-                )
-                .into());
-            }
-            if inherited.is_none() && matches!(function.kind, MethodKind::Override) {
-                let hint = crate::diagnostics::did_you_mean(
-                    &function.name,
-                    visible_methods.iter().map(|m| m.name.as_str()),
-                )
-                .map(|s| format!("; did you mean '{s}'?"))
-                .unwrap_or_default();
-                return Err(Diagnostic::error(
-                    "MINT0211",
-                    &inputs[id].0,
-                    &inputs[id].1,
-                    span,
-                    format!("'{}' has no matching parent method{hint}", function.name),
-                    "remove override or choose an existing parent method",
-                )
-                .into());
-            }
-            if inherited.is_some_and(|m| matches!(m.kind, MethodKind::Static))
-                && matches!(function.kind, MethodKind::Override)
-            {
-                return Err(Diagnostic::error(
-                    "MINT0211",
-                    &inputs[id].0,
-                    &inputs[id].1,
-                    span,
-                    "overriding a static function with an instance function is unsupported",
-                    "choose a different name",
-                )
-                .into());
-            }
-        }
-        if let Some(parent) = parent {
-            for field in &class.fields {
-                if parent.fields.iter().any(|f| f.name == field.name) {
-                    return Err(Diagnostic::error(
-                        "MINT0210",
-                        &inputs[id].0,
-                        &inputs[id].1,
-                        Span::new(&inputs[id].1, field.range.start, field.range.end),
-                        format!("field '{}' conflicts with an inherited field", field.name),
-                        "rename the child field",
-                    )
-                    .into());
-                }
-            }
-            let inaccessible: Vec<_> = parent
-                .fields
-                .iter()
-                .filter(|f| f.private)
-                .map(|f| f.name.as_str())
-                .chain(
-                    parent
-                        .methods
-                        .iter()
-                        .filter(|m| matches!(m.kind, MethodKind::Private))
-                        .map(|m| m.name.as_str()),
-                )
-                .collect();
-            for function in &class.functions {
-                let original = &inputs[id].1[function.body.clone()];
-                let lowered = prepass::transform(
-                    &inputs[id].0,
-                    original,
-                    &inputs[id].1,
-                    function.body.start,
-                )?;
-                let params: Vec<_> = function
-                    .params
-                    .iter()
-                    .map(|p| ParamSpec {
-                        name: p.name.clone(),
-                        source_location: None,
-                    })
-                    .collect();
-                let body = format!("\n{}", lowered.text);
-                if let Ok(references) = free_references(&body, &params, function.line) {
-                    for reference in references {
-                        if inaccessible.contains(&reference.name.as_str())
-                            && !schema.fields.iter().any(|f| f.name == reference.name)
-                            && !schema.methods.iter().any(|m| m.name == reference.name)
+            let outcome: Result<()> = (|| {
+                let (path, source) = &inputs[id];
+                let data = crate::data_file::parse(path, source)?;
+                for member in &data.members {
+                    let mut names = Vec::new();
+                    if let Some(ty) = member.type_name.as_deref() {
+                        let chunk = format!("type __MintField = {ty}");
+                        if let Some(found) = type_references(&chunk) {
+                            names.extend(found.into_iter().map(|reference| reference.name));
+                        }
+                    }
+                    if let Some(default) = member.default.as_deref()
+                        && let Ok(found) = free_references(&format!("\nreturn {default}"), &[], 1)
+                    {
+                        names.extend(found.into_iter().map(|reference| reference.name));
+                    }
+                    for name in names {
+                        if data.members.iter().any(|field| field.name == name) || name == data.name
+                        {
+                            continue;
+                        }
+                        if let Some(target) = index.resolve(&name, &class.header.schema.side) {
+                            if target != id {
+                                index
+                                    .add_value_import(id, target)
+                                    .invariant("visible data dependency");
+                            }
+                        } else if index
+                            .classes()
+                            .iter()
+                            .any(|entry| entry.schema.class_name.as_deref() == Some(&name))
                         {
                             return Err(Diagnostic::error(
-                                "MINT0212",
+                                "MINT0903",
+                                path,
+                                source,
+                                member.span.clone(),
+                                format!(
+                                    "data dependency '{name}' is not visible on the shared side"
+                                ),
+                                "use a shared dependency",
+                            )
+                            .into());
+                        } else if crate::sides::is_service(&name) {
+                            if let Some(side) = crate::sides::required_side(&name) {
+                                return Err(Diagnostic::error(
+                                    "MINT0903",
+                                    path,
+                                    source,
+                                    member.span.clone(),
+                                    format!("service '{name}' requires the {} side", side.as_str()),
+                                    "use a shared service in data modules",
+                                )
+                                .into());
+                            }
+                            index.add_service(id, &name);
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
+            }
+        }
+        spread_failures(&parsed, &mut failed);
+        if let Err(found) = index.check_cycles().finish() {
+            absorb_barrier(found, inputs, &failed, &mut errors);
+            break 'cross;
+        }
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
+                continue;
+            }
+            let outcome: Result<()> = (|| {
+                let parent = &class.header.schema.parent;
+                if parent == "Object" || parent == "System" {
+                    // System is a compiler-owned base, not an importable class file.
+                    return Ok(());
+                }
+                let side = &class.header.schema.side;
+                let relative = inputs[id]
+                    .0
+                    .parent()
+                    .unwrap_or(Path::new(""))
+                    .join(parent)
+                    .with_extension("mint");
+                if let Some(target) = index
+                    .resolve(parent, side)
+                    .or_else(|| inputs.iter().position(|(p, _)| *p == relative))
+                    && parsed[target].header.schema.parent != "Object"
+                {
+                    return Err(Diagnostic::error(
+                        "MINT0201",
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        Span::new(&inputs[id].1, 0, 0),
+                        "inheritance exceeds one user-class level",
+                        "extend Object or a direct child of Object",
+                    )
+                    .into());
+                }
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
+            }
+        }
+        spread_failures(&parsed, &mut failed);
+        // Check inherited visibility and override declarations against the indexed
+        // parent before any output is emitted.
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
+                continue;
+            }
+            let outcome: Result<()> = (|| {
+                let schema = &class.header.schema;
+                let parent_id = if matches!(schema.parent.as_str(), "Object" | "System") {
+                    None
+                } else {
+                    let relative = inputs[id]
+                        .0
+                        .parent()
+                        .unwrap_or(Path::new(""))
+                        .join(&schema.parent)
+                        .with_extension("mint");
+                    index
+                        .resolve(&schema.parent, &schema.side)
+                        .or_else(|| inputs.iter().position(|(p, _)| *p == relative))
+                };
+                let parent = parent_id.map(|n| &parsed[n].header.schema);
+                let visible_methods: Vec<_> = parent
+                    .into_iter()
+                    .flat_map(|p| p.methods.iter())
+                    .filter(|m| !matches!(m.kind, MethodKind::Private))
+                    .collect();
+                for owned in &schema.owned_fields {
+                    for name in &owned.delegates {
+                        if visible_methods.iter().any(|method| method.name == *name)
+                            || parent.is_some_and(|parent| {
+                                parent.fields.iter().any(|field| field.name == *name)
+                                    || parent.signals.iter().any(|signal| signal.name == *name)
+                            })
+                        {
+                            return Err(Diagnostic::error(
+                                "MINT1315",
                                 &inputs[id].0,
                                 &inputs[id].1,
-                                lowered.original_span(
-                                    &inputs[id].1,
-                                    function.body.start,
-                                    reference.location.line.saturating_sub(function.line).max(1),
-                                    reference.location.column,
-                                ),
-                                format!("parent member '{}' is private", reference.name),
-                                "use a public parent method instead",
+                                Span::at_line_column(&inputs[id].1, owned.line, owned.column),
+                                format!("delegate '{}' conflicts with an inherited member", name),
+                                "choose a different delegated method",
                             )
                             .into());
                         }
                     }
                 }
-                let tokens = crate::lexer::tokenize(&inputs[id].0, original)?;
-                let tokens: Vec<_> = tokens
-                    .iter()
-                    .filter(|t| !t.trivia && !t.text.is_empty())
-                    .collect();
-                for window in tokens.windows(3) {
-                    if matches!(window[0].text, "self" | "super")
-                        && matches!(window[1].text, "." | ":")
-                        && inaccessible.contains(&window[2].text)
-                    {
+                for function in class.functions.iter().filter(|function| !function.handler) {
+                    let inherited = visible_methods.iter().find(|m| m.name == function.name);
+                    let span = Span::new(&inputs[id].1, function.header.start, function.header.end);
+                    if inherited.is_some() && !matches!(function.kind, MethodKind::Override) {
                         return Err(Diagnostic::error(
-                            "MINT0212",
+                            "MINT0210",
                             &inputs[id].0,
                             &inputs[id].1,
-                            Span::new(
-                                &inputs[id].1,
-                                function.body.start + window[2].span.start,
-                                function.body.start + window[2].span.end,
+                            span,
+                            format!(
+                                "'{}' overrides a parent method without 'override'",
+                                function.name
                             ),
-                            format!("parent member '{}' is private", window[2].text),
-                            "use a public parent method instead",
+                            "add override before func",
+                        )
+                        .into());
+                    }
+                    if inherited.is_none() && matches!(function.kind, MethodKind::Override) {
+                        let hint = crate::diagnostics::did_you_mean(
+                            &function.name,
+                            visible_methods.iter().map(|m| m.name.as_str()),
+                        )
+                        .map(|s| format!("; did you mean '{s}'?"))
+                        .unwrap_or_default();
+                        return Err(Diagnostic::error(
+                            "MINT0211",
+                            &inputs[id].0,
+                            &inputs[id].1,
+                            span,
+                            format!("'{}' has no matching parent method{hint}", function.name),
+                            "remove override or choose an existing parent method",
+                        )
+                        .into());
+                    }
+                    if inherited.is_some_and(|m| matches!(m.kind, MethodKind::Static))
+                        && matches!(function.kind, MethodKind::Override)
+                    {
+                        return Err(Diagnostic::error(
+                            "MINT0211",
+                            &inputs[id].0,
+                            &inputs[id].1,
+                            span,
+                            "overriding a static function with an instance function is unsupported",
+                            "choose a different name",
                         )
                         .into());
                     }
                 }
+                if let Some(parent) = parent {
+                    for field in &class.fields {
+                        if parent.fields.iter().any(|f| f.name == field.name) {
+                            return Err(Diagnostic::error(
+                                "MINT0210",
+                                &inputs[id].0,
+                                &inputs[id].1,
+                                Span::new(&inputs[id].1, field.range.start, field.range.end),
+                                format!("field '{}' conflicts with an inherited field", field.name),
+                                "rename the child field",
+                            )
+                            .into());
+                        }
+                    }
+                    let inaccessible: Vec<_> = parent
+                        .fields
+                        .iter()
+                        .filter(|f| f.private)
+                        .map(|f| f.name.as_str())
+                        .chain(
+                            parent
+                                .methods
+                                .iter()
+                                .filter(|m| matches!(m.kind, MethodKind::Private))
+                                .map(|m| m.name.as_str()),
+                        )
+                        .collect();
+                    for function in &class.functions {
+                        let original = &inputs[id].1[function.body.clone()];
+                        let lowered = prepass::transform(
+                            &inputs[id].0,
+                            original,
+                            &inputs[id].1,
+                            function.body.start,
+                        )?;
+                        let params: Vec<_> = function
+                            .params
+                            .iter()
+                            .map(|p| ParamSpec {
+                                name: p.name.clone(),
+                                source_location: None,
+                            })
+                            .collect();
+                        let body = format!("\n{}", lowered.text);
+                        if let Ok(references) = free_references(&body, &params, function.line) {
+                            for reference in references {
+                                if inaccessible.contains(&reference.name.as_str())
+                                    && !schema.fields.iter().any(|f| f.name == reference.name)
+                                    && !schema.methods.iter().any(|m| m.name == reference.name)
+                                {
+                                    return Err(Diagnostic::error(
+                                        "MINT0212",
+                                        &inputs[id].0,
+                                        &inputs[id].1,
+                                        lowered.original_span(
+                                            &inputs[id].1,
+                                            function.body.start,
+                                            reference
+                                                .location
+                                                .line
+                                                .saturating_sub(function.line)
+                                                .max(1),
+                                            reference.location.column,
+                                        ),
+                                        format!("parent member '{}' is private", reference.name),
+                                        "use a public parent method instead",
+                                    )
+                                    .into());
+                                }
+                            }
+                        }
+                        let tokens = crate::lexer::tokenize(&inputs[id].0, original)?;
+                        let tokens: Vec<_> = tokens
+                            .iter()
+                            .filter(|t| !t.trivia && !t.text.is_empty())
+                            .collect();
+                        for window in tokens.windows(3) {
+                            if matches!(window[0].text, "self" | "super")
+                                && matches!(window[1].text, "." | ":")
+                                && inaccessible.contains(&window[2].text)
+                            {
+                                return Err(Diagnostic::error(
+                                    "MINT0212",
+                                    &inputs[id].0,
+                                    &inputs[id].1,
+                                    Span::new(
+                                        &inputs[id].1,
+                                        function.body.start + window[2].span.start,
+                                        function.body.start + window[2].span.end,
+                                    ),
+                                    format!("parent member '{}' is private", window[2].text),
+                                    "use a public parent method instead",
+                                )
+                                .into());
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
             }
         }
-    }
-    // MINT1010: a facade exposes only the stubs, so a member used through it must
-    // be a remote. This runs as one pass at the end rather than three times
-    // inside the reference loops, because those loops see three different span
-    // sources and the member name is only in the written text.
-    for (id, class) in parsed.iter().enumerate() {
-        let schema = &class.header.schema;
-        if schema.side == Side::Shared {
-            continue;
-        }
-        for target in index.value_imports_from(id) {
-            if !index.has_remotes(target) || schema.side.sees(&parsed[target].header.schema.side) {
+        spread_failures(&parsed, &mut failed);
+        // MINT1010: a facade exposes only the stubs, so a member used through it must
+        // be a remote. This runs as one pass at the end rather than three times
+        // inside the reference loops, because those loops see three different span
+        // sources and the member name is only in the written text.
+        for (id, class) in parsed.iter().enumerate() {
+            if failed[id] {
                 continue;
             }
-            check_facade_members(
-                &inputs[id].0,
-                &inputs[id].1,
-                class,
-                schema,
-                &parsed[target].header.schema,
-            )?;
-        }
-        // MINT1209: a replica's fields are read-only. The runtime raises in debug
-        // and ignores the write in release, so this is the only place the caller
-        // learns before shipping. Separate from MINT1010 because the target is a
-        // replica facade rather than a remotes facade, and the fix is different:
-        // ask the server to change it, do not move the field.
-        for target in index.value_imports_from(id) {
-            if !index.has_replicas(target) || schema.side.sees(&parsed[target].header.schema.side) {
-                continue;
+            let outcome: Result<()> = (|| {
+                let schema = &class.header.schema;
+                if schema.side == Side::Shared {
+                    return Ok(());
+                }
+                for target in index.value_imports_from(id) {
+                    if !index.has_remotes(target)
+                        || schema.side.sees(&parsed[target].header.schema.side)
+                    {
+                        continue;
+                    }
+                    check_facade_members(
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        class,
+                        schema,
+                        &parsed[target].header.schema,
+                    )?;
+                }
+                // MINT1209: a replica's fields are read-only. The runtime raises in debug
+                // and ignores the write in release, so this is the only place the caller
+                // learns before shipping. Separate from MINT1010 because the target is a
+                // replica facade rather than a remotes facade, and the fix is different:
+                // ask the server to change it, do not move the field.
+                for target in index.value_imports_from(id) {
+                    if !index.has_replicas(target)
+                        || schema.side.sees(&parsed[target].header.schema.side)
+                    {
+                        continue;
+                    }
+                    check_replica_writes(
+                        &inputs[id].0,
+                        &inputs[id].1,
+                        class,
+                        schema,
+                        &parsed[target].header.schema,
+                    )?;
+                }
+                Ok(())
+            })();
+            if let Err(found) = outcome {
+                errors.extend(found);
+                failed[id] = true;
             }
-            check_replica_writes(
-                &inputs[id].0,
-                &inputs[id].1,
-                class,
-                schema,
-                &parsed[target].header.schema,
-            )?;
         }
+        spread_failures(&parsed, &mut failed);
     }
-    Ok((index, parsed))
+    if errors.0.is_empty() {
+        return Ok((index, parsed));
+    }
+    // Something failed, so code generation will not run. It is the stage that
+    // reports Luau syntax errors inside bodies, and those are independent of
+    // everything above, so report them now rather than one build later.
+    let cascades: Vec<Diagnostic> = errors.0.split_off(per_file_errors);
+    errors.0.extend(
+        cascades
+            .into_iter()
+            .filter(|diagnostic| !follows_from_missing(diagnostic, &poisoned)),
+    );
+    for ((path, source), class) in inputs.iter().zip(&parsed) {
+        errors.0.extend(body_syntax_errors(path, source, class));
+    }
+    Err(errors)
 }
 
 /// Reports `MINT1010` for `<class>.<member>` where `member` is not a remote.
@@ -2859,5 +3260,137 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    fn codes(result: Result<(ProjectIndex, Vec<ParsedClass>)>) -> Vec<(String, &'static str)> {
+        let mut found: Vec<(String, &'static str)> = result
+            .err()
+            .map(|errors| errors.0)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| (d.file, d.code))
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn every_file_that_fails_on_its_own_is_reported() {
+        let sources = [
+            input("A.mint", "@server\npooled 0\nclassName A\n"),
+            input("B.mint", "@server\nclassName B\n"),
+            input("C.mint", "@server\npooled 0\nclassName C\n"),
+        ];
+        assert_eq!(
+            codes(index_sources(&sources, Some(Side::Shared))),
+            vec![
+                ("A.mint".to_owned(), "MINT0101"),
+                ("C.mint".to_owned(), "MINT0101")
+            ]
+        );
+    }
+
+    #[test]
+    fn every_class_that_fails_a_cross_file_check_is_reported() {
+        let sources = [
+            input("A.mint", "@server\nextends Nope\nclassName A\n"),
+            input("B.mint", "@server\nclassName B\n"),
+            input("C.mint", "@server\nextends Gone\nclassName C\n"),
+            input(
+                "D.mint",
+                "@client\nclassName D\nfunc F()\n return B.new()\nend\n",
+            ),
+        ];
+        assert_eq!(
+            codes(index_sources(&sources, Some(Side::Shared))),
+            vec![
+                ("A.mint".to_owned(), "MINT0202"),
+                ("C.mint".to_owned(), "MINT0202"),
+                ("D.mint".to_owned(), "MINT0901"),
+            ]
+        );
+    }
+
+    #[test]
+    fn errors_that_follow_from_a_file_that_did_not_load_are_dropped() {
+        let sources = [
+            input("Base.mint", "@server\npooled 0\nclassName Base\n"),
+            input("Child.mint", "@server\nextends Base\nclassName Child\n"),
+        ];
+        assert_eq!(
+            codes(index_sources(&sources, Some(Side::Shared))),
+            vec![("Base.mint".to_owned(), "MINT0101")]
+        );
+        // Without the broken file the same reference is a real error.
+        assert_eq!(
+            codes(index_sources(&sources[1..], Some(Side::Shared))),
+            vec![("Child.mint".to_owned(), "MINT0202")]
+        );
+        // A file that could not even be read is named by the caller.
+        assert_eq!(
+            codes(index_project(
+                &sources[1..],
+                Some(Side::Shared),
+                &crate::plugins::PluginSet::default(),
+                &["Base".to_owned()],
+            )),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn a_second_declaration_of_a_name_does_not_hide_errors_about_the_first() {
+        // `Other.mint` fails (it declares `Same` again), but `Same` is in the
+        // index, so an error that mentions `Same` is not a consequence of it.
+        let sources = [
+            input("Same.mint", "@server\nclassName Same\n"),
+            input("Other.mint", "@server\nclassName Same\n"),
+            input(
+                "View.mint",
+                "@client\nclassName View\nfunc F()\n return Same.new()\nend\n",
+            ),
+        ];
+        let found = codes(index_sources(&sources, Some(Side::Shared)));
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.contains(&("View.mint".to_owned(), "MINT0901")));
+    }
+
+    #[test]
+    fn failure_spreads_to_classes_that_extend_or_compose_a_failed_class() {
+        let sources = [
+            input("A.mint", "@server\nclassName A\n"),
+            input("B.mint", "@server\nextends A\nclassName B\n"),
+            input("C.mint", "@server\nclassName C\n"),
+        ];
+        let (_, parsed) = index_sources(&sources, Some(Side::Shared)).unwrap();
+        let mut failed = vec![true, false, false];
+        spread_failures(&parsed, &mut failed);
+        assert_eq!(failed, vec![true, true, false]);
+    }
+
+    #[test]
+    fn declared_names_are_the_stem_and_every_declaration_line() {
+        assert_eq!(
+            declared_names(
+                Path::new("src/Thing.mint"),
+                "@server\nclassName Enemy\nstruct Hit\n  dmg: number\nend\nenum 9bad\n"
+            ),
+            vec!["Thing".to_owned(), "Enemy".to_owned(), "Hit".to_owned()]
+        );
+    }
+
+    #[test]
+    fn body_syntax_errors_reports_one_error_per_broken_body() {
+        let (path, source) = input(
+            "A.mint",
+            "@server\nclassName A\nfunc Go()\n    local x = = 1\nend\nfunc Ok()\n    return 1\nend\nfunc Stop()\n    local y = (\nend\n",
+        );
+        let (_, parsed) =
+            index_sources(&[(path.clone(), source.clone())], Some(Side::Shared)).unwrap();
+        let found: Vec<(usize, usize)> = body_syntax_errors(&path, &source, &parsed[0])
+            .iter()
+            .map(|d| (d.span.line, d.span.column))
+            .collect();
+        assert_eq!(found, vec![(4, 13), (10, 15)]);
     }
 }

@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M2 done and gated. Next: M3.1 (collect-all diagnostics: make `project_loader::index_sources_with_plugins` collect per-file errors instead of returning on the first).
+**Resume point:** M3 code done. Next: run `bash scripts/check-all.sh` (M3 gate), tick M3.6, then start M4.1 (`certainty` + `applicability` on `Diagnostic`, JSON schema version bump).
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -50,11 +50,11 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - [x] M2.5 Gate green (exit 0, 11m11s); committed; pushed.
 
 ## M3 Collect-all diagnostics
-- [ ] M3.1 Independent stages keep going after errors; all diagnostics gathered; no output emitted when any error exists.
-- [ ] M3.2 Cascade suppression (drop or mark `follows from <code>`).
-- [ ] M3.3 Stable ordering (file, line, column, code) + de-duplication.
-- [ ] M3.4 `mint build --keep-going` flag decision (default on or off), decided, logged, documented.
-- [ ] M3.5 Fixtures: 5 independent errors across 3 files all report in one run; cascade fixture reports root cause only; zero output files written on error.
+- [x] M3.1 Stages keep going (table "Errors: one build reports every independent error" in docs/ARCHITECTURE.md): `discover` reads every file; `project_loader::index_project` collects per file and per class per pass; remote IR, replication IR and validation all run; `emit_classes` compiles every class. Nothing is written when any error exists. Differences from the M0 table: the schedule is built inside `emit_classes`, so a schedule error is not combined with per-class code-generation errors; an index error stops the IR stages (they read the index), but body syntax errors are still reported.
+- [x] M3.2 Cascade suppression (dropped, not marked): errors naming a class from a file that failed to load; later checks of a failed class and of classes that extend/compose it; the parser's recovery errors after the first in a body; later errors on the same non-empty span.
+- [x] M3.3 `Diagnostics::normalized()`: exact duplicates removed, order (file, line, column, code); applied once in `build_report_with_mode`.
+- [x] M3.4 Decision D130: always on, no flag. Documented in docs/ARCHITECTURE.md and docs/GETTING_STARTED.md.
+- [x] M3.5 `crates/mint-cli/tests/collect_all.rs` (10 tests, real binary, exact error lists): 5 independent errors in 3 files in one run; fixing files one at a time removes exactly their errors; a class that fails to load is reported once (and the project builds once it is fixed); unreadable file; missing parent not repeated for children; one syntax mistake is one error; 3 classes failing in code generation; remote + replication + validation errors together; stable order; and the limit (an independent error in a dependent class appears on the next run). Each failing case asserts zero files under `out/`. Unit tests: 4 for `normalized`, 7 in `project_loader`. Fuzzer now mutates 1–3 files per round and checks order and no repeats: 1,200 rounds, no panic.
 - [ ] M3.6 Gate green; commit; push.
 
 ## M4 Certainty and applicability
@@ -89,6 +89,8 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 
 ## Round 5 Deferred / simplified (agent fills in)
 
+- **M3 cascade suppression is by name and by dependency, not by proof.** An error that names a class from a file that failed to load is dropped by matching the class name in the message text. A class that depends on a failed class is not checked further, so an independent error in it shows up one run later (D130).
+- **M3 code generation reports one error per class** (the first failing function), plus all body syntax errors. A schedule error is not combined with per-class code-generation errors.
 - **M2 indexing/slicing — inventoried by category, not per site, and not lint-enforced.** `clippy::indexing_slicing` flags several thousand sites. They are covered by the malformed-project suite and the mutation fuzzer instead of a list (D127).
 - **M2 "validated-earlier" invariants (32 sites) — classified by reading plus fuzz evidence, not proven.** None was reached by about 200 malformed cases and 4,000 mutated builds.
 - **M7 property tests use an in-repo seeded generator, not `proptest`** (crates.io is unreachable from the sandbox; D129). No shrinking: a failing case writes a reproducer file.

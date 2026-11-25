@@ -11,6 +11,26 @@ Mint is a source-to-source compiler, runtime and editor integration for Roblox L
 5. Record schemas, source maps, dependency fingerprints and manifests outside `out/`. Incremental builds invalidate dependencies and remove stale generated files. Watch mode rebuilds on relevant changes.
 6. `mint check` runs luau-lsp against the Rojo sourcemap and maps diagnostics back to Mint; JSON is consumed by the VS Code extension. Narrow, documented upstream vendor TypeErrors remain warnings. CLI diagnostics and exit codes distinguish source problems from tool failures.
 
+### Errors: one build reports every independent error
+
+`mint build` and `mint check` do not stop at the first error. There is no flag for this; it is always on (D130). The stages live in `crates/mint-core/src/build/` and continue as follows:
+
+| Stage | What it reports in one run | If it reports an error |
+|---|---|---|
+| Config, path checks | The first problem. | The build stops: nothing else can run without a valid project layout. |
+| Read and index (`discover`, `project_loader::index_project`) | Every unreadable file; every file whose header or members do not parse; for each cross-file check, every class that fails it. | The stages below do not run, because they all read the index. Luau syntax errors in bodies are still reported (see below). |
+| `@remote` IR, `@replicated` IR and external-write scan, tag and component validation | All three groups run; their errors are reported together. Every undeclared tag and every uninstrumented write is listed. | Code generation does not run. Body syntax errors are still reported. |
+| Code generation (`emit_classes`) | Every class that fails, one error per class (the first failing function), plus body syntax errors in its other functions. | Nothing is written. |
+| Project files, writing to disk | The first problem. | Only reached when there is no error at all. |
+
+Three rules keep the list to what the author actually has to fix:
+
+- **Root cause only.** A file that failed to load is absent from the index, so other files would report its classes as unknown. Errors that name a class declared by such a file are dropped. A class that fails a check is skipped by the later checks, together with every class that extends or composes it. For a body that does not parse, only the parser's first error is reported; the rest is its own recovery. Several errors on exactly the same text keep only the first.
+- **The cost of that rule.** An independent error in a class that depends on a failed class is reported on the next run, after the first is fixed. `collect_all.rs` has a test that shows this.
+- **Stable order.** Errors are ordered by file, line, column and code, with exact duplicates removed, so the output is the same on every run.
+
+A failed build writes nothing under `out/`.
+
 ## Round 3 composition and replication
 
 Systems are singleton modules with ordered startup and reverse shutdown; the

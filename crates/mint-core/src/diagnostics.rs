@@ -157,6 +157,43 @@ impl Diagnostics {
     pub fn extend(&mut self, other: Self) {
         self.0.extend(other.0);
     }
+    /// The form in which a set of diagnostics is reported (Round 5 M3):
+    ///
+    /// 1. exact duplicates are dropped;
+    /// 2. of several errors on exactly the same non-empty span, only the first
+    ///    reported is kept: the stages run in dependency order, so a later one
+    ///    on the same text is a consequence of the earlier one;
+    /// 3. the rest is ordered by file, line, column, then code, so the output
+    ///    does not depend on the order in which stages or files were visited.
+    ///
+    /// A zero-width span (a whole-file error such as "parent not visible") is
+    /// never treated as the same place as another one.
+    pub fn normalized(self) -> Self {
+        let mut kept: Vec<Diagnostic> = Vec::new();
+        for diagnostic in self.0 {
+            let duplicate = kept.iter().any(|earlier| {
+                earlier.file == diagnostic.file
+                    && earlier.span.start == diagnostic.span.start
+                    && earlier.span.end == diagnostic.span.end
+                    && ((earlier.code == diagnostic.code && earlier.message == diagnostic.message)
+                        || (diagnostic.span.end > diagnostic.span.start
+                            && earlier.severity == Severity::Error
+                            && diagnostic.severity == Severity::Error))
+            });
+            if !duplicate {
+                kept.push(diagnostic);
+            }
+        }
+        kept.sort_by(|a, b| {
+            (&a.file, a.span.line, a.span.column, a.code).cmp(&(
+                &b.file,
+                b.span.line,
+                b.span.column,
+                b.code,
+            ))
+        });
+        Self(kept)
+    }
 }
 impl fmt::Display for Diagnostics {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -221,5 +258,102 @@ mod tests {
     #[test]
     fn suggestions() {
         assert_eq!(did_you_mean("heath", ["health", "other"]), Some("health"));
+    }
+
+    fn at(code: &'static str, file: &str, source: &str, start: usize, end: usize) -> Diagnostic {
+        Diagnostic::error(
+            code,
+            file,
+            source,
+            Span::new(source, start, end),
+            code,
+            "fix",
+        )
+    }
+
+    fn keys(diagnostics: &Diagnostics) -> Vec<(String, usize, usize, &'static str)> {
+        diagnostics
+            .0
+            .iter()
+            .map(|d| (d.file.clone(), d.span.line, d.span.column, d.code))
+            .collect()
+    }
+
+    #[test]
+    fn normalized_orders_by_file_line_column_code() {
+        let source = "abc def\nghi jkl\n";
+        let report = Diagnostics(vec![
+            at("MINT0900", "b.mint", source, 8, 11),
+            at("MINT0300", "a.mint", source, 12, 15),
+            at("MINT0200", "a.mint", source, 4, 7),
+            at("MINT0100", "b.mint", source, 0, 3),
+            at("MINT0700", "a.mint", source, 0, 0),
+            at("MINT0600", "a.mint", source, 0, 0),
+        ])
+        .normalized();
+        assert_eq!(
+            keys(&report),
+            vec![
+                ("a.mint".to_owned(), 1, 1, "MINT0600"),
+                ("a.mint".to_owned(), 1, 1, "MINT0700"),
+                ("a.mint".to_owned(), 1, 5, "MINT0200"),
+                ("a.mint".to_owned(), 2, 5, "MINT0300"),
+                ("b.mint".to_owned(), 1, 1, "MINT0100"),
+                ("b.mint".to_owned(), 2, 1, "MINT0900"),
+            ]
+        );
+    }
+
+    #[test]
+    fn normalized_drops_exact_duplicates() {
+        let source = "abc def\n";
+        let report = Diagnostics(vec![
+            at("MINT0301", "a.mint", source, 4, 7),
+            at("MINT0301", "a.mint", source, 4, 7),
+            // Same code and place in another file is a different error.
+            at("MINT0301", "b.mint", source, 4, 7),
+        ])
+        .normalized();
+        assert_eq!(report.0.len(), 2);
+    }
+
+    #[test]
+    fn normalized_keeps_the_first_error_on_a_span_and_drops_what_follows_from_it() {
+        let source = "abc def\n";
+        let report = Diagnostics(vec![
+            at("MINT0901", "a.mint", source, 4, 7),
+            // Reported later, on exactly the same text: a consequence.
+            at("MINT0320", "a.mint", source, 4, 7),
+            // Overlapping but not the same span: independent.
+            at("MINT0320", "a.mint", source, 4, 6),
+        ])
+        .normalized();
+        assert_eq!(
+            keys(&report),
+            vec![
+                ("a.mint".to_owned(), 1, 5, "MINT0320"),
+                ("a.mint".to_owned(), 1, 5, "MINT0901"),
+            ]
+        );
+        assert_eq!(report.0[0].span.end, 6);
+    }
+
+    #[test]
+    fn normalized_never_merges_whole_file_errors_or_warnings() {
+        let source = "abc def\n";
+        // Zero-width spans mean "this file", not "this text".
+        let whole_file = Diagnostics(vec![
+            at("MINT0202", "a.mint", source, 0, 0),
+            at("MINT0731", "a.mint", source, 0, 0),
+        ])
+        .normalized();
+        assert_eq!(whole_file.0.len(), 2);
+        // A warning on a span does not hide an error on it, or the reverse.
+        let mixed = Diagnostics(vec![
+            at("MINT1214", "a.mint", source, 4, 7).warning(),
+            at("MINT1206", "a.mint", source, 4, 7),
+        ])
+        .normalized();
+        assert_eq!(mixed.0.len(), 2);
     }
 }

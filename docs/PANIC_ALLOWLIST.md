@@ -121,15 +121,15 @@ Established by the lines immediately above in the same function (the value was j
 | `crates/mint-core/src/project.rs` | `reserved_globals` | generated global data must be valid JSON | bundled-data |
 | `crates/mint-core/src/project.rs` | `reserved_globals` | names array | bundled-data |
 | `crates/mint-core/src/project.rs` | `visit` | active node is on the stack | graph |
-| `crates/mint-core/src/project_loader.rs` | `index_sources_with_plugins` | replica facade visible to client | validated-earlier |
-| `crates/mint-core/src/project_loader.rs` | `index_sources_with_plugins` | resolved visible class | validated-earlier |
-| `crates/mint-core/src/project_loader.rs` | `index_sources_with_plugins` | resolved visible class | validated-earlier |
-| `crates/mint-core/src/project_loader.rs` | `index_sources_with_plugins` | resolved visible class | validated-earlier |
-| `crates/mint-core/src/project_loader.rs` | `index_sources_with_plugins` | resolved visible class | validated-earlier |
-| `crates/mint-core/src/project_loader.rs` | `index_sources_with_plugins` | resolved visible class | validated-earlier |
-| `crates/mint-core/src/project_loader.rs` | `index_sources_with_plugins` | validated class indices and sides | validated-earlier |
-| `crates/mint-core/src/project_loader.rs` | `index_sources_with_plugins` | validated target | validated-earlier |
-| `crates/mint-core/src/project_loader.rs` | `index_sources_with_plugins` | visible data dependency | validated-earlier |
+| `crates/mint-core/src/project_loader.rs` | `index_project` | replica facade visible to client | validated-earlier |
+| `crates/mint-core/src/project_loader.rs` | `index_project` | resolved visible class | validated-earlier |
+| `crates/mint-core/src/project_loader.rs` | `index_project` | resolved visible class | validated-earlier |
+| `crates/mint-core/src/project_loader.rs` | `index_project` | resolved visible class | validated-earlier |
+| `crates/mint-core/src/project_loader.rs` | `index_project` | resolved visible class | validated-earlier |
+| `crates/mint-core/src/project_loader.rs` | `index_project` | resolved visible class | validated-earlier |
+| `crates/mint-core/src/project_loader.rs` | `index_project` | validated class indices and sides | validated-earlier |
+| `crates/mint-core/src/project_loader.rs` | `index_project` | validated target | validated-earlier |
+| `crates/mint-core/src/project_loader.rs` | `index_project` | visible data dependency | validated-earlier |
 | `crates/mint-core/src/replication.rs` | `replace_word` | valid utf-8 | local |
 | `crates/mint-core/src/rojo.rs` | `access` | a string always serializes to JSON | serialization |
 | `crates/mint-core/src/rojo.rs` | `module_require` | a string always serializes to JSON | serialization |

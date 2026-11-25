@@ -12,7 +12,7 @@
 //! plugin component init validation. Reads: `inputs`, `parsed`, `index`,
 //! `config`, `plugins`, `src`. Writes: `parents`, `warnings`.
 use super::{BuildContext, io_error};
-use crate::diagnostics::{Diagnostic, Result, Span};
+use crate::diagnostics::{Diagnostic, Diagnostics, Result, Span};
 use std::{fs, path::Path};
 
 /// Reject overlapping cache/source/output directories and symbolic links in
@@ -73,11 +73,20 @@ pub(crate) fn paths(ctx: &BuildContext) -> Result<()> {
 /// cannot trigger that object's generated replication marker: diagnose typed
 /// receivers (`MINT1206`) and warn for unknown ones (`MINT1214`).
 pub(crate) fn replicated_writes(ctx: &mut BuildContext) -> Result<()> {
+    // Every offending write is reported, not only the first.
+    let mut errors = Diagnostics::default();
     for (id, class) in ctx.parsed.iter().enumerate() {
         let (path, source) = &ctx.inputs[id];
         for function in &class.functions {
             let body = &source[function.body.clone()];
-            let lowered = crate::body::prepass::transform(path, body, source, function.body.start)?;
+            let lowered =
+                match crate::body::prepass::transform(path, body, source, function.body.start) {
+                    Ok(lowered) => lowered,
+                    Err(found) => {
+                        errors.extend(found);
+                        continue;
+                    }
+                };
             for (offset, receiver, field, ty) in
                 crate::body::spike::external_field_writes(&lowered.text, &function.params)
             {
@@ -101,7 +110,8 @@ pub(crate) fn replicated_writes(ctx: &mut BuildContext) -> Result<()> {
                 });
                 let at = function.body.start + lowered.original_offset(offset);
                 if matching_type.is_some() {
-                    return Err(Diagnostic::error("MINT1206", path, source, Span::new(source, at, at + receiver.len()), format!("external write to replicated field '{receiver}.{field}' is not instrumented"), "move the write into a method on the replicated object").into());
+                    errors.push(Diagnostic::error("MINT1206", path, source, Span::new(source, at, at + receiver.len()), format!("external write to replicated field '{receiver}.{field}' is not instrumented"), "move the write into a method on the replicated object"));
+                    continue;
                 }
                 if known.is_none() {
                     ctx.warnings.push(Diagnostic::error("MINT1214", path, source, Span::new(source, at, at + receiver.len()), format!("'{receiver}.{field}' may be an external write to a replicated field"), "write through a method of the replicated class, or verify that this is an unrelated object").warning());
@@ -109,12 +119,14 @@ pub(crate) fn replicated_writes(ctx: &mut BuildContext) -> Result<()> {
             }
         }
     }
-    Ok(())
+    errors.finish()
 }
 
 /// Project-wide validation that needs the parsed index: strict tags, parent
 /// resolution and plugin component init checks.
 pub(crate) fn project(ctx: &mut BuildContext) -> Result<()> {
+    // Every undeclared tag and every bad component initializer is reported.
+    let mut errors = Diagnostics::default();
     if ctx.config.tags_strict {
         for (id, class) in ctx.parsed.iter().enumerate() {
             for tag in class
@@ -134,15 +146,14 @@ pub(crate) fn project(ctx: &mut BuildContext) -> Result<()> {
                                 && token.span.start < class.header.member_offset
                         })
                         .map_or(0, |token| token.span.start);
-                    return Err(Diagnostic::error(
+                    errors.push(Diagnostic::error(
                         "MINT0731",
                         path,
                         source,
                         Span::new(source, start, start + tag.len()),
                         format!("tag '{tag}' is not declared in mint.config"),
                         "add it to the tags list or disable tagsStrict",
-                    )
-                    .into());
+                    ));
                 }
             }
         }
@@ -169,15 +180,17 @@ pub(crate) fn project(ctx: &mut BuildContext) -> Result<()> {
         })
         .collect();
     for (id, class) in ctx.parsed.iter().enumerate() {
-        ctx.plugins.validate_component_init(
+        if let Err(found) = ctx.plugins.validate_component_init(
             &ctx.inputs[id].0,
             &ctx.inputs[id].1,
             class,
             parents[id].map(|parent| &ctx.parsed[parent]),
-        )?;
+        ) {
+            errors.extend(found);
+        }
     }
     ctx.parents = parents;
-    Ok(())
+    errors.finish()
 }
 
 #[cfg(test)]

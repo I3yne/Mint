@@ -360,23 +360,68 @@ fn mutated_projects_never_panic() {
         if files.is_empty() {
             continue;
         }
-        let file = rng.pick(&files).clone();
-        let original = fs::read_to_string(&file).unwrap();
-        let mut mutated = original.clone();
+        // One to three files are mutated per round: the build keeps going after
+        // an error in one file (M3), so the passes that run on the remaining
+        // files must hold up whatever state the broken ones left behind.
+        let mut touched: Vec<(PathBuf, String)> = Vec::new();
         for _ in 0..1 + rng.below(3) {
-            mutated = mutate(&mutated, &mut rng);
+            let file = rng.pick(&files).clone();
+            let mut mutated = fs::read_to_string(&file).unwrap();
+            for _ in 0..1 + rng.below(3) {
+                mutated = mutate(&mutated, &mut rng);
+            }
+            fs::write(&file, &mutated).unwrap();
+            touched.push((file, mutated));
         }
-        fs::write(&file, &mutated).unwrap();
-        if let Err(payload) = build(&dir.0) {
-            let keep = std::env::temp_dir().join(format!("mint-fuzz-repro-{round}.mint"));
-            let _ = fs::write(&keep, &mutated);
-            failures.push(format!(
+        let names = || {
+            touched
+                .iter()
+                .map(|(file, _)| file.strip_prefix(&dir.0).unwrap().display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let keep_reproducer = || {
+            let keep = std::env::temp_dir().join(format!("mint-fuzz-repro-{round}"));
+            let _ = fs::create_dir_all(&keep);
+            for (index, (_, mutated)) in touched.iter().enumerate() {
+                let _ = fs::write(keep.join(format!("{index}.mint")), mutated);
+            }
+            keep
+        };
+        match build(&dir.0) {
+            Err(payload) => failures.push(format!(
                 "round {round} seed {seed}: {} in {} -> {} (reproducer {})",
                 panic_text(payload),
                 project.display(),
-                file.strip_prefix(&dir.0).unwrap().display(),
-                keep.display()
-            ));
+                names(),
+                keep_reproducer().display()
+            )),
+            // A failed build reports its errors in order, without repeats.
+            Ok(Err(errors)) => {
+                let keys: Vec<_> = errors
+                    .0
+                    .iter()
+                    .map(|d| (d.file.clone(), d.span.line, d.span.column, d.code))
+                    .collect();
+                let mut sorted = keys.clone();
+                sorted.sort();
+                let mut unique: Vec<_> = errors
+                    .0
+                    .iter()
+                    .map(|d| (&d.file, d.span.start, d.span.end, d.code, &d.message))
+                    .collect();
+                unique.sort();
+                unique.dedup();
+                if errors.0.is_empty() || keys != sorted || unique.len() != errors.0.len() {
+                    failures.push(format!(
+                        "round {round} seed {seed}: unordered, repeated or empty error list in {} -> {} (reproducer {}): {keys:?}",
+                        project.display(),
+                        names(),
+                        keep_reproducer().display()
+                    ));
+                }
+            }
+            Ok(Ok(_)) => {}
         }
     }
     std::panic::set_hook(hook);

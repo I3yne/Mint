@@ -4,7 +4,7 @@
 //! Writes: `inputs`, `index`, `parsed`, and the pass-through `.luau` outputs
 //! in `outputs`.
 use super::{BuildContext, io_error};
-use crate::diagnostics::{Diagnostic, Result, Span};
+use crate::diagnostics::{Diagnostic, Diagnostics, Result, Span};
 use crate::invariant::Invariant;
 use std::{
     fs,
@@ -97,26 +97,50 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
     discover(&ctx.src, &ctx.src, &mut files)?;
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
+    // A file that cannot be read does not stop the others from being checked
+    // (M3). Its errors are kept, and the names it probably declares are handed
+    // to the indexer so "unknown class" errors elsewhere are not reported on
+    // top of them.
+    let mut unreadable = Diagnostics::default();
+    let mut missing = Vec::new();
     for rel in files {
         let path = ctx.src.join(&rel);
         if path.extension().is_some_and(|e| e == "luau") {
-            let bytes = fs::read(&path).map_err(|e| io_error(&path, e))?;
-            let side = passthrough_side(&path, &bytes);
-            outputs.push((ctx.out.join(side.as_str()).join(&rel), bytes));
+            match fs::read(&path) {
+                Ok(bytes) => {
+                    let side = passthrough_side(&path, &bytes);
+                    outputs.push((ctx.out.join(side.as_str()).join(&rel), bytes));
+                }
+                Err(error) => unreadable.extend(io_error(&path, error)),
+            }
         } else {
-            // `paths::read_text` strips a BOM and CRLF: both are things an editor
+            // `read_source` strips a BOM and CRLF: both are things an editor
             // or a checkout adds, and neither is something the parser should see.
-            let source = read_source(&path)?;
-            inputs.push((path, source));
+            match read_source(&path) {
+                Ok(source) => inputs.push((path, source)),
+                Err(found) => {
+                    unreadable.extend(found);
+                    missing.extend(crate::project_loader::declared_names(&path, ""));
+                }
+            }
         }
     }
     // Index the complete project first so forward references, duplicate names,
     // side violations and inheritance cycles are detected before emitting files.
-    let (index, parsed) = crate::project_loader::index_sources_with_plugins(
+    let indexed = crate::project_loader::index_project(
         &inputs,
         ctx.config.default_side,
         &ctx.plugins,
-    )?;
+        &missing,
+    );
+    let (index, parsed) = match indexed {
+        Ok(indexed) if unreadable.0.is_empty() => indexed,
+        Ok(_) => return Err(unreadable),
+        Err(found) => {
+            unreadable.extend(found);
+            return Err(unreadable);
+        }
+    };
     ctx.inputs = inputs;
     ctx.index = index;
     ctx.parsed = parsed;

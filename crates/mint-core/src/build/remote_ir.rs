@@ -50,6 +50,9 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             });
         }
     }
+    // Stored before anything below can fail: the replication stage reads the
+    // data shapes, and it still runs when this stage reports an error (M3).
+    ctx.data_shapes = data_shapes.clone();
     let remote_config = crate::remote::RemoteConfig::from_config(&ctx.config);
     let mut remotes =
         crate::remote::collect(&ctx.index, &data_shapes, &remote_config, remote_enabled)?;

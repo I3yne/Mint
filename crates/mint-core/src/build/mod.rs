@@ -127,17 +127,63 @@ pub fn build_report_with_mode(
             .warning(),
         );
     }
-    validate::paths(&ctx)?;
-    discover::run(&mut ctx)?;
-    remote_ir::run(&mut ctx)?;
-    replication_ir::collect(&mut ctx)?;
-    validate::replicated_writes(&mut ctx)?;
-    replication_ir::commit(&mut ctx)?;
-    validate::project(&mut ctx)?;
-    emit_classes::run(&mut ctx)?;
-    emit_project::run(&mut ctx)?;
-    persist::run(&mut ctx)?;
+    run_stages(&mut ctx).map_err(Diagnostics::normalized)?;
     Ok(ctx.report())
+}
+
+/// The stage sequence. Every independent error is collected before the build
+/// stops (Round 5 M3); which stages continue after which is the
+/// "Stage-continue table" in docs/PROGRESS.md:
+///
+/// * `discover` reports every unreadable file, every file that fails on its
+///   own, and every class that fails a cross-file check. Nothing after it runs
+///   if it reports an error, because everything after it reads the index.
+/// * The three IR/validation groups are independent given a complete index, so
+///   all three run and their errors are reported together.
+/// * `emit_classes` compiles every class and reports all of their errors.
+/// * `emit_project` and `persist` run only when there is no error at all, so
+///   nothing is written on a failed build.
+fn run_stages(ctx: &mut BuildContext) -> Result<()> {
+    validate::paths(ctx)?;
+    discover::run(ctx)?;
+    let mut errors = Diagnostics::default();
+    if let Err(found) = remote_ir::run(ctx) {
+        errors.extend(found);
+    }
+    // Three calls, in this order: the external-write scan needs the collected
+    // IR, and the IR file is written only when the scan is clean.
+    let replication = replication_ir::collect(ctx)
+        .and_then(|()| validate::replicated_writes(ctx))
+        .and_then(|()| replication_ir::commit(ctx));
+    if let Err(found) = replication {
+        errors.extend(found);
+    }
+    if let Err(found) = validate::project(ctx) {
+        errors.extend(found);
+    }
+    if !errors.0.is_empty() {
+        // Code generation will not run, and it is the stage that reports Luau
+        // syntax errors in bodies. They do not depend on anything above.
+        for ((path, source), class) in ctx.inputs.iter().zip(&ctx.parsed) {
+            errors.0.extend(crate::project_loader::body_syntax_errors(
+                path, source, class,
+            ));
+        }
+        return Err(errors);
+    }
+    if let Err(mut found) = emit_classes::run(ctx) {
+        // Code generation stops at the first failing function of a class; the
+        // syntax errors in its other functions are independent of that one.
+        for ((path, source), class) in ctx.inputs.iter().zip(&ctx.parsed) {
+            found.0.extend(crate::project_loader::body_syntax_errors(
+                path, source, class,
+            ));
+        }
+        return Err(found);
+    }
+    emit_project::run(ctx)?;
+    persist::run(ctx)?;
+    Ok(())
 }
 
 /// Everything a stage reads or writes. Fields are grouped by the stage that
