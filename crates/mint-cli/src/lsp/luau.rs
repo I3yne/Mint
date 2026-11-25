@@ -1111,14 +1111,14 @@ impl Server {
                 self.luau_refresh(root);
                 self.publish_changes(root);
             }
-            "window/logMessage" | "window/showMessage" => {
-                // Warnings and errors go to this server's log; the rest is chatter.
-                if params["type"].as_u64().is_some_and(|level| level <= 2) {
-                    eprintln!(
-                        "mint lsp: luau-lsp: {}",
-                        params["message"].as_str().unwrap_or("")
-                    );
-                }
+            // Warnings and errors go to this server's log; the rest is chatter.
+            "window/logMessage" | "window/showMessage"
+                if params["type"].as_u64().is_some_and(|level| level <= 2) =>
+            {
+                eprintln!(
+                    "mint lsp: luau-lsp: {}",
+                    params["message"].as_str().unwrap_or("")
+                );
             }
             _ => {}
         }
