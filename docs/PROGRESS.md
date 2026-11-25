@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M3 code done. Next: run `bash scripts/check-all.sh` (M3 gate), tick M3.6, then start M4.1 (`certainty` + `applicability` on `Diagnostic`, JSON schema version bump).
+**Resume point:** M3 done and gated. Next: M4.1 (`certainty` + `applicability` on `Diagnostic`, JSON schema version bump).
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -55,7 +55,7 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - [x] M3.3 `Diagnostics::normalized()`: exact duplicates removed, order (file, line, column, code); applied once in `build_report_with_mode`.
 - [x] M3.4 Decision D130: always on, no flag. Documented in docs/ARCHITECTURE.md and docs/GETTING_STARTED.md.
 - [x] M3.5 `crates/mint-cli/tests/collect_all.rs` (10 tests, real binary, exact error lists): 5 independent errors in 3 files in one run; fixing files one at a time removes exactly their errors; a class that fails to load is reported once (and the project builds once it is fixed); unreadable file; missing parent not repeated for children; one syntax mistake is one error; 3 classes failing in code generation; remote + replication + validation errors together; stable order; and the limit (an independent error in a dependent class appears on the next run). Each failing case asserts zero files under `out/`. Unit tests: 4 for `normalized`, 7 in `project_loader`. Fuzzer now mutates 1–3 files per round and checks order and no repeats: 1,200 rounds, no panic.
-- [ ] M3.6 Gate green; commit; push.
+- [x] M3.6 Gate green (exit 0, 11m19s); committed; pushed.
 
 ## M4 Certainty and applicability
 - [ ] M4.1 `certainty` + `applicability` on Diagnostic + JSON schema bump (version logged in DECISIONS.md).
