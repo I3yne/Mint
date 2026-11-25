@@ -1038,7 +1038,12 @@ fn basic_diagnostic_locations() {
     )
     .unwrap();
     let f = mint_core::build::build(&utf8_root).unwrap_err();
-    assert!(f.0[0].file.ends_with("src/Bad.mint"), "{:?}", f.0[0]);
+    // Compared as path components, so either separator matches.
+    assert!(
+        Path::new(&f.0[0].file).ends_with("src/Bad.mint"),
+        "{:?}",
+        f.0[0]
+    );
     std::fs::remove_dir_all(&utf8_root).unwrap();
     for (errors, code, line, column) in [
         (&a, "MINT0001", 1, 1),
