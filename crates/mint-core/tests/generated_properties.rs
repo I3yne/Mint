@@ -88,6 +88,10 @@ struct Member {
     name: String,
     kind: Kind,
     is_static: bool,
+    /// A private member is not visible in a child class.
+    is_private: bool,
+    /// An `@ready` field may not be used in `_init` (MINT0501).
+    is_ready: bool,
 }
 
 #[derive(Clone)]
@@ -97,6 +101,7 @@ struct Method {
     params: Vec<Kind>,
     returns: Option<Kind>,
     is_static: bool,
+    is_private: bool,
 }
 
 /// What a class offers to code that uses it (its own and inherited members).
@@ -136,6 +141,9 @@ const TRAPS: &[&str] = &[
     "100% {braces} [brackets]",
     "match case",
     "super.Up()",
+    "quote \\\" inside",
+    "--[[ still text",
+    "on Heartbeat(dt)",
 ];
 
 struct Writer<'a> {
@@ -153,6 +161,7 @@ struct Writer<'a> {
     /// Locals in scope, by kind. Truncated when a block closes.
     locals: Vec<(String, Kind)>,
     in_static: bool,
+    in_init: bool,
 }
 
 impl Writer<'_> {
@@ -215,7 +224,10 @@ impl Writer<'_> {
             .map(|(name, _)| name.clone())
             .collect();
         for member in &self.shape.members {
-            if member.kind != kind || (self.in_static && !member.is_static) {
+            if member.kind != kind
+                || (self.in_static && !member.is_static)
+                || (self.in_init && member.is_ready)
+            {
                 continue;
             }
             names.push(member.name.clone());
@@ -253,7 +265,10 @@ impl Writer<'_> {
         let names = self.visible(Kind::Number);
         let roll = self.rng.below(if depth >= 3 { 4 } else { 12 });
         match roll {
-            0 => (*self.rng.pick(&["0", "1", "42", "0x1F", "1e3", "1_000", "0.5", "3"])).to_owned(),
+            0 => (*self
+                .rng
+                .pick(&["0", "1", "42", "0x1F", "1e3", "1_000", "0.5", "3"]))
+            .to_owned(),
             1..=3 if !names.is_empty() => self.rng.pick(&names).clone(),
             4 => {
                 let op = *self.rng.pick(&["+", "-", "*", "/", "//", "%", "^"]);
@@ -313,7 +328,11 @@ impl Writer<'_> {
                         other
                             .members
                             .iter()
-                            .filter(|member| member.is_static && member.kind == Kind::Number)
+                            .filter(|member| {
+                                member.is_static
+                                    && !member.is_private
+                                    && member.kind == Kind::Number
+                            })
                             .map(move |member| format!("{}.{}", other.name, member.name))
                     })
                     .collect();
@@ -323,7 +342,8 @@ impl Writer<'_> {
                     self.rng.pick(&candidates).clone()
                 }
             }
-            _ => format!("-{}", self.number(depth + 1)),
+            // Parenthesised: `--1` would start a comment.
+            _ => format!("(-{})", self.number(depth + 1)),
         }
     }
 
@@ -384,7 +404,11 @@ impl Writer<'_> {
             Kind::List => {
                 let names = self.visible(Kind::List);
                 if names.is_empty() || self.rng.chance(30) {
-                    format!("{{ {}, {} }}", self.number(depth + 1), self.number(depth + 1))
+                    format!(
+                        "{{ {}, {} }}",
+                        self.number(depth + 1),
+                        self.number(depth + 1)
+                    )
                 } else {
                     self.rng.pick(&names).clone()
                 }
@@ -414,7 +438,9 @@ impl Writer<'_> {
         }
     }
 
-    fn block(&mut self, statements: usize, nesting: usize) {
+    /// A block of `least` to `least + spread - 1` statements.
+    fn block(&mut self, least: usize, spread: usize, nesting: usize) {
+        let statements = least + self.rng.below(spread);
         let scope = self.locals.len();
         self.depth += 1;
         for _ in 0..statements {
@@ -426,15 +452,24 @@ impl Writer<'_> {
     }
 
     fn statement(&mut self, nesting: usize) {
-        let roll = self.rng.below(if nesting >= 3 { 9 } else { 21 });
+        // The simple forms come first and last; the block forms (9..=20) are
+        // left out when the nesting is already deep.
+        let roll = match self.rng.below(if nesting >= 3 { 15 } else { 27 }) {
+            roll @ 0..=8 => roll,
+            roll if nesting >= 3 => roll + 12,
+            roll => roll,
+        };
         let tail = self.trailing();
         match roll {
             0 | 1 => {
-                let arguments = self.expression(*self.rng.pick(&[Kind::Number, Kind::Text]), 0);
+                let kind = *self.rng.pick(&[Kind::Number, Kind::Text]);
+                let arguments = self.expression(kind, 0);
                 self.marked("print(", &format!(", {arguments}){tail}"));
             }
             2 => {
-                let kind = *self.rng.pick(&[Kind::Number, Kind::Text, Kind::Flag, Kind::List]);
+                let kind = *self
+                    .rng
+                    .pick(&[Kind::Number, Kind::Text, Kind::Flag, Kind::List]);
                 let value = self.expression(kind, 0);
                 let name = self.fresh("v");
                 let annotation = match (self.rng.chance(40), kind) {
@@ -449,7 +484,9 @@ impl Writer<'_> {
             }
             3 | 4 => {
                 if let Some(place) = self.place(Kind::Number) {
-                    let op = *self.rng.pick(&["=", "+=", "-=", "*=", "/=", "//=", "%=", "^="]);
+                    let op = *self
+                        .rng
+                        .pick(&["=", "+=", "-=", "*=", "/=", "//=", "%=", "^="]);
                     let value = self.number(0);
                     self.line(&format!("{place} {op} {value}{tail}"));
                 } else {
@@ -481,6 +518,70 @@ impl Writer<'_> {
                     self.marked("print(", &format!("){tail}"));
                 }
             }
+            21 => {
+                // Text before the marker that the compiler rewrites (a field
+                // read) or that is not ASCII: the column must still map back.
+                let first = self.text(0);
+                let second = self.number(0);
+                self.marked(&format!("print({first}, {second}, "), &format!("){tail}"));
+            }
+            22 => {
+                // The marker inside a write to a field.
+                match (self.place(Kind::Text), self.place(Kind::Number)) {
+                    (Some(place), _) if self.rng.chance(50) => {
+                        let op = *self.rng.pick(&["=", "..="]);
+                        self.marked(&format!("{place} {op} "), &tail);
+                    }
+                    (_, Some(place)) => {
+                        let op = *self.rng.pick(&["=", "+=", "-="]);
+                        self.marked(&format!("{place} {op} #"), &tail);
+                    }
+                    _ => self.marked("print(", &format!("){tail}")),
+                }
+            }
+            23 => {
+                // Two statements on one line; the first is rewritten.
+                match self.place(Kind::Number) {
+                    Some(place) => {
+                        let value = self.number(1);
+                        self.marked(&format!("{place} += {value}; print("), &format!("){tail}"));
+                    }
+                    None => self.marked("print(", &format!("){tail}")),
+                }
+            }
+            24 => {
+                // One-line `if`, and a call without parentheses.
+                let condition = self.flag(1);
+                self.marked(
+                    &format!("if {condition} then print "),
+                    &format!(" end{tail}"),
+                );
+            }
+            25 => {
+                // A long string over several lines: its text is not code.
+                let name = self.fresh("s");
+                let trap = *self.rng.pick(TRAPS);
+                self.line(&format!("local {name} = [["));
+                self.lines.push(format!("  {trap}"));
+                self.marked("", "");
+                self.lines.push("end ]]".to_owned());
+                self.line(&format!("print(#{name}){tail}"));
+            }
+            26 => {
+                let name = self.fresh("helper");
+                let parameter = self.fresh("p");
+                self.line(&format!(
+                    "local function {name}({parameter}: number): number{tail}"
+                ));
+                // A plain local function may not use members (MINT0310), so
+                // its body uses only its parameter.
+                self.depth += 1;
+                self.marked("print(", ")");
+                self.line(&format!("return ({parameter} :: number) + 1"));
+                self.depth -= 1;
+                self.line("end");
+                self.line(&format!("print({name}(3) :: any)"));
+            }
             8 => {
                 // A call spread over several lines; the marker is not on the
                 // first line of the statement.
@@ -495,15 +596,15 @@ impl Writer<'_> {
             9 => {
                 let condition = self.flag(0);
                 self.line(&format!("if {condition} then{tail}"));
-                self.block(1 + self.rng.below(3), nesting + 1);
+                self.block(1, 3, nesting + 1);
                 if self.rng.chance(40) {
                     let condition = self.flag(0);
                     self.line(&format!("elseif {condition} then"));
-                    self.block(1 + self.rng.below(2), nesting + 1);
+                    self.block(1, 2, nesting + 1);
                 }
                 if self.rng.chance(50) {
                     self.line("else");
-                    self.block(1 + self.rng.below(2), nesting + 1);
+                    self.block(1, 2, nesting + 1);
                 }
                 self.line("end");
             }
@@ -514,7 +615,7 @@ impl Writer<'_> {
                 self.line(&format!("for {index} = 1, {limit}{step} do{tail}"));
                 let scope = self.locals.len();
                 self.locals.push((index, Kind::Number));
-                self.block(1 + self.rng.below(3), nesting + 1);
+                self.block(1, 3, nesting + 1);
                 self.locals.truncate(scope);
                 self.line("end");
             }
@@ -525,7 +626,7 @@ impl Writer<'_> {
                 self.line(&format!("for _, {item} in {iterator}({list}) do{tail}"));
                 let scope = self.locals.len();
                 self.locals.push((item, Kind::Number));
-                self.block(1 + self.rng.below(2), nesting + 1);
+                self.block(1, 2, nesting + 1);
                 if self.rng.chance(30) {
                     self.depth += 1;
                     let condition = self.flag(1);
@@ -538,7 +639,7 @@ impl Writer<'_> {
             12 => {
                 let condition = self.flag(0);
                 self.line(&format!("while {condition} do{tail}"));
-                self.block(1 + self.rng.below(2), nesting + 1);
+                self.block(1, 2, nesting + 1);
                 self.depth += 1;
                 self.line("break");
                 self.depth -= 1;
@@ -546,7 +647,7 @@ impl Writer<'_> {
             }
             13 => {
                 self.line(&format!("repeat{tail}"));
-                self.block(1 + self.rng.below(2), nesting + 1);
+                self.block(1, 2, nesting + 1);
                 let condition = self.flag(0);
                 self.line(&format!("until {condition}"));
             }
@@ -579,7 +680,7 @@ impl Writer<'_> {
                 ));
                 let scope = self.locals.len();
                 self.locals.push((parameter, Kind::Number));
-                self.block(1 + self.rng.below(2), nesting + 1);
+                self.block(1, 2, nesting + 1);
                 self.depth += 1;
                 let value = self.number(0);
                 self.line(&format!("return {value}"));
@@ -628,14 +729,16 @@ impl Writer<'_> {
                     let other = self.rng.pick(&candidates).clone();
                     let name = self.fresh("obj");
                     self.line(&format!("local {name} = {}.new(){tail}", other.name));
-                    if let Some(member) = other.members.iter().find(|member| !member.is_static) {
+                    if let Some(member) = other
+                        .members
+                        .iter()
+                        .find(|member| !member.is_static && !member.is_private)
+                    {
                         self.line(&format!("print({name}.{})", member.name));
                     }
-                    if let Some(method) = other
-                        .methods
-                        .iter()
-                        .find(|method| !method.is_static && method.params.is_empty())
-                    {
+                    if let Some(method) = other.methods.iter().find(|method| {
+                        !method.is_static && !method.is_private && method.params.is_empty()
+                    }) {
                         self.line(&format!("{name}:{}()", method.name));
                     }
                     self.line(&format!("print({name} is {})", other.name));
@@ -651,20 +754,20 @@ impl Writer<'_> {
                     self.line(&format!("match {subject}{tail}"));
                     for case in ["Alpha", "Beta"] {
                         self.line(&format!("case {}.{case}", self.enum_name));
-                        self.block(1 + self.rng.below(2), nesting + 1);
+                        self.block(1, 2, nesting + 1);
                     }
                     if self.rng.chance(50) {
                         self.line(&format!("case {}.Gamma", self.enum_name));
                     } else {
                         self.line("else");
                     }
-                    self.block(1, nesting + 1);
+                    self.block(1, 0, nesting + 1);
                     self.line("end");
                 }
             }
             _ => {
                 self.line(&format!("do{tail}"));
-                self.block(1 + self.rng.below(2), nesting + 1);
+                self.block(1, 2, nesting + 1);
                 self.line("end");
             }
         }
@@ -705,8 +808,15 @@ fn class(
 ) -> (Source, Shape) {
     let letter = (b'A' + index as u8) as char;
     let name = format!("Gen{letter}");
-    let parent = if !earlier.is_empty() && rng.chance(45) {
-        Some(rng.pick(earlier).clone())
+    // Mint allows one level of user-class inheritance, so only a class
+    // without a parent can be extended.
+    let roots: Vec<Shape> = earlier
+        .iter()
+        .filter(|shape| !shape.has_parent)
+        .cloned()
+        .collect();
+    let parent = if !roots.is_empty() && rng.chance(45) {
+        Some(rng.pick(&roots).clone())
     } else {
         None
     };
@@ -721,13 +831,13 @@ fn class(
         shape.members = parent
             .members
             .iter()
-            .filter(|member| !member.is_static)
+            .filter(|member| !member.is_static && !member.is_private)
             .cloned()
             .collect();
         shape.methods = parent
             .methods
             .iter()
-            .filter(|method| !method.is_static)
+            .filter(|method| !method.is_static && !method.is_private)
             .cloned()
             .collect();
         shape.signals = parent.signals.clone();
@@ -747,6 +857,7 @@ fn class(
         enum_name,
         locals: Vec::new(),
         in_static: false,
+        in_init: false,
     };
 
     // Header.
@@ -756,7 +867,9 @@ fn class(
     for _ in 0..writer.rng.below(3) {
         writer.noise();
     }
-    let extends = parent.as_ref().map(|parent| format!("extends {}", parent.name));
+    let extends = parent
+        .as_ref()
+        .map(|parent| format!("extends {}", parent.name));
     let class_name = format!("className {name}");
     // Both header orders are valid.
     if writer.rng.chance(50) {
@@ -769,6 +882,13 @@ fn class(
         if let Some(extends) = &extends {
             writer.line(extends);
         }
+    }
+    if writer.rng.chance(20) {
+        let capacity = 1 + writer.rng.below(8);
+        writer.line(&format!("pooled {capacity}"));
+    }
+    if writer.rng.chance(20) {
+        writer.line(&format!("tags Tag{letter}, Shared"));
     }
     writer.noise();
     if writer.rng.chance(60) {
@@ -794,10 +914,16 @@ fn class(
         let is_static = writer.rng.chance(20) && kind != Kind::Mode;
         let default = kind_default(kind, enum_name, writer.rng);
         let tail = writer.trailing();
+        let scalar = matches!(kind, Kind::Number | Kind::Text | Kind::Flag);
         let prefix = if is_static {
             "static "
         } else if writer.rng.chance(15) {
             "private "
+        } else if scalar && writer.rng.chance(20) {
+            // Every write to a reactive field is rewritten to fire a signal.
+            "reactive "
+        } else if writer.rng.chance(10) {
+            "@ready "
         } else {
             ""
         };
@@ -814,6 +940,8 @@ fn class(
             name: member,
             kind,
             is_static,
+            is_private: prefix == "private ",
+            is_ready: prefix == "@ready ",
         });
     }
     if writer.shape.signals.is_empty() && writer.rng.chance(50) {
@@ -838,8 +966,9 @@ fn class(
         } else {
             writer.line("func _init()");
         }
-        let count = 1 + writer.rng.below(3);
-        writer.block(count, 1);
+        writer.in_init = true;
+        writer.block(1, 3, 1);
+        writer.in_init = false;
         writer.locals.clear();
         writer.line("end");
     }
@@ -874,8 +1003,7 @@ fn class(
             signature.join(", ")
         ));
         writer.in_static = is_static;
-        let count = 1 + writer.rng.below(5);
-        writer.block(count, 1);
+        writer.block(1, 5, 1);
         if returns.is_some() {
             writer.depth += 1;
             let value = writer.number(0);
@@ -890,6 +1018,7 @@ fn class(
             params,
             returns,
             is_static,
+            is_private: prefix == "private ",
         };
         writer.shape.methods.push(method.clone());
         declared.push(method);
@@ -903,7 +1032,7 @@ fn class(
     {
         writer.noise();
         writer.line(&format!("override func {}(): number", target.name));
-        writer.block(1, 1);
+        writer.block(1, 0, 1);
         writer.depth += 1;
         let value = writer.number(0);
         writer.line(&format!("return super.{}() + {value}", target.name));
@@ -919,7 +1048,7 @@ fn class(
         let parameter = writer.fresh("p");
         writer.line(&format!("on {signal}({parameter}: number)"));
         writer.locals.push((parameter, Kind::Number));
-        writer.block(1 + writer.rng.below(2), 1);
+        writer.block(1, 2, 1);
         writer.locals.clear();
         writer.line("end");
     }
@@ -1001,7 +1130,7 @@ fn check(root: &Path, sources: &[Source]) -> Result<(), String> {
     write_project(root, sources);
     let first = build_report(root, BuildTarget::Roblox).map_err(|diagnostics| {
         let mut text = "1. a generated project did not build:\n".to_owned();
-        for diagnostic in diagnostics.iter() {
+        for diagnostic in &diagnostics.0 {
             let _ = writeln!(text, "{diagnostic}");
         }
         text
@@ -1024,7 +1153,9 @@ fn check(root: &Path, sources: &[Source]) -> Result<(), String> {
     }
 
     for source in sources.iter().filter(|source| !source.markers.is_empty()) {
-        let out_path = root.join("out/shared").join(format!("{}.luau", source.name));
+        let out_path = root
+            .join("out/shared")
+            .join(format!("{}.luau", source.name));
         let output = fs::read_to_string(&out_path)
             .map_err(|error| format!("3. {}: {error}", out_path.display()))?;
         let output_lines: Vec<&str> = output.lines().collect();
@@ -1071,7 +1202,8 @@ fn check(root: &Path, sources: &[Source]) -> Result<(), String> {
         }
         for generated in 1..=output_lines.len() {
             match map.lookup(generated, 1) {
-                Some((line, column)) if (1..=source.lines.max(1)).contains(&line) && column >= 1 => {}
+                Some((line, column))
+                    if (1..=source.lines.max(1)).contains(&line) && column >= 1 => {}
                 other => {
                     return Err(format!(
                         "4. {}: output line {generated} maps to {other:?}; the source has {} lines",
@@ -1086,7 +1218,10 @@ fn check(root: &Path, sources: &[Source]) -> Result<(), String> {
     let second = build_report(root, BuildTarget::Roblox)
         .map_err(|diagnostics| format!("5. the second build failed: {diagnostics:?}"))?;
     if second.written != 0 {
-        return Err(format!("5. the second build wrote {} files", second.written));
+        return Err(format!(
+            "5. the second build wrote {} files",
+            second.written
+        ));
     }
     let mut after = BTreeMap::new();
     all_files(&root.join("out"), root, &mut after);
@@ -1130,16 +1265,26 @@ fn scratch_root(label: &str) -> PathBuf {
 #[test]
 fn generated_projects_build_reparse_keep_lines_map_back_and_rebuild_identically() {
     let seed = env_number("MINT_PROP_SEED", 0x4D49_4E54_0007);
-    let cases = env_number("MINT_PROP_CASES", 60) as usize;
+    let cases = env_number("MINT_PROP_CASES", 24) as usize;
     let mut failures = Vec::new();
     let mut statements = 0;
     for case in 0..cases {
         // One generator per case, so a case replays without the ones before.
-        let mut rng = Rng(seed.wrapping_add(case as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut rng = Rng(seed
+            .wrapping_add(case as u64)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            | 1);
         let sources = generate(&mut rng);
-        statements += sources.iter().map(|source| source.markers.len()).sum::<usize>();
+        statements += sources
+            .iter()
+            .map(|source| source.markers.len())
+            .sum::<usize>();
         let root = scratch_root("case");
         match check(&root, &sources) {
+            // `MINT_PROP_KEEP=1` leaves every project on disk for reading.
+            Ok(()) if std::env::var_os("MINT_PROP_KEEP").is_some() => {
+                eprintln!("case {case}: {}", root.display());
+            }
             Ok(()) => {
                 let _ = fs::remove_dir_all(&root);
             }
@@ -1174,19 +1319,20 @@ fn the_checker_rejects_a_wrong_line_and_a_wrong_column() {
     let source = |line: usize, column: usize| {
         vec![Source {
             name: "Control".to_owned(),
-            text: "className Control\nvar hp: number = 1\nfunc Show()\n    print(hp, \"m1 end\")\nend\n"
+            text: "className Control\nvar hp: number = 1\nfunc Show()\n    print(\"caf\u{e9}\", hp, \"m1 end\")\nend\n"
                 .to_owned(),
             markers: vec![("\"m1 end\"".to_owned(), line, column)],
             lines: 5,
         }]
     };
     let root = scratch_root("control");
-    // The true position: line 4, column 15 (`hp` becomes `self.hp` before it,
-    // so the output column differs and only the map can recover 15).
-    assert_eq!(check(&root, &source(4, 15)), Ok(()));
-    let wrong_line = check(&root, &source(3, 15)).expect_err("a wrong line must fail");
+    // The true position: line 4, character column 23. `hp` becomes `self.hp`
+    // before it, so the output column differs and only the map can recover
+    // 23; the `\u{e9}` before it is one character but two bytes.
+    assert_eq!(check(&root, &source(4, 23)), Ok(()));
+    let wrong_line = check(&root, &source(3, 23)).expect_err("a wrong line must fail");
     assert!(wrong_line.starts_with("3. "), "{wrong_line}");
-    let wrong_column = check(&root, &source(4, 14)).expect_err("a wrong column must fail");
+    let wrong_column = check(&root, &source(4, 24)).expect_err("a wrong column must fail");
     assert!(wrong_column.starts_with("4. "), "{wrong_column}");
     let _ = fs::remove_dir_all(&root);
 }

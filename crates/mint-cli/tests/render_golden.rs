@@ -56,9 +56,49 @@ fn mint(args: &[&str], dir: &Project, env: &[(&str, &str)]) -> Output {
 /// Output with the project directory replaced, in the form the goldens use.
 fn normalise(bytes: &[u8], dir: &Project) -> String {
     let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n");
-    let root = mint_core::paths::display_path(&dir.0);
-    text.replace(&root, "<root>")
-        .replace(&root.replace('/', "\\\\"), "<root>")
+    normalise_text(&text, &mint_core::paths::display_path(&dir.0))
+}
+
+/// Replace `root` with `<root>` and write the rest of each such path with `/`.
+///
+/// On Windows the compiler prints native separators (`C:\p\src\A.mint`, and
+/// `C:\\p\\src\\A.mint` inside JSON). The goldens are written once, with `/`.
+fn normalise_text(text: &str, root: &str) -> String {
+    let escaped = root.replace('\\', "\\\\");
+    let text = text.replace(&escaped, "<root>").replace(root, "<root>");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("<root>") {
+        let (before, after) = rest.split_at(at + "<root>".len());
+        out.push_str(before);
+        // The path ends at white space, a quote, or the `:` before the line.
+        let end = after
+            .find(|ch: char| ch.is_whitespace() || ch == '"' || ch == ':')
+            .unwrap_or(after.len());
+        out.push_str(&after[..end].replace("\\\\", "/").replace('\\', "/"));
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn windows_paths_normalise_to_the_form_the_goldens_use() {
+    let human = " --> C:\\p\\src\\A.mint:4:5\n ::: C:\\p\\src\\B.mint:1\n";
+    assert_eq!(
+        normalise_text(human, "C:\\p"),
+        " --> <root>/src/A.mint:4:5\n ::: <root>/src/B.mint:1\n"
+    );
+    let json = r#"{"file":"C:\\p\\src\\A.mint","message":"a \\ b"}"#;
+    assert_eq!(
+        normalise_text(json, "C:\\p"),
+        r#"{"file":"<root>/src/A.mint","message":"a \\ b"}"#
+    );
+    // A Unix path is only shortened.
+    assert_eq!(
+        normalise_text(" --> /tmp/p/src/A.mint:4:5", "/tmp/p"),
+        " --> <root>/src/A.mint:4:5"
+    );
 }
 
 fn assert_golden(name: &str, actual: &str) {
