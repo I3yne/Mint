@@ -137,6 +137,7 @@ Four keys deserve a decision rather than a default. All are documented in [LANGU
 | [LANGUAGE.md](docs/LANGUAGE.md) | The full language and configuration reference |
 | [REPLICATION.md](docs/REPLICATION.md) | `@remote`: the design, the IR and the security checklist |
 | [ERRORS.md](docs/ERRORS.md) | Diagnostic codes and how to fix them |
+| [LSP.md](docs/LSP.md) | `mint lsp`, the language server: how to run it, what it answers, its limits |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the compiler, runtime and editor fit together |
 | [DECISIONS.md](docs/DECISIONS.md) | Why each non-obvious choice was made, and how to reverse it |
 | [PROGRESS.md](docs/PROGRESS.md) | Milestone history and verification results |

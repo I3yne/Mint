@@ -1792,3 +1792,14 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 - Not done: completion (see PROGRESS, Deferred).
 - How to flip: `Server::definition` and `Server::luau_answer` in `crates/mint-cli/src/lsp/features.rs`.
 
+## D140 — Round 6 M6/M7: the stand-in luau-lsp is a workspace package; paths for programs and paths for people
+
+- Question 1: How do the proxy tests get their stand-in luau-lsp built on CI?
+- Choice: `crates/fake-luau-lsp`, a package with one binary and `publish = false`. `cargo test --workspace` builds every workspace binary, so the program is next to `mint` when the tests start. As an `[[example]]` of `mint-cli` it was not built by CI's `cargo test --workspace --lib --bins --tests`, and the helper had to call cargo from inside a test. The helper still does that when the program is missing or older than its source (a run of one package's tests).
+- Cost: one more package in the workspace. It is never installed by `cargo install --path crates/mint-cli`.
+- Question 2: Which separator do paths have on Windows?
+- Choice: text a person reads (messages, `data.luau.file`) follows `paths::display_path`, the system's separator, as everywhere else in Mint (docs/WINDOWS.md). Settings sent to luau-lsp (`sourcemapFile`, `rojoProjectFile`) are written with `/`, because luau-lsp resolves them against the workspace URI. The first Windows CI run of the proxy tests failed on exactly this: two tests expected `/` in shown paths (the tests were wrong) and the setting carried `\` (the server was changed).
+- Not verified: no real luau-lsp has run on Windows.
+- Question 3: What to do about the costs M6 measured (1,000 classes; one class with thousands of members)?
+- Choice: record them with numbers and what a fix needs (PROGRESS, "M6 numbers" and Deferred); do not start an incremental cross-file pass or a line-index refactor of the compiler front end at the end of this round. Both change code that every build goes through and deserve their own gates.
+- How to flip: Round 7 or later; the measurements are repeatable with `tests/lsp_cost.rs` and `crates/mint-core/tests/session_cost.rs`.

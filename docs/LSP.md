@@ -52,7 +52,6 @@ Written out as JSON, in the shape most clients use:
   "rootPatterns": ["mint.config"],
   "initializationOptions": {
     "debounceMs": 150,
-    "onChange": "save-stage",
     "buildOnSave": false,
     "luauLsp": true,
     "rojo": "rojo"
@@ -67,7 +66,7 @@ The names `command`, `filetypes` and `rootPatterns` differ from client to client
 | Key | Default | Meaning |
 |---|---|---|
 | `debounceMs` | `150` | How long the server waits after the last keystroke before it checks. `0` checks at once. Values above 10000 are read as 10000. |
-| `onChange` | `"save-stage"` | Which lints are shown for unsaved text. By default a lint appears at the stage its entry in `docs/LINTS.md` names; today every lint has stage `compile`, so lints appear when the file is opened or saved, and are withdrawn from a file while it has unsaved edits. `"all"` shows every lint as you type. Errors are always shown as you type. |
+| `onChange` | not set | Which lints are shown for unsaved text. When not set, a lint appears at its stage, which `mint lints` prints in brackets: a `compile` or `post-compile` lint (today that is every lint) appears when the file is opened or saved and is withdrawn from a file while it has unsaved edits. `"all"` shows every lint as you type. Errors are always shown as you type. |
 | `buildOnSave` | `false` | Run the equivalent of `mint build` when a `.mint` file is saved. Off by default: the server then never writes into your project, except for one cache file (see "What it writes"). |
 | `luauLsp` | `true` | Start luau-lsp for type checking, hover and definitions of locals. `false` turns all three off. |
 | `rojo` | `"rojo"` | The Rojo program, used for `rojo sourcemap`. |
@@ -120,7 +119,12 @@ Each of these is reported once per session with a `window/showMessage`, and Mint
 - **`Class.new`, `is` and `cast` have no definition.** Mint generates them; no line declares them.
 - **Type errors are shown for open files only.** `mint check` reports them for the whole project.
 - **A project is loaded while one of its files is open.** Closing the last one drops its diagnostics and stops its luau-lsp.
-- **Cost grows with the project.** Each check runs Mint's cross-file passes over the whole project. Measured figures are in `docs/PROGRESS.md` (Round 6, M6).
+- **Large projects are not live.** Each check runs Mint's cross-file passes over the whole project. Measured on a 2-CPU machine: about 45 ms from an edit to diagnostics on a 30-class project, type errors included; 1.7 s on 1,000 classes, 2.4 s with luau-lsp, and about twice that when the machine is busy. Add the debounce (150 ms) to each.
+- **A class with thousands of members is slow.** Compile time grows with the square of the member count: one file with 3,000 funcs takes 17 s. A 6,600-line file with 200 funcs is fine.
+- **Memory.** `mint lsp` held 10 MB on a 30-class project and 165 MB on 1,000 classes; luau-lsp held 140 MB and 327 MB.
+- **Windows.** The server passes its test suite on Windows in CI. It has not been run there with an editor or with a real luau-lsp.
+
+All figures are in `docs/PROGRESS.md` (Round 6, "M6 numbers"), with how to repeat them.
 
 ## What it writes
 
@@ -138,7 +142,7 @@ For people writing a client configuration or debugging a session.
 
 **Position encoding:** `utf-8`, `utf-16` or `utf-32`, the first of those the client lists in `general.positionEncodings`; `utf-16` if it lists none.
 
-**Diagnostics:** `severity` 1 (error) or 2 (warning); `code`; `source`; `message` (the text, then `help:` with a fix when Mint is sure of one, or the list of possible causes when it is not); `relatedInformation` when the client supports it; `data` with `certainty` (`definite`, `probable`, `possible`), `applicability`, `causes`, and `fix` or `lint` when present.
+**Diagnostics:** `severity` 1 (error) or 2 (warning); `code`; `source`; `message` (the text, then `help:` with a fix when Mint is sure of one, or the list of possible causes when it is not); `relatedInformation` when the client supports it; `data` with `certainty` (`definite`, `probable`, `possible`), `applicability`, `causes`, and `fix` or `lint` when present. A luau-lsp diagnostic also has `data.generated` (whether it is in generated code) and `data.luau` (`file`, `line`, `column` in the generated module).
 
 **Malformed input:** a message that is not valid JSON gets `ParseError` (-32700); valid JSON that is not a request, notification or response gets `InvalidRequest`. The server then continues with the next message. A message body larger than 64 MB is skipped.
 
@@ -148,4 +152,4 @@ For people writing a client configuration or debugging a session.
 
 - Scripted sessions against the real `mint lsp` process over pipes: `crates/mint-cli/tests/lsp_*.rs`. They run in `cargo test`, in `scripts/check-all.sh` and in CI.
 - The luau-lsp parts are tested against a stand-in program (`crates/fake-luau-lsp`), because CI has no luau-lsp and its output changes between versions. What that proves is the proxy: mapping, restart, timeouts, degraded modes. It does not prove that a given luau-lsp version behaves like the stand-in.
-- With the real luau-lsp (1.70.1) the server was run by hand on `examples/arena`; the results and timings are in `docs/PROGRESS.md`. That run is not repeated automatically.
+- With the real luau-lsp (1.70.1) the server was run on `examples/arena` and on a generated 1,000-class project, on Linux: by hand, and by the measurement in `crates/mint-cli/tests/lsp_cost.rs`, which checks that a typed type error is shown and cleared. Neither runs in the gate or in CI.
