@@ -283,23 +283,23 @@ mod tests {
     fn normalized_orders_by_file_line_column_code() {
         let source = "abc def\nghi jkl\n";
         let report = Diagnostics(vec![
-            at("MINT0900", "b.mint", source, 8, 11),
-            at("MINT0300", "a.mint", source, 12, 15),
-            at("MINT0200", "a.mint", source, 4, 7),
-            at("MINT0100", "b.mint", source, 0, 3),
-            at("MINT0700", "a.mint", source, 0, 0),
-            at("MINT0600", "a.mint", source, 0, 0),
+            at("MINT0902", "b.mint", source, 8, 11),
+            at("MINT0311", "a.mint", source, 12, 15),
+            at("MINT0201", "a.mint", source, 4, 7),
+            at("MINT0101", "b.mint", source, 0, 3),
+            at("MINT0731", "a.mint", source, 0, 0),
+            at("MINT0601", "a.mint", source, 0, 0),
         ])
         .normalized();
         assert_eq!(
             keys(&report),
             vec![
-                ("a.mint".to_owned(), 1, 1, "MINT0600"),
-                ("a.mint".to_owned(), 1, 1, "MINT0700"),
-                ("a.mint".to_owned(), 1, 5, "MINT0200"),
-                ("a.mint".to_owned(), 2, 5, "MINT0300"),
-                ("b.mint".to_owned(), 1, 1, "MINT0100"),
-                ("b.mint".to_owned(), 2, 1, "MINT0900"),
+                ("a.mint".to_owned(), 1, 1, "MINT0601"),
+                ("a.mint".to_owned(), 1, 1, "MINT0731"),
+                ("a.mint".to_owned(), 1, 5, "MINT0201"),
+                ("a.mint".to_owned(), 2, 5, "MINT0311"),
+                ("b.mint".to_owned(), 1, 1, "MINT0101"),
+                ("b.mint".to_owned(), 2, 1, "MINT0902"),
             ]
         );
     }
