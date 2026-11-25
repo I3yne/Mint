@@ -1,16 +1,679 @@
-//! Navigation requests. Filled in by M5.
+//! Navigation: document symbols and go-to-definition from Mint's own index,
+//! hover and definitions inside function bodies through luau-lsp.
+//!
+//! The rule for everything that goes through the source map: a position
+//! that does not map gets no answer. An editor shows "no definition found";
+//! it never jumps somewhere that only looks plausible.
+use super::luau::{self, Kind, Pending};
+use super::map::{Pair, Place};
+use super::rpc;
 use super::server::Server;
-use serde_json::Value;
+use super::text;
+use mint_core::build::{Check, Source};
+use mint_core::schema::{ClassSchema, MethodKind};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// LSP `SymbolKind`.
+const CLASS: u8 = 5;
+const METHOD: u8 = 6;
+const FIELD: u8 = 8;
+const ENUM: u8 = 10;
+const INTERFACE: u8 = 11;
+const FUNCTION: u8 = 12;
+const STRUCT: u8 = 23;
+const EVENT: u8 = 24;
+
+/// A position in an open document: 1-based line and scalar column.
+struct At {
+    root: PathBuf,
+    path: PathBuf,
+    /// The document's text as the compiler reads it.
+    text: String,
+    line: usize,
+    column: usize,
+}
+
+/// One class of the project: where it is, what it declares, and the text
+/// the lines refer to.
+struct Entry {
+    path: PathBuf,
+    schema: ClassSchema,
+    text: String,
+}
+
+fn is_word(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// The identifier at a column, where it starts, and the identifier before a
+/// `.` or `:` in front of it (`Base` in `Base.Twice`).
+fn word_and_qualifier(line: &str, column: usize) -> Option<(String, usize, Option<String>)> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut at = column.checked_sub(1)?;
+    // Just past the end of a word still counts as on it.
+    if !chars.get(at).copied().is_some_and(is_word) {
+        at = at.checked_sub(1)?;
+        if !chars.get(at).copied().is_some_and(is_word) {
+            return None;
+        }
+    }
+    let mut start = at;
+    while start > 0 && is_word(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = at + 1;
+    while end < chars.len() && is_word(chars[end]) {
+        end += 1;
+    }
+    let word: String = chars[start..end].iter().collect();
+    if word.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    let mut qualifier = None;
+    if start >= 2 && matches!(chars[start - 1], '.' | ':') && is_word(chars[start - 2]) {
+        let stop = start - 1;
+        let mut from = stop;
+        while from > 0 && is_word(chars[from - 1]) {
+            from -= 1;
+        }
+        // `a.b.c`: the qualifier of `c` is not a plain name.
+        if from == 0 || !matches!(chars[from - 1], '.' | ':') {
+            qualifier = Some(chars[from..stop].iter().collect());
+        }
+    } else if start >= 1 && matches!(chars[start - 1], '.' | ':') {
+        // `).name`, `].name`: a member of something that is not a name.
+        qualifier = Some(String::new());
+    }
+    Some((word, start + 1, qualifier))
+}
+
+fn class_name(schema: &ClassSchema) -> &str {
+    schema.class_name.as_deref().unwrap_or(&schema.name)
+}
+
+/// The line a member of a class is declared on.
+fn member_line(schema: &ClassSchema, name: &str) -> Option<usize> {
+    schema
+        .methods
+        .iter()
+        .find(|method| method.name == name)
+        .map(|method| method.line)
+        .or_else(|| {
+            schema
+                .fields
+                .iter()
+                .find(|field| field.name == name)
+                .map(|field| field.line)
+        })
+        .or_else(|| {
+            schema
+                .signals
+                .iter()
+                .find(|signal| signal.name == name)
+                .map(|signal| signal.line)
+        })
+}
+
+/// The line of the class declaration in a source: `className`, else line 1.
+fn class_line(text: &str) -> usize {
+    text.lines()
+        .position(|line| line.trim_start().starts_with("className"))
+        .map_or(1, |at| at + 1)
+}
 
 impl Server {
-    pub(super) fn document_symbols(&mut self, _params: &Value) -> Value {
-        Value::Null
+    fn at(&self, params: &Value) -> Option<At> {
+        let uri = params["textDocument"]["uri"].as_str()?;
+        let document = self.documents.get(uri)?;
+        let root = document.root.clone()?;
+        let text = mint_core::paths::normalise_text(&document.text);
+        let line = usize::try_from(params["position"]["line"].as_u64()?).ok()?;
+        let character = params["position"]["character"].as_u64()?;
+        let starts = text::line_starts(&text);
+        let content = text::line_text(&text, &starts, line);
+        let column = text::column(content, character, self.encoding);
+        Some(At {
+            root,
+            path: document.path.clone(),
+            text,
+            line: line + 1,
+            column,
+        })
     }
-    pub(super) fn definition(&mut self, id: &Value, _params: &Value) -> Option<Value> {
-        Some(super::rpc::response(id, Value::Null))
+
+    /// The URI the editor knows a file by.
+    fn uri_of(&self, path: &Path) -> String {
+        match self.open_document(path) {
+            Some((uri, _)) => uri.clone(),
+            None => text::path_to_uri(path),
+        }
     }
-    pub(super) fn hover(&mut self, id: &Value, _params: &Value) -> Option<Value> {
-        Some(super::rpc::response(id, Value::Null))
+
+    /// The range of `name` on a 1-based line of `text`; the whole line when
+    /// the name is not on it.
+    fn name_range(&self, text: &str, line: usize, name: &str) -> Value {
+        let starts = text::line_starts(text);
+        let content = text::line_text(text, &starts, line.saturating_sub(1));
+        let chars: Vec<char> = content.chars().collect();
+        let wanted: Vec<char> = name.chars().collect();
+        let found = (0..chars.len().saturating_sub(wanted.len().saturating_sub(1))).find(|&at| {
+            !wanted.is_empty()
+                && chars[at..].starts_with(&wanted)
+                && (at == 0 || !is_word(chars[at - 1]))
+                && !chars.get(at + wanted.len()).copied().is_some_and(is_word)
+        });
+        let (from, to) = match found {
+            Some(at) => (at + 1, at + wanted.len() + 1),
+            None => {
+                let indent = chars.iter().take_while(|ch| ch.is_whitespace()).count();
+                (
+                    indent + 1,
+                    content.trim_end().chars().count().max(indent) + 1,
+                )
+            }
+        };
+        json!({
+            "start": text::position(line.saturating_sub(1), text::character(content, from, self.encoding)),
+            "end": text::position(line.saturating_sub(1), text::character(content, to, self.encoding)),
+        })
     }
-    pub(super) fn cancel_request(&mut self, _params: &Value) {}
+
+    /// The schema of an open document: from the last check when the text is
+    /// the text that was checked, else recovered from the buffer as it is.
+    fn schema_of(&self, root: &Path, path: &Path, text: &str) -> ClassSchema {
+        let checked = self
+            .projects
+            .get(root)
+            .and_then(|project| project.last.as_ref())
+            .and_then(|check| check.sources.iter().find(|source| source.path == path))
+            .filter(|source| source.text == text);
+        match checked {
+            Some(source) => source.schema.clone(),
+            None => mint_core::salvage::parse_schema(
+                text,
+                &mint_core::paths::display_path(path),
+                mint_core::config::Side::Shared,
+            ),
+        }
+    }
+
+    pub(super) fn document_symbols(&mut self, params: &Value) -> Value {
+        let Some(uri) = params["textDocument"]["uri"].as_str() else {
+            return Value::Null;
+        };
+        let Some(document) = self.documents.get(uri) else {
+            return Value::Null;
+        };
+        let text = mint_core::paths::normalise_text(&document.text);
+        let path = document.path.clone();
+        let root = document.root.clone().unwrap_or_default();
+        let schema = self.schema_of(&root, &path, &text);
+        let lines = text.lines().count().max(1);
+        let symbol = |name: &str, detail: Option<String>, kind: u8, line: usize| -> Value {
+            let line = line.clamp(1, lines);
+            let selection = self.name_range(&text, line, name);
+            let mut whole = self.name_range(&text, line, "");
+            // The symbol's range must contain its selection range.
+            whole["start"]["character"] = json!(0);
+            let mut value =
+                json!({"name": name, "kind": kind, "range": whole, "selectionRange": selection});
+            if let Some(detail) = detail {
+                value["detail"] = json!(detail);
+            }
+            value
+        };
+        let mut children = Vec::new();
+        for field in &schema.fields {
+            let mut detail = field
+                .type_name
+                .clone()
+                .or_else(|| field.inferred_type.clone());
+            if field.annotations.iter().any(|name| name == "replicated") {
+                detail = Some(
+                    format!("@replicated {}", detail.unwrap_or_default())
+                        .trim_end()
+                        .to_owned(),
+                );
+            }
+            children.push((field.line, symbol(&field.name, detail, FIELD, field.line)));
+        }
+        for method in &schema.methods {
+            let params: Vec<String> = method
+                .params
+                .iter()
+                .map(|param| match &param.type_name {
+                    Some(type_name) => format!("{}: {type_name}", param.name),
+                    None => param.name.clone(),
+                })
+                .collect();
+            let mut detail = format!("({})", params.join(", "));
+            if let Some(returns) = &method.returns {
+                detail.push_str(": ");
+                detail.push_str(returns);
+            }
+            let kind = if matches!(method.kind, MethodKind::Static) {
+                FUNCTION
+            } else {
+                METHOD
+            };
+            children.push((
+                method.line,
+                symbol(&method.name, Some(detail), kind, method.line),
+            ));
+        }
+        for signal in &schema.signals {
+            let params: Vec<String> = signal
+                .params
+                .iter()
+                .map(|param| param.name.clone())
+                .collect();
+            children.push((
+                signal.line,
+                symbol(
+                    &signal.name,
+                    Some(format!("signal({})", params.join(", "))),
+                    EVENT,
+                    signal.line,
+                ),
+            ));
+        }
+        children.sort_by_key(|(line, _)| *line);
+        let name = class_name(&schema).to_owned();
+        let kind = match schema.file_kind.as_deref() {
+            Some("interface") => INTERFACE,
+            Some("enum") => ENUM,
+            Some("struct") => STRUCT,
+            _ => CLASS,
+        };
+        let header = class_line(&text);
+        let last = text.lines().last().unwrap_or("");
+        let mut class = json!({
+            "name": if name.is_empty() { "(unnamed)" } else { name.as_str() },
+            "kind": kind,
+            "range": {
+                "start": text::position(0, 0),
+                "end": text::position(lines - 1, text::character(last, last.chars().count() + 1, self.encoding)),
+            },
+            "selectionRange": self.name_range(&text, header, &name),
+            "children": children.into_iter().map(|(_, child)| child).collect::<Vec<_>>(),
+        });
+        if !schema.parent.is_empty() {
+            class["detail"] = json!(format!("extends {}", schema.parent));
+        }
+        json!([class])
+    }
+
+    /// The project's classes as they are now. A file that is open and has
+    /// moved on from the text the index was built from is indexed again from
+    /// the buffer, so a location is never a line of an older text.
+    fn index(&self, check: &Check, at: &At) -> Vec<Entry> {
+        let mut entries: Vec<Entry> = check
+            .sources
+            .iter()
+            .map(|source| {
+                let current = self
+                    .open_document(&source.path)
+                    .map(|(_, document)| mint_core::paths::normalise_text(&document.text))
+                    .filter(|text| *text != source.text);
+                match current {
+                    Some(text) => Entry {
+                        schema: mint_core::salvage::parse_schema(
+                            &text,
+                            &mint_core::paths::display_path(&source.path),
+                            source.schema.side,
+                        ),
+                        path: source.path.clone(),
+                        text,
+                    },
+                    None => Entry {
+                        path: source.path.clone(),
+                        schema: source.schema.clone(),
+                        text: source.text.clone(),
+                    },
+                }
+            })
+            .collect();
+        // A new file that no check has indexed yet.
+        if !entries.iter().any(|entry| entry.path == at.path) {
+            entries.push(Entry {
+                schema: mint_core::salvage::parse_schema(
+                    &at.text,
+                    &mint_core::paths::display_path(&at.path),
+                    mint_core::config::Side::Shared,
+                ),
+                path: at.path.clone(),
+                text: at.text.clone(),
+            });
+        }
+        entries
+    }
+
+    /// What Mint's own index says a name refers to. `.0` is certain (a class
+    /// name, `Class.member`, `self.member`); `.1` is a member of this class
+    /// with the bare name, which a local variable may shadow, so luau-lsp is
+    /// asked first.
+    fn mint_definition(&self, at: &At) -> (Option<Value>, Option<Value>) {
+        let starts = text::line_starts(&at.text);
+        let content = text::line_text(&at.text, &starts, at.line - 1);
+        let Some((word, _, qualifier)) = word_and_qualifier(content, at.column) else {
+            return (None, None);
+        };
+        // The newest check that got as far as indexing the project.
+        let Some(check) = self.projects.get(&at.root).and_then(|project| {
+            project
+                .last
+                .as_ref()
+                .filter(|check| !check.sources.is_empty())
+                .or(project.compiled.as_ref())
+        }) else {
+            return (None, None);
+        };
+        let index = self.index(check, at);
+        let class_named = |name: &str| index.iter().find(|entry| class_name(&entry.schema) == name);
+        // A member of a class or of one of its parents.
+        let member_of = |class: &Entry, name: &str| -> Option<Value> {
+            let mut current = class;
+            // A parent chain is short; the bound only guards a cycle the
+            // build would have rejected.
+            for _ in 0..64 {
+                if let Some(line) = member_line(&current.schema, name) {
+                    return Some(self.location(current, line, name));
+                }
+                if current.schema.parent.is_empty() {
+                    return None;
+                }
+                current = class_named(&current.schema.parent)?;
+            }
+            None
+        };
+        let own = index.iter().find(|entry| entry.path == at.path);
+        match qualifier.as_deref() {
+            None => {
+                if let Some(class) = class_named(&word) {
+                    return (
+                        Some(self.location(class, class_line(&class.text), &word)),
+                        None,
+                    );
+                }
+                (None, own.and_then(|own| member_of(own, &word)))
+            }
+            Some("self") => (own.and_then(|own| member_of(own, &word)), None),
+            Some(qualifier) => (
+                class_named(qualifier).and_then(|class| member_of(class, &word)),
+                None,
+            ),
+        }
+    }
+
+    fn location(&self, entry: &Entry, line: usize, name: &str) -> Value {
+        json!({"uri": self.uri_of(&entry.path), "range": self.name_range(&entry.text, line, name)})
+    }
+
+    /// Send a request about a source position to luau-lsp. `Err` when the
+    /// position has no place in the generated code, or luau-lsp is not in
+    /// step with the document.
+    fn forward(
+        &mut self,
+        id: &Value,
+        method: &str,
+        kind: Kind,
+        at: &At,
+        fallback: Option<Value>,
+    ) -> Result<(), Option<Value>> {
+        let Some(project) = self.projects.get_mut(&at.root) else {
+            return Err(fallback);
+        };
+        let proxy = &mut project.luau;
+        if !proxy.is_ready() {
+            return Err(fallback);
+        }
+        let Some(check) = proxy.check().cloned() else {
+            return Err(fallback);
+        };
+        let Some(source) = check.sources.iter().find(|source| source.path == at.path) else {
+            return Err(fallback);
+        };
+        // The answer is about the text that was compiled; if the document has
+        // moved on, positions no longer correspond.
+        if source.text != at.text || !proxy.holds(&source.output) {
+            return Err(fallback);
+        }
+        let (Some(map), Some(generated)) = (
+            check.map(&source.output),
+            check
+                .output(&source.output)
+                .and_then(|bytes| std::str::from_utf8(bytes).ok()),
+        ) else {
+            return Err(fallback);
+        };
+        let pair = Pair::new(&map, &source.text, generated);
+        let Some((line, column)) = pair.to_generated(at.line, at.column) else {
+            return Err(fallback);
+        };
+        proxy.forward(
+            method,
+            &source.output,
+            line,
+            column,
+            pair.generated_line(line),
+            Pending::new(
+                id.clone(),
+                kind,
+                check.clone(),
+                source.output.clone(),
+                fallback,
+                word_and_qualifier(pair.source_line(at.line), at.column)
+                    .map(|(word, _, _)| word)
+                    .unwrap_or_default(),
+            ),
+        );
+        Ok(())
+    }
+
+    pub(super) fn definition(&mut self, id: &Value, params: &Value) -> Option<Value> {
+        let Some(at) = self.at(params) else {
+            return Some(rpc::response(id, Value::Null));
+        };
+        let (certain, member) = self.mint_definition(&at);
+        if let Some(location) = certain {
+            return Some(rpc::response(id, location));
+        }
+        match self.forward(id, "textDocument/definition", Kind::Definition, &at, member) {
+            Ok(()) => None,
+            Err(fallback) => Some(rpc::response(id, fallback.unwrap_or(Value::Null))),
+        }
+    }
+
+    pub(super) fn hover(&mut self, id: &Value, params: &Value) -> Option<Value> {
+        let Some(at) = self.at(params) else {
+            return Some(rpc::response(id, Value::Null));
+        };
+        match self.forward(id, "textDocument/hover", Kind::Hover, &at, None) {
+            Ok(()) => None,
+            Err(_) => Some(rpc::response(id, Value::Null)),
+        }
+    }
+
+    pub(super) fn cancel_request(&mut self, params: &Value) {
+        let id = &params["id"];
+        for project in self.projects.values_mut() {
+            project.luau.cancel(id);
+        }
+    }
+
+    /// luau-lsp's answer to a forwarded request, mapped back for the editor.
+    pub(super) fn luau_answer(&mut self, root: &Path, pending: &Pending, result: Value) -> Value {
+        let Some(luau_encoding) = self.projects.get(root).map(|project| project.luau.encoding)
+        else {
+            return Value::Null;
+        };
+        let check: &Arc<Check> = &pending.check;
+        // The file pair of a generated module, when it has one.
+        let with_pair = |output: &Path, run: &mut dyn FnMut(&Source, &Pair)| {
+            let Some(source) = check.sources.iter().find(|source| source.output == output) else {
+                return false;
+            };
+            let (Some(map), Some(generated)) = (
+                check.map(&source.output),
+                check
+                    .output(&source.output)
+                    .and_then(|bytes| std::str::from_utf8(bytes).ok()),
+            ) else {
+                return false;
+            };
+            run(source, &Pair::new(&map, &source.text, generated));
+            true
+        };
+        match pending.kind {
+            Kind::Hover => {
+                if result.is_null() || result.get("contents").is_none() {
+                    return Value::Null;
+                }
+                let mut hover = json!({"contents": result["contents"]});
+                // The range is kept only when it is text the author wrote.
+                if result.get("range").is_some() {
+                    with_pair(&pending.output, &mut |_, pair| {
+                        if let Some(range) =
+                            luau::exact_range(pair, &result["range"], luau_encoding, self.encoding)
+                        {
+                            hover["range"] = range;
+                        }
+                    });
+                }
+                hover
+            }
+            Kind::Definition => {
+                let targets: Vec<(String, Value)> = match &result {
+                    Value::Array(list) => list.iter().filter_map(target_of).collect(),
+                    Value::Null => Vec::new(),
+                    single => target_of(single).into_iter().collect(),
+                };
+                let mut locations = Vec::new();
+                let mut exact = false;
+                for (uri, range) in targets {
+                    let Some(path) = text::uri_to_path(&uri) else {
+                        continue;
+                    };
+                    let output = check
+                        .sources
+                        .iter()
+                        .map(|source| &source.output)
+                        .find(|output| luau::same_file(output, &path))
+                        .cloned();
+                    let Some(output) = output else {
+                        // Not generated from a `.mint` file: a module the
+                        // author wrote, a package, Mint's runtime. The
+                        // location is real as it is.
+                        locations.push(json!({"uri": uri, "range": range}));
+                        exact = true;
+                        continue;
+                    };
+                    with_pair(&output, &mut |source, pair| {
+                        let mapped =
+                            match luau::exact_range(pair, &range, luau_encoding, self.encoding) {
+                                Some(range) => {
+                                    exact = true;
+                                    Some(range)
+                                }
+                                None => {
+                                    let line =
+                                        range["start"]["line"].as_u64().unwrap_or(0) as usize + 1;
+                                    match pair.to_source(line, 1) {
+                                        // Generated for a declaration: its line.
+                                        Place::Exact(at, _) | Place::Declaration(at) => {
+                                            Some(self.name_range(&source.text, at, &pending.word))
+                                        }
+                                        Place::Nowhere => None,
+                                    }
+                                }
+                            };
+                        if let Some(range) = mapped {
+                            let location =
+                                json!({"uri": self.uri_of(&source.path), "range": range});
+                            if !locations.contains(&location) {
+                                locations.push(location);
+                            }
+                        }
+                    });
+                }
+                // A member Mint knows by name beats a declaration line that
+                // luau-lsp could only place roughly.
+                match (&pending.fallback, exact) {
+                    (Some(member), false) => member.clone(),
+                    _ if locations.is_empty() => Value::Null,
+                    _ => Value::Array(locations),
+                }
+            }
+        }
+    }
+}
+
+/// `(uri, range)` of a `Location` or a `LocationLink`.
+fn target_of(value: &Value) -> Option<(String, Value)> {
+    if let Some(uri) = value["uri"].as_str() {
+        return Some((uri.to_owned(), value["range"].clone()));
+    }
+    let uri = value["targetUri"].as_str()?;
+    let range = value
+        .get("targetSelectionRange")
+        .unwrap_or(&value["targetRange"]);
+    Some((uri.to_owned(), range.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_word_under_the_cursor_and_what_it_is_a_member_of() {
+        let line = "    return Base.Twice(self.hp) + other:Get().value + count";
+        let at = |needle: &str, offset: usize| line.find(needle).unwrap() + 1 + offset;
+        let word = |column: usize| word_and_qualifier(line, column);
+        assert_eq!(
+            word(at("Base", 0)),
+            Some(("Base".into(), at("Base", 0), None))
+        );
+        assert_eq!(
+            word(at("Base", 4)),
+            Some(("Base".into(), at("Base", 0), None)),
+            "just past the end"
+        );
+        assert_eq!(
+            word(at("Twice", 2)),
+            Some(("Twice".into(), at("Twice", 0), Some("Base".into())))
+        );
+        assert_eq!(
+            word(at("hp", 0)),
+            Some(("hp".into(), at("hp", 0), Some("self".into())))
+        );
+        assert_eq!(
+            word(at("Get", 1)),
+            Some(("Get".into(), at("Get", 0), Some("other".into())))
+        );
+        assert_eq!(
+            word(at("value", 0)),
+            Some(("value".into(), at("value", 0), Some(String::new()))),
+            "member of a call result"
+        );
+        assert_eq!(
+            word(at("count", 0)),
+            Some(("count".into(), at("count", 0), None))
+        );
+        assert_eq!(word(at("+", 0)), None);
+        assert_eq!(word(1), None);
+        assert_eq!(word(0), None);
+        assert_eq!(word(500), None);
+        assert_eq!(
+            word_and_qualifier("a.b.c", 5),
+            Some(("c".into(), 5, None)),
+            "a chain has no plain qualifier"
+        );
+        assert_eq!(
+            word_and_qualifier("x = 42", 5),
+            None,
+            "a number is not a name"
+        );
+    }
 }

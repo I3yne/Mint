@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 /// LSP `DiagnosticSeverity`.
 pub const ERROR: u8 = 1;
 pub const WARNING: u8 = 2;
-pub const INFORMATION: u8 = 3;
 
 /// The file a diagnostic is about, absolute.
 pub fn file_of(diagnostic: &Diagnostic, root: &Path) -> PathBuf {

@@ -33,6 +33,8 @@ pub struct Options {
     pub build_on_save: bool,
     /// Start luau-lsp for type checking, hover and go-to-definition.
     pub luau: bool,
+    /// The Rojo program, for `rojo sourcemap`.
+    pub rojo: String,
 }
 
 impl Default for Options {
@@ -42,6 +44,7 @@ impl Default for Options {
             on_change_all: false,
             build_on_save: false,
             luau: true,
+            rojo: "rojo".to_owned(),
         }
     }
 }
@@ -66,6 +69,11 @@ impl Options {
         if let Some(luau) = value.get("luauLsp").and_then(Value::as_bool) {
             options.luau = luau;
         }
+        if let Some(rojo) = value.get("rojo").and_then(Value::as_str)
+            && !rojo.is_empty()
+        {
+            options.rojo = rojo.to_owned();
+        }
         options
     }
 }
@@ -85,6 +93,8 @@ pub struct Checked {
     generation: u64,
     save: bool,
     outcome: Outcome,
+    /// What luau-lsp needs to follow this check, when it compiled.
+    luau: Option<super::luau::Sync>,
 }
 
 enum Outcome {
@@ -106,6 +116,8 @@ struct Job {
     build: bool,
     /// Test hook: panic inside the check.
     panic: bool,
+    /// Prepare the check for luau-lsp, with this Rojo program.
+    luau: Option<String>,
 }
 
 /// Where framed messages for the editor go. Shared with nothing that writes
@@ -249,6 +261,7 @@ fn test_panic(method: &str) -> ! {
 /// The compiler thread of one project: it owns the `Session`.
 fn compiler(root: PathBuf, jobs: Receiver<Job>, events: SyncSender<Event>) {
     let mut session = Session::new(&root, BuildTarget::Roblox, None);
+    let mut preparer = super::luau::Preparer::default();
     while let Ok(mut job) = jobs.recv() {
         // Only the newest job matters, but every job's buffers do.
         loop {
@@ -280,8 +293,22 @@ fn compiler(root: PathBuf, jobs: Receiver<Job>, events: SyncSender<Event>) {
             }
             check
         }));
+        let mut luau = None;
         let outcome = match outcome {
-            Ok(Ok(check)) => Outcome::Done(Box::new(check)),
+            Ok(Ok(check)) => {
+                // Reading `out/` and running `rojo sourcemap` may block, so
+                // it happens here, not on the server's thread. A newer edit
+                // makes it pointless.
+                if let Some(rojo) = &job.luau
+                    && !job.cancel.load(Ordering::Relaxed)
+                {
+                    luau = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        preparer.prepare(&root, &check, rojo)
+                    }))
+                    .unwrap_or(None);
+                }
+                Outcome::Done(Box::new(check))
+            }
             Ok(Err(_)) => Outcome::Cancelled,
             Err(payload) => Outcome::Panicked(panic_text(payload.as_ref())),
         };
@@ -290,6 +317,7 @@ fn compiler(root: PathBuf, jobs: Receiver<Job>, events: SyncSender<Event>) {
             generation: job.generation,
             save: job.save,
             outcome,
+            luau,
         }));
         if sent.is_err() {
             return;
@@ -673,6 +701,7 @@ impl Server {
     /// Send a job for every project whose timer ran out.
     pub fn run_due(&mut self) {
         let now = Instant::now();
+        let luau = self.options.luau.then(|| self.options.rojo.clone());
         for project in self.projects.values_mut() {
             if project.deadline.is_none_or(|deadline| deadline > now) {
                 continue;
@@ -686,6 +715,7 @@ impl Server {
                 save: project.save,
                 build: std::mem::take(&mut project.build),
                 panic: std::mem::take(&mut project.panic),
+                luau: luau.clone(),
             };
             // A send fails only if the compiler thread is gone; the next
             // event for the project reports that.
@@ -862,7 +892,6 @@ impl Server {
             .any(|other| other.root.as_deref() == Some(root.as_path()));
         if still_open {
             self.set_buffer(&root, &document.path, None);
-            self.luau_closed(&root, &document.path);
             self.schedule(&root, true, Duration::ZERO);
             return;
         }
@@ -960,6 +989,7 @@ impl Server {
             generation,
             save,
             outcome,
+            luau,
         } = checked;
         let Some(project) = self.projects.get(&root) else {
             return;
@@ -1054,7 +1084,7 @@ impl Server {
             }
             project.last = Some(check.clone());
         }
-        self.luau_after_check(&root, &check, all);
+        self.luau_after_check(&root, &check, luau);
         self.publish_changes(&root);
     }
 }

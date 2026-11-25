@@ -105,7 +105,11 @@ impl<'a> Pair<'a> {
             return Place::Nowhere;
         };
         let rewritten = line > self.map.line_count
-            || self.map.remap.iter().any(|(generated, _)| *generated == line);
+            || self
+                .map
+                .remap
+                .iter()
+                .any(|(generated, _)| *generated == line);
         if !rewritten && self.same_word((line, column), (source_line, source_column)) {
             Place::Exact(source_line, source_column)
         } else if source_line >= 1 && source_line <= self.source.len().max(1) {
@@ -121,7 +125,12 @@ impl<'a> Pair<'a> {
         if line == 0 || column == 0 || line > self.map.line_count {
             return None;
         }
-        if self.map.remap.iter().any(|(generated, _)| *generated == line) {
+        if self
+            .map
+            .remap
+            .iter()
+            .any(|(generated, _)| *generated == line)
+        {
             return None;
         }
         // The stretches of this output line and their shift (source column
@@ -158,7 +167,8 @@ mod tests {
     fn compiled() -> (SourceMap, String) {
         let (output, class, offsets) =
             codegen::compile_mapped(Path::new("Hero.mint"), SOURCE, Some(Side::Shared)).unwrap();
-        let map = SourceMap::from_offsets("src/Hero.mint".into(), SOURCE, &output, &offsets, &class);
+        let map =
+            SourceMap::from_offsets("src/Hero.mint".into(), SOURCE, &output, &offsets, &class);
         (map, output)
     }
 
@@ -181,7 +191,10 @@ mod tests {
                 }
                 let column = at + 1;
                 let Some(generated) = pair.to_generated(line, column) else {
-                    panic!("{line}:{column} ({ch}) does not map; output line: {}", pair.generated_line(line));
+                    panic!(
+                        "{line}:{column} ({ch}) does not map; output line: {}",
+                        pair.generated_line(line)
+                    );
                 };
                 assert_eq!(generated.0, line, "generated code keeps the line");
                 assert_eq!(
@@ -189,7 +202,10 @@ mod tests {
                     Some(*ch),
                     "{line}:{column}"
                 );
-                assert_eq!(pair.to_source(generated.0, generated.1), Place::Exact(line, column));
+                assert_eq!(
+                    pair.to_source(generated.0, generated.1),
+                    Place::Exact(line, column)
+                );
                 checked += 1;
             }
         }
@@ -200,7 +216,10 @@ mod tests {
         assert!(generated.contains("self.hp"), "{generated}");
         let self_column = column_of(generated, "self.hp");
         assert_eq!(pair.to_source(5, self_column), Place::Declaration(5));
-        assert_eq!(pair.to_source(5, self_column + 5), Place::Exact(5, column_of(pair.source_line(5), "hp")));
+        assert_eq!(
+            pair.to_source(5, self_column + 5),
+            Place::Exact(5, column_of(pair.source_line(5), "hp"))
+        );
     }
 
     #[test]
@@ -217,11 +236,21 @@ mod tests {
         assert_eq!(pair.to_generated(0, 1), None);
         assert_eq!(pair.to_generated(5, 0), None);
         assert_eq!(pair.to_generated(99, 1), None);
-        assert_eq!(pair.to_generated(5, 1), None, "the indentation is not a word");
+        assert_eq!(
+            pair.to_generated(5, 1),
+            None,
+            "the indentation is not a word"
+        );
         // Generated text on a source line belongs to that line's declaration.
         let first = pair.generated_line(1);
-        assert!(first.len() > SOURCE.lines().next().unwrap().len(), "line 1 carries the prologue");
-        assert_eq!(pair.to_source(1, first.chars().count() - 3), Place::Declaration(1));
+        assert!(
+            first.len() > SOURCE.lines().next().unwrap().len(),
+            "line 1 carries the prologue"
+        );
+        assert_eq!(
+            pair.to_source(1, first.chars().count() - 3),
+            Place::Declaration(1)
+        );
         // Lines past the source are generated for one declaration each, or
         // for none.
         let total = output.lines().count();
@@ -248,11 +277,18 @@ mod tests {
         let source = "className Hero\nfunc Go(): string\n    local s = \"é😀\" .. tostring(1)\n    return s\nend\n";
         let (output, class, offsets) =
             codegen::compile_mapped(Path::new("Hero.mint"), source, Some(Side::Shared)).unwrap();
-        let map = SourceMap::from_offsets("src/Hero.mint".into(), source, &output, &offsets, &class);
+        let map =
+            SourceMap::from_offsets("src/Hero.mint".into(), source, &output, &offsets, &class);
         let pair = Pair::new(&map, source, &output);
         let column = column_of(pair.source_line(3), "tostring");
         let generated = pair.to_generated(3, column).expect("maps");
-        assert_eq!(pair.to_source(generated.0, generated.1), Place::Exact(3, column));
-        assert_eq!(word_at(pair.generated_line(3), generated.1).unwrap().1, "tostring");
+        assert_eq!(
+            pair.to_source(generated.0, generated.1),
+            Place::Exact(3, column)
+        );
+        assert_eq!(
+            word_at(pair.generated_line(3), generated.1).unwrap().1,
+            "tostring"
+        );
     }
 }
