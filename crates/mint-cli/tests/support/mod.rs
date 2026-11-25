@@ -500,25 +500,32 @@ impl Drop for Client {
 }
 
 /// The stand-in luau-lsp (`tests/support/fake_luau_lsp.rs`). `cargo test`
-/// builds examples; when a single test target was asked for it may not be
-/// there yet, so it is built on demand.
+/// builds examples, but not when a single test target was asked for, and
+/// then an older build may be lying there: it is built again here, which
+/// costs nothing when it is fresh.
 pub fn fake_luau_lsp() -> PathBuf {
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BUILT
         .get_or_init(|| {
-            let mint = Path::new(env!("CARGO_BIN_EXE_mint"));
+            let folder = Path::new(env!("CARGO_BIN_EXE_mint")).parent().unwrap();
             let name = format!("fake-luau-lsp{}", std::env::consts::EXE_SUFFIX);
-            let path = mint.parent().unwrap().join("examples").join(name);
-            if !path.is_file() {
-                let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-                let status = Command::new(cargo)
-                    .args(["build", "--quiet", "--example", "fake-luau-lsp"])
-                    .current_dir(env!("CARGO_MANIFEST_DIR"))
-                    .status()
-                    .expect("cargo runs");
-                assert!(status.success(), "building the stand-in luau-lsp failed");
+            let path = folder.join("examples").join(name);
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+            let mut command = Command::new(cargo);
+            command
+                .args(["build", "--quiet", "--example", "fake-luau-lsp"])
+                .current_dir(env!("CARGO_MANIFEST_DIR"));
+            if folder.file_name().is_some_and(|name| name == "release") {
+                command.arg("--release");
             }
-            assert!(path.is_file(), "{} was not built", path.display());
+            // Without cargo (a test binary run by hand) the existing build
+            // is used as it is.
+            let built = command.status().is_ok_and(|status| status.success());
+            assert!(
+                path.is_file(),
+                "{} is missing (cargo build succeeded: {built})",
+                path.display()
+            );
             path
         })
         .clone()

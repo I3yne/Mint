@@ -192,7 +192,10 @@ fn a_finding_the_map_cannot_place_goes_on_the_class_declaration() {
     assert_eq!(luau[0]["data"]["certainty"], "possible");
     assert!(luau[0]["data"].get("fix").is_none());
     let message = luau[0]["message"].as_str().unwrap();
-    assert!(message.contains("the code Mint generates for this class"), "{message}");
+    assert!(
+        message.contains("the code Mint generates for this class"),
+        "{message}"
+    );
     assert_eq!(stage.client.shutdown(), 0);
 }
 
@@ -203,14 +206,20 @@ fn unsaved_text_is_type_checked_and_the_output_folder_is_not_written() {
     let before = std::fs::read(&output).unwrap();
     assert!(from(&stage.client.shown(&stage.hero), "luau-lsp").is_empty());
 
-    let broken = HERO.replace("hp = left", "hp = left\n    local UnusedHere = 1; local TypeErrorHere = 2");
+    let broken = HERO.replace(
+        "hp = left",
+        "hp = left\n    local UnusedHere = 1; local TypeErrorHere = 2",
+    );
     stage.client.change(&stage.hero, 2, &broken);
     stage.client.settle();
     let luau = from(&stage.client.shown(&stage.hero), "luau-lsp");
     let mut codes: Vec<&str> = luau.iter().map(|d| d["code"].as_str().unwrap()).collect();
     codes.sort();
     assert_eq!(codes, ["Luau.LocalUnused", "Luau.TypeError"], "{luau:#?}");
-    let unused = luau.iter().find(|d| d["code"] == "Luau.LocalUnused").unwrap();
+    let unused = luau
+        .iter()
+        .find(|d| d["code"] == "Luau.LocalUnused")
+        .unwrap();
     assert_eq!(unused["severity"], 2);
     assert_eq!(unused["range"], range(9, 10, 20));
     assert_eq!(unused["tags"], json!([1]), "shown as unnecessary code");
@@ -228,8 +237,13 @@ fn unsaved_text_is_type_checked_and_the_output_folder_is_not_written() {
         .rev()
         .find(|message| message["method"] == "textDocument/didChange")
         .expect("a didChange");
-    let generated = change["params"]["contentChanges"][0]["text"].as_str().unwrap();
-    assert!(generated.contains("local UnusedHere = 1; local TypeErrorHere = 2"), "{generated}");
+    let generated = change["params"]["contentChanges"][0]["text"]
+        .as_str()
+        .unwrap();
+    assert!(
+        generated.contains("local UnusedHere = 1; local TypeErrorHere = 2"),
+        "{generated}"
+    );
 
     // Mended: the findings go.
     stage.client.change(&stage.hero, 3, HERO);
@@ -280,10 +294,16 @@ fn flags_and_settings_from_mint_config_reach_luau_lsp() {
         .map(|argument| argument.as_str().unwrap())
         .collect();
     assert!(argv.contains(&"--flag:LuauSolverV2=true"), "{argv:?}");
-    assert!(argv.contains(&"--flag:LuauTypeInferRecursionLimit=300"), "{argv:?}");
     assert!(
-        argv.iter().any(|argument| argument.starts_with("--definitions=@roblox=")
-            && argument.replace('\\', "/").ends_with("types/globalTypes.d.luau")),
+        argv.contains(&"--flag:LuauTypeInferRecursionLimit=300"),
+        "{argv:?}"
+    );
+    assert!(
+        argv.iter()
+            .any(|argument| argument.starts_with("--definitions=@roblox=")
+                && argument
+                    .replace('\\', "/")
+                    .ends_with("types/globalTypes.d.luau")),
         "{argv:?}"
     );
     // Rojo was asked for the sourcemap once, and luau-lsp was pointed at it.
@@ -302,7 +322,10 @@ fn flags_and_settings_from_mint_config_reach_luau_lsp() {
         configuration["result"][0]["sourcemap"]["sourcemapFile"],
         ".mint/lsp/sourcemap.json"
     );
-    assert_eq!(configuration["result"][0]["sourcemap"]["autogenerate"], false);
+    assert_eq!(
+        configuration["result"][0]["sourcemap"]["autogenerate"],
+        false
+    );
     assert_eq!(configuration["result"][0]["platform"]["type"], "roblox");
 
     // An edit that changes no file list does not run Rojo again.
@@ -312,7 +335,10 @@ fn flags_and_settings_from_mint_config_reach_luau_lsp() {
     stage.client.settle();
     let again = fake_log(&stage.log);
     assert_eq!(
-        again.iter().filter(|entry| entry["argv"][0] == "sourcemap").count(),
+        again
+            .iter()
+            .filter(|entry| entry["argv"][0] == "sourcemap")
+            .count(),
         1
     );
     assert_eq!(stage.client.shutdown(), 0);
@@ -339,7 +365,11 @@ fn without_luau_lsp_there_is_one_notice_and_mint_diagnostics_still_work() {
     client.open(&hero, HERO);
     client.settle();
     for version in 2..5 {
-        client.change(&hero, version, &HERO.replace("100", &format!("10{version}")));
+        client.change(
+            &hero,
+            version,
+            &HERO.replace("100", &format!("10{version}")),
+        );
         client.settle();
     }
     assert_eq!(client.codes(&hero), ["MINT0410"]);
@@ -400,7 +430,10 @@ fn luau_lsp_is_started_again_after_it_crashes() {
     );
     let hero = project.path("Hero.mint");
     // The first process dies on this text; the second one answers.
-    let text = HERO.replace("hp = left", "hp = left\n    local CrashHere = 1; local TypeErrorHere = 2");
+    let text = HERO.replace(
+        "hp = left",
+        "hp = left\n    local CrashHere = 1; local TypeErrorHere = 2",
+    );
     client.open(&hero, &text);
     client.settle();
     let luau = from(&client.shown(&hero), "luau-lsp");
@@ -414,7 +447,10 @@ fn luau_lsp_is_started_again_after_it_crashes() {
         .filter(|entry| entry["argv"][0] == "lsp")
         .count();
     assert_eq!(started, 2);
-    assert!(shown_messages(&client).is_empty(), "a recovered crash is only logged");
+    assert!(
+        shown_messages(&client).is_empty(),
+        "a recovered crash is only logged"
+    );
     assert!(
         client
             .notifications
@@ -443,11 +479,20 @@ fn a_luau_lsp_that_keeps_crashing_is_left_off_with_one_warning() {
     let messages = shown_messages(&stage.client);
     assert_eq!(messages.len(), 1, "{messages:#?}");
     assert_eq!(messages[0].0, 2, "a warning");
-    assert!(messages[0].1.contains("exited unexpectedly three times"), "{}", messages[0].1);
+    assert!(
+        messages[0].1.contains("exited unexpectedly three times"),
+        "{}",
+        messages[0].1
+    );
     // Mint's diagnostics keep working, and nothing more is started.
-    stage
-        .client
-        .change(&stage.hero, 2, &text.replace("var label: string\n", "var label: string\nvar other: number\n"));
+    stage.client.change(
+        &stage.hero,
+        2,
+        &text.replace(
+            "var label: string\n",
+            "var label: string\nvar other: number\n",
+        ),
+    );
     stage.client.settle();
     assert_eq!(stage.client.codes(&stage.hero), ["MINT0410", "MINT0410"]);
     assert_eq!(shown_messages(&stage.client).len(), 1);
@@ -481,17 +526,29 @@ fn type_checking_waits_for_a_build_and_says_so_once() {
     client.settle();
     client.change(&hero, 2, &format!("{text}\n"));
     client.settle();
-    assert_eq!(client.codes(&hero), ["MINT0410"], "Mint's diagnostics do not wait");
+    assert_eq!(
+        client.codes(&hero),
+        ["MINT0410"],
+        "Mint's diagnostics do not wait"
+    );
     let messages = shown_messages(&client);
     assert_eq!(messages.len(), 1, "{messages:#?}");
     assert!(
-        messages[0].1.contains("type checking is waiting for a build")
+        messages[0]
+            .1
+            .contains("type checking is waiting for a build")
             && messages[0].1.contains("mint build"),
         "{}",
         messages[0].1
     );
-    assert!(fake_log(&log).is_empty(), "nothing is started before the build");
-    assert!(!project.0.join("out").exists(), "the server did not build by itself");
+    assert!(
+        fake_log(&log).is_empty(),
+        "nothing is started before the build"
+    );
+    assert!(
+        !project.0.join("out").exists(),
+        "the server did not build by itself"
+    );
 
     // After a build, the next check starts luau-lsp.
     build(&project.0);
@@ -523,7 +580,9 @@ fn a_failing_rojo_turns_type_checking_off_with_one_notice() {
         messages[0].1
     );
     assert!(
-        !fake_log(&stage.log).iter().any(|entry| entry["argv"][0] == "lsp"),
+        !fake_log(&stage.log)
+            .iter()
+            .any(|entry| entry["argv"][0] == "lsp"),
         "luau-lsp is not started without a sourcemap"
     );
     assert_eq!(stage.client.shutdown(), 0);

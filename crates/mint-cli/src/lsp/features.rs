@@ -151,32 +151,40 @@ impl Server {
         }
     }
 
-    /// The range of `name` on a 1-based line of `text`; the whole line when
-    /// the name is not on it.
-    fn name_range(&self, text: &str, line: usize, name: &str) -> Value {
+    /// The range of `name` where it is written as a whole word on a 1-based
+    /// line of `text`.
+    fn find_name(&self, text: &str, line: usize, name: &str) -> Option<Value> {
         let starts = text::line_starts(text);
-        let content = text::line_text(text, &starts, line.saturating_sub(1));
+        let content = text::line_text(text, &starts, line.checked_sub(1)?);
         let chars: Vec<char> = content.chars().collect();
         let wanted: Vec<char> = name.chars().collect();
-        let found = (0..chars.len().saturating_sub(wanted.len().saturating_sub(1))).find(|&at| {
-            !wanted.is_empty()
-                && chars[at..].starts_with(&wanted)
+        if wanted.is_empty() || wanted.len() > chars.len() {
+            return None;
+        }
+        let at = (0..=chars.len() - wanted.len()).find(|&at| {
+            chars[at..].starts_with(&wanted)
                 && (at == 0 || !is_word(chars[at - 1]))
                 && !chars.get(at + wanted.len()).copied().is_some_and(is_word)
-        });
-        let (from, to) = match found {
-            Some(at) => (at + 1, at + wanted.len() + 1),
-            None => {
-                let indent = chars.iter().take_while(|ch| ch.is_whitespace()).count();
-                (
-                    indent + 1,
-                    content.trim_end().chars().count().max(indent) + 1,
-                )
-            }
-        };
+        })?;
+        Some(json!({
+            "start": text::position(line - 1, text::character(content, at + 1, self.encoding)),
+            "end": text::position(line - 1, text::character(content, at + wanted.len() + 1, self.encoding)),
+        }))
+    }
+
+    /// The range of `name` on a line; the line without its indentation when
+    /// the name is not on it.
+    fn name_range(&self, text: &str, line: usize, name: &str) -> Value {
+        if let Some(range) = self.find_name(text, line, name) {
+            return range;
+        }
+        let starts = text::line_starts(text);
+        let content = text::line_text(text, &starts, line.saturating_sub(1));
+        let indent = content.chars().take_while(|ch| ch.is_whitespace()).count();
+        let end = content.trim_end().chars().count().max(indent);
         json!({
-            "start": text::position(line.saturating_sub(1), text::character(content, from, self.encoding)),
-            "end": text::position(line.saturating_sub(1), text::character(content, to, self.encoding)),
+            "start": text::position(line.saturating_sub(1), text::character(content, indent + 1, self.encoding)),
+            "end": text::position(line.saturating_sub(1), text::character(content, end + 1, self.encoding)),
         })
     }
 
@@ -299,7 +307,7 @@ impl Server {
             "selectionRange": self.name_range(&text, header, &name),
             "children": children.into_iter().map(|(_, child)| child).collect::<Vec<_>>(),
         });
-        if !schema.parent.is_empty() {
+        if !schema.parent.is_empty() && schema.parent != "Object" {
             class["detail"] = json!(format!("extends {}", schema.parent));
         }
         json!([class])
@@ -496,10 +504,16 @@ impl Server {
         }
     }
 
+    /// `$/cancelRequest`. Only a request that is waiting for luau-lsp can
+    /// still be cancelled; every other one was answered when it arrived.
     pub(super) fn cancel_request(&mut self, params: &Value) {
         let id = &params["id"];
+        let mut cancelled = false;
         for project in self.projects.values_mut() {
-            project.luau.cancel(id);
+            cancelled |= project.luau.cancel(id);
+        }
+        if cancelled {
+            self.send(&rpc::error(id, rpc::REQUEST_CANCELLED, "cancelled"));
         }
     }
 
@@ -581,9 +595,14 @@ impl Server {
                                     let line =
                                         range["start"]["line"].as_u64().unwrap_or(0) as usize + 1;
                                     match pair.to_source(line, 1) {
-                                        // Generated for a declaration: its line.
+                                        // Generated for a declaration: accepted
+                                        // when the name is written on that
+                                        // line (a parameter on its `func`
+                                        // line). The constructor stands on
+                                        // the first field, which is not
+                                        // where `new` is declared.
                                         Place::Exact(at, _) | Place::Declaration(at) => {
-                                            Some(self.name_range(&source.text, at, &pending.word))
+                                            self.find_name(&source.text, at, &pending.word)
                                         }
                                         Place::Nowhere => None,
                                     }

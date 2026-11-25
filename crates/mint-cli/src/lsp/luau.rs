@@ -677,14 +677,19 @@ impl Proxy {
     }
 
     /// Tell luau-lsp the editor no longer wants an answer.
-    pub(super) fn cancel(&mut self, editor_id: &Value) {
+    pub(super) fn cancel(&mut self, editor_id: &Value) -> bool {
         let found = self
             .pending
             .iter()
             .find(|(_, pending)| &pending.editor_id == editor_id)
             .map(|(id, _)| *id);
-        if let Some(id) = found {
-            self.notify("$/cancelRequest", json!({"id": id}));
+        match found {
+            Some(id) => {
+                self.pending.remove(&id);
+                self.notify("$/cancelRequest", json!({"id": id}));
+                true
+            }
+            None => false,
         }
     }
 }

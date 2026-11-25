@@ -169,7 +169,7 @@ fn field(rest: &str, line: &str, number: usize) -> Option<Field> {
         is_static,
         reactive,
         ready: false,
-        annotations: vec![],
+        annotations: strip_annotations(line).1,
         annotation_args: Default::default(),
         line: number,
         replication_index: None,
@@ -199,7 +199,7 @@ fn method(rest: &str, line: &str, number: usize) -> Option<Method> {
         },
         params,
         returns,
-        annotations: vec![],
+        annotations: strip_annotations(line).1,
         annotation_args: Default::default(),
         line: number,
         remote: None,
@@ -220,7 +220,7 @@ fn is_header(line: &str) -> bool {
             | "tracked"
             | "enum"
             | "struct"
-    ) || first.starts_with('@')
+    ) || (first.starts_with('@') && strip_annotations(line).0.is_empty())
 }
 
 /// Index members without validating them: member order is free, and any line
@@ -289,7 +289,7 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
             {
                 schema.fields.push(field);
             }
-            depth += block_delta(line);
+            depth = (depth + block_delta(line)).max(0);
             continue;
         }
         if let Some(at) = keyword_at(line, "signal") {
@@ -300,7 +300,7 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
                     line: number,
                 });
             }
-            depth += block_delta(line);
+            depth = (depth + block_delta(line)).max(0);
             continue;
         }
         if let Some(at) = keyword_at(line, "func") {
@@ -309,7 +309,7 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
             {
                 schema.methods.push(method);
             }
-            depth += block_delta(line);
+            depth = (depth + block_delta(line)).max(0);
             continue;
         }
         if let Some(at) = keyword_at(line, "on") {
@@ -321,10 +321,10 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
                     line: number,
                 });
             }
-            depth += block_delta(line);
+            depth = (depth + block_delta(line)).max(0);
             continue;
         }
-        depth += block_delta(line);
+        depth = (depth + block_delta(line)).max(0);
     }
     schema
 }
@@ -342,17 +342,101 @@ fn tags(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// How much a line opens (or closes) for block tracking. `end` is covered by the
-/// `)`/`end` half so `end)` on a completion line balances correctly.
+/// The line without its leading `@annotation` or `@annotation(...)` words,
+/// and the names of those annotations.
+fn strip_annotations(line: &str) -> (&str, Vec<String>) {
+    let mut rest = line.trim_start();
+    let mut names = Vec::new();
+    while let Some(after) = rest.strip_prefix('@') {
+        let length = after
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .map(char::len_utf8)
+            .sum::<usize>();
+        if length == 0 {
+            break;
+        }
+        names.push(after[..length].to_owned());
+        let mut tail = &after[length..];
+        if tail.starts_with('(') {
+            let group = paren_group(tail, 0);
+            // Past the closing parenthesis, or the whole rest when it has
+            // not been typed yet.
+            tail = tail.get(group.len() + 2..).unwrap_or("");
+        }
+        rest = tail.trim_start();
+    }
+    (rest, names)
+}
+
+/// Whether the line opens a member with a body: `func` or `on` after
+/// nothing but annotations and modifiers.
+fn opens_member(line: &str) -> bool {
+    let (rest, _) = strip_annotations(line);
+    for word in rest.split_whitespace() {
+        match word {
+            "private" | "static" | "override" | "reactive" | "async" => {}
+            "func" | "on" => return true,
+            _ => return word.starts_with("func(") || word.starts_with("on("),
+        }
+    }
+    false
+}
+
+/// The keywords and `;` of a line of Luau, without what is inside strings.
+fn code_words(line: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut chars = line.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if matches!(c, '"' | '\'' | '`') {
+            while let Some((_, inner)) = chars.next() {
+                if inner == '\\' {
+                    chars.next();
+                } else if inner == c {
+                    break;
+                }
+            }
+        } else if c == ';' {
+            words.push(&line[at..at + 1]);
+        } else if c.is_alphanumeric() || c == '_' {
+            let mut end = at + c.len_utf8();
+            while let Some((next, inner)) = chars.peek().copied() {
+                if inner.is_alphanumeric() || inner == '_' {
+                    end = next + inner.len_utf8();
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            words.push(&line[at..end]);
+        }
+    }
+    words
+}
+
+/// How many blocks the line opens, minus how many it closes. Words are
+/// counted whole and outside strings, so `doubled` is not a `do`. An `if`
+/// opens a block only as a statement: `local x = if a then b else c` has no
+/// `end`.
 fn block_delta(line: &str) -> i32 {
-    let opens = line.matches("function").count() as i32
-        + line.matches(" do").count() as i32
-        + line.matches(" then").count() as i32
-        + line.matches(" repeat").count() as i32
-        + line.matches(" do$").count() as i32;
-    let closes = line.matches("end").count() as i32 + line.matches("until").count() as i32;
-    let member_open = i32::from(line.starts_with("func ") || line.starts_with("on "));
-    opens + member_open - closes
+    let mut delta = 0;
+    let mut previous = "";
+    for word in code_words(line) {
+        match word {
+            "function" | "do" | "repeat" => delta += 1,
+            "if" if matches!(
+                previous,
+                "" | "then" | "else" | "do" | "repeat" | "end" | ";"
+            ) =>
+            {
+                delta += 1
+            }
+            "end" | "until" => delta -= 1,
+            _ => {}
+        }
+        previous = word;
+    }
+    delta + i32::from(opens_member(line))
 }
 
 #[cfg(test)]
@@ -455,5 +539,39 @@ mod tests {
             shared(),
         );
         assert_eq!(schema.signals[0].params[0].name, "amount");
+    }
+
+    #[test]
+    fn blocks_are_counted_by_whole_words_outside_strings() {
+        assert_eq!(block_delta("local doubled = redo + pretend"), 0);
+        assert_eq!(block_delta("print(\"do then end function\")"), 0);
+        assert_eq!(block_delta("for i = 1, 3 do"), 1);
+        assert_eq!(block_delta("if a then return end"), 0);
+        assert_eq!(block_delta("if a then"), 1);
+        assert_eq!(block_delta("elseif b then"), 0);
+        assert_eq!(block_delta("local x = if a then b else c"), 0);
+        assert_eq!(block_delta("local f = function()"), 1);
+        assert_eq!(block_delta("until done"), -1);
+        assert_eq!(block_delta("static func Total(): number"), 1);
+        assert_eq!(block_delta("@remote(server) private func Hit()"), 1);
+        assert_eq!(
+            block_delta("if on then"),
+            1,
+            "`on` as a name opens no member"
+        );
+    }
+
+    #[test]
+    fn members_after_a_body_and_annotated_members_are_kept() {
+        let source = "@server\n@replicated(rate = 15)\nclassName Hero\n\n@replicated var hp: number = 100\nfunc Damage(amount: number)\n    local doubled = amount * 2\n    local text = \"do it\" .. tostring(doubled)\n    if doubled > 3 then hp -= doubled end\nend\n\nstatic func Make(): Hero\n    return Hero.new()\nend\nvar late: number = 1\n";
+        let schema = parse_schema(source, "Hero.mint", shared());
+        assert_eq!(schema.side, Side::Server);
+        let fields: Vec<_> = schema.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(fields, ["hp", "late"]);
+        assert_eq!(schema.fields[0].annotations, ["replicated"]);
+        assert_eq!(schema.fields[0].line, 5);
+        let methods: Vec<_> = schema.methods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(methods, ["Damage", "Make"]);
+        assert!(matches!(schema.methods[1].kind, MethodKind::Static));
     }
 }

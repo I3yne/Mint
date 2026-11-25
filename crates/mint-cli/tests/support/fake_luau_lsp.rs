@@ -12,20 +12,26 @@
 //!   `FAKE_LUAU_CRASHES=<file>` the file holds how many more times to crash.
 //! * hover on a word answers `fake: <word>` with the word's range; hover on
 //!   `HangHere` never answers.
-//! * definition answers the first whole-word occurrence in the document.
+//! * definition answers where the word is declared in the document: a
+//!   `local`, a parameter, else a member of the generated type, else the first
+//!   mention; nothing when that is the asked position itself.
 //!
 //! `FAKE_LUAU_LOG=<file>` records the arguments and every message received,
 //! one JSON value per line. `FAKE_LUAU_ENCODING=utf-16` makes it decline
 //! utf-8 positions, as an older luau-lsp would.
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 
 fn log(value: &Value) {
     let Ok(path) = std::env::var("FAKE_LUAU_LOG") else {
         return;
     };
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = writeln!(file, "{value}");
     }
 }
@@ -131,7 +137,12 @@ impl Fake {
             .take_while(|(_, ch)| is_word(*ch))
             .last()
             .map_or(at, |(index, _)| index);
-        let end = at + content[at..].chars().take_while(|ch| is_word(*ch)).map(char::len_utf8).sum::<usize>();
+        let end = at
+            + content[at..]
+                .chars()
+                .take_while(|ch| is_word(*ch))
+                .map(char::len_utf8)
+                .sum::<usize>();
         (end > start).then(|| (content[start..end].to_owned(), (line, start, end)))
     }
 
@@ -142,7 +153,10 @@ impl Fake {
         if !occurrences(text, "CrashHere").is_empty() {
             let budget = std::env::var("FAKE_LUAU_CRASHES").ok();
             let left = match &budget {
-                Some(path) => std::fs::read_to_string(path).ok().and_then(|n| n.trim().parse::<u32>().ok()).unwrap_or(0),
+                Some(path) => std::fs::read_to_string(path)
+                    .ok()
+                    .and_then(|n| n.trim().parse::<u32>().ok())
+                    .unwrap_or(0),
                 None => 1,
             };
             if left > 0 {
@@ -154,7 +168,12 @@ impl Fake {
         }
         let mut words = vec!["TypeErrorHere".to_owned()];
         if let Ok(extra) = std::env::var("FAKE_LUAU_WORDS") {
-            words.extend(extra.split(',').filter(|word| !word.is_empty()).map(str::to_owned));
+            words.extend(
+                extra
+                    .split(',')
+                    .filter(|word| !word.is_empty())
+                    .map(str::to_owned),
+            );
         }
         let mut diagnostics = Vec::new();
         for word in &words {
@@ -198,9 +217,20 @@ fn main() {
             eprintln!("fake rojo: the project file is broken");
             std::process::exit(1);
         }
-        let output = arguments.iter().position(|argument| argument == "--output").and_then(|at| arguments.get(at + 1));
+        let output = arguments
+            .iter()
+            .position(|argument| argument == "--output")
+            .and_then(|at| arguments.get(at + 1));
         match output {
-            Some(path) if std::fs::write(path, r#"{"name":"fake","className":"DataModel","children":[]}"#).is_ok() => return,
+            Some(path)
+                if std::fs::write(
+                    path,
+                    r#"{"name":"fake","className":"DataModel","children":[]}"#,
+                )
+                .is_ok() =>
+            {
+                return;
+            }
             _ => std::process::exit(1),
         }
     }
@@ -214,7 +244,10 @@ fn main() {
         log(&message);
         let id = message.get("id").cloned();
         let params = &message["params"];
-        let uri = params["textDocument"]["uri"].as_str().unwrap_or("").to_owned();
+        let uri = params["textDocument"]["uri"]
+            .as_str()
+            .unwrap_or("")
+            .to_owned();
         let reply = |result: Value| {
             if let Some(id) = &id {
                 send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
@@ -225,7 +258,8 @@ fn main() {
                 let offered = params["capabilities"]["general"]["positionEncodings"]
                     .as_array()
                     .is_some_and(|list| list.iter().any(|name| name == "utf-8"));
-                fake.utf8 = offered && std::env::var("FAKE_LUAU_ENCODING").as_deref() != Ok("utf-16");
+                fake.utf8 =
+                    offered && std::env::var("FAKE_LUAU_ENCODING").as_deref() != Ok("utf-16");
                 reply(json!({"capabilities": {
                     "positionEncoding": if fake.utf8 { "utf-8" } else { "utf-16" },
                     "textDocumentSync": 1,
@@ -243,13 +277,25 @@ fn main() {
                 let document = &params["textDocument"];
                 fake.documents.insert(
                     uri.clone(),
-                    (document["version"].as_i64().unwrap_or(0), document["text"].as_str().unwrap_or("").to_owned()),
+                    (
+                        document["version"].as_i64().unwrap_or(0),
+                        document["text"].as_str().unwrap_or("").to_owned(),
+                    ),
                 );
                 fake.publish(&uri);
             }
             Some("textDocument/didChange") => {
-                let text = params["contentChanges"][0]["text"].as_str().unwrap_or("").to_owned();
-                fake.documents.insert(uri.clone(), (params["textDocument"]["version"].as_i64().unwrap_or(0), text));
+                let text = params["contentChanges"][0]["text"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_owned();
+                fake.documents.insert(
+                    uri.clone(),
+                    (
+                        params["textDocument"]["version"].as_i64().unwrap_or(0),
+                        text,
+                    ),
+                );
                 fake.publish(&uri);
             }
             Some("textDocument/didClose") => {
@@ -267,11 +313,27 @@ fn main() {
                 None => reply(Value::Null),
             },
             Some("textDocument/definition") => {
-                let found = fake.word_at(&uri, &params["position"]).and_then(|(word, _)| {
-                    let text = &fake.documents[&uri].1;
-                    let first = *occurrences(text, &word).first()?;
-                    Some(json!([{"uri": uri, "range": fake.range(text, first)}]))
-                });
+                let found = fake
+                    .word_at(&uri, &params["position"])
+                    .and_then(|(word, asked)| {
+                        let text = &fake.documents[&uri].1;
+                        let all = occurrences(text, &word);
+                        let line =
+                            |place: &(usize, usize, usize)| text.lines().nth(place.0).unwrap_or("");
+                        // A `local` or a parameter first, then a member in the
+                        // generated type, then the first mention. Its own
+                        // position is not a definition.
+                        let declared = all.iter().find(|place| {
+                            line(place)[..place.1].ends_with("local ")
+                                || line(place).starts_with("function ")
+                        });
+                        let typed = all
+                            .iter()
+                            .find(|place| line(place).starts_with("export type "));
+                        let place = *declared.or(typed).or(all.first())?;
+                        (place != asked)
+                            .then(|| json!([{"uri": uri, "range": fake.range(text, place)}]))
+                    });
                 reply(found.unwrap_or(Value::Null));
             }
             Some("shutdown") => {
