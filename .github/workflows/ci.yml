@@ -34,6 +34,14 @@ jobs:
         run: rustup toolchain install
       - name: Format
         run: cargo fmt --all -- --check
+      - name: Documented install with --locked (temporary probe)
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set +e
+          cargo install --path crates/mint-cli --locked --root "$RUNNER_TEMP/mint-install" > probe.log 2>&1
+          echo "::notice::install --locked exit $? :: $(grep -vE 'Downloading|Downloaded|Compiling' probe.log | tail -n 6 | cut -c1-200 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"
+          git checkout Cargo.lock
       - name: Clippy
         shell: bash
         run: |
