@@ -37,6 +37,7 @@ jobs:
       - name: Clippy
         shell: bash
         run: |
+          set +e
           cargo clippy --locked --workspace --all-targets -- -D warnings 2>&1 | tee step.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then echo "::error::$(grep -vE '^\s*(Compiling|Checking|Downloaded|Downloading) ' step.log | tail -n 60 | cut -c1-300 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"; fi
@@ -45,6 +46,7 @@ jobs:
       - name: Test
         shell: bash
         run: |
+          set +e
           cargo test --locked --workspace --lib --bins --tests 2>&1 | tee step.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then echo "::error::$(grep -E 'FAILED|panicked|^error|^---- |left|right|assert|differs|^  ' step.log | tail -n 80 | cut -c1-300 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"; fi
