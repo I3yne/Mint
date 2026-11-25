@@ -55,7 +55,7 @@ The optional Round 4 Studio recipe is UNRUN by owner decision; see `docs/STUDIO_
 
 ## Tests and CI
 
-`bash scripts/check-all.sh` is the full local gate (about 13 minutes; it needs the tools from `scripts/setup-tools.sh`). GitHub Actions (`.github/workflows/ci.yml`) runs the part that needs only Rust on every pull request, on Linux and Windows: `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo test --locked --workspace --lib --bins --tests`, plus the catalog checks and the extension tests on Linux.
+`bash scripts/check-all.sh` is the full local gate (about 13 minutes; it needs the tools from `scripts/setup-tools.sh`). GitHub Actions (`.github/workflows/ci.yml`) runs the part that needs only Rust on every pull request, on Linux and Windows: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace --lib --bins --tests --no-fail-fast`, plus the catalog checks and the extension tests on Linux.
 
 The property tests build projects written by a generator and check that the output re-parses, keeps its lines, maps back to the source, and is identical on a second build. To run more cases, or to replay a failure with the seed it printed:
 

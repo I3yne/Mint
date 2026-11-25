@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M7 code done. Next: final gate, tick M7.5, record the GitHub Actions result, final report. Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Resume point:** Round 5 is complete: M0–M7 ticked and gated; pull request 6 is open. Nothing is in progress. Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -82,10 +82,10 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 
 ## M7 CI and property tests
 - [x] M7.1 `.github/workflows/ci.yml`: fmt --check, clippy -D warnings, cargo test on `ubuntu-latest` and `windows-latest`; a second Linux job for the catalog checks and the extension tests. No artifacts, no cache (D134).
-- [x] M7.2 `crates/mint-core/tests/generated_properties.rs`: whole projects written by a grammar; six properties (builds, re-parses, markers on the same line, source map returns line and column, second build writes nothing, same bytes in another directory) and a negative control. 24 projects per gate run (about 35 s); `MINT_PROP_CASES` / `MINT_PROP_SEED` for more. `robustness.rs` keeps the mutation fuzzer and the checked-in projects.
-- [x] M7.3 Bugs found: none in the compiler by the generated projects (580 projects in four passing runs with two seeds, while the generator grew). The bugs the fuzzing of this round did find are fixtures from M2 (MINT0003, MINT0004, the `replication.ir.json` path, the quadratic tokenizer). Every build failure of a generated project was a language rule the generator had broken (MINT0311, 0212, 0201, 0310, 0501), not a defect.
-- [x] M7.4 Workflow commands run on a fresh `git clone` of the committed tree with no Rojo/Lune/luau-lsp on `PATH`: fmt 0, clippy 0, test 0 (27 test binaries), catalog 0, allowlist 0, `npm test` 45 passed. Local toolchain is Rust 1.97.0; the pinned 1.99.1 and the Windows job run only on GitHub (result recorded below).
-- [ ] M7.5 Gate green; commit; push.
+- [x] M7.2 `crates/mint-core/tests/generated_properties.rs`: whole projects written by a grammar; six properties (builds, re-parses, markers on the same line, source map returns line and column, second build writes nothing, same bytes in another directory) and a negative control. 24 projects per gate run (about 30 s); `MINT_PROP_CASES` / `MINT_PROP_SEED` for more. `robustness.rs` keeps the mutation fuzzer and the checked-in projects.
+- [x] M7.3 Bugs found. By the generated projects: none in the compiler (580 projects in four passing runs with two seeds, while the generator grew); every build failure was a language rule the generator had broken (MINT0311, 0212, 0201, 0310, 0501). By the first CI runs: three defects in tests that made them fail or not compile on Windows (D134), fixed; the fixed tests are their own regression check on the Windows job. The compiler bugs found by fuzzing in this round are the M2 fixtures (MINT0003, MINT0004, the `replication.ir.json` path, the quadratic tokenizer).
+- [x] M7.4 Workflow verified twice. Locally: its commands on a fresh `git clone` of the committed tree with no Rojo/Lune/luau-lsp on `PATH` (Rust 1.97.0): fmt, clippy, test (27 test binaries), catalog, allowlist all exit 0; `npm test` 45 passed. On GitHub (pull request 6, Rust 1.99.1): `Rust (ubuntu-latest)`, `Rust (windows-latest)` and `Catalog and extension` all pass.
+- [x] M7.5 Gate green (`scripts/check-all.sh` exit 0, 13m11s; the property tests took 30 s of it); committed; pushed; pull request 6 open with all three CI jobs passing.
 
 ## Round 5 Deferred / simplified (agent fills in)
 
@@ -101,6 +101,8 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - **M2 "validated-earlier" invariants (32 sites) — classified by reading plus fuzz evidence, not proven.** None was reached by about 200 malformed cases and 4,000 mutated builds.
 - **M7 property tests use an in-repo seeded generator, not `proptest`** (crates.io is unreachable from the sandbox; D129). No shrinking: a failing case keeps its project on disk. Generated projects are shared-side classes only; sides, remotes, replication, Systems and components are covered by the checked-in projects (D134).
 - **M7 CI does not run `scripts/check-all.sh`** (it needs Rojo, Lune and luau-lsp). CI covers fmt, clippy, cargo tests, catalog checks and extension tests (D134).
+- **M7 CI runs without `--locked`.** The committed `Cargo.lock` lacks three optional, never-built packages (`borsh`, `bytes`, `cfg_aliases`) because the sandbox resolves from a vendor tree without them; `cargo clippy --locked` therefore fails against crates.io. To fix: on a machine with crates.io access run `cargo metadata` once and commit `Cargo.lock`, then stop the sandbox bootstrap from dropping those entries (D134).
+- **M7 Windows coverage is the Rust tests only.** Six tests that need a shell-script stand-in for an analyzer or symlinks are `#[cfg(unix)]`. `mint check` with a real luau-lsp, `--watch`, and the Bash gate have not run on Windows.
 - **M1.4 codegen.rs split by feature — deferred.** `compile_project` (crates/mint-core/src/codegen.rs) is a single ~3170-line function whose features share dozens of local variables and one output buffer. Splitting it by feature is a restructuring of the function body, not a move, and the plan allows the split only "if it can be done without behavior change". The snapshot oracle now exists, so a later round can do it stage by stage against the oracle.
 
 ---

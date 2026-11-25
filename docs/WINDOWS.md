@@ -1,7 +1,9 @@
 # Windows-native workflow
 
-These commands are for PowerShell on Windows; the Linux headless checks do **not**
-verify Windows itself. From a Git checkout, install a supported Rust toolchain
+These commands are for PowerShell on Windows. GitHub Actions compiles Mint and runs
+the Rust tests on Windows for every pull request; the Bash gate
+(`scripts/check-all.sh`) and everything that needs Rojo, Lune, luau-lsp or Studio
+are **not** verified on Windows. From a Git checkout, install a supported Rust toolchain
 with [rustup](https://rustup.rs/), then install the CLI:
 
 ```powershell
