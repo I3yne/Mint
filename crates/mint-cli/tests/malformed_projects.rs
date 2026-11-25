@@ -306,8 +306,18 @@ fn invalid_utf8_is_a_diagnostic() {
         );
         assert_eq!(out_files(&dir.0), 0, "{name}: wrote output");
         let file = dir.0.join("src/Case.mint");
+        // The editor's command reports the same diagnostic, not an I/O error.
         let output = mint(&["schema", &file.to_string_lossy()], &dir.0);
-        assert_no_panic(name, "mint schema", &output);
+        let (code, stderr) = assert_no_panic(name, "mint schema", &output);
+        assert_eq!(code, 1, "{name}: mint schema:\n{stderr}");
+        assert!(
+            stderr.contains("MINT0003"),
+            "{name}: mint schema:\n{stderr}"
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "{name}: mint schema printed a schema"
+        );
     }
     // A pass-through `.luau` is copied as bytes; its encoding is not Mint's.
     let dir = project(&[

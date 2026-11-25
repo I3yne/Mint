@@ -2,6 +2,7 @@
 mod check;
 mod doctor;
 mod explain;
+mod lints;
 mod scaffold;
 mod watch;
 use mint_core::{build, config::Side, skeleton};
@@ -214,7 +215,18 @@ fn run() -> std::result::Result<(), CliError> {
                 // at the front; the parser must see what it would see on disk.
                 mint_core::paths::normalise_text(&text)
             } else {
-                mint_core::paths::read_text(path).map_err(|e| format!("{}: {e}", path.display()))?
+                match mint_core::paths::read_text(path) {
+                    Ok(text) => text,
+                    // Not UTF-8: the same MINT0003 the build reports, with the
+                    // position of the first bad byte.
+                    Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                        return match build::read_source(path) {
+                            Err(found) => Err(CliError::diagnostic(format_diagnostics(&found))),
+                            Ok(_) => Err(format!("{}: {error}", path.display()).into()),
+                        };
+                    }
+                    Err(error) => return Err(format!("{}: {error}", path.display()).into()),
+                }
             };
             // An unsaved buffer may have no file on disk yet; resolve its parent instead so
             // config lookup still works (a relative path against the current directory).
@@ -289,6 +301,27 @@ fn run() -> std::result::Result<(), CliError> {
             println!("{}", serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?);
             Ok(())
         }
+        Some("lints") => {
+            let usage = "usage: mint lints [project-directory] [--message-format human|json]";
+            let mut root = std::path::PathBuf::from(".");
+            let mut root_set = false;
+            let mut json_format = false;
+            while let Some(arg) = args.next() {
+                if arg == "--message-format" {
+                    json_format = match args.next().as_deref() {
+                        Some("json") => true,
+                        Some("human") => false,
+                        _ => return Err(usage.into()),
+                    };
+                } else if arg.starts_with('-') || root_set {
+                    return Err(usage.into());
+                } else {
+                    root = std::path::PathBuf::from(arg);
+                    root_set = true;
+                }
+            }
+            lints::run(&root, json_format).map_err(CliError::diagnostic)
+        }
         Some("explain") => {
             let code = args.next().ok_or("usage: mint explain <code>")?;
             if args.next().is_some() { return Err("usage: mint explain <code>".into()); }
@@ -299,7 +332,7 @@ fn run() -> std::result::Result<(), CliError> {
             Ok(())
         }
         _ => Err(
-            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> [--stdin] [--tolerant] | mint map <out-file>:<line>[:<col>] | mint explain <code> | mint --version"
+            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> [--stdin] [--tolerant] | mint map <out-file>:<line>[:<col>] | mint lints [project-directory] | mint explain <code> | mint --version"
                 .into(),
         ),
     }

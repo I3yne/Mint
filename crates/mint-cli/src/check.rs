@@ -27,6 +27,12 @@ pub fn mint_diagnostic(d: &Diagnostic) -> Value {
     if !d.fix.is_empty() {
         value["fix"] = json!(d.fix);
     }
+    if !d.notes.is_empty() {
+        value["notes"] = json!(d.notes);
+    }
+    if let Some(lint) = mint_core::lints::find(d.code) {
+        value["lint"] = json!({"name": lint.name, "category": lint.category});
+    }
     value
 }
 
@@ -37,6 +43,15 @@ pub fn json_document(diagnostics: &[Value]) -> String {
         "diagnostics": diagnostics,
     }))
     .invariant("diagnostics serialize")
+}
+
+/// `analyzerFlags` from mint.config as luau-lsp arguments. Mint only forwards
+/// them; the type checking is luau-lsp's.
+fn analyzer_flags(flags: &[(String, String)]) -> Vec<String> {
+    flags
+        .iter()
+        .map(|(name, value)| format!("--flag:{name}={value}"))
+        .collect()
 }
 
 /// What may be behind an analyzer finding that points into code Mint generated
@@ -308,6 +323,7 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
             "--defs={}",
             mint_core::paths::display_path(&root.join(&config.definitions))
         ))
+        .args(analyzer_flags(&config.analyzer_flags))
         .arg("--sourcemap")
         .arg(&temp.0)
         .arg("--formatter=gnu")

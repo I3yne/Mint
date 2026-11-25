@@ -54,6 +54,43 @@ Brackets and blocks may nest at most 200 levels, and a single expression may hol
 local x = ((((((( ... 201 levels ... )))))))
 ```
 
+## MINT0005 — Unknown lint, lint category, level or preset
+
+A `lint.<name> = <level>` line in mint.config, a `lints = <preset>` line, or an inline `-- mint:allow(<name>, "reason")` comment names something Mint does not know. An unknown name is an error rather than ignored, so that a misspelled setting cannot silently leave a check on or off.
+
+**Certainty:** definite. Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.
+
+**Fix:** Use a lint name, lint code or category listed by `mint lints`; a level of allow, warn, deny or forbid; a preset of relaxed, default or strict.
+
+```
+lint.netwrok = deny
+```
+
+## MINT0006 — Lint directive without a reason
+
+An inline directive is written `-- mint:allow(<lint>, "reason")`. The reason is required and must be a non-empty quoted string, so that a reader of the code can tell why the check was switched off at that place.
+
+**Certainty:** definite. The comment starts with `mint:allow` and does not have the documented form. The form is fixed, so the report is exact.
+
+**Fix:** Write the lint name, a comma, and a quoted reason inside the parentheses.
+
+```
+-- mint:allow(yield-in-init)
+```
+
+## MINT0007 — A forbidden lint cannot be allowed or lowered
+
+`forbid` is `deny` that nothing more specific may change. When mint.config sets a lint or its category to `forbid`, a `lint.<name>` line that lowers one lint of that category and an inline `-- mint:allow` for it are both errors, wherever they appear.
+
+**Certainty:** definite. Both settings are written in the project and Mint read both; `forbid` is defined as not overridable.
+
+**Fix:** Remove the override and fix what the lint reports, or change `forbid` to `deny` in mint.config if overrides should be possible.
+
+```
+lint.network = forbid
+lint.remote-default-limit = allow
+```
+
 ## MINT0101 — Invalid Mint declaration
 
 A declaration, header, modifier, parameter, or feature is malformed or unsupported.
@@ -314,6 +351,8 @@ A branch assigns to the tested local or parameter, so introducing a narrowed sha
 
 **Fix:** Use a separate local for the narrowed value or avoid assigning the tested variable in the branch.
 
+**Lint:** `narrowing-skipped` (category `type`, default `warn`). Its level can be changed; see `docs/LINTS.md`.
+
 ```
 if x is Enemy then x = nil end
 ```
@@ -342,6 +381,8 @@ A typed field has no initializer visible to the compiler.
 - the field is assigned by a helper function or a parent class, which Mint does not follow
 - the field is deliberately filled in later and its type should be optional
 
+**Lint:** `uninitialized-field` (category `type`, default `warn`). Its level can be changed; see `docs/LINTS.md`.
+
 ```
 var score: number
 ```
@@ -356,6 +397,8 @@ A direct yielding call occurs in _init, which should finish promptly.
 
 - `_init` calls a yielding function such as `task.wait` or `:WaitForChild` directly
 - a local or member merely shares its name with a yielding function
+
+**Lint:** `yield-in-init` (category `lifecycle`, default `warn`). Its level can be changed; see `docs/LINTS.md`.
 
 ```
 func _init() task.wait() end
@@ -420,6 +463,8 @@ Uncached requires in a lazy registry metamethod may yield in Lune.
 
 - a class is first required through the lazy registry while Lune does not allow yielding
 - every class is already loaded before the registry is used, in which case nothing goes wrong
+
+**Lint:** `lazy-registry-on-lune` (category `compat`, default `warn`). Its level can be changed; see `docs/LINTS.md`.
 
 ```
 registry = lazy
@@ -489,6 +534,8 @@ A direct yield in a RunService handler may delay dispatch.
 
 - the handler calls a yielding function such as `task.wait` directly
 - a local or member merely shares its name with a yielding function
+
+**Lint:** `yield-in-frame-handler` (category `performance`, default `warn`). Its level can be changed; see `docs/LINTS.md`.
 
 ```
 on Heartbeat(dt) task.wait() end
@@ -844,6 +891,8 @@ A string or array parameter uses the configured default limit (`remoteMaxString`
 
 **Fix:** Set an explicit limit: `ids = { maxCount = 16 }`.
 
+**Lint:** `remote-default-limit` (category `network`, default `warn`). Its level can be changed; see `docs/LINTS.md`.
+
 ```
 @remote
 static func Send(player: Player, ids: {string})
@@ -1026,6 +1075,8 @@ Replication Warning: this assignment targets a field name that is replicated som
 - the receiver is an instance of the replicated class, so this write is not sent to clients
 - the receiver is an unrelated object that happens to have a field of the same name
 
+**Lint:** `possible-external-replicated-write` (category `network`, default `warn`). Its level can be changed; see `docs/LINTS.md`.
+
 ```
 func Touch(other)
     other.hp = 0
@@ -1038,6 +1089,8 @@ The per-class chunk option is stored in replication IR but is not enforced by th
 **Certainty:** definite. The construct is recognised and is outside a documented limit of Mint. The limit is fixed, so the report is exact.
 
 **Fix:** Remove the class-level chunk option and set replicationSnapshotChunk in mint.config.
+
+**Lint:** `class-snapshot-chunk-ignored` (category `network`, default `warn`). Its level can be changed; see `docs/LINTS.md`.
 
 ```
 @replicated(rate = 20, chunk = 5)
@@ -1366,4 +1419,4 @@ The `round3_diagnostic_matrix` test runs real diagnostic fixtures and checks
 their code, line and column against expected values. It fails if any catalog
 entry is not exercised; see that test for the fixtures.
 
-103 catalog codes are subject to this check.
+106 catalog codes are subject to this check.

@@ -11,6 +11,7 @@ pub mod diagnostics;
 pub mod interface_file;
 pub mod invariant;
 pub mod lexer;
+pub mod lints;
 mod owned;
 pub mod parser;
 pub mod paths;

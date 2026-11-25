@@ -6,6 +6,10 @@ export interface MintDiagnostic {
   applicability?: 'machine_applicable' | 'maybe_incorrect' | 'none';
   /** What may be wrong when Mint is not sure; such a diagnostic has no fix. */
   causes?: string[];
+  /** Extra facts, for example which setting made a lint an error. */
+  notes?: string[];
+  /** Present when the diagnostic is a lint, whose level the project chooses. */
+  lint?: { name: string; category: string };
 }
 /** The highest `mint check --message-format json` schema version this extension reads. */
 export const SUPPORTED_SCHEMA_VERSION = 2;
@@ -30,7 +34,7 @@ export function parseDiagnostics(text: string): MintDiagnostic[] {
     if (typeof d.code !== 'string' || typeof d.message !== 'string' || typeof d.file !== 'string' ||
         !['error', 'warning', 'info'].includes(String(d.severity)) ||
         !Number.isInteger(d.line) || (d.line as number) < 1 || !Number.isInteger(d.column) || (d.column as number) < 1 ||
-        !strings(d.related) || !strings(d.causes) ||
+        !strings(d.related) || !strings(d.causes) || !strings(d.notes) ||
         (d.certainty !== undefined && !['definite', 'probable', 'possible'].includes(String(d.certainty)))) {
       throw new Error('invalid Mint diagnostic fields');
     }
@@ -51,6 +55,7 @@ export function diagnosticMessage(d: MintDiagnostic): string {
     lines.push('Possible causes (Mint cannot tell which applies):');
     for (const cause of d.causes) lines.push(`  - ${cause}`);
   }
+  for (const note of d.notes ?? []) lines.push(`Note: ${note}`);
   for (const related of d.related ?? []) lines.push(`Related: ${related}`);
   return lines.join('\n');
 }

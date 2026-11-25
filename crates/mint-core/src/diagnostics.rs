@@ -82,6 +82,8 @@ pub struct Diagnostic {
     /// Possible causes. Filled, and `fix` left empty, exactly when `certainty`
     /// is not `Definite`.
     pub causes: Vec<String>,
+    /// Extra facts, for example which setting made a lint an error.
+    pub notes: Vec<String>,
 }
 impl Diagnostic {
     pub fn error(
@@ -119,6 +121,7 @@ impl Diagnostic {
             certainty,
             applicability,
             causes,
+            notes: Vec::new(),
         }
     }
     /// D124 for one diagnostic: a fix is present exactly when Mint is sure;
@@ -160,7 +163,7 @@ impl Diagnostic {
             Severity::Error => ReportKind::Error,
             Severity::Warning => ReportKind::Warning,
         };
-        let report = Report::build(kind, (self.file.clone(), self.span.start..self.span.end))
+        let mut report = Report::build(kind, (self.file.clone(), self.span.start..self.span.end))
             .with_code(self.code)
             .with_message(&self.message)
             .with_config(
@@ -173,6 +176,9 @@ impl Diagnostic {
                 Label::new((self.file.clone(), self.span.start..self.span.end))
                     .with_message(self.help()),
             );
+        if !self.notes.is_empty() {
+            report = report.with_note(self.notes.join("; "));
+        }
         let _ = report
             .finish()
             .write((self.file.clone(), Source::from(source)), &mut out);
@@ -191,7 +197,11 @@ impl fmt::Display for Diagnostic {
             self.span.line,
             self.span.column,
             self.help()
-        )
+        )?;
+        for note in &self.notes {
+            write!(f, "\nnote: {note}")?;
+        }
+        Ok(())
     }
 }
 

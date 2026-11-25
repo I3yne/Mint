@@ -14,6 +14,10 @@ lines.extend([
     '',
 ])
 problems = []
+lints = {lint['code']: lint for lint in json.loads((root / 'data/lints.json').read_text())['lints']}
+for code in lints:
+    if code not in {entry['code'] for entry in entries}:
+        problems.append(f'{code}: a lint that is not in the catalog')
 for entry in entries:
     certainty = entry.get('certainty')
     if certainty not in ('definite', 'probable', 'possible') or not entry.get('reason'):
@@ -31,6 +35,9 @@ for entry in entries:
         lines.append('')
         lines.extend(f'- {cause}' for cause in entry.get('causes', []))
         lines.append('')
+    lint = lints.get(entry['code'])
+    if lint:
+        lines.extend([f"**Lint:** `{lint['name']}` (category `{lint['category']}`, default `{lint['default']}`). Its level can be changed; see `docs/LINTS.md`.", ''])
     lines.extend(['```', entry['example'], '```', ''])
 if problems:
     raise SystemExit('diagnostic catalog:\n  ' + '\n  '.join(problems))

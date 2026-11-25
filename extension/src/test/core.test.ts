@@ -51,6 +51,16 @@ test('schema version 2: certainty decides whether a fix or the possible causes a
   assert.throws(() => parseDiagnostics(`{"schema_version":2,"diagnostics":[{"code":"X","message":"m",${base},"certainty":"certain"}]}`));
   assert.throws(() => parseDiagnostics(`{"schema_version":2,"diagnostics":[{"code":"X","message":"m",${base},"causes":[1]}]}`));
 });
+test('a lint shows the setting that decided its level', () => {
+  const base = '"file":"x.mint","line":2,"column":3,"related":[],"generated":false,"certainty":"definite","applicability":"maybe_incorrect","causes":[]';
+  const [lint] = parseDiagnostics(`{"schema_version":2,"diagnostics":[
+    {"code":"MINT1215","severity":"error","message":"chunk is ignored",${base},"fix":"remove it",
+     "notes":["lint \`network::class-snapshot-chunk-ignored\` is \`deny\` (\`lint.network\` in mint.config)"],
+     "lint":{"name":"class-snapshot-chunk-ignored","category":"network"}}]}`);
+  assert.equal(lint.lint?.name, 'class-snapshot-chunk-ignored');
+  assert.equal(diagnosticMessage(lint), 'chunk is ignored\nFix: remove it\nNote: lint `network::class-snapshot-chunk-ignored` is `deny` (`lint.network` in mint.config)');
+  assert.throws(() => parseDiagnostics(`{"schema_version":2,"diagnostics":[{"code":"X","severity":"error","message":"m",${base},"notes":"text"}]}`));
+});
 test('Roblox and Windows stack trace mapping paths', () => {
   assert.deepEqual(parseTrace("Script 'ReplicatedStorage.Shared.Hero', Line 12"), {path:'ReplicatedStorage.Shared.Hero', line:12, column:1});
   // The exact shape a `[mint net]` handler-error warning carries in Studio: a

@@ -31,8 +31,7 @@ fn typed_external_writes_error_and_unknown_receivers_warn() {
     for (source, line, column) in cases {
         fs::write(&writer, source).unwrap();
         let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-            .err()
-            .expect("expected external write error");
+            .expect_err("expected external write error");
         let error = errors
             .0
             .iter()

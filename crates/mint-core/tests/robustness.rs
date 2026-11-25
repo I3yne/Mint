@@ -230,7 +230,28 @@ fn floor_boundary(text: &str, mut index: usize) -> usize {
 /// One random edit, always producing valid UTF-8.
 fn mutate(source: &str, rng: &mut Rng) -> String {
     let lines: Vec<&str> = source.split_inclusive('\n').collect();
-    match rng.below(9) {
+    match rng.below(10) {
+        9 if !lines.is_empty() => {
+            // A lint directive, well-formed or not, before a random line.
+            const DIRECTIVES: &[&str] = &[
+                "-- mint:allow(lifecycle, \"fuzz\")\n",
+                "-- mint:allow(uninitialized-field, \"fuzz\")\n",
+                "-- mint:allow(MINT0711, \"fuzz\")\n",
+                "-- mint:allow(yield-in-init)\n",
+                "-- mint:allow(no-such-lint, \"fuzz\")\n",
+                "-- mint:allow(\n",
+                "-- mint:allow(type, \"é\")\r\n",
+            ];
+            let at = rng.below(lines.len());
+            let mut out = String::new();
+            for (index, line) in lines.iter().enumerate() {
+                if index == at {
+                    out.push_str(rng.pick(DIRECTIVES));
+                }
+                out.push_str(line);
+            }
+            out
+        }
         0 => {
             // Truncate anywhere.
             let at = floor_boundary(source, rng.below(source.len() + 1));
@@ -325,6 +346,22 @@ fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
                 .map(|text| (*text).to_owned())
         })
         .unwrap_or_else(|| "<non-string panic>".to_owned())
+}
+
+/// Every warning of a successful build is a registered lint at level `warn`
+/// and says so; nothing reaches the author outside the level system.
+fn unregistered_warning(warnings: &[mint_core::diagnostics::Diagnostic]) -> Option<String> {
+    warnings.iter().find_map(|warning| {
+        let registered = mint_core::lints::find(warning.code).is_some();
+        let is_warning = warning.severity == mint_core::diagnostics::Severity::Warning;
+        let noted = warning.notes.iter().any(|note| note.starts_with("lint `"));
+        (!registered || !is_warning || !noted || !warning.obeys_honesty_rule()).then(|| {
+            format!(
+                "{} is reported as a warning but is not a well-formed lint: {warning:?}",
+                warning.code
+            )
+        })
+    })
 }
 
 type BuildOutcome = Result<mint_core::build::BuildReport, mint_core::diagnostics::Diagnostics>;
@@ -427,7 +464,11 @@ fn mutated_projects_never_panic() {
                     ));
                 }
             }
-            Ok(Ok(_)) => {}
+            Ok(Ok(report)) => {
+                if let Some(problem) = unregistered_warning(&report.warnings) {
+                    failures.push(format!("round {round} seed {seed}: {problem}"));
+                }
+            }
         }
     }
     std::panic::set_hook(hook);
@@ -450,6 +491,12 @@ fn real_projects_reparse_keep_lines_and_rebuild_idempotently() {
         let mut before = BTreeMap::new();
         all_files(&dir.0.join("out"), &dir.0, &mut before);
         assert!(!before.is_empty(), "{} wrote nothing", project.display());
+        assert_eq!(
+            unregistered_warning(&first.warnings),
+            None,
+            "{}",
+            project.display()
+        );
 
         // 2. Every generated Luau file re-parses.
         for (path, bytes) in &before {

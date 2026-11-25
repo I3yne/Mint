@@ -258,8 +258,7 @@ fn system_shutdown_only_and_manual_bootstrap_safety() {
     )
     .unwrap();
     let error = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-        .err()
-        .expect("must reject generated output collision");
+        .expect_err("must reject generated output collision");
     assert!(
         error
             .to_string()
@@ -404,8 +403,7 @@ fn system_diagnostics_report_real_build_locations() {
             fs::write(project.join("src").join(name), source).unwrap();
         }
         let errors = build_report_with_mode(&project, BuildTarget::Lune, Some(Mode::Debug))
-            .err()
-            .expect("expected diagnostic");
+            .expect_err("expected diagnostic");
         let d = &errors.0[0];
         assert_eq!(
             (d.code, d.span.line, d.span.column),
@@ -444,8 +442,7 @@ fn replicated_system_client_writes_report_mint1209_at_source() {
             format!("@client\nextends System\nclassName Hud\non Startup()\n    {write}\nend\n");
         fs::write(root.join("src/Hud.mint"), text).unwrap();
         let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-            .err()
-            .expect("expected MINT1209");
+            .expect_err("expected MINT1209");
         let diag = &errors.0[0];
         assert_eq!(
             (diag.code, diag.span.line, diag.span.column),
@@ -505,8 +502,7 @@ fn replicated_system_facade_defaults_and_reserved_names() {
     ] {
         fs::write(root.join("src/World.mint"), format!("@server\nextends System\nclassName World\n{other}@replicated var {field}: number = 0\n")).unwrap();
         let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-            .err()
-            .expect("reserved name must fail");
+            .expect_err("reserved name must fail");
         assert_eq!(errors.0[0].code, "MINT1210", "{field}: {errors:?}");
     }
     fs::remove_dir_all(root).unwrap();

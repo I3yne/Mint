@@ -78,7 +78,7 @@ pub enum BuildTarget {
     Roblox,
     Lune,
 }
-
+#[derive(Debug)]
 pub struct BuildReport {
     pub files: Vec<PathBuf>,
     pub warnings: Vec<Diagnostic>,
@@ -86,6 +86,12 @@ pub struct BuildReport {
     pub reused: usize,
     pub written: usize,
     pub system_startup: BTreeMap<String, Vec<Vec<String>>>,
+}
+
+/// Read one `.mint` source the way the build does: normalised line endings,
+/// and `MINT0003` (not an I/O error) when the file is not UTF-8.
+pub fn read_source(path: &Path) -> Result<String> {
+    discover::read_source(path)
 }
 
 pub fn build(root: &Path) -> Result<Vec<PathBuf>> {
@@ -169,6 +175,7 @@ fn run_stages(ctx: &mut BuildContext) -> Result<()> {
                 path, source, class,
             ));
         }
+        errors.extend(apply_lint_levels(ctx));
         return Err(errors);
     }
     if let Err(mut found) = emit_classes::run(ctx) {
@@ -179,11 +186,28 @@ fn run_stages(ctx: &mut BuildContext) -> Result<()> {
                 path, source, class,
             ));
         }
+        found.extend(apply_lint_levels(ctx));
         return Err(found);
+    }
+    // Every lint has been collected by now, and nothing has been written:
+    // a lint at `deny` or `forbid` stops the build like any other error.
+    let denied = apply_lint_levels(ctx);
+    if !denied.0.is_empty() {
+        return Err(denied);
     }
     emit_project::run(ctx)?;
     persist::run(ctx)?;
     Ok(())
+}
+
+/// Apply the project's lint levels (`crate::lints`) to the warnings collected
+/// so far: drop the allowed ones, keep the warnings, and return the lints at
+/// `deny` or `forbid` (and mistakes in inline `mint:allow` comments) as errors.
+fn apply_lint_levels(ctx: &mut BuildContext) -> Diagnostics {
+    let warnings = std::mem::take(&mut ctx.warnings);
+    let (kept, errors) = crate::lints::apply(&ctx.config.lints, &ctx.inputs, &ctx.parsed, warnings);
+    ctx.warnings = kept;
+    errors
 }
 
 /// Everything a stage reads or writes. Fields are grouped by the stage that

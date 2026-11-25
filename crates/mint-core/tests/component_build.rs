@@ -153,8 +153,7 @@ fn component_shutdown_manual_lifecycle() {
     }
     fs::write(root.join("src/Mixin.mint"), "@server\nextends Component\nclassName Mixin\nvar value: number = 1\non Shutdown()\n    print(value)\nend\n").unwrap();
     let errors = build_report_with_mode(&root, BuildTarget::Lune, Some(Mode::Debug))
-        .err()
-        .expect("static phase must reject instance access");
+        .expect_err("static phase must reject instance access");
     assert!(format!("{errors:?}").contains("MINT0313"), "{errors:?}");
     if persistent.is_none() {
         fs::remove_dir_all(root.parent().unwrap()).unwrap();

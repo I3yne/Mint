@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M4 done and gated. Next: M5.1 (lint registry in `data/lints.json`, levels applied in `build::run_stages` before `persist`). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Resume point:** M5 code done. Next: run the gate, tick M5.7, then M6.1 (human renderer in `mint_core::diagnostics`, replacing ariadne output; golden tests). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -65,12 +65,12 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - [x] M4.5 Gate green (exit 0, 12m41s); the per-code location fixtures pass unchanged; committed; pushed.
 
 ## M5 Lint registry and levels
-- [ ] M5.1 Registry entries: code, name, category, stage (save|compile|post-compile), default level, one-line rationale.
-- [ ] M5.2 `type` category: forwards/sets luau-lsp flags only + Mint-only lints; documented. No invented lints; migrate existing warnings (MINT1215, ...); new lints only from real limits (D109–D119).
-- [ ] M5.3 Config: level per lint / per category / per preset (relaxed|default|strict); `forbid` not overridable; unknown lint/category = error with "did you mean"; inline allow with required reason.
-- [ ] M5.4 `mint lints` lists the registry; `mint explain <code>` works for lints.
-- [ ] M5.5 Registry is single source for ERRORS.md lint entries (generated or test-checked).
-- [ ] M5.6 Acceptance: per-level fixture; forbid test; unknown-key suggestion; preset test.
+- [x] M5.1 Registry `data/lints.json`: code, name, category, stage, default level, rationale. Eight lints, all of them warnings Mint already had (MINT0331, 0410, 0420, 0603, 0711, 1101, 1214, 1215). Eight categories; memory, syntax and project are empty.
+- [x] M5.2 `type` category holds Mint-only lints; `analyzerFlags` forwards Luau flags to luau-lsp (tested with a recording analyzer, and run once against the real one on `examples/arena`). No lint invented.
+- [x] M5.3 `mint.config`: `lints = relaxed|default|strict`, `lint.<name|code|category> = allow|warn|deny|forbid`; `forbid` not overridable (MINT0007); unknown name = MINT0005 with "did you mean"; inline `-- mint:allow(<lint>, "reason")` for a line or a function, reason required (MINT0006).
+- [x] M5.4 `mint lints [project] [--message-format json]` lists every lint with its level in that project and the setting that decided it; `mint explain <code>` adds a `Lint:` section for lints.
+- [x] M5.5 `docs/LINTS.md` is generated from the registry and test-checked; `docs/ERRORS.md` marks the lint codes from the same registry; `gen-errors.py` fails on a lint that is not in the catalog.
+- [x] M5.6 Acceptance: `mint-core/tests/lints.rs` (13 tests, exact lists per level, per category, per preset, forbid, inline scopes with negative controls, unknown names with suggestions, cache independence), `mint-cli/tests/lints_cli.rs` (5 tests, real binary), 10 unit tests in `lints.rs`, 3 in `mint-cli/src/lints.rs`; fuzzer inserts directives and checks every warning is a registered lint (700 rounds, 0 failures).
 - [ ] M5.7 Gate green; commit; push.
 
 ## M6 Rust-style rendering
@@ -89,6 +89,9 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 
 ## Round 5 Deferred / simplified (agent fills in)
 
+- **M5 lint stages.** Every lint runs at `compile`; `save` and `post-compile` are accepted by the registry and unused. `mint schema` does not report lints (D132).
+- **M5 luau-lsp findings have no lint level.** `Luau.*` diagnostics are outside the registry; `--deny-warnings` is the only switch for them (D132).
+- **M5 unused inline `allow` is not reported**, and a directive is recognised by text, not by token (D132).
 - **M4 `machine_applicable` is defined but unused.** No diagnostic carries a structured edit, so every fix is `maybe_incorrect` (for a person to apply) and a test rejects any catalog entry that claims more (D131).
 - **M4 certainty is per code, not per call site.** A code reported from several places takes the certainty of its least certain one.
 - **M3 cascade suppression is by name and by dependency, not by proof.** An error that names a class from a file that failed to load is dropped by matching the class name in the message text. A class that depends on a failed class is not checked further, so an independent error in it shows up one run later (D130).

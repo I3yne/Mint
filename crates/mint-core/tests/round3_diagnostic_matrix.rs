@@ -1148,6 +1148,42 @@ fn narrowing_and_external_write_warning_locations() {
     fs::remove_dir_all(root).unwrap();
 }
 
+fn lint_setting_diagnostic_locations() {
+    use mint_core::{config::Config, lints};
+    // MINT0005 in the config: an unknown lint name, on its own line.
+    let unknown = Config::parse(
+        Path::new("mint.config"),
+        "mode = debug\nlint.netwrok = deny\n",
+    )
+    .unwrap_err();
+    // MINT0007 in the config: the override sits on line 3.
+    let lowered = Config::parse(
+        Path::new("mint.config"),
+        "mode = debug\nlint.network = forbid\nlint.MINT1214 = allow\n",
+    )
+    .unwrap_err();
+    for (errors, code, line, column) in [(&unknown, "MINT0005", 2, 1), (&lowered, "MINT0007", 3, 1)]
+    {
+        std::assert_eq!(errors.0.len(), 1);
+        let got = &errors.0[0];
+        assert_diagnostic!(
+            (got.code, got.span.line, got.span.column),
+            (code, line, column)
+        );
+    }
+    // MINT0006: a directive without a reason, located at the directive.
+    let (_, errors) = lints::directives(
+        Path::new("A.mint"),
+        "className A\nvar hp: number -- mint:allow(uninitialized-field)\n",
+        &[],
+    );
+    std::assert_eq!(errors.len(), 1);
+    assert_diagnostic!(
+        (errors[0].code, errors[0].span.line, errors[0].span.column),
+        ("MINT0006", 2, 19)
+    );
+}
+
 #[test]
 fn catalog_codes_have_exercised_location_fixtures() {
     composition_and_system_diagnostics_have_precise_locations();
@@ -1165,6 +1201,7 @@ fn catalog_codes_have_exercised_location_fixtures() {
     basic_diagnostic_locations();
     remote_duplicate_and_limit_warning_locations();
     narrowing_and_external_write_warning_locations();
+    lint_setting_diagnostic_locations();
     let catalog: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../../../data/errors.json")).unwrap();
     let expected: BTreeSet<&str> = catalog

@@ -24,6 +24,17 @@ pub fn text(code: &str) -> Result<String, String> {
             out.push_str(&format!("\n  - {cause}"));
         }
     }
+    if let Some(lint) = mint_core::lints::find(&entry.code) {
+        out.push_str(&format!(
+            "\n\nLint: {} (category {}, default level {})\n  {}\n  Set its level in mint.config with `lint.{} = allow | warn | deny | forbid`,\n  or silence one place with `-- mint:allow({}, \"reason\")`. `mint lints` shows the current level.",
+            lint.name,
+            lint.category,
+            lint.default.as_str(),
+            lint.rationale,
+            lint.name,
+            lint.name
+        ));
+    }
     Ok(out)
 }
 
@@ -75,5 +86,26 @@ mod tests {
             assert!(text.starts_with(&entry.code) && text.contains("Certainty: "));
         }
         assert!(text("NOT-A-CODE").is_err());
+    }
+
+    #[test]
+    fn a_lint_says_its_name_level_and_how_to_set_it_and_a_hard_error_does_not() {
+        let lint = text("MINT0420").unwrap();
+        assert!(
+            lint.contains("\nLint: yield-in-init (category lifecycle, default level warn)\n"),
+            "{lint}"
+        );
+        assert!(lint.contains("`lint.yield-in-init = allow | warn | deny | forbid`"));
+        assert!(lint.contains("`-- mint:allow(yield-in-init, \"reason\")`"));
+        let hard = text("MINT0314").unwrap();
+        assert!(!hard.contains("Lint:"), "{hard}");
+        // Every registered lint is explained as one.
+        for lint in mint_core::lints::lints() {
+            assert!(
+                text(&lint.code)
+                    .unwrap()
+                    .contains(&format!("\nLint: {} (", lint.name))
+            );
+        }
     }
 }

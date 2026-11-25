@@ -81,7 +81,8 @@
     "validated target": "validated-earlier",
     "visible data dependency": "validated-earlier",
     "visible delegate type": "validated-earlier",
-    "visible owned class": "validated-earlier"
+    "visible owned class": "validated-earlier",
+    "bundled lint registry must be valid": "bundled-data"
   },
   "assertions": {
     "crates/mint-core/src/body/prepass.rs::apply::debug_assert_eq!": "Debug builds only: a prepass edit must keep the line count, which is what makes generated code line-preserving. It checks Mint's own edit list, not user input.",
@@ -91,5 +92,5 @@
     "crates/mint-core/src/build/emit_project.rs::run::assert!": "The marker is the fixed tail of the loader text that `remote_backend` generated earlier in the same build.",
     "crates/mint-core/src/codegen/system.rs::emit_basic_with_types::assert_eq!": "Same construction as in `compile_project`: the mapping is spliced in step with every edit to the body."
   },
-  "indexing": "Indexing (`x[i]`) and slicing (`&source[a..b]`) are not lint-enforced: `clippy::indexing_slicing` flags several thousand sites in this codebase, almost all of them one of three shapes that hold by construction \u2014 a class id produced by `enumerate()` over the same vector, a token span produced by the lexer for the same source string, or a JSON value from bundled data. They are covered by tests instead of by a list: the malformed-project suite (`crates/mint-cli/tests/malformed_projects.rs`, about 200 hostile inputs through the real binary) and the mutation fuzzer (`crates/mint-core/tests/robustness.rs`), which ran 4,000 mutated project builds during the audit without a panic. This is recorded as a simplification in docs/PROGRESS.md."
+  "indexing": "Indexing (`x[i]`) and slicing (`&source[a..b]`) are not lint-enforced: `clippy::indexing_slicing` flags several thousand sites in this codebase, almost all of them one of three shapes that hold by construction — a class id produced by `enumerate()` over the same vector, a token span produced by the lexer for the same source string, or a JSON value from bundled data. They are covered by tests instead of by a list: the malformed-project suite (`crates/mint-cli/tests/malformed_projects.rs`, about 200 hostile inputs through the real binary) and the mutation fuzzer (`crates/mint-core/tests/robustness.rs`), which ran 4,000 mutated project builds during the audit without a panic. This is recorded as a simplification in docs/PROGRESS.md."
 }
