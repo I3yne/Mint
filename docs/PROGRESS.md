@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M4 code done. Next: run `bash scripts/check-all.sh` (M4 gate), tick M4.5, then M5.1 (lint registry). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Resume point:** M4 done and gated. Next: M5.1 (lint registry in `data/lints.json`, levels applied in `build::run_stages` before `persist`). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -62,7 +62,7 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - [x] M4.2 All 103 codes audited in `data/errors.json`: 88 definite, 12 probable, 3 possible (list in D131). The 15 non-definite codes lost their fix and gained a list of causes; the most visible is MINT0301, whose help no longer tells every author with a typing mistake to move the code into a `.luau` module. `docs/ERRORS.md` regenerated with certainty and reason per code.
 - [x] M4.3 Rule tests: catalog (`a_fix_requires_definite_and_anything_else_lists_causes_without_instructions`, pinned audit list, imperative detection); per reported diagnostic (`every_catalog_code_obeys_the_honesty_rule_when_reported`, with a negative control that forges the forbidden combinations); every diagnostic of every failed fuzz build; JSON output in `vertical_slice`; the extension's rendering (a fix on a non-definite diagnostic is not shown).
 - [x] M4.4 `mint explain <code>` prints `Certainty: <level>` with the reason, then either `Fix:` or the list of possible causes (3 tests).
-- [ ] M4.5 Gate green; fixtures per code still pass; commit; push.
+- [x] M4.5 Gate green (exit 0, 12m41s); the per-code location fixtures pass unchanged; committed; pushed.
 
 ## M5 Lint registry and levels
 - [ ] M5.1 Registry entries: code, name, category, stage (save|compile|post-compile), default level, one-line rationale.
