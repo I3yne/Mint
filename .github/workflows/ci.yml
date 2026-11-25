@@ -15,9 +15,6 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: never
-
 jobs:
   rust:
     name: Rust (${{ matrix.os }})
@@ -34,31 +31,13 @@ jobs:
         run: rustup toolchain install
       - name: Format
         run: cargo fmt --all -- --check
-      - name: Documented install with --locked (temporary probe)
-        if: matrix.os == 'ubuntu-latest'
-        shell: bash
-        run: |
-          set +e
-          cargo install --path crates/mint-cli --locked --root "$RUNNER_TEMP/mint-install" > probe.log 2>&1
-          echo "::notice::install --locked exit $? :: $(grep -vE 'Downloading|Downloaded|Compiling' probe.log | tail -n 6 | cut -c1-200 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"
-          git checkout Cargo.lock
+      # No `--locked`: the committed Cargo.lock lacks three optional packages that
+      # are never built (borsh, bytes, cfg_aliases), so cargo adds them here (D134).
       - name: Clippy
-        shell: bash
-        run: |
-          set +e
-          cargo clippy --workspace --all-targets -- -D warnings 2>&1 | tee step.log
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then echo "::error::$(grep -vE '^\s*(Compiling|Checking|Downloaded|Downloading) ' step.log | tail -n 60 | cut -c1-300 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"; fi
-          exit "$status"
+        run: cargo clippy --workspace --all-targets -- -D warnings
       # The same targets as scripts/check-all.sh. There are no doctests.
       - name: Test
-        shell: bash
-        run: |
-          set +e
-          cargo test --workspace --lib --bins --tests --no-fail-fast 2>&1 | tee step.log
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then echo "::error::$( (grep -E '^test .* FAILED$' step.log | sed -e 's/^test //' -e 's/ \.\.\. FAILED$//' | cut -c1-70; grep -E -A3 'panicked at' step.log | grep -vE '^--$|RUST_BACKTRACE' | cut -c1-230) | head -n 60 | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/%0A/g')"; fi
-          exit "$status"
+        run: cargo test --workspace --lib --bins --tests --no-fail-fast
 
   catalog:
     name: Catalog and extension
