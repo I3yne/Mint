@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M6 code done. Next: run the gate, tick M6.5, then M7.1 (GitHub Actions workflow) and M7.2 (property tests in `crates/mint-core/tests/robustness.rs`). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Resume point:** M6 done and gated. Next: M7.1 (GitHub Actions workflow) and M7.2 (property tests in `crates/mint-core/tests/robustness.rs`). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -78,7 +78,7 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - [x] M6.2 A diagnostic that is not `definite` shows `= possible causes (Mint cannot tell which applies; check each):` and a list, never a help line (unit test, golden, and the M4 rule tests).
 - [x] M6.3 `--message-format json`: schema version 2 from M4, plus `end_column`, `notes`, `lint`. The extension underlines `column..end_column`.
 - [x] M6.4 Goldens in `crates/mint-cli/tests/golden/` (7 tests, real binary): definite + probable + possible in one run (human and JSON), a warning on a passing build, the M3 five-error project in one pass with the count line, a related location, tabs + CRLF + non-ASCII alignment, colour on/off, analyzer findings through the source map (human and JSON). 12 renderer unit tests.
-- [ ] M6.5 Gate green; commit; push.
+- [x] M6.5 Gate green (exit 0, 13m26s; two gate scripts and one test that matched the old text format were updated); committed; pushed.
 
 ## M7 CI and property tests
 - [ ] M7.1 GitHub Actions: fmt --check, clippy -D warnings, cargo test; Linux + Windows; small.
