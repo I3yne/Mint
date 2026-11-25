@@ -1,7 +1,7 @@
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
-**Resume point:** M5 code done. Next: run the gate, tick M5.7, then M6.1 (human renderer in `mint_core::diagnostics`, replacing ariadne output; golden tests). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Resume point:** M5 done and gated. Next: M6.1 (human renderer in `mint_core::diagnostics`, replacing ariadne output; golden tests). Note: after an environment reset run `git fetch origin && git reset --mixed origin/arena/a61b08b1-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
 
 ## M0 Spike and safety net
 - [x] M0.1 Real numbers recorded (see "M0 numbers" below): no CI config; build_report_with_mode ≈2029 lines; build.rs 2162 lines; codegen.rs 4042 lines; src non-test unwrap/expect = 186.
@@ -71,7 +71,7 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 - [x] M5.4 `mint lints [project] [--message-format json]` lists every lint with its level in that project and the setting that decided it; `mint explain <code>` adds a `Lint:` section for lints.
 - [x] M5.5 `docs/LINTS.md` is generated from the registry and test-checked; `docs/ERRORS.md` marks the lint codes from the same registry; `gen-errors.py` fails on a lint that is not in the catalog.
 - [x] M5.6 Acceptance: `mint-core/tests/lints.rs` (13 tests, exact lists per level, per category, per preset, forbid, inline scopes with negative controls, unknown names with suggestions, cache independence), `mint-cli/tests/lints_cli.rs` (5 tests, real binary), 10 unit tests in `lints.rs`, 3 in `mint-cli/src/lints.rs`; fuzzer inserts directives and checks every warning is a registered lint (700 rounds, 0 failures).
-- [ ] M5.7 Gate green; commit; push.
+- [x] M5.7 Gate green (exit 0, 13m16s); committed; pushed.
 
 ## M6 Rust-style rendering
 - [ ] M6.1 Human renderer: code, message, file:line:col, snippet with underline, secondary labels, help/note; source-map aware for `.mint`; NO_COLOR respected.
