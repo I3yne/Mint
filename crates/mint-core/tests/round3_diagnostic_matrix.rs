@@ -716,7 +716,7 @@ fn build_only_diagnostics_have_exact_locations() {
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
     for (code, line, column, source, extra) in cases {
         fs::write(root.join("mint.config"), format!("src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\n{extra}")).unwrap();
-        fs::write(root.join("src/Test.mint"), source).unwrap();
+        fs::write(root.join("src").join("Test.mint"), source).unwrap();
         let e = build_report(&root, BuildTarget::Roblox)
             .err()
             .unwrap_or_else(|| panic!("{code} unexpectedly succeeded"));
@@ -728,7 +728,7 @@ fn build_only_diagnostics_have_exact_locations() {
             (d.code, d.file.as_str(), d.span.line, d.span.column),
             (
                 code,
-                root.join("src/Test.mint").to_str().unwrap(),
+                root.join("src").join("Test.mint").to_str().unwrap(),
                 line,
                 column
             )
@@ -787,7 +787,11 @@ fn build_warning_and_exhaustive_match_have_locations() {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\nregistry = lazy\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
-    fs::write(root.join("src/Example.mint"), "var hp: number = 1\n").unwrap();
+    fs::write(
+        root.join("src").join("Example.mint"),
+        "var hp: number = 1\n",
+    )
+    .unwrap();
     let report = build_report(&root, BuildTarget::Lune).unwrap();
     let d = report
         .warnings
@@ -799,11 +803,11 @@ fn build_warning_and_exhaustive_match_have_locations() {
         ("MINT0603", root.join("mint.config").to_str().unwrap(), 1, 1)
     );
     fs::write(
-        root.join("src/Phase.mint"),
+        root.join("src").join("Phase.mint"),
         "enum Phase\n Idle\n Live\nend\n",
     )
     .unwrap();
-    fs::write(root.join("src/Example.mint"), "func Go(value: any)\n    match value\n    case Phase.Idle\n        print(value)\n    end\nend\n").unwrap();
+    fs::write(root.join("src").join("Example.mint"), "func Go(value: any)\n    match value\n    case Phase.Idle\n        print(value)\n    end\nend\n").unwrap();
     let errors = build_report(&root, BuildTarget::Roblox).err().unwrap();
     let d = errors
         .0
@@ -814,7 +818,7 @@ fn build_warning_and_exhaustive_match_have_locations() {
         (d.code, d.file.as_str(), d.span.line, d.span.column),
         (
             "MINT0810",
-            root.join("src/Example.mint").to_str().unwrap(),
+            root.join("src").join("Example.mint").to_str().unwrap(),
             2,
             5
         )
@@ -882,8 +886,8 @@ fn facade_and_replication_write_diagnostic_locations() {
         ),
     ];
     for (code, file, line, column, server, client) in cases {
-        fs::write(root.join("src/Server.mint"), server).unwrap();
-        fs::write(root.join("src/View.mint"), client).unwrap();
+        fs::write(root.join("src").join("Server.mint"), server).unwrap();
+        fs::write(root.join("src").join("View.mint"), client).unwrap();
         let errors = build_report(&root, BuildTarget::Roblox)
             .err()
             .unwrap_or_else(|| panic!("{code} unexpectedly succeeded"));
@@ -1029,7 +1033,7 @@ fn basic_diagnostic_locations() {
     std::fs::create_dir_all(utf8_root.join("src")).unwrap();
     std::fs::write(utf8_root.join("mint.config"), "src = src\nout = out\n").unwrap();
     std::fs::write(
-        utf8_root.join("src/Bad.mint"),
+        utf8_root.join("src").join("Bad.mint"),
         b"className Bad\nvar s = \"\xff\"\n",
     )
     .unwrap();
@@ -1104,15 +1108,15 @@ fn narrowing_and_external_write_warning_locations() {
     fs::write(root.join("mint.config"), "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\nplugins = replication\n").unwrap();
     fs::write(root.join("default.project.json"), r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#).unwrap();
     fs::write(
-        root.join("src/Enemy.mint"),
+        root.join("src").join("Enemy.mint"),
         "@server\n@replicated\nclassName Enemy\n@replicated var hp: number = 1\n",
     )
     .unwrap();
-    fs::write(root.join("src/Friend.mint"), "className Friend\n").unwrap();
-    fs::write(root.join("src/Writer.mint"), "@server\nclassName Writer\nfunc Hit(other: any)\n other.hp = 3\n if other is Friend then\n  other = nil\n end\nend\n").unwrap();
-    fs::write(root.join("src/Chunked.mint"), "@server\n@replicated(rate = 20, chunk = 5)\nclassName Chunked\n@replicated var value: number = 1\n").unwrap();
+    fs::write(root.join("src").join("Friend.mint"), "className Friend\n").unwrap();
+    fs::write(root.join("src").join("Writer.mint"), "@server\nclassName Writer\nfunc Hit(other: any)\n other.hp = 3\n if other is Friend then\n  other = nil\n end\nend\n").unwrap();
+    fs::write(root.join("src").join("Chunked.mint"), "@server\n@replicated(rate = 20, chunk = 5)\nclassName Chunked\n@replicated var value: number = 1\n").unwrap();
     fs::write(
-        root.join("src/RateOnly.mint"),
+        root.join("src").join("RateOnly.mint"),
         "@server\n@replicated(rate = 10)\nclassName RateOnly\n@replicated var value: number = 1\n",
     )
     .unwrap();
@@ -1132,7 +1136,7 @@ fn narrowing_and_external_write_warning_locations() {
         (d.code, d.file.as_str(), d.span.line, d.span.column),
         (
             "MINT1215",
-            root.join("src/Chunked.mint").to_str().unwrap(),
+            root.join("src").join("Chunked.mint").to_str().unwrap(),
             2,
             24
         )
@@ -1149,7 +1153,7 @@ fn narrowing_and_external_write_warning_locations() {
             (d.code, d.file.as_str(), d.span.line, d.span.column),
             (
                 code,
-                root.join("src/Writer.mint").to_str().unwrap(),
+                root.join("src").join("Writer.mint").to_str().unwrap(),
                 line,
                 column
             )
