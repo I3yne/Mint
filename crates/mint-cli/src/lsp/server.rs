@@ -562,6 +562,7 @@ impl Server {
                 "resultsDropped": project.stats[1],
                 "checksCancelled": project.stats[2],
                 "published": project.published.len(),
+                "lastFailed": project.last.as_ref().map(|check| check.failed),
                 "luau": project.luau.state(),
             })).collect::<Vec<_>>(),
         })

@@ -416,11 +416,23 @@ impl Proxy {
     }
 
     pub fn state(&self) -> Value {
+        let name = |path: &Path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
         json!({
             "state": format!("{:?}", self.state),
             "open": self.open.len(),
             "restarts": self.restarts,
             "encoding": self.encoding.name(),
+            // The `.mint` files of the check luau-lsp is given text from:
+            // the last one that compiled and could be handed over.
+            "compiled": self.target.as_ref().map(|target| {
+                target.check.sources.iter().map(|source| name(&source.path)).collect::<Vec<_>>()
+            }),
+            // The generated modules luau-lsp holds as open documents.
+            "held": self.open.keys().map(|path| name(path)).collect::<Vec<_>>(),
         })
     }
 

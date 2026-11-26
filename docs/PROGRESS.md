@@ -1,3 +1,72 @@
+# Round 7.2 — the owner's second Zed sitting: Z09 step 3
+
+**Branch:** `arena/3fbe49a5-mint-extension` (the Round 7.1 branch, pull request 9, still open).
+**Resume point:** R7.2 (c) the trace. After an environment reset: the commands in the Round 7.1 resume point below.
+
+The owner ran the Round 7.1 server (`af99bfc`) in Zed 1.29.3 on Linux, `mint` 0.1.0, luau-lsp 1.70.1:
+
+| Step | What the owner did | Result |
+|---|---|---|
+| 1 | `TypeMismatch.mint` open, project good | type error on line 8: pass |
+| 2 | add `BrokenOne` and `BrokenTwo`, tabs not touched | type error stays: pass |
+| 3 | remove both, close the `TypeMismatch` tab, add both, open `TypeMismatch` | **only the `type checking is paused` entry: fail** |
+| 4 | remove both, quit Zed, add both, start Zed | only the entry: intended |
+
+Hover (three places) and Z07 pass.
+
+- [x] (a) A test that replays step 3 as the owner ran it; one variation at a time.
+- [x] (b) What is kept for a file, and when it is dropped.
+- [ ] (c) An opt-in trace, and the steps to capture one in Zed.
+- [ ] Fix, regression test, negative control.
+- [ ] `docs/LSP.md`, `docs/ZED.md` (Z09 as steps 2, 3 and 4), the re-run list.
+- [ ] One gate; CI; pull request 9.
+
+## R7.2 (a) Step 3 replayed
+
+`crates/mint-cli/tests/lsp_step3.rs`. `replay` does what the sitting's script does on disk (copy or delete the file, then `mint build`, which fails while a broken file is there) and sends what Zed 1.29.3 sends. The message order is read from Zed's source at tag `v1.29.3` (`crates/project/src/lsp_store.rs`, `buffer_store.rs`, `crates/lsp/src/lsp.rs`, `assets/settings/default.json`); **it has not been seen in a trace of a real Zed**:
+
+- Closing a tab sends `textDocument/didClose` (the last handle of the buffer is released in `register_buffer_with_language_servers`, which calls `unregister_buffer`).
+- A file created or deleted by another program sends `workspace/didChangeWatchedFiles` to every running server of the worktree that registered a matching watcher (`update_local_worktree_language_servers`). Zed announces `didChangeWatchedFiles.dynamicRegistration`, and `mint lsp` registers `**/*.mint`.
+- A file deleted on disk while its tab is open keeps the tab (`close_on_file_delete` is `false`) and sends no `didClose` (`local_worktree_entry_changed`: same path, so no `BufferChangedFilePath`).
+- Nothing in `lsp_store.rs` stops a server when its last buffer closes.
+
+Results on the Round 7.1 server (`af99bfc`). "Loaded" is the number of projects the server holds while the tab is closed; "checks" is how many checks ran between closing the tab and opening it again, while the two files were added.
+
+| Test | Changed against the owner's run | Loaded | Checks | Step 3 shows |
+|---|---|---|---|---|
+| `step_3_as_the_owner_ran_it` | nothing | 0 | 0 | **the entry only (the owner's fail)** |
+| `step_3_with_another_mint_file_open` | a second Mint file is open in a tab (this is scene F of `lsp_paused.rs`) | 1 | 2 | the type error |
+| `step_3_without_watched_file_notifications` | the editor does not report the script's files | 0 | 0 | the entry only |
+| `step_3_without_the_scripts_build` | the script does not run `mint build` | 0 | 0 | the entry only |
+| `step_3_with_the_tab_closed_before_the_files_are_removed` | close, then remove | 0 | 0 | the entry only |
+| `step_3_with_the_broken_tabs_opened_and_closed` | the two broken files were opened and closed in step 2 | 0 | 0 | the entry only |
+| `step_3_with_the_broken_tabs_left_open` | the two broken tabs are still open when the files are deleted | 1 | 2 | the type error; and both `MINT0320` stay after the files are deleted |
+| `step_4_the_editor_is_restarted_while_the_project_is_broken` | step 4 | | | the entry only (intended) |
+
+Steps 1 and 2 show the type error in every run, as in Zed.
+
+**The step that differs** from the Round 7.1 sequences is *closing the last open Mint document of the project*. Every scene of `lsp_paused.rs` opens `Other.mint` first and never closes it, so the project stayed loaded; the owner had one Mint tab. The server lets a project go when its last document closes (`did_close` in `lsp/server.rs`: the project, its compiler thread, its luau-lsp process and the last check that compiled are dropped). When the tab opens again the project is new, its first check fails, and it has no compiled text: the same state as step 4. The watched-file notification, the script's build, the order of close and remove, and tabs of the broken files that were closed again do not change the result.
+
+**Answers to the questions about the sequence.**
+
+- *The broken tabs open, then deleted from disk.* The server sees the watched-file notification and no `didClose`. It does not read the file: the tab's text stands in for it, so the deleted file is still compiled, the project does not become good, and its `MINT0320` stays until the tab is closed (`step_3_with_the_broken_tabs_left_open`).
+- *Closing the last open Mint document.* The project is let go (above).
+- *The check after the files are removed.* A check starts on `didOpen`, `didChange`, `didSave`, `didClose` (when another document of the project stays open) and `workspace/didChangeWatchedFiles`. The last one checks loaded projects only. With no Mint document open there was no loaded project, so nothing was checked when the files came back (0 checks in the table).
+
+## R7.2 (b) What is kept, and when it is dropped
+
+`what_is_kept_for_luau_lsp_and_when_it_is_dropped` in the same file, through the debug state (`luau.compiled`: the `.mint` files of the check luau-lsp is given text from; `luau.held`: the generated modules luau-lsp holds as open documents).
+
+| What | Kept per | Dropped when |
+|---|---|---|
+| The compiled text: the whole last check that compiled and could be given to luau-lsp (every file's generated Luau and source map) | project | replaced by the next check that compiles; **gone with the project when its last document closes**; gone when the server stops |
+| A generated module as an open document in luau-lsp (its findings) | open `.mint` file | its tab closes; the file leaves the project; luau-lsp restarts (sent again after the restart) |
+
+- *After a check that fails:* nothing is dropped. The compiled text stays that of the last check that compiled.
+- *After a tab closes while another stays open:* luau-lsp lets the module go; the project's compiled text still has the file.
+- *After a file disappears from disk:* it leaves the compiled text with the next check that compiles (if its tab is open, see above: it is still compiled).
+- *After the last document closes:* everything, at once. This is the owner's step 3.
+
 # Round 7.1 — results of the first Zed sitting
 
 **Branch:** `arena/3fbe49a5-mint-extension` (new for this round; branched from `main` @ 0ae931b, verified == `origin/main` on 2026-11-26; 0ae931b is a merge commit with parents d0c131a and 2e3342c, and the grammar commit b6bbf72 named in `zed/extension.toml` is reachable from it).
