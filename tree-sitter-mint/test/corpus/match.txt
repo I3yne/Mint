@@ -1,0 +1,325 @@
+================================================================================
+Match with cases
+================================================================================
+
+func Step()
+    match state
+    case DoorState.Open
+        Close()
+    case DoorState.Closed
+        Open()
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (match_statement
+        subject: (variable
+          (identifier))
+        (case_clause
+          value: (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier)))
+          body: (block
+            (function_call
+              name: (variable
+                (identifier))
+              arguments: (arguments))))
+        (case_clause
+          value: (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier)))
+          body: (block
+            (function_call
+              name: (variable
+                (identifier))
+              arguments: (arguments))))))))
+
+================================================================================
+Case with several values and an else
+================================================================================
+
+func Step()
+    match state
+    case DoorState.Open, DoorState.Opening
+        Close()
+    else
+        Wait()
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (match_statement
+        subject: (variable
+          (identifier))
+        (case_clause
+          value: (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier)))
+          value: (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier)))
+          body: (block
+            (function_call
+              name: (variable
+                (identifier))
+              arguments: (arguments))))
+        (match_else_clause
+          body: (block
+            (function_call
+              name: (variable
+                (identifier))
+              arguments: (arguments))))))))
+
+================================================================================
+Match on a call with an empty case
+================================================================================
+
+func Step()
+    match GetState()
+    case DoorState.Open
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (match_statement
+        subject: (function_call
+          name: (variable
+            (identifier))
+          arguments: (arguments))
+        (case_clause
+          value: (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier))))))))
+
+================================================================================
+Match inside a loop inside a match
+================================================================================
+
+func Step()
+    match a
+    case A.X
+        for i = 1, 2 do
+            match b
+            case B.Y
+                Run()
+            end
+        end
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (match_statement
+        subject: (variable
+          (identifier))
+        (case_clause
+          value: (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier)))
+          body: (block
+            (for_statement
+              clause: (for_numeric_clause
+                (binding
+                  name: (identifier))
+                start: (number)
+                end: (number))
+              body: (block
+                (match_statement
+                  subject: (variable
+                    (identifier))
+                  (case_clause
+                    value: (variable
+                      (dot_index_expression
+                        table: (variable
+                          (identifier))
+                        field: (identifier)))
+                    body: (block
+                      (function_call
+                        name: (variable
+                          (identifier))
+                        arguments: (arguments)))))))))))))
+
+================================================================================
+Is in a condition
+================================================================================
+
+func Hit(target)
+    if target is Enemy then
+        target.hp -= 1
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)))
+    body: (block
+      (if_statement
+        condition: (is_expression
+          value: (variable
+            (identifier))
+          class: (identifier))
+        consequence: (block
+          (update_statement
+            target: (variable
+              (dot_index_expression
+                table: (variable
+                  (identifier))
+                field: (identifier)))
+            value: (number)))))))
+
+================================================================================
+Is combined with and, not and parentheses
+================================================================================
+
+func Hit(a, b)
+    local both = a is Enemy and not (b.owner is Door)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier))
+      (parameter
+        name: (identifier)))
+    body: (block
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (expression_list
+          (binary_expression
+            left: (is_expression
+              value: (variable
+                (identifier))
+              class: (identifier))
+            right: (unary_expression
+              operand: (parenthesized_expression
+                (is_expression
+                  value: (variable
+                    (dot_index_expression
+                      table: (variable
+                        (identifier))
+                      field: (identifier)))
+                  class: (identifier))))))))))
+
+================================================================================
+Replicate a field
+================================================================================
+
+func Add(item)
+    table.insert(loot, item)
+    replicate(loot)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)))
+    body: (block
+      (function_call
+        name: (variable
+          (dot_index_expression
+            table: (variable
+              (identifier))
+            field: (identifier)))
+        arguments: (arguments
+          (variable
+            (identifier))
+          (variable
+            (identifier))))
+      (function_call
+        name: (variable
+          (identifier))
+        arguments: (arguments
+          (variable
+            (identifier)))))))
+
+================================================================================
+Call the parent's method
+================================================================================
+
+override func Tick(dt)
+    super.Tick(dt)
+    self.hp = super.MaxHp()
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)))
+    body: (block
+      (function_call
+        name: (variable
+          (dot_index_expression
+            table: (variable
+              (identifier))
+            field: (identifier)))
+        arguments: (arguments
+          (variable
+            (identifier))))
+      (assignment_statement
+        (variable_list
+          (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier))))
+        (expression_list
+          (function_call
+            name: (variable
+              (dot_index_expression
+                table: (variable
+                  (identifier))
+                field: (identifier)))
+            arguments: (arguments)))))))

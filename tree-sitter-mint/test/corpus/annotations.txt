@@ -1,0 +1,216 @@
+================================================================================
+Two annotations before the class name
+================================================================================
+
+@client
+@component
+className Door
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (annotation
+    name: (identifier))
+  (annotation
+    name: (identifier))
+  (class_name_directive
+    name: (identifier)))
+
+================================================================================
+Annotation with a class argument
+================================================================================
+
+@bind(Enemy)
+className EnemyView
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (annotation
+    name: (identifier)
+    arguments: (annotation_arguments
+      (field
+        value: (variable
+          (identifier)))))
+  (class_name_directive
+    name: (identifier)))
+
+================================================================================
+Annotation on the line before a field
+================================================================================
+
+@replicated
+var hp: number = 100
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    (annotation
+      name: (identifier))
+    name: (identifier)
+    type: (type_reference
+      name: (identifier))
+    value: (number)))
+
+================================================================================
+Annotation on the same line as a field
+================================================================================
+
+@ready var gui: Frame
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    (annotation
+      name: (identifier))
+    name: (identifier)
+    type: (type_reference
+      name: (identifier))))
+
+================================================================================
+Annotation before modifiers
+================================================================================
+
+@ready private reactive var gui: Frame
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    (annotation
+      name: (identifier))
+    name: (identifier)
+    type: (type_reference
+      name: (identifier))))
+
+================================================================================
+Annotation with named arguments before a static method
+================================================================================
+
+@remote(to = all, timeout = 5, unreliable = true)
+static func Ping(n: number)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    (annotation
+      name: (identifier)
+      arguments: (annotation_arguments
+        (field
+          name: (identifier)
+          value: (variable
+            (identifier)))
+        (field
+          name: (identifier)
+          value: (number))
+        (field
+          name: (identifier)
+          value: (true))))
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier))))))
+
+================================================================================
+Two annotations on one method
+================================================================================
+
+@trace
+@remote(to = server)
+static func Ping()
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    (annotation
+      name: (identifier))
+    (annotation
+      name: (identifier)
+      arguments: (annotation_arguments
+        (field
+          name: (identifier)
+          value: (variable
+            (identifier)))))
+    name: (identifier)
+    parameters: (parameters)))
+
+================================================================================
+Annotation with a string and a table argument
+================================================================================
+
+@mark("x", { 1, 2 })
+var a = 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    (annotation
+      name: (identifier)
+      arguments: (annotation_arguments
+        (field
+          value: (string
+            (string_content)))
+        (field
+          value: (table_constructor
+            (field
+              value: (number))
+            (field
+              value: (number))))))
+    name: (identifier)
+    value: (number)))
+
+================================================================================
+Annotation before a handler and a signal
+================================================================================
+
+@once
+on Heartbeat(dt)
+end
+@quiet
+signal Died()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (handler_declaration
+    (annotation
+      name: (identifier))
+    event: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier))))
+  (signal_declaration
+    (annotation
+      name: (identifier))
+    name: (identifier)
+    parameters: (parameters)))
+
+================================================================================
+Side annotation stays with the file, member annotation with the member
+================================================================================
+
+@server
+extends Base
+@replicated var hp = 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (annotation
+    name: (identifier))
+  (extends_directive
+    parent: (identifier))
+  (field_declaration
+    (annotation
+      name: (identifier))
+    name: (identifier)
+    value: (number)))

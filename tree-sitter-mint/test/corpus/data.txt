@@ -1,0 +1,114 @@
+================================================================================
+Enum
+================================================================================
+
+enum DoorState
+    Open
+    Closed
+    Locked
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (enum_declaration
+    name: (identifier)
+    (enum_member
+      name: (identifier))
+    (enum_member
+      name: (identifier))
+    (enum_member
+      name: (identifier))))
+
+================================================================================
+Struct
+================================================================================
+
+struct DamageRecord
+    amount: number
+    source: Player?
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    name: (identifier)
+    (struct_field
+      name: (identifier)
+      type: (type_reference
+        name: (identifier)))
+    (struct_field
+      name: (identifier)
+      type: (optional_type
+        (type_reference
+          name: (identifier))))))
+
+================================================================================
+Struct with default values
+================================================================================
+
+struct Config
+    speed: number = 16
+    name: string = "door"
+    tags: { string } = {}
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    name: (identifier)
+    (struct_field
+      name: (identifier)
+      type: (type_reference
+        name: (identifier))
+      value: (number))
+    (struct_field
+      name: (identifier)
+      type: (type_reference
+        name: (identifier))
+      value: (string
+        (string_content)))
+    (struct_field
+      name: (identifier)
+      type: (table_type
+        element: (type_reference
+          name: (identifier)))
+      value: (table_constructor))))
+
+================================================================================
+Interface with methods and a signal
+================================================================================
+
+interface Damageable
+    func Damage(amount: number): boolean
+    func Reset()
+    signal Died(by: Player?)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (interface_declaration
+    name: (identifier)
+    (method_signature
+      name: (identifier)
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (type_reference
+            name: (identifier))))
+      returns: (type_reference
+        name: (identifier)))
+    (method_signature
+      name: (identifier)
+      parameters: (parameters))
+    (signal_declaration
+      name: (identifier)
+      parameters: (parameters
+        (parameter
+          name: (identifier)
+          type: (optional_type
+            (type_reference
+              name: (identifier))))))))

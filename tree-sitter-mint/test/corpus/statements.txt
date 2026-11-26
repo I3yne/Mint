@@ -1,0 +1,685 @@
+================================================================================
+Local declarations
+================================================================================
+
+func F()
+    local a
+    local b, c = 1, 2
+    local d: number, e: string? = 1, nil
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (variable_declaration
+        (binding
+          name: (identifier)))
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (binding
+          name: (identifier))
+        (expression_list
+          (number)
+          (number)))
+      (variable_declaration
+        (binding
+          name: (identifier)
+          type: (type_reference
+            name: (identifier)))
+        (binding
+          name: (identifier)
+          type: (optional_type
+            (type_reference
+              name: (identifier))))
+        (expression_list
+          (number)
+          (nil))))))
+
+================================================================================
+Assignment
+================================================================================
+
+func F()
+    a = 1
+    a.b, c[1] = 2, 3
+    self.hp = value
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (assignment_statement
+        (variable_list
+          (variable
+            (identifier)))
+        (expression_list
+          (number)))
+      (assignment_statement
+        (variable_list
+          (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier)))
+          (variable
+            (bracket_index_expression
+              table: (variable
+                (identifier))
+              field: (number))))
+        (expression_list
+          (number)
+          (number)))
+      (assignment_statement
+        (variable_list
+          (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier))))
+        (expression_list
+          (variable
+            (identifier)))))))
+
+================================================================================
+Compound assignment
+================================================================================
+
+func F()
+    a += 1
+    a.b -= 2
+    c[1] *= 3
+    d /= 4
+    e //= 5
+    f %= 6
+    g ^= 7
+    h ..= "x"
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (update_statement
+        target: (variable
+          (identifier))
+        value: (number))
+      (update_statement
+        target: (variable
+          (dot_index_expression
+            table: (variable
+              (identifier))
+            field: (identifier)))
+        value: (number))
+      (update_statement
+        target: (variable
+          (bracket_index_expression
+            table: (variable
+              (identifier))
+            field: (number)))
+        value: (number))
+      (update_statement
+        target: (variable
+          (identifier))
+        value: (number))
+      (update_statement
+        target: (variable
+          (identifier))
+        value: (number))
+      (update_statement
+        target: (variable
+          (identifier))
+        value: (number))
+      (update_statement
+        target: (variable
+          (identifier))
+        value: (number))
+      (update_statement
+        target: (variable
+          (identifier))
+        value: (string
+          (string_content))))))
+
+================================================================================
+If, elseif, else
+================================================================================
+
+func F()
+    if a then
+        A()
+    elseif b then
+        B()
+    else
+        C()
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (if_statement
+        condition: (variable
+          (identifier))
+        consequence: (block
+          (function_call
+            name: (variable
+              (identifier))
+            arguments: (arguments)))
+        alternative: (elseif_statement
+          condition: (variable
+            (identifier))
+          consequence: (block
+            (function_call
+              name: (variable
+                (identifier))
+              arguments: (arguments))))
+        alternative: (else_statement
+          body: (block
+            (function_call
+              name: (variable
+                (identifier))
+              arguments: (arguments))))))))
+
+================================================================================
+Numeric for
+================================================================================
+
+func F()
+    for i = 1, 10 do
+        A(i)
+    end
+    for i = 10, 1, -1 do
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (for_statement
+        clause: (for_numeric_clause
+          (binding
+            name: (identifier))
+          start: (number)
+          end: (number))
+        body: (block
+          (function_call
+            name: (variable
+              (identifier))
+            arguments: (arguments
+              (variable
+                (identifier))))))
+      (for_statement
+        clause: (for_numeric_clause
+          (binding
+            name: (identifier))
+          start: (number)
+          end: (number)
+          step: (unary_expression
+            operand: (number)))))))
+
+================================================================================
+Generic for
+================================================================================
+
+func F()
+    for k, v in pairs(t) do
+        A(k, v)
+    end
+    for _, item: Item in items do
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (for_statement
+        clause: (for_generic_clause
+          (binding
+            name: (identifier))
+          (binding
+            name: (identifier))
+          (expression_list
+            (function_call
+              name: (variable
+                (identifier))
+              arguments: (arguments
+                (variable
+                  (identifier))))))
+        body: (block
+          (function_call
+            name: (variable
+              (identifier))
+            arguments: (arguments
+              (variable
+                (identifier))
+              (variable
+                (identifier))))))
+      (for_statement
+        clause: (for_generic_clause
+          (binding
+            name: (identifier))
+          (binding
+            name: (identifier)
+            type: (type_reference
+              name: (identifier)))
+          (expression_list
+            (variable
+              (identifier))))))))
+
+================================================================================
+While, repeat, do
+================================================================================
+
+func F()
+    while a do
+        A()
+    end
+    repeat
+        B()
+    until b
+    do
+        C()
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (while_statement
+        condition: (variable
+          (identifier))
+        body: (block
+          (function_call
+            name: (variable
+              (identifier))
+            arguments: (arguments))))
+      (repeat_statement
+        body: (block
+          (function_call
+            name: (variable
+              (identifier))
+            arguments: (arguments)))
+        condition: (variable
+          (identifier)))
+      (do_statement
+        body: (block
+          (function_call
+            name: (variable
+              (identifier))
+            arguments: (arguments)))))))
+
+================================================================================
+Break and continue
+================================================================================
+
+func F()
+    for i = 1, 3 do
+        if i == 2 then
+            continue
+        end
+        break
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (for_statement
+        clause: (for_numeric_clause
+          (binding
+            name: (identifier))
+          start: (number)
+          end: (number))
+        body: (block
+          (if_statement
+            condition: (binary_expression
+              left: (variable
+                (identifier))
+              right: (number))
+            consequence: (block
+              (continue_statement)))
+          (break_statement))))))
+
+================================================================================
+Return forms
+================================================================================
+
+func F()
+    if a then
+        return
+    end
+    return 1, f(2);
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (if_statement
+        condition: (variable
+          (identifier))
+        consequence: (block
+          (return_statement)))
+      (return_statement
+        (expression_list
+          (number)
+          (function_call
+            name: (variable
+              (identifier))
+            arguments: (arguments
+              (number))))))))
+
+================================================================================
+Function declarations in a body
+================================================================================
+
+func F()
+    local function helper(x: number): number
+        return x
+    end
+    function t.a.b:c(y)
+    end
+    function g()
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (local_function_declaration
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (type_reference
+              name: (identifier))))
+        returns: (type_reference
+          name: (identifier))
+        body: (block
+          (return_statement
+            (expression_list
+              (variable
+                (identifier))))))
+      (function_declaration
+        name: (method_index_expression
+          table: (dot_index_expression
+            table: (dot_index_expression
+              table: (identifier)
+              field: (identifier))
+            field: (identifier))
+          method: (identifier))
+        parameters: (parameters
+          (parameter
+            name: (identifier))))
+      (function_declaration
+        name: (identifier)
+        parameters: (parameters)))))
+
+================================================================================
+Calls as statements
+================================================================================
+
+func F()
+    print("a")
+    obj:Method(1)
+    require "x"
+    build { 1 }
+    a.b.c()
+    f()()
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (function_call
+        name: (variable
+          (identifier))
+        arguments: (arguments
+          (string
+            (string_content))))
+      (function_call
+        name: (method_index_expression
+          table: (variable
+            (identifier))
+          method: (identifier))
+        arguments: (arguments
+          (number)))
+      (function_call
+        name: (variable
+          (identifier))
+        arguments: (arguments
+          (string
+            (string_content))))
+      (function_call
+        name: (variable
+          (identifier))
+        arguments: (arguments
+          (table_constructor
+            (field
+              value: (number)))))
+      (function_call
+        name: (variable
+          (dot_index_expression
+            table: (variable
+              (dot_index_expression
+                table: (variable
+                  (identifier))
+                field: (identifier)))
+            field: (identifier)))
+        arguments: (arguments))
+      (function_call
+        name: (function_call
+          name: (variable
+            (identifier))
+          arguments: (arguments))
+        arguments: (arguments)))))
+
+================================================================================
+Semicolons
+================================================================================
+
+func F()
+    a = 1; b = 2;
+    c = 3;
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (assignment_statement
+        (variable_list
+          (variable
+            (identifier)))
+        (expression_list
+          (number)))
+      (empty_statement)
+      (assignment_statement
+        (variable_list
+          (variable
+            (identifier)))
+        (expression_list
+          (number)))
+      (empty_statement)
+      (assignment_statement
+        (variable_list
+          (variable
+            (identifier)))
+        (expression_list
+          (number)))
+      (empty_statement))))
+
+================================================================================
+Type definitions in a body
+================================================================================
+
+func F()
+    type Id = number
+    type Pair<K, V = any> = { key: K, value: V }
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (type_definition
+        name: (identifier)
+        value: (type_reference
+          name: (identifier)))
+      (type_definition
+        name: (identifier)
+        generics: (generic_parameters
+          (generic_parameter
+            name: (identifier))
+          (generic_parameter
+            name: (identifier)
+            default: (type_reference
+              name: (identifier))))
+        value: (table_type
+          (table_property
+            name: (identifier)
+            type: (type_reference
+              name: (identifier)))
+          (table_property
+            name: (identifier)
+            type: (type_reference
+              name: (identifier))))))))
+
+================================================================================
+Luau at the top of a class file
+================================================================================
+
+className Door
+
+local RATE = 0.5
+local function clamp(x: number): number
+    return math.clamp(x, 0, 1)
+end
+type Hinge = { angle: number }
+export type State = "open" | "closed"
+
+var hinge: Hinge
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_name_directive
+    name: (identifier))
+  (variable_declaration
+    (binding
+      name: (identifier))
+    (expression_list
+      (number)))
+  (local_function_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier))))
+    returns: (type_reference
+      name: (identifier))
+    body: (block
+      (return_statement
+        (expression_list
+          (function_call
+            name: (variable
+              (dot_index_expression
+                table: (variable
+                  (identifier))
+                field: (identifier)))
+            arguments: (arguments
+              (variable
+                (identifier))
+              (number)
+              (number)))))))
+  (type_definition
+    name: (identifier)
+    value: (table_type
+      (table_property
+        name: (identifier)
+        type: (type_reference
+          name: (identifier)))))
+  (type_definition
+    name: (identifier)
+    value: (union_type
+      (singleton_type
+        (string
+          (string_content)))
+      (singleton_type
+        (string
+          (string_content)))))
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier))))
+
+================================================================================
+Exported type function
+================================================================================
+
+export type function Keys(t)
+    return t
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_definition
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)))
+    body: (block
+      (return_statement
+        (expression_list
+          (variable
+            (identifier)))))))

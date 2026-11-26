@@ -1,0 +1,135 @@
+================================================================================
+A field value that continues on the next lines
+================================================================================
+
+var build = function(a)
+    return a
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (function_definition
+      parameters: (parameters
+        (parameter
+          name: (identifier)))
+      body: (block
+        (return_statement
+          (expression_list
+            (variable
+              (identifier))))))))
+
+================================================================================
+A parameter list split over lines
+================================================================================
+
+func Move(
+    dx: number,
+    dy: number
+)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier)))
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier))))))
+
+================================================================================
+A variadic method
+================================================================================
+
+func Log(prefix: string, ...: any)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier)))
+      (parameter
+        (vararg_expression)
+        type: (type_reference
+          name: (identifier))))))
+
+================================================================================
+An enum with no members
+================================================================================
+
+enum Empty
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (enum_declaration
+    name: (identifier)))
+
+================================================================================
+An annotation with nothing after it
+================================================================================
+
+className Door
+@ready
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_name_directive
+    name: (identifier))
+  (annotation
+    name: (identifier)))
+
+================================================================================
+Members after an enum in one file
+================================================================================
+
+enum State
+    On
+end
+var a = 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (enum_declaration
+    name: (identifier)
+    (enum_member
+      name: (identifier)))
+  (field_declaration
+    name: (identifier)
+    value: (number)))
+
+================================================================================
+A long comment that is never closed runs to the end of the file
+================================================================================
+
+className Door
+--[[ never closed
+var a = 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_name_directive
+    name: (identifier))
+  (comment)
+  (field_declaration
+    name: (identifier)
+    value: (number)))

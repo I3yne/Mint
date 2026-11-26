@@ -1,0 +1,617 @@
+================================================================================
+Arithmetic precedence
+================================================================================
+
+var x = 1 + 2 * 3 - 4 / 5 % 6 // 7
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (binary_expression
+      left: (binary_expression
+        left: (number)
+        right: (binary_expression
+          left: (number)
+          right: (number)))
+      right: (binary_expression
+        left: (binary_expression
+          left: (binary_expression
+            left: (number)
+            right: (number))
+          right: (number))
+        right: (number)))))
+
+================================================================================
+Comparison binds weaker than arithmetic, and weaker than or
+================================================================================
+
+var x = a + 1 < b or c == d and e ~= f
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (binary_expression
+      left: (binary_expression
+        left: (binary_expression
+          left: (variable
+            (identifier))
+          right: (number))
+        right: (variable
+          (identifier)))
+      right: (binary_expression
+        left: (binary_expression
+          left: (variable
+            (identifier))
+          right: (variable
+            (identifier)))
+        right: (binary_expression
+          left: (variable
+            (identifier))
+          right: (variable
+            (identifier)))))))
+
+================================================================================
+Concatenation and power associate to the right
+================================================================================
+
+var x = a .. b .. c ^ d ^ e
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (binary_expression
+      left: (variable
+        (identifier))
+      right: (binary_expression
+        left: (variable
+          (identifier))
+        right: (binary_expression
+          left: (variable
+            (identifier))
+          right: (binary_expression
+            left: (variable
+              (identifier))
+            right: (variable
+              (identifier))))))))
+
+================================================================================
+Unary operators
+================================================================================
+
+var x = -a + #b - (not c and 1 or 2)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (binary_expression
+      left: (binary_expression
+        left: (unary_expression
+          operand: (variable
+            (identifier)))
+        right: (unary_expression
+          operand: (variable
+            (identifier))))
+      right: (parenthesized_expression
+        (binary_expression
+          left: (binary_expression
+            left: (unary_expression
+              operand: (variable
+                (identifier)))
+            right: (number))
+          right: (number))))))
+
+================================================================================
+Unary minus binds weaker than power
+================================================================================
+
+var x = -a ^ 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (unary_expression
+      operand: (binary_expression
+        left: (variable
+          (identifier))
+        right: (number)))))
+
+================================================================================
+Literals
+================================================================================
+
+var x = { nil, true, false, 1, "s" }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (table_constructor
+      (field
+        value: (nil))
+      (field
+        value: (true))
+      (field
+        value: (false))
+      (field
+        value: (number))
+      (field
+        value: (string
+          (string_content))))))
+
+================================================================================
+Numbers
+================================================================================
+
+var x = { 0, 12.5, .5, 1e10, 2.5e-3, 0xFF, 0b1010, 1_000_000, 0x_FF }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (table_constructor
+      (field
+        value: (number))
+      (field
+        value: (number))
+      (field
+        value: (number))
+      (field
+        value: (number))
+      (field
+        value: (number))
+      (field
+        value: (number))
+      (field
+        value: (number))
+      (field
+        value: (number))
+      (field
+        value: (number)))))
+
+================================================================================
+Double and single quoted strings with escapes
+================================================================================
+
+var x = { "a\n\"b\"", 'c\'d', "\u{1F600}\x41\065", "" }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (table_constructor
+      (field
+        value: (string
+          (string_content)
+          (escape_sequence)
+          (escape_sequence)
+          (string_content)
+          (escape_sequence)))
+      (field
+        value: (string
+          (string_content)
+          (escape_sequence)
+          (string_content)))
+      (field
+        value: (string
+          (escape_sequence)
+          (escape_sequence)
+          (escape_sequence)))
+      (field
+        value: (string)))))
+
+================================================================================
+Long strings
+================================================================================
+
+func F()
+    local x = { [[one]], [==[two ]] still]==], [[
+line
+]] }
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (expression_list
+          (table_constructor
+            (field
+              value: (string
+                (string_content)))
+            (field
+              value: (string
+                (string_content)))
+            (field
+              value: (string
+                (string_content)))))))))
+
+================================================================================
+Interpolated strings
+================================================================================
+
+var x = `a {b} c {d.e + 1} \{ {`in {n}`}`
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (string
+      (string_content)
+      (interpolation
+        (variable
+          (identifier)))
+      (string_content)
+      (interpolation
+        (binary_expression
+          left: (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier)))
+          right: (number)))
+      (string_content)
+      (escape_sequence)
+      (string_content)
+      (interpolation
+        (string
+          (string_content)
+          (interpolation
+            (variable
+              (identifier))))))))
+
+================================================================================
+Table constructors
+================================================================================
+
+var x = { 1, 2; a = 3, ["b"] = 4, [5] = 6, nested = { c = {} }, }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (table_constructor
+      (field
+        value: (number))
+      (field
+        value: (number))
+      (field
+        name: (identifier)
+        value: (number))
+      (field
+        name: (string
+          (string_content))
+        value: (number))
+      (field
+        name: (number)
+        value: (number))
+      (field
+        name: (identifier)
+        value: (table_constructor
+          (field
+            name: (identifier)
+            value: (table_constructor)))))))
+
+================================================================================
+Index and call chains
+================================================================================
+
+var x = a.b[c].d(e):f(g)[h]
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (variable
+      (bracket_index_expression
+        table: (function_call
+          name: (method_index_expression
+            table: (function_call
+              name: (variable
+                (dot_index_expression
+                  table: (variable
+                    (bracket_index_expression
+                      table: (variable
+                        (dot_index_expression
+                          table: (variable
+                            (identifier))
+                          field: (identifier)))
+                      field: (variable
+                        (identifier))))
+                  field: (identifier)))
+              arguments: (arguments
+                (variable
+                  (identifier))))
+            method: (identifier))
+          arguments: (arguments
+            (variable
+              (identifier))))
+        field: (variable
+          (identifier))))))
+
+================================================================================
+Calls with a string and with a table
+================================================================================
+
+var x = { f "s", f [[long]], f { 1 }, o:m "s" }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (table_constructor
+      (field
+        value: (function_call
+          name: (variable
+            (identifier))
+          arguments: (arguments
+            (string
+              (string_content)))))
+      (field
+        value: (function_call
+          name: (variable
+            (identifier))
+          arguments: (arguments
+            (string
+              (string_content)))))
+      (field
+        value: (function_call
+          name: (variable
+            (identifier))
+          arguments: (arguments
+            (table_constructor
+              (field
+                value: (number))))))
+      (field
+        value: (function_call
+          name: (method_index_expression
+            table: (variable
+              (identifier))
+            method: (identifier))
+          arguments: (arguments
+            (string
+              (string_content))))))))
+
+================================================================================
+Type cast
+================================================================================
+
+var x = (a :: any) :: number
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (cast_expression
+      value: (parenthesized_expression
+        (cast_expression
+          value: (variable
+            (identifier))
+          type: (type_reference
+            name: (identifier))))
+      type: (type_reference
+        name: (identifier)))))
+
+================================================================================
+If expression
+================================================================================
+
+var x = if a then 1 elseif b then 2 else 3
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (if_expression
+      condition: (variable
+        (identifier))
+      consequence: (number)
+      (elseif_clause
+        condition: (variable
+          (identifier))
+        consequence: (number))
+      alternative: (number))))
+
+================================================================================
+Anonymous function
+================================================================================
+
+func F()
+    local x = function(a: number, ...): number
+        return a
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (expression_list
+          (function_definition
+            parameters: (parameters
+              (parameter
+                name: (identifier)
+                type: (type_reference
+                  name: (identifier)))
+              (parameter
+                (vararg_expression)))
+            returns: (type_reference
+              name: (identifier))
+            body: (block
+              (return_statement
+                (expression_list
+                  (variable
+                    (identifier)))))))))))
+
+================================================================================
+Generic anonymous function
+================================================================================
+
+func F()
+    local x = function<T>(a: T): T
+        return a
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (expression_list
+          (function_definition
+            generics: (generic_parameters
+              (generic_parameter
+                name: (identifier)))
+            parameters: (parameters
+              (parameter
+                name: (identifier)
+                type: (type_reference
+                  name: (identifier))))
+            returns: (type_reference
+              name: (identifier))
+            body: (block
+              (return_statement
+                (expression_list
+                  (variable
+                    (identifier)))))))))))
+
+================================================================================
+Varargs in a table and a call
+================================================================================
+
+func F()
+    local function count(...)
+        local t = { ... }
+        return select("#", ...)
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (local_function_declaration
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            (vararg_expression)))
+        body: (block
+          (variable_declaration
+            (binding
+              name: (identifier))
+            (expression_list
+              (table_constructor
+                (field
+                  value: (vararg_expression)))))
+          (return_statement
+            (expression_list
+              (function_call
+                name: (variable
+                  (identifier))
+                arguments: (arguments
+                  (string
+                    (string_content))
+                  (vararg_expression))))))))))
+
+================================================================================
+Parenthesized call target
+================================================================================
+
+func F()
+    (a or b)(1);
+    ("s"):upper()
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (function_call
+        name: (parenthesized_expression
+          (binary_expression
+            left: (variable
+              (identifier))
+            right: (variable
+              (identifier))))
+        arguments: (arguments
+          (number)))
+      (empty_statement)
+      (function_call
+        name: (method_index_expression
+          table: (parenthesized_expression
+            (string
+              (string_content)))
+          method: (identifier))
+        arguments: (arguments)))))
+
+================================================================================
+A parenthesis on the next line continues the call, as in Lua
+================================================================================
+
+func F()
+    local x = f
+    (g)(1)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (expression_list
+          (function_call
+            name: (function_call
+              name: (variable
+                (identifier))
+              arguments: (arguments
+                (variable
+                  (identifier))))
+            arguments: (arguments
+              (number))))))))

@@ -1,0 +1,256 @@
+================================================================================
+Field with a type
+================================================================================
+
+var hp: number
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier))))
+
+================================================================================
+Field with a type and a value
+================================================================================
+
+var hp: number = 100
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier))
+    value: (number)))
+
+================================================================================
+Field with an inferred type
+================================================================================
+
+var speed := 12
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (number)))
+
+================================================================================
+Field with a plain value
+================================================================================
+
+var count = 0
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (number)))
+
+================================================================================
+Field with nothing after the name
+================================================================================
+
+var target
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)))
+
+================================================================================
+Private static field
+================================================================================
+
+private static var count: number = 0
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier))
+    value: (number)))
+
+================================================================================
+Reactive field
+================================================================================
+
+reactive var shown: boolean = false
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier))
+    value: (false)))
+
+================================================================================
+Field with a table type and a table value
+================================================================================
+
+var loot: { string } = {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (table_type
+      element: (type_reference
+        name: (identifier)))
+    value: (table_constructor)))
+
+================================================================================
+Field with an optional generic type
+================================================================================
+
+var owner: Map<string, Player?>? = nil
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (optional_type
+      (type_reference
+        name: (identifier)
+        arguments: (type_arguments
+          (type_reference
+            name: (identifier))
+          (optional_type
+            (type_reference
+              name: (identifier))))))
+    value: (nil)))
+
+================================================================================
+Owned field
+================================================================================
+
+has inventory := Inventory.new()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (owned_field_declaration
+    name: (identifier)
+    value: (function_call
+      name: (variable
+        (dot_index_expression
+          table: (variable
+            (identifier))
+          field: (identifier)))
+      arguments: (arguments))))
+
+================================================================================
+Owned field with delegated methods
+================================================================================
+
+has inventory := Inventory.new(8) delegates Add, Remove
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (owned_field_declaration
+    name: (identifier)
+    value: (function_call
+      name: (variable
+        (dot_index_expression
+          table: (variable
+            (identifier))
+          field: (identifier)))
+      arguments: (arguments
+        (number)))
+    method: (identifier)
+    method: (identifier)))
+
+================================================================================
+Required field
+================================================================================
+
+requires var hp: number
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (requirement_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier))))
+
+================================================================================
+Required method
+================================================================================
+
+requires func Die()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (requirement_declaration
+    name: (identifier)
+    parameters: (parameters)))
+
+================================================================================
+Required method with a result
+================================================================================
+
+requires func Heal(amount: number): boolean
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (requirement_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier))))
+    returns: (type_reference
+      name: (identifier))))
+
+================================================================================
+Signal
+================================================================================
+
+signal Died()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signal_declaration
+    name: (identifier)
+    parameters: (parameters)))
+
+================================================================================
+Signal with parameters
+================================================================================
+
+signal Damaged(amount: number, by: Player?)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (signal_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier)))
+      (parameter
+        name: (identifier)
+        type: (optional_type
+          (type_reference
+            name: (identifier)))))))

@@ -73,7 +73,7 @@ module.exports = grammar({
 
     _item: ($) =>
       choice(
-        $.annotation,
+        $._file_annotations,
         $.class_name_directive,
         $.extends_directive,
         $.implements_directive,
@@ -106,6 +106,13 @@ module.exports = grammar({
       ),
     annotation_arguments: ($) => seq('(', optional($._field_list), ')'),
 
+    // One or more annotations in a row. Before a member (`var`, `func`, `on`,
+    // `signal`, `has`, `requires`) they belong to that member's node; anywhere
+    // else (`@server` before `className`, or with nothing after them yet) they
+    // stand on their own in the file.
+    _annotations: ($) => prec.right(repeat1($.annotation)),
+    _file_annotations: ($) => prec(-1, $._annotations),
+
     class_name_directive: ($) =>
       seq(choice('className', 'name'), field('name', $.identifier)),
     extends_directive: ($) =>
@@ -131,6 +138,7 @@ module.exports = grammar({
     // var Health: number = 100 | var Speed := 12 | private static var Count = 0
     field_declaration: ($) =>
       seq(
+        optional($._annotations),
         repeat($._modifier),
         'var',
         field('name', $.identifier),
@@ -149,6 +157,7 @@ module.exports = grammar({
     // has inventory := Inventory.new() delegates Add, Remove
     owned_field_declaration: ($) =>
       seq(
+        optional($._annotations),
         'has',
         field('name', $.identifier),
         ':=',
@@ -159,6 +168,7 @@ module.exports = grammar({
     // requires var hp: number | requires func Die()
     requirement_declaration: ($) =>
       seq(
+        optional($._annotations),
         'requires',
         choice(
           seq('var', field('name', $.identifier), ':', field('type', $.type)),
@@ -167,7 +177,12 @@ module.exports = grammar({
       ),
 
     signal_declaration: ($) =>
-      seq('signal', field('name', $.identifier), field('parameters', $.parameters)),
+      seq(
+        optional($._annotations),
+        'signal',
+        field('name', $.identifier),
+        field('parameters', $.parameters),
+      ),
 
     _method_signature: ($) =>
       seq(
@@ -180,6 +195,7 @@ module.exports = grammar({
     // func Damage(amount: number) ... end
     method_declaration: ($) =>
       seq(
+        optional($._annotations),
         repeat($._modifier),
         $._method_signature,
         optional(field('body', $.block)),
@@ -192,6 +208,7 @@ module.exports = grammar({
     // on Heartbeat(dt) after Other priority 2 ... end
     handler_declaration: ($) =>
       seq(
+        optional($._annotations),
         'on',
         field('event', $._event),
         field('parameters', $.parameters),

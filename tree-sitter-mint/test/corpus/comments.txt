@@ -1,0 +1,104 @@
+================================================================================
+Line comments
+================================================================================
+
+-- one
+var a = 1 -- two
+--three
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment)
+  (field_declaration
+    name: (identifier)
+    value: (number))
+  (comment)
+  (comment))
+
+================================================================================
+Long comments
+================================================================================
+
+--[[ one ]]
+var a = 1 --[==[ two
+]] still ]==]
+var b = 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment)
+  (field_declaration
+    name: (identifier)
+    value: (number))
+  (comment)
+  (field_declaration
+    name: (identifier)
+    value: (number)))
+
+================================================================================
+A long bracket that never opens is a line comment
+================================================================================
+
+--[=x
+var a = 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (comment)
+  (field_declaration
+    name: (identifier)
+    value: (number)))
+
+================================================================================
+Comments inside a body and between a signature and its body
+================================================================================
+
+func F() -- after
+    -- inside
+    a = 1 --[[ mid ]] b = 2
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    (comment)
+    (comment)
+    body: (block
+      (assignment_statement
+        (variable_list
+          (variable
+            (identifier)))
+        (expression_list
+          (number)))
+      (comment)
+      (assignment_statement
+        (variable_list
+          (variable
+            (identifier)))
+        (expression_list
+          (number))))))
+
+================================================================================
+Comment marker inside a string is not a comment
+================================================================================
+
+var a = "-- no"
+var b = [[--[[ no]]
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    value: (string
+      (string_content)))
+  (field_declaration
+    name: (identifier)
+    value: (string
+      (string_content))))
