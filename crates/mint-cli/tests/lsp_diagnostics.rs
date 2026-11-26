@@ -21,6 +21,78 @@ fn range(line: u64, start: u64, end: u64) -> Value {
     json!({"start": {"line": line, "character": start}, "end": {"line": line, "character": end}})
 }
 
+/// Round 7.1 M3: every function's unknown names are shown, not only those
+/// of the first function that has one.
+#[test]
+fn a_file_shows_the_unknown_names_of_all_its_functions() {
+    const TWO: &str = "className Two\n\nvar hp: number = 1\n\nfunc First()\n    Missing(hp)\nend\n\nfunc Fine()\n    print(hp)\nend\n\nfunc Second()\n    Undeclared(hp)\nend\n";
+    let project = TempProject::new("two-names", "", &[("Two.mint", TWO)]);
+    let mut client = Client::ready();
+    let two = project.path("Two.mint");
+    client.open(&two, TWO);
+    client.settle();
+    let shown: Vec<(String, u64, String)> = client
+        .shown(&two)
+        .iter()
+        .filter(|diagnostic| diagnostic["severity"] == 1)
+        .map(|diagnostic| {
+            (
+                diagnostic["code"].as_str().unwrap().to_owned(),
+                diagnostic["range"]["start"]["line"].as_u64().unwrap(),
+                diagnostic["message"]
+                    .as_str()
+                    .unwrap()
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                "MINT0320".to_owned(),
+                5,
+                "unknown name 'Missing'".to_owned()
+            ),
+            (
+                "MINT0320".to_owned(),
+                13,
+                "unknown name 'Undeclared'".to_owned()
+            ),
+        ]
+    );
+    // Mending one leaves exactly the other.
+    client.change(&two, 2, &TWO.replace("Missing(hp)", "print(hp)"));
+    client.settle();
+    let left: Vec<u64> = client
+        .shown(&two)
+        .iter()
+        .filter(|diagnostic| diagnostic["severity"] == 1)
+        .map(|diagnostic| diagnostic["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert_eq!(left, [13]);
+    // Mending both leaves none.
+    client.change(
+        &two,
+        3,
+        &TWO.replace("Missing(hp)", "print(hp)")
+            .replace("Undeclared(hp)", "print(hp)"),
+    );
+    client.settle();
+    assert!(
+        client
+            .shown(&two)
+            .iter()
+            .all(|diagnostic| diagnostic["severity"] != 1),
+        "{:#?}",
+        client.shown(&two)
+    );
+    assert_eq!(client.shutdown(), 0);
+}
+
 /// One fixture per severity and per certainty.
 #[test]
 fn each_severity_and_certainty_has_its_lsp_form() {

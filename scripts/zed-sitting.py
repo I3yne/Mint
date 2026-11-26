@@ -284,6 +284,15 @@ def expect(directory: Path) -> int:
     contents = hover.get("contents") if hover else None
     shown = contents.get("value") if isinstance(contents, dict) else contents
     print("  " + (str(shown).strip().replace("\n", "\n  ") if shown else "(nothing)"))
+    # Round 7.1: a parameter on the `func` line is answered; a keyword is not.
+    for after, word, what in (("func ApplyDamage", "record", "the parameter"), ("if Health <= 0 then", "if", "the keyword"),
+                              ("if Health <= 0 then", "then", "the keyword"), ("Hit:Fire(record.amount)", "end", "the keyword")):
+        line, column = position_of(class_text, after, word)
+        hover = session.request("textDocument/hover", {"textDocument": {"uri": class_uri}, "position": {"line": line, "character": column + 1}})
+        contents = hover.get("contents") if hover else None
+        shown = contents.get("value") if isinstance(contents, dict) else contents
+        print(f"     hover on {what} `{word}` at {CLASS}:{line + 1}:{column + 1}")
+        print("       " + (str(shown).strip().replace("\n", "\n       ") if shown else "(nothing)"))
     line, column = position_of(class_text, DEFINITION[0], DEFINITION[1])
     target = session.request("textDocument/definition", {"textDocument": {"uri": class_uri}, "position": {"line": line, "character": column + 1}})
     print(f"\nZ06  definition of `{DEFINITION[1]}` from {CLASS}:{line + 1}:{column + 1}")

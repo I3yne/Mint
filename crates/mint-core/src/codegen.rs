@@ -1913,705 +1913,733 @@ pub fn compile_project(
     let mut handler_connections: Vec<String> = Vec::new();
     let mut scheduled_handlers: Vec<(String, String)> = Vec::new();
     let mut phase_handlers: Vec<(String, String)> = Vec::new();
+    // Each function is compiled by itself: an error in one says nothing
+    // about the next, so all of them are reported (Round 7.1 M3). Nothing is
+    // generated when any function failed.
+    let mut function_errors = Diagnostics::default();
     for f in &class.functions {
-        if matches!(
-            f.name.as_str(),
-            "new"
-                | "is"
-                | "cast"
-                | "Destroy"
-                | "HasTag"
-                | "AddTag"
-                | "RemoveTag"
-                | "maid"
-                | "__fields"
-                | "__ownedFields"
-                | "__implements"
-                | "__methods"
-                | "__parent"
-                | "__index"
-                | "__pool"
-                | "__mintGeneration"
-                | "__mintReadyThread"
-                | "__mintPluginDestroying"
-                | "__plugin_init"
-                | "__plugin_ready"
-                | "__plugin_destroy"
-        ) {
-            return Err(err(
-                path,
-                source,
-                Span::new(source, f.header.start, f.header.end),
-                "MINT0101",
-                format!("'{}' is reserved for generated class machinery", f.name),
-                "rename this func",
-            ));
-        }
-        let body = &source[f.body.clone()];
-        let body_tokens = tokenize(path, body).map_err(|mut errors| {
-            for diagnostic in &mut errors.0 {
-                diagnostic.span = Span::new(
+        let outcome: Result<()> = (|| {
+            if matches!(
+                f.name.as_str(),
+                "new"
+                    | "is"
+                    | "cast"
+                    | "Destroy"
+                    | "HasTag"
+                    | "AddTag"
+                    | "RemoveTag"
+                    | "maid"
+                    | "__fields"
+                    | "__ownedFields"
+                    | "__implements"
+                    | "__methods"
+                    | "__parent"
+                    | "__index"
+                    | "__pool"
+                    | "__mintGeneration"
+                    | "__mintReadyThread"
+                    | "__mintPluginDestroying"
+                    | "__plugin_init"
+                    | "__plugin_ready"
+                    | "__plugin_destroy"
+            ) {
+                return Err(err(
+                    path,
                     source,
-                    f.body.start + diagnostic.span.start,
-                    f.body.start + diagnostic.span.end,
-                );
+                    Span::new(source, f.header.start, f.header.end),
+                    "MINT0101",
+                    format!("'{}' is reserved for generated class machinery", f.name),
+                    "rename this func",
+                ));
             }
-            errors
-        })?;
-        if parent.is_none()
-            && runtime.is_none()
-            && body_tokens
-                .iter()
-                .any(|token| !token.trivia && token.text == "super")
-        {
-            return Err(err(
-                path,
-                source,
-                Span::new(source, f.body.start, f.body.end),
-                "MINT0314",
-                "super requires the Object runtime",
-                "compile as part of a project",
-            ));
-        }
-        let signature_tokens = tokenize(path, &source[f.header.clone()])?;
-        let mut specs = Vec::new();
-        for p in &f.params {
-            let position = signature_tokens
-                .iter()
-                .find(|t| !t.trivia && t.text == p.name)
-                .map(|t| {
-                    Span::new(
+            let body = &source[f.body.clone()];
+            let body_tokens = tokenize(path, body).map_err(|mut errors| {
+                for diagnostic in &mut errors.0 {
+                    diagnostic.span = Span::new(
                         source,
-                        f.header.start + t.span.start,
-                        f.header.start + t.span.end,
-                    )
-                });
-            specs.push(ParamSpec {
-                name: p.name.clone(),
-                source_location: position.map(|at| SourceLocation {
-                    line: at.line,
-                    column: at.column,
-                }),
-            });
-        }
-        let preliminary = prepass::transform(path, body, source, f.body.start)?;
-        let mut lowered = if let Some(runtime) = &runtime {
-            let mut shadowed = file_locals_before(&class, source, f.header.start);
-            if let Ok(bound) =
-                crate::body::bound_names(&format!("\n{}", preliminary.text), &specs, f.line)
-            {
-                shadowed.extend(bound);
-            }
-            let enums = runtime
-                .enums
-                .iter()
-                .filter(|(name, _)| !shadowed.contains(name))
-                .cloned()
-                .collect::<Vec<_>>();
-            prepass::transform_with_enums(path, body, source, f.body.start, &enums, runtime.debug)?
-        } else {
-            preliminary
-        };
-        let mut narrow_types = vec![name.as_str()];
-        if let Some(runtime) = &runtime {
-            narrow_types.extend(runtime.narrow_types.iter().copied());
-        }
-        let narrow_types = visible_narrow_types(&class, source, f.header.start, &narrow_types);
-        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &specs, &narrow_types);
-        lowered.append_edits(narrowing);
-        let wrapped_body = format!("\n{}", lowered.text);
-        if !dynamic_tags
-            && let Ok(calls) = crate::body::self_method_calls(&wrapped_body, &specs, f.line)
-        {
-            for call in calls {
-                if matches!(call.name.as_str(), "AddTag" | "RemoveTag")
-                    && (call.receiver == "self" || !file_locals.contains(&call.name))
-                {
-                    return Err(err(
-                        path,
-                        source,
-                        lowered.original_span(
-                            source,
-                            f.body.start,
-                            call.location.line.saturating_sub(f.line).max(1),
-                            call.location.column,
-                        ),
-                        "MINT0730",
-                        format!("{} requires dynamic tags", call.name),
-                        "declare dynamic tags in the class header",
-                    ));
-                }
-            }
-        }
-        if let Some(allowed) = runtime.as_ref().and_then(|runtime| runtime.strict_tags)
-            && let Ok(calls) = crate::body::tag_calls(&wrapped_body, &specs, f.line)
-        {
-            let user_locals = file_locals_before(&class, source, f.header.start);
-            for call in calls {
-                let is_tag_api = (call.receiver == "self"
-                    && matches!(call.name.as_str(), "HasTag" | "AddTag" | "RemoveTag"))
-                    || (call.receiver == "Mint"
-                        && call.name == "getTagged"
-                        && !user_locals.contains(&call.receiver))
-                    || (call.receiver == call.name
-                        && matches!(call.name.as_str(), "HasTag" | "AddTag" | "RemoveTag")
-                        && !user_locals.contains(&call.name));
-                if is_tag_api && !allowed.contains(&call.tag) {
-                    return Err(err(
-                        path,
-                        source,
-                        lowered.original_span(
-                            source,
-                            f.body.start,
-                            call.location.line.saturating_sub(f.line).max(1),
-                            call.location.column,
-                        ),
-                        "MINT0731",
-                        format!("tag '{}' is not declared in mint.config", call.tag),
-                        "add it to the tags list or disable tagsStrict",
-                    ));
-                }
-            }
-        }
-        if let Some(runtime) = &runtime
-            && let Ok(calls) = crate::body::parameter_method_calls(&wrapped_body, &specs, f.line)
-        {
-            for call in calls {
-                let class = f
-                    .params
-                    .iter()
-                    .find(|param| param.name == call.receiver)
-                    .and_then(|param| param.type_name.as_deref())
-                    .and_then(|ty| {
-                        runtime
-                            .tag_classes
-                            .iter()
-                            .find(|(name, _)| *name == ty.trim())
-                    });
-                if let Some((_, has_dynamic_tags)) = class {
-                    let span = lowered.original_span(
-                        source,
-                        f.body.start,
-                        call.location.line.saturating_sub(f.line).max(1),
-                        call.location.column,
+                        f.body.start + diagnostic.span.start,
+                        f.body.start + diagnostic.span.end,
                     );
-                    if !has_dynamic_tags && matches!(call.name.as_str(), "AddTag" | "RemoveTag") {
-                        return Err(err(
-                            path,
+                }
+                errors
+            })?;
+            if parent.is_none()
+                && runtime.is_none()
+                && body_tokens
+                    .iter()
+                    .any(|token| !token.trivia && token.text == "super")
+            {
+                return Err(err(
+                    path,
+                    source,
+                    Span::new(source, f.body.start, f.body.end),
+                    "MINT0314",
+                    "super requires the Object runtime",
+                    "compile as part of a project",
+                ));
+            }
+            let signature_tokens = tokenize(path, &source[f.header.clone()])?;
+            let mut specs = Vec::new();
+            for p in &f.params {
+                let position = signature_tokens
+                    .iter()
+                    .find(|t| !t.trivia && t.text == p.name)
+                    .map(|t| {
+                        Span::new(
                             source,
-                            span,
-                            "MINT0730",
-                            format!("{} requires dynamic tags on the receiver class", call.name),
-                            "declare dynamic tags in the receiver class",
-                        ));
-                    }
-                    if let (Some(allowed), Some(tag)) = (runtime.strict_tags, call.tag)
-                        && !allowed.contains(&tag)
+                            f.header.start + t.span.start,
+                            f.header.start + t.span.end,
+                        )
+                    });
+                specs.push(ParamSpec {
+                    name: p.name.clone(),
+                    source_location: position.map(|at| SourceLocation {
+                        line: at.line,
+                        column: at.column,
+                    }),
+                });
+            }
+            let preliminary = prepass::transform(path, body, source, f.body.start)?;
+            let mut lowered = if let Some(runtime) = &runtime {
+                let mut shadowed = file_locals_before(&class, source, f.header.start);
+                if let Ok(bound) =
+                    crate::body::bound_names(&format!("\n{}", preliminary.text), &specs, f.line)
+                {
+                    shadowed.extend(bound);
+                }
+                let enums = runtime
+                    .enums
+                    .iter()
+                    .filter(|(name, _)| !shadowed.contains(name))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                prepass::transform_with_enums(
+                    path,
+                    body,
+                    source,
+                    f.body.start,
+                    &enums,
+                    runtime.debug,
+                )?
+            } else {
+                preliminary
+            };
+            let mut narrow_types = vec![name.as_str()];
+            if let Some(runtime) = &runtime {
+                narrow_types.extend(runtime.narrow_types.iter().copied());
+            }
+            let narrow_types = visible_narrow_types(&class, source, f.header.start, &narrow_types);
+            let (narrowing, _) =
+                crate::body::spike::narrowing_edits(&lowered, &specs, &narrow_types);
+            lowered.append_edits(narrowing);
+            let wrapped_body = format!("\n{}", lowered.text);
+            if !dynamic_tags
+                && let Ok(calls) = crate::body::self_method_calls(&wrapped_body, &specs, f.line)
+            {
+                for call in calls {
+                    if matches!(call.name.as_str(), "AddTag" | "RemoveTag")
+                        && (call.receiver == "self" || !file_locals.contains(&call.name))
                     {
                         return Err(err(
                             path,
                             source,
-                            span,
+                            lowered.original_span(
+                                source,
+                                f.body.start,
+                                call.location.line.saturating_sub(f.line).max(1),
+                                call.location.column,
+                            ),
+                            "MINT0730",
+                            format!("{} requires dynamic tags", call.name),
+                            "declare dynamic tags in the class header",
+                        ));
+                    }
+                }
+            }
+            if let Some(allowed) = runtime.as_ref().and_then(|runtime| runtime.strict_tags)
+                && let Ok(calls) = crate::body::tag_calls(&wrapped_body, &specs, f.line)
+            {
+                let user_locals = file_locals_before(&class, source, f.header.start);
+                for call in calls {
+                    let is_tag_api = (call.receiver == "self"
+                        && matches!(call.name.as_str(), "HasTag" | "AddTag" | "RemoveTag"))
+                        || (call.receiver == "Mint"
+                            && call.name == "getTagged"
+                            && !user_locals.contains(&call.receiver))
+                        || (call.receiver == call.name
+                            && matches!(call.name.as_str(), "HasTag" | "AddTag" | "RemoveTag")
+                            && !user_locals.contains(&call.name));
+                    if is_tag_api && !allowed.contains(&call.tag) {
+                        return Err(err(
+                            path,
+                            source,
+                            lowered.original_span(
+                                source,
+                                f.body.start,
+                                call.location.line.saturating_sub(f.line).max(1),
+                                call.location.column,
+                            ),
                             "MINT0731",
-                            format!("tag '{tag}' is not declared in mint.config"),
+                            format!("tag '{}' is not declared in mint.config", call.tag),
                             "add it to the tags list or disable tagsStrict",
                         ));
                     }
                 }
             }
-        }
-        let mut scoped_locals = file_locals_before(&class, source, f.header.start);
-        scoped_locals.extend(imports.iter().map(|import| import.name.to_owned()));
-        if let Some(runtime) = &runtime {
-            scoped_locals.extend(runtime.builtins.iter().map(|import| import.name.to_owned()));
-        }
-        scoped_locals.extend(services.iter().cloned());
-        if uses_object_name {
-            scoped_locals.push("Object".into());
-        }
-        if uses_mint_name {
-            scoped_locals.push("Mint".into());
-        }
-        let context = ResolveContext {
-            fields: &field_names,
-            methods: &public_methods,
-            private_methods: &private_methods,
-            static_fields: &static_fields,
-            static_methods: &static_methods,
-            reserved_bindings: &[],
-            file_locals: &scoped_locals,
-            known_globals: &globals,
-            class_name: name,
-            parent_name: if parent.is_some() {
-                "__mint_parent"
-            } else if runtime.is_some() {
-                "__mint_Object"
-            } else {
-                &schema.parent
-            },
-            static_context: matches!(f.kind, MethodKind::Static)
-                || (f.handler
-                    && crate::schedule::event_kind(&f.name)
-                        == Some(crate::schedule::EventKind::Phase)),
-            check_unknown: true,
-        };
-        let mut effective_params = f.params.clone();
-        let handler_name = if f.handler {
-            let signal = schema
-                .signals
-                .iter()
-                .find(|signal| signal.name == f.name)
-                .or_else(|| {
-                    parent.as_ref().and_then(|p| {
-                        p.class
-                            .header
-                            .schema
-                            .signals
-                            .iter()
-                            .find(|signal| signal.name == f.name)
-                    })
-                });
-            if let Some(signal) = signal {
-                for (param, original) in effective_params.iter_mut().zip(&signal.params) {
-                    if param.type_name.is_none() {
-                        param.type_name = original.type_name.clone();
+            if let Some(runtime) = &runtime
+                && let Ok(calls) =
+                    crate::body::parameter_method_calls(&wrapped_body, &specs, f.line)
+            {
+                for call in calls {
+                    let class = f
+                        .params
+                        .iter()
+                        .find(|param| param.name == call.receiver)
+                        .and_then(|param| param.type_name.as_deref())
+                        .and_then(|ty| {
+                            runtime
+                                .tag_classes
+                                .iter()
+                                .find(|(name, _)| *name == ty.trim())
+                        });
+                    if let Some((_, has_dynamic_tags)) = class {
+                        let span = lowered.original_span(
+                            source,
+                            f.body.start,
+                            call.location.line.saturating_sub(f.line).max(1),
+                            call.location.column,
+                        );
+                        if !has_dynamic_tags && matches!(call.name.as_str(), "AddTag" | "RemoveTag")
+                        {
+                            return Err(err(
+                                path,
+                                source,
+                                span,
+                                "MINT0730",
+                                format!(
+                                    "{} requires dynamic tags on the receiver class",
+                                    call.name
+                                ),
+                                "declare dynamic tags in the receiver class",
+                            ));
+                        }
+                        if let (Some(allowed), Some(tag)) = (runtime.strict_tags, call.tag)
+                            && !allowed.contains(&tag)
+                        {
+                            return Err(err(
+                                path,
+                                source,
+                                span,
+                                "MINT0731",
+                                format!("tag '{tag}' is not declared in mint.config"),
+                                "add it to the tags list or disable tagsStrict",
+                            ));
+                        }
                     }
                 }
             }
-            let event_kind = crate::schedule::event_kind(&f.name);
-            let scheduled = event_kind == Some(crate::schedule::EventKind::RunService);
-            let phase = event_kind == Some(crate::schedule::EventKind::Phase);
-            if scheduled {
-                for (param, ty) in effective_params
-                    .iter_mut()
-                    .zip(crate::schedule::event_parameter_types(&f.name))
-                {
-                    if param.type_name.is_none() {
-                        param.type_name = Some(ty);
-                    }
-                }
+            let mut scoped_locals = file_locals_before(&class, source, f.header.start);
+            scoped_locals.extend(imports.iter().map(|import| import.name.to_owned()));
+            if let Some(runtime) = &runtime {
+                scoped_locals.extend(runtime.builtins.iter().map(|import| import.name.to_owned()));
             }
-            let suffix = f
-                .name
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '_' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect::<String>();
-            let method = format!(
-                "__on_{}_{}",
-                suffix,
-                handler_connections.len() + scheduled_handlers.len() + phase_handlers.len()
-            );
-            if scheduled {
-                scheduled_handlers.push((f.name.clone(), method.clone()));
-            } else if phase {
-                phase_handlers.push((f.name.clone(), method.clone()));
-            } else {
-                let target = if signal.is_some() {
-                    format!("self.{}", f.name)
+            scoped_locals.extend(services.iter().cloned());
+            if uses_object_name {
+                scoped_locals.push("Object".into());
+            }
+            if uses_mint_name {
+                scoped_locals.push("Mint".into());
+            }
+            let context = ResolveContext {
+                fields: &field_names,
+                methods: &public_methods,
+                private_methods: &private_methods,
+                static_fields: &static_fields,
+                static_methods: &static_methods,
+                reserved_bindings: &[],
+                file_locals: &scoped_locals,
+                known_globals: &globals,
+                class_name: name,
+                parent_name: if parent.is_some() {
+                    "__mint_parent"
+                } else if runtime.is_some() {
+                    "__mint_Object"
                 } else {
-                    let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
-                    resolve_expression(path, source, base, f.line, &f.name, &context)?
-                };
-                let reactive = reactive_fields
+                    &schema.parent
+                },
+                static_context: matches!(f.kind, MethodKind::Static)
+                    || (f.handler
+                        && crate::schedule::event_kind(&f.name)
+                            == Some(crate::schedule::EventKind::Phase)),
+                check_unknown: true,
+            };
+            let mut effective_params = f.params.clone();
+            let handler_name = if f.handler {
+                let signal = schema
+                    .signals
                     .iter()
-                    .find(|field| reactive_signal_name(field) == f.name);
-                let callback = if let Some(field) = reactive {
-                    format!(
-                        "(self :: any).__reactive_{field} = true; local __ok, __error = pcall({name}.{method}, self, ...); (self :: any).__reactive_{field} = nil; if not __ok then error(__error, 0) end"
-                    )
+                    .find(|signal| signal.name == f.name)
+                    .or_else(|| {
+                        parent.as_ref().and_then(|p| {
+                            p.class
+                                .header
+                                .schema
+                                .signals
+                                .iter()
+                                .find(|signal| signal.name == f.name)
+                        })
+                    });
+                if let Some(signal) = signal {
+                    for (param, original) in effective_params.iter_mut().zip(&signal.params) {
+                        if param.type_name.is_none() {
+                            param.type_name = original.type_name.clone();
+                        }
+                    }
+                }
+                let event_kind = crate::schedule::event_kind(&f.name);
+                let scheduled = event_kind == Some(crate::schedule::EventKind::RunService);
+                let phase = event_kind == Some(crate::schedule::EventKind::Phase);
+                if scheduled {
+                    for (param, ty) in effective_params
+                        .iter_mut()
+                        .zip(crate::schedule::event_parameter_types(&f.name))
+                    {
+                        if param.type_name.is_none() {
+                            param.type_name = Some(ty);
+                        }
+                    }
+                }
+                let suffix = f
+                    .name
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect::<String>();
+                let method = format!(
+                    "__on_{}_{}",
+                    suffix,
+                    handler_connections.len() + scheduled_handlers.len() + phase_handlers.len()
+                );
+                if scheduled {
+                    scheduled_handlers.push((f.name.clone(), method.clone()));
+                } else if phase {
+                    phase_handlers.push((f.name.clone(), method.clone()));
                 } else {
-                    format!("{name}.{method}(self, ...)")
-                };
-                handler_connections.push(format!("self.maid:Connect(({target} :: any), function(...) if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\")__MINT_GENERATION_GUARD__ then return end; {callback} end)"));
-            }
-            Some(method)
-        } else {
-            None
-        };
-        let (rewritten,resolver_edits) = resolve_body_with_context_edits(&wrapped_body,&context,&specs,f.line).map_err(|errors|Diagnostics(errors.into_iter().map(|d|{
+                    let target = if signal.is_some() {
+                        format!("self.{}", f.name)
+                    } else {
+                        let base =
+                            f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
+                        resolve_expression(path, source, base, f.line, &f.name, &context)?
+                    };
+                    let reactive = reactive_fields
+                        .iter()
+                        .find(|field| reactive_signal_name(field) == f.name);
+                    let callback = if let Some(field) = reactive {
+                        format!(
+                            "(self :: any).__reactive_{field} = true; local __ok, __error = pcall({name}.{method}, self, ...); (self :: any).__reactive_{field} = nil; if not __ok then error(__error, 0) end"
+                        )
+                    } else {
+                        format!("{name}.{method}(self, ...)")
+                    };
+                    handler_connections.push(format!("self.maid:Connect(({target} :: any), function(...) if not __mint_Object.is(self) or rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\")__MINT_GENERATION_GUARD__ then return end; {callback} end)"));
+                }
+                Some(method)
+            } else {
+                None
+            };
+            let (rewritten,resolver_edits) = resolve_body_with_context_edits(&wrapped_body,&context,&specs,f.line).map_err(|errors|Diagnostics(errors.into_iter().map(|d|{
             let fix=match d.code {"MINT0301"=>"Mint's parser (full-moon 3.0.0) does not support this syntax. Move this code into a plain .luau module and call it.","MINT0320"=>"declare the name, import it, or correct its spelling","MINT0312"=>"wrap the method in an explicit closure", "MINT0313"=>"use instance members in an instance function", "MINT0314"=>"use super.Method(...) with a dot",_=>"rename the binding or use a Mint method"};
             Diagnostic::error(d.code,path,source,if d.location.line <= f.line { Span::at_line_column(source,d.location.line,d.location.column) } else { lowered.original_span(source,f.body.start,d.location.line - f.line,d.location.column) },d.message,fix)
         }).collect()))?;
-        let prefix = format!(
-            "{}local function __mint_body({}) ",
-            "\n".repeat(f.line.saturating_sub(1)),
-            f.params
-                .iter()
-                .map(|p| p.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        let rewritten_body = rewritten
-            .strip_prefix(&prefix)
-            .and_then(|s| s.strip_suffix("\nend\n"))
-            .and_then(|s| s.strip_prefix('\n'))
-            .invariant("resolver preserves wrapper");
-        let mut body_map: Vec<usize> = (0..lowered.text.len())
-            .map(|offset| f.body.start + lowered.original_offset(offset))
-            .collect();
-        for edit in resolver_edits.iter().rev() {
-            let start = edit
-                .start
-                .checked_sub(1)
-                .invariant("body resolver does not edit its wrapper");
-            let end = edit
-                .end
-                .checked_sub(1)
-                .invariant("body resolver does not edit its wrapper");
-            let mapped = f.body.start + lowered.original_offset(start);
-            body_map.splice(
-                start..end,
-                std::iter::repeat_n(mapped, edit.replacement.len()),
+            let prefix = format!(
+                "{}local function __mint_body({}) ",
+                "\n".repeat(f.line.saturating_sub(1)),
+                f.params
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
-        }
-        assert_eq!(body_map.len(), rewritten_body.len());
-        if schema.annotation_args.contains_key("bind") {
-            let writes = crate::body::replication::collect(rewritten_body, &["target".into()]);
-            if let Some(write) = writes.first() {
-                let mapped = body_map.get(write.start).copied().unwrap_or(f.body.start);
-                return Err(err(
-                    path,
-                    source,
-                    Span::new(source, mapped, mapped + 1),
-                    "MINT1501",
-                    "the binding target and its replica are read-only",
-                    "do not assign to target or mutate replica fields",
-                ));
+            let rewritten_body = rewritten
+                .strip_prefix(&prefix)
+                .and_then(|s| s.strip_suffix("\nend\n"))
+                .and_then(|s| s.strip_prefix('\n'))
+                .invariant("resolver preserves wrapper");
+            let mut body_map: Vec<usize> = (0..lowered.text.len())
+                .map(|offset| f.body.start + lowered.original_offset(offset))
+                .collect();
+            for edit in resolver_edits.iter().rev() {
+                let start = edit
+                    .start
+                    .checked_sub(1)
+                    .invariant("body resolver does not edit its wrapper");
+                let end = edit
+                    .end
+                    .checked_sub(1)
+                    .invariant("body resolver does not edit its wrapper");
+                let mapped = f.body.start + lowered.original_offset(start);
+                body_map.splice(
+                    start..end,
+                    std::iter::repeat_n(mapped, edit.replacement.len()),
+                );
             }
-            if crate::component::has_unsafe_replication_alias(
-                rewritten_body,
-                "target",
-                Some("number"),
-            ) {
-                return Err(err(
-                    path,
-                    source,
-                    Span::new(source, f.body.start, f.body.start + 1),
-                    "MINT1501",
-                    "binding self cannot escape while target is protected",
-                    "avoid passing or storing self outside member access",
-                ));
-            }
-            if crate::component::has_escaped_binding_target(rewritten_body) {
-                return Err(err(
-                    path,
-                    source,
-                    Span::new(source, f.body.start, f.body.start + 1),
-                    "MINT1501",
-                    "binding target cannot escape through an alias or call",
-                    "read replica fields directly rather than storing or passing target",
-                ));
-            }
-            if crate::component::has_dynamic_self_write(rewritten_body) {
-                return Err(err(
-                    path,
-                    source,
-                    Span::new(source, f.body.start, f.body.start + 1),
-                    "MINT1501",
-                    "a computed self write may replace the protected binding target",
-                    "use a named field instead of a computed self write",
-                ));
-            }
-        }
-        let enum_reactive_fields = reactive_fields
-            .iter()
-            .filter_map(|field| {
-                let ty = schema
-                    .signals
-                    .iter()
-                    .chain(
-                        parent
-                            .as_ref()
-                            .into_iter()
-                            .flat_map(|parent| parent.class.header.schema.signals.iter()),
-                    )
-                    .chain(
-                        runtime
-                            .as_ref()
-                            .into_iter()
-                            .flat_map(|runtime| runtime.component_members.iter())
-                            .flat_map(|component| component.header.schema.signals.iter()),
-                    )
-                    .find(|signal| signal.name == reactive_signal_name(field))?
-                    .params
-                    .first()?
-                    .type_name
-                    .as_ref()?;
-                runtime
-                    .as_ref()
-                    .filter(|runtime| runtime.enums.iter().any(|(name, _)| name == ty.trim()))?;
-                Some((field.clone(), ty.clone()))
-            })
-            .collect::<Vec<_>>();
-        let inserts = crate::body::reactive::instrument(
-            rewritten_body,
-            &reactive_fields,
-            &enum_reactive_fields,
-            runtime.as_ref().is_some_and(|runtime| runtime.debug),
-        )
-        .map_err(|(offset, dynamic)| {
-            let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
-            if dynamic {
-                err(
-                    path,
-                    source,
-                    Span::new(source, mapped, mapped + 1),
-                    "MINT0722",
-                    "dynamic assignment to self may bypass reactive notifications",
-                    "use a named field assignment",
-                )
-            } else {
-                err(
-                    path,
-                    source,
-                    Span::new(source, mapped, mapped + 1),
-                    "MINT0720",
-                    "multiple assignment to a reactive field is unsupported",
-                    "split it into separate assignments",
-                )
-            }
-        })?;
-        // Replicated writes: a scalar compares old against new and marks dirty
-        // only when the value changed; a table or an in-place write marks
-        // unconditionally, because the whole value is sent either way and
-        // comparing a table would cost more than sending it (3.2.5).
-        let mut inserts = inserts;
-        if let Some(runtime) = &runtime {
-            let source_locals = file_locals_before(&class, source, f.header.start);
-            for system in runtime.reactive_systems {
-                if f.params
-                    .iter()
-                    .any(|parameter| parameter.name == system.name)
-                    || source_locals.iter().any(|local| local == system.name)
-                    || field_names
-                        .iter()
-                        .chain(&public_methods)
-                        .chain(&private_methods)
-                        .chain(&static_fields)
-                        .chain(&static_methods)
-                        .any(|member| member == system.name)
-                {
-                    continue;
+            assert_eq!(body_map.len(), rewritten_body.len());
+            if schema.annotation_args.contains_key("bind") {
+                let writes = crate::body::replication::collect(rewritten_body, &["target".into()]);
+                if let Some(write) = writes.first() {
+                    let mapped = body_map.get(write.start).copied().unwrap_or(f.body.start);
+                    return Err(err(
+                        path,
+                        source,
+                        Span::new(source, mapped, mapped + 1),
+                        "MINT1501",
+                        "the binding target and its replica are read-only",
+                        "do not assign to target or mutate replica fields",
+                    ));
                 }
-                let system_inserts = crate::body::reactive::instrument_for_root(
+                if crate::component::has_unsafe_replication_alias(
                     rewritten_body,
-                    &system.fields,
-                    &system.enum_fields,
-                    runtime.debug,
-                    system.name,
-                )
-                .map_err(|(offset, dynamic)| {
-                    let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
+                    "target",
+                    Some("number"),
+                ) {
+                    return Err(err(
+                        path,
+                        source,
+                        Span::new(source, f.body.start, f.body.start + 1),
+                        "MINT1501",
+                        "binding self cannot escape while target is protected",
+                        "avoid passing or storing self outside member access",
+                    ));
+                }
+                if crate::component::has_escaped_binding_target(rewritten_body) {
+                    return Err(err(
+                        path,
+                        source,
+                        Span::new(source, f.body.start, f.body.start + 1),
+                        "MINT1501",
+                        "binding target cannot escape through an alias or call",
+                        "read replica fields directly rather than storing or passing target",
+                    ));
+                }
+                if crate::component::has_dynamic_self_write(rewritten_body) {
+                    return Err(err(
+                        path,
+                        source,
+                        Span::new(source, f.body.start, f.body.start + 1),
+                        "MINT1501",
+                        "a computed self write may replace the protected binding target",
+                        "use a named field instead of a computed self write",
+                    ));
+                }
+            }
+            let enum_reactive_fields = reactive_fields
+                .iter()
+                .filter_map(|field| {
+                    let ty = schema
+                        .signals
+                        .iter()
+                        .chain(
+                            parent
+                                .as_ref()
+                                .into_iter()
+                                .flat_map(|parent| parent.class.header.schema.signals.iter()),
+                        )
+                        .chain(
+                            runtime
+                                .as_ref()
+                                .into_iter()
+                                .flat_map(|runtime| runtime.component_members.iter())
+                                .flat_map(|component| component.header.schema.signals.iter()),
+                        )
+                        .find(|signal| signal.name == reactive_signal_name(field))?
+                        .params
+                        .first()?
+                        .type_name
+                        .as_ref()?;
+                    runtime.as_ref().filter(|runtime| {
+                        runtime.enums.iter().any(|(name, _)| name == ty.trim())
+                    })?;
+                    Some((field.clone(), ty.clone()))
+                })
+                .collect::<Vec<_>>();
+            let inserts = crate::body::reactive::instrument(
+                rewritten_body,
+                &reactive_fields,
+                &enum_reactive_fields,
+                runtime.as_ref().is_some_and(|runtime| runtime.debug),
+            )
+            .map_err(|(offset, dynamic)| {
+                let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
+                if dynamic {
                     err(
                         path,
                         source,
                         Span::new(source, mapped, mapped + 1),
-                        if dynamic { "MINT0722" } else { "MINT0720" },
-                        "unsupported reactive System assignment",
-                        "use separate named field assignments",
+                        "MINT0722",
+                        "dynamic assignment to self may bypass reactive notifications",
+                        "use a named field assignment",
                     )
-                })?;
-                inserts.extend(system_inserts);
-                if let Some(replicated) = system.replicated {
-                    inserts.extend(system_replication_inserts(
-                        rewritten_body,
-                        system.name,
-                        replicated,
+                } else {
+                    err(
                         path,
                         source,
-                        &body_map,
-                        f.body.start,
-                    )?);
+                        Span::new(source, mapped, mapped + 1),
+                        "MINT0720",
+                        "multiple assignment to a reactive field is unsupported",
+                        "split it into separate assignments",
+                    )
+                }
+            })?;
+            // Replicated writes: a scalar compares old against new and marks dirty
+            // only when the value changed; a table or an in-place write marks
+            // unconditionally, because the whole value is sent either way and
+            // comparing a table would cost more than sending it (3.2.5).
+            let mut inserts = inserts;
+            if let Some(runtime) = &runtime {
+                let source_locals = file_locals_before(&class, source, f.header.start);
+                for system in runtime.reactive_systems {
+                    if f.params
+                        .iter()
+                        .any(|parameter| parameter.name == system.name)
+                        || source_locals.iter().any(|local| local == system.name)
+                        || field_names
+                            .iter()
+                            .chain(&public_methods)
+                            .chain(&private_methods)
+                            .chain(&static_fields)
+                            .chain(&static_methods)
+                            .any(|member| member == system.name)
+                    {
+                        continue;
+                    }
+                    let system_inserts = crate::body::reactive::instrument_for_root(
+                        rewritten_body,
+                        &system.fields,
+                        &system.enum_fields,
+                        runtime.debug,
+                        system.name,
+                    )
+                    .map_err(|(offset, dynamic)| {
+                        let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
+                        err(
+                            path,
+                            source,
+                            Span::new(source, mapped, mapped + 1),
+                            if dynamic { "MINT0722" } else { "MINT0720" },
+                            "unsupported reactive System assignment",
+                            "use separate named field assignments",
+                        )
+                    })?;
+                    inserts.extend(system_inserts);
+                    if let Some(replicated) = system.replicated {
+                        inserts.extend(system_replication_inserts(
+                            rewritten_body,
+                            system.name,
+                            replicated,
+                            path,
+                            source,
+                            &body_map,
+                            f.body.start,
+                        )?);
+                    }
                 }
             }
-        }
-        if let Some(replicated) = runtime.as_ref().and_then(|runtime| runtime.replicated) {
-            let names: Vec<String> = replicated
-                .fields
-                .iter()
-                .map(|field| field.name.clone())
-                .collect();
-            // `replicate(f)` is the escape hatch for writes the compiler cannot
-            // see. It is recognized here, where the field list is known, so a
-            // misuse is a diagnostic rather than a call to a name that happens
-            // to exist (3.2.11).
-            let (marks, misuse) = crate::body::replication::explicit_marks(rewritten_body, &names);
-            if let Some(offset) = misuse {
-                let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
-                return Err(err(
-                    path,
-                    source,
-                    Span::new(source, mapped, mapped + 1),
-                    "MINT1208",
-                    "`replicate(...)` takes one replicated field of this class",
-                    "write `replicate(loot)` with a field declared `@replicated` in this class",
-                ));
-            }
-            for (field, start, end) in marks {
-                let Some(known) = replicated.fields.iter().find(|f| f.name == field) else {
-                    continue;
-                };
-                // Replace the intrinsic with the mark it stands for. The ranges
-                // come from the same rewritten body, so an insertion at `start`
-                // and `end` keeps every later line number intact.
-                // Replace the whole call. The span is exact, so the statement
-                // becomes the mark with no wrapper and no stray `end`.
-                inserts.push(crate::body::reactive::Insertion {
-                    offset: start,
-                    text: format!("do __rmark(self, {}) end", known.index),
-                    // The replaced range is consumed, which no other insertion
-                    // does; `end` carries it so the loop can skip the original.
-                    replace_end: Some(end),
-                });
-            }
-            let writes = crate::body::replication::collect(rewritten_body, &names);
-            if let Some(write) = writes.iter().find(|write| write.multiple) {
-                let mapped = body_map.get(write.start).copied().unwrap_or(f.body.start);
-                return Err(err(
-                    path,
-                    source,
-                    Span::new(source, mapped, mapped + 1),
-                    "MINT1207",
-                    "multiple assignment to a replicated field is unsupported",
-                    "split it into separate assignments so the client can be told which field changed",
-                ));
-            }
-            let mut unique = 0usize;
-            for write in writes {
-                let Some(field) = replicated
+            if let Some(replicated) = runtime.as_ref().and_then(|runtime| runtime.replicated) {
+                let names: Vec<String> = replicated
                     .fields
                     .iter()
-                    .find(|field| field.name == write.field)
-                else {
-                    continue;
-                };
-                let bit = field.index;
-                if write.form == crate::body::replication::WriteForm::Direct {
-                    // `do local __rold = self.f; <stmt>; if self.f ~= __rold
-                    // then __rmark(self, bit) end end` — the same shape the
-                    // reactive insertion uses, so both stay line-preserving.
-                    unique += 1;
-                    let old = format!("__rold{unique}");
+                    .map(|field| field.name.clone())
+                    .collect();
+                // `replicate(f)` is the escape hatch for writes the compiler cannot
+                // see. It is recognized here, where the field list is known, so a
+                // misuse is a diagnostic rather than a call to a name that happens
+                // to exist (3.2.11).
+                let (marks, misuse) =
+                    crate::body::replication::explicit_marks(rewritten_body, &names);
+                if let Some(offset) = misuse {
+                    let mapped = body_map.get(offset).copied().unwrap_or(f.body.start);
+                    return Err(err(
+                        path,
+                        source,
+                        Span::new(source, mapped, mapped + 1),
+                        "MINT1208",
+                        "`replicate(...)` takes one replicated field of this class",
+                        "write `replicate(loot)` with a field declared `@replicated` in this class",
+                    ));
+                }
+                for (field, start, end) in marks {
+                    let Some(known) = replicated.fields.iter().find(|f| f.name == field) else {
+                        continue;
+                    };
+                    // Replace the intrinsic with the mark it stands for. The ranges
+                    // come from the same rewritten body, so an insertion at `start`
+                    // and `end` keeps every later line number intact.
+                    // Replace the whole call. The span is exact, so the statement
+                    // becomes the mark with no wrapper and no stray `end`.
                     inserts.push(crate::body::reactive::Insertion {
-                        offset: write.start,
-                        text: format!("do local {} = self.{}; ", old, write.field),
-                        replace_end: None,
+                        offset: start,
+                        text: format!("do __rmark(self, {}) end", known.index),
+                        // The replaced range is consumed, which no other insertion
+                        // does; `end` carries it so the loop can skip the original.
+                        replace_end: Some(end),
                     });
-                    inserts.push(crate::body::reactive::Insertion {
-                        offset: write.end,
-                        text: format!(
-                            "; if self.{field} ~= {old} then __rmark(self, {bit}) end end",
-                            field = write.field
-                        ),
-                        replace_end: None,
-                    });
-                } else {
-                    // In-place writes and mutating calls cannot be compared by
-                    // value: the field is still the same table.
-                    inserts.push(crate::body::reactive::Insertion {
-                        offset: write.start,
-                        text: format!("do __rmark(self, {bit}) end; "),
-                        replace_end: None,
-                    });
+                }
+                let writes = crate::body::replication::collect(rewritten_body, &names);
+                if let Some(write) = writes.iter().find(|write| write.multiple) {
+                    let mapped = body_map.get(write.start).copied().unwrap_or(f.body.start);
+                    return Err(err(
+                        path,
+                        source,
+                        Span::new(source, mapped, mapped + 1),
+                        "MINT1207",
+                        "multiple assignment to a replicated field is unsupported",
+                        "split it into separate assignments so the client can be told which field changed",
+                    ));
+                }
+                let mut unique = 0usize;
+                for write in writes {
+                    let Some(field) = replicated
+                        .fields
+                        .iter()
+                        .find(|field| field.name == write.field)
+                    else {
+                        continue;
+                    };
+                    let bit = field.index;
+                    if write.form == crate::body::replication::WriteForm::Direct {
+                        // `do local __rold = self.f; <stmt>; if self.f ~= __rold
+                        // then __rmark(self, bit) end end` — the same shape the
+                        // reactive insertion uses, so both stay line-preserving.
+                        unique += 1;
+                        let old = format!("__rold{unique}");
+                        inserts.push(crate::body::reactive::Insertion {
+                            offset: write.start,
+                            text: format!("do local {} = self.{}; ", old, write.field),
+                            replace_end: None,
+                        });
+                        inserts.push(crate::body::reactive::Insertion {
+                            offset: write.end,
+                            text: format!(
+                                "; if self.{field} ~= {old} then __rmark(self, {bit}) end end",
+                                field = write.field
+                            ),
+                            replace_end: None,
+                        });
+                    } else {
+                        // In-place writes and mutating calls cannot be compared by
+                        // value: the field is still the same table.
+                        inserts.push(crate::body::reactive::Insertion {
+                            offset: write.start,
+                            text: format!("do __rmark(self, {bit}) end; "),
+                            replace_end: None,
+                        });
+                    }
                 }
             }
-        }
-        // Insertions come from two passes (reactive and replication), so the
-        // order is not guaranteed. Sorting by offset — with a replacement ahead
-        // of anything else at the same offset — is what makes the reverse walk
-        // below keep earlier offsets valid.
-        sort_instrumentation(&mut inserts);
-        let mut body_text = rewritten_body.to_owned();
-        for insert in inserts.iter().rev() {
-            let mapped = body_map.get(insert.offset).copied().unwrap_or(f.body.end);
-            match insert.replace_end {
-                Some(end) => {
-                    body_text.replace_range(insert.offset..end, &insert.text);
-                    body_map.splice(
-                        insert.offset..end,
-                        std::iter::repeat_n(mapped, insert.text.len()),
-                    );
-                }
-                None => {
-                    body_text.insert_str(insert.offset, &insert.text);
-                    body_map.splice(
-                        insert.offset..insert.offset,
-                        std::iter::repeat_n(mapped, insert.text.len()),
-                    );
+            // Insertions come from two passes (reactive and replication), so the
+            // order is not guaranteed. Sorting by offset — with a replacement ahead
+            // of anything else at the same offset — is what makes the reverse walk
+            // below keep earlier offsets valid.
+            sort_instrumentation(&mut inserts);
+            let mut body_text = rewritten_body.to_owned();
+            for insert in inserts.iter().rev() {
+                let mapped = body_map.get(insert.offset).copied().unwrap_or(f.body.end);
+                match insert.replace_end {
+                    Some(end) => {
+                        body_text.replace_range(insert.offset..end, &insert.text);
+                        body_map.splice(
+                            insert.offset..end,
+                            std::iter::repeat_n(mapped, insert.text.len()),
+                        );
+                    }
+                    None => {
+                        body_text.insert_str(insert.offset, &insert.text);
+                        body_map.splice(
+                            insert.offset..insert.offset,
+                            std::iter::repeat_n(mapped, insert.text.len()),
+                        );
+                    }
                 }
             }
-        }
-        edits.push(Edit {
-            start: f.body.start,
-            end: f.body.end,
-            text: body_text,
-            mapping: Some(body_map),
-        });
-        let params = signature_decl(&effective_params);
-        let comma = if params.is_empty() { "" } else { ", " };
-        let ret = f
-            .returns
-            .as_ref()
-            .map(|s| format!(": {s}"))
-            .unwrap_or_default();
-        let mut defaults = String::new();
-        let mut search_offset = 0;
-        for (i, p) in f.params.iter().enumerate() {
-            if let Some(value) = &p.default {
-                let header = &source[f.header.clone()];
-                let found = header[search_offset..]
-                    .find(value)
-                    .map(|n| n + search_offset)
-                    .unwrap_or(0);
-                search_offset = found + value.len();
-                let base = f.header.start + found;
-                let resolved = resolve_expression(path, source, base, f.line, value, &context)?;
-                let arg = argument_name(&f.params, i);
-                let ty = p.type_name.as_deref().unwrap_or("any");
-                defaults.push_str(&format!(
+            edits.push(Edit {
+                start: f.body.start,
+                end: f.body.end,
+                text: body_text,
+                mapping: Some(body_map),
+            });
+            let params = signature_decl(&effective_params);
+            let comma = if params.is_empty() { "" } else { ", " };
+            let ret = f
+                .returns
+                .as_ref()
+                .map(|s| format!(": {s}"))
+                .unwrap_or_default();
+            let mut defaults = String::new();
+            let mut search_offset = 0;
+            for (i, p) in f.params.iter().enumerate() {
+                if let Some(value) = &p.default {
+                    let header = &source[f.header.clone()];
+                    let found = header[search_offset..]
+                        .find(value)
+                        .map(|n| n + search_offset)
+                        .unwrap_or(0);
+                    search_offset = found + value.len();
+                    let base = f.header.start + found;
+                    let resolved = resolve_expression(path, source, base, f.line, value, &context)?;
+                    let arg = argument_name(&f.params, i);
+                    let ty = p.type_name.as_deref().unwrap_or("any");
+                    defaults.push_str(&format!(
                     " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
                     p.name
                 ));
-            }
-        }
-        let mut signature = if let Some(method) = handler_name {
-            if crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::Phase) {
-                format!("function {name}.{method}({params}){ret}{defaults}")
-            } else {
-                format!(
-                    "function {name}.{method}(self: {name}Internal{comma}{params}){ret}{defaults}"
-                )
-            }
-        } else {
-            match f.kind {
-                MethodKind::Private => format!(
-                    "function {}(self: {name}Internal{comma}{params}){ret}{defaults}",
-                    f.name
-                ),
-                MethodKind::Static => {
-                    format!("function {name}.{}({params}){ret}{defaults}", f.name)
                 }
-                MethodKind::Public | MethodKind::Override => format!(
-                    "function {name}.{}(self: {name}Internal{comma}{params}){ret}{defaults}",
-                    f.name
-                ),
             }
-        };
-        if runtime.is_some() && !f.handler && f.name == "_destroy" {
-            signature.push_str(&format!(" if rawget(self :: any, \"__destroying\") and (getmetatable(self :: any) :: any)._destroy ~= {name}._destroy then rawset(self :: any, \"__parentDestroyCalled\", true) end;"));
+            let mut signature = if let Some(method) = handler_name {
+                if crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::Phase) {
+                    format!("function {name}.{method}({params}){ret}{defaults}")
+                } else {
+                    format!(
+                        "function {name}.{method}(self: {name}Internal{comma}{params}){ret}{defaults}"
+                    )
+                }
+            } else {
+                match f.kind {
+                    MethodKind::Private => format!(
+                        "function {}(self: {name}Internal{comma}{params}){ret}{defaults}",
+                        f.name
+                    ),
+                    MethodKind::Static => {
+                        format!("function {name}.{}({params}){ret}{defaults}", f.name)
+                    }
+                    MethodKind::Public | MethodKind::Override => format!(
+                        "function {name}.{}(self: {name}Internal{comma}{params}){ret}{defaults}",
+                        f.name
+                    ),
+                }
+            };
+            if runtime.is_some() && !f.handler && f.name == "_destroy" {
+                signature.push_str(&format!(" if rawget(self :: any, \"__destroying\") and (getmetatable(self :: any) :: any)._destroy ~= {name}._destroy then rawset(self :: any, \"__parentDestroyCalled\", true) end;"));
+            }
+            edits.push(Edit {
+                start: f.header.start,
+                end: f.header.end,
+                text: signature,
+                mapping: None,
+            });
+            Ok(())
+        })();
+        if let Err(errors) = outcome {
+            function_errors.extend(errors);
         }
-        edits.push(Edit {
-            start: f.header.start,
-            end: f.header.end,
-            text: signature,
-            mapping: None,
-        });
+    }
+    if !function_errors.0.is_empty() {
+        return Err(function_errors);
     }
     edits.sort_by_key(|e| e.start);
     if edits.windows(2).any(|w| w[0].end > w[1].start) {
@@ -3877,6 +3905,48 @@ mod tests {
         assert!(output.contains("if __mint_match_0 == State.Idle then"));
         assert!(full_moon::parse(&output).is_ok());
     }
+    /// Round 7.1 M3: a file used to report the errors of its first broken
+    /// function only. Functions are compiled one by one and an error in one
+    /// says nothing about the next, so each reports its own.
+    #[test]
+    fn every_function_reports_its_own_errors() {
+        let places = |source: &str| -> Vec<(&'static str, usize, usize)> {
+            let errors = compile(Path::new("A.mint"), source, Some(Side::Shared))
+                .unwrap_err()
+                .normalized();
+            errors
+                .0
+                .iter()
+                .map(|error| (error.code, error.span.line, error.span.column))
+                .collect()
+        };
+        // Two unknown names in two functions, one more in the first, and a
+        // body that does not parse in a third.
+        let source = "var hp := 1\nfunc One()\n print(first)\n print(second)\nend\nfunc Fine()\n print(hp)\nend\nfunc Two()\n print(third)\nend\nfunc Three()\n local x = +\nend\n";
+        assert_eq!(
+            places(source),
+            [
+                ("MINT0320", 3, 8),
+                ("MINT0320", 4, 8),
+                ("MINT0320", 10, 8),
+                ("MINT0301", 13, 10),
+            ]
+        );
+        // Negative controls. One broken function among good ones gives one
+        // error: the good ones add none, before it or after it.
+        let source = "var hp := 1\nfunc Fine()\n print(hp)\nend\nfunc Two()\n print(third)\nend\nfunc Also()\n hp += 1\nend\n";
+        assert_eq!(places(source), [("MINT0320", 6, 8)]);
+        // The same name unknown in two functions is two errors, not one.
+        let source = "func One()\n print(gone)\nend\nfunc Two()\n print(gone)\nend\n";
+        assert_eq!(places(source), [("MINT0320", 2, 8), ("MINT0320", 5, 8)]);
+        // Nothing is generated from the functions that were fine.
+        assert!(compile(Path::new("A.mint"), source, Some(Side::Shared)).is_err());
+        // And with every function fine, the file compiles as before.
+        let source = "var hp := 1\nfunc One()\n print(hp)\nend\nfunc Two()\n hp += 1\nend\n";
+        let (output, _) = compile(Path::new("A.mint"), source, Some(Side::Shared)).unwrap();
+        assert!(full_moon::parse(&output).is_ok());
+    }
+
     #[test]
     fn unknown_names_and_parser_gate_have_distinct_codes_and_source_positions() {
         let source = "var hp := 1\nfunc Damage()\n print(hpp)\nend\n";

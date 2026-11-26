@@ -57,6 +57,72 @@ fn word_at(line: &str, column: usize) -> Option<(usize, String)> {
     Some((start + 1, chars[start..end].iter().collect()))
 }
 
+/// The names of the first parameter list after the word `keyword` on a
+/// line, each with the 1-based column where it starts. A name inside a
+/// parameter's type (`callback: (value: number) -> ()`) is not a parameter.
+fn parameter_names(line: &str, keyword: &str) -> Vec<(usize, String)> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut at = 0;
+    let mut found = false;
+    while at < chars.len() && chars[at] != '(' {
+        if is_word(chars[at]) {
+            let start = at;
+            while at < chars.len() && is_word(chars[at]) {
+                at += 1;
+            }
+            if chars[start..at].iter().collect::<String>() == keyword {
+                found = true;
+                break;
+            }
+        } else {
+            at += 1;
+        }
+    }
+    if !found {
+        return Vec::new();
+    }
+    while at < chars.len() && chars[at] != '(' {
+        at += 1;
+    }
+    let mut names = Vec::new();
+    let mut depth = 0usize;
+    let mut expecting = false;
+    while at < chars.len() {
+        let ch = chars[at];
+        if depth == 1 && expecting && is_word(ch) && !ch.is_ascii_digit() {
+            let start = at;
+            while at < chars.len() && is_word(chars[at]) {
+                at += 1;
+            }
+            names.push((start + 1, chars[start..at].iter().collect()));
+            expecting = false;
+            continue;
+        }
+        match ch {
+            // `->` in a function type is not a closing bracket.
+            '-' if chars.get(at + 1) == Some(&'>') => {
+                at += 1;
+                expecting = false;
+            }
+            '(' | '{' | '[' | '<' => {
+                depth += 1;
+                expecting = depth == 1;
+            }
+            ')' | '}' | ']' | '>' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    break;
+                }
+            }
+            ',' if depth == 1 => expecting = true,
+            ch if ch.is_whitespace() => {}
+            _ => expecting = false,
+        }
+        at += 1;
+    }
+    names
+}
+
 impl<'a> Pair<'a> {
     pub fn new(map: &'a SourceMap, source: &'a str, generated: &'a str) -> Self {
         Self {
@@ -157,6 +223,32 @@ impl<'a> Pair<'a> {
         }
         None
     }
+
+    /// The generated position of a parameter name on a `func` line.
+    ///
+    /// The signature is rewritten (`func Heal(amount: number)` becomes
+    /// `function Hero.Heal(self: Hero, amount: number)`), so its columns are
+    /// not in the map. A parameter keeps its name, and a name is declared
+    /// once in a parameter list, so the name finds it: the answer is given
+    /// only when the name is a parameter exactly once on both lines.
+    pub fn parameter_to_generated(&self, line: usize, column: usize) -> Option<(usize, usize)> {
+        if line == 0 || column == 0 || line > self.map.line_count {
+            return None;
+        }
+        let here = parameter_names(self.source_line(line), "func");
+        let (start, name) = here
+            .iter()
+            .find(|(start, name)| column >= *start && column < start + name.chars().count())?;
+        let there = parameter_names(self.generated_line(line), "function");
+        let once = |list: &[(usize, String)]| {
+            let mut same = list.iter().filter(|(_, other)| other == name);
+            let first = same.next().map(|(at, _)| *at);
+            first.filter(|_| same.next().is_none())
+        };
+        once(&here)?;
+        let generated = once(&there)?;
+        Some((line, generated + (column - start)))
+    }
 }
 
 #[cfg(test)]
@@ -168,11 +260,129 @@ mod tests {
     const SOURCE: &str = "className Hero\nvar hp: number = 1\nvar name: string = \"é\"\nfunc Heal(amount: number): number\n    hp += amount\n    local text = name .. tostring(hp)\n    return hp\nend\n";
 
     fn compiled() -> (SourceMap, String) {
+        compile(SOURCE)
+    }
+
+    fn compile(source: &str) -> (SourceMap, String) {
         let (output, class, offsets) =
-            codegen::compile_mapped(Path::new("Hero.mint"), SOURCE, Some(Side::Shared)).unwrap();
+            codegen::compile_mapped(Path::new("Hero.mint"), source, Some(Side::Shared)).unwrap();
         let map =
-            SourceMap::from_offsets("src/Hero.mint".into(), SOURCE, &output, &offsets, &class);
+            SourceMap::from_offsets("src/Hero.mint".into(), source, &output, &offsets, &class);
         (map, output)
+    }
+
+    #[test]
+    fn a_parameter_on_the_func_line_maps_to_the_generated_signature() {
+        const SIGNATURES: &str = "className Hero\nvar hp: number = 1\nfunc Heal(amount: number, each: (amount: number) -> number, last: number = 5): number\n    return hp + each(amount)\nend\nstatic func Make(count: number): number\n    return count\nend\n";
+        let (map, output) = compile(SIGNATURES);
+        let pair = Pair::new(&map, SIGNATURES, &output);
+        let heal = pair.source_line(3);
+        let generated = pair.generated_line(3);
+        assert!(generated.contains("function Hero.Heal(self"), "{generated}");
+        // The map alone does not place a signature.
+        let amount = column_of(heal, "amount");
+        assert_eq!(pair.to_generated(3, amount), None);
+        // Every character of the two parameter names.
+        for (name, start) in [("amount", amount), ("each", column_of(heal, "each"))] {
+            for into in 0..name.chars().count() {
+                let (line, column) = pair
+                    .parameter_to_generated(3, start + into)
+                    .unwrap_or_else(|| panic!("{name}+{into} does not map; output: {generated}"));
+                assert_eq!(line, 3);
+                assert_eq!(
+                    generated.chars().nth(column - 1),
+                    name.chars().nth(into),
+                    "{name}+{into}"
+                );
+                let before: String = generated.chars().take(column - 1 - into).collect();
+                assert!(
+                    before.ends_with(", "),
+                    "a parameter of the list: {before:?}"
+                );
+            }
+        }
+        // A static function has no `self` in front.
+        let make = pair.source_line(6);
+        let (_, column) = pair
+            .parameter_to_generated(6, column_of(make, "count"))
+            .unwrap();
+        assert_eq!(
+            pair.generated_line(6)
+                .chars()
+                .skip(column - 1)
+                .take(5)
+                .collect::<String>(),
+            "count"
+        );
+
+        // Negative controls: everything else on the line stays unmapped.
+        let inner = heal.rfind("amount").unwrap();
+        let inner = heal[..inner].chars().count() + 1;
+        assert_ne!(inner, amount);
+        for (what, column) in [
+            ("the keyword", column_of(heal, "func")),
+            ("the function's name", column_of(heal, "Heal")),
+            ("a parameter's type", column_of(heal, "number")),
+            ("a name inside a parameter's type", inner),
+            ("the opening bracket", column_of(heal, "(")),
+            // It is `__mint_arg_2` in the generated list, and a local after it.
+            ("a parameter with a default value", column_of(heal, "last")),
+            ("just past the name", amount + "amount".len()),
+        ] {
+            assert_eq!(pair.parameter_to_generated(3, column), None, "{what}");
+        }
+        // Not a `func` line.
+        for line in [1, 2, 4, 5, 0, 400] {
+            for column in 0..40 {
+                assert_eq!(
+                    pair.parameter_to_generated(line, column),
+                    None,
+                    "{line}:{column}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn parameter_names_are_the_top_level_names_of_the_first_list() {
+        let names = |line: &str, keyword: &str| -> Vec<String> {
+            parameter_names(line, keyword)
+                .into_iter()
+                .map(|(_, name)| name)
+                .collect()
+        };
+        assert_eq!(
+            names(
+                "func A(x: number, y: {a: number}, z: Map<string, number>)",
+                "func"
+            ),
+            ["x", "y", "z"]
+        );
+        assert_eq!(names("private static func A(x, y)", "func"), ["x", "y"]);
+        assert_eq!(names("func A()", "func"), Vec::<String>::new());
+        assert_eq!(
+            names(
+                "func A(callback: (value: number) -> (), last: boolean)",
+                "func"
+            ),
+            ["callback", "last"]
+        );
+        assert_eq!(
+            names(
+                "function Hero.A(self: Hero, x: number): (number, string)",
+                "function"
+            ),
+            ["self", "x"]
+        );
+        assert_eq!(names("local x = call(a, b)", "func"), Vec::<String>::new());
+        assert_eq!(names("call(func, b)", "func"), Vec::<String>::new());
+        assert_eq!(names("func A(x: number", "func"), ["x"]);
+        assert_eq!(names("func A(...: any)", "func"), Vec::<String>::new());
+        assert_eq!(names("", "func"), Vec::<String>::new());
+        assert_eq!(
+            parameter_names("func A(é: number, b: number)", "func"),
+            [(8, "é".to_owned()), (19, "b".to_owned())]
+        );
     }
 
     fn column_of(line: &str, needle: &str) -> usize {

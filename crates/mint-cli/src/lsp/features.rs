@@ -500,7 +500,10 @@ impl Server {
             return Err(fallback);
         };
         let pair = Pair::new(&map, &source.text, generated);
-        let Some((line, column)) = pair.to_generated(at.line, at.column) else {
+        let Some((line, column)) = pair
+            .to_generated(at.line, at.column)
+            .or_else(|| pair.parameter_to_generated(at.line, at.column))
+        else {
             return Err(fallback);
         };
         proxy.forward(

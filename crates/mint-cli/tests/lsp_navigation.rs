@@ -143,6 +143,217 @@ fn hover_inside_a_body_is_answered_by_luau_lsp_with_the_range_mapped_back() {
     assert_eq!(stage.client.shutdown(), 0);
 }
 
+/// Round 7.1 M3. A keyword has no type; luau-lsp answers for the syntax
+/// around it (the enclosing function for `return` and `end`), so the server
+/// does not ask.
+#[test]
+fn hover_on_a_keyword_answers_nothing_and_asks_nobody() {
+    const WORDS: &str = "className Words\n\nvar hp: number = 1\n\nfunc Run(limit: number): number\n    local total = 0\n    for index = 1, limit do\n        if index > hp and not (index == 3) then\n            total += index\n        elseif index == 2 or index == 4 then\n            continue\n        else\n            break\n        end\n    end\n    while total > 100 do\n        total -= 1\n    end\n    repeat\n        total += 1\n    until total > 3\n    local function Inner(): number\n        return total\n    end\n    local returned = Inner()\n    local ending = returned\n    return ending\nend\n";
+    let fake = fake_luau_lsp();
+    let project = TempProject::new(
+        "nav-keyword",
+        &format!("analyzer = {}\n", fake.display()),
+        &[("Words.mint", WORDS)],
+    );
+    build(&project.0);
+    let log = project.0.join("fake.log");
+    let mut client = Client::start_with(&[("FAKE_LUAU_LOG", log.to_str().unwrap())]);
+    client.initialize(
+        json!({}),
+        json!({"debounceMs": 20, "rojo": fake.display().to_string()}),
+    );
+    let words = project.path("Words.mint");
+    client.open(&words, WORDS);
+    client.settle();
+    assert!(client.all_codes().is_empty(), "{:?}", client.all_codes());
+
+    // Every keyword of a body, at its first, middle and last character and
+    // just past it.
+    let mut asked = 0;
+    for (line, word) in [
+        ("local total = 0", "local"),
+        ("for index = 1, limit do", "for"),
+        ("for index = 1, limit do", "do"),
+        ("if index > hp and not", "if"),
+        ("if index > hp and not", "and"),
+        ("if index > hp and not", "not"),
+        ("if index > hp and not (index == 3) then", "then"),
+        ("elseif index == 2 or index == 4 then", "elseif"),
+        ("elseif index == 2 or index == 4 then", "or"),
+        ("            continue", "continue"),
+        ("        else", "else"),
+        ("            break", "break"),
+        ("        end", "end"),
+        ("while total > 100 do", "while"),
+        ("    repeat", "repeat"),
+        ("until total > 3", "until"),
+        ("local function Inner(): number", "function"),
+        ("        return total", "return"),
+        ("    return ending", "return"),
+    ] {
+        for into in [0, word.len() / 2, word.len() - 1, word.len()] {
+            let hover = ask(
+                &mut client,
+                "textDocument/hover",
+                &words,
+                position(WORDS, line, word, into),
+            );
+            assert!(hover.is_null(), "`{word}`+{into} in {line:?}: {hover}");
+            asked += 1;
+        }
+    }
+    // The last line of the file: the `end` of the function.
+    let last = WORDS.lines().count() - 1;
+    let hover = ask(
+        &mut client,
+        "textDocument/hover",
+        &words,
+        json!({"line": last, "character": 1}),
+    );
+    assert!(hover.is_null(), "the function's `end`: {hover}");
+    assert!(asked > 70);
+    assert_eq!(
+        forwarded(&log, "textDocument/hover"),
+        0,
+        "luau-lsp was not asked"
+    );
+
+    // Negative controls: names next to keywords, and names that only
+    // contain or resemble one, are still answered.
+    for (line, word, into) in [
+        ("local total = 0", "total", 0),
+        ("for index = 1, limit do", "index", 2),
+        ("for index = 1, limit do", "limit", 4),
+        ("        return total", "total", 0),
+        ("local returned = Inner()", "returned", 3),
+        ("local ending = returned", "ending", 1),
+        ("    return ending", "ending", 5),
+        ("local returned = Inner()", "Inner", 0),
+    ] {
+        let hover = ask(
+            &mut client,
+            "textDocument/hover",
+            &words,
+            position(WORDS, line, word, into),
+        );
+        assert_eq!(
+            hover["contents"]["value"],
+            format!("fake: {word}"),
+            "`{word}` in {line:?}: {hover}"
+        );
+    }
+    assert_eq!(forwarded(&log, "textDocument/hover"), 8);
+    assert_eq!(client.shutdown(), 0);
+}
+
+/// Round 7.1 M3. A `func` line is rewritten, so the map has no columns for
+/// it; a parameter is found in the generated signature by its name.
+#[test]
+fn hover_on_a_parameter_in_the_func_line_is_answered_by_luau_lsp() {
+    let mut stage = stage("nav-parameter");
+    for into in [0, 3, 5] {
+        let hover = ask(
+            &mut stage.client,
+            "textDocument/hover",
+            &stage.hero,
+            position(HERO, "func Damage(amount: number)", "amount", into),
+        );
+        assert_eq!(
+            hover["contents"]["value"], "fake: amount",
+            "+{into}: {hover}"
+        );
+        // The range luau-lsp gives is in the rewritten line; it is dropped
+        // rather than guessed, and the editor uses the word at the cursor.
+        assert!(hover.get("range").is_none(), "{hover}");
+    }
+    // What luau-lsp was asked: the parameter in the generated signature.
+    let sent = fake_log(&stage.log);
+    let asked: Vec<&Value> = sent
+        .iter()
+        .filter(|message| message["method"] == "textDocument/hover")
+        .collect();
+    assert_eq!(asked.len(), 3);
+    let generated = std::fs::read_to_string(stage.project.0.join("out/server/Hero.luau")).unwrap();
+    let line = generated
+        .lines()
+        .position(|line| line.starts_with("function Hero.Damage("))
+        .unwrap();
+    let content = generated.lines().nth(line).unwrap();
+    assert_eq!(
+        asked[0]["params"]["position"],
+        json!({"line": line, "character": content.find("amount").unwrap()}),
+        "{content}"
+    );
+    // The source line and the generated line have the same number.
+    assert_eq!(
+        line,
+        HERO.lines()
+            .position(|line| line.starts_with("func Damage("))
+            .unwrap()
+    );
+
+    // Negative controls on the same line and on the other signature.
+    for (line, word, why) in [
+        ("func Damage(amount: number)", "func", "the keyword"),
+        (
+            "func Damage(amount: number)",
+            "Damage",
+            "the function's name",
+        ),
+        (
+            "func Damage(amount: number)",
+            "number",
+            "the parameter's type",
+        ),
+        (
+            "static func Make(): Hero",
+            "Make",
+            "a function without parameters",
+        ),
+        (
+            "signal Died(reason: string)",
+            "reason",
+            "a signal's parameter is not a func parameter",
+        ),
+    ] {
+        let hover = ask(
+            &mut stage.client,
+            "textDocument/hover",
+            &stage.hero,
+            position(HERO, line, word, 1),
+        );
+        assert!(hover.is_null(), "{why}: {hover}");
+    }
+    assert_eq!(forwarded(&stage.log, "textDocument/hover"), 3);
+
+    // Go to definition on the parameter is forwarded the same way. The
+    // stand-in answers nothing for a declaration asked about itself, and the
+    // server passes that on; it does not make up a place.
+    let definition = ask(
+        &mut stage.client,
+        "textDocument/definition",
+        &stage.hero,
+        position(HERO, "func Damage(amount: number)", "amount", 2),
+    );
+    assert!(definition.is_null(), "{definition}");
+    assert_eq!(forwarded(&stage.log, "textDocument/definition"), 1);
+    // From the body, the definition of `amount` is the parameter on the
+    // `func` line, as before.
+    let definition = ask(
+        &mut stage.client,
+        "textDocument/definition",
+        &stage.hero,
+        position(HERO, "local left = hp - amount", "amount", 2),
+    );
+    let targets = definition.as_array().cloned().unwrap_or_default();
+    assert_eq!(targets.len(), 1, "{definition}");
+    assert_eq!(
+        targets[0]["range"],
+        word_range(HERO, "func Damage(amount: number)", "amount")
+    );
+    assert_eq!(stage.client.shutdown(), 0);
+}
+
 #[test]
 fn hover_on_text_that_maps_nowhere_answers_nothing_and_asks_nobody() {
     let mut stage = stage("nav-hover-nowhere");
@@ -155,8 +366,13 @@ fn hover_on_text_that_maps_nowhere_answers_nothing_and_asks_nobody() {
         ),
         (
             "func Damage(amount: number)",
-            "amount",
-            "a signature is rewritten",
+            "Damage",
+            "the name in a signature: the line is rewritten",
+        ),
+        (
+            "func Damage(amount: number)",
+            "number",
+            "a type in a signature",
         ),
         (
             "signal Died",

@@ -95,9 +95,9 @@ The extension adds no setting of its own. What the server does with each key is 
 ## Limits
 
 - **No completion.** `mint lsp` does not offer it, so Zed completes only from words in the buffer.
-- **Hover and go-to-definition need luau-lsp and an up-to-date `out/`.** Run `mint build` after adding a file. In the one file tried (`examples/combat/src/shared/Combatant.mint`), hover answered for names inside function bodies and not for a parameter in the `func` line; go-to-definition on a type name in the `func` line worked.
-- **Hover on a keyword such as `if` or `end` shows the type of the enclosing function.** That is what luau-lsp answers for the matching position in the generated Luau.
-- **One file, one compiler error.** For an error that stops compilation (for example an unknown name), the compiler reports the first one in each file. Two broken files show two errors.
+- **Hover and go-to-definition need luau-lsp and an up-to-date `out/`.** Run `mint build` after adding a file. Hover answers for names inside function bodies and for a parameter's name on the `func` line (not for a parameter with a default value, the function's name, or a type on that line); go-to-definition on a type name in the `func` line works. Hover on a keyword (`if`, `end`, `return`, ...) answers nothing.
+- **Errors in declarations: the first one in a file.** Every function reports its own errors, so two unknown names in two functions of one file show as two errors. An error in the declarations (a misspelled keyword such as `clName`, a duplicate member) is reported alone until it is fixed, because no function can be checked without the class's member list.
+- **Type errors are shown for open tabs, and are paused while the project does not compile.** A file whose text has not changed since the project last compiled keeps its type errors. Any other open file shows one information entry on line 1, `type checking is paused: ...`, instead. A single click in the project panel opens a preview tab, which the next click replaces; the replaced file is then closed and its type errors leave the diagnostics list until it is opened again. See [LSP.md](LSP.md#while-the-project-does-not-compile).
 - **Colours depend on the theme.** The extension names 27 kinds of token (keyword, type, property, and so on); a theme that has no colour for a kind leaves it plain.
 - **Indentation of `interface` members.** The extension indents the members of an `interface` like those of an `enum` or `struct`. Three files in this repository write them at the margin; Zed will indent new lines there.
 - **The grammar accepts more than the compiler.** The grammar does not know about line breaks, so some text the compiler rejects is highlighted without any red mark from the grammar (for example a parameter list split over two lines, or a `func` with `...`). The compiler's diagnostic still appears.
@@ -235,7 +235,7 @@ func AddLoot
 Paste back: the list Zed shows, if it differs.
 
 **Z03 The `clName` typo.** In `src/shared/Combatant.mint`, line 2, change `className` to `clName`. Do not save.
-Expected: an error on line 2, `code outside func`, code `MINT0102`. Hovering it shows "possible causes (Mint cannot tell which applies; check each):" and three causes, the third being "a misspelled declaration keyword, or a missing or extra `end` above this line". Undo the change: the error goes away.
+Expected: an error on line 2, `code outside func`, code `MINT0102`. Hovering it shows "possible causes (Mint cannot tell which applies; check each):" and three causes, the third being "a misspelled declaration keyword, or a missing or extra `end` above this line". While the typo is there, line 1 also has an information entry, `type checking is paused: Mint reports 1 error in this project (the first is at src/shared/Combatant.mint:2) ...`. Undo the change: both go away.
 Paste back: the full text of the diagnostic.
 
 **Z04 A type error from luau-lsp.** In the second terminal: `python3 scripts/zed-sitting.py add TypeMismatch`. Open `src/shared/TypeMismatch.mint`.
@@ -282,7 +282,7 @@ Afterwards: `python3 scripts/zed-sitting.py remove BrokenOne` and `python3 scrip
 Paste back: the list in the diagnostics view.
 
 **Z10 Diagnostics for an unsaved buffer.** In `src/shared/TypeMismatch.mint`, line 7, change `hp` to `hpp`. Do not save.
-Expected: within about a second, an error on line 7: `unknown name 'hpp'; did you mean 'hp'?` (`MINT0320`). Undo the change: that error goes away and the type error on line 8 comes back.
+Expected: within about a second, an error on line 7: `unknown name 'hpp'; did you mean 'hp'?` (`MINT0320`). While `hpp` is there, the type error on line 8 is not shown (the changed text has not compiled) and line 1 has the information entry `type checking is paused: Mint reports 1 error in this project (the first is at src/shared/TypeMismatch.mint:7) ...`. Undo the change: the error and the entry go away and the type error on line 8 comes back.
 Paste back: the diagnostic text, and whether it appeared without saving.
 
 ### When you are done

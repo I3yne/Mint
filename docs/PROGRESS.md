@@ -1,7 +1,7 @@
 # Round 7.1 — results of the first Zed sitting
 
 **Branch:** `arena/3fbe49a5-mint-extension` (new for this round; branched from `main` @ 0ae931b, verified == `origin/main` on 2026-11-26; 0ae931b is a merge commit with parents d0c131a and 2e3342c, and the grammar commit b6bbf72 named in `zed/extension.toml` is reachable from it).
-**Resume point:** M2.6 (gate for M2, shared with M3: see "Round 7.1 Deferred / simplified"), then M3.1: apply the keyword, parameter and several-errors changes, each with its tests. After an environment reset run `git fetch origin && git reset --mixed origin/arena/3fbe49a5-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
+**Resume point:** M2.6 and M3.5: one gate for both (`bash scripts/check-all.sh > /tmp/gate-m3.log 2>&1; echo "GATE EXIT $?" >> /tmp/gate-m3.log`), then CI on the pull request, then the results section and the final report. After an environment reset run `git fetch origin && git reset --mixed origin/arena/3fbe49a5-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
 
 Plan: `docs/MINT_ROUND7_1_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone.
 
@@ -45,15 +45,31 @@ Before: 5 of 11 tests pass (A to D and the switched-off control). Now: 11 of 11.
 - [ ] M2.6 Gate; commit; push.
 
 ## R7.1 M3 Server findings from Round 7
-- [ ] M3.1 Hover on a keyword answers nothing (test, negative control).
-- [ ] M3.2 Hover on a parameter in the `func` line: map it, or document why not.
-- [ ] M3.3 Two unknown names in one file: report all independent ones, or document why not.
-- [ ] M3.4 Docs (`docs/LSP.md`, `docs/ZED.md`), Deferred list.
+- [x] M3.1 Hover on a keyword answers nothing (test, negative control).
+- [x] M3.2 Hover on a parameter in the `func` line: map it, or document why not.
+- [x] M3.3 Two unknown names in one file: report all independent ones, or document why not.
+- [x] M3.4 Docs (`docs/LSP.md`, `docs/ZED.md`), Deferred list.
 - [ ] M3.5 Gate; CI; commit; push.
 
-## Round 7.1 Deferred / simplified (agent fills in)
+## Round 7.1 Deferred / simplified
 
-(nothing yet)
+**Simplified**
+
+- **One gate for M2 and M3.** M2 changed documents and scripts, M3 changed Rust; the gate takes about 22 minutes on this machine. M1 had its own gate (exit 0). M2's checks (`python3 scripts/zed_check.py`, 18 checks) were run by themselves before M3 started.
+- **Z07 keeps a rename, done by a script.** The plan offered a `binary.path` setting that names a missing file. That does not show the message under test: with `binary.path` set the extension does not look at `PATH`, and Zed reports its own "cannot start" error. `zed-sitting.py mint off|on` writes the path down before renaming, prints it, and refuses every case that could lose the program (`sitting-mint` check).
+- **pip is a prerequisite of the checks only.** `local-grammar` and `remote-grammar` now work without the Tree-sitter binding, so installing the extension needs no pip. The prerequisites table says what needs it.
+- **Counts: the table of checks only.** `update-docs` writes the ten result lines with counts into `docs/ZED.md`, and the `docs` check compares them. Counts in `docs/PROGRESS.md` are a record of earlier rounds and are not rewritten.
+
+**Deferred, with the reason**
+
+- **Which sequence the owner's Z09 was** (scene F, G or H in the M1 table) is not known; the report does not say which tabs were open when. All three are covered.
+- **The fix for Z09, the `type-checking-paused` entry, the new Z07 steps, hover on a keyword and on a parameter, and two unknown names in one file have not been seen in Zed.** They are tested against the server with scripted sessions (the stand-in luau-lsp in the gate, luau-lsp 1.70.1 through `zed-sitting.py expect`). The owner's re-run is the list in the final report.
+- **A closed file is not type checked** (Round 6, unchanged). In Zed a preview tab closes a file when the next one is clicked; its type errors then leave the diagnostics list until it is opened again. No entry says so, because a closed file has nowhere to show one.
+- **No paused note when luau-lsp is missing or switched off.** That case is said once with a message (Z08), as before.
+- **Hover on a parameter with a default value** answers nothing: the generated signature names it `__mint_arg_N`. So do the function's name and the types on a `func` line.
+- **Errors in declarations stop at the first in a file** (misspelled keyword, duplicate member, malformed parameter): the later steps need the complete member list (D151).
+- **An unknown name in a field's default value** is reported by luau-lsp, not by Mint, so it shows only when the project compiles.
+- Still open from Round 7, untouched here: indentation while typing and theme colours unverified in detail; the wasm build runs only in CI; Zed's packaging tool not run; the grammar accepts more than the compiler (D145); the outline loses the next `func` after some broken lines; `interface` members indented; the private repository needs `local-grammar` and blocks registry publishing; no completion.
 
 ---
 
