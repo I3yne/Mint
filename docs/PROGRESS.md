@@ -1,3 +1,39 @@
+# Round 7.1 — results of the first Zed sitting
+
+**Branch:** `arena/3fbe49a5-mint-extension` (new for this round; branched from `main` @ 0ae931b, verified == `origin/main` on 2026-11-26; 0ae931b is a merge commit with parents d0c131a and 2e3342c, and the grammar commit b6bbf72 named in `zed/extension.toml` is reachable from it).
+**Resume point:** M1.1 (read the rule in the server). After an environment reset run `git fetch origin && git reset --mixed origin/arena/3fbe49a5-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
+
+Plan: `docs/MINT_ROUND7_1_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone.
+
+## R7.1 M1 Z09 root cause
+- [ ] M1.1 Read the rule: how luau-lsp findings are kept, cleared or withheld while the project does not compile (start from `while_mint_reports_an_error_the_last_findings_do_not_point_at_moved_lines`).
+- [ ] M1.2 A test that reproduces Zed's likely sequence; vary one thing at a time (file created while the server runs, `didClose` from a preview tab, `didChangeWatchedFiles`, stale `out/`).
+- [ ] M1.3 Write down what is true, with the test as evidence; decide (intended or bug); DECISIONS.
+- [ ] M1.4 Implement: no silent disappearance of type errors. Regression test and negative control.
+- [ ] M1.5 `scripts/zed-sitting.py expect` and `docs/ZED.md` agree with the server.
+- [ ] M1.6 Gate; commit; push.
+
+## R7.1 M2 Docs and scripts
+- [ ] M2.1 `docs/ZED.md`: Z01..Z10 results; remove the false "never run" claims; keep what is unverified; `zed` and `zeditor`.
+- [ ] M2.2 Z07 safe to repeat (no `mv` of the real program).
+- [ ] M2.3 Prerequisites: python-pip, `scripts/setup-zed-tools.sh`; the script says plainly when pip is missing (tested).
+- [ ] M2.4 `check-all.sh` prints the setup hint when the Python binding is missing (prove it).
+- [ ] M2.5 Counts in the docs generated from the check; a test fails when they differ.
+- [ ] M2.6 Gate; commit; push.
+
+## R7.1 M3 Server findings from Round 7
+- [ ] M3.1 Hover on a keyword answers nothing (test, negative control).
+- [ ] M3.2 Hover on a parameter in the `func` line: map it, or document why not.
+- [ ] M3.3 Two unknown names in one file: report all independent ones, or document why not.
+- [ ] M3.4 Docs (`docs/LSP.md`, `docs/ZED.md`), Deferred list.
+- [ ] M3.5 Gate; CI; commit; push.
+
+## Round 7.1 Deferred / simplified (agent fills in)
+
+(nothing yet)
+
+---
+
 # Round 7 — Zed extension for Mint
 
 **Branch:** `arena/8b0a8b36-mint-extension` (branched from `main` @ f3e8bc6, fast-forwarded to `origin/main` @ d0c131a on 2026-11-26). Pull request 8.
