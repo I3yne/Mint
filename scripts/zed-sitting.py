@@ -8,6 +8,10 @@
     python3 scripts/zed-sitting.py remove NAME [DIR]   take it out again and build
     python3 scripts/zed-sitting.py analyzer off|on [DIR]   point `analyzer` in mint.config at a
                                                    program that does not exist, or back
+    python3 scripts/zed-sitting.py mint off|on [DIR]   take `mint` off PATH by renaming it to
+                                                   `mint.off`, or put it back. Safe to repeat:
+                                                   the path is written down first, printed, and
+                                                   never guessed
 
 `expect` talks to the same `mint lsp` that Zed starts, over the same protocol.
 Its output is what Zed should show; whether Zed shows it is what the sitting
@@ -75,6 +79,10 @@ def mint_binary() -> str:
 
 
 def prepare(directory: Path) -> None:
+    if mint_record(directory).is_file():
+        # `prepare` replaces the directory, and with it the note of where the real `mint` is.
+        sys.exit(f"`mint` is off ({mint_record(directory).read_text(encoding='utf-8').strip()} was renamed). "
+                 "Run `python3 scripts/zed-sitting.py mint on` first.")
     mint = mint_binary()
     if directory.exists():
         # Replace an earlier sitting project, and nothing else.
@@ -385,6 +393,77 @@ def set_analyzer(directory: Path, present: bool) -> None:
     config.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def mint_record(directory: Path) -> Path:
+    """Where `mint off` writes down the program it renamed."""
+    return directory / "sitting" / "mint-path.txt"
+
+
+def hide_mint(directory: Path, hide: bool) -> int:
+    """Z07: take `mint` off PATH, or put it back.
+
+    The program is renamed to `<path>.off`. Its path is written to
+    `sitting/mint-path.txt` before anything is renamed, so `mint on` does not
+    depend on a shell variable. Every case that could lose the program is
+    refused with a message that names the paths.
+    """
+    record = mint_record(directory)
+    if not record.parent.is_dir():
+        sys.exit(f"{directory} is not a sitting project; run `prepare` first")
+    recorded = record.read_text(encoding="utf-8").strip() if record.is_file() else ""
+    if hide:
+        if recorded:
+            hidden = Path(recorded + ".off")
+            state = "is there" if hidden.is_file() else "IS NOT THERE"
+            print(f"mint is already off: {recorded} was renamed to {hidden} ({state}). Nothing done.")
+            print("put it back with: python3 scripts/zed-sitting.py mint on")
+            return 0 if hidden.is_file() else 1
+        found = shutil.which("mint")
+        if not found:
+            print("`mint` is not on PATH, and this script has not renamed one. Nothing done.", file=sys.stderr)
+            return 1
+        path = Path(found).absolute()
+        hidden = Path(str(path) + ".off")
+        if hidden.exists():
+            print(f"{hidden} exists already; refusing to overwrite it. Remove it or put it back by hand, then run this again.", file=sys.stderr)
+            return 1
+        record.write_text(str(path) + "\n", encoding="utf-8")
+        path.rename(hidden)
+        print(f"renamed {path} to {hidden}")
+        other = shutil.which("mint")
+        if other:
+            print(f"NOTE: another `mint` is still on PATH: {other}. Zed will start that one, and Z07 will not show the hint.")
+        print("put it back with: python3 scripts/zed-sitting.py mint on")
+        return 0
+    if not recorded:
+        print("No path is recorded, so there is nothing this script may rename.", file=sys.stderr)
+        found = shutil.which("mint")
+        if found:
+            print(f"`mint` is on PATH: {found}. Nothing to do.", file=sys.stderr)
+            return 0
+        leftovers = [str(Path(folder) / "mint.off") for folder in os.environ.get("PATH", "").split(os.pathsep)
+                     if folder and (Path(folder) / "mint.off").is_file()]
+        for leftover in leftovers:
+            print(f"found {leftover}; if that is your mint, put it back with: mv {leftover} {leftover[:-4]}", file=sys.stderr)
+        if not leftovers:
+            print("No `mint.off` in any PATH directory either. Install mint again: cargo install --path crates/mint-cli --locked", file=sys.stderr)
+        return 1
+    path = Path(recorded)
+    hidden = Path(recorded + ".off")
+    if path.exists():
+        record.unlink()
+        extra = f" {hidden} is still there; remove it if you do not need it." if hidden.exists() else ""
+        print(f"{path} is there already. Nothing renamed.{extra}")
+        return 0
+    if not hidden.is_file():
+        print(f"{hidden} is not there, and neither is {path}. Nothing done; the record is kept in {record}.", file=sys.stderr)
+        print("Install mint again: cargo install --path crates/mint-cli --locked", file=sys.stderr)
+        return 1
+    hidden.rename(path)
+    record.unlink()
+    print(f"renamed {hidden} back to {path}")
+    return 0
+
+
 def add_or_remove(directory: Path, name: str, add: bool) -> int:
     name = name if name.endswith(".mint") else name + ".mint"
     if name not in FILES:
@@ -402,11 +481,11 @@ def add_or_remove(directory: Path, name: str, add: bool) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("prepare", "expect", "add", "remove", "analyzer"):
+    if not argv or argv[0] not in ("prepare", "expect", "add", "remove", "analyzer", "mint"):
         print(__doc__)
         return 2
     command, rest = argv[0], argv[1:]
-    takes_word = command in ("add", "remove", "analyzer")
+    takes_word = command in ("add", "remove", "analyzer", "mint")
     if takes_word and not rest:
         print(__doc__)
         return 2
@@ -417,6 +496,10 @@ def main(argv: list[str]) -> int:
         return 0
     if command == "expect":
         return expect(directory)
+    if command == "mint":
+        if word not in ("on", "off"):
+            sys.exit("mint on|off")
+        return hide_mint(directory, word == "off")
     if command == "analyzer":
         if word not in ("on", "off"):
             sys.exit("analyzer on|off")

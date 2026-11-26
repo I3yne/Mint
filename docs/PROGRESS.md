@@ -1,7 +1,7 @@
 # Round 7.1 — results of the first Zed sitting
 
 **Branch:** `arena/3fbe49a5-mint-extension` (new for this round; branched from `main` @ 0ae931b, verified == `origin/main` on 2026-11-26; 0ae931b is a merge commit with parents d0c131a and 2e3342c, and the grammar commit b6bbf72 named in `zed/extension.toml` is reachable from it).
-**Resume point:** M1.6 (run the gate for M1: `bash scripts/check-all.sh > /tmp/gate-m1.log 2>&1; echo "GATE EXIT $?" >> /tmp/gate-m1.log`), then M2.1. After an environment reset run `git fetch origin && git reset --mixed origin/arena/3fbe49a5-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
+**Resume point:** M2.6 (gate for M2, shared with M3: see "Round 7.1 Deferred / simplified"), then M3.1: apply the keyword, parameter and several-errors changes, each with its tests. After an environment reset run `git fetch origin && git reset --mixed origin/arena/3fbe49a5-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
 
 Plan: `docs/MINT_ROUND7_1_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone.
 
@@ -11,7 +11,7 @@ Plan: `docs/MINT_ROUND7_1_PLAN.md`. One full gate (`scripts/check-all.sh`) per m
 - [x] M1.3 Write down what is true, with the test as evidence; decide (intended or bug); DECISIONS.
 - [x] M1.4 Implement: no silent disappearance of type errors. Regression test and negative control.
 - [x] M1.5 `scripts/zed-sitting.py expect` and `docs/ZED.md` agree with the server.
-- [ ] M1.6 Gate; commit; push.
+- [x] M1.6 Gate; commit; push.
 
 ### M1 result
 
@@ -37,11 +37,11 @@ Before: 5 of 11 tests pass (A to D and the switched-off control). Now: 11 of 11.
 **Verdict.** Part bug, part intended. Bug (fixed): a file opened while the project was broken was never given to luau-lsp, although the last compiled check had its generated code. Intended (now said): no type errors where there is no compiled text to check; the file then carries the information diagnostic.
 
 ## R7.1 M2 Docs and scripts
-- [ ] M2.1 `docs/ZED.md`: Z01..Z10 results; remove the false "never run" claims; keep what is unverified; `zed` and `zeditor`.
-- [ ] M2.2 Z07 safe to repeat (no `mv` of the real program).
-- [ ] M2.3 Prerequisites: python-pip, `scripts/setup-zed-tools.sh`; the script says plainly when pip is missing (tested).
-- [ ] M2.4 `check-all.sh` prints the setup hint when the Python binding is missing (prove it).
-- [ ] M2.5 Counts in the docs generated from the check; a test fails when they differ.
+- [x] M2.1 `docs/ZED.md`: Z01..Z10 results; remove the false "never run" claims; keep what is unverified; `zed` and `zeditor`.
+- [x] M2.2 Z07 safe to repeat (no `mv` of the real program).
+- [x] M2.3 Prerequisites: python-pip, `scripts/setup-zed-tools.sh`; the script says plainly when pip is missing (tested).
+- [x] M2.4 `check-all.sh` prints the setup hint when the Python binding is missing (prove it).
+- [x] M2.5 Counts in the docs generated from the check; a test fails when they differ.
 - [ ] M2.6 Gate; commit; push.
 
 ## R7.1 M3 Server findings from Round 7
