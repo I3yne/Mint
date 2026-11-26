@@ -47,6 +47,49 @@ fn is_word(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
+/// Words of the language that are never a name. `true`, `false` and `nil`
+/// are values and keep their hover; `type`, `export`, `typeof` and
+/// `continue` can be names and are judged by where they stand.
+const KEYWORDS: [&str; 18] = [
+    "and", "break", "do", "else", "elseif", "end", "for", "function", "if", "in", "local", "not",
+    "or", "repeat", "return", "then", "until", "while",
+];
+
+/// Whether the word at a column is a keyword there.
+fn is_keyword_at(line: &str, column: usize) -> bool {
+    let Some((word, start, qualifier)) = word_and_qualifier(line, column) else {
+        return false;
+    };
+    if qualifier.is_some() {
+        return false;
+    }
+    if KEYWORDS.contains(&word.as_str()) {
+        return true;
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let before: String = chars[..start.saturating_sub(1).min(chars.len())]
+        .iter()
+        .collect();
+    let after: String = chars[(start - 1 + word.chars().count()).min(chars.len())..]
+        .iter()
+        .collect();
+    let (before, after) = (before.trim(), after.trim_start());
+    match word.as_str() {
+        // The statement `continue`, not a variable of that name.
+        "continue" => before.is_empty() && (after.is_empty() || after.starts_with("--")),
+        // `type Name = ...` and `export type Name = ...`.
+        "type" => {
+            (before.is_empty() || before == "export")
+                && after
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+        }
+        "export" => before.is_empty() && after.starts_with("type "),
+        _ => false,
+    }
+}
+
 /// The identifier at a column, where it starts, and the identifier before a
 /// `.` or `:` in front of it (`Base` in `Base.Twice`).
 fn word_and_qualifier(line: &str, column: usize) -> Option<(String, usize, Option<String>)> {
@@ -498,6 +541,13 @@ impl Server {
         let Some(at) = self.at(params) else {
             return Some(rpc::response(id, Value::Null));
         };
+        // A keyword has no type. luau-lsp answers for the syntax around it
+        // (on `return` or `end`, the type of the enclosing function), which
+        // reads as if the keyword were that function.
+        let line = text::line_text(&at.text, &text::line_starts(&at.text), at.line - 1);
+        if is_keyword_at(line, at.column) {
+            return Some(rpc::response(id, Value::Null));
+        }
         match self.forward(id, "textDocument/hover", Kind::Hover, &at, None) {
             Ok(()) => None,
             Err(_) => Some(rpc::response(id, Value::Null)),
