@@ -117,7 +117,8 @@ The table of (b) after the fix: the compiled text is dropped when the next check
 
 **Results**
 
-- Gate (`scripts/check-all.sh`): see the last line of this section.
+- Gate (`scripts/check-all.sh`), once, on `87dfeec`: exit 0 (622 Rust tests, 2 ignored; all 19 Zed checks, none skipped).
+- CI on `87dfeec` (pull request 9): "Rust (ubuntu-latest)", "Rust (windows-latest)", "Catalog and extension" and "Zed extension" pass.
 - With luau-lsp 1.70.1 (`zed-sitting.py expect`): step 1 type error; step 2 type error and both `MINT0320`; step 3 nothing while the tab is closed, then the type error and both `MINT0320`; step 4 the entry; after removing both, the type error.
 
 **Not verified in Zed**
@@ -133,8 +134,6 @@ The table of (b) after the fix: the compiled text is dropped when the next check
 2. Step 2: add both broken files; the type error stays.
 3. Step 3: remove both, close the tab, add both, open the tab; the type error is shown. With the trace on, so that a failure comes with its recording.
 4. Step 4, the control: the entry, in a Zed started on the broken project.
-
-GATE_LINE
 
 # Round 7.1 — results of the first Zed sitting
 
