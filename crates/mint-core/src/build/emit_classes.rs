@@ -32,7 +32,8 @@ struct Emitted {
     warnings: Vec<Diagnostic>,
     output: (std::path::PathBuf, Vec<u8>),
     map: (std::path::PathBuf, Vec<u8>),
-    artifact: (std::path::PathBuf, Vec<u8>),
+    /// `None` in a check: the artifact is only ever read back from disk.
+    artifact: Option<(std::path::PathBuf, Vec<u8>)>,
 }
 
 /// Compute the `uses_*` analysis, emit the schedule and runtime assets, then
@@ -344,6 +345,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
     // does not stop the rest: every class reports its own errors (M3).
     let mut errors = crate::diagnostics::Diagnostics::default();
     for (id, ((path, source), class)) in ctx.inputs.iter().zip(ctx.parsed.iter()).enumerate() {
+        crate::memo::checkpoint();
         let outcome: Result<Emitted> = (|| {
             let import_ids: Vec<_> = ctx.index.value_imports_from(id).collect();
             let needs_require = ctx.parents[id].is_some()
@@ -742,6 +744,20 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                 "usedAsParent": ctx.parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require, "bindingRequire": binding_require,
             }))
             .invariant("cache key serializes");
+            // A `Session` remembers what it compiled from exactly this key. A
+            // run that writes goes through the disk cache instead, because it
+            // also has to write the artifact.
+            if !ctx.write
+                && let Some(found) = crate::memo::emitted(&target, &key, &narrow_types)
+            {
+                reused_count += 1;
+                return Ok(Emitted {
+                    warnings: found.warnings,
+                    output: (target, found.output.to_vec()),
+                    map: (map_path, found.map.to_vec()),
+                    artifact: None,
+                });
+            }
             let cached = if ctx.compiler_hash.is_some() {
                 crate::storage::load_artifact(&ctx.root, &artifact_path, &key)?
             } else {
@@ -896,12 +912,29 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             let mut warnings =
                 crate::codegen::narrowing_warnings(path, source, class, &narrow_types);
             warnings.extend(crate::codegen::initialization_warnings(path, source, class));
-            let artifact = serde_json::to_vec(&entry).invariant("artifact serializes");
+            let artifact = ctx.write.then(|| {
+                (
+                    artifact_path,
+                    serde_json::to_vec(&entry).invariant("artifact serializes"),
+                )
+            });
+            if crate::memo::active() {
+                crate::memo::remember_emitted(
+                    &target,
+                    &entry.key,
+                    &narrow_types,
+                    &crate::memo::Emitted {
+                        warnings: warnings.clone(),
+                        output: entry.output.as_bytes().into(),
+                        map: entry.map.as_bytes().into(),
+                    },
+                );
+            }
             Ok(Emitted {
                 warnings,
                 output: (target, entry.output.into_bytes()),
                 map: (map_path, entry.map.into_bytes()),
-                artifact: (artifact_path, artifact),
+                artifact,
             })
         })();
         match outcome {
@@ -909,7 +942,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                 ctx.warnings.extend(emitted.warnings);
                 ctx.outputs.push(emitted.output);
                 ctx.maps.push(emitted.map);
-                ctx.artifacts.push(emitted.artifact);
+                ctx.artifacts.extend(emitted.artifact);
             }
             Err(found) => errors.extend(found),
         }

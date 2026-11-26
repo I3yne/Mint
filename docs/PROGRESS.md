@@ -1,3 +1,137 @@
+# Round 6 — Mint language server (`mint lsp`)
+
+**Branch:** `arena/da4b3903-mint-extension` (new for this round; branched from `main` @ 45e73fa, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
+**Resume point:** Round 6 is complete: M0 to M7 ticked; pull request 7 is open. M0 and M1 were gated on `7ffc045`, M2 to M5 on `a895a0b`, M6 and M7 on the final commit (`scripts/check-all.sh` exit 0 each time). After an environment reset run `git fetch origin && git reset --mixed origin/arena/da4b3903-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+
+Plan: `docs/MINT_ROUND6_PLAN.md`. Each milestone below has at most 7 steps, upstream first. One full gate (`scripts/check-all.sh`) per milestone.
+
+## R6 M0 Spike
+- [x] M0.1 Dependencies: test whether an LSP crate set can be fetched; decide (crate or hand-written JSON-RPC); log in DECISIONS. → D135: hand-written JSON-RPC on `serde_json`.
+- [x] M0.2 Overlay spike: Mint diagnostics for an unsaved buffer with nothing written to disk; time on `examples/arena` and on a generated 1k-class project.
+- [x] M0.3 Source map direction: both ways at column level? List the spans that map nowhere.
+- [x] M0.4 Is luau-lsp available in the sandbox (batch `analyze` and `lsp` mode)?
+- [x] M0.5 Spike note with the measurements and decisions below; gate; commit; push. (The spike prototype became the M1 code, so M0 and M1 share one gate.)
+
+### M0 spike note (measured 2026-11-25, release build, 2 CPUs, 3.9 GB RAM)
+
+**1. Dependencies (D135).** crates.io is not reachable from the sandbox (`index.crates.io`, `crates.io`, `static.crates.io`: no connection). GitHub is. Decision: no LSP crates; JSON-RPC by hand on `serde_json`. `Cargo.lock` untouched.
+
+**2. In-memory overlay (D136).** `mint_core::build::Session`: editor buffers replace files, every stage runs, nothing is written. Time for Mint diagnostics after one edit in an unsaved buffer (`cargo test --release -p mint-core --test session_cost -- --ignored --nocapture`):
+
+| project | first check | one buffer edited, idle | same, both CPUs busy | buffer with a syntax error | resident memory |
+|---|---|---|---|---|---|
+| `examples/arena` (30 classes) | 92 ms | 43 ms | 72 ms | 24 ms | 9 MB |
+| generated, 1000 classes | 2.87 s | 1.60 s | 2.37 s | 0.85 s | 100 MB |
+
+The cost is linear in the project: about 1.6 ms per class for a check that compiles one class. Before the memo (batch `mint build`, nothing to do) the same projects took 91 ms and 2.6 s. Where the 1.6 s goes at 1000 classes: indexing passes 0.74 s, class emission 0.69 s (0.34 s built-in usage scan, 0.20 s cache keys), replicated-write scan 0.09 s. These passes look across files and run again in full; see D136 for why they are not remembered.
+
+**3. Source map.** One direction only: generated position → source position (`SourceMap::lookup`). Lines are preserved for the lines of the source file; columns are corrected by per-line edits. Generated lines after the last source line (constructor, `is`, `cast`, type exports) map to a declaration line, column 1. There is no source → generated lookup; M5 has to build it by inverting the per-line edits. Measured on `examples/arena`: of 11 629 non-blank source characters, 7 617 (65 %) have a generated position and 7 402 (64 %) are the same character there. What maps nowhere is every declaration Mint rewrites: header lines (`className`, `extends`, `use`, `tags`, annotations), `var` lines, `func`/`static func`/`on` signature lines, and all of `enum`, `struct` and `interface` files. Function bodies map both ways. Of 1 131 generated lines, 562 (50 %) are after the source and have no column mapping.
+
+**4. luau-lsp.** Present: `tools/luau-lsp` 1.70.1, built from source by `scripts/setup-tools.sh` (the release download host is blocked). Both `analyze` and `lsp` mode run; the `initialize` latency is measured in M6 (the spike probe timed the first log notification, not the response, so its figure is not reported). So M4 and M5 can run against the real binary here; CI has no luau-lsp and uses a stand-in.
+
+## R6 M1 Session API
+- [x] M1.1 `BuildContext` gains overlays and a no-write mode; every stage honours them.
+- [x] M1.2 `Session`: holds config, plugins, compiler hash and an in-memory artifact cache; `check()` returns diagnostics without writing; `build()` is the batch path.
+- [x] M1.3 `mint build` and `mint check` run on the same code path as `Session`.
+- [x] M1.4 Dependents: which files must be re-diagnosed when a class changes (import graph).
+- [x] M1.5 Tests: snapshot byte-identical; overlay == save + `mint check`; dependents re-diagnosed; nothing written.
+- [x] M1.6 Gate green (`scripts/check-all.sh` exit 0 on `7ffc045`); committed; pushed.
+
+## R6 M2 Server skeleton
+- [x] M2.1 Message layer: Content-Length framing, JSON-RPC requests, notifications, errors. (`crates/mint-cli/src/lsp/rpc.rs`)
+- [x] M2.2 `mint lsp` over stdio: initialize/initialized, shutdown/exit, didOpen/didChange/didSave/didClose, root from `mint.config`.
+- [x] M2.3 Never panic: handler isolation, internal error to the client, logs to stderr, never stdout.
+- [x] M2.4 Debounce on-change work; cancel stale work when a newer edit arrives. (D137)
+- [x] M2.5 Scripted LSP client for tests (real process over pipes, `crates/mint-cli/tests/support/mod.rs`); `tests/lsp_session.rs`: open/edit/save/close, malformed message, handler panic, compiler panic.
+- [x] M2.6 Gate; commit; push. (M2 to M5 share one gate, see M5.6.)
+
+## R6 M3 Mint diagnostics
+- [x] M3.1 Diagnostic to LSP: range, severity, code, certainty in `data`, causes in the message, related information. (`lsp/convert.rs`)
+- [x] M3.2 Stage mapping: `save`-stage lints on change, `compile` and `post-compile` on save. (D137; all eight lints are `compile` stage today, so every lint waits for the save unless `onChange: "all"`.)
+- [x] M3.3 Stale diagnostics cleared; dependents re-published.
+- [x] M3.4 Fixtures per severity and certainty. (`tests/lsp_diagnostics.rs`)
+- [x] M3.5 Property test: after a random edit sequence the server's diagnostics equal a fresh check of the final text. It found one real defect (an unchanged list kept an old document version), fixed.
+- [x] M3.6 Gate; commit; push. (Shared gate, see M5.6.)
+
+## R6 M4 luau-lsp proxy
+- [x] M4.1 Run luau-lsp on the generated output; a missing program is one informational message and Mint's diagnostics go on. (`lsp/luau.rs`, D138)
+- [x] M4.2 Map findings back through the source map; what is not text the author wrote goes on the declaration it was generated for, else on the class declaration, certainty `possible`, no fix.
+- [x] M4.3 Unsaved buffers: the generated text is sent to luau-lsp in memory; `out/` is not written (D138).
+- [x] M4.4 `analyzerFlags` from `mint.config` are forwarded as `--flag:NAME=VALUE`. (There is no separate setting under the `type` lint category: Mint has no type lints of its own to configure, D123.)
+- [x] M4.5 Mint and luau-lsp findings on one span are both kept, labelled by `source` (`mint`, `luau-lsp`).
+- [x] M4.6 Tests with a stand-in luau-lsp (`crates/fake-luau-lsp`, `tests/lsp_luau.rs`, 13 tests): mapping in both encodings, generated-code findings, missing program, crash and restart, crash loop, waiting for a build, failing Rojo, flags. Real luau-lsp 1.70.1: run by hand on `examples/arena` in the sandbox (see "M4 real run" below); not part of the gate.
+- [x] M4.7 Gate; commit; push. (Shared gate, see M5.6.)
+
+### M4 real run (luau-lsp 1.70.1, `examples/arena`, by hand, not in the gate)
+
+A built copy of `examples/arena`, `Enemy.mint` open, two wrong lines typed into an unsaved buffer (`local wrong: number = "text"`, `local other: string = value`). Result: two `Luau.TypeError` and two `Luau.LocalUnused`, each on the exact words in the `.mint` buffer, with the fix text for the type mismatches; `out/` untouched. First answer after opening: 3.1 s (luau-lsp starting and loading the Roblox definitions). After an edit: 0.34 s. Hover on a parameter answered `local value: number`; hover on `Vector3` answered its type; go-to-definition of a parameter went to its `func` line. Without the Rojo sourcemap luau-lsp reported false errors on every generated `require`, which is why the proxy does not start it without one.
+
+## R6 M5 Navigation
+- [x] M5.1 Reverse position mapping (`.mint` to generated) with "maps nowhere" as no answer. (`lsp/map.rs`: a column is trusted only when the same word is at both positions at the same offset.)
+- [x] M5.2 Hover and definition proxied through luau-lsp. (`lsp/features.rs`, D139)
+- [x] M5.3 Mint-side definition and document symbols from the index, across files: class names, `Class.member`, `self.member`, bare members (after luau-lsp, because a local may shadow them), inherited members; symbols for funcs, `var`, signals, `@replicated` fields.
+- [x] M5.4 Completion: not implemented, recorded under Deferred with the reason.
+- [x] M5.5 Scripted tests for each request, including the "maps nowhere" cases (`tests/lsp_navigation.rs`, 10 tests).
+- [x] M5.6 Gate; commit; push. (`scripts/check-all.sh` exit 0 on `a895a0b`, covering M2 to M5.)
+
+## R6 M6 Robustness and cost
+- [x] M6.1 Fuzz the message layer. `tests/lsp_fuzz.rs` starts the real `mint lsp` and sends a seeded random sequence (10 to 59 steps) of valid, invalid and out-of-order messages: lifecycle messages at the wrong time, edits with positions outside the document, unknown URIs, wrong types in every field, raw bytes, bad `Content-Length`, responses nobody asked for, the panic hook. After each run: the process is alive, every request got exactly one answer with a result or an error, stderr holds no panic outside the hook, the process exits on `exit`, the run took under 60 s. 40 runs in the gate (13 s); 340 runs with two seed ranges passed and found nothing. Three seeded unit tests on `read_frame` and `apply_changes` (random bytes, a declared length far beyond the input, random edits in all three encodings). Limit: the fuzzer runs with `luauLsp: false`; the proxy has its scripted tests only.
+- [x] M6.2 Measured with `tests/lsp_cost.rs` (see "M6 numbers").
+- [x] M6.3 `tests/lsp_load.rs`: a 6,600-line file (200 funcs) is checked, broken on its last body line, repaired, outlined and navigated; 120 files open at once, one renamed class reported in exactly the 11 files that name it, all closed again and the server left with 0 documents. Both in the gate, 13 s together.
+- [x] M6.4 Numbers recorded below; gate; commit; push. (Shared gate, see M7.4.)
+
+### M6 numbers
+
+`cargo test --release -p mint-cli --test lsp_cost -- --ignored --nocapture`, release build, 2 CPUs, Linux sandbox, luau-lsp 1.70.1, one run of the table (12 edits per row). "Loaded" means two other threads spin for the whole session, so the server has no idle CPU. Times are from the message being written to the server answering that nothing is left to do, so they include luau-lsp's answer where it runs. Debounce 0 unless said; the default debounce adds 150 ms.
+
+| | arena (30 classes), idle | arena, loaded | 1,000 classes, idle | 1,000 classes, loaded |
+|---|---|---|---|---|
+| `initialize` answered after process start | 2 ms | 9 to 15 ms | 2 ms | 9 to 12 ms |
+| Mint only: open to first diagnostics | 96 ms | 118 ms | 2.3 s | 3.5 s |
+| Mint only: `didChange` to diagnostics, median (max) | 43 ms (49) | 59 ms (96) | 1.66 s (1.95) | 2.40 s (2.61) |
+| Same with the default 150 ms debounce | 192 ms (215) | not run | 1.74 s (1.80) | not run |
+| With luau-lsp: open to first results (starts luau-lsp) | 2.2 s | 3.7 s | 4.9 s | 7.3 s |
+| With luau-lsp: `didChange` to settled, median (max) | 45 ms (51) | 91 ms (100) | 2.40 s (2.85) | 4.67 s (5.04) |
+| With luau-lsp: a type error typed, until shown | 44 ms | 95 ms | 2.55 s | 5.15 s |
+| With luau-lsp: taken back, until cleared | 44 ms | 98 ms | 2.57 s | 5.06 s |
+| Hover round trip, median | 0.5 ms | 0.4 ms | 1.0 ms | 0.8 ms |
+| Hover round trip, first after an edit (max) | 36 ms | 86 ms | 2.9 s | 4.6 s |
+| `documentSymbol` | 0.5 ms | 1.4 ms | 0.7 ms | 0.5 ms |
+| `mint lsp` memory (resident = peak) | 10 MB | 10 MB | 165 MB | 165 MB |
+| luau-lsp memory (resident) | 140 MB | 140 MB | 327 MB | 327 MB |
+
+200 documents of the 1,000-class project open at once, Mint only, idle: all open to settled 2.2 s, one `didChange` 1.5 s, 165 MB. Open documents cost nothing measurable; the project does.
+
+What the numbers say:
+
+- **On a 30-class project the server is fast**: an edit to diagnostics, type errors included, in about 45 ms plus the debounce.
+- **On 1,000 classes an edit takes 1.7 s without luau-lsp and 2.4 s with it, and twice that on a busy machine.** That is too slow to feel live. The Mint part is the cross-file passes, which rerun in full on every check (D136; `emit_classes` and discovery dominate). The luau-lsp part is its own re-check; the fixture is its worst case, since every class calls the one before it, so one edit makes 500 modules stale. Not fixed in this round; see Deferred.
+- **The first hover after an edit in the 1,000-class project waits 2.9 s (4.6 s loaded)** for luau-lsp to check the dependency chain; later ones take 1 ms. It stays under the 10 s after which the server answers nothing.
+- **One class with very many members is slow, and the cost grows with the square of the member count.** `mint build`, release, single runs, one file: 200 funcs of 30 lines (6,600 lines) is the load test and is fine; 750 one-line funcs 1.3 s; 1,500 funcs 4.4 s; 3,000 funcs 16.6 s (49 s in a debug build). 15,000 lines in 300 funcs: 3.2 s; in 30 funcs: 1.9 s. This is the compiler, not the server: `mint build` has the same cost. The first version of the load test used 3,000 funcs and took 200 s, which is how it was found. Not fixed; see Deferred.
+
+## R6 M7 Docs and CI
+- [x] M7.1 `docs/LSP.md`: how to run it, a generic client configuration, options, what Mint answers and what luau-lsp answers, luau-lsp setup, behaviour when something is missing, limits, protocol details, what was tested and how. No editor-specific claims.
+- [x] M7.2 The LSP tests are ordinary test targets of `mint-cli`, so the existing CI Test step runs them on Linux and Windows. The stand-in luau-lsp became its own workspace package (`crates/fake-luau-lsp`), so `cargo test --workspace` builds it; as an example target it was not built by the CI command (D140). The Test step now keeps its output and a following step turns each failed test into an annotation on the run. `check-all.sh` is unchanged and remains the local gate.
+- [x] M7.3 Nothing new for `ERRORS.md` or `LINTS.md`: Round 6 adds no `MINT` code and no lint. `PANIC_ALLOWLIST.md` gained the test-hook panic. `README.md` points to `docs/LSP.md`.
+- [x] M7.4 Final gate: `scripts/check-all.sh` exit 0 on `41889a4` (15m19s; 576 Rust tests, 42 of them LSP session tests in 6 targets, plus 24 unit tests in `lsp/`). Pull request 7 checks on `41889a4`: `Rust (ubuntu-latest)`, `Rust (windows-latest)`, `Catalog and extension` all pass. The Windows job failed on the two commits before it; cause and fix in D140.
+
+## Round 6 Deferred / simplified (agent fills in)
+
+- **Completion (M5.4): not done.** Completion is asked for at the cursor while a line is half typed. At that moment the buffer usually does not compile, so there is no generated text for luau-lsp that matches it, and the last text that did compile has other positions. Answering from the older text would offer names at the wrong place. Needs: a way to generate code for a body that is incomplete at the cursor.
+- **The edited file is not parsed alone first (D136 said it would be).** A check that fails in the first stage already returns early (24 ms on `examples/arena`, 0.85 s at 1000 classes). A second, faster source of syntax errors for one file needs a rule for merging with the full check's list; not written.
+- **Type checking needs `out/` to exist (D138).** luau-lsp finds modules through the Rojo sourcemap, which lists files on disk. Before the first `mint build`, or after a new class is added and not yet built, type checking waits and says so once. The server does not build by itself unless `buildOnSave` is set.
+- **Only open documents are sent to luau-lsp.** A type error in a class that is not open is not shown until the file is opened (`mint check` shows all). luau-lsp's workspace diagnostics are off, on purpose: with 1000 generated modules they would be analysed on every start.
+- **Hover is luau-lsp's text, unchanged.** It shows Luau types (`HeroInternal`, `self` parameters), not Mint syntax. Hover on declarations (`var`, `func` signatures, `signal`) answers nothing, because those lines are rewritten.
+- **Go-to-definition on `Class.new`, `is`, `cast` answers nothing.** They are generated; there is no line that declares them.
+- **Large projects are not live (M6).** 1,000 classes: 1.7 s from an edit to Mint's diagnostics, 2.4 s with luau-lsp, on an idle 2-CPU machine. Needs: the cross-file passes (discovery, `emit_classes`) made incremental, which D136 left out; and for luau-lsp, measuring how much of its part is the 500-deep dependency chain of the fixture.
+- **A class with thousands of members compiles in quadratic time (M6).** 3,000 funcs in one file: 16.6 s in a release build. `Span::new` and `Span::at_line_column` scan the source from its start for every position, and they are called per member in discovery and code generation. Needs: a line index built once per file and passed to those calls. Affects `mint build` equally.
+- **The fuzzer does not cover the luau-lsp proxy (M6.1).** It runs with `luauLsp: false`. The proxy is covered by 13 scripted tests against the stand-in.
+- **Windows: the server has run only under the test suite in CI.** No session with a real editor or a real luau-lsp has run on Windows. Settings sent to luau-lsp use `/` there (D140); that choice is from reading how luau-lsp resolves them, not from a run.
+- **No automated test runs the real luau-lsp.** The gate and CI use the stand-in. The real one is exercised by `tests/lsp_cost.rs` (on demand; it asserts that a typed type error is reported and cleared) and by the M4 hand run.
+- **luau-lsp is not restarted when the definitions file changes on disk**, only when its command line changes (`analyzer`, `definitions` path, `analyzerFlags`).
+
+---
+
 # Round 5 — pipeline refactor, honest diagnostics, lint registry
 
 **Branch:** `arena/a61b08b1-mint-extension` (branched from `main` @ 9456211, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.

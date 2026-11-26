@@ -2,17 +2,41 @@
 //!
 //! Reads: `outputs`, `maps`, `artifacts`, `root`, `out`, `cache`,
 //! `system_startup`.
-//! Writes: `written` (number of files written to disk).
+//! Writes: `written` (number of files written to disk). With `write` unset
+//! it only validates and leaves `outputs` and `maps` in place.
 use super::BuildContext;
 use crate::diagnostics::Result;
 
-/// Write every emitted file, map and artifact to disk.
+/// Write every emitted file, map and artifact to disk (or, for a check,
+/// validate them without writing).
 pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
+    if !ctx.write {
+        // A check runs the same validation (paths inside the compiler-owned
+        // roots, no duplicates, a readable manifest) and leaves the emitted
+        // files in the context for the caller.
+        let mut files = ctx.outputs.clone();
+        files.extend(ctx.maps.iter().cloned());
+        crate::storage::persist(
+            &ctx.root,
+            &ctx.out,
+            &ctx.cache,
+            &files,
+            &ctx.system_startup,
+            false,
+        )?;
+        return Ok(());
+    }
     let mut files = std::mem::take(&mut ctx.outputs);
     files.extend(std::mem::take(&mut ctx.maps));
     files.extend(std::mem::take(&mut ctx.artifacts));
-    ctx.written =
-        crate::storage::persist(&ctx.root, &ctx.out, &ctx.cache, &files, &ctx.system_startup)?;
+    ctx.written = crate::storage::persist(
+        &ctx.root,
+        &ctx.out,
+        &ctx.cache,
+        &files,
+        &ctx.system_startup,
+        true,
+    )?;
     Ok(())
 }
 

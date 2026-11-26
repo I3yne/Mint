@@ -1,0 +1,18 @@
+# A stand-in for luau-lsp and `rojo sourcemap`, used only by the language
+# server tests in crates/mint-cli/tests. It is its own package so that
+# `cargo test --workspace` builds it next to `mint`, and so that installing
+# mint-cli never installs it.
+[package]
+name = "fake-luau-lsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "fake-luau-lsp"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+serde_json.workspace = true

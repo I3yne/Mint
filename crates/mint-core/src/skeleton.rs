@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{collections::BTreeSet, ops::Range, path::Path};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ParsedClass {
     pub header: Header,
     pub fields: Vec<FieldDecl>,
@@ -20,7 +20,7 @@ pub struct ParsedClass {
     /// Original lines occupied by `requires` declarations (not runtime members).
     pub requirement_ranges: Vec<Range<usize>>,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FieldDecl {
     pub name: String,
     pub initializer: Option<String>,
@@ -29,7 +29,7 @@ pub struct FieldDecl {
     pub synthetic: bool,
     pub range: Range<usize>,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct FunctionDecl {
     pub name: String,
     pub kind: MethodKind,
@@ -273,6 +273,17 @@ pub fn parse_class(path: &Path, source: &str, default_side: Option<Side>) -> Res
 }
 
 pub fn parse_class_with_plugins(
+    path: &Path,
+    source: &str,
+    default_side: Option<Side>,
+    plugins: &crate::plugins::PluginSet,
+) -> Result<ParsedClass> {
+    crate::memo::class(path, source, default_side, || {
+        parse_class_uncached(path, source, default_side, plugins)
+    })
+}
+
+fn parse_class_uncached(
     path: &Path,
     source: &str,
     default_side: Option<Side>,

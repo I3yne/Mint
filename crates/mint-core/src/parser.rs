@@ -16,7 +16,7 @@ pub enum FileKind {
     Struct,
     Interface,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Header {
     pub schema: ClassSchema,
     pub kind: FileKind,
@@ -40,6 +40,17 @@ pub fn parse_header(path: &Path, source: &str, default_side: Option<Side>) -> Re
 }
 
 pub fn parse_header_with_plugins(
+    path: &Path,
+    source: &str,
+    default_side: Option<Side>,
+    plugins: &crate::plugins::PluginSet,
+) -> Result<Header> {
+    crate::memo::header(path, source, default_side, || {
+        parse_header_uncached(path, source, default_side, plugins)
+    })
+}
+
+fn parse_header_uncached(
     path: &Path,
     source: &str,
     default_side: Option<Side>,

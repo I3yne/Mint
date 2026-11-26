@@ -360,7 +360,7 @@ fn an_unlimited_string_parameter_warns_once_and_an_explicit_limit_does_not() {
         format!("{SERVER_HEADER}@remote\nstatic func Send(player: Player, text: string)\nend\n");
     let manifest = collect_one(&unlimited, Side::Server, true).unwrap();
     assert!(!manifest.remotes[0].params[0].limited);
-    let warnings = remote::limit_warnings(&manifest, &remote_config());
+    let warnings = remote::limit_warnings(&manifest, &remote_config(), &[]);
     assert_eq!(warnings.len(), 1);
     assert_eq!(
         (
@@ -381,7 +381,7 @@ fn an_unlimited_string_parameter_warns_once_and_an_explicit_limit_does_not() {
     );
     let manifest = collect_one(&limited, Side::Server, true).unwrap();
     assert!(manifest.remotes[0].params[0].limited);
-    assert!(remote::limit_warnings(&manifest, &remote_config()).is_empty());
+    assert!(remote::limit_warnings(&manifest, &remote_config(), &[]).is_empty());
 }
 
 #[test]
@@ -389,7 +389,7 @@ fn an_array_parameter_without_max_count_warns() {
     let source =
         format!("{SERVER_HEADER}@remote\nstatic func Send(player: Player, ids: {{string}})\nend\n");
     let manifest = collect_one(&source, Side::Server, true).unwrap();
-    let warnings = remote::limit_warnings(&manifest, &remote_config());
+    let warnings = remote::limit_warnings(&manifest, &remote_config(), &[]);
     // One warning for the array's own `maxCount`, not a second for its element
     // limit: both defaults land on the same declaration.
     assert_eq!(warnings.len(), 1, "{warnings:#?}");

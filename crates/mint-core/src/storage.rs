@@ -104,13 +104,15 @@ fn write_changed(root: &Path, path: &Path, bytes: &[u8]) -> Result<bool> {
     Ok(true)
 }
 /// Apply a fully validated set of files, remove only stale paths recorded in
-/// the previous manifest, and update the manifest last.
+/// the previous manifest, and update the manifest last. With `write` unset
+/// the files are validated and nothing on disk changes.
 pub fn persist(
     root: &Path,
     out: &Path,
     cache: &Path,
     files: &[(PathBuf, Vec<u8>)],
     system_startup: &BTreeMap<String, Vec<Vec<String>>>,
+    write: bool,
 ) -> Result<usize> {
     let manifest_path = cache.join("manifest.json");
     safe(root, &manifest_path)?;
@@ -165,6 +167,10 @@ pub fn persist(
         }
         safe(root, &path)?;
         stale.push(path);
+    }
+    if !write {
+        // Everything above is validation; a check stops before the first write.
+        return Ok(0);
     }
     let mut written = 0;
     for (path, contents) in files {

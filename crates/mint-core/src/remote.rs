@@ -1019,10 +1019,17 @@ pub fn collect(
 pub fn limit_warnings(
     manifest: &RemoteManifest,
     config: &RemoteConfig,
+    inputs: &[(std::path::PathBuf, String)],
 ) -> Vec<crate::diagnostics::Diagnostic> {
     let mut out = Vec::new();
     for remote in &manifest.remotes {
-        let source = std::fs::read_to_string(&remote.file).unwrap_or_default();
+        // The text the build read (an editor buffer during a check), not the
+        // file on disk: the two differ while a buffer is unsaved.
+        let source = inputs
+            .iter()
+            .find(|(path, _)| crate::paths::display_path(path) == remote.file.as_str())
+            .map(|(_, text)| text.as_str())
+            .unwrap_or_default();
         for param in &remote.params {
             if param.limited {
                 continue;
@@ -1040,7 +1047,7 @@ pub fn limit_warnings(
                 crate::diagnostics::Diagnostic::error(
                     "MINT1101",
                     &remote.file,
-                    &source,
+                    source,
                     Span {
                         line: remote.line,
                         column: 1,

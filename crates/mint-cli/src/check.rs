@@ -61,7 +61,7 @@ fn analyzer_flags(flags: &[(String, String)]) -> Vec<String> {
 
 /// What may be behind an analyzer finding that points into code Mint generated
 /// rather than at a line the author wrote.
-const GENERATED_CAUSES: [&str; 2] = [
+pub(crate) const GENERATED_CAUSES: [&str; 2] = [
     "a declaration in this class makes the code Mint generates for it fail the Luau type check",
     "a defect in the code Mint generates; if the class looks right, this is Mint's to fix",
 ];
@@ -70,7 +70,7 @@ const GENERATED_CAUSES: [&str; 2] = [
 /// wrong. `None` means the message is one this does not recognise, and the
 /// caller keeps the generic line -- a wrong specific hint is worse than a vague
 /// honest one, so nothing here guesses.
-fn luau_fix(code: &str, message: &str) -> Option<String> {
+pub(crate) fn luau_fix(code: &str, message: &str) -> Option<String> {
     // "Expected this to be 'string', but got 'number'"
     if let Some(rest) = message.strip_prefix("Expected this to be '")
         && let Some((expected, rest)) = rest.split_once("', but got '")

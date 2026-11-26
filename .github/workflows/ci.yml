@@ -35,9 +35,30 @@ jobs:
       # are never built (borsh, bytes, cfg_aliases), so cargo adds them here (D134).
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      # The same targets as scripts/check-all.sh. There are no doctests.
+      # The same targets as scripts/check-all.sh. There are no doctests. This
+      # includes the language server tests (crates/mint-cli/tests/lsp_*.rs):
+      # scripted sessions against the real `mint lsp` process, the message
+      # fuzzer, and the luau-lsp proxy tests, which use a stand-in program
+      # (crates/fake-luau-lsp; there is no luau-lsp or Rojo here).
       - name: Test
-        run: cargo test --workspace --lib --bins --tests --no-fail-fast
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --lib --bins --tests --no-fail-fast 2>&1 | tee test.log
+      # The output of each failed test as an annotation on the run, so a
+      # failure can be read without downloading the log.
+      - name: Name the failed tests
+        if: failure()
+        shell: bash
+        run: |
+          [ -f test.log ] || exit 0
+          awk '
+            /^---- .* stdout ----$/ { if (block != "") print block; block = $0; next }
+            /^failures:$/ { if (block != "") print block; block = "" }
+            block != "" { block = block "%0A" $0 }
+            END { if (block != "") print block }
+          ' test.log | cut -c1-3000 | head -n 9 | sed 's/^/::error::/'
+          grep -E '^error: test failed|^error(\[E[0-9]+\])?:' test.log | head -n 5 | sed 's/^/::error::/' || true
 
   catalog:
     name: Catalog and extension

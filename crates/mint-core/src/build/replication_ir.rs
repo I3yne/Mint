@@ -69,8 +69,10 @@ pub(crate) fn collect(ctx: &mut BuildContext) -> Result<()> {
 /// Annotate schemas with the collected manifest and write the IR file.
 pub(crate) fn commit(ctx: &mut BuildContext) -> Result<()> {
     crate::replication::annotate_schemas(&mut ctx.index, &ctx.replicated);
-    crate::replication::write_ir(&ctx.root, &ctx.config.cache, &ctx.replicated)
-        .map_err(|e| io_error(&ctx.root.join(&ctx.config.cache), e))?;
+    if ctx.write {
+        crate::replication::write_ir(&ctx.root, &ctx.config.cache, &ctx.replicated)
+            .map_err(|e| io_error(&ctx.root.join(&ctx.config.cache), e))?;
+    }
     Ok(())
 }
 

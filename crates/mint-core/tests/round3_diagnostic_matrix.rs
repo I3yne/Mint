@@ -1090,7 +1090,7 @@ fn remote_duplicate_and_limit_warning_locations() {
             .unwrap();
         if file == "ShopServer.mint" {
             let manifest = remote::collect(&index, &[], &config, true).unwrap();
-            let warnings = remote::limit_warnings(&manifest, &config);
+            let warnings = remote::limit_warnings(&manifest, &config, &[]);
             let d = &warnings[0];
             assert_diagnostic!(
                 (d.code, d.file.as_str(), d.span.line, d.span.column),

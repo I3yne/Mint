@@ -1,0 +1,1228 @@
+//! The luau-lsp proxy (D138).
+//!
+//! Mint does not check types (D123). The server runs one `luau-lsp lsp`
+//! process per project on the generated modules and maps what it says back
+//! to the `.mint` files.
+//!
+//! * luau-lsp is told the generated text in memory (`didOpen`/`didChange`
+//!   with the paths under `out/`), so unsaved `.mint` buffers are type
+//!   checked without writing `out/`.
+//! * It resolves `require(script.Parent.X)` through a Rojo sourcemap, which
+//!   Rojo builds from the files on disk. So type checking needs every
+//!   generated file to exist under `out/` (a `mint build` at some point);
+//!   when a check produces a file that is not there yet, type checking waits
+//!   and the user is told once.
+//! * The one file this writes is `<cache>/lsp/sourcemap.json`.
+use super::map::{Pair, Place};
+use super::rpc::{self, Frame, Message};
+use super::server::{Event as ServerEvent, Server};
+use super::text::{self, Encoding};
+use mint_core::build::Check;
+use serde_json::{Value, json};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::io::{BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc::{Sender, SyncSender};
+use std::time::{Duration, Instant};
+
+/// A forwarded request that luau-lsp has not answered after this long is
+/// answered with nothing.
+const REQUEST_PATIENCE: Duration = Duration::from_secs(10);
+/// luau-lsp must answer `initialize` within this long.
+const START_PATIENCE: Duration = Duration::from_secs(30);
+/// Three unexpected exits within this window end the restarts.
+const CRASH_WINDOW: Duration = Duration::from_secs(60);
+const CRASH_LIMIT: usize = 3;
+/// How long luau-lsp gets to exit by itself when the server stops.
+const STOP_PATIENCE: Duration = Duration::from_millis(300);
+
+pub enum Event {
+    /// A message from the process started as number `.0`.
+    Message(u64, Value),
+    /// The output of process number `.0` ended.
+    Exited(u64),
+}
+
+fn hash_of(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    // 0 is reserved for "no file".
+    hasher.finish().max(1)
+}
+
+/// One generated module, as the compiler thread found it after a check.
+pub struct SyncFile {
+    pub path: PathBuf,
+    /// Hash of the file on disk; 0 when there is none.
+    pub disk: u64,
+    /// The checked text is not what is on disk.
+    pub differs: bool,
+}
+
+/// What the compiler thread prepared for luau-lsp after a check that compiled.
+pub struct Sync {
+    /// Why type checking cannot run on this check, if it cannot.
+    pub blocked: Option<String>,
+    pub program: PathBuf,
+    pub arguments: Vec<String>,
+    /// Settings luau-lsp asks for with `workspace/configuration`.
+    pub settings: Value,
+    pub sourcemap: PathBuf,
+    pub sourcemap_changed: bool,
+    pub files: Vec<SyncFile>,
+}
+
+/// The compiler thread's side: it reads `out/` and runs `rojo sourcemap`,
+/// both of which may block.
+#[derive(Default)]
+pub struct Preparer {
+    /// What the sourcemap on disk was generated from.
+    sourcemap_key: Option<u64>,
+}
+
+fn is_module(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "luau" || extension == "lua")
+}
+
+impl Preparer {
+    pub fn prepare(&mut self, root: &Path, check: &Check, rojo: &str) -> Option<Sync> {
+        if check.failed {
+            return None;
+        }
+        let config = check.config.as_ref()?;
+        let mut files = Vec::new();
+        let mut missing: Vec<&Path> = Vec::new();
+        for (path, bytes) in &check.outputs {
+            if !is_module(path) {
+                continue;
+            }
+            let disk = std::fs::read(path).ok();
+            if disk.is_none() {
+                missing.push(path);
+            }
+            files.push(SyncFile {
+                path: path.clone(),
+                disk: disk.as_deref().map_or(0, hash_of),
+                differs: disk.as_deref() != Some(bytes.as_slice()),
+            });
+        }
+        let program = crate::doctor::analyzer_path(root, &config.analyzer);
+        let mut arguments = vec![
+            "lsp".to_owned(),
+            format!(
+                "--definitions=@roblox={}",
+                mint_core::paths::display_path(&root.join(&config.definitions))
+            ),
+        ];
+        // `analyzerFlags` from mint.config, as for `mint check`.
+        arguments.extend(
+            config
+                .analyzer_flags
+                .iter()
+                .map(|(name, value)| format!("--flag:{name}={value}")),
+        );
+        let sourcemap = check.cache.join("lsp").join("sourcemap.json");
+        let relative = sourcemap
+            .strip_prefix(root)
+            .map_or_else(|_| sourcemap.clone(), Path::to_owned);
+        // luau-lsp resolves these two against the workspace URI, so they are
+        // written with `/` on every system. (They are settings for a program,
+        // not text for a person; `display_path` is for the latter.)
+        // (`\` is a separator only on Windows; elsewhere it can be in a name.)
+        let portable = |path: &Path| {
+            let text = path.to_string_lossy();
+            if cfg!(windows) {
+                text.replace('\\', "/")
+            } else {
+                text.into_owned()
+            }
+        };
+        let settings = json!({
+            "platform": {"type": "roblox"},
+            "sourcemap": {
+                "enabled": true,
+                "autogenerate": false,
+                "sourcemapFile": portable(&relative),
+                "rojoProjectFile": portable(&config.project),
+            },
+            "diagnostics": {"workspace": false, "includeDependents": true},
+        });
+        let mut sync = Sync {
+            blocked: None,
+            program,
+            arguments,
+            settings,
+            sourcemap: sourcemap.clone(),
+            sourcemap_changed: false,
+            files,
+        };
+        if let Some(first) = missing.first() {
+            sync.blocked = Some(format!(
+                "Mint: type checking is waiting for a build. {} generated file(s) are not in the output folder yet (for example {}), and luau-lsp finds modules through the Rojo project, which lists files on disk. Run `mint build`, or set `buildOnSave` in the server options. Mint's own diagnostics are not affected.",
+                missing.len(),
+                mint_core::paths::display_path(first.strip_prefix(root).unwrap_or(first)),
+            ));
+            return Some(sync);
+        }
+        // The sourcemap depends on which files exist and on the Rojo project.
+        let project = root.join(&config.project);
+        let mut hasher = DefaultHasher::new();
+        for file in &sync.files {
+            file.path.hash(&mut hasher);
+        }
+        if let Ok(meta) = std::fs::metadata(&project) {
+            meta.len().hash(&mut hasher);
+            meta.modified().ok().hash(&mut hasher);
+        }
+        let key = hasher.finish();
+        if self.sourcemap_key != Some(key) || !sourcemap.is_file() {
+            if let Some(parent) = sourcemap.parent()
+                && let Err(error) = std::fs::create_dir_all(parent)
+            {
+                sync.blocked = Some(format!(
+                    "Mint: type checking is off: cannot create {}: {error}",
+                    mint_core::paths::display_path(parent)
+                ));
+                return Some(sync);
+            }
+            let ran = Command::new(rojo)
+                .arg("sourcemap")
+                .arg(&project)
+                .arg("--output")
+                .arg(&sourcemap)
+                .current_dir(root)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output();
+            match ran {
+                Ok(output) if output.status.success() => {
+                    self.sourcemap_key = Some(key);
+                    sync.sourcemap_changed = true;
+                }
+                Ok(output) => {
+                    sync.blocked = Some(format!(
+                        "Mint: type checking is off: `rojo sourcemap` failed: {}",
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
+                }
+                Err(error) => {
+                    sync.blocked = Some(format!(
+                        "Mint: type checking is off: cannot run `{rojo} sourcemap` ({error}). luau-lsp needs the Rojo sourcemap to find modules; install Rojo or set `rojo` in the server options. Mint's own diagnostics are not affected."
+                    ));
+                }
+            }
+        }
+        Some(sync)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum State {
+    /// No process has been started.
+    Idle,
+    /// Started; `initialize` not answered yet.
+    Starting,
+    Ready,
+    /// Exited unexpectedly; will be started again at `restart_at`.
+    Restarting,
+    /// The program could not be started.
+    Missing,
+    /// It exited unexpectedly too often.
+    GaveUp,
+    /// Stopped on purpose (shutdown, or the project was let go).
+    Stopped,
+}
+
+struct OpenDoc {
+    version: i64,
+    /// Hash of the text luau-lsp holds.
+    hash: u64,
+    /// luau-lsp has reported on this version.
+    answered: bool,
+    since: Instant,
+    /// Its findings for the version it last reported on.
+    raw: Vec<Value>,
+    /// The `.mint` file and the findings mapped to it, and the hash of the
+    /// source text the mapping is right for.
+    mapped: Option<(PathBuf, Vec<Value>, u64)>,
+}
+
+pub(super) enum Kind {
+    Hover,
+    Definition,
+}
+
+pub(super) struct Pending {
+    pub(super) editor_id: Value,
+    pub(super) kind: Kind,
+    /// The check the request's position was mapped with.
+    pub(super) check: Arc<Check>,
+    /// The generated module the request is about.
+    pub(super) output: PathBuf,
+    /// What to answer when luau-lsp has nothing precise.
+    pub(super) fallback: Option<Value>,
+    /// The name the request is about, to find it on a declaration line.
+    pub(super) word: String,
+    deadline: Instant,
+}
+
+impl Pending {
+    pub(super) fn new(
+        editor_id: Value,
+        kind: Kind,
+        check: Arc<Check>,
+        output: PathBuf,
+        fallback: Option<Value>,
+        word: String,
+    ) -> Self {
+        Self {
+            editor_id,
+            kind,
+            check,
+            output,
+            fallback,
+            word,
+            deadline: Instant::now() + REQUEST_PATIENCE,
+        }
+    }
+}
+
+struct Target {
+    check: Arc<Check>,
+    sync: Sync,
+}
+
+pub struct Proxy {
+    root: PathBuf,
+    state: State,
+    /// Counts started processes; events of an older one are ignored.
+    epoch: u64,
+    child: Option<Child>,
+    writer: Option<Sender<Vec<u8>>>,
+    command: Option<(PathBuf, Vec<String>)>,
+    started: Instant,
+    initialize_id: i64,
+    pub(super) encoding: Encoding,
+    next_id: i64,
+    target: Option<Target>,
+    /// The target has been sent to luau-lsp.
+    synced: bool,
+    open: BTreeMap<PathBuf, OpenDoc>,
+    /// Disk hash of each module as luau-lsp was last told (or first saw it).
+    disk_seen: HashMap<PathBuf, u64>,
+    pending: HashMap<i64, Pending>,
+    crashes: Vec<Instant>,
+    restart_at: Option<Instant>,
+    /// Requests sent, for the debug state.
+    restarts: u64,
+}
+
+impl Drop for Proxy {
+    /// However the server ends, luau-lsp does not outlive it.
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+impl Proxy {
+    pub fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+            state: State::Idle,
+            epoch: 0,
+            child: None,
+            writer: None,
+            command: None,
+            started: Instant::now(),
+            initialize_id: 0,
+            encoding: Encoding::Utf16,
+            next_id: 0,
+            target: None,
+            synced: false,
+            open: BTreeMap::new(),
+            disk_seen: HashMap::new(),
+            pending: HashMap::new(),
+            crashes: Vec::new(),
+            restart_at: None,
+            restarts: 0,
+        }
+    }
+
+    fn kill(&mut self) {
+        self.writer = None;
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    /// Stop for good: ask it to shut down, and kill it if it has not gone
+    /// within a moment.
+    pub fn stop(&mut self) {
+        let asked = matches!(self.state, State::Ready | State::Starting);
+        self.state = State::Stopped;
+        self.restart_at = None;
+        if asked && self.child.is_some() {
+            self.next_id += 1;
+            self.write(&rpc::request(self.next_id, "shutdown", Value::Null));
+            self.notify("exit", Value::Null);
+            let until = Instant::now() + STOP_PATIENCE;
+            while let Some(child) = &mut self.child {
+                if !matches!(child.try_wait(), Ok(None)) || Instant::now() >= until {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        self.kill();
+    }
+
+    pub fn deadline(&self) -> Option<Instant> {
+        let starting = (self.state == State::Starting).then(|| self.started + START_PATIENCE);
+        self.pending
+            .values()
+            .map(|pending| pending.deadline)
+            .chain(self.restart_at)
+            .chain(starting)
+            .min()
+    }
+
+    /// Something is still on its way (test hook `mint/debug/settled`).
+    pub fn busy(&self) -> bool {
+        match self.state {
+            State::Starting | State::Restarting => true,
+            State::Ready => {
+                (self.target.is_some() && !self.synced)
+                    || !self.pending.is_empty()
+                    || self
+                        .open
+                        .values()
+                        .any(|doc| !doc.answered && doc.since.elapsed() < START_PATIENCE)
+            }
+            State::Idle | State::Missing | State::GaveUp | State::Stopped => false,
+        }
+    }
+
+    pub fn state(&self) -> Value {
+        json!({
+            "state": format!("{:?}", self.state),
+            "open": self.open.len(),
+            "restarts": self.restarts,
+            "encoding": self.encoding.name(),
+        })
+    }
+
+    pub(super) fn is_ready(&self) -> bool {
+        self.state == State::Ready && self.synced
+    }
+
+    /// The check luau-lsp was last brought up to date with.
+    pub(super) fn check(&self) -> Option<&Arc<Check>> {
+        self.target.as_ref().map(|target| &target.check)
+    }
+
+    fn write(&self, message: &Value) {
+        if let Some(writer) = &self.writer {
+            let mut frame = Vec::new();
+            if rpc::write_frame(&mut frame, message).is_ok() {
+                // A failed send means the writer thread ended because the
+                // process is gone; the reader reports that.
+                let _ = writer.send(frame);
+            }
+        }
+    }
+
+    fn notify(&self, method: &str, params: Value) {
+        self.write(&rpc::notification(method, params));
+    }
+
+    /// Start the process and send `initialize`. `Err` is a message for the user.
+    fn start(
+        &mut self,
+        events: &SyncSender<ServerEvent>,
+        command: (PathBuf, Vec<String>),
+    ) -> Result<(), String> {
+        self.kill();
+        self.open.clear();
+        self.disk_seen.clear();
+        self.synced = false;
+        self.restart_at = None;
+        self.epoch += 1;
+        let epoch = self.epoch;
+        let spawned = Command::new(&command.0)
+            .args(&command.1)
+            .current_dir(&self.root)
+            .stdin(Stdio::piped())
+            // Never inherited: this server's stdout carries protocol frames.
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn();
+        let program = mint_core::paths::display_path(&command.0);
+        self.command = Some(command);
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(error) => {
+                self.state = State::Missing;
+                return Err(format!(
+                    "Mint: luau-lsp could not be started ({program}: {error}). Type checking, and hover and go-to-definition inside function bodies, are off. Mint's own diagnostics still work. Set `analyzer` in mint.config to the luau-lsp program."
+                ));
+            }
+        };
+        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+            self.state = State::Missing;
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "Mint: luau-lsp could not be started ({program}: no pipes)."
+            ));
+        };
+        let (writer, frames) = std::sync::mpsc::channel::<Vec<u8>>();
+        let _ = std::thread::Builder::new()
+            .name("mint-luau-write".to_owned())
+            .spawn(move || {
+                for frame in frames {
+                    if stdin.write_all(&frame).is_err() || stdin.flush().is_err() {
+                        return;
+                    }
+                }
+            });
+        let events = events.clone();
+        let root = self.root.clone();
+        let _ = std::thread::Builder::new()
+            .name("mint-luau-read".to_owned())
+            .spawn(move || {
+                let mut input = BufReader::new(stdout);
+                loop {
+                    let event = match rpc::read_frame(&mut input) {
+                        Frame::Body(body) => match serde_json::from_slice::<Value>(&body) {
+                            Ok(value) => Event::Message(epoch, value),
+                            Err(_) => continue,
+                        },
+                        Frame::Malformed(_) => continue,
+                        Frame::End(_) => Event::Exited(epoch),
+                    };
+                    let last = matches!(event, Event::Exited(_));
+                    if events.send(ServerEvent::Luau(root.clone(), event)).is_err() || last {
+                        return;
+                    }
+                }
+            });
+        self.child = Some(child);
+        self.writer = Some(writer);
+        self.state = State::Starting;
+        self.started = Instant::now();
+        self.next_id += 1;
+        self.initialize_id = self.next_id;
+        let root_uri = text::path_to_uri(&self.root);
+        self.write(&rpc::request(
+            self.initialize_id,
+            "initialize",
+            json!({
+                "processId": std::process::id(),
+                "clientInfo": {"name": "mint lsp", "version": env!("CARGO_PKG_VERSION")},
+                "rootUri": root_uri,
+                "workspaceFolders": [{"uri": root_uri, "name": "mint"}],
+                "capabilities": {
+                    "general": {"positionEncodings": ["utf-8", "utf-16", "utf-32"]},
+                    "workspace": {
+                        "configuration": true,
+                        "didChangeWatchedFiles": {"dynamicRegistration": true},
+                    },
+                    "textDocument": {
+                        "publishDiagnostics": {"versionSupport": true},
+                        "hover": {"contentFormat": ["markdown", "plaintext"]},
+                        "definition": {"linkSupport": false},
+                    },
+                },
+            }),
+        ));
+        Ok(())
+    }
+
+    /// Bring luau-lsp's documents in line with the target. `open_sources`
+    /// are the `.mint` files open in the editor.
+    fn flush(&mut self, open_sources: &HashSet<PathBuf>, editor: Encoding) {
+        if self.state != State::Ready || self.synced {
+            return;
+        }
+        let Some(target) = self.target.take() else {
+            return;
+        };
+        let check = &target.check;
+        if target.sync.sourcemap_changed || self.disk_seen.is_empty() {
+            self.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({"changes": [{"uri": text::path_to_uri(&target.sync.sourcemap), "type": 2}]}),
+            );
+        }
+        let first = self.disk_seen.is_empty();
+        let mut changed_on_disk = Vec::new();
+        let mut listed: HashSet<&Path> = HashSet::new();
+        for file in &target.sync.files {
+            listed.insert(&file.path);
+            let source_open = check
+                .sources
+                .iter()
+                .any(|source| source.output == file.path && open_sources.contains(&source.path));
+            let content = (file.differs || source_open)
+                .then(|| check.output(&file.path))
+                .flatten()
+                .and_then(|bytes| std::str::from_utf8(bytes).ok());
+            match content {
+                Some(content) => {
+                    let hash = hash_of(content.as_bytes());
+                    let uri = text::path_to_uri(&file.path);
+                    match self.open.get_mut(&file.path) {
+                        None => {
+                            self.open.insert(
+                                file.path.clone(),
+                                OpenDoc {
+                                    version: 1,
+                                    hash,
+                                    answered: false,
+                                    since: Instant::now(),
+                                    raw: Vec::new(),
+                                    mapped: None,
+                                },
+                            );
+                            self.notify(
+                                "textDocument/didOpen",
+                                json!({"textDocument": {"uri": uri, "languageId": "luau", "version": 1, "text": content}}),
+                            );
+                        }
+                        Some(doc) if doc.hash != hash => {
+                            doc.version += 1;
+                            doc.hash = hash;
+                            doc.answered = false;
+                            doc.since = Instant::now();
+                            let version = doc.version;
+                            self.notify(
+                                "textDocument/didChange",
+                                json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": content}]}),
+                            );
+                        }
+                        Some(doc) => {
+                            // Same output; the source may still have changed
+                            // (a comment, say), so map again.
+                            if doc.answered {
+                                doc.mapped = map_findings(
+                                    check,
+                                    &file.path,
+                                    &doc.raw,
+                                    self.encoding,
+                                    editor,
+                                );
+                            }
+                        }
+                    }
+                }
+                None => {
+                    if self.open.remove(&file.path).is_some() {
+                        self.notify(
+                            "textDocument/didClose",
+                            json!({"textDocument": {"uri": text::path_to_uri(&file.path)}}),
+                        );
+                    }
+                    if !first && self.disk_seen.get(&file.path) != Some(&file.disk) {
+                        changed_on_disk
+                            .push(json!({"uri": text::path_to_uri(&file.path), "type": 2}));
+                    }
+                }
+            }
+            self.disk_seen.insert(file.path.clone(), file.disk);
+        }
+        let gone: Vec<PathBuf> = self
+            .open
+            .keys()
+            .filter(|path| !listed.contains(path.as_path()))
+            .cloned()
+            .collect();
+        for path in gone {
+            self.open.remove(&path);
+            self.notify(
+                "textDocument/didClose",
+                json!({"textDocument": {"uri": text::path_to_uri(&path)}}),
+            );
+        }
+        if !changed_on_disk.is_empty() {
+            self.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({"changes": changed_on_disk}),
+            );
+        }
+        self.target = Some(target);
+        self.synced = true;
+    }
+
+    /// Send a request to luau-lsp about a position in a generated file.
+    pub(super) fn forward(
+        &mut self,
+        method: &str,
+        output: &Path,
+        line: usize,
+        column: usize,
+        generated_line: &str,
+        pending: Pending,
+    ) {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.pending.insert(id, pending);
+        self.write(&rpc::request(
+            id,
+            method,
+            json!({
+                "textDocument": {"uri": text::path_to_uri(output)},
+                "position": text::position(line - 1, text::character(generated_line, column, self.encoding)),
+            }),
+        ));
+    }
+
+    /// Whether luau-lsp holds this generated file as an answered document.
+    pub(super) fn holds(&self, output: &Path) -> bool {
+        self.open.contains_key(output)
+    }
+
+    /// Tell luau-lsp the editor no longer wants an answer.
+    pub(super) fn cancel(&mut self, editor_id: &Value) -> bool {
+        let found = self
+            .pending
+            .iter()
+            .find(|(_, pending)| &pending.editor_id == editor_id)
+            .map(|(id, _)| *id);
+        match found {
+            Some(id) => {
+                self.pending.remove(&id);
+                self.notify("$/cancelRequest", json!({"id": id}));
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// `"TypeError: text"` as (`Luau.TypeError`, `text`).
+fn code_and_message(diagnostic: &Value) -> (String, String) {
+    let message = diagnostic["message"].as_str().unwrap_or("");
+    if let Some((kind, rest)) = message.split_once(": ")
+        && !kind.is_empty()
+        && kind.chars().all(|ch| ch.is_ascii_alphanumeric())
+    {
+        return (format!("Luau.{kind}"), rest.to_owned());
+    }
+    let code = match &diagnostic["code"] {
+        Value::String(code) => format!("Luau.{code}"),
+        Value::Number(code) => format!("Luau.{code}"),
+        _ => "Luau".to_owned(),
+    };
+    (code, message.to_owned())
+}
+
+/// A generated LSP position as a 1-based (line, scalar column).
+fn generated_position(pair: &Pair, position: &Value, encoding: Encoding) -> (usize, usize) {
+    let line = position["line"].as_u64().unwrap_or(0) as usize + 1;
+    let character = position["character"].as_u64().unwrap_or(0);
+    (
+        line,
+        text::column(pair.generated_line(line), character, encoding),
+    )
+}
+
+/// The LSP range of the source columns `from..to` (1-based, `to` exclusive).
+fn source_range(pair: &Pair, line: usize, from: usize, to: usize, editor: Encoding) -> Value {
+    let content = pair.source_line(line);
+    json!({
+        "start": text::position(line - 1, text::character(content, from, editor)),
+        "end": text::position(line - 1, text::character(content, to, editor)),
+    })
+}
+
+/// The LSP range of a whole source line, without its indentation.
+pub(super) fn line_range(pair: &Pair, line: usize, editor: Encoding) -> Value {
+    let content = pair.source_line(line);
+    let indent = content.chars().take_while(|ch| ch.is_whitespace()).count();
+    let length = content.trim_end().chars().count();
+    source_range(pair, line, indent + 1, length.max(indent) + 1, editor)
+}
+
+/// The source range of a generated range, when both ends are text the
+/// author wrote on one line.
+pub(super) fn exact_range(
+    pair: &Pair,
+    range: &Value,
+    luau: Encoding,
+    editor: Encoding,
+) -> Option<Value> {
+    let (line, column) = generated_position(pair, &range["start"], luau);
+    let (end_line, end_column) = generated_position(pair, &range["end"], luau);
+    let Place::Exact(source_line, source_column) = pair.to_source(line, column) else {
+        return None;
+    };
+    // The end is exclusive: map the last marked character and step past it.
+    let width = if end_line == line && end_column > column {
+        match pair.to_source(line, end_column - 1) {
+            Place::Exact(last_line, last_column)
+                if last_line == source_line && last_column >= source_column =>
+            {
+                last_column - source_column + 1
+            }
+            // The range runs on into generated text: mark its first character.
+            _ => 1,
+        }
+    } else if end_line > line {
+        // Several lines: to the end of the first.
+        pair.source_line(source_line)
+            .chars()
+            .count()
+            .saturating_sub(source_column - 1)
+            .max(1)
+    } else {
+        0
+    };
+    Some(source_range(
+        pair,
+        source_line,
+        source_column,
+        source_column + width,
+        editor,
+    ))
+}
+
+/// The findings luau-lsp reported for one generated module, as diagnostics
+/// on its `.mint` file. `None` when the module is not generated from a
+/// `.mint` file (Mint's runtime, the class list): those are not shown.
+fn map_findings(
+    check: &Check,
+    output: &Path,
+    raw: &[Value],
+    luau: Encoding,
+    editor: Encoding,
+) -> Option<(PathBuf, Vec<Value>, u64)> {
+    let source = check
+        .sources
+        .iter()
+        .find(|source| source.output == output)?;
+    let map = check.map(output)?;
+    let generated = std::str::from_utf8(check.output(output)?).ok()?;
+    let pair = Pair::new(&map, &source.text, generated);
+    let shown = mint_core::paths::display_path(output.strip_prefix(&check.out).unwrap_or(output));
+    let mut findings = Vec::new();
+    for diagnostic in raw {
+        let (code, message) = code_and_message(diagnostic);
+        let (line, column) = generated_position(&pair, &diagnostic["range"]["start"], luau);
+        let exact = exact_range(&pair, &diagnostic["range"], luau, editor);
+        let mut data = json!({"luau": {"file": shown, "line": line, "column": column}});
+        let (range, text) = match exact {
+            Some(range) => {
+                // The author's own line: luau-lsp's verdict stands, and a fix
+                // is offered only for the messages `luau_fix` recognises.
+                let mut text = message.clone();
+                data["certainty"] = json!("definite");
+                data["causes"] = json!([]);
+                data["generated"] = json!(false);
+                match crate::check::luau_fix(&code, &message) {
+                    Some(fix) => {
+                        text.push_str("\nhelp: ");
+                        text.push_str(&fix);
+                        data["fix"] = json!(fix);
+                        data["applicability"] = json!("maybe_incorrect");
+                    }
+                    None => data["applicability"] = json!("none"),
+                }
+                (range, text)
+            }
+            None => {
+                // Generated code: Mint cannot tell whose mistake it is. The
+                // finding goes on the declaration the code was generated
+                // for, or on the class when the map names none.
+                let class = pair.class_line();
+                let (at, place) = match pair.to_source(line, column) {
+                    Place::Exact(at, _) | Place::Declaration(at) if at != class => {
+                        (at, "this declaration")
+                    }
+                    _ => (class, "this class"),
+                };
+                let mut text = message.clone();
+                text.push_str("\npossible causes (Mint cannot tell which applies; check each):");
+                for cause in crate::check::GENERATED_CAUSES {
+                    text.push_str("\n- ");
+                    text.push_str(cause);
+                }
+                text.push_str(&format!(
+                    "\nnote: luau-lsp reported this in the code Mint generates for {place} ({shown}:{line}:{column}), not in text you wrote"
+                ));
+                data["certainty"] = json!("possible");
+                data["applicability"] = json!("none");
+                data["causes"] = json!(crate::check::GENERATED_CAUSES);
+                data["generated"] = json!(true);
+                (line_range(&pair, at, editor), text)
+            }
+        };
+        let mut finding = json!({
+            "range": range,
+            "severity": diagnostic["severity"].as_u64().unwrap_or(1),
+            "code": code,
+            "source": "luau-lsp",
+            "message": text,
+            "data": data,
+        });
+        if let Some(tags) = diagnostic
+            .get("tags")
+            .filter(|tags| tags.as_array().is_some_and(|tags| !tags.is_empty()))
+        {
+            finding["tags"] = tags.clone();
+        }
+        if !findings.contains(&finding) {
+            findings.push(finding);
+        }
+    }
+    Some((
+        source.path.clone(),
+        findings,
+        hash_of(source.text.as_bytes()),
+    ))
+}
+
+impl Server {
+    fn open_sources(&self, root: &Path) -> HashSet<PathBuf> {
+        self.documents
+            .values()
+            .filter(|document| document.root.as_deref() == Some(root))
+            .map(|document| document.path.clone())
+            .collect()
+    }
+
+    /// After a check: bring luau-lsp up to date, starting it when needed.
+    pub(super) fn luau_after_check(&mut self, root: &Path, check: &Arc<Check>, sync: Option<Sync>) {
+        if !self.options.luau {
+            return;
+        }
+        if let Some(sync) = sync {
+            if let Some(reason) = &sync.blocked {
+                self.info_once(reason);
+            } else {
+                let events = self.events.clone();
+                let mut failure = None;
+                if let Some(project) = self.projects.get_mut(root) {
+                    let proxy = &mut project.luau;
+                    let command = (sync.program.clone(), sync.arguments.clone());
+                    // Changed flags or a changed program: start again.
+                    let stale = proxy.command.as_ref() != Some(&command)
+                        && !matches!(proxy.state, State::Idle | State::Stopped);
+                    if stale {
+                        proxy.kill();
+                        proxy.state = State::Idle;
+                        proxy.crashes.clear();
+                    }
+                    proxy.target = Some(Target {
+                        check: check.clone(),
+                        sync,
+                    });
+                    proxy.synced = false;
+                    if proxy.state == State::Idle {
+                        failure = proxy.start(&events, command).err();
+                    }
+                }
+                if let Some(message) = failure {
+                    self.info_once(&message);
+                }
+                self.luau_flush(root);
+            }
+        }
+        self.luau_refresh(root);
+    }
+
+    fn luau_flush(&mut self, root: &Path) {
+        let open_sources = self.open_sources(root);
+        let editor = self.encoding;
+        if let Some(project) = self.projects.get_mut(root) {
+            project.luau.flush(&open_sources, editor);
+        }
+    }
+
+    /// Recompute what luau-lsp's findings show as. A file's findings are
+    /// shown while its text is the text they were mapped for; while luau-lsp
+    /// is still working on newer text the last ones stay, so that they do
+    /// not blink on every pause in typing.
+    fn luau_refresh(&mut self, root: &Path) {
+        let Some(project) = self.projects.get(root) else {
+            return;
+        };
+        let mut findings: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
+        for doc in project.luau.open.values() {
+            let Some((path, list, mapped_for)) = &doc.mapped else {
+                continue;
+            };
+            let current = self.source_text(path).map(|text| hash_of(text.as_bytes()));
+            if !doc.answered || current == Some(*mapped_for) {
+                findings
+                    .entry(path.clone())
+                    .or_default()
+                    .extend(list.iter().cloned());
+            }
+        }
+        if let Some(project) = self.projects.get_mut(root) {
+            project.luau_findings = findings;
+        }
+    }
+
+    /// Timers: a restart that is due, requests luau-lsp never answered, a
+    /// start that never completed.
+    pub(super) fn luau_tick(&mut self, root: &Path) {
+        let now = Instant::now();
+        let events = self.events.clone();
+        let mut replies = Vec::new();
+        let mut failure = None;
+        let mut stuck = false;
+        if let Some(project) = self.projects.get_mut(root) {
+            let proxy = &mut project.luau;
+            let late: Vec<i64> = proxy
+                .pending
+                .iter()
+                .filter(|(_, pending)| pending.deadline <= now)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in late {
+                if let Some(pending) = proxy.pending.remove(&id) {
+                    proxy.notify("$/cancelRequest", json!({"id": id}));
+                    replies.push(rpc::response(
+                        &pending.editor_id,
+                        pending.fallback.unwrap_or(Value::Null),
+                    ));
+                }
+            }
+            if proxy.state == State::Starting && proxy.started + START_PATIENCE <= now {
+                // The reader thread reports the exit; that path restarts it.
+                proxy.kill();
+                stuck = true;
+            }
+            if proxy.state == State::Restarting
+                && proxy.restart_at.is_some_and(|at| at <= now)
+                && let Some(command) = proxy.command.clone()
+            {
+                proxy.restarts += 1;
+                failure = proxy.start(&events, command).err();
+            }
+        }
+        for reply in &replies {
+            self.send(reply);
+        }
+        if stuck {
+            self.log(
+                2,
+                "luau-lsp did not answer `initialize` in time; it was stopped",
+            );
+        }
+        if let Some(message) = failure {
+            self.info_once(&message);
+        }
+    }
+
+    pub(super) fn luau_event(&mut self, root: &Path, event: Event) {
+        let Some(project) = self.projects.get(root) else {
+            return;
+        };
+        let current = project.luau.epoch;
+        match event {
+            Event::Exited(epoch) if epoch == current => self.luau_exited(root),
+            Event::Message(epoch, value) if epoch == current => match rpc::classify(value) {
+                Message::Request { id, method, params } => {
+                    let result = self.luau_request(root, &method, &params);
+                    if let Some(project) = self.projects.get(root) {
+                        project.luau.write(&rpc::response(&id, result));
+                    }
+                }
+                Message::Notification { method, params } => {
+                    self.luau_notification(root, &method, &params)
+                }
+                Message::Response { id, result, .. } => {
+                    self.luau_response(root, &id, result.unwrap_or(Value::Null))
+                }
+                Message::Invalid { .. } => {}
+            },
+            // From a process that has been replaced.
+            Event::Exited(_) | Event::Message(..) => {}
+        }
+    }
+
+    /// A request from luau-lsp to its client, which is this server.
+    fn luau_request(&mut self, root: &Path, method: &str, params: &Value) -> Value {
+        match method {
+            "workspace/configuration" => {
+                let settings = self
+                    .projects
+                    .get(root)
+                    .and_then(|project| project.luau.target.as_ref())
+                    .map_or(Value::Null, |target| target.sync.settings.clone());
+                let items = params["items"].as_array().map_or(1, Vec::len);
+                Value::Array(
+                    (0..items)
+                        .map(|index| {
+                            let section = params["items"][index]["section"].as_str();
+                            if section.is_none() || section == Some("luau-lsp") {
+                                settings.clone()
+                            } else {
+                                Value::Null
+                            }
+                        })
+                        .collect(),
+                )
+            }
+            // `client/registerCapability`, progress tokens, refresh requests:
+            // acknowledged; this server tells luau-lsp about changes itself.
+            _ => Value::Null,
+        }
+    }
+
+    fn luau_notification(&mut self, root: &Path, method: &str, params: &Value) {
+        match method {
+            "textDocument/publishDiagnostics" => {
+                let editor = self.encoding;
+                let Some(path) = params["uri"].as_str().and_then(text::uri_to_path) else {
+                    return;
+                };
+                let Some(project) = self.projects.get_mut(root) else {
+                    return;
+                };
+                let proxy = &mut project.luau;
+                let luau = proxy.encoding;
+                let Some(check) = proxy.target.as_ref().map(|target| target.check.clone()) else {
+                    return;
+                };
+                // luau-lsp spells paths its own way; find the document by
+                // comparing canonical forms.
+                let key = proxy
+                    .open
+                    .keys()
+                    .find(|open| same_file(open, &path))
+                    .cloned();
+                let Some(key) = key else {
+                    return;
+                };
+                let Some(doc) = proxy.open.get_mut(&key) else {
+                    return;
+                };
+                if params["version"]
+                    .as_i64()
+                    .is_some_and(|version| version != doc.version)
+                {
+                    // About text that has been replaced since.
+                    return;
+                }
+                doc.raw = params["diagnostics"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                doc.answered = true;
+                doc.mapped = map_findings(&check, &key, &doc.raw, luau, editor);
+                self.luau_refresh(root);
+                self.publish_changes(root);
+            }
+            // Warnings and errors go to this server's log; the rest is chatter.
+            "window/logMessage" | "window/showMessage"
+                if params["type"].as_u64().is_some_and(|level| level <= 2) =>
+            {
+                eprintln!(
+                    "mint lsp: luau-lsp: {}",
+                    params["message"].as_str().unwrap_or("")
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn luau_response(&mut self, root: &Path, id: &Value, result: Value) {
+        let Some(project) = self.projects.get_mut(root) else {
+            return;
+        };
+        let proxy = &mut project.luau;
+        let Some(id) = id.as_i64() else {
+            return;
+        };
+        if proxy.state == State::Starting && id == proxy.initialize_id {
+            proxy.encoding = match result["capabilities"]["positionEncoding"].as_str() {
+                Some("utf-8") => Encoding::Utf8,
+                Some("utf-32") => Encoding::Utf32,
+                _ => Encoding::Utf16,
+            };
+            proxy.state = State::Ready;
+            proxy.notify("initialized", json!({}));
+            self.luau_flush(root);
+            return;
+        }
+        let Some(pending) = proxy.pending.remove(&id) else {
+            return;
+        };
+        let reply = self.luau_answer(root, &pending, result);
+        self.send(&rpc::response(&pending.editor_id, reply));
+    }
+
+    /// The process ended without being asked to.
+    fn luau_exited(&mut self, root: &Path) {
+        let Some(project) = self.projects.get_mut(root) else {
+            return;
+        };
+        let proxy = &mut project.luau;
+        if proxy.state == State::Stopped {
+            return;
+        }
+        proxy.kill();
+        proxy.open.clear();
+        proxy.disk_seen.clear();
+        proxy.synced = false;
+        let replies: Vec<Value> = proxy
+            .pending
+            .drain()
+            .map(|(_, pending)| {
+                rpc::response(&pending.editor_id, pending.fallback.unwrap_or(Value::Null))
+            })
+            .collect();
+        let now = Instant::now();
+        proxy
+            .crashes
+            .retain(|at| now.duration_since(*at) < CRASH_WINDOW);
+        proxy.crashes.push(now);
+        let gave_up = proxy.crashes.len() >= CRASH_LIMIT;
+        if gave_up {
+            proxy.state = State::GaveUp;
+            proxy.restart_at = None;
+        } else {
+            proxy.state = State::Restarting;
+            let wait = Duration::from_millis(200 << (proxy.crashes.len() - 1));
+            proxy.restart_at = Some(now + wait);
+        }
+        for reply in &replies {
+            self.send(reply);
+        }
+        if gave_up {
+            self.show_once(
+                2,
+                "Mint: luau-lsp exited unexpectedly three times within a minute and was not started again. Type checking, and hover and go-to-definition inside function bodies, are off until the language server is restarted. Mint's own diagnostics still work.",
+            );
+        } else {
+            self.log(2, "luau-lsp exited unexpectedly; starting it again");
+        }
+        // Its findings went with it; they come back after the restart.
+        self.luau_refresh(root);
+        self.publish_changes(root);
+    }
+}
+
+/// Whether two spellings name one file.
+pub(super) fn same_file(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (
+        mint_core::paths::canonical(left),
+        mint_core::paths::canonical(right),
+    ) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
