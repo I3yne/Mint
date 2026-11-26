@@ -21,3 +21,11 @@ __pycache__/
 
 # Local end-to-end scratch directories (never committed).
 /.scratch/
+
+# Zed extension: what Zed and cargo write next to the sources when the
+# extension is installed as a dev extension, and the sandbox-only cargo config.
+/zed/grammars/
+/zed/extension.wasm
+/zed/target/
+/zed/Cargo.lock
+/zed/.cargo/

@@ -1,0 +1,3 @@
+# source: examples/arena/src/Damageable.mint
+interface Damageable
+  func Damage

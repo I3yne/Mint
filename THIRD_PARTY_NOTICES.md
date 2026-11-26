@@ -30,6 +30,20 @@ extension installed has, rather than a stand-in. It is test-only: Mint never loa
 it at runtime. The extension declares that grammar as a *recommendation*, not a
 dependency, and falls back to its own bundled rules when it is absent.
 
+## Tree-sitter grammar for Mint
+
+`tree-sitter-mint/grammar.js` is written for this repository. Its Lua and Luau
+statement, expression, number and name rules, and their node names, derive from
+two MIT-licensed grammars. The copies are adapted, not unmodified; both
+copyright notices are kept in [tree-sitter-mint/LICENSE](tree-sitter-mint/LICENSE).
+See D141 in [docs/DECISIONS.md](docs/DECISIONS.md).
+
+| Work | Version | License |
+|---|---|---|
+| [tree-sitter-luau](https://github.com/tree-sitter-grammars/tree-sitter-luau) | 1.2.0 (commit `a8914d6c`) | MIT — © 2023 Amaan Qureshi |
+| [tree-sitter-lua](https://github.com/MunifTanjim/tree-sitter-lua) | 0.0.19 | MIT — © 2021 Munif Tanjim |
+| [tree-sitter](https://github.com/tree-sitter/tree-sitter) generated parser and headers (`tree-sitter-mint/src/parser.c`, `src/tree_sitter/*.h`) | 0.25.10 | MIT — © 2018-2024 Max Brunsfeld |
+
 ## Build- and test-time tools
 
 These are downloaded by `scripts/setup-tools.sh` into the git-ignored `tools/`
@@ -41,6 +55,7 @@ directory; none of their code is committed here.
 | [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) | 1.70.1 | MIT |
 | [Lune](https://github.com/lune-org/lune) | 0.11.1 | MPL-2.0 |
 | [Rojo](https://github.com/rojo-rbx/rojo) | 7.7.1 | MPL-2.0 |
+| [tree-sitter](https://github.com/tree-sitter/tree-sitter) generator and its Python binding (`scripts/setup-zed-tools.sh`) | 0.25.10, binding 0.27.0 | MIT |
 
 ## Rust dependencies
 
@@ -48,6 +63,9 @@ directory; none of their code is committed here.
 crate from crates.io; run `cargo install --path crates/mint-cli --locked` to build
 exactly that set. The implementation plan's dependency list is in
 [docs/MINT_IMPLEMENTATION_PLAN.md](docs/MINT_IMPLEMENTATION_PLAN.md).
+
+The Zed extension (`zed/`) is a separate Cargo package with no committed lock
+file. Its one direct dependency is `zed_extension_api` 0.7.0 (Apache-2.0).
 
 ## npm dependencies
 

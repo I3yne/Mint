@@ -1,0 +1,357 @@
+================================================================================
+Method with an empty body
+================================================================================
+
+func Open()
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)))
+
+================================================================================
+Method with parameters and a result
+================================================================================
+
+func Damage(amount: number, source: Player?): boolean
+    return true
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier)))
+      (parameter
+        name: (identifier)
+        type: (optional_type
+          (type_reference
+            name: (identifier)))))
+    returns: (type_reference
+      name: (identifier))
+    body: (block
+      (return_statement
+        (expression_list
+          (true))))))
+
+================================================================================
+Private method
+================================================================================
+
+private func Reset()
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)))
+
+================================================================================
+Static method
+================================================================================
+
+static func Count(): number
+    return 0
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    returns: (type_reference
+      name: (identifier))
+    body: (block
+      (return_statement
+        (expression_list
+          (number))))))
+
+================================================================================
+Override method
+================================================================================
+
+override func Tick(dt: number)
+    super.Tick(dt)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier))))
+    body: (block
+      (function_call
+        name: (variable
+          (dot_index_expression
+            table: (variable
+              (identifier))
+            field: (identifier)))
+        arguments: (arguments
+          (variable
+            (identifier)))))))
+
+================================================================================
+Parameter with a default value
+================================================================================
+
+func Move(dx: number = 0, fast = false)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier))
+        default: (number))
+      (parameter
+        name: (identifier)
+        default: (false)))))
+
+================================================================================
+Variadic parameter of a local function
+================================================================================
+
+func F()
+    local function log(prefix: string, ...: any)
+        print(prefix, ...)
+    end
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (local_function_declaration
+        name: (identifier)
+        parameters: (parameters
+          (parameter
+            name: (identifier)
+            type: (type_reference
+              name: (identifier)))
+          (parameter
+            (vararg_expression)
+            type: (type_reference
+              name: (identifier))))
+        body: (block
+          (function_call
+            name: (variable
+              (identifier))
+            arguments: (arguments
+              (variable
+                (identifier))
+              (vararg_expression))))))))
+
+================================================================================
+Method that returns a pack
+================================================================================
+
+func Split(): (number, string)
+    return 1, "a"
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    returns: (type_pack
+      (type_reference
+        name: (identifier))
+      (type_reference
+        name: (identifier)))
+    body: (block
+      (return_statement
+        (expression_list
+          (number)
+          (string
+            (string_content)))))))
+
+================================================================================
+Two methods in a row
+================================================================================
+
+func A()
+end
+
+func B()
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters))
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)))
+
+================================================================================
+Handler
+================================================================================
+
+on Heartbeat(dt: number)
+    Tick(dt)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (handler_declaration
+    event: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier))))
+    body: (block
+      (function_call
+        name: (variable
+          (identifier))
+        arguments: (arguments
+          (variable
+            (identifier)))))))
+
+================================================================================
+Handler on a dotted event
+================================================================================
+
+on Players.PlayerAdded(player: Player)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (handler_declaration
+    event: (event_member
+      source: (identifier)
+      name: (identifier))
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (type_reference
+          name: (identifier))))))
+
+================================================================================
+Handler on an event reached through a call
+================================================================================
+
+on Source().Changed(value)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (handler_declaration
+    event: (event_member
+      source: (event_call
+        source: (identifier)
+        arguments: (arguments))
+      name: (identifier))
+    parameters: (parameters
+      (parameter
+        name: (identifier)))))
+
+================================================================================
+Handler on a field's signal with call arguments
+================================================================================
+
+on GetSignal("Health").Fired(old, new)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (handler_declaration
+    event: (event_member
+      source: (event_call
+        source: (identifier)
+        arguments: (arguments
+          (string
+            (string_content))))
+      name: (identifier))
+    parameters: (parameters
+      (parameter
+        name: (identifier))
+      (parameter
+        name: (identifier)))))
+
+================================================================================
+Handler ordered after other classes
+================================================================================
+
+on Heartbeat(dt) after Physics, Input
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (handler_declaration
+    event: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)))
+    (order_clause
+      class: (identifier)
+      class: (identifier))))
+
+================================================================================
+Handler ordered before a class with a priority
+================================================================================
+
+on Startup() before Spawner priority 10
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (handler_declaration
+    event: (identifier)
+    parameters: (parameters)
+    (order_clause
+      class: (identifier))
+    (order_clause
+      value: (number))))
+
+================================================================================
+Handler with a negative priority
+================================================================================
+
+on Heartbeat(dt) priority -2
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (handler_declaration
+    event: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)))
+    (order_clause
+      value: (number))))

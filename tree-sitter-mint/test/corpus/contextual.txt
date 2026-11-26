@@ -1,0 +1,245 @@
+================================================================================
+Mint words as local names
+================================================================================
+
+func F()
+    local on, var, func, signal, has, use = 1, 2, 3, 4, 5, 6
+    local name, tags, pooled, service, priority = 1, 2, 3, 4, 5
+    return on + var
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (binding
+          name: (identifier))
+        (binding
+          name: (identifier))
+        (binding
+          name: (identifier))
+        (binding
+          name: (identifier))
+        (binding
+          name: (identifier))
+        (expression_list
+          (number)
+          (number)
+          (number)
+          (number)
+          (number)
+          (number)))
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (binding
+          name: (identifier))
+        (binding
+          name: (identifier))
+        (binding
+          name: (identifier))
+        (binding
+          name: (identifier))
+        (expression_list
+          (number)
+          (number)
+          (number)
+          (number)
+          (number)))
+      (return_statement
+        (expression_list
+          (binary_expression
+            left: (variable
+              (identifier))
+            right: (variable
+              (identifier))))))))
+
+================================================================================
+Mint words as fields and methods
+================================================================================
+
+func F()
+    local a = t.on.priority + t.case
+    string.match(s, p)
+    t:match(p)
+    t.is = 1
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (expression_list
+          (binary_expression
+            left: (variable
+              (dot_index_expression
+                table: (variable
+                  (dot_index_expression
+                    table: (variable
+                      (identifier))
+                    field: (identifier)))
+                field: (identifier)))
+            right: (variable
+              (dot_index_expression
+                table: (variable
+                  (identifier))
+                field: (identifier))))))
+      (function_call
+        name: (variable
+          (dot_index_expression
+            table: (variable
+              (identifier))
+            field: (identifier)))
+        arguments: (arguments
+          (variable
+            (identifier))
+          (variable
+            (identifier))))
+      (function_call
+        name: (method_index_expression
+          table: (variable
+            (identifier))
+          method: (identifier))
+        arguments: (arguments
+          (variable
+            (identifier))))
+      (assignment_statement
+        (variable_list
+          (variable
+            (dot_index_expression
+              table: (variable
+                (identifier))
+              field: (identifier))))
+        (expression_list
+          (number))))))
+
+================================================================================
+Mint words as table keys and parameters
+================================================================================
+
+func F(before, after, name)
+    return { after = after, before = before, enum = 1, struct = name }
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier))
+      (parameter
+        name: (identifier))
+      (parameter
+        name: (identifier)))
+    body: (block
+      (return_statement
+        (expression_list
+          (table_constructor
+            (field
+              name: (identifier)
+              value: (variable
+                (identifier)))
+            (field
+              name: (identifier)
+              value: (variable
+                (identifier)))
+            (field
+              name: (identifier)
+              value: (number))
+            (field
+              name: (identifier)
+              value: (variable
+                (identifier)))))))))
+
+================================================================================
+Mint words as member names
+================================================================================
+
+var name: string
+var tags = {}
+func on()
+end
+func is(extends)
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier)))
+  (field_declaration
+    name: (identifier)
+    value: (table_constructor))
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters))
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)))))
+
+================================================================================
+A class named like a keyword's neighbour
+================================================================================
+
+className Service
+extends Signal
+use Tags
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_name_directive
+    name: (identifier))
+  (extends_directive
+    parent: (identifier))
+  (use_directive
+    component: (identifier)))
+
+================================================================================
+Type named type, and type as a variable
+================================================================================
+
+func F()
+    local type = typeof(x)
+    return type
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (expression_list
+          (function_call
+            name: (variable
+              (identifier))
+            arguments: (arguments
+              (variable
+                (identifier))))))
+      (return_statement
+        (expression_list
+          (variable
+            (identifier)))))))

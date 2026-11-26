@@ -1,0 +1,20 @@
+{
+  "note": "Corpus cases the compiler rejects, with the diagnostic it gives. Checked by `python3 scripts/zed_check.py compiler`. Every other corpus case is a file the compiler accepts. MINT0120 and MINT0121 are annotations the compiler does not know or whose plugin is not loaded for a single file; the syntax is valid. MINT0101 and MINT0102 are the cases of test/corpus/permissive.txt, where the grammar accepts more than the line-based compiler.",
+  "cases": {
+    "Two annotations before the class name": "MINT0121",
+    "Annotation with a class argument": "MINT0121",
+    "Annotation on the line before a field": "MINT0121",
+    "Annotation with named arguments before a static method": "MINT0121",
+    "Two annotations on one method": "MINT0120",
+    "Annotation with a string and a table argument": "MINT0120",
+    "Annotation before a handler and a signal": "MINT0120",
+    "Side annotation stays with the file, member annotation with the member": "MINT0121",
+    "A field value that continues on the next lines": "MINT0102",
+    "A parameter list split over lines": "MINT0101",
+    "A variadic method": "MINT0101",
+    "An enum with no members": "MINT0101",
+    "An annotation with nothing after it": "MINT0101",
+    "Members after an enum in one file": "MINT0101",
+    "A long comment that is never closed runs to the end of the file": "MINT0102"
+  }
+}

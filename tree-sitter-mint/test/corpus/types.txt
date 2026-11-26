@@ -1,0 +1,365 @@
+================================================================================
+Named, optional and module types
+================================================================================
+
+var a: number
+var b: Player?
+var c: Types.Config
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier)))
+  (field_declaration
+    name: (identifier)
+    type: (optional_type
+      (type_reference
+        name: (identifier))))
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      module: (identifier)
+      name: (identifier))))
+
+================================================================================
+Generic types
+================================================================================
+
+var a: Map<string, number>
+var b: Array<Array<number>>
+var c: Pack<...any>
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier)
+      arguments: (type_arguments
+        (type_reference
+          name: (identifier))
+        (type_reference
+          name: (identifier)))))
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier)
+      arguments: (type_arguments
+        (type_reference
+          name: (identifier)
+          arguments: (type_arguments
+            (type_reference
+              name: (identifier)))))))
+  (field_declaration
+    name: (identifier)
+    type: (type_reference
+      name: (identifier)
+      arguments: (type_arguments
+        (variadic_type
+          (type_reference
+            name: (identifier)))))))
+
+================================================================================
+Union and intersection
+================================================================================
+
+var a: number | string | nil
+var b: A & B
+var c: (A | B)?
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (union_type
+      (union_type
+        (type_reference
+          name: (identifier))
+        (type_reference
+          name: (identifier)))
+      (singleton_type
+        (nil))))
+  (field_declaration
+    name: (identifier)
+    type: (intersection_type
+      (type_reference
+        name: (identifier))
+      (type_reference
+        name: (identifier))))
+  (field_declaration
+    name: (identifier)
+    type: (optional_type
+      (type_pack
+        (union_type
+          (type_reference
+            name: (identifier))
+          (type_reference
+            name: (identifier)))))))
+
+================================================================================
+Array, record and indexer table types
+================================================================================
+
+var a: { number }
+var b: { x: number, y: number }
+var c: { [string]: number }
+var d: { read x: number, write [number]: string }
+var e: {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (table_type
+      element: (type_reference
+        name: (identifier))))
+  (field_declaration
+    name: (identifier)
+    type: (table_type
+      (table_property
+        name: (identifier)
+        type: (type_reference
+          name: (identifier)))
+      (table_property
+        name: (identifier)
+        type: (type_reference
+          name: (identifier)))))
+  (field_declaration
+    name: (identifier)
+    type: (table_type
+      (table_indexer
+        key: (type_reference
+          name: (identifier))
+        type: (type_reference
+          name: (identifier)))))
+  (field_declaration
+    name: (identifier)
+    type: (table_type
+      (table_property
+        access: (access_modifier)
+        name: (identifier)
+        type: (type_reference
+          name: (identifier)))
+      (table_indexer
+        access: (access_modifier)
+        key: (type_reference
+          name: (identifier))
+        type: (type_reference
+          name: (identifier)))))
+  (field_declaration
+    name: (identifier)
+    type: (table_type)))
+
+================================================================================
+Function types
+================================================================================
+
+var a: () -> ()
+var b: (number, string) -> boolean
+var c: (name: string, ...number) -> (number, string)
+var d: <T>(T) -> T
+var e: (number) -> (string) -> boolean
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (function_type
+      parameters: (type_pack)
+      returns: (type_pack)))
+  (field_declaration
+    name: (identifier)
+    type: (function_type
+      parameters: (type_pack
+        (type_reference
+          name: (identifier))
+        (type_reference
+          name: (identifier)))
+      returns: (type_reference
+        name: (identifier))))
+  (field_declaration
+    name: (identifier)
+    type: (function_type
+      parameters: (type_pack
+        (named_type
+          name: (identifier)
+          type: (type_reference
+            name: (identifier)))
+        (variadic_type
+          (type_reference
+            name: (identifier))))
+      returns: (type_pack
+        (type_reference
+          name: (identifier))
+        (type_reference
+          name: (identifier)))))
+  (field_declaration
+    name: (identifier)
+    type: (function_type
+      generics: (generic_parameters
+        (generic_parameter
+          name: (identifier)))
+      parameters: (type_pack
+        (type_reference
+          name: (identifier)))
+      returns: (type_reference
+        name: (identifier))))
+  (field_declaration
+    name: (identifier)
+    type: (function_type
+      parameters: (type_pack
+        (type_reference
+          name: (identifier)))
+      returns: (function_type
+        parameters: (type_pack
+          (type_reference
+            name: (identifier)))
+        returns: (type_reference
+          name: (identifier))))))
+
+================================================================================
+Typeof and singleton types
+================================================================================
+
+var a: typeof(workspace.Part)
+var b: "open" | "closed"
+var c: true | false | nil
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    name: (identifier)
+    type: (typeof_type
+      (variable
+        (dot_index_expression
+          table: (variable
+            (identifier))
+          field: (identifier)))))
+  (field_declaration
+    name: (identifier)
+    type: (union_type
+      (singleton_type
+        (string
+          (string_content)))
+      (singleton_type
+        (string
+          (string_content)))))
+  (field_declaration
+    name: (identifier)
+    type: (union_type
+      (union_type
+        (singleton_type
+          (true))
+        (singleton_type
+          (false)))
+      (singleton_type
+        (nil)))))
+
+================================================================================
+Type definition with generics and a leading bar
+================================================================================
+
+func F()
+    type Result<T, E = string> =
+        | { ok: true, value: T }
+        | { ok: false, error: E }
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (type_definition
+        name: (identifier)
+        generics: (generic_parameters
+          (generic_parameter
+            name: (identifier))
+          (generic_parameter
+            name: (identifier)
+            default: (type_reference
+              name: (identifier))))
+        value: (union_type
+          (table_type
+            (table_property
+              name: (identifier)
+              type: (singleton_type
+                (true)))
+            (table_property
+              name: (identifier)
+              type: (type_reference
+                name: (identifier))))
+          (table_type
+            (table_property
+              name: (identifier)
+              type: (singleton_type
+                (false)))
+            (table_property
+              name: (identifier)
+              type: (type_reference
+                name: (identifier)))))))))
+
+================================================================================
+Variadic and generic packs in a function type
+================================================================================
+
+type Fn<A...> = (A...) -> ...number
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_definition
+    name: (identifier)
+    generics: (generic_parameters
+      (generic_parameter
+        name: (identifier)))
+    value: (function_type
+      parameters: (type_pack
+        (generic_type_pack
+          (identifier)))
+      returns: (variadic_type
+        (type_reference
+          name: (identifier))))))
+
+================================================================================
+Parameter and result types on a method
+================================================================================
+
+func F(a: { number }, b: (number) -> ()): { [string]: boolean }?
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters
+      (parameter
+        name: (identifier)
+        type: (table_type
+          element: (type_reference
+            name: (identifier))))
+      (parameter
+        name: (identifier)
+        type: (function_type
+          parameters: (type_pack
+            (type_reference
+              name: (identifier)))
+          returns: (type_pack))))
+    returns: (optional_type
+      (table_type
+        (table_indexer
+          key: (type_reference
+            name: (identifier))
+          type: (type_reference
+            name: (identifier)))))))

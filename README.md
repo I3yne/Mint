@@ -92,9 +92,15 @@ mint --version
 
 `mint check` builds first and then analyzes the output, mapping diagnostics back to the `.mint` line and column. `mint map` resolves a runtime traceback from generated Luau back to source, and `mint explain MINT0311` prints the long form of any diagnostic code. `mint schema` is the editor interface; `--stdin --tolerant` let an editor ask about a buffer that is still being typed (see the extension README).
 
-## VS Code extension
+## Editor support
 
-The extension lives in [extension](extension) and provides highlighting, snippets, compiler diagnostics, schema-driven completion, semantic field colors, go-to-definition and Roblox stack mapping.
+**Zed.** The extension in [zed](zed) gives `.mint` files highlighting, an outline, brackets and indentation, and connects Zed to `mint lsp` for diagnostics, hover and go-to-definition. Install it as a dev extension; [docs/ZED.md](docs/ZED.md) has the steps, the limits and what has and has not been verified (it has not yet been run in Zed).
+
+**Any other editor** with a language client can use `mint lsp` directly; see [docs/LSP.md](docs/LSP.md).
+
+### VS Code extension (legacy)
+
+The VS Code extension is legacy: it still builds and its tests still run, but new editor work goes into `mint lsp` and the Zed extension. It lives in [extension](extension) and provides highlighting, snippets, compiler diagnostics, schema-driven completion, semantic field colors, go-to-definition and Roblox stack mapping.
 
 ```sh
 cd extension
@@ -138,6 +144,7 @@ Four keys deserve a decision rather than a default. All are documented in [LANGU
 | [REPLICATION.md](docs/REPLICATION.md) | `@remote`: the design, the IR and the security checklist |
 | [ERRORS.md](docs/ERRORS.md) | Diagnostic codes and how to fix them |
 | [LSP.md](docs/LSP.md) | `mint lsp`, the language server: how to run it, what it answers, its limits |
+| [ZED.md](docs/ZED.md) | The Zed extension: install, settings, limits, and the checklist for its first run |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the compiler, runtime and editor fit together |
 | [DECISIONS.md](docs/DECISIONS.md) | Why each non-obvious choice was made, and how to reverse it |
 | [PROGRESS.md](docs/PROGRESS.md) | Milestone history and verification results |
@@ -152,7 +159,9 @@ crates/mint-cli      the mint binary: build, watch, check, schema, map, explain,
 crates/mint-core     parser, skeleton, codegen, plugins, project index, runtime assets
 data/                generated Roblox data (services, sides, instance classes, keywords)
 examples/            runnable projects used by the test suite
-extension/           VS Code extension (TypeScript)
+extension/           VS Code extension (TypeScript), legacy
+zed/                 Zed extension: manifest, language configuration, queries, Rust glue
+tree-sitter-mint/    Tree-sitter grammar for Mint, used by the Zed extension
 vendor/              unmodified Trove 1.8.0 and SignalPlus 3.7.2 sources
 scripts/             setup, verification and data-generation scripts
 ```

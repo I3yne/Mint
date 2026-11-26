@@ -1,0 +1,10 @@
+# source: examples/combat/src/shared/Combatant.mint
+className Combatant
+reactive var Health
+var State
+var Elapsed
+signal Hit
+func ApplyDamage
+func Enrage
+func Describe
+on Heartbeat

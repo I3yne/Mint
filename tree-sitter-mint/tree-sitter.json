@@ -1,0 +1,20 @@
+{
+  "grammars": [
+    {
+      "name": "mint",
+      "camelcase": "Mint",
+      "scope": "source.mint",
+      "path": ".",
+      "file-types": ["mint"],
+      "highlights": "../zed/languages/mint/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "Mint grammar for tree-sitter (Luau plus class declarations)",
+    "links": {
+      "repository": "https://github.com/I3yne/Mint-Extension"
+    }
+  }
+}

@@ -1,0 +1,12 @@
+# source: examples/combat/src/server/Enemy.mint
+className Enemy
+@replicated var hp
+@replicated var state
+@replicated var position
+@replicated var loot
+func _init
+func Damage
+func Move
+func ResetHealth
+func Tick
+func AddLoot
