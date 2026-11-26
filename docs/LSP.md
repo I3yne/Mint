@@ -113,7 +113,9 @@ Mint generates nothing while it reports an error anywhere in the project, so lua
 
 So a type error never goes missing without a word: a file shows either its type errors or the note. The note goes away at the first check that compiles. The same note, with the reason, is shown on a file that waits for `mint build` or for a Rojo sourcemap (see the next table).
 
-A session "has not compiled once" when the server was started, or restarted, while the project was already broken, and after the last file of the project was closed (the project is then loaded anew when a file is opened).
+A session "has not compiled once" when the server was started, or restarted, while the project was already broken. An editor that is quit and started again starts a new server, so this is what you see after reopening the editor on a broken project.
+
+Closing files does not lose the last check that compiled. A project stays loaded after its last file is closed, so when you close a tab, break another file and open the tab again, the tab shows its type errors and not the note. The server keeps two projects this way; see [Limits](#limits).
 
 The note is not shown when type checking is switched off (`luauLsp: false`) or when luau-lsp could not be started; that is said once, as described below.
 
@@ -138,7 +140,7 @@ Each of these is reported once per session with a `window/showMessage`, and Mint
 - **Hover and luau-lsp definitions need text that compiles.** While a file has a Mint error, or in the moment between a keystroke and the next check, they answer nothing. Definitions from Mint's own index still work.
 - **`Class.new`, `is` and `cast` have no definition.** Mint generates them; no line declares them.
 - **Type errors are shown for open files only.** `mint check` reports them for the whole project. Closing a file's tab removes its type errors from the editor's list; an editor that shows one file per tab until you edit it (Zed's preview tab) closes a file when you click the next one. Opening the file again brings them back.
-- **A project is loaded while one of its files is open.** Closing the last one drops its diagnostics and stops its luau-lsp.
+- **A project stays loaded after its last file is closed.** Its diagnostics are withdrawn; its compiler state and its luau-lsp process stay, with the memory given below, until the server exits. At most two projects are kept without an open file: closing the last file of a third one lets go of the one closed longest ago, and that project starts from nothing when one of its files is opened again (if it is broken at that moment, its files show the `type-checking-paused` note).
 - **Large projects are not live.** Each check runs Mint's cross-file passes over the whole project. Measured on a 2-CPU machine: about 45 ms from an edit to diagnostics on a 30-class project, type errors included; 1.7 s on 1,000 classes, 2.4 s with luau-lsp, and about twice that when the machine is busy. Add the debounce (150 ms) to each.
 - **A class with thousands of members is slow.** Compile time grows with the square of the member count: one file with 3,000 funcs takes 17 s. A 6,600-line file with 200 funcs is fine.
 - **Memory.** `mint lsp` held 10 MB on a 30-class project and 165 MB on 1,000 classes; luau-lsp held 140 MB and 327 MB.
@@ -160,6 +162,7 @@ The file is appended to, never emptied; with `stderr` each line starts with `min
 - `initialize`: the editor's name and version, whether it can register file watchers, and the options it sent.
 - Every `didOpen`, `didChange`, `didSave` and `didClose`, with the number of documents of the project that are open, and whether the project was loaded by this `didOpen`.
 - Every `workspace/didChangeWatchedFiles` (created, changed, deleted), and which loaded projects are checked again because of it.
+- When the last document of a project closes: that the project stays loaded and keeps its compiled text; and when a project is let go because two others were closed after it.
 - `check start` and `check end`: whether the project compiled, the number of errors and the first one, the number of `.mint` files.
 - After every check, one `state` line: whether the last check compiled; **which files the server has compiled text for**, and from which check; what luau-lsp holds; and, for each open document, whether it shows luau-lsp's findings or the paused entry.
 - What luau-lsp is given and what it lets go of (one line per generated module), its start, its findings per module, and an unexpected exit.

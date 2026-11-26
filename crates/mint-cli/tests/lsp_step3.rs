@@ -23,7 +23,12 @@
 //!   (`close_on_file_delete` is `false` by default) and sends no `didClose`
 //!   (`buffer_store.rs`, `local_worktree_entry_changed`: the path is the
 //!   same, so no `BufferChangedFilePath`);
-//! * the server process is not stopped when its last tab closes.
+//! * the server process is not stopped by the closing of its last tab
+//!   (the release of the last handle sends `didClose` and stops nothing).
+//!   Zed does stop a server that no open buffer uses when its settings, the
+//!   active toolchain or a manifest file change (`refresh_server_tree`);
+//!   the sitting's steps do none of that. A server stopped there starts
+//!   again from nothing, which is step 4.
 //!
 //! None of this has been seen in a trace of a real Zed; `MINT_LSP_TRACE`
 //! (docs/LSP.md) records one. Each test changes one thing in the replay.
