@@ -1,3 +1,20 @@
+# Round 7 — Zed extension for Mint
+
+**Branch:** `arena/8b0a8b36-mint-extension` (new for this round; branched from `main` @ f3e8bc6 and fast-forwarded to `origin/main` @ d0c131a on 2026-11-26). The Zed sitting (Z01..Z10 in `docs/ZED.md`) is for the owner and is unrun.
+**Resume point:** M0.1 (toolchain reachability). After an environment reset run `git fetch origin && git reset --mixed origin/arena/8b0a8b36-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+
+Plan: `docs/MINT_ROUND7_PLAN.md`. Each milestone below has at most 7 steps, upstream first. One full gate (`scripts/check-all.sh`) per milestone.
+
+## R7 M0 Spike
+- [ ] M0.1 Toolchain reachability, each tested: `wasm32-wasip2`, wasi-sdk, a `tree-sitter` CLI, `zed_extension_api`, Zed's docs and source. Decide what is built here, what in CI, what by the owner.
+- [ ] M0.2 Read the fetched Zed docs and source; record what a grammar must contain, where it can live, how `file://` plus a commit works.
+- [ ] M0.3 `zed_extension_api` signatures for the server command and for settings, copied from the fetched source.
+- [ ] M0.4 A parser generator that runs in the sandbox (the official CLI cannot be downloaded here).
+- [ ] M0.5 Grammar approach decided with evidence: prototype, count of `.mint` files that parse without ERROR nodes; decision and license in DECISIONS.
+- [ ] M0.6 Spike note below; gate; commit; push.
+
+---
+
 # Round 6 — Mint language server (`mint lsp`)
 
 **Branch:** `arena/da4b3903-mint-extension` (new for this round; branched from `main` @ 45e73fa, verified == origin/main on 2026-11-25). No Studio sitting this round; compile-time only.
