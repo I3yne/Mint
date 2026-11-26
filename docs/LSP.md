@@ -72,6 +72,7 @@ The names `command`, `filetypes` and `rootPatterns` differ from client to client
 | `buildOnSave` | `false` | Run the equivalent of `mint build` when a `.mint` file is saved. Off by default: the server then never writes into your project, except for one cache file (see "What it writes"). |
 | `luauLsp` | `true` | Start luau-lsp for type checking, hover and definitions of locals. `false` turns all three off. |
 | `rojo` | `"rojo"` | The Rojo program, used for `rojo sourcemap`. |
+| `trace` | not set | Write a trace to this file (a path), or to the server's stderr (`"stderr"`). See [Trace](#trace). |
 
 ## Type checking (luau-lsp)
 
@@ -145,9 +146,43 @@ Each of these is reported once per session with a `window/showMessage`, and Mint
 
 All figures are in `docs/PROGRESS.md` (Round 6, "M6 numbers"), with how to repeat them.
 
+## Trace
+
+The trace is for the question "what did the editor send, and what did the server do with it?". It is off by default. Either switch turns it on:
+
+| Switch | Value | Read |
+|---|---|---|
+| `trace` in `initializationOptions` | the path of a file, or `stderr` | at `initialize` |
+| the environment variable `MINT_LSP_TRACE` | the same | when the server starts |
+
+The file is appended to, never emptied; with `stderr` each line starts with `mint lsp trace:`. A file that cannot be opened is said once on stderr and the server runs without a trace. Each line starts with the seconds since the trace began. What is written:
+
+- `initialize`: the editor's name and version, whether it can register file watchers, and the options it sent.
+- Every `didOpen`, `didChange`, `didSave` and `didClose`, with the number of documents of the project that are open, and whether the project was loaded by this `didOpen`.
+- Every `workspace/didChangeWatchedFiles` (created, changed, deleted), and which loaded projects are checked again because of it.
+- `check start` and `check end`: whether the project compiled, the number of errors and the first one, the number of `.mint` files.
+- After every check, one `state` line: whether the last check compiled; **which files the server has compiled text for**, and from which check; what luau-lsp holds; and, for each open document, whether it shows luau-lsp's findings or the paused entry.
+- What luau-lsp is given and what it lets go of (one line per generated module), its start, its findings per module, and an unexpected exit.
+- Every `publish`: the file, and each diagnostic's code and line.
+
+An example (from the test's project, with the folder renamed): a broken file appears, the check fails, and the type error of the open file is still shown from the check before it.
+
+```
+    0.412 didChangeWatchedFiles: created src/BrokenOne.mint
+    0.412   loaded projects checked again: [/home/me/game]
+    0.413 check start: /home/me/game generation 2, saved text
+    0.431 check end: /home/me/game generation 2: does not compile, 1 error(s) (first: MINT0320 src/BrokenOne.mint:4), 2 .mint file(s)
+    0.431 state /home/me/game: last check does not compile; compiled text: from generation 1, 1 file(s) [src/TypeMismatch.mint]; luau-lsp Ready, holds [out/shared/TypeMismatch.luau]; open documents: [src/TypeMismatch.mint: 1 finding(s) of luau-lsp]
+    0.432 publish src/BrokenOne.mint (not open): MINT0320 line 4
+```
+
+Lists of files show the first twelve names and then how many more there are. The trace does not contain file contents. It is tested in `crates/mint-cli/tests/lsp_trace.rs`.
+
 ## What it writes
 
 With `buildOnSave` off, the server writes one file: `<cache>/lsp/sourcemap.json` (by default `.mint/lsp/sourcemap.json`), the Rojo sourcemap for luau-lsp, and only when type checking is on. It never writes `.mint` sources or the output folder.
+
+With the [trace](#trace) switched on it also appends to the trace file you named.
 
 ## Protocol details
 

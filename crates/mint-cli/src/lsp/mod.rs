@@ -10,6 +10,7 @@ mod map;
 mod rpc;
 mod server;
 mod text;
+mod trace;
 
 use server::{Event, Outbox, Server};
 use std::io::BufReader;
@@ -24,6 +25,7 @@ const QUEUE: usize = 256;
 /// Run the server on stdin and stdout until the editor ends the session.
 /// Returns the process exit code: 0 after `shutdown` then `exit`, 1 otherwise.
 pub fn run() -> u8 {
+    trace::start_from_environment();
     let (sender, receiver) = sync_channel(QUEUE);
     let reader = sender.clone();
     let spawned = std::thread::Builder::new()

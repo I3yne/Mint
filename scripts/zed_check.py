@@ -1266,6 +1266,85 @@ def document_rows(text: str) -> dict[str, tuple[int, list[str]]]:
     return rows
 
 
+def check_sitting_trace() -> str:
+    """`zed-sitting.py trace on` writes Zed settings that make `mint lsp` write its trace (Round 7.2)."""
+    script = ROOT / "scripts" / "zed-sitting.py"
+    manifest = tomllib.loads((ROOT / "zed" / "extension.toml").read_text(encoding="utf-8"))
+    servers = list(manifest.get("language_servers", {}))
+    if len(servers) != 1:
+        raise Failure(f"zed/extension.toml registers {servers}; this check expects one language server")
+    if '"trace"' not in (ROOT / "zed" / "src" / "logic.rs").read_text(encoding="utf-8"):
+        raise Failure("zed/src/logic.rs does not list `trace` among the initialization options")
+    with tempfile.TemporaryDirectory(prefix="mint-zed-trace-") as scratch:
+        scratch = Path(scratch).resolve()
+        project = scratch / "project"
+        project.mkdir()
+        (project / "mint.config").write_text("src = src\n", encoding="utf-8")
+        settings = project / ".zed" / "settings.json"
+        # The trace file goes to the temporary folder; keep it inside the scratch folder.
+        env = dict(os.environ, TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch))
+
+        def run(word: str, expect: int, says: str) -> None:
+            ran = subprocess.run([sys.executable, str(script), "trace", word, str(project)], capture_output=True, text=True, env=env, timeout=60)
+            text = ran.stdout + ran.stderr
+            if ran.returncode != expect or says not in text or "Traceback" in text:
+                raise Failure(f"`zed-sitting.py trace {word}`: exit {ran.returncode} (expected {expect}), expected to say {says!r}:\n{text}")
+
+        run("on", 0, "trace file:")
+        written = settings.read_text(encoding="utf-8")
+        try:
+            options = json.loads(written)["lsp"][servers[0]]["initialization_options"]
+            trace = Path(options["trace"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise Failure(f"{settings} does not set lsp.{servers[0]}.initialization_options.trace ({error!r}):\n{written}")
+        if trace.parent != scratch:
+            raise Failure(f"the trace file {trace} is not in the temporary folder {scratch}")
+        run("on", 0, "trace file:")                       # again: same file
+        if settings.read_text(encoding="utf-8") != written:
+            raise Failure("`trace on` twice changed the settings file")
+
+        mint = find_mint()
+        if mint:
+            # The server gets the options as Zed sends them, and must write the trace file.
+            def frame(message: dict) -> bytes:
+                body = json.dumps(message).encode("utf-8")
+                return b"Content-Length: %d\r\n\r\n" % len(body) + body
+            session = (
+                frame({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                       "params": {"processId": None, "rootUri": None, "capabilities": {}, "initializationOptions": options}})
+                + frame({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+                + frame({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+                + frame({"jsonrpc": "2.0", "method": "exit", "params": None})
+            )
+            ran = subprocess.run([mint, "lsp"], input=session, capture_output=True, timeout=60)
+            if ran.returncode != 0:
+                raise Failure(f"`mint lsp` exited {ran.returncode} on initialize, shutdown, exit:\n{ran.stderr.decode('utf-8', 'replace')}")
+            lines = trace.read_text(encoding="utf-8").splitlines() if trace.is_file() else []
+            wanted = ["trace started by initializationOptions.trace", "initialize: editor", "shutdown", "exit"]
+            at = 0
+            for line in lines:
+                if at < len(wanted) and wanted[at] in line:
+                    at += 1
+            if at != len(wanted):
+                raise Failure(f"`mint lsp`, started with the options of {settings}, did not write the expected trace to {trace} "
+                              f"(missing from {wanted[at]!r} on):\n" + "\n".join(lines))
+
+        run("off", 0, "removed")
+        if settings.exists() or settings.parent.exists():
+            raise Failure("`trace off` left the settings file or its folder behind")
+        run("off", 0, "the trace was not on")
+        settings.parent.mkdir()
+        settings.write_text("{}\n", encoding="utf-8")       # a settings file of the owner's
+        run("on", 1, "left alone")
+        run("off", 1, "left alone")
+        if settings.read_text(encoding="utf-8") != "{}\n":
+            raise Failure("a settings file the script did not write was changed")
+    if not mint:
+        return "SKIPPED: no mint binary (set MINT_BIN or build it); the settings `trace on` writes were not tried on the server"
+    return (f"`zed-sitting.py trace on` sets lsp.{servers[0]}.initialization_options.trace in the project's Zed settings; "
+            "`mint lsp` started with those options wrote its trace; `trace off` removes the file; a settings file the script did not write is left alone")
+
+
 def check_docs() -> str:
     """The counts in docs/ZED.md are the counts of this run (Round 7.1: 1361 was written where the check said 1363)."""
     text = DOCUMENT.read_text(encoding="utf-8")
@@ -1319,6 +1398,7 @@ CHECKS = {
     "fetch": check_fetch,
     "setup-hints": check_setup_hints,
     "sitting-mint": check_sitting_mint,
+    "sitting-trace": check_sitting_trace,
     "docs": check_docs,
 }
 COMMANDS = {"update-corpus": update_corpus, "set-rev": set_rev, "generate": generate,

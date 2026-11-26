@@ -132,6 +132,8 @@ fn the_command_the_extension_builds_starts_the_server() {
 
     let options = json!({
         "debounceMs": 300, "onChange": "all", "buildOnSave": false, "luauLsp": false, "rojo": "rojo",
+        // The server's stderr is not read here, so the trace goes nowhere.
+        "trace": "stderr",
     });
     for key in INITIALIZATION_OPTION_KEYS {
         assert!(options.get(key).is_some(), "the test does not send `{key}`");

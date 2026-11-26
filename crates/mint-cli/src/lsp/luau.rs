@@ -17,6 +17,7 @@ use super::map::{Pair, Place};
 use super::rpc::{self, Frame, Message};
 use super::server::{Event as ServerEvent, Server};
 use super::text::{self, Encoding};
+use super::trace::{self, trace};
 use mint_core::build::Check;
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
@@ -298,6 +299,8 @@ impl Pending {
 struct Target {
     check: Arc<Check>,
     sync: Sync,
+    /// The project generation the check was made for (for the trace).
+    generation: u64,
 }
 
 pub struct Proxy {
@@ -372,6 +375,9 @@ impl Proxy {
     /// within a moment.
     pub fn stop(&mut self) {
         let asked = matches!(self.state, State::Ready | State::Starting);
+        if self.child.is_some() {
+            trace!("luau-lsp stopped");
+        }
         self.state = State::Stopped;
         self.restart_at = None;
         if asked && self.child.is_some() {
@@ -436,6 +442,36 @@ impl Proxy {
         })
     }
 
+    /// What is held for luau-lsp, for the trace's `state` line.
+    pub(super) fn trace_state(&self) -> String {
+        let name = |path: &Path| trace::shown(path, Some(&self.root));
+        let compiled = match &self.target {
+            Some(target) => format!(
+                "compiled text: from generation {}, {} file(s) {}",
+                target.generation,
+                target.check.sources.len(),
+                trace::list(
+                    target
+                        .check
+                        .sources
+                        .iter()
+                        .map(|source| name(&source.path))
+                        .collect()
+                )
+            ),
+            None => "compiled text: none".to_owned(),
+        };
+        format!(
+            "{compiled}; luau-lsp {:?}, holds {}{}",
+            self.state,
+            trace::list(self.open.keys().map(|path| name(path)).collect()),
+            match &self.blocked {
+                Some(reason) => format!("; not given the last check: {reason}"),
+                None => String::new(),
+            }
+        )
+    }
+
     pub(super) fn is_ready(&self) -> bool {
         self.state == State::Ready && self.synced
     }
@@ -482,6 +518,7 @@ impl Proxy {
             .stderr(Stdio::inherit())
             .spawn();
         let program = mint_core::paths::display_path(&command.0);
+        trace!("luau-lsp start: {program} {}", command.1.join(" "));
         self.command = Some(command);
         let mut child = match spawned {
             Ok(child) => child,
@@ -609,6 +646,11 @@ impl Proxy {
                                     mapped: None,
                                 },
                             );
+                            trace!(
+                                "luau-lsp is given {} (didOpen, {} bytes)",
+                                trace::shown(&file.path, Some(&self.root)),
+                                content.len()
+                            );
                             self.notify(
                                 "textDocument/didOpen",
                                 json!({"textDocument": {"uri": uri, "languageId": "luau", "version": 1, "text": content}}),
@@ -620,6 +662,10 @@ impl Proxy {
                             doc.answered = false;
                             doc.since = Instant::now();
                             let version = doc.version;
+                            trace!(
+                                "luau-lsp is given {} (didChange, version {version})",
+                                trace::shown(&file.path, Some(&self.root))
+                            );
                             self.notify(
                                 "textDocument/didChange",
                                 json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": content}]}),
@@ -642,6 +688,10 @@ impl Proxy {
                 }
                 None => {
                     if self.open.remove(&file.path).is_some() {
+                        trace!(
+                            "luau-lsp lets go of {} (didClose: its .mint file is not open)",
+                            trace::shown(&file.path, Some(&self.root))
+                        );
                         self.notify(
                             "textDocument/didClose",
                             json!({"textDocument": {"uri": text::path_to_uri(&file.path)}}),
@@ -663,6 +713,10 @@ impl Proxy {
             .collect();
         for path in gone {
             self.open.remove(&path);
+            trace!(
+                "luau-lsp lets go of {} (didClose: no longer generated)",
+                trace::shown(&path, Some(&self.root))
+            );
             self.notify(
                 "textDocument/didClose",
                 json!({"textDocument": {"uri": text::path_to_uri(&path)}}),
@@ -919,7 +973,13 @@ impl Server {
     }
 
     /// After a check: bring luau-lsp up to date, starting it when needed.
-    pub(super) fn luau_after_check(&mut self, root: &Path, check: &Arc<Check>, sync: Option<Sync>) {
+    pub(super) fn luau_after_check(
+        &mut self,
+        root: &Path,
+        check: &Arc<Check>,
+        sync: Option<Sync>,
+        generation: u64,
+    ) {
         if !self.options.luau {
             return;
         }
@@ -957,6 +1017,7 @@ impl Server {
                     proxy.target = Some(Target {
                         check: check.clone(),
                         sync,
+                        generation,
                     });
                     proxy.synced = false;
                     if proxy.state == State::Idle {
@@ -1256,8 +1317,19 @@ impl Server {
                     .is_some_and(|version| version != doc.version)
                 {
                     // About text that has been replaced since.
+                    trace!(
+                        "luau-lsp reports on {} version {}: ignored, version {} is current",
+                        trace::shown(&key, Some(root)),
+                        params["version"],
+                        doc.version
+                    );
                     return;
                 }
+                trace!(
+                    "luau-lsp reports on {}: {} finding(s)",
+                    trace::shown(&key, Some(root)),
+                    params["diagnostics"].as_array().map_or(0, Vec::len)
+                );
                 doc.raw = params["diagnostics"]
                     .as_array()
                     .cloned()
@@ -1295,6 +1367,7 @@ impl Server {
                 _ => Encoding::Utf16,
             };
             proxy.state = State::Ready;
+            trace!("luau-lsp is ready");
             proxy.notify("initialized", json!({}));
             self.luau_flush(root);
             return;
@@ -1332,6 +1405,15 @@ impl Server {
             .retain(|at| now.duration_since(*at) < CRASH_WINDOW);
         proxy.crashes.push(now);
         let gave_up = proxy.crashes.len() >= CRASH_LIMIT;
+        trace!(
+            "luau-lsp exited unexpectedly ({} time(s) within a minute); {}",
+            proxy.crashes.len(),
+            if gave_up {
+                "not started again"
+            } else {
+                "it is started again"
+            }
+        );
         if gave_up {
             proxy.state = State::GaveUp;
             proxy.restart_at = None;

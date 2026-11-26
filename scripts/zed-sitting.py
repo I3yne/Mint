@@ -12,6 +12,11 @@
                                                    `mint.off`, or put it back. Safe to repeat:
                                                    the path is written down first, printed, and
                                                    never guessed
+    python3 scripts/zed-sitting.py trace on|off [DIR]  make `mint lsp` write a trace of what Zed
+                                                   sends and what the server does with it
+                                                   (docs/LSP.md, "Trace"). `on` writes
+                                                   DIR/.zed/settings.json and prints the trace
+                                                   file's path; `off` removes that settings file
 
 `expect` talks to the same `mint lsp` that Zed starts, over the same protocol.
 Its output is what Zed should show; whether Zed shows it is what the sitting
@@ -26,6 +31,7 @@ import queue
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -473,6 +479,58 @@ def hide_mint(directory: Path, hide: bool) -> int:
     return 0
 
 
+def trace_file() -> Path:
+    """Where the trace goes: outside the project, so Zed does not watch it."""
+    return Path(tempfile.gettempdir()) / "mint-lsp-trace.log"
+
+
+def trace_settings() -> str:
+    """Zed project settings that switch the server's trace on."""
+    settings = {"lsp": {"mint-lsp": {"initialization_options": {"trace": trace_file().as_posix()}}}}
+    return json.dumps(settings, indent=2) + "\n"
+
+
+def set_trace(directory: Path, on: bool) -> int:
+    """Switch `mint lsp`'s trace on or off for the sitting project.
+
+    The switch is the key `trace` in the server's initialization options, set
+    in the project's own Zed settings (DIR/.zed/settings.json), so no other
+    project and no user setting is touched. A settings file this script did
+    not write is left alone.
+    """
+    if not (directory / "mint.config").is_file():
+        sys.exit(f"{directory} is not a Mint project; run `python3 scripts/zed-sitting.py prepare` first")
+    settings = directory / ".zed" / "settings.json"
+    ours = trace_settings()
+    if settings.is_file() and settings.read_text(encoding="utf-8") != ours:
+        sys.exit(f"{settings} exists and was not written by this script; it is left alone.\n"
+                 "Add this to it by hand (or to Zed's own settings, `zed: open settings file`):\n" + ours)
+    if not on:
+        if settings.is_file():
+            settings.unlink()
+            if not any(settings.parent.iterdir()):
+                settings.parent.rmdir()
+            print(f"removed {settings}; the trace stops when the language server next starts")
+        else:
+            print("the trace was not on")
+        print(f"the trace so far: {trace_file()}")
+        return 0
+    settings.parent.mkdir(exist_ok=True)
+    settings.write_text(ours, encoding="utf-8")
+    # Each capture starts with an empty file.
+    trace_file().unlink(missing_ok=True)
+    print(f"wrote {settings}")
+    print(f"trace file: {trace_file()}")
+    print("The server reads the setting when it starts: quit Zed before this command, or run")
+    print("`editor: restart language server` in a Mint file now.")
+    print("Check: after a .mint file is open in Zed, the trace file exists and its first line says")
+    print("`trace started by initializationOptions.trace`. If the file is not there, Zed did not")
+    print("apply the project's settings; put the same block into Zed's own settings")
+    print("(`zed: open settings file`) and restart the language server:")
+    print(ours, end="")
+    return 0
+
+
 def add_or_remove(directory: Path, name: str, add: bool) -> int:
     name = name if name.endswith(".mint") else name + ".mint"
     if name not in FILES:
@@ -490,11 +548,11 @@ def add_or_remove(directory: Path, name: str, add: bool) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("prepare", "expect", "add", "remove", "analyzer", "mint"):
+    if not argv or argv[0] not in ("prepare", "expect", "add", "remove", "analyzer", "mint", "trace"):
         print(__doc__)
         return 2
     command, rest = argv[0], argv[1:]
-    takes_word = command in ("add", "remove", "analyzer", "mint")
+    takes_word = command in ("add", "remove", "analyzer", "mint", "trace")
     if takes_word and not rest:
         print(__doc__)
         return 2
@@ -509,6 +567,10 @@ def main(argv: list[str]) -> int:
         if word not in ("on", "off"):
             sys.exit("mint on|off")
         return hide_mint(directory, word == "off")
+    if command == "trace":
+        if word not in ("on", "off"):
+            sys.exit("trace on|off")
+        return set_trace(directory, word == "on")
     if command == "analyzer":
         if word not in ("on", "off"):
             sys.exit("analyzer on|off")

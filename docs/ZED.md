@@ -73,7 +73,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 - `binary.path`: the `mint` program to run. Without it the extension looks for `mint` on the `PATH` of the project's shell environment.
 - `binary.arguments`: replaces the default arguments, which are `lsp`.
 - `binary.env`: an object of environment variables, added on top of the project's shell environment. Useful when `rojo` is not on the `PATH` Zed sees: set `PATH` here.
-- `initialization_options`: passed to the server unchanged. The server reads these five keys and ignores any other:
+- `initialization_options`: passed to the server unchanged. The server reads these six keys and ignores any other:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -82,6 +82,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 | `buildOnSave` | `false` | run `mint build` (write `out/`) after a save that compiles |
 | `luauLsp` | `true` | start luau-lsp |
 | `rojo` | `"rojo"` | the Rojo program, for `rojo sourcemap` |
+| `trace` | not set | a file the server writes a trace to: what Zed sent and what the server did with it (see [Logs](#logs)) |
 
 The extension adds no setting of its own. What the server does with each key is in [LSP.md](LSP.md#options-initializationoptions). The path of luau-lsp is not a Zed setting: it is `analyzer` in the project's `mint.config` (without it, `luau-lsp` from the `PATH`). See [LSP.md](LSP.md#type-checking-luau-lsp).
 
@@ -90,6 +91,14 @@ The extension adds no setting of its own. What the server does with each key is 
 - `zed: open log` shows Zed's own log. Extension install errors and the "`mint` was not found" message go there.
 - `dev: open language server logs` shows the messages between Zed and `mint lsp`. Choose `mint-lsp` in the list.
 - For more detail, quit Zed and start it from a terminal: `zed --foreground` (`zeditor --foreground` where the command has that name). The log is then printed in the terminal.
+- **The server's own trace.** `mint lsp` can write down every document event it gets from Zed, every check with its number of errors, and which files it has compiled text for ([LSP.md](LSP.md#trace)). For the sitting project:
+  ```fish
+  python3 scripts/zed-sitting.py trace on      # quit Zed first; writes ~/mint-zed-sitting/.zed/settings.json
+  zeditor ~/mint-zed-sitting                   # do the steps to be recorded
+  cat /tmp/mint-lsp-trace.log                  # the path `trace on` printed
+  python3 scripts/zed-sitting.py trace off
+  ```
+  The first line of the file says `trace started by initializationOptions.trace`. If the file does not exist after a `.mint` file was opened, Zed did not apply the project's settings: put the block that `trace on` prints into Zed's own settings (`zed: open settings file`) and run `editor: restart language server`. For any other project, add `"trace": "/tmp/mint-lsp-trace.log"` to `lsp.mint-lsp.initialization_options` yourself. `zed-sitting.py prepare` replaces the sitting project, so run `trace on` after it.
 - When `mint` is not found, Zed 1.29.3 shows no pop-up. The message is in the language server list (the server icon at the bottom of the window, entry "Language server mint-lsp"), as text with a button.
 
 ## Limits
@@ -156,6 +165,7 @@ These checks run without Zed. `python3 scripts/zed_check.py` (in the local gate 
 | `fetch` | Zed's own `git` commands fetch that commit, and what arrives compiles | pass (native compiler, from a `file://` address) |
 | `setup-hints` | without pip, `scripts/setup-zed-tools.sh` stops and names the package to install; without the Python binding, this script stops and names the setup script (so does the gate, which runs it); `local-grammar` and `remote-grammar` work without either | pass |
 | `sitting-mint` | `zed-sitting.py mint off` and `mint on` (Z07) never lose or overwrite the program: run twice, with no record, with nothing on `PATH`, with a leftover `mint.off` | pass |
+| `sitting-trace` | `zed-sitting.py trace on` writes the project's Zed settings with the server id of `extension.toml` and the option key the server reads; `mint lsp` started with those options writes its trace; `trace off` removes the file; a settings file the script did not write is left alone | pass |
 | `docs` | this table has a row for every check, and the result lines with counts are the ones the checks print | pass |
 
 The result lines of the ten checks from `corpus` to `indents` are written by `python3 scripts/zed_check.py update-docs`, not by hand; the `docs` check fails when one differs from what the check prints.

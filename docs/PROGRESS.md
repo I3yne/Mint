@@ -1,7 +1,7 @@
 # Round 7.2 — the owner's second Zed sitting: Z09 step 3
 
 **Branch:** `arena/3fbe49a5-mint-extension` (the Round 7.1 branch, pull request 9, still open).
-**Resume point:** R7.2 (c) the trace. After an environment reset: the commands in the Round 7.1 resume point below.
+**Resume point:** R7.2 the fix. After an environment reset: the commands in the Round 7.1 resume point below.
 
 The owner ran the Round 7.1 server (`af99bfc`) in Zed 1.29.3 on Linux, `mint` 0.1.0, luau-lsp 1.70.1:
 
@@ -16,7 +16,7 @@ Hover (three places) and Z07 pass.
 
 - [x] (a) A test that replays step 3 as the owner ran it; one variation at a time.
 - [x] (b) What is kept for a file, and when it is dropped.
-- [ ] (c) An opt-in trace, and the steps to capture one in Zed.
+- [x] (c) An opt-in trace, and the steps to capture one in Zed.
 - [ ] Fix, regression test, negative control.
 - [ ] `docs/LSP.md`, `docs/ZED.md` (Z09 as steps 2, 3 and 4), the re-run list.
 - [ ] One gate; CI; pull request 9.
@@ -66,6 +66,22 @@ Steps 1 and 2 show the type error in every run, as in Zed.
 - *After a tab closes while another stays open:* luau-lsp lets the module go; the project's compiled text still has the file.
 - *After a file disappears from disk:* it leaves the compiled text with the next check that compiles (if its tab is open, see above: it is still compiled).
 - *After the last document closes:* everything, at once. This is the owner's step 3.
+
+## R7.2 (c) The trace
+
+The message order in (a) comes from reading Zed's source, not from Zed. `mint lsp` can now write it down: `crates/mint-cli/src/lsp/trace.rs`, off by default, switched on by `trace` in `initializationOptions` or by the environment variable `MINT_LSP_TRACE` (a file path, or `stderr`); described in `docs/LSP.md`, "Trace". It logs each document event with the number of open documents of the project, each watched-file notification and whether any project was checked because of it, `check start` and `check end` with the number of errors, a `state` line after every check (which files have compiled text, and from which check; what luau-lsp holds; what each open document shows), what luau-lsp is given, and every `publish`.
+
+`crates/mint-cli/tests/lsp_trace.rs` (5 tests) plays step 3 and reads the story back from the trace: `didClose ...: 0 document(s) still open`, `project let go`, `loaded projects checked again: none (no project is loaded)`, `didOpen ... loaded now (nothing has compiled yet)`, `compiled text: none`, `the paused entry`.
+
+To capture step 3 in Zed (`scripts/zed-sitting.py trace on|off` writes and removes the project's `.zed/settings.json`; Zed check `sitting-trace` starts `mint lsp` with exactly those settings and reads the trace):
+
+```fish
+python3 scripts/zed-sitting.py prepare; and python3 scripts/zed-sitting.py add TypeMismatch
+python3 scripts/zed-sitting.py trace on          # with Zed quit
+zeditor ~/mint-zed-sitting                       # open src/shared/TypeMismatch.mint, then run step 3
+cat /tmp/mint-lsp-trace.log                      # paste this
+python3 scripts/zed-sitting.py trace off
+```
 
 # Round 7.1 — results of the first Zed sitting
 
