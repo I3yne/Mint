@@ -1,7 +1,7 @@
 # Round 7.1 — results of the first Zed sitting
 
 **Branch:** `arena/3fbe49a5-mint-extension` (new for this round; branched from `main` @ 0ae931b, verified == `origin/main` on 2026-11-26; 0ae931b is a merge commit with parents d0c131a and 2e3342c, and the grammar commit b6bbf72 named in `zed/extension.toml` is reachable from it).
-**Resume point:** M2.6 and M3.5: one gate for both (`bash scripts/check-all.sh > /tmp/gate-m3.log 2>&1; echo "GATE EXIT $?" >> /tmp/gate-m3.log`), then CI on the pull request, then the results section and the final report. After an environment reset run `git fetch origin && git reset --mixed origin/arena/3fbe49a5-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
+**Resume point:** Round 7.1 closed. Open: the owner's re-run in Zed (the list under "Round 7.1 results"). After an environment reset run `git fetch origin && git reset --mixed origin/arena/3fbe49a5-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
 
 Plan: `docs/MINT_ROUND7_1_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone.
 
@@ -42,14 +42,27 @@ Before: 5 of 11 tests pass (A to D and the switched-off control). Now: 11 of 11.
 - [x] M2.3 Prerequisites: python-pip, `scripts/setup-zed-tools.sh`; the script says plainly when pip is missing (tested).
 - [x] M2.4 `check-all.sh` prints the setup hint when the Python binding is missing (prove it).
 - [x] M2.5 Counts in the docs generated from the check; a test fails when they differ.
-- [ ] M2.6 Gate; commit; push.
+- [x] M2.6 Gate; commit; push.
 
 ## R7.1 M3 Server findings from Round 7
 - [x] M3.1 Hover on a keyword answers nothing (test, negative control).
 - [x] M3.2 Hover on a parameter in the `func` line: map it, or document why not.
 - [x] M3.3 Two unknown names in one file: report all independent ones, or document why not.
 - [x] M3.4 Docs (`docs/LSP.md`, `docs/ZED.md`), Deferred list.
-- [ ] M3.5 Gate; CI; commit; push.
+- [x] M3.5 Gate; CI; commit; push.
+
+## Round 7.1 results
+
+- Gate (`scripts/check-all.sh`): M1 exit 0 on `981e8d4` (600 Rust tests, 2 ignored, 15 Zed checks); M2 and M3 together exit 0 on `b0bc0ee` (606 Rust tests, 2 ignored, 18 Zed checks).
+- CI on `b0bc0ee` (pull request 9): "Rust (ubuntu-latest)", "Rust (windows-latest)", "Catalog and extension" and "Zed extension" pass.
+- With luau-lsp 1.70.1, through `python3 scripts/zed-sitting.py expect`: Z09 keeps the type error with the tab open, shows nothing with the tab closed, and shows the type error again when the file is reopened while the project is broken; hover on the parameter `record` in the `func` line gives the same box as in the body; hover on `if`, `then` and `end` gives nothing.
+- New tests: `crates/mint-cli/tests/lsp_paused.rs` (11); in `lsp_navigation.rs` the keyword and the parameter hover (2); in `lsp_diagnostics.rs` two unknown names in one file (1); in `lsp/map.rs` the parameter mapping (2); in `codegen.rs` every function reports its errors (1); Zed checks `setup-hints`, `sitting-mint`, `docs`. Each fix was run once with the fix taken out, and its test failed.
+
+**For the owner to run again in Zed** (nothing below has been seen in Zed):
+
+1. Z09 with the fixed server: `TypeMismatch.mint` open in a tab, add the two broken files, open them, go back to `TypeMismatch.mint`. Expected: its type error on line 8 is shown throughout, and each broken file has the `type checking is paused` information entry on line 1.
+2. Z07 with the new steps (`zed-sitting.py mint off`, then `mint on`).
+3. Hover on `if` in `Combatant.mint` (nothing) and on `record` in line 12 (the box of Z05).
 
 ## Round 7.1 Deferred / simplified
 
