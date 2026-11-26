@@ -227,6 +227,86 @@ def show(session: Session, uri: str, indent: str = "  ") -> None:
         print(indent + describe(diagnostic))
 
 
+def z09(directory: Path, mint: str, wait: float) -> None:
+    """Z09 as the owner ran it in Zed: `TypeMismatch.mint` is the one Mint file in a tab.
+
+    The sessions here are separate from the rest of `expect`, which keeps
+    `Combatant.mint` open: with a second Mint file open the server never had
+    to remember a project across "no document open", and the first two
+    sittings' fault did not show.
+    """
+    shared = directory / "src" / "shared"
+    mismatch = shared / "TypeMismatch.mint"
+    names = ("BrokenOne.mint", "BrokenTwo.mint")
+
+    def start() -> Session:
+        session = Session([mint, "lsp"])
+        # Zed can register file watchers, and the server asks it to.
+        session.request("initialize", {
+            "processId": os.getpid(), "rootUri": directory.as_uri(),
+            "capabilities": {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}}},
+            "workspaceFolders": [{"uri": directory.as_uri(), "name": directory.name}],
+            "initializationOptions": {},
+        })
+        session.notify("initialized", {})
+        return session
+
+    def stop(session: Session) -> None:
+        session.request("shutdown", {})
+        session.notify("exit", {})
+
+    def script(session: Session | None, add: bool) -> None:
+        """`zed-sitting.py add|remove` for both files, and Zed telling the server."""
+        for name in names:
+            if add:
+                shutil.copy(directory / "sitting" / name, shared / name)
+            else:
+                (shared / name).unlink(missing_ok=True)
+            subprocess.run([mint, "build", str(directory)], capture_output=True)
+            if session:
+                session.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": (shared / name).as_uri(), "type": 1 if add else 3}]})
+        if session:
+            session.settle(wait)
+
+    def open_tab(session: Session) -> None:
+        session.notify("textDocument/didOpen", {"textDocument": {"uri": mismatch.as_uri(), "languageId": "mint", "version": 1, "text": mismatch.read_text(encoding="utf-8")}})
+        session.settle(wait)
+
+    def report(session: Session, files: tuple[str, ...]) -> None:
+        for name in files:
+            print(f"       src/shared/{name}:")
+            show(session, (shared / name).as_uri(), "         ")
+
+    print("\nZ09  two broken files, and one Mint tab (src/shared/TypeMismatch.mint)")
+    session = start()
+    open_tab(session)
+    print("     step 1, the tab is open and the project compiles:")
+    report(session, ("TypeMismatch.mint",))
+    script(session, True)
+    print("     step 2, BrokenOne and BrokenTwo added, tabs not touched:")
+    report(session, names + ("TypeMismatch.mint",))
+    script(session, False)
+    session.notify("textDocument/didClose", {"textDocument": {"uri": mismatch.as_uri()}})
+    session.settle(wait)
+    print("     step 3, both removed, the tab closed (nothing is shown for a project without a tab):")
+    report(session, ("TypeMismatch.mint",))
+    script(session, True)
+    open_tab(session)
+    print("     step 3, both added again, the tab opened:")
+    report(session, names + ("TypeMismatch.mint",))
+    script(session, False)
+    stop(session)
+    script(None, True)
+    session = start()
+    open_tab(session)
+    print("     step 4, both removed, the server stopped (Zed quit), both added, a new server, the tab opened:")
+    report(session, names + ("TypeMismatch.mint",))
+    script(session, False)
+    print("     afterwards, both removed:")
+    report(session, names + ("TypeMismatch.mint",))
+    stop(session)
+
+
 def expect(directory: Path) -> int:
     """Do what the sitting does, in its order, and print what the server reports at each step."""
     if not (directory / "mint.config").is_file():
@@ -310,35 +390,8 @@ def expect(directory: Path) -> int:
     if not targets:
         print("  (nothing)")
 
-    # Z09: two files with an error each, next to the type error of Z04.
-    broken = []
-    for name in ("BrokenOne.mint", "BrokenTwo.mint"):
-        shutil.copy(directory / "sitting" / name, directory / "src" / "shared" / name)
-        session.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": (directory / "src" / "shared" / name).as_uri(), "type": 1}]})
-        broken.append(open_file(directory / "src" / "shared" / name)[0])
-    session.settle(wait)
-    print("\nZ09  two broken files added (the project no longer compiles)")
-    for name, uri in zip(("BrokenOne.mint", "BrokenTwo.mint"), broken):
-        print(f"     src/shared/{name}:")
-        show(session, uri, "       ")
-    print("     src/shared/TypeMismatch.mint at the same time (its tab was open before the files were added):")
-    show(session, mismatch_uri, "       ")
-    # The other order: an editor that shows one file at a time (Zed's preview
-    # tab) closes TypeMismatch.mint when a broken file is opened, and opens it
-    # again when the user goes back.
-    session.notify("textDocument/didClose", {"textDocument": {"uri": mismatch_uri}})
-    session.settle(wait)
-    print("     src/shared/TypeMismatch.mint with its tab closed (a closed file is not type checked):")
-    show(session, mismatch_uri, "       ")
-    mismatch_uri, mismatch_text = open_file(directory / "src" / "shared" / "TypeMismatch.mint")
-    session.settle(wait)
-    print("     src/shared/TypeMismatch.mint opened again while the project is still broken:")
-    show(session, mismatch_uri, "       ")
-    for name, uri in zip(("BrokenOne.mint", "BrokenTwo.mint"), broken):
-        (directory / "src" / "shared" / name).unlink()
-        session.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
-        session.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": uri, "type": 3}]})
-    session.settle(wait)
+    # Z09 runs in servers of its own, with one Mint tab, as the owner ran it.
+    z09(directory, mint, wait)
 
     # Z10: an edit that is not saved. `hp` becomes `hpp` on line 7.
     change(mismatch_uri, 2, mismatch_text.replace("local half = hp / 2", "local half = hpp / 2"))

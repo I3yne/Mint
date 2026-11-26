@@ -137,9 +137,10 @@ fn many_open_files_are_held_edited_and_let_go() {
     assert_eq!(state["documents"], 0);
     assert_eq!(
         state["projects"].as_array().unwrap().len(),
-        0,
-        "the project is let go"
+        1,
+        "the project stays loaded (D152)"
     );
+    assert_eq!(state["projects"][0]["published"], 0);
     assert_eq!(client.shutdown(), 0);
     assert!(started.elapsed() < BUDGET, "took {:?}", started.elapsed());
 }

@@ -23,6 +23,13 @@ use std::time::{Duration, Instant};
 /// Stack for a project's compiler thread; see `COMPILER_STACK` in `main.rs`.
 const COMPILER_STACK: usize = 256 * 1024 * 1024;
 
+/// How many projects stay loaded with no document open (D152). A project
+/// keeps its compiler thread, its luau-lsp process and the last check that
+/// compiled, so that closing a tab and opening it again does not start from
+/// nothing. Beyond this number the project that has been without a document
+/// for the longest is let go.
+const KEPT_WITHOUT_DOCUMENTS: usize = 2;
+
 /// Settings from `initializationOptions`.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -204,6 +211,8 @@ pub(super) struct Project {
     /// The last check that compiled: generated text and maps for navigation.
     pub(super) compiled: Option<Arc<Check>>,
     pub(super) luau: super::luau::Proxy,
+    /// When the project's last document closed; `None` while one is open.
+    idle_since: Option<Instant>,
 }
 
 pub struct Server {
@@ -573,6 +582,7 @@ impl Server {
                 "checksCancelled": project.stats[2],
                 "published": project.published.len(),
                 "lastFailed": project.last.as_ref().map(|check| check.failed),
+                "documents": self.open_in(root),
                 "luau": project.luau.state(),
             })).collect::<Vec<_>>(),
         })
@@ -747,6 +757,7 @@ impl Server {
                     last: None,
                     compiled: None,
                     luau: super::luau::Proxy::new(root),
+                    idle_since: None,
                 }
             })
     }
@@ -895,6 +906,7 @@ impl Server {
         }
         if let Some(root) = root {
             self.set_buffer(&root, &path, Some(text.to_owned()));
+            self.project(&root).idle_since = None;
             // Opening shows the file as it is on disk: a save-stage check.
             self.schedule(&root, true, Duration::ZERO);
         }
@@ -1005,23 +1017,57 @@ impl Server {
             mint_core::paths::display_path(&root),
             self.open_in(&root)
         );
+        // The file is read from disk again, and the project is checked.
+        self.set_buffer(&root, &document.path, None);
+        self.schedule(&root, true, Duration::ZERO);
         if still_open {
-            self.set_buffer(&root, &document.path, None);
-            self.schedule(&root, true, Duration::ZERO);
             return;
         }
-        // The last document of the project closed: let the project go. Its
-        // compiler thread ends when the job channel is dropped, and nothing
-        // it reported stays on screen.
-        if let Some(mut project) = self.projects.remove(&root) {
-            trace!(
-                "  project let go: {} (its compiled text is dropped, luau-lsp is stopped)",
-                mint_core::paths::display_path(&root)
-            );
-            project.cancel.store(true, Ordering::Relaxed);
-            project.luau.stop();
-            for path in project.published.keys() {
-                self.publish(path, Vec::new());
+        // The last document of the project closed. The project stays loaded
+        // (D152): the owner's Zed sitting closed the one open Mint tab and
+        // opened it again while another file was broken, and a project that
+        // is loaded anew has compiled nothing, so the type errors were gone.
+        // Nothing it reported stays on screen (`publish_changes` shows
+        // nothing for a project without a document), and it is still checked
+        // when the editor reports a file change, so that its compiled text
+        // follows the disk.
+        trace!(
+            "  the project stays loaded with no document open: {} (its compiled text is kept)",
+            mint_core::paths::display_path(&root)
+        );
+        if let Some(project) = self.projects.get_mut(&root) {
+            project.idle_since = Some(Instant::now());
+        }
+        self.publish_changes(&root);
+        self.let_go_of_idle_projects();
+    }
+
+    /// Keep at most `KEPT_WITHOUT_DOCUMENTS` projects that have no document
+    /// open; let the ones that have been idle longest go. A project's
+    /// compiler thread ends when its job channel is dropped.
+    fn let_go_of_idle_projects(&mut self) {
+        loop {
+            let mut idle: Vec<(Instant, PathBuf)> = self
+                .projects
+                .iter()
+                .filter_map(|(root, project)| Some((project.idle_since?, root.clone())))
+                .collect();
+            if idle.len() <= KEPT_WITHOUT_DOCUMENTS {
+                return;
+            }
+            idle.sort();
+            let root = idle.swap_remove(0).1;
+            if let Some(mut project) = self.projects.remove(&root) {
+                trace!(
+                    "project let go: {} (its compiled text is dropped, luau-lsp is stopped; {} other projects have no document open)",
+                    mint_core::paths::display_path(&root),
+                    KEPT_WITHOUT_DOCUMENTS
+                );
+                project.cancel.store(true, Ordering::Relaxed);
+                project.luau.stop();
+                for path in project.published.keys() {
+                    self.publish(path, Vec::new());
+                }
             }
         }
     }
@@ -1106,8 +1152,10 @@ impl Server {
             return;
         };
         let mut wanted: BTreeMap<PathBuf, (Vec<Value>, Value)> = BTreeMap::new();
+        // A project with no document open shows nothing (D152).
+        let shown = self.open_in(root) > 0;
         for (path, list) in project.mint.iter().chain(&project.luau_findings) {
-            if list.is_empty() {
+            if list.is_empty() || !shown {
                 continue;
             }
             let entry = wanted.entry(path.clone()).or_insert_with(|| {

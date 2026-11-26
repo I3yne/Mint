@@ -166,15 +166,16 @@ fn open_edit_save_close() {
     assert_eq!(client.codes(&other), [] as [&str; 0]);
     assert_eq!(client.codes(&hero), ["MINT0320"]);
 
-    // Closing the last document of the project clears what it showed.
+    // Closing the last document of the project clears what it showed. The
+    // project stays loaded (D152) and shows nothing.
     client.close(&hero);
     client.settle();
     assert_eq!(client.all_codes(), []);
-    assert_eq!(
-        client.state()["projects"],
-        json!([]),
-        "the project is let go"
-    );
+    let state = client.state();
+    assert_eq!(state["documents"], 0);
+    assert_eq!(state["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(state["projects"][0]["documents"], 0);
+    assert_eq!(state["projects"][0]["published"], 0);
 
     // The server never wrote into the project: no `out`, no cache.
     let mut entries: Vec<String> = std::fs::read_dir(&project.0)
@@ -568,10 +569,11 @@ fn two_projects_in_one_session_do_not_mix() {
     assert_eq!(client.codes(&first.path("Hero.mint")), ["MINT0320"]);
     assert_eq!(client.codes(&second.path("Hero.mint")), [] as [&str; 0]);
     assert_eq!(client.state()["projects"].as_array().unwrap().len(), 2);
-    // Closing one project's last document leaves the other alone.
+    // Closing one project's last document leaves the other alone. The
+    // closed one stays loaded and shows nothing (D152).
     client.close(&second.path("Hero.mint"));
     client.settle();
-    assert_eq!(client.state()["projects"].as_array().unwrap().len(), 1);
+    assert_eq!(client.state()["projects"].as_array().unwrap().len(), 2);
     assert_eq!(client.codes(&first.path("Hero.mint")), ["MINT0320"]);
     assert_eq!(client.shutdown(), 0);
 }

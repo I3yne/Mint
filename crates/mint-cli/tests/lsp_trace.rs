@@ -157,26 +157,48 @@ fn step_3_in_the_trace() {
         format!("check end: {root} generation 3: compiled, 0 error(s), 1 .mint file(s)"),
         format!("publish {broken} (not open): nothing"),
         format!("didClose {typed}; project {root}: 0 document(s) still open"),
-        format!("  project let go: {root} (its compiled text is dropped, luau-lsp is stopped)"),
-        "luau-lsp stopped".to_owned(),
-        format!("didChangeWatchedFiles: created {broken}"),
-        "  loaded projects checked again: none (no project is loaded)".to_owned(),
         format!(
-            "didOpen {typed} version 1, {} bytes; project {root}: 1 document(s) open, loaded now (nothing has compiled yet)",
+            "  the project stays loaded with no document open: {root} (its compiled text is kept)"
+        ),
+        format!("publish {typed} (not open): nothing"),
+        format!("luau-lsp lets go of {module} (didClose: its .mint file is not open)"),
+        format!(
+            "state {root}: last check compiled; compiled text: from generation 4, 1 file(s) [{typed}]; luau-lsp Ready, holds []; open documents: []"
+        ),
+        format!("didChangeWatchedFiles: created {broken}"),
+        format!("  loaded projects checked again: [{root}]"),
+        format!(
+            "check end: {root} generation 5: does not compile, 1 error(s) (first: MINT0320 {broken}:4), 2 .mint file(s)"
+        ),
+        format!(
+            "didOpen {typed} version 1, {} bytes; project {root}: 1 document(s) open, already loaded",
             TYPED.len()
         ),
         format!(
-            "check end: {root} generation 1: does not compile, 1 error(s) (first: MINT0320 {broken}:4), 2 .mint file(s)"
+            "check end: {root} generation 6: does not compile, 1 error(s) (first: MINT0320 {broken}:4), 2 .mint file(s)"
         ),
+        format!("luau-lsp is given {module} (didOpen, "),
         format!(
-            "state {root}: last check does not compile; compiled text: none; luau-lsp Idle, holds []; open documents: [{typed}: the paused entry]"
+            "state {root}: last check does not compile; compiled text: from generation 4, 1 file(s) [{typed}]; luau-lsp Ready, holds [{module}]; open documents: [{typed}: nothing from luau-lsp yet]"
         ),
-        format!("publish {typed}: type-checking-paused line 1"),
+        format!("luau-lsp reports on {module}: 1 finding(s)"),
+        format!("publish {typed}: Luau.TypeError line 6"),
         "shutdown".to_owned(),
         "exit".to_owned(),
     ];
     let story: Vec<&str> = story.iter().map(String::as_str).collect();
     in_order(&lines, &story);
+    // One luau-lsp process served the whole session.
+    let starts = lines
+        .iter()
+        .filter(|line| line.starts_with("luau-lsp start: "))
+        .count();
+    assert_eq!(starts, 1, "{}", lines.join("\n"));
+    assert!(
+        !lines.iter().any(|line| line.contains("project let go")),
+        "{}",
+        lines.join("\n")
+    );
     // The trace goes to its file only: stdout carried the protocol (the
     // session above worked), and stderr has no trace lines.
     assert!(!client.log().contains("trace"), "{}", client.log());

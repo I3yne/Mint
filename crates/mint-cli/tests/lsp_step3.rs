@@ -3,7 +3,9 @@
 //! Step 3 of that sitting: `TypeMismatch.mint` is the one Mint file open in
 //! a tab. The two broken files are removed (the project compiles), the tab
 //! is closed, the two files are added again, the tab is opened. Zed showed
-//! the "type checking is paused" entry and no type error.
+//! the "type checking is paused" entry and no type error: the server let a
+//! project go when its last document closed, and with it everything that
+//! had compiled. It now stays loaded (D152).
 //!
 //! `replay` plays the sitting as the owner ran it, with what the sitting's
 //! script does on disk (`scripts/zed-sitting.py add|remove`: copy or delete
@@ -98,7 +100,8 @@ const SHOWN: Seen = Seen {
     type_error: true,
     paused: false,
 };
-/// Only the information entry: what the owner saw in step 3 and step 4.
+/// Only the information entry: what the owner saw in step 3 (before D152)
+/// and in step 4.
 const PAUSED_NOTE: Seen = Seen {
     type_error: false,
     paused: true,
@@ -320,26 +323,27 @@ fn replay(tag: &str, how: How) -> Found {
     found
 }
 
-/// The owner's step 3, as run. Steps 1 and 2 pass as they did in Zed; step 3
-/// shows the entry only, as it did in Zed.
+/// The owner's step 3, as run: the regression test of D152.
+///
+/// Before D152 the server forgot a project when its last document closed
+/// (0 projects loaded, 0 checks while the tab was closed), so the reopened
+/// file had no compiled text and showed the entry only. Now the project
+/// stays loaded, the files that come back are checked, and the type error
+/// is shown from the last check that compiled.
 #[test]
 fn step_3_as_the_owner_ran_it() {
     let found = replay("step3-owner", OWNER);
     assert_eq!(found.step1, SHOWN);
     assert_eq!(found.step2, SHOWN);
     assert_eq!(found.errors_after_removal, 0);
-    // Closing the one open Mint document makes the server forget the
-    // project: nothing is loaded, so nothing is checked when the two files
-    // come back, and nothing compiled is left when the tab opens.
-    assert_eq!(found.projects_while_closed, 0);
-    assert_eq!(found.checks_while_closed, 0);
-    assert_eq!(found.compiled_before_reopening, None);
-    assert_eq!(found.step3, PAUSED_NOTE, "the owner's FAIL");
+    assert_eq!(found.projects_while_closed, 1, "the project stays loaded");
+    assert!(found.checks_while_closed >= 1, "{found:?}");
+    assert_eq!(found.compiled_before_reopening, Some(false));
+    assert_eq!(found.step3, SHOWN, "the owner's step 3");
 }
 
 /// One change: another Mint file of the project stays open. This is scene F
-/// of `lsp_paused.rs`, the sequence Round 7.1 called fixed. The project
-/// stays loaded and the type error is shown.
+/// of `lsp_paused.rs`, the one sequence of this kind that Round 7.1 tested.
 #[test]
 fn step_3_with_another_mint_file_open() {
     let found = replay(
@@ -351,14 +355,14 @@ fn step_3_with_another_mint_file_open() {
     );
     assert_eq!(found.step2, SHOWN);
     assert_eq!(found.projects_while_closed, 1);
-    // The files that come back are checked, although the tab is closed.
     assert!(found.checks_while_closed >= 1, "{found:?}");
     assert_eq!(found.compiled_before_reopening, Some(false));
     assert_eq!(found.step3, SHOWN);
 }
 
 /// One change: the editor does not report what the script did on disk. The
-/// result is the owner's, so the notification is not what decides it.
+/// server then learns of the two files only when the tab opens. The check
+/// that ran when the tab closed compiled, and its text is used.
 #[test]
 fn step_3_without_watched_file_notifications() {
     let found = replay(
@@ -369,11 +373,13 @@ fn step_3_without_watched_file_notifications() {
         },
     );
     assert_eq!(found.step2, SHOWN);
-    assert_eq!(found.projects_while_closed, 0);
-    assert_eq!(found.step3, PAUSED_NOTE);
+    assert_eq!(found.projects_while_closed, 1);
+    assert_eq!(found.checks_while_closed, 0, "nothing told the server");
+    assert_eq!(found.compiled_before_reopening, Some(true));
+    assert_eq!(found.step3, SHOWN);
 }
 
-/// One change: the script does not run `mint build`. Same result.
+/// One change: the script does not run `mint build`.
 #[test]
 fn step_3_without_the_scripts_build() {
     let found = replay(
@@ -384,11 +390,10 @@ fn step_3_without_the_scripts_build() {
         },
     );
     assert_eq!(found.step2, SHOWN);
-    assert_eq!(found.step3, PAUSED_NOTE);
+    assert_eq!(found.step3, SHOWN);
 }
 
-/// One change: the tab is closed before the two files are removed. Same
-/// result.
+/// One change: the tab is closed before the two files are removed.
 #[test]
 fn step_3_with_the_tab_closed_before_the_files_are_removed() {
     let found = replay(
@@ -398,12 +403,12 @@ fn step_3_with_the_tab_closed_before_the_files_are_removed() {
             ..OWNER
         },
     );
-    assert_eq!(found.projects_while_closed, 0);
-    assert_eq!(found.step3, PAUSED_NOTE);
+    assert_eq!(found.projects_while_closed, 1);
+    assert_eq!(found.step3, SHOWN);
 }
 
 /// One change: the two broken files were opened in step 2 and their tabs
-/// closed before the files were removed. Same result.
+/// closed before the files were removed.
 #[test]
 fn step_3_with_the_broken_tabs_opened_and_closed() {
     let found = replay(
@@ -415,16 +420,15 @@ fn step_3_with_the_broken_tabs_opened_and_closed() {
     );
     assert_eq!(found.step2, SHOWN);
     assert_eq!(found.errors_after_removal, 0);
-    assert_eq!(found.projects_while_closed, 0);
-    assert_eq!(found.step3, PAUSED_NOTE);
+    assert_eq!(found.projects_while_closed, 1);
+    assert_eq!(found.step3, SHOWN);
 }
 
 /// One change: the two broken files were opened in step 2 and their tabs
 /// are still open when the script deletes the files. Zed keeps such a tab
 /// and sends no `didClose`, so the server still has the two buffers: it
 /// goes on compiling them, the project does not become good, and the two
-/// errors stay until the tabs are closed. The project stays loaded (two
-/// documents are open), so the type error is shown.
+/// errors stay until the tabs are closed (docs/LSP.md, Limits).
 #[test]
 fn step_3_with_the_broken_tabs_left_open() {
     let found = replay(
@@ -441,6 +445,104 @@ fn step_3_with_the_broken_tabs_left_open() {
     );
     assert_eq!(found.projects_while_closed, 1);
     assert_eq!(found.step3, SHOWN);
+}
+
+/// While no document of the project is open nothing is shown, whatever the
+/// checks that still run find; and luau-lsp is the same process afterwards.
+#[test]
+fn a_project_without_an_open_document_shows_nothing_and_keeps_luau_lsp() {
+    let mut sitting = Sitting::new("step3-quiet");
+    let typed = sitting.typed.clone();
+    sitting.open(&typed);
+    assert_eq!(sitting.seen(), SHOWN);
+    sitting.close(&typed);
+    assert!(
+        sitting.client.all_codes().is_empty(),
+        "{:?}",
+        sitting.client.all_codes()
+    );
+    // The two files appear while the tab is closed: checked, not shown.
+    let publishes = sitting.client.publishes.len();
+    sitting.script(OWNER, true);
+    let state = sitting.projects();
+    assert_eq!(state[0]["lastFailed"], true, "{state:#?}");
+    assert_eq!(state[0]["documents"], 0);
+    assert_eq!(state[0]["published"], 0);
+    assert_eq!(
+        sitting.client.publishes.len(),
+        publishes,
+        "nothing is published for a project without an open document"
+    );
+    assert!(sitting.client.all_codes().is_empty());
+    // The tab opens: the two errors and the type error are shown at once.
+    sitting.open(&typed);
+    assert_eq!(sitting.seen(), SHOWN);
+    assert_eq!(sitting.mint_errors(&sitting.broken(0)), 1);
+    assert_eq!(sitting.mint_errors(&sitting.broken(1)), 1);
+    let state = sitting.projects();
+    assert_eq!(state[0]["luau"]["state"], "Ready");
+    assert_eq!(state[0]["luau"]["restarts"], 0);
+    assert_eq!(sitting.client.shutdown(), 0);
+}
+
+/// Two projects stay loaded without a document; a third lets the one that
+/// was closed first go. Reopened while it is broken, that one has compiled
+/// nothing and shows the entry, as after a restart (step 4).
+#[test]
+fn the_third_project_without_a_document_lets_the_first_go() {
+    let mut first = Sitting::new("step3-first");
+    let typed = first.typed.clone();
+    first.open(&typed);
+    assert_eq!(first.seen(), SHOWN);
+    first.close(&typed);
+    assert_eq!(first.projects().len(), 1);
+
+    let others: Vec<TempProject> = ["step3-second", "step3-third"]
+        .iter()
+        .map(|tag| TempProject::new(tag, "", &[("Solo.mint", "className Solo\n")]))
+        .collect();
+    let solo = |project: &TempProject| project.path("Solo.mint");
+    // A second project without a document: both stay.
+    first.open(&solo(&others[0]));
+    first.close(&solo(&others[0]));
+    assert_eq!(first.projects().len(), 2);
+    // Opening the first again makes it the one in use; the second is idle.
+    first.open(&typed);
+    assert_eq!(first.seen(), SHOWN);
+    first.close(&typed);
+    // A third: the second, idle for the longest, is let go.
+    first.open(&solo(&others[1]));
+    assert_eq!(first.projects().len(), 3, "one open, two idle");
+    first.close(&solo(&others[1]));
+    let roots: Vec<String> = first
+        .projects()
+        .iter()
+        .map(|project| project["root"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(roots.len(), 2, "{roots:?}");
+    assert!(
+        roots.iter().any(|root| root.contains("step3-first"))
+            && roots.iter().any(|root| root.contains("step3-third")),
+        "{roots:?}"
+    );
+
+    // One more idle project pushes the first out; broken and reopened, it
+    // starts from nothing.
+    first.open(&solo(&others[0]));
+    first.close(&solo(&others[0]));
+    let roots: Vec<String> = first
+        .projects()
+        .iter()
+        .map(|project| project["root"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert!(
+        !roots.iter().any(|root| root.contains("step3-first")),
+        "{roots:?}"
+    );
+    first.on_disk(OWNER, true);
+    first.open(&typed);
+    assert_eq!(first.seen(), PAUSED_NOTE);
+    assert_eq!(first.client.shutdown(), 0);
 }
 
 /// Step 4 of the sitting: both files removed, Zed quit, both added, Zed
@@ -490,7 +592,8 @@ fn strings(names: &[&str]) -> Vec<String> {
 /// What the server keeps for luau-lsp, and when it drops it.
 ///
 /// * The compiled text is kept per project: the whole last check that
-///   compiled (every file's generated text and source map).
+///   compiled (every file's generated text and source map). It is replaced
+///   by the next check that compiles and is not dropped when tabs close.
 /// * luau-lsp holds a generated module as an open document only while its
 ///   `.mint` file is open in the editor.
 #[test]
@@ -546,9 +649,13 @@ fn what_is_kept_for_luau_lsp_and_when_it_is_dropped() {
         Some((strings(&["Combatant.mint"]), strings(&["Combatant.luau"])))
     );
 
-    // The last tab of the project closes: the server forgets the project,
-    // and with it everything that compiled.
+    // The last tab of the project closes: the project stays loaded with its
+    // compiled text (D152; before, the project and all of this was dropped
+    // here). luau-lsp lets the module go, as for any tab that closes.
     sitting.close(&other);
-    assert_eq!(kept(&mut sitting), None);
+    assert_eq!(
+        kept(&mut sitting),
+        Some((strings(&["Combatant.mint"]), Vec::new()))
+    );
     assert_eq!(sitting.client.shutdown(), 0);
 }
