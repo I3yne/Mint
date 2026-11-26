@@ -101,6 +101,21 @@ A diagnostic from luau-lsp has `source` `luau-lsp` and a code such as `Luau.Type
 
 Certainty and the list of causes are also in the diagnostic's `data` field, for clients that can show them.
 
+### While the project does not compile
+
+Mint generates nothing while it reports an error anywhere in the project, so luau-lsp has no new code to check. The rule for each open file:
+
+| The file | What is shown |
+|---|---|
+| Its text is the text of the last check that compiled | Its type errors, as luau-lsp reported them for that check. This also holds for a file opened only after the project broke. |
+| Its text has changed since then, or the project has not compiled once in this session | No type errors, and one information diagnostic on line 1 (`source` `mint`, code `type-checking-paused`): "type checking is paused: Mint reports N errors in this project (the first is at FILE:LINE) ...". |
+
+So a type error never goes missing without a word: a file shows either its type errors or the note. The note goes away at the first check that compiles. The same note, with the reason, is shown on a file that waits for `mint build` or for a Rojo sourcemap (see the next table).
+
+A session "has not compiled once" when the server was started, or restarted, while the project was already broken, and after the last file of the project was closed (the project is then loaded anew when a file is opened).
+
+The note is not shown when type checking is switched off (`luauLsp: false`) or when luau-lsp could not be started; that is said once, as described below.
+
 ### When something is missing
 
 Each of these is reported once per session with a `window/showMessage`, and Mint's own diagnostics keep working in every case:
@@ -108,8 +123,8 @@ Each of these is reported once per session with a `window/showMessage`, and Mint
 | Situation | What happens |
 |---|---|
 | luau-lsp cannot be started | One informational message. No type checking, no hover, no definitions of locals. Not retried until the server is restarted. |
-| The output folder lacks a generated file | One informational message: type checking waits for a build. It starts by itself at the first check after the files exist. |
-| Rojo cannot be run, or `rojo sourcemap` fails | One informational message with Rojo's error. Retried at the next check. |
+| The output folder lacks a generated file | One informational message: type checking waits for a build. It starts by itself at the first check after the files exist. Until then, files luau-lsp already has keep their type errors; every other open file shows the `type-checking-paused` note with this reason. |
+| Rojo cannot be run, or `rojo sourcemap` fails | One informational message with Rojo's error, and the `type-checking-paused` note as above. Retried at the next check. |
 | luau-lsp exits unexpectedly | Restarted after 0.2 s, then 0.4 s; logged, not shown. The third exit within a minute stops the restarts, with one warning. |
 | luau-lsp does not answer a hover or definition request within 10 s | The request is answered with nothing. |
 
@@ -119,7 +134,7 @@ Each of these is reported once per session with a `window/showMessage`, and Mint
 - **Hover shows Luau, not Mint.** It is luau-lsp's text for the generated code: a field appears as a member of the generated type, and so on.
 - **Hover and luau-lsp definitions need text that compiles.** While a file has a Mint error, or in the moment between a keystroke and the next check, they answer nothing. Definitions from Mint's own index still work.
 - **`Class.new`, `is` and `cast` have no definition.** Mint generates them; no line declares them.
-- **Type errors are shown for open files only.** `mint check` reports them for the whole project.
+- **Type errors are shown for open files only.** `mint check` reports them for the whole project. Closing a file's tab removes its type errors from the editor's list; an editor that shows one file per tab until you edit it (Zed's preview tab) closes a file when you click the next one. Opening the file again brings them back.
 - **A project is loaded while one of its files is open.** Closing the last one drops its diagnostics and stops its luau-lsp.
 - **Large projects are not live.** Each check runs Mint's cross-file passes over the whole project. Measured on a 2-CPU machine: about 45 ms from an edit to diagnostics on a 30-class project, type errors included; 1.7 s on 1,000 classes, 2.4 s with luau-lsp, and about twice that when the machine is busy. Add the debounce (150 ms) to each.
 - **A class with thousands of members is slow.** Compile time grows with the square of the member count: one file with 3,000 funcs takes 17 s. A 6,600-line file with 200 funcs is fine.

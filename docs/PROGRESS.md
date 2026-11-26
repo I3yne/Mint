@@ -1,17 +1,40 @@
 # Round 7.1 — results of the first Zed sitting
 
 **Branch:** `arena/3fbe49a5-mint-extension` (new for this round; branched from `main` @ 0ae931b, verified == `origin/main` on 2026-11-26; 0ae931b is a merge commit with parents d0c131a and 2e3342c, and the grammar commit b6bbf72 named in `zed/extension.toml` is reachable from it).
-**Resume point:** M1.1 (read the rule in the server). After an environment reset run `git fetch origin && git reset --mixed origin/arena/3fbe49a5-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
+**Resume point:** M1.6 (run the gate for M1: `bash scripts/check-all.sh > /tmp/gate-m1.log 2>&1; echo "GATE EXIT $?" >> /tmp/gate-m1.log`), then M2.1. After an environment reset run `git fetch origin && git reset --mixed origin/arena/3fbe49a5-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
 
 Plan: `docs/MINT_ROUND7_1_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone.
 
 ## R7.1 M1 Z09 root cause
-- [ ] M1.1 Read the rule: how luau-lsp findings are kept, cleared or withheld while the project does not compile (start from `while_mint_reports_an_error_the_last_findings_do_not_point_at_moved_lines`).
-- [ ] M1.2 A test that reproduces Zed's likely sequence; vary one thing at a time (file created while the server runs, `didClose` from a preview tab, `didChangeWatchedFiles`, stale `out/`).
-- [ ] M1.3 Write down what is true, with the test as evidence; decide (intended or bug); DECISIONS.
-- [ ] M1.4 Implement: no silent disappearance of type errors. Regression test and negative control.
-- [ ] M1.5 `scripts/zed-sitting.py expect` and `docs/ZED.md` agree with the server.
+- [x] M1.1 Read the rule: how luau-lsp findings are kept, cleared or withheld while the project does not compile (start from `while_mint_reports_an_error_the_last_findings_do_not_point_at_moved_lines`).
+- [x] M1.2 A test that reproduces Zed's likely sequence; vary one thing at a time (file created while the server runs, `didClose` from a preview tab, `didChangeWatchedFiles`, stale `out/`).
+- [x] M1.3 Write down what is true, with the test as evidence; decide (intended or bug); DECISIONS.
+- [x] M1.4 Implement: no silent disappearance of type errors. Regression test and negative control.
+- [x] M1.5 `scripts/zed-sitting.py expect` and `docs/ZED.md` agree with the server.
 - [ ] M1.6 Gate; commit; push.
+
+### M1 result
+
+**What is true (D150).** The server gives generated Luau to luau-lsp only after a check that compiles. `crates/mint-cli/tests/lsp_paused.rs` plays one editor sequence per test; every scene ends with `Typed.mint` unchanged and another file broken. Run against the server as it was before this round (the test file as committed, `crates/mint-cli/src/lsp/luau.rs` from `main`):
+
+| Scene | Sequence | Before | Now |
+|---|---|---|---|
+| A | `Typed.mint` open, then a broken file added, reported by the editor and opened (this is `zed-sitting.py expect`) | type error shown | same |
+| B | as A, without the watched-file notification | shown | same |
+| C | as A, the broken file never opened | shown | same |
+| D | as A, and `out/` removed while broken | shown | same |
+| E | as A, then `Typed.mint` closed and opened again | shown after reopening, and also while closed | shown after reopening; nothing while closed (a closed file is not type checked) |
+| F | `Typed.mint` closed while the project is good, project breaks, `Typed.mint` opened | **nothing, no word** | type error shown |
+| G | `Typed.mint` opened for the first time after the project broke | **nothing, no word** | type error shown |
+| H | server started while the project is broken | **nothing, no word** | note `type-checking-paused` on every open file; type error after the broken file is removed |
+| I | `Typed.mint` itself edited while the project is broken | **nothing, no word** | note; type error back when the text is the compiled text again |
+| J | project compiles but a new file is not in `out/` yet | nothing for files opened since, one `window/showMessage` | files luau-lsp has keep their errors; the new file carries the note with the reason |
+
+Before: 5 of 11 tests pass (A to D and the switched-off control). Now: 11 of 11. The same was seen end to end with luau-lsp 1.70.1 through `python3 scripts/zed-sitting.py expect`, whose Z09 part now also closes `TypeMismatch.mint` and opens it again while the project is broken.
+
+**Why the scripted run kept the finding and Zed did not.** The script is scene A: it opens `TypeMismatch.mint` before the broken files exist and never closes it. In Zed the file was, most likely, not open at the moment the project broke, or was closed and reopened afterwards (a single click opens a preview tab that the next click replaces), or the language server had been restarted in Z07/Z08 and the file was first opened after the broken files were added: scenes F, G or H. The report does not say which; all three lost the type error before, none does now without the note.
+
+**Verdict.** Part bug, part intended. Bug (fixed): a file opened while the project was broken was never given to luau-lsp, although the last compiled check had its generated code. Intended (now said): no type errors where there is no compiled text to check; the file then carries the information diagnostic.
 
 ## R7.1 M2 Docs and scripts
 - [ ] M2.1 `docs/ZED.md`: Z01..Z10 results; remove the false "never run" claims; keep what is unverified; `zed` and `zeditor`.

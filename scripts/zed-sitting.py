@@ -298,7 +298,18 @@ def expect(directory: Path) -> int:
     for name, uri in zip(("BrokenOne.mint", "BrokenTwo.mint"), broken):
         print(f"     src/shared/{name}:")
         show(session, uri, "       ")
-    print("     src/shared/TypeMismatch.mint at the same time:")
+    print("     src/shared/TypeMismatch.mint at the same time (its tab was open before the files were added):")
+    show(session, mismatch_uri, "       ")
+    # The other order: an editor that shows one file at a time (Zed's preview
+    # tab) closes TypeMismatch.mint when a broken file is opened, and opens it
+    # again when the user goes back.
+    session.notify("textDocument/didClose", {"textDocument": {"uri": mismatch_uri}})
+    session.settle(wait)
+    print("     src/shared/TypeMismatch.mint with its tab closed (a closed file is not type checked):")
+    show(session, mismatch_uri, "       ")
+    mismatch_uri, mismatch_text = open_file(directory / "src" / "shared" / "TypeMismatch.mint")
+    session.settle(wait)
+    print("     src/shared/TypeMismatch.mint opened again while the project is still broken:")
     show(session, mismatch_uri, "       ")
     for name, uri in zip(("BrokenOne.mint", "BrokenTwo.mint"), broken):
         (directory / "src" / "shared" / name).unlink()

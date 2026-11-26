@@ -1878,3 +1878,14 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 ## D149 — Round 7: runtime strictness is Round 8
 
 - The Round 7 plan moves runtime strictness (lint stage `runtime`) to Round 8. Nothing in this round touches the lint stages; `runtime` is unchanged.
+
+## D150 — Round 7.1: type errors while the project does not compile
+
+- Finding (owner's Zed sitting, Z09): with two files that have a Mint error in the project, the type error in a third, untouched file was not shown, and nothing said why. The scripted session showed it.
+- What was true, by test (`crates/mint-cli/tests/lsp_paused.rs`, one editor sequence per test, run against the server before the change): the server hands generated Luau to luau-lsp only after a check that compiles. A file whose module luau-lsp already had kept its type errors while the project was broken (scenes A to D: the scripted session is A). A file opened, or closed and opened again, while the project was broken was never handed over, so it showed nothing (scenes F and G). A server started while the project was broken had nothing to hand over (scene H). In none of these cases was anything said. Which of F, G, H the sitting was cannot be told from the report; Zed's preview tab makes F and G the ordinary way to look at three files in turn.
+- Choice, two parts.
+  1. Bug, fixed: after a check that does not compile (or that waits for a build), the server gives luau-lsp the open files again from the last check that did compile. A file's type errors are shown only while its text is the text of that check, which was already the rule for keeping them.
+  2. Intended, now said: where there is no compiled text to check (the file changed, or nothing compiled in this session), type errors are withheld, and the file carries one information diagnostic, code `type-checking-paused`, with the number of Mint errors and where the first one is. The same note carries the reason when type checking waits for `mint build` or for Rojo.
+- Not changed: a file that is not open is not type checked (Round 6). Closing a tab removes its type errors, in a broken project as in a good one. Before this change a broken project kept them after the tab closed, which was an accident of not talking to luau-lsp at all.
+- Negative controls: the finding is not shown on changed text (scene I); nothing is invented when nothing compiled (scene H); no note when type checking is switched off.
+- Cost: an information diagnostic on line 1 of every open file that cannot be type checked, also while the file itself has the error.

@@ -263,8 +263,9 @@ Paste back: the message, and how many times it appeared.
 python3 scripts/zed-sitting.py add BrokenOne
 python3 scripts/zed-sitting.py add BrokenTwo
 ```
-(`mint build` now fails; that is intended.) Open both files, then run `diagnostics: deploy`.
-Expected: `BrokenOne.mint` line 5 `unknown name 'Missing'` (`MINT0320`); `BrokenTwo.mint` line 5 `unknown name 'Undeclared'` (`MINT0320`); and `TypeMismatch.mint` line 8 still shows its type error.
+(`mint build` now fails; that is intended.) Open both files and `TypeMismatch.mint` (three tabs; a file whose tab is closed is not type checked, and a single click in the project panel opens a preview tab that the next click replaces, so double-click each file). Then run `diagnostics: deploy`.
+Expected: `BrokenOne.mint` line 5 `unknown name 'Missing'` (`MINT0320`); `BrokenTwo.mint` line 5 `unknown name 'Undeclared'` (`MINT0320`); each of the two also has an information entry on line 1, `type checking is paused: Mint reports 2 errors in this project (the first is at src/shared/BrokenOne.mint:5) ...`; and `TypeMismatch.mint` line 8 still shows its type error, also when its tab was opened only after the two files were added.
+If Zed was started, or the language server restarted, while the two files were already there, `TypeMismatch.mint` shows the `type checking is paused` entry instead of the type error: nothing has compiled in that session, so there is nothing to type check. Remove the two files and the type error comes.
 Afterwards: `python3 scripts/zed-sitting.py remove BrokenOne` and `python3 scripts/zed-sitting.py remove BrokenTwo`.
 Paste back: the list in the diagnostics view.
 
