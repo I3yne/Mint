@@ -1,0 +1,5 @@
+# source: examples/combat/src/shared/CombatState.mint
+enum CombatState
+  Idle
+  Fighting
+  Defeated

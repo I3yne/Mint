@@ -1,17 +1,122 @@
 # Round 7 — Zed extension for Mint
 
-**Branch:** `arena/8b0a8b36-mint-extension` (new for this round; branched from `main` @ f3e8bc6 and fast-forwarded to `origin/main` @ d0c131a on 2026-11-26). The Zed sitting (Z01..Z10 in `docs/ZED.md`) is for the owner and is unrun.
-**Resume point:** M0.1 (toolchain reachability). After an environment reset run `git fetch origin && git reset --mixed origin/arena/8b0a8b36-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh`.
+**Branch:** `arena/8b0a8b36-mint-extension` (branched from `main` @ f3e8bc6, fast-forwarded to `origin/main` @ d0c131a on 2026-11-26). Pull request 8.
+**Resume point:** Round 7 closed; Zed sitting unrun by owner. The sitting is Z01..Z10 in `docs/ZED.md`. Runtime strictness, which was planned as Round 7, is Round 8; the reserved lint stage `runtime` is unchanged (D149).
+After an environment reset run `git fetch origin && git reset --mixed origin/arena/8b0a8b36-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
 
-Plan: `docs/MINT_ROUND7_PLAN.md`. Each milestone below has at most 7 steps, upstream first. One full gate (`scripts/check-all.sh`) per milestone.
+Plan: `docs/MINT_ROUND7_PLAN.md`. Each milestone below has at most 7 steps, upstream first.
+
+**Nothing in this round ran inside Zed.** Every result below comes from `python3 scripts/zed_check.py` (Tree-sitter library plus Zed's rules as read from its source), from Rust tests on the host, or from `mint lsp` driven by a script. What that leaves open is listed under "Round 7 Deferred".
 
 ## R7 M0 Spike
-- [ ] M0.1 Toolchain reachability, each tested: `wasm32-wasip2`, wasi-sdk, a `tree-sitter` CLI, `zed_extension_api`, Zed's docs and source. Decide what is built here, what in CI, what by the owner.
-- [ ] M0.2 Read the fetched Zed docs and source; record what a grammar must contain, where it can live, how `file://` plus a commit works.
-- [ ] M0.3 `zed_extension_api` signatures for the server command and for settings, copied from the fetched source.
-- [ ] M0.4 A parser generator that runs in the sandbox (the official CLI cannot be downloaded here).
-- [ ] M0.5 Grammar approach decided with evidence: prototype, count of `.mint` files that parse without ERROR nodes; decision and license in DECISIONS.
-- [ ] M0.6 Spike note below; gate; commit; push.
+- [x] M0.1 Toolchain reachability, each tested: `wasm32-wasip2`, wasi-sdk, a `tree-sitter` CLI, `zed_extension_api`, Zed's docs and source. Decide what is built here, what in CI, what by the owner.
+- [x] M0.2 Read the fetched Zed docs and source; record what a grammar must contain, where it can live, how `file://` plus a commit works.
+- [x] M0.3 `zed_extension_api` signatures for the server command and for settings, copied from the fetched source.
+- [x] M0.4 A parser generator that runs in the sandbox (the official CLI cannot be downloaded here).
+- [x] M0.5 Grammar approach decided with evidence: prototype, count of `.mint` files that parse without ERROR nodes; decision and license in DECISIONS. → D141.
+- [x] M0.6 Spike note below; commit; push. (The prototype became the M1 grammar, so M0 to M6 share the gate run at the end of the round.)
+
+### M0 spike note (probed 2026-11-26)
+
+**1. Reachability from the sandbox.**
+
+| Item | Result |
+|---|---|
+| `wasm32-wasip2` Rust target | not available (`static.rust-lang.org` unreachable; the fallback toolchain has only the host and `wasm32-unknown-unknown`) |
+| wasi-sdk, clang | not available (GitHub release assets do not download; clang is not installed; gcc is) |
+| prebuilt `tree-sitter` CLI (npm, cargo, PyPI) | not available (the npm package only downloads a release asset) |
+| parser generator from source (tree-sitter 0.25.10 generator crate) | **works**; built offline by `scripts/setup-zed-tools.sh`; needs Node |
+| test runtime | **works**: gcc compiles `parser.c` and `scanner.c`; the PyPI `tree-sitter` 0.27.0 binding loads the result and runs queries |
+| `zed_extension_api` 0.7.0 from crates.io | not available (crates.io unreachable) |
+| `zed_extension_api` 0.7.0 from pinned Git sources, host `cargo check` and `cargo test` | **works** (89 packages) |
+| Zed's docs (`zed.dev`) | not available; read from the `zed-industries/zed` repository at commit `a3ce8d5e` instead |
+| Zed's packaging tool (`zed-extension`) | not available |
+| wasm build of the extension | cannot run here → CI job "Zed extension" |
+| Zed itself | not available → the owner's sitting |
+
+Decided: grammar generation, every query check and the host tests of the Rust part run here and in the gate; the wasm build runs in CI; installing and using the extension is the owner's sitting.
+
+**2. Grammar approach: a grammar written for Mint (D141),** with Lua and Luau rules taken from two MIT grammars and credited in `tree-sitter-mint/LICENSE`. Prototype result: 133 of 133 `.mint` files parsed with no ERROR node.
+
+**3. `zed_extension_api` 0.7.0, from the fetched source** (`crates/extension_api` at Zed commit `c4d75ea6`):
+- `trait Extension: Send + Sync` with `fn new() -> Self where Self: Sized`; `register_extension!(Type)`; `type Result<T, E = String>`.
+- `fn language_server_command(&mut self, _language_server_id: &LanguageServerId, _worktree: &Worktree) -> Result<Command>`
+- `fn language_server_initialization_options(&mut self, _language_server_id: &LanguageServerId, _worktree: &Worktree) -> Result<Option<serde_json::Value>>`
+- `fn language_server_workspace_configuration(&mut self, _language_server_id: &LanguageServerId, _worktree: &Worktree) -> Result<Option<serde_json::Value>>`
+- `struct Command { command: String, args: Vec<String>, env: EnvVars }` (`EnvVars` is a list of name and value pairs).
+- `Worktree`: `id()`, `root_path()`, `read_text_file(path)`, `which(binary_name) -> Option<String>`, `shell_env() -> EnvVars`.
+- `settings::LspSettings::for_worktree(language_server_name: &str, worktree: &Worktree) -> Result<LspSettings>`; `LspSettings { binary: Option<CommandSettings>, initialization_options: Option<serde_json::Value>, settings: Option<serde_json::Value> }`; `CommandSettings { path: Option<String>, arguments: Option<Vec<String>>, env: Option<map of String to String> }`.
+The crate in `zed/` compiles against these (host target).
+
+**4. Where the grammar lives:** in this repository, `tree-sitter-mint/`. `[grammars.mint]` takes `repository`, `rev` and `path` (a subdirectory). Zed runs `git init`, `git remote add origin <repository>`, `git fetch --depth 1 origin <rev>`, `git checkout <rev>` and compiles `<path>/src/parser.c` and `scanner.c`; it does not run the generator, so the generated parser is committed (D142). `repository` may be a `file://` address of a local clone; `rev` must then be a commit of that clone. The repository is private, so the owner's install uses that (D148).
+
+## R7 M1 Grammar and corpus
+- [x] M1.1 `tree-sitter-mint/grammar.js` and `src/scanner.c`, from `docs/LANGUAGE.md` and the compiler's lexer and parser.
+- [x] M1.2 Corpus: 128 cases in 12 files (`tree-sitter-mint/test/corpus/`).
+- [x] M1.3 Differential check with the file list in the script (`git ls-files '*.mint'`): **139 of 139 files parse with 0 ERROR and 0 MISSING nodes.** The compiler (`mint schema`) accepts 135 of them; the other 4 are listed with their codes and are not syntax errors (one fixture that tests a missing plugin, MINT0121; three highlight tests that gather constructs which cannot share one compilable file).
+- [x] M1.4 Luau coverage: 202 of 204 `.luau` and `.lua` files in the repository parse as a function body; the 2 others are `parser-gaps/{iflocal,integer}.luau`.
+- [x] M1.5 Negative set: 14 broken files (the `clName` typo among them) all give ERROR nodes; 600 cut or reversed inputs, 3000 nested parentheses, 2000 unclosed blocks and an 857 KB file parse without crash or hang.
+- [x] M1.6 Corpus against the compiler: 113 of 128 cases are accepted by `mint schema`; the 15 others are listed with their codes (8 use an annotation whose plugin is not loaded; 7 are where the grammar is wider on purpose, D145).
+- [x] M1.7 Generated parser committed, because Zed requires it (D142); `generated` check compares it with a fresh run.
+
+## R7 M2 Queries
+- [x] M2.1 `highlights.scm` (65 patterns), `brackets.scm` (22), `indents.scm` (18), `outline.scm` (15), `overrides.scm` (2).
+- [x] M2.2 Highlight tests: 291 assertions in 6 files (`zed/tests/highlight/`), comment-and-caret format as in Tree-sitter's highlight tests, with `!name` for "not this capture".
+- [x] M2.3 Every word in `data/keywords.json` (headers, declarations, body, order, annotations, plugin annotations, Luau) is asserted at least once; the check fails otherwise.
+- [x] M2.4 All 27 capture names used are in Zed's documented list; none is unconfirmed.
+- [x] M2.5 Outline tests: 59 entries over 9 files (6 example files, 3 of the highlight test files).
+- [x] M2.6 Brackets: 1363 pairs in 145 files matched. Indents: 411 multi-line blocks agree with the files' own indentation.
+
+## R7 M3 Manifest and language config
+- [x] M3.1 `zed/extension.toml`: id `mint`, version 0.1.0, `schema_version = 1`, author `I3yne` with GitHub's no-reply address (the repository owner's login; the account has no public e-mail), repository, grammar registration, `[language_servers.mint-lsp]`. Licence: the repository's `LICENSE` (MIT); the manifest format has no licence key.
+- [x] M3.2 `zed/languages/mint/config.toml`: name, grammar, `path_suffixes = ["mint"]`, `line_comments = ["-- "]`, brackets, `tab_size = 4` (the repository's style), indent patterns.
+- [x] M3.3 `manifest` check: required keys present, no key outside the fields of Zed's `LanguageConfig` and `ExtensionManifest` structs, both indent patterns compile and behave on fixed lines, every `not_in` scope exists in `overrides.scm`.
+- [x] M3.4 `rev`, `fetch`, `local-grammar-command` checks (D142, D148).
+
+## R7 M4 Rust glue for `mint lsp`
+- [x] M4.1 `zed/` crate (cdylib, `zed_extension_api` 0.7.0). `src/logic.rs`: plain functions for the command, the environment and the missing-program text.
+- [x] M4.2 Settings pass-through; no new key (D147).
+- [x] M4.3 No bundled binary, no downloader.
+- [x] M4.4 Tests: 16 in `zed/` (host target); `crates/mint-cli/tests/zed_extension.rs` runs the logic's 10 tests in the workspace and adds 3: the documented option keys equal the keys `Options::from_json` reads; the manifest and `docs/ZED.md` use the same names; the command the extension builds starts the real `mint lsp`, which answers `initialize` with all five options set and exits 0.
+- [x] M4.5 wasm build: in CI job "Zed extension" (`cargo build --release --target wasm32-wasip2` in `zed/`). It cannot run in the sandbox.
+
+## R7 M5 Docs and the Zed sitting
+- [x] M5.1 `docs/ZED.md`: prerequisites, install, settings, logs, limits, how it was checked, registry notes.
+- [x] M5.2 README and GETTING_STARTED: Zed is the editor path; the VS Code extension is marked legacy. `extension/` itself is untouched.
+- [x] M5.3 Sitting Z01..Z10 in fish, each with action, expected observation and what to paste back; all marked unrun.
+- [x] M5.4 `scripts/zed-sitting.py`: `prepare` builds the sitting project from `examples/combat`; `expect` drives `mint lsp` through the same steps without an editor. The expected lines in `docs/ZED.md` are copied from a run of `expect` here (luau-lsp 1.70.1).
+
+## R7 M6 Wrap-up
+- [x] M6.1 `python3 scripts/zed_check.py` is in `scripts/check-all.sh`; CI has the job "Zed extension".
+- [x] M6.2 Registry requirements noted in `docs/ZED.md` only.
+- [x] M6.3 Resume point set; runtime strictness recorded as Round 8 (D149).
+- [ ] M6.4 Gate and CI green on the final commit. → filled in below.
+
+## Round 7 Deferred / simplified (agent fills in)
+
+Not verified at all (needs Zed):
+- **The extension has never been installed or run in Zed.** Z01..Z10 in `docs/ZED.md` are unrun.
+- Whether Zed accepts a grammar of ABI 14 (D142).
+- Whether Zed's highlighting, outline and indentation match the rules re-implemented in `scripts/zed_check.py`. Indentation while typing is the least certain: no check exercises it.
+- Where Zed shows the "`mint` was not found" text (Z07).
+- Whether each of the 27 capture names has a colour in the owner's theme.
+
+Simplified, with the reason:
+- **wasm build only in CI.** The sandbox has no `wasm32-wasip2` target and no route to crates.io.
+- **Zed's packaging tool was not run.** It cannot be downloaded here. The `manifest` and `queries` checks cover what was read from its source: required keys, every query compiles, only allowed files in the language directory.
+- **Highlight and outline tests use a runner in `scripts/zed_check.py`, not `tree-sitter test` and `tree-sitter highlight`.** The CLI is not installable here; the corpus format and the caret assertion format are the CLI's, so the files would work with it.
+- **The grammar is wider than the compiler** (D145): text the compiler rejects for line-layout reasons parses without an error node. Seven corpus cases pin this.
+- **Recovery after some errors loses the next function** in the tree and the outline: after an unclosed string, a missing type, or a keyword with nothing after it (D145).
+- **Interfaces indent their members**, though three repository files do not (D146).
+- **The extension's `Cargo.lock` is not committed** (D143): Zed and CI resolve dependencies when they build.
+- **The private repository** needs `local-grammar` before the dev-extension install (D148), and blocks registry publishing.
+
+Found on the way, not fixed (server behaviour from Round 6, outside this round):
+- Hover on a parameter in the `func` line answers nothing; hover on the same name in the body works.
+- Hover on a keyword (`if`, `then`, `end`) shows the type of the enclosing function.
+- A file with two unknown names shows only the first (the compiler stops at the first such error per file).
+
+Still deferred from Round 6: completion; only open documents reach luau-lsp; Windows only under CI.
 
 ---
 

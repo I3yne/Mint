@@ -1,0 +1,4 @@
+# source: examples/combat/src/shared/DamageRecord.mint
+struct DamageRecord
+  amount
+  state

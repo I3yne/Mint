@@ -78,3 +78,46 @@ jobs:
         run: |
           npm ci
           npm test
+
+  # The Zed extension (zed/, tree-sitter-mint/). Zed itself does not run here:
+  # the checks parse and query with Tree-sitter, and the last two steps compile
+  # the extension the way Zed does. What that leaves unproved is in docs/ZED.md.
+  zed:
+    name: Zed extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Full history: extension.toml names the grammar by commit, and the
+      # checks read that commit.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Tree-sitter generator and Python binding
+        run: |
+          npm install -g tree-sitter-cli@0.25.10
+          tree-sitter --version
+          bash scripts/setup-zed-tools.sh
+      - name: Build mint
+        run: cargo build -p mint-cli
+      - name: Grammar, queries and manifest
+        env:
+          MINT_ZED_REQUIRE_ALL: "1"
+        run: python3 scripts/zed_check.py
+      # zed/ is its own package, not a workspace member. rust-toolchain.toml
+      # lists the wasm32-wasip2 target, the one Zed builds extensions for.
+      - name: Extension format, lints and unit tests
+        working-directory: zed
+        run: |
+          cargo fmt -- --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - name: Extension builds for WebAssembly
+        working-directory: zed
+        run: |
+          cargo build --release --target wasm32-wasip2
+          ls -l target/wasm32-wasip2/release/mint_zed.wasm

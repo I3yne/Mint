@@ -1,0 +1,5 @@
+# source: examples/arena/src/ArenaRemote.mint
+className ArenaRemote
+@remote static func Shoot
+@remote static func Restart
+@remote static func Respawn

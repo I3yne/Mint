@@ -32,6 +32,8 @@ The server writes protocol messages to standard output and nothing else. Its log
 
 It exits with status 0 after `shutdown` followed by `exit`, and with status 1 if `exit` arrives without `shutdown` or the editor closes the connection.
 
+For Zed there is an extension that does this configuration: see [ZED.md](ZED.md).
+
 ### A generic editor configuration
 
 Every LSP client needs the same four facts, whatever its configuration format:

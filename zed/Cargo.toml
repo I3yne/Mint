@@ -1,0 +1,18 @@
+[package]
+name = "mint-zed"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "Zed extension for Mint: starts `mint lsp` for .mint files."
+
+# Not a member of the repository workspace: it builds for wasm32-wasip2 and
+# has its own dependencies. Zed builds it when the extension is installed.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+zed_extension_api = "0.7.0"

@@ -1,0 +1,25 @@
+name = "Mint"
+grammar = "mint"
+path_suffixes = ["mint"]
+line_comments = ["-- "]
+tab_size = 4
+hard_tabs = false
+# Letters, digits and `_` are word characters already; Mint adds none.
+word_characters = []
+autoclose_before = ";:.,=}])>"
+brackets = [
+    { start = "{", end = "}", close = true, newline = true },
+    { start = "[", end = "]", close = true, newline = true },
+    { start = "(", end = ")", close = true, newline = true },
+    { start = "\"", end = "\"", close = true, newline = false, not_in = ["string", "comment"] },
+    { start = "'", end = "'", close = true, newline = false, not_in = ["string", "comment"] },
+    { start = "`", end = "`", close = true, newline = false, not_in = ["string", "comment"] },
+]
+
+# Indentation while a block is still open (before its `end` is typed); the
+# finished blocks are in indents.scm. `match` is absent on purpose: `case`
+# stands at the level of its `match`.
+increase_indent_pattern = "^\\s*(((private|static|override)\\s+)*func\\b|on\\s+[A-Za-z_]|enum\\b|struct\\b|interface\\b|if\\b|elseif\\b|else\\b|do\\b|while\\b|for\\b|repeat\\b|case\\b|(local\\s+)?function\\b|.*\\bfunction\\s*\\([^)]*\\)\\s*$)"
+
+# A line that starts with one of these moves back one level.
+decrease_indent_pattern = "^\\s*(end|else|elseif|until|case)\\b"

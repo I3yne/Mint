@@ -18,6 +18,9 @@ python3 scripts/gen-data.py
 python3 scripts/gen-errors.py --check
 python3 scripts/check-panic-allowlist.py --check
 python3 scripts/gen-extension-grammar.py --check
+# The Zed extension (Round 7): grammar, queries, manifest. Needs
+# scripts/setup-zed-tools.sh once. A check whose tool is missing prints SKIP.
+python3 scripts/zed_check.py
 after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 [[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }
 bash scripts/check-slice.sh

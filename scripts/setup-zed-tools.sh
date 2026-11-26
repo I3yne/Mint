@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tools for the Zed extension checks (scripts/check-zed.sh). Idempotent.
+# Tools for the Zed extension checks (scripts/zed_check.py). Idempotent.
 #
 # On any machine it installs one thing, into tools/python (gitignored):
 #   the Python binding of Tree-sitter, which loads the compiled grammar and

@@ -1,0 +1,6 @@
+# source: zed/tests/highlight/system.mint
+name InputSystem
+on Startup
+on Heartbeat
+on Players.PlayerAdded
+on GetSignal("Hit").Fired

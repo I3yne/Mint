@@ -2,3 +2,6 @@
 channel = "1.99.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]
+# For the Zed extension (zed/): Zed runs `cargo build --target wasm32-wasip2`
+# there, and this file decides the toolchain for the whole clone (D143).
+targets = ["wasm32-wasip2"]
