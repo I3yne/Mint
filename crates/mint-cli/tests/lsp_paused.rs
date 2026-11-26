@@ -11,7 +11,7 @@
 mod support;
 
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use support::{Client, TempProject, build, fake_luau_lsp, uri};
 
 /// A class with a type error only luau-lsp sees, on line 5 (the marker).
@@ -58,19 +58,19 @@ impl Scene {
         }
     }
 
-    fn open(&mut self, path: &PathBuf) {
+    fn open(&mut self, path: &Path) {
         let text = std::fs::read_to_string(path).unwrap();
         self.client.open(path, &text);
         self.client.settle();
     }
 
-    fn close(&mut self, path: &PathBuf) {
+    fn close(&mut self, path: &Path) {
         self.client.close(path);
         self.client.settle();
     }
 
     /// The editor tells the server that a watched file changed on disk.
-    fn watched(&mut self, path: &PathBuf, kind: u8) {
+    fn watched(&mut self, path: &Path, kind: u8) {
         self.client.notify(
             "workspace/didChangeWatchedFiles",
             json!({"changes": [{"uri": uri(path), "type": kind}]}),
@@ -82,11 +82,11 @@ impl Scene {
         self.project.write("Broken.mint", text);
     }
 
-    fn luau(&self, path: &PathBuf) -> Vec<Value> {
+    fn luau(&self, path: &Path) -> Vec<Value> {
         from(&self.client.shown(path), "luau-lsp")
     }
 
-    fn paused(&self, path: &PathBuf) -> Vec<Value> {
+    fn paused(&self, path: &Path) -> Vec<Value> {
         self.client
             .shown(path)
             .into_iter()
@@ -94,7 +94,7 @@ impl Scene {
             .collect()
     }
 
-    fn mint_errors(&self, path: &PathBuf) -> Vec<Value> {
+    fn mint_errors(&self, path: &Path) -> Vec<Value> {
         self.client
             .shown(path)
             .into_iter()
