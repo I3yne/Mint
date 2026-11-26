@@ -162,7 +162,7 @@ The Rust part:
 |---|---|
 | 16 unit tests of `zed/` (command, missing-program message, settings mapping) | here, on the host target; in CI |
 | the same logic compiled into `crates/mint-cli/tests/zed_extension.rs`: its option keys equal the keys the server reads; the command it builds starts the real `mint lsp`, which answers `initialize` | here and in CI, on Linux and Windows |
-| `cargo build --release --target wasm32-wasip2` in `zed/` | **CI only** (job "Zed extension"). It cannot run in the sandbox this was written in: no `wasm32-wasip2` target, and crates.io is unreachable there |
+| `cargo build --release --target wasm32-wasip2` in `zed/` | **CI only** (job "Zed extension"; it passed there). It cannot run in the sandbox this was written in: no `wasm32-wasip2` target, and crates.io is unreachable there |
 | loading the built extension in Zed | **not run** |
 
 ## Publishing to the Zed registry (not done)

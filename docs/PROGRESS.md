@@ -90,7 +90,9 @@ The crate in `zed/` compiles against these (host target).
 - [x] M6.1 `python3 scripts/zed_check.py` is in `scripts/check-all.sh`; CI has the job "Zed extension".
 - [x] M6.2 Registry requirements noted in `docs/ZED.md` only.
 - [x] M6.3 Resume point set; runtime strictness recorded as Round 8 (D149).
-- [ ] M6.4 Gate and CI green on the final commit. → filled in below.
+- [x] M6.4 Gate and CI.
+  - Local gate: `scripts/check-all.sh` exit 0 (589 Rust tests, 2 ignored; all 15 Zed checks, none skipped). It was started just before the last edits of this round, which were text in `docs/` and a guard in `scripts/zed-sitting.py prepare`; after those, `python3 scripts/zed_check.py`, the `zed_extension` test and `zed-sitting.py prepare` and `expect` were run again on the final tree.
+  - CI on `8102af3`: "Zed extension" passed with every step run (the 15 checks with `MINT_ZED_REQUIRE_ALL=1`, the crate's format, lints and tests, and **the `wasm32-wasip2` build**); "Rust (windows-latest)" and "Catalog and extension" passed. The result for the final commit is in the pull request.
 
 ## Round 7 Deferred / simplified (agent fills in)
 
