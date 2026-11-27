@@ -8,6 +8,15 @@
     python3 scripts/zed-sitting.py remove NAME [DIR]   take it out again and build
     python3 scripts/zed-sitting.py analyzer off|on [DIR]   point `analyzer` in mint.config at a
                                                    program that does not exist, or back
+    python3 scripts/zed-sitting.py mint off|on [DIR]   take `mint` off PATH by renaming it to
+                                                   `mint.off`, or put it back. Safe to repeat:
+                                                   the path is written down first, printed, and
+                                                   never guessed
+    python3 scripts/zed-sitting.py trace on|off [DIR]  make `mint lsp` write a trace of what Zed
+                                                   sends and what the server does with it
+                                                   (docs/LSP.md, "Trace"). `on` writes
+                                                   DIR/.zed/settings.json and prints the trace
+                                                   file's path; `off` removes that settings file
 
 `expect` talks to the same `mint lsp` that Zed starts, over the same protocol.
 Its output is what Zed should show; whether Zed shows it is what the sitting
@@ -22,6 +31,7 @@ import queue
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -75,6 +85,10 @@ def mint_binary() -> str:
 
 
 def prepare(directory: Path) -> None:
+    if mint_record(directory).is_file():
+        # `prepare` replaces the directory, and with it the note of where the real `mint` is.
+        sys.exit(f"`mint` is off ({mint_record(directory).read_text(encoding='utf-8').strip()} was renamed). "
+                 "Run `python3 scripts/zed-sitting.py mint on` first.")
     mint = mint_binary()
     if directory.exists():
         # Replace an earlier sitting project, and nothing else.
@@ -213,6 +227,86 @@ def show(session: Session, uri: str, indent: str = "  ") -> None:
         print(indent + describe(diagnostic))
 
 
+def z09(directory: Path, mint: str, wait: float) -> None:
+    """Z09 as the owner ran it in Zed: `TypeMismatch.mint` is the one Mint file in a tab.
+
+    The sessions here are separate from the rest of `expect`, which keeps
+    `Combatant.mint` open: with a second Mint file open the server never had
+    to remember a project across "no document open", and the first two
+    sittings' fault did not show.
+    """
+    shared = directory / "src" / "shared"
+    mismatch = shared / "TypeMismatch.mint"
+    names = ("BrokenOne.mint", "BrokenTwo.mint")
+
+    def start() -> Session:
+        session = Session([mint, "lsp"])
+        # Zed can register file watchers, and the server asks it to.
+        session.request("initialize", {
+            "processId": os.getpid(), "rootUri": directory.as_uri(),
+            "capabilities": {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}}},
+            "workspaceFolders": [{"uri": directory.as_uri(), "name": directory.name}],
+            "initializationOptions": {},
+        })
+        session.notify("initialized", {})
+        return session
+
+    def stop(session: Session) -> None:
+        session.request("shutdown", {})
+        session.notify("exit", {})
+
+    def script(session: Session | None, add: bool) -> None:
+        """`zed-sitting.py add|remove` for both files, and Zed telling the server."""
+        for name in names:
+            if add:
+                shutil.copy(directory / "sitting" / name, shared / name)
+            else:
+                (shared / name).unlink(missing_ok=True)
+            subprocess.run([mint, "build", str(directory)], capture_output=True)
+            if session:
+                session.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": (shared / name).as_uri(), "type": 1 if add else 3}]})
+        if session:
+            session.settle(wait)
+
+    def open_tab(session: Session) -> None:
+        session.notify("textDocument/didOpen", {"textDocument": {"uri": mismatch.as_uri(), "languageId": "mint", "version": 1, "text": mismatch.read_text(encoding="utf-8")}})
+        session.settle(wait)
+
+    def report(session: Session, files: tuple[str, ...]) -> None:
+        for name in files:
+            print(f"       src/shared/{name}:")
+            show(session, (shared / name).as_uri(), "         ")
+
+    print("\nZ09  two broken files, and one Mint tab (src/shared/TypeMismatch.mint)")
+    session = start()
+    open_tab(session)
+    print("     step 1, the tab is open and the project compiles:")
+    report(session, ("TypeMismatch.mint",))
+    script(session, True)
+    print("     step 2, BrokenOne and BrokenTwo added, tabs not touched:")
+    report(session, names + ("TypeMismatch.mint",))
+    script(session, False)
+    session.notify("textDocument/didClose", {"textDocument": {"uri": mismatch.as_uri()}})
+    session.settle(wait)
+    print("     step 3, both removed, the tab closed (nothing is shown for a project without a tab):")
+    report(session, ("TypeMismatch.mint",))
+    script(session, True)
+    open_tab(session)
+    print("     step 3, both added again, the tab opened:")
+    report(session, names + ("TypeMismatch.mint",))
+    script(session, False)
+    stop(session)
+    script(None, True)
+    session = start()
+    open_tab(session)
+    print("     step 4, both removed, the server stopped (Zed quit), both added, a new server, the tab opened:")
+    report(session, names + ("TypeMismatch.mint",))
+    script(session, False)
+    print("     afterwards, both removed:")
+    report(session, names + ("TypeMismatch.mint",))
+    stop(session)
+
+
 def expect(directory: Path) -> int:
     """Do what the sitting does, in its order, and print what the server reports at each step."""
     if not (directory / "mint.config").is_file():
@@ -276,6 +370,15 @@ def expect(directory: Path) -> int:
     contents = hover.get("contents") if hover else None
     shown = contents.get("value") if isinstance(contents, dict) else contents
     print("  " + (str(shown).strip().replace("\n", "\n  ") if shown else "(nothing)"))
+    # Round 7.1: a parameter on the `func` line is answered; a keyword is not.
+    for after, word, what in (("func ApplyDamage", "record", "the parameter"), ("if Health <= 0 then", "if", "the keyword"),
+                              ("if Health <= 0 then", "then", "the keyword"), ("Hit:Fire(record.amount)", "end", "the keyword")):
+        line, column = position_of(class_text, after, word)
+        hover = session.request("textDocument/hover", {"textDocument": {"uri": class_uri}, "position": {"line": line, "character": column + 1}})
+        contents = hover.get("contents") if hover else None
+        shown = contents.get("value") if isinstance(contents, dict) else contents
+        print(f"     hover on {what} `{word}` at {CLASS}:{line + 1}:{column + 1}")
+        print("       " + (str(shown).strip().replace("\n", "\n       ") if shown else "(nothing)"))
     line, column = position_of(class_text, DEFINITION[0], DEFINITION[1])
     target = session.request("textDocument/definition", {"textDocument": {"uri": class_uri}, "position": {"line": line, "character": column + 1}})
     print(f"\nZ06  definition of `{DEFINITION[1]}` from {CLASS}:{line + 1}:{column + 1}")
@@ -287,24 +390,8 @@ def expect(directory: Path) -> int:
     if not targets:
         print("  (nothing)")
 
-    # Z09: two files with an error each, next to the type error of Z04.
-    broken = []
-    for name in ("BrokenOne.mint", "BrokenTwo.mint"):
-        shutil.copy(directory / "sitting" / name, directory / "src" / "shared" / name)
-        session.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": (directory / "src" / "shared" / name).as_uri(), "type": 1}]})
-        broken.append(open_file(directory / "src" / "shared" / name)[0])
-    session.settle(wait)
-    print("\nZ09  two broken files added (the project no longer compiles)")
-    for name, uri in zip(("BrokenOne.mint", "BrokenTwo.mint"), broken):
-        print(f"     src/shared/{name}:")
-        show(session, uri, "       ")
-    print("     src/shared/TypeMismatch.mint at the same time:")
-    show(session, mismatch_uri, "       ")
-    for name, uri in zip(("BrokenOne.mint", "BrokenTwo.mint"), broken):
-        (directory / "src" / "shared" / name).unlink()
-        session.notify("textDocument/didClose", {"textDocument": {"uri": uri}})
-        session.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": uri, "type": 3}]})
-    session.settle(wait)
+    # Z09 runs in servers of its own, with one Mint tab, as the owner ran it.
+    z09(directory, mint, wait)
 
     # Z10: an edit that is not saved. `hp` becomes `hpp` on line 7.
     change(mismatch_uri, 2, mismatch_text.replace("local half = hp / 2", "local half = hpp / 2"))
@@ -374,6 +461,129 @@ def set_analyzer(directory: Path, present: bool) -> None:
     config.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def mint_record(directory: Path) -> Path:
+    """Where `mint off` writes down the program it renamed."""
+    return directory / "sitting" / "mint-path.txt"
+
+
+def hide_mint(directory: Path, hide: bool) -> int:
+    """Z07: take `mint` off PATH, or put it back.
+
+    The program is renamed to `<path>.off`. Its path is written to
+    `sitting/mint-path.txt` before anything is renamed, so `mint on` does not
+    depend on a shell variable. Every case that could lose the program is
+    refused with a message that names the paths.
+    """
+    record = mint_record(directory)
+    if not record.parent.is_dir():
+        sys.exit(f"{directory} is not a sitting project; run `prepare` first")
+    recorded = record.read_text(encoding="utf-8").strip() if record.is_file() else ""
+    if hide:
+        if recorded:
+            hidden = Path(recorded + ".off")
+            state = "is there" if hidden.is_file() else "IS NOT THERE"
+            print(f"mint is already off: {recorded} was renamed to {hidden} ({state}). Nothing done.")
+            print("put it back with: python3 scripts/zed-sitting.py mint on")
+            return 0 if hidden.is_file() else 1
+        found = shutil.which("mint")
+        if not found:
+            print("`mint` is not on PATH, and this script has not renamed one. Nothing done.", file=sys.stderr)
+            return 1
+        path = Path(found).absolute()
+        hidden = Path(str(path) + ".off")
+        if hidden.exists():
+            print(f"{hidden} exists already; refusing to overwrite it. Remove it or put it back by hand, then run this again.", file=sys.stderr)
+            return 1
+        record.write_text(str(path) + "\n", encoding="utf-8")
+        path.rename(hidden)
+        print(f"renamed {path} to {hidden}")
+        other = shutil.which("mint")
+        if other:
+            print(f"NOTE: another `mint` is still on PATH: {other}. Zed will start that one, and Z07 will not show the hint.")
+        print("put it back with: python3 scripts/zed-sitting.py mint on")
+        return 0
+    if not recorded:
+        print("No path is recorded, so there is nothing this script may rename.", file=sys.stderr)
+        found = shutil.which("mint")
+        if found:
+            print(f"`mint` is on PATH: {found}. Nothing to do.", file=sys.stderr)
+            return 0
+        leftovers = [str(Path(folder) / "mint.off") for folder in os.environ.get("PATH", "").split(os.pathsep)
+                     if folder and (Path(folder) / "mint.off").is_file()]
+        for leftover in leftovers:
+            print(f"found {leftover}; if that is your mint, put it back with: mv {leftover} {leftover[:-4]}", file=sys.stderr)
+        if not leftovers:
+            print("No `mint.off` in any PATH directory either. Install mint again: cargo install --path crates/mint-cli --locked", file=sys.stderr)
+        return 1
+    path = Path(recorded)
+    hidden = Path(recorded + ".off")
+    if path.exists():
+        record.unlink()
+        extra = f" {hidden} is still there; remove it if you do not need it." if hidden.exists() else ""
+        print(f"{path} is there already. Nothing renamed.{extra}")
+        return 0
+    if not hidden.is_file():
+        print(f"{hidden} is not there, and neither is {path}. Nothing done; the record is kept in {record}.", file=sys.stderr)
+        print("Install mint again: cargo install --path crates/mint-cli --locked", file=sys.stderr)
+        return 1
+    hidden.rename(path)
+    record.unlink()
+    print(f"renamed {hidden} back to {path}")
+    return 0
+
+
+def trace_file() -> Path:
+    """Where the trace goes: outside the project, so Zed does not watch it."""
+    return Path(tempfile.gettempdir()) / "mint-lsp-trace.log"
+
+
+def trace_settings() -> str:
+    """Zed project settings that switch the server's trace on."""
+    settings = {"lsp": {"mint-lsp": {"initialization_options": {"trace": trace_file().as_posix()}}}}
+    return json.dumps(settings, indent=2) + "\n"
+
+
+def set_trace(directory: Path, on: bool) -> int:
+    """Switch `mint lsp`'s trace on or off for the sitting project.
+
+    The switch is the key `trace` in the server's initialization options, set
+    in the project's own Zed settings (DIR/.zed/settings.json), so no other
+    project and no user setting is touched. A settings file this script did
+    not write is left alone.
+    """
+    if not (directory / "mint.config").is_file():
+        sys.exit(f"{directory} is not a Mint project; run `python3 scripts/zed-sitting.py prepare` first")
+    settings = directory / ".zed" / "settings.json"
+    ours = trace_settings()
+    if settings.is_file() and settings.read_text(encoding="utf-8") != ours:
+        sys.exit(f"{settings} exists and was not written by this script; it is left alone.\n"
+                 "Add this to it by hand (or to Zed's own settings, `zed: open settings file`):\n" + ours)
+    if not on:
+        if settings.is_file():
+            settings.unlink()
+            if not any(settings.parent.iterdir()):
+                settings.parent.rmdir()
+            print(f"removed {settings}; the trace stops when the language server next starts")
+        else:
+            print("the trace was not on")
+        print(f"the trace so far: {trace_file()}")
+        return 0
+    settings.parent.mkdir(exist_ok=True)
+    settings.write_text(ours, encoding="utf-8")
+    # Each capture starts with an empty file.
+    trace_file().unlink(missing_ok=True)
+    print(f"wrote {settings}")
+    print(f"trace file: {trace_file()}")
+    print("The server reads the setting when it starts: quit Zed before this command, or run")
+    print("`editor: restart language server` in a Mint file now.")
+    print("Check: after a .mint file is open in Zed, the trace file exists and its first line says")
+    print("`trace started by initializationOptions.trace`. If the file is not there, Zed did not")
+    print("apply the project's settings; put the same block into Zed's own settings")
+    print("(`zed: open settings file`) and restart the language server:")
+    print(ours, end="")
+    return 0
+
+
 def add_or_remove(directory: Path, name: str, add: bool) -> int:
     name = name if name.endswith(".mint") else name + ".mint"
     if name not in FILES:
@@ -391,11 +601,11 @@ def add_or_remove(directory: Path, name: str, add: bool) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("prepare", "expect", "add", "remove", "analyzer"):
+    if not argv or argv[0] not in ("prepare", "expect", "add", "remove", "analyzer", "mint", "trace"):
         print(__doc__)
         return 2
     command, rest = argv[0], argv[1:]
-    takes_word = command in ("add", "remove", "analyzer")
+    takes_word = command in ("add", "remove", "analyzer", "mint", "trace")
     if takes_word and not rest:
         print(__doc__)
         return 2
@@ -406,6 +616,14 @@ def main(argv: list[str]) -> int:
         return 0
     if command == "expect":
         return expect(directory)
+    if command == "mint":
+        if word not in ("on", "off"):
+            sys.exit("mint on|off")
+        return hide_mint(directory, word == "off")
+    if command == "trace":
+        if word not in ("on", "off"):
+            sys.exit("trace on|off")
+        return set_trace(directory, word == "on")
     if command == "analyzer":
         if word not in ("on", "off"):
             sys.exit("analyzer on|off")

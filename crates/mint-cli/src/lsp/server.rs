@@ -9,6 +9,7 @@
 use super::convert::{self, Client};
 use super::rpc::{self, Frame, Message};
 use super::text::{self, Encoding};
+use super::trace::{self, trace};
 use mint_core::build::{BuildTarget, Check, Session};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -21,6 +22,13 @@ use std::time::{Duration, Instant};
 
 /// Stack for a project's compiler thread; see `COMPILER_STACK` in `main.rs`.
 const COMPILER_STACK: usize = 256 * 1024 * 1024;
+
+/// How many projects stay loaded with no document open (D152). A project
+/// keeps its compiler thread, its luau-lsp process and the last check that
+/// compiled, so that closing a tab and opening it again does not start from
+/// nothing. Beyond this number the project that has been without a document
+/// for the longest is let go.
+const KEPT_WITHOUT_DOCUMENTS: usize = 2;
 
 /// Settings from `initializationOptions`.
 #[derive(Clone, Debug)]
@@ -35,6 +43,8 @@ pub struct Options {
     pub luau: bool,
     /// The Rojo program, for `rojo sourcemap`.
     pub rojo: String,
+    /// Where to write the trace (`trace.rs`): a file path, or `stderr`.
+    pub trace: Option<String>,
 }
 
 impl Default for Options {
@@ -45,6 +55,7 @@ impl Default for Options {
             build_on_save: false,
             luau: true,
             rojo: "rojo".to_owned(),
+            trace: None,
         }
     }
 }
@@ -73,6 +84,11 @@ impl Options {
             && !rojo.is_empty()
         {
             options.rojo = rojo.to_owned();
+        }
+        if let Some(target) = value.get("trace").and_then(Value::as_str)
+            && !target.is_empty()
+        {
+            options.trace = Some(target.to_owned());
         }
         options
     }
@@ -195,6 +211,8 @@ pub(super) struct Project {
     /// The last check that compiled: generated text and maps for navigation.
     pub(super) compiled: Option<Arc<Check>>,
     pub(super) luau: super::luau::Proxy,
+    /// When the project's last document closed; `None` while one is open.
+    idle_since: Option<Instant>,
 }
 
 pub struct Server {
@@ -511,6 +529,7 @@ impl Server {
                 "the server is already initialized",
             )),
             (Lifecycle::Running, "shutdown") => {
+                trace!("shutdown");
                 self.lifecycle = Lifecycle::ShuttingDown;
                 for project in self.projects.values_mut() {
                     project.cancel.store(true, Ordering::Relaxed);
@@ -562,6 +581,8 @@ impl Server {
                 "resultsDropped": project.stats[1],
                 "checksCancelled": project.stats[2],
                 "published": project.published.len(),
+                "lastFailed": project.last.as_ref().map(|check| check.failed),
+                "documents": self.open_in(root),
                 "luau": project.luau.state(),
             })).collect::<Vec<_>>(),
         })
@@ -579,6 +600,19 @@ impl Server {
                 .as_bool()
                 .unwrap_or(false);
         self.options = Options::from_json(params.get("initializationOptions"));
+        if let Some(target) = &self.options.trace {
+            trace::start(target, "initializationOptions.trace");
+        }
+        trace!(
+            "initialize: editor {} {}; it can register file watchers: {}; options: {}",
+            params["clientInfo"]["name"].as_str().unwrap_or("(no name)"),
+            params["clientInfo"]["version"].as_str().unwrap_or(""),
+            self.watch_registration,
+            params
+                .get("initializationOptions")
+                .filter(|options| !options.is_null())
+                .map_or_else(|| "none".to_owned(), Value::to_string),
+        );
         self.lifecycle = Lifecycle::Running;
         rpc::response(
             id,
@@ -602,6 +636,7 @@ impl Server {
 
     fn notification(&mut self, method: &str, params: &Value) {
         if method == "exit" {
+            trace!("exit");
             self.exit = Some(u8::from(self.lifecycle != Lifecycle::ShuttingDown));
             return;
         }
@@ -611,6 +646,14 @@ impl Server {
         }
         match method {
             "initialized" => {
+                trace!(
+                    "initialized: {}",
+                    if self.watch_registration {
+                        "the editor is asked to report changes to **/*.mint, **/mint.config and **/plugin.config"
+                    } else {
+                        "the editor cannot register file watchers, so it is not asked to report file changes"
+                    }
+                );
                 if self.watch_registration {
                     let id = self.next_id();
                     self.send(&rpc::request(
@@ -637,6 +680,38 @@ impl Server {
                 // project is checked again (file texts are re-read by
                 // modification time, so this is cheap when nothing changed).
                 let roots: Vec<PathBuf> = self.projects.keys().cloned().collect();
+                if trace::on() {
+                    for change in params["changes"].as_array().into_iter().flatten() {
+                        let kind = match change["type"].as_u64() {
+                            Some(1) => "created",
+                            Some(2) => "changed",
+                            Some(3) => "deleted",
+                            _ => "?",
+                        };
+                        let path = change["uri"].as_str().and_then(text::uri_to_path);
+                        let root = path.as_deref().and_then(project_root);
+                        trace!(
+                            "didChangeWatchedFiles: {kind} {}",
+                            path.as_deref().map_or_else(
+                                || change["uri"].to_string(),
+                                |path| trace::shown(path, root.as_deref())
+                            )
+                        );
+                    }
+                    trace!(
+                        "  loaded projects checked again: {}",
+                        if roots.is_empty() {
+                            "none (no project is loaded)".to_owned()
+                        } else {
+                            trace::list(
+                                roots
+                                    .iter()
+                                    .map(|root| mint_core::paths::display_path(root))
+                                    .collect(),
+                            )
+                        }
+                    );
+                }
                 for root in roots {
                     self.schedule(&root, true, Duration::ZERO);
                 }
@@ -682,6 +757,7 @@ impl Server {
                     last: None,
                     compiled: None,
                     luau: super::luau::Proxy::new(root),
+                    idle_since: None,
                 }
             })
     }
@@ -702,10 +778,20 @@ impl Server {
     pub fn run_due(&mut self) {
         let now = Instant::now();
         let luau = self.options.luau.then(|| self.options.rojo.clone());
-        for project in self.projects.values_mut() {
+        for (root, project) in &mut self.projects {
             if project.deadline.is_none_or(|deadline| deadline > now) {
                 continue;
             }
+            trace!(
+                "check start: {} generation {}, {}",
+                mint_core::paths::display_path(root),
+                project.generation,
+                if project.save {
+                    "saved text"
+                } else {
+                    "unsaved text"
+                }
+            );
             project.deadline = None;
             project.cancel = Arc::new(AtomicBool::new(false));
             let job = Job {
@@ -794,8 +880,33 @@ impl Server {
                 dirty: false,
             },
         );
+        if trace::on() {
+            let loaded = root
+                .as_ref()
+                .is_some_and(|root| self.projects.contains_key(root));
+            trace!(
+                "didOpen {} version {}, {} bytes; {}",
+                trace::shown(&path, root.as_deref()),
+                document["version"],
+                text.len(),
+                match &root {
+                    Some(root) => format!(
+                        "project {}: {} document(s) open, {}",
+                        mint_core::paths::display_path(root),
+                        self.open_in(root),
+                        if loaded {
+                            "already loaded"
+                        } else {
+                            "loaded now (nothing has compiled yet)"
+                        }
+                    ),
+                    None => "not in a Mint project".to_owned(),
+                }
+            );
+        }
         if let Some(root) = root {
             self.set_buffer(&root, &path, Some(text.to_owned()));
+            self.project(&root).idle_since = None;
             // Opening shows the file as it is on disk: a save-stage check.
             self.schedule(&root, true, Duration::ZERO);
         }
@@ -820,6 +931,11 @@ impl Server {
         let applied = text::apply_changes(&mut document.text, &changes, encoding);
         document.version = params["textDocument"]["version"].clone();
         document.dirty = true;
+        trace!(
+            "didChange {} version {}",
+            trace::shown(&document.path, document.root.as_deref()),
+            document.version
+        );
         let (path, root, text) = (
             document.path.clone(),
             document.root.clone(),
@@ -847,6 +963,7 @@ impl Server {
         };
         document.dirty = false;
         let (path, root) = (document.path.clone(), document.root.clone());
+        trace!("didSave {}", trace::shown(&path, root.as_deref()));
         if let Some(text) = params["text"].as_str() {
             document.text = text.to_owned();
             if let Some(root) = &root {
@@ -884,27 +1001,83 @@ impl Server {
             return;
         };
         let Some(root) = document.root else {
+            trace!(
+                "didClose {}: not in a Mint project",
+                trace::shown(&document.path, None)
+            );
             return;
         };
         let still_open = self
             .documents
             .values()
             .any(|other| other.root.as_deref() == Some(root.as_path()));
+        trace!(
+            "didClose {}; project {}: {} document(s) still open",
+            trace::shown(&document.path, Some(&root)),
+            mint_core::paths::display_path(&root),
+            self.open_in(&root)
+        );
+        // The file is read from disk again, and the project is checked.
+        self.set_buffer(&root, &document.path, None);
+        self.schedule(&root, true, Duration::ZERO);
         if still_open {
-            self.set_buffer(&root, &document.path, None);
-            self.schedule(&root, true, Duration::ZERO);
             return;
         }
-        // The last document of the project closed: let the project go. Its
-        // compiler thread ends when the job channel is dropped, and nothing
-        // it reported stays on screen.
-        if let Some(mut project) = self.projects.remove(&root) {
-            project.cancel.store(true, Ordering::Relaxed);
-            project.luau.stop();
-            for path in project.published.keys() {
-                self.publish(path, Vec::new());
+        // The last document of the project closed. The project stays loaded
+        // (D152): the owner's Zed sitting closed the one open Mint tab and
+        // opened it again while another file was broken, and a project that
+        // is loaded anew has compiled nothing, so the type errors were gone.
+        // Nothing it reported stays on screen (`publish_changes` shows
+        // nothing for a project without a document), and it is still checked
+        // when the editor reports a file change, so that its compiled text
+        // follows the disk.
+        trace!(
+            "  the project stays loaded with no document open: {} (its compiled text is kept)",
+            mint_core::paths::display_path(&root)
+        );
+        if let Some(project) = self.projects.get_mut(&root) {
+            project.idle_since = Some(Instant::now());
+        }
+        self.publish_changes(&root);
+        self.let_go_of_idle_projects();
+    }
+
+    /// Keep at most `KEPT_WITHOUT_DOCUMENTS` projects that have no document
+    /// open; let the ones that have been idle longest go. A project's
+    /// compiler thread ends when its job channel is dropped.
+    fn let_go_of_idle_projects(&mut self) {
+        loop {
+            let mut idle: Vec<(Instant, PathBuf)> = self
+                .projects
+                .iter()
+                .filter_map(|(root, project)| Some((project.idle_since?, root.clone())))
+                .collect();
+            if idle.len() <= KEPT_WITHOUT_DOCUMENTS {
+                return;
+            }
+            idle.sort();
+            let root = idle.swap_remove(0).1;
+            if let Some(mut project) = self.projects.remove(&root) {
+                trace!(
+                    "project let go: {} (its compiled text is dropped, luau-lsp is stopped; {} other projects have no document open)",
+                    mint_core::paths::display_path(&root),
+                    KEPT_WITHOUT_DOCUMENTS
+                );
+                project.cancel.store(true, Ordering::Relaxed);
+                project.luau.stop();
+                for path in project.published.keys() {
+                    self.publish(path, Vec::new());
+                }
             }
         }
+    }
+
+    /// How many documents of a project are open in the editor.
+    fn open_in(&self, root: &Path) -> usize {
+        self.documents
+            .values()
+            .filter(|document| document.root.as_deref() == Some(root))
+            .count()
     }
 
     /// The URI and version the editor knows a file by, when it is open.
@@ -924,6 +1097,33 @@ impl Server {
     }
 
     fn publish(&self, path: &Path, diagnostics: Vec<Value>) {
+        if trace::on() {
+            let entries: Vec<String> = diagnostics
+                .iter()
+                .map(|diagnostic| {
+                    format!(
+                        "{} line {}",
+                        diagnostic["code"].as_str().unwrap_or("?"),
+                        diagnostic["range"]["start"]["line"].as_u64().unwrap_or(0) + 1
+                    )
+                })
+                .collect();
+            let root = project_root(path);
+            trace!(
+                "publish {}{}: {}",
+                trace::shown(path, root.as_deref()),
+                if self.open_document(path).is_some() {
+                    ""
+                } else {
+                    " (not open)"
+                },
+                if entries.is_empty() {
+                    "nothing".to_owned()
+                } else {
+                    entries.join("; ")
+                }
+            );
+        }
         let mut params = json!({"diagnostics": diagnostics});
         match self.open_document(path) {
             Some((uri, document)) => {
@@ -952,8 +1152,10 @@ impl Server {
             return;
         };
         let mut wanted: BTreeMap<PathBuf, (Vec<Value>, Value)> = BTreeMap::new();
+        // A project with no document open shows nothing (D152).
+        let shown = self.open_in(root) > 0;
         for (path, list) in project.mint.iter().chain(&project.luau_findings) {
-            if list.is_empty() {
+            if list.is_empty() || !shown {
                 continue;
             }
             let entry = wanted.entry(path.clone()).or_insert_with(|| {
@@ -995,6 +1197,11 @@ impl Server {
             return;
         };
         if project.generation != generation {
+            trace!(
+                "check result dropped: {} generation {generation} is not the newest ({})",
+                mint_core::paths::display_path(&root),
+                project.generation
+            );
             // The text changed while this ran; a newer job is on its way.
             if let Some(project) = self.projects.get_mut(&root) {
                 project.stats[1] += 1;
@@ -1017,6 +1224,10 @@ impl Server {
             Outcome::Panicked(text) => {
                 // A bug in the compiler. Say so once, keep what is on screen,
                 // and keep serving: the next edit may well not hit it.
+                trace!(
+                    "check end: {}: the compiler panicked",
+                    mint_core::paths::display_path(&root)
+                );
                 let message = format!(
                     "Mint internal compiler error: {text}. This is a bug in Mint, not in your project. The language server keeps running; diagnostics may be out of date until the next edit."
                 );
@@ -1025,6 +1236,30 @@ impl Server {
                 return;
             }
         };
+        if trace::on() {
+            let errors: Vec<&mint_core::diagnostics::Diagnostic> = check
+                .diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.severity == mint_core::diagnostics::Severity::Error)
+                .collect();
+            trace!(
+                "check end: {} generation {generation}: {}, {} error(s){}, {} .mint file(s)",
+                mint_core::paths::display_path(&root),
+                if check.failed {
+                    "does not compile"
+                } else {
+                    "compiled"
+                },
+                errors.len(),
+                errors.first().map_or_else(String::new, |first| format!(
+                    " (first: {} {}:{})",
+                    first.code,
+                    trace::shown(&convert::file_of(first, &root), Some(&root)),
+                    first.span.line
+                )),
+                check.sources.len()
+            );
+        }
         let all = save || self.options.on_change_all;
         let mut mint: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
         let mut waiting: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
@@ -1084,7 +1319,52 @@ impl Server {
             }
             project.last = Some(check.clone());
         }
-        self.luau_after_check(&root, &check, luau);
+        self.luau_after_check(&root, &check, luau, generation);
+        self.trace_state(&root);
         self.publish_changes(&root);
+    }
+
+    /// One trace line that says what the server holds for a project: whether
+    /// the last check compiled, which files it has compiled text for, what
+    /// luau-lsp holds, and what each open document shows from luau-lsp.
+    fn trace_state(&self, root: &Path) {
+        if !trace::on() {
+            return;
+        }
+        let Some(project) = self.projects.get(root) else {
+            return;
+        };
+        let documents: Vec<String> = self
+            .documents
+            .values()
+            .filter(|document| document.root.as_deref() == Some(root))
+            .map(|document| {
+                let findings = project.luau_findings.get(&document.path);
+                let count = |source: &str| {
+                    findings.map_or(0, |list| {
+                        list.iter()
+                            .filter(|finding| finding["source"] == source)
+                            .count()
+                    })
+                };
+                let shows = match (count("luau-lsp"), count("mint")) {
+                    (0, 0) => "nothing from luau-lsp yet".to_owned(),
+                    (0, _) => "the paused entry".to_owned(),
+                    (found, _) => format!("{found} finding(s) of luau-lsp"),
+                };
+                format!("{}: {shows}", trace::shown(&document.path, Some(root)))
+            })
+            .collect();
+        trace!(
+            "state {}: last check {}; {}; open documents: {}",
+            mint_core::paths::display_path(root),
+            match project.last.as_ref().map(|check| check.failed) {
+                Some(true) => "does not compile",
+                Some(false) => "compiled",
+                None => "none",
+            },
+            project.luau.trace_state(),
+            trace::list(documents)
+        );
     }
 }

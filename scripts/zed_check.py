@@ -11,9 +11,11 @@
     python3 scripts/zed_check.py set-rev         point extension.toml at the grammar's commit
     python3 scripts/zed_check.py local-grammar   make Zed fetch the grammar from this clone
     python3 scripts/zed_check.py remote-grammar  undo local-grammar
+    python3 scripts/zed_check.py update-docs     write the counts of this run into docs/ZED.md
 
 Needs a C compiler and the Python binding of Tree-sitter
-(scripts/setup-zed-tools.sh puts it in tools/python). Everything here runs
+(scripts/setup-zed-tools.sh puts it in tools/python; that needs pip).
+`local-grammar` and `remote-grammar` need neither. Everything here runs
 without Zed. What it can and cannot say about Zed is in docs/ZED.md.
 
 File formats are Tree-sitter's own, so the official CLI can read them too:
@@ -48,8 +50,15 @@ try:
         warnings.simplefilter("ignore")
         from tree_sitter import Language, Parser, Query, QueryCursor
 except ImportError:
-    print("The Python binding of Tree-sitter is missing. Run scripts/setup-zed-tools.sh.", file=sys.stderr)
-    sys.exit(2)
+    if len(sys.argv) == 2 and sys.argv[1] in ("local-grammar", "remote-grammar"):
+        # These two rewrite one line of zed/extension.toml and parse nothing.
+        Language = Parser = Query = QueryCursor = None
+    else:
+        print("The Python binding of Tree-sitter is missing. Run: bash scripts/setup-zed-tools.sh\n"
+              "(it installs the binding into tools/python with pip; where Python comes without pip,\n"
+              "install pip first: `sudo pacman -S python-pip` on Arch and CachyOS,\n"
+              "`sudo apt install python3-pip` on Debian and Ubuntu).", file=sys.stderr)
+        sys.exit(2)
 
 # The generated parser is ABI 14 (D142). Zed's builder compiles
 # <path>/src/parser.c and, when present, <path>/src/scanner.c.
@@ -1104,6 +1113,271 @@ def generate() -> str:
     return "regenerated tree-sitter-mint/src"
 
 
+# ------------------------------------------------- scripts and documents ---
+
+def check_setup_hints() -> str:
+    """What a user without pip, or without the binding, is told (Round 7.1).
+
+    1. `scripts/setup-zed-tools.sh` with a Python that has no pip: exit 2 and a
+       message that names the package to install. Nothing is installed.
+    2. This script without the binding: exit 2 and a message that names the
+       setup script. `scripts/check-all.sh` runs this script under `set -e`,
+       so the gate stops there with that message.
+    3. `local-grammar` and `remote-grammar` work without the binding: they are
+       steps of the install, which should not need pip.
+    """
+    with tempfile.TemporaryDirectory(prefix="mint-zed-hints-") as scratch:
+        scratch = Path(scratch)
+        # 1. A `python3` that has neither the binding nor pip.
+        shim = scratch / "bin" / "python3"
+        shim.parent.mkdir()
+        shim.write_text('#!/bin/sh\nif [ "$1" = "-m" ] && [ "$2" = "pip" ]; then echo "python3: No module named pip" >&2; fi\nexit 1\n', encoding="utf-8")
+        shim.chmod(0o755)
+        env = dict(os.environ, PATH=f"{shim.parent}{os.pathsep}{os.environ.get('PATH', '')}")
+        env.pop("MINT_SANDBOX_OFFLINE", None)
+        ran = subprocess.run(["bash", str(ROOT / "scripts" / "setup-zed-tools.sh")], capture_output=True, text=True, env=env, timeout=120)
+        if ran.returncode != 2:
+            raise Failure(f"setup-zed-tools.sh with a Python without pip: exit {ran.returncode}, expected 2\n{ran.stdout}{ran.stderr}")
+        for needed in ("has no pip", "python-pip", "python3-pip", "run this script again", "Nothing was installed"):
+            if needed not in ran.stderr:
+                raise Failure(f"setup-zed-tools.sh without pip does not say {needed!r}:\n{ran.stderr}")
+        if "Traceback" in ran.stdout + ran.stderr:
+            raise Failure(f"setup-zed-tools.sh without pip shows a traceback:\n{ran.stderr}")
+
+        # 2. A copy of this script in a tree that has no tools/python, run by a
+        #    Python that sees no installed packages (-S) and no PYTHONPATH (-I).
+        copy = scratch / "tree" / "scripts" / "zed_check.py"
+        copy.parent.mkdir(parents=True)
+        shutil.copy(Path(__file__), copy)
+        bare = [sys.executable, "-I", "-S", str(copy)]
+        for arguments in ([], ["corpus"], ["update-docs"], ["tree", "x.mint"]):
+            ran = subprocess.run(bare + arguments, capture_output=True, text=True, timeout=120)
+            if ran.returncode != 2 or "bash scripts/setup-zed-tools.sh" not in ran.stderr or "python-pip" not in ran.stderr:
+                raise Failure(f"zed_check.py {' '.join(arguments)} without the binding: exit {ran.returncode}, expected 2 and the setup hint\n{ran.stdout}{ran.stderr}")
+            if "Traceback" in ran.stderr:
+                raise Failure(f"zed_check.py without the binding shows a traceback:\n{ran.stderr}")
+
+        # 3. The two install commands, in that copy, on a copy of the manifest.
+        manifest = scratch / "tree" / "zed" / "extension.toml"
+        manifest.parent.mkdir()
+        original = with_grammar_repository((ZED / "extension.toml").read_text(encoding="utf-8"), REPOSITORY_URL)
+        manifest.write_text(original, encoding="utf-8")
+        ran = subprocess.run(bare + ["local-grammar"], capture_output=True, text=True, timeout=120)
+        local = tomllib.loads(manifest.read_text(encoding="utf-8"))["grammars"]["mint"]["repository"]
+        if ran.returncode != 0 or not local.startswith("file://"):
+            raise Failure(f"local-grammar without the binding: exit {ran.returncode}, repository {local!r}\n{ran.stdout}{ran.stderr}")
+        ran = subprocess.run(bare + ["remote-grammar"], capture_output=True, text=True, timeout=120)
+        if ran.returncode != 0 or manifest.read_text(encoding="utf-8") != original:
+            raise Failure(f"remote-grammar without the binding: exit {ran.returncode}; the manifest is not restored\n{ran.stdout}{ran.stderr}")
+    return "no pip: setup-zed-tools.sh exits 2 and names the package; no binding: this script exits 2 and names the setup script; local-grammar and remote-grammar need neither"
+
+
+def check_sitting_mint() -> str:
+    """`zed-sitting.py mint off|on` (Z07) cannot lose the program, however often it runs."""
+    script = ROOT / "scripts" / "zed-sitting.py"
+    with tempfile.TemporaryDirectory(prefix="mint-zed-sitting-") as scratch:
+        scratch = Path(scratch)
+        folder, project = scratch / "bin", scratch / "project"
+        folder.mkdir()
+        (project / "sitting").mkdir(parents=True)
+        program, hidden, record = folder / "mint", folder / "mint.off", project / "sitting" / "mint-path.txt"
+        content = "#!/bin/sh\necho the real mint\n"
+        program.write_text(content, encoding="utf-8")
+        program.chmod(0o755)
+        env = dict(os.environ, PATH=str(folder))
+        env.pop("MINT_BIN", None)
+
+        def run(word: str, expect: int, says: str) -> None:
+            ran = subprocess.run([sys.executable, str(script), "mint", word, str(project)], capture_output=True, text=True, env=env, timeout=60)
+            text = ran.stdout + ran.stderr
+            if ran.returncode != expect or says not in text or "Traceback" in text:
+                raise Failure(f"`zed-sitting.py mint {word}`: exit {ran.returncode} (expected {expect}), expected to say {says!r}:\n{text}")
+
+        def state(where: str, on: bool, off: bool, recorded: bool) -> None:
+            seen = (program.is_file(), hidden.is_file(), record.is_file())
+            if seen != (on, off, recorded):
+                raise Failure(f"{where}: mint, mint.off, record present = {seen}, expected {(on, off, recorded)}")
+            kept = (program if on else hidden).read_text(encoding="utf-8") if (on or off) else content
+            if kept != content:
+                raise Failure(f"{where}: the program's content changed")
+
+        run("on", 0, "Nothing to do")                     # nothing was hidden
+        state("on, nothing hidden", True, False, False)
+        run("off", 0, f"renamed {program} to {hidden}")
+        state("off", False, True, True)
+        if record.read_text(encoding="utf-8").strip() != str(program):
+            raise Failure("the record does not hold the program's path")
+        run("off", 0, "already off")                      # the step that lost the path in the first sitting
+        state("off twice", False, True, True)
+        ran = subprocess.run([sys.executable, str(script), "prepare", str(project)], capture_output=True, text=True, env=env, timeout=60)
+        if ran.returncode == 0 or "mint on" not in ran.stdout + ran.stderr:
+            raise Failure(f"`prepare` while mint is off must refuse (it would delete the record):\n{ran.stdout}{ran.stderr}")
+        state("prepare refused", False, True, True)
+        run("on", 0, f"renamed {hidden} back to {program}")
+        state("on", True, False, False)
+        run("on", 0, "Nothing to do")
+        state("on twice", True, False, False)
+
+        # No record and no program: nothing is renamed; a leftover is named.
+        program.rename(hidden)
+        run("on", 1, f"mv {hidden} {program}")
+        state("no record", False, True, False)
+        run("off", 1, "not on PATH")
+        state("off with nothing on PATH", False, True, False)
+        hidden.rename(program)
+
+        # A leftover `mint.off` is not overwritten.
+        hidden.write_text("something else\n", encoding="utf-8")
+        run("off", 1, "refusing to overwrite")
+        if not program.is_file() or hidden.read_text(encoding="utf-8") != "something else\n" or record.exists():
+            raise Failure("`mint off` with an existing mint.off changed something")
+    return "`mint off` twice, `mint on` twice, no record, nothing on PATH, a leftover mint.off: the program is never lost or overwritten"
+
+
+# The checks whose result line is a count, and so belongs in docs/ZED.md.
+COUNTED = ("corpus", "differential", "compiler", "luau", "negative", "queries", "highlights", "outline", "brackets", "indents")
+DOCUMENT = ROOT / "docs" / "ZED.md"
+RESULTS: dict[str, str] = {}
+
+
+def documented(result: str) -> str:
+    """A result line as the document shows it: without the run time."""
+    return re.sub(r"\s*\(\d+(?:\.\d+)? s\)", "", result).replace("|", "/")
+
+
+def counted_results() -> dict[str, str]:
+    """The result of every counted check: from this run when it ran, else by running it."""
+    results = {}
+    for name in COUNTED:
+        result = RESULTS.get(name) or CHECKS[name]()
+        if result.startswith("SKIPPED"):
+            continue
+        results[name] = documented(result)
+    return results
+
+
+def document_rows(text: str) -> dict[str, tuple[int, list[str]]]:
+    """Rows of the check table in docs/ZED.md: name -> (line index, cells)."""
+    rows = {}
+    for index, line in enumerate(text.split("\n")):
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if line.startswith("| `") and len(cells) == 3 and cells[0].strip("`") in CHECKS:
+            rows[cells[0].strip("`")] = (index, cells)
+    return rows
+
+
+def check_sitting_trace() -> str:
+    """`zed-sitting.py trace on` writes Zed settings that make `mint lsp` write its trace (Round 7.2)."""
+    script = ROOT / "scripts" / "zed-sitting.py"
+    manifest = tomllib.loads((ROOT / "zed" / "extension.toml").read_text(encoding="utf-8"))
+    servers = list(manifest.get("language_servers", {}))
+    if len(servers) != 1:
+        raise Failure(f"zed/extension.toml registers {servers}; this check expects one language server")
+    if '"trace"' not in (ROOT / "zed" / "src" / "logic.rs").read_text(encoding="utf-8"):
+        raise Failure("zed/src/logic.rs does not list `trace` among the initialization options")
+    with tempfile.TemporaryDirectory(prefix="mint-zed-trace-") as scratch:
+        scratch = Path(scratch).resolve()
+        project = scratch / "project"
+        project.mkdir()
+        (project / "mint.config").write_text("src = src\n", encoding="utf-8")
+        settings = project / ".zed" / "settings.json"
+        # The trace file goes to the temporary folder; keep it inside the scratch folder.
+        env = dict(os.environ, TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch))
+
+        def run(word: str, expect: int, says: str) -> None:
+            ran = subprocess.run([sys.executable, str(script), "trace", word, str(project)], capture_output=True, text=True, env=env, timeout=60)
+            text = ran.stdout + ran.stderr
+            if ran.returncode != expect or says not in text or "Traceback" in text:
+                raise Failure(f"`zed-sitting.py trace {word}`: exit {ran.returncode} (expected {expect}), expected to say {says!r}:\n{text}")
+
+        run("on", 0, "trace file:")
+        written = settings.read_text(encoding="utf-8")
+        try:
+            options = json.loads(written)["lsp"][servers[0]]["initialization_options"]
+            trace = Path(options["trace"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise Failure(f"{settings} does not set lsp.{servers[0]}.initialization_options.trace ({error!r}):\n{written}")
+        if trace.parent != scratch:
+            raise Failure(f"the trace file {trace} is not in the temporary folder {scratch}")
+        run("on", 0, "trace file:")                       # again: same file
+        if settings.read_text(encoding="utf-8") != written:
+            raise Failure("`trace on` twice changed the settings file")
+
+        mint = find_mint()
+        if mint:
+            # The server gets the options as Zed sends them, and must write the trace file.
+            def frame(message: dict) -> bytes:
+                body = json.dumps(message).encode("utf-8")
+                return b"Content-Length: %d\r\n\r\n" % len(body) + body
+            session = (
+                frame({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                       "params": {"processId": None, "rootUri": None, "capabilities": {}, "initializationOptions": options}})
+                + frame({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+                + frame({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None})
+                + frame({"jsonrpc": "2.0", "method": "exit", "params": None})
+            )
+            ran = subprocess.run([mint, "lsp"], input=session, capture_output=True, timeout=60)
+            if ran.returncode != 0:
+                raise Failure(f"`mint lsp` exited {ran.returncode} on initialize, shutdown, exit:\n{ran.stderr.decode('utf-8', 'replace')}")
+            lines = trace.read_text(encoding="utf-8").splitlines() if trace.is_file() else []
+            wanted = ["trace started by initializationOptions.trace", "initialize: editor", "shutdown", "exit"]
+            at = 0
+            for line in lines:
+                if at < len(wanted) and wanted[at] in line:
+                    at += 1
+            if at != len(wanted):
+                raise Failure(f"`mint lsp`, started with the options of {settings}, did not write the expected trace to {trace} "
+                              f"(missing from {wanted[at]!r} on):\n" + "\n".join(lines))
+
+        run("off", 0, "removed")
+        if settings.exists() or settings.parent.exists():
+            raise Failure("`trace off` left the settings file or its folder behind")
+        run("off", 0, "the trace was not on")
+        settings.parent.mkdir()
+        settings.write_text("{}\n", encoding="utf-8")       # a settings file of the owner's
+        run("on", 1, "left alone")
+        run("off", 1, "left alone")
+        if settings.read_text(encoding="utf-8") != "{}\n":
+            raise Failure("a settings file the script did not write was changed")
+    if not mint:
+        return "SKIPPED: no mint binary (set MINT_BIN or build it); the settings `trace on` writes were not tried on the server"
+    return (f"`zed-sitting.py trace on` sets lsp.{servers[0]}.initialization_options.trace in the project's Zed settings; "
+            "`mint lsp` started with those options wrote its trace; `trace off` removes the file; a settings file the script did not write is left alone")
+
+
+def check_docs() -> str:
+    """The counts in docs/ZED.md are the counts of this run (Round 7.1: 1361 was written where the check said 1363)."""
+    text = DOCUMENT.read_text(encoding="utf-8")
+    rows = document_rows(text)
+    missing = [name for name in CHECKS if name not in rows]
+    if missing:
+        raise Failure(f"docs/ZED.md has no row for the check(s) {', '.join(missing)} in its table of checks")
+    results = counted_results()
+    stale = [f"  {name}: the document says {rows[name][1][2]!r}; this run says {result!r}"
+             for name, result in results.items() if rows[name][1][2] != result]
+    if stale:
+        raise Failure("docs/ZED.md is out of date; run `python3 scripts/zed_check.py update-docs`:\n" + "\n".join(stale))
+    skipped = [name for name in COUNTED if name not in results]
+    note = f" ({', '.join(skipped)} did not run here and was not compared)" if skipped else ""
+    return f"docs/ZED.md lists all {len(CHECKS)} checks; the {len(results)} result lines with counts equal this run{note}"
+
+
+def update_docs() -> str:
+    text = DOCUMENT.read_text(encoding="utf-8")
+    lines = text.split("\n")
+    rows = document_rows(text)
+    changed = []
+    for name, result in counted_results().items():
+        if name not in rows:
+            raise Failure(f"docs/ZED.md has no row for the check {name}")
+        index, cells = rows[name]
+        if cells[2] != result:
+            lines[index] = f"| {cells[0]} | {cells[1]} | {result} |"
+            changed.append(name)
+    DOCUMENT.write_text("\n".join(lines), encoding="utf-8")
+    return f"docs/ZED.md: {len(changed)} result line(s) rewritten" + (f" ({', '.join(changed)})" if changed else "")
+
+
 # ------------------------------------------------------------------- main ---
 
 CHECKS = {
@@ -1122,9 +1396,13 @@ CHECKS = {
     "local-grammar-command": check_local_grammar,
     "rev": check_rev,
     "fetch": check_fetch,
+    "setup-hints": check_setup_hints,
+    "sitting-mint": check_sitting_mint,
+    "sitting-trace": check_sitting_trace,
+    "docs": check_docs,
 }
 COMMANDS = {"update-corpus": update_corpus, "set-rev": set_rev, "generate": generate,
-            "local-grammar": local_grammar, "remote-grammar": remote_grammar}
+            "local-grammar": local_grammar, "remote-grammar": remote_grammar, "update-docs": update_docs}
 
 
 def main(argv: list[str]) -> int:
@@ -1189,6 +1467,7 @@ def main(argv: list[str]) -> int:
                 if annotate:
                     print(f"::error title=zed_check {name}::skipped, and MINT_ZED_REQUIRE_ALL=1: {result}")
         else:
+            RESULTS[name] = result
             print(f"ok   {name}: {result}")
     if failed:
         print(f"{failed} of {len(selected)} Zed checks failed" + (" (a skipped check counts: MINT_ZED_REQUIRE_ALL=1)." if require_all and skipped else "."))

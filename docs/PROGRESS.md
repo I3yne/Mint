@@ -1,3 +1,255 @@
+# Round 7.2 — the owner's second and third Zed sittings: Z09 step 3
+
+**Branch:** `arena/3fbe49a5-mint-extension` (the Round 7.1 branch, pull request 9).
+**Resume point:** Round 7.2 closed. The owner saw Z09 pass in Zed in all four steps (reported 2026-11-27) and approved merging pull request 9 with a merge commit (never a squash or rebase: `zed/extension.toml` names the grammar by commit). If you read this on `main`, that merge has happened. Open: "Round 7.2 Deferred" below (the trace in a real Zed); it did not block the merge. Anything new starts from `main` on a new branch with a new pull request. After an environment reset: `git fetch origin`, reset to the branch you work on, `git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
+
+The owner ran the Round 7.1 server (`af99bfc`) in Zed 1.29.3 on Linux, `mint` 0.1.0, luau-lsp 1.70.1:
+
+| Step | What the owner did | Result |
+|---|---|---|
+| 1 | `TypeMismatch.mint` open, project good | type error on line 8: pass |
+| 2 | add `BrokenOne` and `BrokenTwo`, tabs not touched | type error stays: pass |
+| 3 | remove both, close the `TypeMismatch` tab, add both, open `TypeMismatch` | **only the `type checking is paused` entry: fail** |
+| 4 | remove both, quit Zed, add both, start Zed | only the entry: intended |
+
+Hover (three places) and Z07 pass.
+
+- [x] (a) A test that replays step 3 as the owner ran it; one variation at a time.
+- [x] (b) What is kept for a file, and when it is dropped.
+- [x] (c) An opt-in trace, and the steps to capture one in Zed.
+- [x] Fix (D152), regression test, negative control.
+- [x] `docs/LSP.md`, `docs/ZED.md` (Z09 as steps 1 to 4), the re-run list.
+- [x] One gate; CI; pull request 9. Results under "R7.2 the fix".
+- [x] The owner's re-run in Zed: Z09 steps 1 to 4 pass. "R7.2 the owner's third sitting".
+- [ ] The trace seen in a real Zed. Deferred.
+
+## R7.2 (a) Step 3 replayed
+
+*Sections (a), (b) and (c) describe the server before the fix (`af99bfc` to `3a2adcf`). What changed is under "R7.2 the fix".*
+
+`crates/mint-cli/tests/lsp_step3.rs`. `replay` does what the sitting's script does on disk (copy or delete the file, then `mint build`, which fails while a broken file is there) and sends what Zed 1.29.3 sends. The message order is read from Zed's source at tag `v1.29.3` (`crates/project/src/lsp_store.rs`, `buffer_store.rs`, `crates/lsp/src/lsp.rs`, `assets/settings/default.json`); **it has not been seen in a trace of a real Zed**:
+
+- Closing a tab sends `textDocument/didClose` (the last handle of the buffer is released in `register_buffer_with_language_servers`, which calls `unregister_buffer`).
+- A file created or deleted by another program sends `workspace/didChangeWatchedFiles` to every running server of the worktree that registered a matching watcher (`update_local_worktree_language_servers`). Zed announces `didChangeWatchedFiles.dynamicRegistration`, and `mint lsp` registers `**/*.mint`.
+- A file deleted on disk while its tab is open keeps the tab (`close_on_file_delete` is `false`) and sends no `didClose` (`local_worktree_entry_changed`: same path, so no `BufferChangedFilePath`).
+- Closing the last buffer does not stop the server: the release of the last handle sends `didClose` and stops nothing. Zed does stop a server that no open buffer uses in `refresh_server_tree`, which runs when the settings change, a toolchain is activated, or a manifest file of some language changes in the worktree. The sitting's steps do none of these, so the replay keeps one server through step 3. (Read after (a) was first written; the first text said nothing stops the server, which was too strong.)
+
+Results on the Round 7.1 server (`af99bfc`). "Loaded" is the number of projects the server holds while the tab is closed; "checks" is how many checks ran between closing the tab and opening it again, while the two files were added.
+
+| Test | Changed against the owner's run | Loaded | Checks | Step 3 shows |
+|---|---|---|---|---|
+| `step_3_as_the_owner_ran_it` | nothing | 0 | 0 | **the entry only (the owner's fail)** |
+| `step_3_with_another_mint_file_open` | a second Mint file is open in a tab (this is scene F of `lsp_paused.rs`) | 1 | 2 | the type error |
+| `step_3_without_watched_file_notifications` | the editor does not report the script's files | 0 | 0 | the entry only |
+| `step_3_without_the_scripts_build` | the script does not run `mint build` | 0 | 0 | the entry only |
+| `step_3_with_the_tab_closed_before_the_files_are_removed` | close, then remove | 0 | 0 | the entry only |
+| `step_3_with_the_broken_tabs_opened_and_closed` | the two broken files were opened and closed in step 2 | 0 | 0 | the entry only |
+| `step_3_with_the_broken_tabs_left_open` | the two broken tabs are still open when the files are deleted | 1 | 2 | the type error; and both `MINT0320` stay after the files are deleted |
+| `step_4_the_editor_is_restarted_while_the_project_is_broken` | step 4 | | | the entry only (intended) |
+
+Steps 1 and 2 show the type error in every run, as in Zed.
+
+**The step that differs** from the Round 7.1 sequences is *closing the last open Mint document of the project*. Every scene of `lsp_paused.rs` opens `Other.mint` first and never closes it, so the project stayed loaded; the owner had one Mint tab. The server lets a project go when its last document closes (`did_close` in `lsp/server.rs`: the project, its compiler thread, its luau-lsp process and the last check that compiled are dropped). When the tab opens again the project is new, its first check fails, and it has no compiled text: the same state as step 4. The watched-file notification, the script's build, the order of close and remove, and tabs of the broken files that were closed again do not change the result.
+
+**Answers to the questions about the sequence.**
+
+- *The broken tabs open, then deleted from disk.* The server sees the watched-file notification and no `didClose` (`buffer_store.rs`, `local_worktree_entry_changed`: the buffer's file becomes `DiskState::Deleted` with the same path, and `BufferChangedFilePath`, the event that sends `didClose`, is emitted only when the path changes). It does not read the file: the tab's text stands in for it, so the deleted file is still compiled, the project does not become good, and its `MINT0320` stays until the tab is closed (`step_3_with_the_broken_tabs_left_open`).
+- *Closing the last open Mint document.* The project is let go (above).
+- *The check after the files are removed.* A check starts on `didOpen`, `didChange`, `didSave`, `didClose` (when another document of the project stays open) and `workspace/didChangeWatchedFiles`. The last one checks loaded projects only. With no Mint document open there was no loaded project, so nothing was checked when the files came back (0 checks in the table).
+
+## R7.2 (b) What is kept, and when it is dropped
+
+`what_is_kept_for_luau_lsp_and_when_it_is_dropped` in the same file, through the debug state (`luau.compiled`: the `.mint` files of the check luau-lsp is given text from; `luau.held`: the generated modules luau-lsp holds as open documents).
+
+| What | Kept per | Dropped when |
+|---|---|---|
+| The compiled text: the whole last check that compiled and could be given to luau-lsp (every file's generated Luau and source map) | project | replaced by the next check that compiles; **gone with the project when its last document closes**; gone when the server stops |
+| A generated module as an open document in luau-lsp (its findings) | open `.mint` file | its tab closes; the file leaves the project; luau-lsp restarts (sent again after the restart) |
+
+- *After a check that fails:* nothing is dropped. The compiled text stays that of the last check that compiled.
+- *After a tab closes while another stays open:* luau-lsp lets the module go; the project's compiled text still has the file.
+- *After a file disappears from disk:* it leaves the compiled text with the next check that compiles (if its tab is open, see above: it is still compiled).
+- *After the last document closes:* everything, at once. This is the owner's step 3.
+
+## R7.2 (c) The trace
+
+The message order in (a) comes from reading Zed's source, not from Zed. `mint lsp` can now write it down: `crates/mint-cli/src/lsp/trace.rs`, off by default, switched on by `trace` in `initializationOptions` or by the environment variable `MINT_LSP_TRACE` (a file path, or `stderr`); described in `docs/LSP.md`, "Trace". It logs each document event with the number of open documents of the project, each watched-file notification and whether any project was checked because of it, `check start` and `check end` with the number of errors, a `state` line after every check (which files have compiled text, and from which check; what luau-lsp holds; what each open document shows), what luau-lsp is given, and every `publish`.
+
+`crates/mint-cli/tests/lsp_trace.rs` (5 tests) plays step 3 and reads the story back from the trace. Before the fix the lines were: `didClose ...: 0 document(s) still open`, `project let go`, `loaded projects checked again: none (no project is loaded)`, `didOpen ... loaded now (nothing has compiled yet)`, `compiled text: none`, `the paused entry`.
+
+To capture step 3 in Zed (`scripts/zed-sitting.py trace on|off` writes and removes the project's `.zed/settings.json`; Zed check `sitting-trace` starts `mint lsp` with exactly those settings and reads the trace):
+
+```fish
+python3 scripts/zed-sitting.py prepare; and python3 scripts/zed-sitting.py add TypeMismatch
+python3 scripts/zed-sitting.py trace on          # with Zed quit
+zeditor ~/mint-zed-sitting                       # open src/shared/TypeMismatch.mint, then run step 3
+cat /tmp/mint-lsp-trace.log                      # paste this
+python3 scripts/zed-sitting.py trace off
+```
+
+## R7.2 the fix
+
+**D152: a project stays loaded when its last document closes.** It keeps its compiler thread, its luau-lsp process and the last check that compiled; it shows nothing while no document is open; it is still checked on `workspace/didChangeWatchedFiles`. At most two projects are kept that way (`KEPT_WITHOUT_DOCUMENTS` in `lsp/server.rs`); a third pushes out the one closed longest ago. The `type checking is paused` entry is unchanged.
+
+The table of (a) on the fixed server (`lsp_step3.rs`, 11 tests):
+
+| Test | Loaded while the tab is closed | Step 3 shows |
+|---|---|---|
+| `step_3_as_the_owner_ran_it` | 1 | **the type error** |
+| `step_3_with_another_mint_file_open` | 1 | the type error |
+| `step_3_without_watched_file_notifications` | 1 (0 checks while closed; the text is from the check at the close) | the type error |
+| `step_3_without_the_scripts_build` | 1 | the type error |
+| `step_3_with_the_tab_closed_before_the_files_are_removed` | 1 | the type error |
+| `step_3_with_the_broken_tabs_opened_and_closed` | 1 | the type error |
+| `step_3_with_the_broken_tabs_left_open` | 1 | the type error; both `MINT0320` stay |
+| `step_4_the_editor_is_restarted_while_the_project_is_broken` | | the entry only (intended, unchanged) |
+| `a_project_without_an_open_document_shows_nothing_and_keeps_luau_lsp` | 1 | nothing while closed; one luau-lsp process for the whole session |
+| `the_third_project_without_a_document_lets_the_first_go` | 2 of 3 | the first project, reopened while broken, shows the entry |
+| `what_is_kept_for_luau_lsp_and_when_it_is_dropped` | | the compiled text is still there after the last close |
+
+The table of (b) after the fix: the compiled text is dropped when the next check that compiles replaces it, when the project is pushed out by two others, and when the server stops. Not when the last document closes.
+
+**Negative control.** With `KEPT_WITHOUT_DOCUMENTS = 0` (a project is let go at its last close, as before): `lsp_step3` 8 failed, 3 passed; and `python3 scripts/zed-sitting.py expect`, which uses luau-lsp 1.70.1, prints the entry for step 3 in place of the type error (one line of its output differs).
+
+**The trace of step 3 now** (`lsp_trace.rs`, `step_3_in_the_trace`): `didClose ...: 0 document(s) still open`, `the project stays loaded with no document open: ROOT (its compiled text is kept)`, `loaded projects checked again: [ROOT]`, `check end ... does not compile`, `didOpen ... already loaded`, `luau-lsp is given out/shared/TypeMismatch.luau`, `compiled text: from generation 4` (the check at the close), `luau-lsp reports on ...: 1 finding(s)`, `publish src/TypeMismatch.mint: Luau.TypeError line 6`. A project pushed out writes `project let go: ROOT (...)`.
+
+**`scripts/zed-sitting.py expect`** runs Z09 in servers of its own with `TypeMismatch.mint` as the one Mint tab, and prints steps 1 to 4. Before, it kept `Combatant.mint` open through Z09, which is why its output showed the type error while Zed did not.
+
+**Read in Zed's source after the fix** (tag `v1.29.3`, `crates/project/src/lsp_store.rs`): `refresh_server_tree` rebuilds the set of servers from the buffers that are open and stops the others. It runs on a settings change, a toolchain activation, and a change to a manifest file. If one of these happens while no Mint tab is open, Zed stops `mint lsp`, and the next tab starts a new one: step 3 is then step 4 and shows the entry. The server cannot prevent that. The trace shows it as a second `trace started by` line.
+
+**Results**
+
+- Gate (`scripts/check-all.sh`), once, on `87dfeec`: exit 0 (622 Rust tests, 2 ignored; all 19 Zed checks, none skipped).
+- CI on `87dfeec` (pull request 9): "Rust (ubuntu-latest)", "Rust (windows-latest)", "Catalog and extension" and "Zed extension" pass.
+- With luau-lsp 1.70.1 (`zed-sitting.py expect`): step 1 type error; step 2 type error and both `MINT0320`; step 3 nothing while the tab is closed, then the type error and both `MINT0320`; step 4 the entry; after removing both, the type error.
+
+**Not verified in Zed** (as of `60e78fd`, before the owner's third sitting; what that sitting changed is in the next section)
+
+- Step 3 with this server. Nothing can be run in Zed here.
+- The order of Zed's messages in step 3. It is read from Zed's source. No trace of a real Zed has been recorded.
+- Whether Zed applies `lsp.mint-lsp.initialization_options` from a project's `.zed/settings.json`, which `zed-sitting.py trace on` writes. If not, the trace file does not appear; the fallback is in `docs/ZED.md`, "Logs".
+- Whether anything in the owner's Zed stops the server while no Mint tab is open.
+
+**For the owner to run again in Zed** (`docs/ZED.md`, Z09 and "To run again in Zed"):
+
+1. Step 1: the type error on `TypeMismatch.mint` line 8.
+2. Step 2: add both broken files; the type error stays.
+3. Step 3: remove both, close the tab, add both, open the tab; the type error is shown. With the trace on, so that a failure comes with its recording.
+4. Step 4, the control: the entry, in a Zed started on the broken project.
+
+## R7.2 the owner's third sitting
+
+Reported by the owner on 2026-11-27: pull request 9 at `60e78fd`, Zed 1.29.3, Arch-based Linux (CachyOS, kernel 7.3.5-2-cachyos), `mint` 0.1.0, luau-lsp 1.70.1, dev extension installed.
+
+On the owner's machine: `cargo install --locked` exit 0; clippy with `-D clippy::unwrap_used -D clippy::expect_used` exit 0; `scripts/check-all.sh` exit 0.
+
+| Step | What the owner did | Result |
+|---|---|---|
+| 1 | project good, one Mint tab open | type error on `TypeMismatch.mint` line 8: pass |
+| 2 | add `BrokenOne` and `BrokenTwo`, tabs not touched | the type error stays: pass |
+| 3 | remove both, close the `TypeMismatch` tab, add both, reopen the tab | **the type error shows: pass** (the fail before the fix) |
+| 4 | remove both, quit Zed, add both, start Zed | only the `type checking is paused` entry, as designed: pass |
+
+Also passed: hover on `if`, on `record` and on a parameter in the `func` line; Z07 with `zed-sitting.py mint off` and `mint on`; the paused entry reads clearly and goes away when the project compiles again.
+
+**Not seen: the trace.** After `zed-sitting.py trace on` the owner found no `/tmp/mint-lsp-trace.log` and no other trace or log file. So the order of Zed's messages in step 3 is still unrecorded: it is read from Zed's source, and step 3 passing in Zed agrees with that reading but does not show the messages.
+
+After this report only documents changed (`docs/ZED.md`, `docs/PROGRESS.md`, one line of D152 in `docs/DECISIONS.md`). No full gate was run for that commit; `python3 scripts/zed_check.py` (19 checks, with the `docs` check) and CI were.
+
+## Round 7.2 Deferred
+
+- **Make the trace work in a real Zed, or document the way that works.** Find out whether Zed passes `lsp.mint-lsp.initialization_options` from a project's `.zed/settings.json` to the server, or where the file went. Things to look at, none of them tried on the owner's machine: the same block in Zed's own settings file; the environment variable `MINT_LSP_TRACE`, through `lsp.mint-lsp.binary.env` or the shell Zed is started from; `"trace": "stderr"`, read in `dev: open language server logs`; whether Zed asks to trust a project before it applies its settings. This did not block the merge of pull request 9.
+- **A test that fails now and then: `files_outside_a_project_and_files_that_are_not_mint` in `crates/mint-cli/tests/lsp_session.rs`.** It failed in CI on `d8d332e`, a commit that changed documents only (job "Rust (ubuntu-latest)"), and here in 1 of about 25 runs of the suite; alone it passed 60 of 60. The assertion at line 506 reads the server's stderr (`client.log()`) for "not inside a Mint project" right after `settle`, which waits for the server's answer on stdout. The test's stderr is collected by another thread, so the line can arrive after the assertion; in the failing runs the log was empty, and the server's trace shows it did say the line. The fault is in the test, since Round 6 (`8db5040`); the server is not involved, and nothing in pull request 9 touches that test. Not fixed here: the owner asked for no code change. The fix is to wait for the line (poll `client.log()` with a deadline) before asserting. `client.log()` is read in 16 places in four test files; only this one has been seen to fail.
+- **Still not seen in Zed:** a broken file deleted while its tab is open (its error should stay until the tab closes); two unknown names in one file; the paused entry in Z10; whether Zed ever stops `mint lsp` while no Mint tab is open; indentation while typing; other themes, other Zed versions, macOS, Windows.
+
+# Round 7.1 — results of the first Zed sitting
+
+**Branch:** `arena/3fbe49a5-mint-extension` (new for this round; branched from `main` @ 0ae931b, verified == `origin/main` on 2026-11-26; 0ae931b is a merge commit with parents d0c131a and 2e3342c, and the grammar commit b6bbf72 named in `zed/extension.toml` is reachable from it).
+**Resume point:** Round 7.1 closed. Open: the owner's re-run in Zed (the list under "Round 7.1 results"). After an environment reset run `git fetch origin && git reset --mixed origin/arena/3fbe49a5-mint-extension && git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
+
+Plan: `docs/MINT_ROUND7_1_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone.
+
+## R7.1 M1 Z09 root cause
+- [x] M1.1 Read the rule: how luau-lsp findings are kept, cleared or withheld while the project does not compile (start from `while_mint_reports_an_error_the_last_findings_do_not_point_at_moved_lines`).
+- [x] M1.2 A test that reproduces Zed's likely sequence; vary one thing at a time (file created while the server runs, `didClose` from a preview tab, `didChangeWatchedFiles`, stale `out/`).
+- [x] M1.3 Write down what is true, with the test as evidence; decide (intended or bug); DECISIONS.
+- [x] M1.4 Implement: no silent disappearance of type errors. Regression test and negative control.
+- [x] M1.5 `scripts/zed-sitting.py expect` and `docs/ZED.md` agree with the server.
+- [x] M1.6 Gate; commit; push.
+
+### M1 result
+
+**What is true (D150).** The server gives generated Luau to luau-lsp only after a check that compiles. `crates/mint-cli/tests/lsp_paused.rs` plays one editor sequence per test; every scene ends with `Typed.mint` unchanged and another file broken. Run against the server as it was before this round (the test file as committed, `crates/mint-cli/src/lsp/luau.rs` from `main`):
+
+| Scene | Sequence | Before | Now |
+|---|---|---|---|
+| A | `Typed.mint` open, then a broken file added, reported by the editor and opened (this is `zed-sitting.py expect`) | type error shown | same |
+| B | as A, without the watched-file notification | shown | same |
+| C | as A, the broken file never opened | shown | same |
+| D | as A, and `out/` removed while broken | shown | same |
+| E | as A, then `Typed.mint` closed and opened again | shown after reopening, and also while closed | shown after reopening; nothing while closed (a closed file is not type checked) |
+| F | `Typed.mint` closed while the project is good, project breaks, `Typed.mint` opened | **nothing, no word** | type error shown |
+| G | `Typed.mint` opened for the first time after the project broke | **nothing, no word** | type error shown |
+| H | server started while the project is broken | **nothing, no word** | note `type-checking-paused` on every open file; type error after the broken file is removed |
+| I | `Typed.mint` itself edited while the project is broken | **nothing, no word** | note; type error back when the text is the compiled text again |
+| J | project compiles but a new file is not in `out/` yet | nothing for files opened since, one `window/showMessage` | files luau-lsp has keep their errors; the new file carries the note with the reason |
+
+Before: 5 of 11 tests pass (A to D and the switched-off control). Now: 11 of 11. The same was seen end to end with luau-lsp 1.70.1 through `python3 scripts/zed-sitting.py expect`, whose Z09 part now also closes `TypeMismatch.mint` and opens it again while the project is broken.
+
+**Why the scripted run kept the finding and Zed did not.** The script is scene A: it opens `TypeMismatch.mint` before the broken files exist and never closes it. In Zed the file was, most likely, not open at the moment the project broke, or was closed and reopened afterwards (a single click opens a preview tab that the next click replaces), or the language server had been restarted in Z07/Z08 and the file was first opened after the broken files were added: scenes F, G or H. The report does not say which; all three lost the type error before, none does now without the note.
+
+**Verdict.** Part bug, part intended. Bug (fixed): a file opened while the project was broken was never given to luau-lsp, although the last compiled check had its generated code. Intended (now said): no type errors where there is no compiled text to check; the file then carries the information diagnostic.
+
+## R7.1 M2 Docs and scripts
+- [x] M2.1 `docs/ZED.md`: Z01..Z10 results; remove the false "never run" claims; keep what is unverified; `zed` and `zeditor`.
+- [x] M2.2 Z07 safe to repeat (no `mv` of the real program).
+- [x] M2.3 Prerequisites: python-pip, `scripts/setup-zed-tools.sh`; the script says plainly when pip is missing (tested).
+- [x] M2.4 `check-all.sh` prints the setup hint when the Python binding is missing (prove it).
+- [x] M2.5 Counts in the docs generated from the check; a test fails when they differ.
+- [x] M2.6 Gate; commit; push.
+
+## R7.1 M3 Server findings from Round 7
+- [x] M3.1 Hover on a keyword answers nothing (test, negative control).
+- [x] M3.2 Hover on a parameter in the `func` line: map it, or document why not.
+- [x] M3.3 Two unknown names in one file: report all independent ones, or document why not.
+- [x] M3.4 Docs (`docs/LSP.md`, `docs/ZED.md`), Deferred list.
+- [x] M3.5 Gate; CI; commit; push.
+
+## Round 7.1 results
+
+- Gate (`scripts/check-all.sh`): M1 exit 0 on `981e8d4` (600 Rust tests, 2 ignored, 15 Zed checks); M2 and M3 together exit 0 on `b0bc0ee` (606 Rust tests, 2 ignored, 18 Zed checks).
+- CI on `b0bc0ee` (pull request 9): "Rust (ubuntu-latest)", "Rust (windows-latest)", "Catalog and extension" and "Zed extension" pass.
+- With luau-lsp 1.70.1, through `python3 scripts/zed-sitting.py expect`: Z09 keeps the type error with the tab open, shows nothing with the tab closed, and shows the type error again when the file is reopened while the project is broken; hover on the parameter `record` in the `func` line gives the same box as in the body; hover on `if`, `then` and `end` gives nothing.
+- New tests: `crates/mint-cli/tests/lsp_paused.rs` (11); in `lsp_navigation.rs` the keyword and the parameter hover (2); in `lsp_diagnostics.rs` two unknown names in one file (1); in `lsp/map.rs` the parameter mapping (2); in `codegen.rs` every function reports its errors (1); Zed checks `setup-hints`, `sitting-mint`, `docs`. Each fix was run once with the fix taken out, and its test failed.
+
+**For the owner to run again in Zed** (nothing below has been seen in Zed):
+
+1. Z09 with the fixed server: `TypeMismatch.mint` open in a tab, add the two broken files, open them, go back to `TypeMismatch.mint`. Expected: its type error on line 8 is shown throughout, and each broken file has the `type checking is paused` information entry on line 1.
+2. Z07 with the new steps (`zed-sitting.py mint off`, then `mint on`).
+3. Hover on `if` in `Combatant.mint` (nothing) and on `record` in line 12 (the box of Z05).
+
+## Round 7.1 Deferred / simplified
+
+**Simplified**
+
+- **One gate for M2 and M3.** M2 changed documents and scripts, M3 changed Rust; the gate takes about 22 minutes on this machine. M1 had its own gate (exit 0). M2's checks (`python3 scripts/zed_check.py`, 18 checks) were run by themselves before M3 started.
+- **Z07 keeps a rename, done by a script.** The plan offered a `binary.path` setting that names a missing file. That does not show the message under test: with `binary.path` set the extension does not look at `PATH`, and Zed reports its own "cannot start" error. `zed-sitting.py mint off|on` writes the path down before renaming, prints it, and refuses every case that could lose the program (`sitting-mint` check).
+- **pip is a prerequisite of the checks only.** `local-grammar` and `remote-grammar` now work without the Tree-sitter binding, so installing the extension needs no pip. The prerequisites table says what needs it.
+- **Counts: the table of checks only.** `update-docs` writes the ten result lines with counts into `docs/ZED.md`, and the `docs` check compares them. Counts in `docs/PROGRESS.md` are a record of earlier rounds and are not rewritten.
+
+**Deferred, with the reason**
+
+- **Which sequence the owner's Z09 was** (scene F, G or H in the M1 table) is not known; the report does not say which tabs were open when. All three are covered.
+- **The fix for Z09, the `type-checking-paused` entry, the new Z07 steps, hover on a keyword and on a parameter, and two unknown names in one file have not been seen in Zed.** They are tested against the server with scripted sessions (the stand-in luau-lsp in the gate, luau-lsp 1.70.1 through `zed-sitting.py expect`). The owner's re-run is the list in the final report.
+- **A closed file is not type checked** (Round 6, unchanged). In Zed a preview tab closes a file when the next one is clicked; its type errors then leave the diagnostics list until it is opened again. No entry says so, because a closed file has nowhere to show one.
+- **No paused note when luau-lsp is missing or switched off.** That case is said once with a message (Z08), as before.
+- **Hover on a parameter with a default value** answers nothing: the generated signature names it `__mint_arg_N`. So do the function's name and the types on a `func` line.
+- **Errors in declarations stop at the first in a file** (misspelled keyword, duplicate member, malformed parameter): the later steps need the complete member list (D151).
+- **An unknown name in a field's default value** is reported by luau-lsp, not by Mint, so it shows only when the project compiles.
+- Still open from Round 7, untouched here: indentation while typing and theme colours unverified in detail; the wasm build runs only in CI; Zed's packaging tool not run; the grammar accepts more than the compiler (D145); the outline loses the next `func` after some broken lines; `interface` members indented; the private repository needs `local-grammar` and blocks registry publishing; no completion.
+
+---
+
 # Round 7 — Zed extension for Mint
 
 **Branch:** `arena/8b0a8b36-mint-extension` (branched from `main` @ f3e8bc6, fast-forwarded to `origin/main` @ d0c131a on 2026-11-26). Pull request 8.

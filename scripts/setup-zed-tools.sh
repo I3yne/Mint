@@ -26,7 +26,21 @@ cd "$ROOT"
 mkdir -p tools
 
 PY_TREE_SITTER=0.27.0
+command -v python3 >/dev/null || { echo 'setup-zed-tools: python3 is not on PATH. Install Python 3, then run this script again.' >&2; exit 2; }
 if ! PYTHONPATH="$ROOT/tools/python" python3 -c "import tree_sitter, sys; sys.exit(0 if tree_sitter.__version__ == '$PY_TREE_SITTER' else 1)" 2>/dev/null; then
+  # Some systems ship Python without pip (Arch and CachyOS: package python-pip).
+  if ! python3 -m pip --version >/dev/null 2>&1; then
+    cat >&2 <<NOPIP
+setup-zed-tools: this Python has no pip (\`python3 -m pip\` fails), so the
+Tree-sitter binding (tree-sitter==$PY_TREE_SITTER) cannot be installed into tools/python.
+Install pip, then run this script again:
+  Arch, CachyOS:   sudo pacman -S python-pip
+  Debian, Ubuntu:  sudo apt install python3-pip
+  Fedora:          sudo dnf install python3-pip
+Nothing was installed or changed.
+NOPIP
+    exit 2
+  fi
   python3 -m pip install --quiet --disable-pip-version-check --upgrade --target tools/python "tree-sitter==$PY_TREE_SITTER"
 fi
 PYTHONPATH="$ROOT/tools/python" python3 -c "import tree_sitter; print('tree-sitter (Python binding)', tree_sitter.__version__)"

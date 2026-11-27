@@ -72,6 +72,7 @@ The names `command`, `filetypes` and `rootPatterns` differ from client to client
 | `buildOnSave` | `false` | Run the equivalent of `mint build` when a `.mint` file is saved. Off by default: the server then never writes into your project, except for one cache file (see "What it writes"). |
 | `luauLsp` | `true` | Start luau-lsp for type checking, hover and definitions of locals. `false` turns all three off. |
 | `rojo` | `"rojo"` | The Rojo program, used for `rojo sourcemap`. |
+| `trace` | not set | Write a trace to this file (a path), or to the server's stderr (`"stderr"`). See [Trace](#trace). |
 
 ## Type checking (luau-lsp)
 
@@ -101,6 +102,23 @@ A diagnostic from luau-lsp has `source` `luau-lsp` and a code such as `Luau.Type
 
 Certainty and the list of causes are also in the diagnostic's `data` field, for clients that can show them.
 
+### While the project does not compile
+
+Mint generates nothing while it reports an error anywhere in the project, so luau-lsp has no new code to check. The rule for each open file:
+
+| The file | What is shown |
+|---|---|
+| Its text is the text of the last check that compiled | Its type errors, as luau-lsp reported them for that check. This also holds for a file opened only after the project broke. |
+| Its text has changed since then, or the project has not compiled once in this session | No type errors, and one information diagnostic on line 1 (`source` `mint`, code `type-checking-paused`): "type checking is paused: Mint reports N errors in this project (the first is at FILE:LINE) ...". |
+
+So a type error never goes missing without a word: a file shows either its type errors or the note. The note goes away at the first check that compiles. The same note, with the reason, is shown on a file that waits for `mint build` or for a Rojo sourcemap (see the next table).
+
+A session "has not compiled once" when the server was started, or restarted, while the project was already broken. An editor that is quit and started again starts a new server, so this is what you see after reopening the editor on a broken project.
+
+Closing files does not lose the last check that compiled. A project stays loaded after its last file is closed, so when you close a tab, break another file and open the tab again, the tab shows its type errors and not the note. The server keeps two projects this way; see [Limits](#limits).
+
+The note is not shown when type checking is switched off (`luauLsp: false`) or when luau-lsp could not be started; that is said once, as described below.
+
 ### When something is missing
 
 Each of these is reported once per session with a `window/showMessage`, and Mint's own diagnostics keep working in every case:
@@ -108,19 +126,21 @@ Each of these is reported once per session with a `window/showMessage`, and Mint
 | Situation | What happens |
 |---|---|
 | luau-lsp cannot be started | One informational message. No type checking, no hover, no definitions of locals. Not retried until the server is restarted. |
-| The output folder lacks a generated file | One informational message: type checking waits for a build. It starts by itself at the first check after the files exist. |
-| Rojo cannot be run, or `rojo sourcemap` fails | One informational message with Rojo's error. Retried at the next check. |
+| The output folder lacks a generated file | One informational message: type checking waits for a build. It starts by itself at the first check after the files exist. Until then, files luau-lsp already has keep their type errors; every other open file shows the `type-checking-paused` note with this reason. |
+| Rojo cannot be run, or `rojo sourcemap` fails | One informational message with Rojo's error, and the `type-checking-paused` note as above. Retried at the next check. |
 | luau-lsp exits unexpectedly | Restarted after 0.2 s, then 0.4 s; logged, not shown. The third exit within a minute stops the restarts, with one warning. |
 | luau-lsp does not answer a hover or definition request within 10 s | The request is answered with nothing. |
 
 ## Limits
 
-- **Positions that do not map are answered with nothing.** Hover and luau-lsp definitions work where the text of a function body went into the generated Luau unchanged. On declaration lines (`var`, `func` signatures, `signal`, annotations, the class header) hover answers nothing, because those lines are rewritten.
+- **Positions that do not map are answered with nothing.** Hover and luau-lsp definitions work where the text of a function body went into the generated Luau unchanged. On declaration lines (`var`, `func` signatures, `signal`, annotations, the class header) hover answers nothing, because those lines are rewritten. One exception: the name of a parameter on a `func` line is found in the generated signature by its name, and hover answers for it. A parameter with a default value is not (the generated signature gives it another name), nor is the function's name or a type on that line.
+- **Hover on a keyword answers nothing.** `if`, `then`, `end`, `return`, `local` and the other words that are never a name have no type; luau-lsp would answer with the type of the code around them. `true`, `false` and `nil` are values and keep their hover.
+- **Errors in declarations stop at the first one in a file.** Every function reports its own errors (two unknown names in two functions are two diagnostics). An error in the declarations themselves (a misspelled keyword, a duplicate member, a malformed parameter) is reported alone: the member list is not complete, and without it no function body can be checked. An unknown name in a field's default value is found by luau-lsp, not by Mint, so it shows only when the project compiles.
 - **Hover shows Luau, not Mint.** It is luau-lsp's text for the generated code: a field appears as a member of the generated type, and so on.
 - **Hover and luau-lsp definitions need text that compiles.** While a file has a Mint error, or in the moment between a keystroke and the next check, they answer nothing. Definitions from Mint's own index still work.
 - **`Class.new`, `is` and `cast` have no definition.** Mint generates them; no line declares them.
-- **Type errors are shown for open files only.** `mint check` reports them for the whole project.
-- **A project is loaded while one of its files is open.** Closing the last one drops its diagnostics and stops its luau-lsp.
+- **Type errors are shown for open files only.** `mint check` reports them for the whole project. Closing a file's tab removes its type errors from the editor's list; an editor that shows one file per tab until you edit it (Zed's preview tab) closes a file when you click the next one. Opening the file again brings them back.
+- **A project stays loaded after its last file is closed.** Its diagnostics are withdrawn; its compiler state and its luau-lsp process stay, with the memory given below, until the server exits. At most two projects are kept without an open file: closing the last file of a third one lets go of the one closed longest ago, and that project starts from nothing when one of its files is opened again (if it is broken at that moment, its files show the `type-checking-paused` note).
 - **Large projects are not live.** Each check runs Mint's cross-file passes over the whole project. Measured on a 2-CPU machine: about 45 ms from an edit to diagnostics on a 30-class project, type errors included; 1.7 s on 1,000 classes, 2.4 s with luau-lsp, and about twice that when the machine is busy. Add the debounce (150 ms) to each.
 - **A class with thousands of members is slow.** Compile time grows with the square of the member count: one file with 3,000 funcs takes 17 s. A 6,600-line file with 200 funcs is fine.
 - **Memory.** `mint lsp` held 10 MB on a 30-class project and 165 MB on 1,000 classes; luau-lsp held 140 MB and 327 MB.
@@ -128,9 +148,44 @@ Each of these is reported once per session with a `window/showMessage`, and Mint
 
 All figures are in `docs/PROGRESS.md` (Round 6, "M6 numbers"), with how to repeat them.
 
+## Trace
+
+The trace is for the question "what did the editor send, and what did the server do with it?". It is off by default. Either switch turns it on:
+
+| Switch | Value | Read |
+|---|---|---|
+| `trace` in `initializationOptions` | the path of a file, or `stderr` | at `initialize` |
+| the environment variable `MINT_LSP_TRACE` | the same | when the server starts |
+
+The file is appended to, never emptied; with `stderr` each line starts with `mint lsp trace:`. A file that cannot be opened is said once on stderr and the server runs without a trace. Each line starts with the seconds since the trace began. What is written:
+
+- `initialize`: the editor's name and version, whether it can register file watchers, and the options it sent.
+- Every `didOpen`, `didChange`, `didSave` and `didClose`, with the number of documents of the project that are open, and whether the project was loaded by this `didOpen`.
+- Every `workspace/didChangeWatchedFiles` (created, changed, deleted), and which loaded projects are checked again because of it.
+- When the last document of a project closes: that the project stays loaded and keeps its compiled text; and when a project is let go because two others were closed after it.
+- `check start` and `check end`: whether the project compiled, the number of errors and the first one, the number of `.mint` files.
+- After every check, one `state` line: whether the last check compiled; **which files the server has compiled text for**, and from which check; what luau-lsp holds; and, for each open document, whether it shows luau-lsp's findings or the paused entry.
+- What luau-lsp is given and what it lets go of (one line per generated module), its start, its findings per module, and an unexpected exit.
+- Every `publish`: the file, and each diagnostic's code and line.
+
+An example (from the test's project, with the folder renamed): a broken file appears, the check fails, and the type error of the open file is still shown from the check before it.
+
+```
+    0.412 didChangeWatchedFiles: created src/BrokenOne.mint
+    0.412   loaded projects checked again: [/home/me/game]
+    0.413 check start: /home/me/game generation 2, saved text
+    0.431 check end: /home/me/game generation 2: does not compile, 1 error(s) (first: MINT0320 src/BrokenOne.mint:4), 2 .mint file(s)
+    0.431 state /home/me/game: last check does not compile; compiled text: from generation 1, 1 file(s) [src/TypeMismatch.mint]; luau-lsp Ready, holds [out/shared/TypeMismatch.luau]; open documents: [src/TypeMismatch.mint: 1 finding(s) of luau-lsp]
+    0.432 publish src/BrokenOne.mint (not open): MINT0320 line 4
+```
+
+Lists of files show the first twelve names and then how many more there are. The trace does not contain file contents. It is tested in `crates/mint-cli/tests/lsp_trace.rs`.
+
 ## What it writes
 
 With `buildOnSave` off, the server writes one file: `<cache>/lsp/sourcemap.json` (by default `.mint/lsp/sourcemap.json`), the Rojo sourcemap for luau-lsp, and only when type checking is on. It never writes `.mint` sources or the output folder.
+
+With the [trace](#trace) switched on it also appends to the trace file you named.
 
 ## Protocol details
 

@@ -2,7 +2,9 @@
 
 The Zed extension in [`zed/`](../zed) gives `.mint` files syntax highlighting, an outline, bracket matching and indentation, and connects Zed to the Mint language server (`mint lsp`) for diagnostics, hover and go-to-definition.
 
-**Status: never run in Zed.** Everything below was built and checked without Zed (see [What has been checked](#what-has-been-checked-and-how)). The first run in a real Zed is the [sitting](#the-sitting-z01-to-z10) at the end of this page; all ten items there are unrun.
+**Status: run in Zed 1.29.3 on Linux.** The owner installed it as a dev extension and went through the [sitting](#the-sitting-z01-to-z10) at the end of this page (Arch-based Linux, `mint` 0.1.0, luau-lsp 1.70.1). Nine of the ten items passed as written. The tenth (Z09) found a server bug; the Round 7.1 fix covered part of it, and the owner's second sitting found the rest (close the last Mint tab, break the project, open the tab again). That is fixed in Round 7.2, and the owner's third sitting (reported 2026-11-27) saw Z09 pass in all four steps. Not seen in Zed: the server's own trace, which produced no file on the owner's machine. Not run: any other Zed version, macOS, Windows. What was checked without Zed is under [What has been checked](#what-has-been-checked-and-how).
+
+**The command name.** Zed's terminal command is `zed` on most systems. Some Linux packages (Arch, CachyOS) install it as `zeditor`. This page writes `zed`; type the name your system has.
 
 The extension does not contain or download a `mint` program. You install `mint` yourself.
 
@@ -12,6 +14,8 @@ The extension does not contain or download a `mint` program. You install `mint` 
 |---|---|---|
 | Zed | everything | <https://zed.dev> |
 | Rust installed with rustup | Zed compiles the extension when you install it | <https://www.rust-lang.org/tools/install> |
+| Python 3 | the scripts used below (`scripts/zed_check.py local-grammar`, `scripts/zed-sitting.py`) | your system's package |
+| pip (`python-pip`), then `bash scripts/setup-zed-tools.sh` | only to run the checks: `python3 scripts/zed_check.py` with no argument, and `scripts/check-all.sh`. They need the Tree-sitter binding for Python, which the setup script installs into `tools/python` with pip. Installing and using the extension does not need it | pip is a separate package on some systems: `sudo pacman -S python-pip` on Arch and CachyOS, `sudo apt install python3-pip` on Debian and Ubuntu. Then `bash scripts/setup-zed-tools.sh`, once, in the clone. Without pip the script stops and says which package to install; without the binding the checks stop and name the script |
 | `mint` on your `PATH` | diagnostics, hover, go-to-definition | `cargo install --path crates/mint-cli --locked`, run in a clone of this repository |
 | `luau-lsp` | type errors, hover and go-to-definition inside function bodies | <https://github.com/JohnnyMorganz/luau-lsp/releases>; put it on your `PATH`, or name it in `analyzer` in `mint.config` |
 | `rojo` on your `PATH` | luau-lsp needs Rojo's sourcemap to resolve `require` | <https://rojo.space> |
@@ -69,7 +73,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 - `binary.path`: the `mint` program to run. Without it the extension looks for `mint` on the `PATH` of the project's shell environment.
 - `binary.arguments`: replaces the default arguments, which are `lsp`.
 - `binary.env`: an object of environment variables, added on top of the project's shell environment. Useful when `rojo` is not on the `PATH` Zed sees: set `PATH` here.
-- `initialization_options`: passed to the server unchanged. The server reads these five keys and ignores any other:
+- `initialization_options`: passed to the server unchanged. The server reads these six keys and ignores any other:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -78,6 +82,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 | `buildOnSave` | `false` | run `mint build` (write `out/`) after a save that compiles |
 | `luauLsp` | `true` | start luau-lsp |
 | `rojo` | `"rojo"` | the Rojo program, for `rojo sourcemap` |
+| `trace` | not set | a file the server writes a trace to: what Zed sent and what the server did with it (see [Logs](#logs)) |
 
 The extension adds no setting of its own. What the server does with each key is in [LSP.md](LSP.md#options-initializationoptions). The path of luau-lsp is not a Zed setting: it is `analyzer` in the project's `mint.config` (without it, `luau-lsp` from the `PATH`). See [LSP.md](LSP.md#type-checking-luau-lsp).
 
@@ -85,14 +90,24 @@ The extension adds no setting of its own. What the server does with each key is 
 
 - `zed: open log` shows Zed's own log. Extension install errors and the "`mint` was not found" message go there.
 - `dev: open language server logs` shows the messages between Zed and `mint lsp`. Choose `mint-lsp` in the list.
-- For more detail, quit Zed and start it from a terminal: `zed --foreground`. The log is then printed in the terminal.
+- For more detail, quit Zed and start it from a terminal: `zed --foreground` (`zeditor --foreground` where the command has that name). The log is then printed in the terminal.
+- **The server's own trace.** `mint lsp` can write down every document event it gets from Zed, every check with its number of errors, and which files it has compiled text for ([LSP.md](LSP.md#trace)). For the sitting project:
+  ```fish
+  python3 scripts/zed-sitting.py trace on      # quit Zed first; writes ~/mint-zed-sitting/.zed/settings.json
+  zeditor ~/mint-zed-sitting                   # do the steps to be recorded
+  cat /tmp/mint-lsp-trace.log                  # the path `trace on` printed
+  python3 scripts/zed-sitting.py trace off
+  ```
+  The first line of the file says `trace started by initializationOptions.trace`. If the file does not exist after a `.mint` file was opened, the option did not reach the server. One possible cause is that Zed did not apply the project's settings; to try that, put the block that `trace on` prints into Zed's own settings (`zed: open settings file`) and run `editor: restart language server`. For any other project, add `"trace": "/tmp/mint-lsp-trace.log"` to `lsp.mint-lsp.initialization_options` yourself. `zed-sitting.py prepare` replaces the sitting project, so run `trace on` after it. Every server start adds a line `trace started by`; more than one of them in a recording means Zed started the server again in between (it stops a server that no open tab uses when its settings change).
+- **The trace has not been seen in Zed.** On the owner's machine (Zed 1.29.3, CachyOS, reported 2026-11-27) `zed-sitting.py trace on` was followed by no `/tmp/mint-lsp-trace.log` and no other trace or log file. The cause is not known, and the way through Zed's own settings described above has not been tried there. Without Zed the switch works: the `sitting-trace` check starts `mint lsp` with the settings `trace on` writes and reads the file.
+- When `mint` is not found, Zed 1.29.3 shows no pop-up. The message is in the language server list (the server icon at the bottom of the window, entry "Language server mint-lsp"), as text with a button.
 
 ## Limits
 
 - **No completion.** `mint lsp` does not offer it, so Zed completes only from words in the buffer.
-- **Hover and go-to-definition need luau-lsp and an up-to-date `out/`.** Run `mint build` after adding a file. In the one file tried (`examples/combat/src/shared/Combatant.mint`), hover answered for names inside function bodies and not for a parameter in the `func` line; go-to-definition on a type name in the `func` line worked.
-- **Hover on a keyword such as `if` or `end` shows the type of the enclosing function.** That is what luau-lsp answers for the matching position in the generated Luau.
-- **One file, one compiler error.** For an error that stops compilation (for example an unknown name), the compiler reports the first one in each file. Two broken files show two errors.
+- **Hover and go-to-definition need luau-lsp and an up-to-date `out/`.** Run `mint build` after adding a file. Hover answers for names inside function bodies and for a parameter's name on the `func` line (not for a parameter with a default value, the function's name, or a type on that line); go-to-definition on a type name in the `func` line works. Hover on a keyword (`if`, `end`, `return`, ...) answers nothing.
+- **Errors in declarations: the first one in a file.** Every function reports its own errors, so two unknown names in two functions of one file show as two errors. An error in the declarations (a misspelled keyword such as `clName`, a duplicate member) is reported alone until it is fixed, because no function can be checked without the class's member list.
+- **Type errors are shown for open tabs, and are paused while the project does not compile.** A file whose text has not changed since the project last compiled keeps its type errors, also when its tab was closed and opened again in between. Any other open file shows one information entry on line 1, `type checking is paused: ...`, instead. A single click in the project panel opens a preview tab, which the next click replaces; the replaced file is then closed and its type errors leave the diagnostics list until it is opened again. See [LSP.md](LSP.md#while-the-project-does-not-compile).
 - **Colours depend on the theme.** The extension names 27 kinds of token (keyword, type, property, and so on); a theme that has no colour for a kind leaves it plain.
 - **Indentation of `interface` members.** The extension indents the members of an `interface` like those of an `enum` or `struct`. Three files in this repository write them at the margin; Zed will indent new lines there.
 - **The grammar accepts more than the compiler.** The grammar does not know about line breaks, so some text the compiler rejects is highlighted without any red mark from the grammar (for example a parameter list split over two lines, or a `func` with `...`). The compiler's diagnostic still appears.
@@ -107,7 +122,7 @@ Limits of the server itself are in [LSP.md](LSP.md#limits).
 |---|---|
 | `tree-sitter-mint/grammar.js` | the Tree-sitter grammar for Mint, written for this repository |
 | `tree-sitter-mint/src/` | the generated parser (`parser.c`) and the hand-written scanner (`scanner.c`). Committed, because Zed compiles these files and does not run the generator |
-| `tree-sitter-mint/test/` | grammar tests: `corpus/` (128 cases), `invalid/` (14 broken files) |
+| `tree-sitter-mint/test/` | grammar tests: `corpus/` (expected trees), `invalid/` (broken files); counts in the table of checks below |
 | `zed/extension.toml` | the extension manifest: id `mint`, the grammar's repository and commit, the language server `mint-lsp` |
 | `zed/languages/mint/` | `config.toml` and the queries: `highlights.scm`, `brackets.scm`, `indents.scm`, `outline.scm`, `overrides.scm` |
 | `zed/src/logic.rs` | which command to run and what to say when `mint` is missing; plain Rust, no dependencies |
@@ -130,31 +145,37 @@ git commit -am "zed: grammar rev"
 
 ## What has been checked, and how
 
-Nothing here ran inside Zed. `python3 scripts/zed_check.py` (in the local gate and in CI job "Zed extension") runs these checks with the Tree-sitter library and the real `mint` program:
+These checks run without Zed. `python3 scripts/zed_check.py` (in the local gate and in CI job "Zed extension") runs them with the Tree-sitter library and the real `mint` program. What ran inside Zed is the [sitting](#the-sitting-z01-to-z10).
 
-| Check | What it shows | Result (2026-11-26) |
+| Check | What it shows | Result |
 |---|---|---|
 | `generated` | the committed parser is what tree-sitter 0.25.10 generates from `grammar.js` | 6 files match |
 | `corpus` | each construct parses to the expected tree | 128 cases in 12 files |
-| `differential` | every `.mint` file in the repository parses with no error node and no missing node | 139 of 139 files |
-| `compiler` | the files of `differential` are files the compiler accepts, apart from a listed few | compiler accepts 135; rejects 4 for reasons that are not syntax (listed in the script) |
-| `luau` | the repository's Luau files parse as a function body | 202 of 204; the other 2 hold syntax Mint's own parser does not accept either |
-| `negative` | broken input gives error nodes, and no crash or hang | 14 broken files, 600 cut or reversed inputs, deep nesting, an 857 KB file |
-| `queries` | every query compiles against the grammar | 122 patterns in 5 files |
-| `highlights` | named tokens get the expected capture | 291 assertions in 6 files; every keyword and decorator of `data/keywords.json` |
-| `outline` | the outline of 9 files is the expected list | 59 entries |
-| `brackets` | every bracket pair in the repository's files is matched by `brackets.scm` | 1361 pairs in 145 files |
-| `indents` | the indent query agrees with how the repository's files are indented | 411 blocks |
+| `differential` | every `.mint` file in the repository parses with no error node and no missing node | 139 .mint files, 0 with ERROR or MISSING nodes |
+| `compiler` | the files of `differential` are files the compiler accepts, apart from a listed few | compiler accepts 135 files and 113 corpus cases; rejects 4 files and 15 corpus cases for the listed reasons |
+| `luau` | the repository's Luau files parse as a function body | 202 of 204 Luau and Lua files parse as a function body; 2 known gaps |
+| `negative` | broken input gives error nodes, and no crash or hang | 14 broken files give errors; 600 truncated or reversed inputs, 3000 nested parentheses, 2000 unclosed blocks and a 857 KB file parse without crash or hang |
+| `queries` | every query compiles against the grammar | patterns: brackets.scm 22, highlights.scm 65, indents.scm 18, outline.scm 15, overrides.scm 2 |
+| `highlights` | named tokens get the expected capture | 291 assertions in 6 files; 27 capture names, all documented by Zed and all asserted |
+| `outline` | the outline of 9 files is the expected list | 59 outline entries in 9 files |
+| `brackets` | every bracket pair in the repository's files is matched by `brackets.scm` | 1363 pairs of 19 kinds in 145 files |
+| `indents` | the indent query agrees with how the repository's files are indented | 411 multi-line blocks agree with the files' indentation (0 exceptions, limit 0) |
 | `manifest` | `extension.toml` and `config.toml` have the required keys and no unknown ones | pass |
 | `local-grammar-command` | `local-grammar` changes one value; `remote-grammar` restores the file exactly | pass |
 | `rev` | the commit named in `extension.toml` holds the grammar in this tree | pass |
 | `fetch` | Zed's own `git` commands fetch that commit, and what arrives compiles | pass (native compiler, from a `file://` address) |
+| `setup-hints` | without pip, `scripts/setup-zed-tools.sh` stops and names the package to install; without the Python binding, this script stops and names the setup script (so does the gate, which runs it); `local-grammar` and `remote-grammar` work without either | pass |
+| `sitting-mint` | `zed-sitting.py mint off` and `mint on` (Z07) never lose or overwrite the program: run twice, with no record, with nothing on `PATH`, with a leftover `mint.off` | pass |
+| `sitting-trace` | `zed-sitting.py trace on` writes the project's Zed settings with the server id of `extension.toml` and the option key the server reads; `mint lsp` started with those options writes its trace; `trace off` removes the file; a settings file the script did not write is left alone | pass |
+| `docs` | this table has a row for every check, and the result lines with counts are the ones the checks print | pass |
+
+The result lines of the ten checks from `corpus` to `indents` are written by `python3 scripts/zed_check.py update-docs`, not by hand; the `docs` check fails when one differs from what the check prints.
 
 What these checks cannot show:
 
-- **The highlight, outline and indentation results follow Zed's rules as read from Zed's source** (commit `a3ce8d5e`), re-implemented in `scripts/zed_check.py`. Zed itself may differ, most likely in indentation while typing, which no check here exercises.
-- **Whether Zed accepts a grammar of ABI version 14** was not verified.
-- **Capture names** are all names Zed's documentation lists; whether a given theme colours each one was not checked.
+- **The highlight, outline and indentation results follow Zed's rules as read from Zed's source** (commit `a3ce8d5e`), re-implemented in `scripts/zed_check.py`. In Zed 1.29.3 the highlighting of three files and the outline of one were as these checks predict (Z01, Z02). Indentation while typing is exercised by no check and was not part of the sitting: unverified.
+- **A grammar of ABI version 14 is accepted by Zed 1.29.3** (the dev extension installed and highlighted). Other Zed versions: not verified.
+- **Capture names** are all names Zed's documentation lists. One theme was looked at in the sitting; whether every theme colours each name was not checked.
 
 The Rust part:
 
@@ -163,7 +184,7 @@ The Rust part:
 | 16 unit tests of `zed/` (command, missing-program message, settings mapping) | here, on the host target; in CI |
 | the same logic compiled into `crates/mint-cli/tests/zed_extension.rs`: its option keys equal the keys the server reads; the command it builds starts the real `mint lsp`, which answers `initialize` | here and in CI, on Linux and Windows |
 | `cargo build --release --target wasm32-wasip2` in `zed/` | **CI only** (job "Zed extension"; it passed there). It cannot run in the sandbox this was written in: no `wasm32-wasip2` target, and crates.io is unreachable there |
-| loading the built extension in Zed | **not run** |
+| loading the built extension in Zed | Zed 1.29.3 on Linux, as a dev extension (the owner's sitting). Zed's packaging tool for the registry: **not run** |
 
 ## Publishing to the Zed registry (not done)
 
@@ -179,7 +200,7 @@ Not part of this round. What the registry (`zed-industries/extensions`, read at 
 
 ## The sitting (Z01 to Z10)
 
-Ten things to look at in a real Zed. **All ten are unrun.** Each item says what to do, what you should see, and what to paste back.
+Ten things to look at in a real Zed. Each item says what to do, what you should see, and what to paste back. The results of the first sitting are in the [table at the end](#results).
 
 The file `~/mint-zed-expect.txt` made in the setup holds what `mint lsp` reports for the same steps without an editor. It was produced here too, and the expected lines below are copied from that run. If Zed shows something else, the difference is in Zed or in the extension, not in the server.
 
@@ -194,6 +215,8 @@ python3 scripts/zed-sitting.py prepare
 python3 scripts/zed-sitting.py expect > ~/mint-zed-expect.txt
 zed --foreground ~/mint-zed-sitting 2>&1 | tee ~/mint-zed.log
 ```
+
+(`zeditor` instead of `zed` where the command has that name.)
 
 `prepare` copies `examples/combat` to `~/mint-zed-sitting`, points it at your `luau-lsp`, builds it, and puts three extra files in `~/mint-zed-sitting/sitting/`. The last command keeps that terminal busy; use a second terminal for the commands below, started with `cd ~/Mint-Extension`.
 
@@ -223,7 +246,7 @@ func AddLoot
 Paste back: the list Zed shows, if it differs.
 
 **Z03 The `clName` typo.** In `src/shared/Combatant.mint`, line 2, change `className` to `clName`. Do not save.
-Expected: an error on line 2, `code outside func`, code `MINT0102`. Hovering it shows "possible causes (Mint cannot tell which applies; check each):" and three causes, the third being "a misspelled declaration keyword, or a missing or extra `end` above this line". Undo the change: the error goes away.
+Expected: an error on line 2, `code outside func`, code `MINT0102`. Hovering it shows "possible causes (Mint cannot tell which applies; check each):" and three causes, the third being "a misspelled declaration keyword, or a missing or extra `end` above this line". While the typo is there, line 1 also has an information entry, `type checking is paused: Mint reports 1 error in this project (the first is at src/shared/Combatant.mint:2) ...`. Undo the change: both go away.
 Paste back: the full text of the diagnostic.
 
 **Z04 A type error from luau-lsp.** In the second terminal: `python3 scripts/zed-sitting.py add TypeMismatch`. Open `src/shared/TypeMismatch.mint`.
@@ -240,13 +263,13 @@ Paste back: the file and line Zed went to.
 
 **Z07 `mint` is missing.** Quit Zed. Then:
 ```fish
-set -g mint_path (command -s mint)
-mv $mint_path $mint_path.off
+python3 scripts/zed-sitting.py mint off
 zed --foreground ~/mint-zed-sitting 2>&1 | tee ~/mint-zed-missing.log
 ```
+`mint off` renames the `mint` on your `PATH` to `mint.off`, after writing its path to `~/mint-zed-sitting/sitting/mint-path.txt`, and prints both names. It is safe to run twice: the second run changes nothing and says where the program is. (Changing a setting cannot stand in for this: with `binary.path` set, the extension does not look at `PATH`, and the message under test is the one for a `PATH` without `mint`.)
 Open `src/shared/Combatant.mint`.
-Expected: highlighting and outline still work. The terminal or `zed: open log` has a line that contains `` `mint` was not found on PATH `` and `cargo install --path crates/mint-cli --locked`. Whether Zed also shows it as a notification is not known.
-Afterwards quit Zed and run `mv $mint_path.off $mint_path`, then start Zed as in the setup.
+Expected: highlighting and outline still work. Zed's language server list (the server icon at the bottom of the window) has an entry "Language server mint-lsp" with a text that contains `` `mint` was not found on PATH `` and `cargo install --path crates/mint-cli --locked`, and a button. There is no pop-up (Zed 1.29.3). The same text is in `zed: open log`.
+Afterwards quit Zed and run `python3 scripts/zed-sitting.py mint on`, then start Zed as in the setup. `mint on` reads the recorded path, renames the program back and prints the path; with nothing recorded it renames nothing and lists any `mint.off` it finds on `PATH`. `command -s mint` must print a path again before you go on.
 Paste back: every line of `~/mint-zed-missing.log` that contains `mint`.
 
 **Z08 `luau-lsp` is missing.** `python3 scripts/zed-sitting.py analyzer off`, then in Zed `editor: restart language server`. Repeat the typo of Z03.
@@ -258,18 +281,54 @@ The `MINT0102` error of Z03 still appears. `TypeMismatch.mint` shows no error.
 Afterwards: undo the typo, `python3 scripts/zed-sitting.py analyzer on`, restart the language server.
 Paste back: the message, and how many times it appeared.
 
-**Z09 Two or more errors in the project.**
+**Z09 Two or more errors in the project, in four steps.** These are the steps of the owner's second sitting. Have exactly one Mint tab, `src/shared/TypeMismatch.mint` (double-click it in the project panel; close every other `.mint` tab), and keep `diagnostics: deploy` open to read the list. `add` and `remove` are run in the second terminal; after `add`, `mint build` fails, which is intended.
+
+*Step 1, the project compiles.*
+Expected: `TypeMismatch.mint` line 8 shows its type error (Z04).
+
+*Step 2, break the project and do not touch the tabs.*
 ```fish
 python3 scripts/zed-sitting.py add BrokenOne
 python3 scripts/zed-sitting.py add BrokenTwo
 ```
-(`mint build` now fails; that is intended.) Open both files, then run `diagnostics: deploy`.
 Expected: `BrokenOne.mint` line 5 `unknown name 'Missing'` (`MINT0320`); `BrokenTwo.mint` line 5 `unknown name 'Undeclared'` (`MINT0320`); and `TypeMismatch.mint` line 8 still shows its type error.
-Afterwards: `python3 scripts/zed-sitting.py remove BrokenOne` and `python3 scripts/zed-sitting.py remove BrokenTwo`.
-Paste back: the list in the diagnostics view.
+
+*Step 3, close the last Mint tab while the project is good, break it, open the tab again.*
+```fish
+python3 scripts/zed-sitting.py remove BrokenOne
+python3 scripts/zed-sitting.py remove BrokenTwo
+```
+Close the `TypeMismatch.mint` tab (no Mint tab is open now). Then:
+```fish
+python3 scripts/zed-sitting.py add BrokenOne
+python3 scripts/zed-sitting.py add BrokenTwo
+```
+Open `TypeMismatch.mint` again.
+Expected: the two `MINT0320` errors, and `TypeMismatch.mint` line 8 shows its type error. (Up to Round 7.1 it showed the `type checking is paused` entry instead: the server forgot the project when its last tab closed. This is the step that failed in the second sitting and passed in the third.)
+
+*Step 4, start Zed on a project that is already broken.*
+```fish
+python3 scripts/zed-sitting.py remove BrokenOne
+python3 scripts/zed-sitting.py remove BrokenTwo
+```
+Quit Zed. Then:
+```fish
+python3 scripts/zed-sitting.py add BrokenOne
+python3 scripts/zed-sitting.py add BrokenTwo
+```
+Start Zed and open `TypeMismatch.mint`.
+Expected: the two `MINT0320` errors; `TypeMismatch.mint` shows **no** type error and one information entry on line 1: `type checking is paused: Mint reports 2 errors in this project (the first is at src/shared/BrokenOne.mint:5), so there is no generated Luau for luau-lsp to check. ...`. This is intended: a new Zed starts a new server, nothing has compiled in it, so there is nothing to type check. `editor: restart language server` on a broken project gives the same.
+
+Afterwards: `python3 scripts/zed-sitting.py remove BrokenOne` and `python3 scripts/zed-sitting.py remove BrokenTwo`. The entry goes away and the type error on line 8 comes back.
+
+If step 3 shows the entry and not the type error, try to record a trace of it: [Logs](#logs), "The server's own trace" (no trace has been recorded in Zed so far). A second line `trace started by` between the close and the reopen means Zed stopped the server while no Mint tab was open (it does that when its settings change), and step 3 was then step 4.
+
+Two things about tabs of the broken files, if you open them: each shows the `type checking is paused` entry on line 1 next to its `MINT0320`; and a broken file that is deleted while its tab is open keeps its error until the tab is closed, because the tab's text stands in for the file (tested against the server; not seen in Zed).
+
+Paste back: for each step, the list in the diagnostics view.
 
 **Z10 Diagnostics for an unsaved buffer.** In `src/shared/TypeMismatch.mint`, line 7, change `hp` to `hpp`. Do not save.
-Expected: within about a second, an error on line 7: `unknown name 'hpp'; did you mean 'hp'?` (`MINT0320`). Undo the change: that error goes away and the type error on line 8 comes back.
+Expected: within about a second, an error on line 7: `unknown name 'hpp'; did you mean 'hp'?` (`MINT0320`). While `hpp` is there, the type error on line 8 is not shown (the changed text has not compiled) and line 1 has the information entry `type checking is paused: Mint reports 1 error in this project (the first is at src/shared/TypeMismatch.mint:7) ...`. Undo the change: the error and the entry go away and the type error on line 8 comes back.
 Paste back: the diagnostic text, and whether it appeared without saving.
 
 ### When you are done
@@ -282,7 +341,7 @@ python3 scripts/zed_check.py remote-grammar
 ### Report format
 
 ```
-Zed: <output of `zed --version`>
+Zed: <output of `zed --version` or `zeditor --version`>
 OS: <name and version>
 mint: <output of `mint --version`>   luau-lsp: <output of `luau-lsp --version`>
 Dev extension installed: yes | no (if no: the error lines from `zed: open log`)
@@ -294,15 +353,30 @@ Z10: pass | fail | partial   ...
 
 Attach `~/mint-zed.log` and `~/mint-zed-expect.txt`.
 
+### Results
+
+Three sittings by the owner, all on Zed 1.29.3, Arch-based Linux (CachyOS), `mint` 0.1.0, luau-lsp 1.70.1, dev extension installed, terminal command `zeditor`. The first went through Z01 to Z10. The second, on the Round 7.1 server, ran Z07 with the new steps, hover in three places, and Z09 in four steps. The third, on the Round 7.2 server (`60e78fd`, kernel 7.3.5-2-cachyos, reported 2026-11-27), ran Z09 in four steps, the three hovers and Z07 again.
+
 | Item | Status |
 |---|---|
-| Z01 Highlighting on three files | unrun |
-| Z02 Outline | unrun |
-| Z03 `clName` typo with possible causes | unrun |
-| Z04 luau-lsp type error on the `.mint` line | unrun |
-| Z05 Hover | unrun |
-| Z06 Go to definition across files | unrun |
-| Z07 Missing `mint` shows the install hint | unrun |
-| Z08 Missing `luau-lsp` degrades with one message | unrun |
-| Z09 Project with two or more errors | unrun |
-| Z10 Unsaved-buffer diagnostics | unrun |
+| Z01 Highlighting on three files | verified on Zed 1.29.3, Linux |
+| Z02 Outline | verified on Zed 1.29.3, Linux |
+| Z03 `clName` typo with possible causes | verified on Zed 1.29.3, Linux |
+| Z04 luau-lsp type error on the `.mint` line | verified on Zed 1.29.3, Linux |
+| Z05 Hover | verified on Zed 1.29.3, Linux |
+| Z06 Go to definition across files | verified on Zed 1.29.3, Linux |
+| Z07 Missing `mint` shows the install hint | verified on Zed 1.29.3, Linux, in all three sittings: the text is in the language server list under "Language server mint-lsp", with a button; no pop-up. The second and third sittings used `zed-sitting.py mint off` and `mint on` |
+| Z08 Missing `luau-lsp` degrades with one message | verified on Zed 1.29.3, Linux |
+| Z09 Project with two or more errors | **verified on Zed 1.29.3, Linux, by the owner, reported 2026-11-27** (third sitting, Round 7.2 server `60e78fd`): step 1 the type error; step 2 it stays; step 3 it shows after "remove both, close the tab, add both, reopen the tab"; step 4 only the `type checking is paused` entry, as designed. The entry reads clearly and goes away when the project compiles again. History: the first sitting did not show the type error at all; the second (Round 7.1 server) failed step 3 with only the entry |
+| Z10 Unsaved-buffer diagnostics | verified on Zed 1.29.3, Linux, in the first sitting. Since Round 7.1 the file also shows the `type checking is paused` entry while it has the `hpp` error; the entry was seen in Zed in Z09, **not in this item** |
+
+Hover: the second sitting reports it passing in three places; the third names them: on `if`, on `record`, and on a parameter in the `func` line, each as expected.
+
+**To run again in Zed** after any change to how `mint lsp` loads projects or talks to luau-lsp (last run: third sitting, all four pass):
+
+1. Z09 step 1: the type error on line 8.
+2. Z09 step 2: it stays when the two broken files are added.
+3. Z09 step 3: it is shown again after "remove both, close the tab, add both, open the tab".
+4. Z09 step 4, as the control: the `type checking is paused` entry, and no type error, in a Zed started on the broken project.
+
+Not verified in any Zed: the server's trace (`zed-sitting.py trace on` produced no file on the owner's machine), and with it the order of the messages Zed sends in Z09 step 3 (read from Zed's source, never recorded); whether Zed applies `initialization_options` from a project's `.zed/settings.json`; a broken file deleted while its tab is open; two unknown names in one file; the `type checking is paused` entry in Z10; indentation while typing; themes other than the one used; Zed versions other than 1.29.3; macOS and Windows.

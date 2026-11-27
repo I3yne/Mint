@@ -17,6 +17,7 @@ use super::map::{Pair, Place};
 use super::rpc::{self, Frame, Message};
 use super::server::{Event as ServerEvent, Server};
 use super::text::{self, Encoding};
+use super::trace::{self, trace};
 use mint_core::build::Check;
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
@@ -37,6 +38,8 @@ const START_PATIENCE: Duration = Duration::from_secs(30);
 /// Three unexpected exits within this window end the restarts.
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
 const CRASH_LIMIT: usize = 3;
+/// `code` of the information diagnostic that says type checking is paused.
+pub(super) const PAUSED_CODE: &str = "type-checking-paused";
 /// How long luau-lsp gets to exit by itself when the server stops.
 const STOP_PATIENCE: Duration = Duration::from_millis(300);
 
@@ -296,6 +299,8 @@ impl Pending {
 struct Target {
     check: Arc<Check>,
     sync: Sync,
+    /// The project generation the check was made for (for the trace).
+    generation: u64,
 }
 
 pub struct Proxy {
@@ -313,6 +318,9 @@ pub struct Proxy {
     target: Option<Target>,
     /// The target has been sent to luau-lsp.
     synced: bool,
+    /// Why the last check that compiled could not be given to luau-lsp
+    /// (generated files missing on disk, no Rojo sourcemap).
+    blocked: Option<String>,
     open: BTreeMap<PathBuf, OpenDoc>,
     /// Disk hash of each module as luau-lsp was last told (or first saw it).
     disk_seen: HashMap<PathBuf, u64>,
@@ -345,6 +353,7 @@ impl Proxy {
             next_id: 0,
             target: None,
             synced: false,
+            blocked: None,
             open: BTreeMap::new(),
             disk_seen: HashMap::new(),
             pending: HashMap::new(),
@@ -366,6 +375,9 @@ impl Proxy {
     /// within a moment.
     pub fn stop(&mut self) {
         let asked = matches!(self.state, State::Ready | State::Starting);
+        if self.child.is_some() {
+            trace!("luau-lsp stopped");
+        }
         self.state = State::Stopped;
         self.restart_at = None;
         if asked && self.child.is_some() {
@@ -410,12 +422,54 @@ impl Proxy {
     }
 
     pub fn state(&self) -> Value {
+        let name = |path: &Path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
         json!({
             "state": format!("{:?}", self.state),
             "open": self.open.len(),
             "restarts": self.restarts,
             "encoding": self.encoding.name(),
+            // The `.mint` files of the check luau-lsp is given text from:
+            // the last one that compiled and could be handed over.
+            "compiled": self.target.as_ref().map(|target| {
+                target.check.sources.iter().map(|source| name(&source.path)).collect::<Vec<_>>()
+            }),
+            // The generated modules luau-lsp holds as open documents.
+            "held": self.open.keys().map(|path| name(path)).collect::<Vec<_>>(),
         })
+    }
+
+    /// What is held for luau-lsp, for the trace's `state` line.
+    pub(super) fn trace_state(&self) -> String {
+        let name = |path: &Path| trace::shown(path, Some(&self.root));
+        let compiled = match &self.target {
+            Some(target) => format!(
+                "compiled text: from generation {}, {} file(s) {}",
+                target.generation,
+                target.check.sources.len(),
+                trace::list(
+                    target
+                        .check
+                        .sources
+                        .iter()
+                        .map(|source| name(&source.path))
+                        .collect()
+                )
+            ),
+            None => "compiled text: none".to_owned(),
+        };
+        format!(
+            "{compiled}; luau-lsp {:?}, holds {}{}",
+            self.state,
+            trace::list(self.open.keys().map(|path| name(path)).collect()),
+            match &self.blocked {
+                Some(reason) => format!("; not given the last check: {reason}"),
+                None => String::new(),
+            }
+        )
     }
 
     pub(super) fn is_ready(&self) -> bool {
@@ -464,6 +518,7 @@ impl Proxy {
             .stderr(Stdio::inherit())
             .spawn();
         let program = mint_core::paths::display_path(&command.0);
+        trace!("luau-lsp start: {program} {}", command.1.join(" "));
         self.command = Some(command);
         let mut child = match spawned {
             Ok(child) => child,
@@ -591,6 +646,11 @@ impl Proxy {
                                     mapped: None,
                                 },
                             );
+                            trace!(
+                                "luau-lsp is given {} (didOpen, {} bytes)",
+                                trace::shown(&file.path, Some(&self.root)),
+                                content.len()
+                            );
                             self.notify(
                                 "textDocument/didOpen",
                                 json!({"textDocument": {"uri": uri, "languageId": "luau", "version": 1, "text": content}}),
@@ -602,6 +662,10 @@ impl Proxy {
                             doc.answered = false;
                             doc.since = Instant::now();
                             let version = doc.version;
+                            trace!(
+                                "luau-lsp is given {} (didChange, version {version})",
+                                trace::shown(&file.path, Some(&self.root))
+                            );
                             self.notify(
                                 "textDocument/didChange",
                                 json!({"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": content}]}),
@@ -624,6 +688,10 @@ impl Proxy {
                 }
                 None => {
                     if self.open.remove(&file.path).is_some() {
+                        trace!(
+                            "luau-lsp lets go of {} (didClose: its .mint file is not open)",
+                            trace::shown(&file.path, Some(&self.root))
+                        );
                         self.notify(
                             "textDocument/didClose",
                             json!({"textDocument": {"uri": text::path_to_uri(&file.path)}}),
@@ -645,6 +713,10 @@ impl Proxy {
             .collect();
         for path in gone {
             self.open.remove(&path);
+            trace!(
+                "luau-lsp lets go of {} (didClose: no longer generated)",
+                trace::shown(&path, Some(&self.root))
+            );
             self.notify(
                 "textDocument/didClose",
                 json!({"textDocument": {"uri": text::path_to_uri(&path)}}),
@@ -656,6 +728,9 @@ impl Proxy {
                 json!({"changes": changed_on_disk}),
             );
         }
+        // Said once; the same target may be flushed again (`luau_after_check`).
+        let mut target = target;
+        target.sync.sourcemap_changed = false;
         self.target = Some(target);
         self.synced = true;
     }
@@ -898,18 +973,38 @@ impl Server {
     }
 
     /// After a check: bring luau-lsp up to date, starting it when needed.
-    pub(super) fn luau_after_check(&mut self, root: &Path, check: &Arc<Check>, sync: Option<Sync>) {
+    pub(super) fn luau_after_check(
+        &mut self,
+        root: &Path,
+        check: &Arc<Check>,
+        sync: Option<Sync>,
+        generation: u64,
+    ) {
         if !self.options.luau {
             return;
         }
+        // What luau-lsp holds is the last check that was given to it. When
+        // this one cannot be (Mint reports an error, so nothing was
+        // generated; or the generated files are not on disk yet), a file
+        // opened since then is given to luau-lsp from that earlier check, so
+        // that its type errors do not depend on when its tab was opened
+        // (D150). They are shown only while the file's text is the text that
+        // was compiled (`luau_refresh`); every other open file says that
+        // type checking is paused (`paused_notes`).
+        let mut again = check.failed;
         if let Some(sync) = sync {
             if let Some(reason) = &sync.blocked {
                 self.info_once(reason);
+                if let Some(project) = self.projects.get_mut(root) {
+                    project.luau.blocked = Some(reason.clone());
+                }
+                again = true;
             } else {
                 let events = self.events.clone();
                 let mut failure = None;
                 if let Some(project) = self.projects.get_mut(root) {
                     let proxy = &mut project.luau;
+                    proxy.blocked = None;
                     let command = (sync.program.clone(), sync.arguments.clone());
                     // Changed flags or a changed program: start again.
                     let stale = proxy.command.as_ref() != Some(&command)
@@ -922,6 +1017,7 @@ impl Server {
                     proxy.target = Some(Target {
                         check: check.clone(),
                         sync,
+                        generation,
                     });
                     proxy.synced = false;
                     if proxy.state == State::Idle {
@@ -933,6 +1029,14 @@ impl Server {
                 }
                 self.luau_flush(root);
             }
+        }
+        if again {
+            if let Some(project) = self.projects.get_mut(root)
+                && project.luau.target.is_some()
+            {
+                project.luau.synced = false;
+            }
+            self.luau_flush(root);
         }
         self.luau_refresh(root);
     }
@@ -966,9 +1070,110 @@ impl Server {
                     .extend(list.iter().cloned());
             }
         }
+        for (path, note) in self.paused_notes(root) {
+            findings.entry(path).or_default().push(note);
+        }
         if let Some(project) = self.projects.get_mut(root) {
             project.luau_findings = findings;
         }
+    }
+
+    /// While Mint reports an error nothing is generated, so luau-lsp has
+    /// nothing to check. A type error must not go missing without a word
+    /// (D150): every open file whose type errors cannot be shown gets one
+    /// information diagnostic that says type checking is paused, and why.
+    ///
+    /// A file's type errors can still be shown when its text is the text of
+    /// the last check that compiled and luau-lsp has the module generated
+    /// from it; such a file gets no note.
+    fn paused_notes(&self, root: &Path) -> Vec<(PathBuf, Value)> {
+        if !self.options.luau {
+            return Vec::new();
+        }
+        let Some(project) = self.projects.get(root) else {
+            return Vec::new();
+        };
+        let Some(last) = project.last.as_ref() else {
+            return Vec::new();
+        };
+        let proxy = &project.luau;
+        // Type checking is off for another reason, which was shown once.
+        if matches!(proxy.state, State::Missing | State::GaveUp) {
+            return Vec::new();
+        }
+        let errors: Vec<&mint_core::diagnostics::Diagnostic> = last
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == mint_core::diagnostics::Severity::Error)
+            .collect();
+        let (message, count) = if last.failed {
+            let Some(first) = errors.first() else {
+                return Vec::new();
+            };
+            let first_file = super::convert::file_of(first, root);
+            (
+                format!(
+                    "type checking is paused: Mint reports {} in this project (the first is at {}:{}), so there is no generated Luau for luau-lsp to check. Type errors are not shown for this file until the project compiles again.",
+                    if errors.len() == 1 {
+                        "1 error".to_owned()
+                    } else {
+                        format!("{} errors", errors.len())
+                    },
+                    mint_core::paths::display_path(
+                        first_file.strip_prefix(root).unwrap_or(&first_file)
+                    ),
+                    first.span.line,
+                ),
+                errors.len(),
+            )
+        } else if let Some(reason) = &proxy.blocked {
+            // The reason as it was shown once, without its "Mint: " prefix.
+            let reason = reason.strip_prefix("Mint: ").unwrap_or(reason);
+            let stop = if reason.ends_with('.') { "" } else { "." };
+            (
+                format!("{reason}{stop} Type errors are not shown for this file until then."),
+                0,
+            )
+        } else {
+            return Vec::new();
+        };
+        let compiled = proxy.target.as_ref().map(|target| &target.check);
+        let starting = matches!(proxy.state, State::Starting | State::Restarting);
+        let mut notes = Vec::new();
+        for document in self.documents.values() {
+            if document.root.as_deref() != Some(root) {
+                continue;
+            }
+            let text = mint_core::paths::normalise_text(&document.text);
+            let covered = compiled.is_some_and(|check| {
+                check.sources.iter().any(|source| {
+                    source.path == document.path
+                        && source.text == text
+                        && (starting || proxy.open.contains_key(&source.output))
+                })
+            });
+            if covered {
+                continue;
+            }
+            let first_line = text.lines().next().unwrap_or("");
+            notes.push((
+                document.path.clone(),
+                json!({
+                    "range": text::range(&text, 1, 1, first_line.chars().count(), self.encoding),
+                    "severity": 3,
+                    "code": PAUSED_CODE,
+                    "source": "mint",
+                    "message": message,
+                    "data": {
+                        "certainty": "definite",
+                        "applicability": "none",
+                        "causes": [],
+                        "errors": count,
+                    },
+                }),
+            ));
+        }
+        notes
     }
 
     /// Timers: a restart that is due, requests luau-lsp never answered, a
@@ -1112,8 +1317,19 @@ impl Server {
                     .is_some_and(|version| version != doc.version)
                 {
                     // About text that has been replaced since.
+                    trace!(
+                        "luau-lsp reports on {} version {}: ignored, version {} is current",
+                        trace::shown(&key, Some(root)),
+                        params["version"],
+                        doc.version
+                    );
                     return;
                 }
+                trace!(
+                    "luau-lsp reports on {}: {} finding(s)",
+                    trace::shown(&key, Some(root)),
+                    params["diagnostics"].as_array().map_or(0, Vec::len)
+                );
                 doc.raw = params["diagnostics"]
                     .as_array()
                     .cloned()
@@ -1151,6 +1367,7 @@ impl Server {
                 _ => Encoding::Utf16,
             };
             proxy.state = State::Ready;
+            trace!("luau-lsp is ready");
             proxy.notify("initialized", json!({}));
             self.luau_flush(root);
             return;
@@ -1188,6 +1405,15 @@ impl Server {
             .retain(|at| now.duration_since(*at) < CRASH_WINDOW);
         proxy.crashes.push(now);
         let gave_up = proxy.crashes.len() >= CRASH_LIMIT;
+        trace!(
+            "luau-lsp exited unexpectedly ({} time(s) within a minute); {}",
+            proxy.crashes.len(),
+            if gave_up {
+                "not started again"
+            } else {
+                "it is started again"
+            }
+        );
         if gave_up {
             proxy.state = State::GaveUp;
             proxy.restart_at = None;

@@ -94,7 +94,7 @@ mint --version
 
 ## Editor support
 
-**Zed.** The extension in [zed](zed) gives `.mint` files highlighting, an outline, brackets and indentation, and connects Zed to `mint lsp` for diagnostics, hover and go-to-definition. Install it as a dev extension; [docs/ZED.md](docs/ZED.md) has the steps, the limits and what has and has not been verified (it has not yet been run in Zed).
+**Zed.** The extension in [zed](zed) gives `.mint` files highlighting, an outline, brackets and indentation, and connects Zed to `mint lsp` for diagnostics, hover and go-to-definition. Install it as a dev extension; [docs/ZED.md](docs/ZED.md) has the steps, the limits and what has and has not been verified (it has been run in Zed 1.29.3 on Linux; other versions and systems have not).
 
 **Any other editor** with a language client can use `mint lsp` directly; see [docs/LSP.md](docs/LSP.md).
 
@@ -144,7 +144,7 @@ Four keys deserve a decision rather than a default. All are documented in [LANGU
 | [REPLICATION.md](docs/REPLICATION.md) | `@remote`: the design, the IR and the security checklist |
 | [ERRORS.md](docs/ERRORS.md) | Diagnostic codes and how to fix them |
 | [LSP.md](docs/LSP.md) | `mint lsp`, the language server: how to run it, what it answers, its limits |
-| [ZED.md](docs/ZED.md) | The Zed extension: install, settings, limits, and the checklist for its first run |
+| [ZED.md](docs/ZED.md) | The Zed extension: install, settings, limits, and the checklist for a run in Zed with the results of the first one |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the compiler, runtime and editor fit together |
 | [DECISIONS.md](docs/DECISIONS.md) | Why each non-obvious choice was made, and how to reverse it |
 | [PROGRESS.md](docs/PROGRESS.md) | Milestone history and verification results |

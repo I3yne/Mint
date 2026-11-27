@@ -530,9 +530,10 @@ fn type_checking_waits_for_a_build_and_says_so_once() {
     client.settle();
     client.change(&hero, 2, &format!("{text}\n"));
     client.settle();
+    // The file itself says that it is not type checked (Round 7.1, D150).
     assert_eq!(
         client.codes(&hero),
-        ["MINT0410"],
+        ["MINT0410", "type-checking-paused"],
         "Mint's diagnostics do not wait"
     );
     let messages = shown_messages(&client);
@@ -559,6 +560,12 @@ fn type_checking_waits_for_a_build_and_says_so_once() {
     client.change(&hero, 3, &text);
     client.settle();
     assert_eq!(from(&client.shown(&hero), "luau-lsp").len(), 1);
+    assert!(
+        !client
+            .codes(&hero)
+            .contains(&"type-checking-paused".to_owned()),
+        "the note goes when type checking runs"
+    );
     assert_eq!(shown_messages(&client).len(), 1);
     assert_eq!(client.shutdown(), 0);
 }
@@ -574,7 +581,23 @@ fn a_failing_rojo_turns_type_checking_off_with_one_notice() {
     );
     stage.client.change(&stage.hero, 2, HERO);
     stage.client.settle();
-    assert_eq!(stage.client.codes(&stage.hero), ["MINT0410"]);
+    assert_eq!(
+        stage.client.codes(&stage.hero),
+        ["MINT0410", "type-checking-paused"]
+    );
+    let note = stage
+        .client
+        .shown(&stage.hero)
+        .into_iter()
+        .find(|diagnostic| diagnostic["code"] == "type-checking-paused")
+        .unwrap();
+    assert!(
+        note["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("type checking is off: `rojo sourcemap` failed"),
+        "{note:#}"
+    );
     let messages = shown_messages(&stage.client);
     assert_eq!(messages.len(), 1, "{messages:#?}");
     assert!(
