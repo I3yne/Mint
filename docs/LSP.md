@@ -161,7 +161,7 @@ Names are matched as written: `use`, `implements` and `has` take the name after 
 
 Each item replaces the word being typed, from its first letter to the cursor, with plain text. There are no placeholders and no edits elsewhere in the file. The list is complete for the position (`isIncomplete: false`), in the order it should be shown (`sortText`). `@` is the one trigger character; for the rest, editors ask as letters are typed.
 
-The rules were found by compiling, and a test keeps them honest: it puts the cursor before every line of every file of a 22-file project, with 43 different line beginnings, accepts every item that is offered, finishes the declaration, and compiles the project (`crates/mint-core/tests/complete_properties.rs`; about 4,500 compiles). Two errors are allowed there, because they are about what the user writes next and not about the item: a class that `implements` an interface must still write its methods, and a host that `use`s a component must still provide what it requires.
+The rules were found by compiling, and a test keeps them honest: it puts the cursor before every line of every file of a 22-file project, with 33 different line beginnings, accepts every item that is offered, finishes the declaration, and compiles the project (`crates/mint-core/tests/complete_properties.rs`; about 4,500 compiles). Two errors are allowed there, because they are about what the user writes next and not about the item: a class that `implements` an interface must still write its methods, and a host that `use`s a component must still provide what it requires.
 
 ## Limits
 

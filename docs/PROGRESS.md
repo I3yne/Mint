@@ -1,7 +1,7 @@
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
-**Resume point:** R8 M2.7 (M2 is written and tested; the gate for M1 and M2 has not run). Next: `scripts/check-all.sh`, tick M1.5 and M2.7, then M3: write its sub-checklist and start with the marker compile of D153 (`crates/mint-cli/src/lsp/luau.rs`, a second luau-lsp process).
+**Resume point:** R8 M3.1 (M0 to M2 are closed and gated). Next: the probe of D153 on the compiler thread (`crates/mint-cli/src/lsp/server.rs`, `compiler`), then the second luau-lsp process (`crates/mint-cli/src/lsp/body.rs`). The checklist below says what is done.
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
 
@@ -266,7 +266,7 @@ Nothing here was run in Zed. Paths are in `zed-industries/zed`; line numbers are
 - [x] M1.2 `zed/snippets/mint.json`: the legacy snippets in Zed's format, each checked against `docs/LANGUAGE.md`; `snippets` in `zed/extension.toml`.
 - [x] M1.3 Test: every snippet parses by Zed's rules, expands with its defaults into a template, and the project compiles; on demand, `mint check` with the real luau-lsp.
 - [x] M1.4 Manifest check in `scripts/zed_check.py` knows the snippet file; `docs/ZED.md` has the list and sitting item Z11.
-- [ ] M1.5 Gate; commit; push. (The gate runs once at the end of M2; the M1 commit ran the tests named below.)
+- [x] M1.5 Gate; commit; push. (The gate ran once, at the end of M2; see M2.7.)
 
 ### R8 M1 note
 
@@ -305,7 +305,7 @@ Control: with the `;` removed, the unit test fails and the on-demand snippet tes
 - [x] M2.4 Server: `textDocument/completion`, `completionProvider` announced, text from buffers, the last check, or the disk.
 - [x] M2.5 Scripted sessions `crates/mint-cli/tests/lsp_completion.rs`: each context, "returns nothing" cases, a project with errors, unsaved buffers, encodings; negative controls.
 - [x] M2.6 `docs/LSP.md` ("Completion"), the limit line in `docs/ZED.md`.
-- [ ] M2.7 Gate (also closes M1.5); commit; push.
+- [x] M2.7 Gate (also closes M1.5); commit; push. The gate passed in two parts. The first run of `scripts/check-all.sh` on `5f74b2a` passed formatting, clippy, every test target, the generators, the Zed checks, the snippet test with the real luau-lsp and `check-slice.sh`, and stopped at `check-snapshot.sh`: `tests/snapshot/manifest.json` still held the hashes from before the M1 change to the generated `@bind` constructor (`self.target = __mint_target;`). The four hashes that differed are the debug and release output of the two `@bind` views of `examples/arena` (`EnemyView`, `PlayerStateView`), the only files that change generates differently. After `scripts/mint-snapshot.py write`, the rest of the script, from `check-snapshot.sh` to the end, was run and ended with "All enabled checks passed". The script has not passed in one run on this commit; the M3 gate is the next full run.
 
 ### R8 M2 note
 
@@ -354,7 +354,7 @@ Modifier order for `var` is `private`, `static`, `reactive`; a `func` takes one 
 
 `use`, `implements` and `has` resolve by the name after `className`, never by the file's stem; `extends` accepts either. Sides for `extends` and `has`: a shared class sees shared only (`MINT0903`), a server class not client (`MINT0902`), a client class not server (`MINT0901`).
 
-**The property test.** For each of the 22 files, before each line and after the last, with each of 43 line beginnings (`""`, `"@"`, `"on "`, `"private static "`, `"@ready\n"`, `"has zz9 := Inv.new() delegates Add, "`, and so on): ask; accept every item; finish the declaration the way a user would (after a modifier or keyword the test asks again and takes an item from that answer); compile with the text as an overlay. Result of the last run:
+**The property test.** For each of the 22 files, before each line and after the last, with each of 33 line beginnings (`""`, `"@"`, `"on "`, `"private static "`, `"@ready\n"`, `"has zz9 := Inv.new() delegates Add, "`, and so on): ask; accept every item; finish the declaration the way a user would (after a modifier or keyword the test asks again and takes an item from that answer); compile with the text as an overlay. Result of the last run:
 
 ```
 5891 positions asked, 1575 with a known context, 4452 projects compiled
@@ -363,7 +363,7 @@ accepted by kind: Class 395, ClassAnnotation 52, Component 86, Event 441, Interf
 0 failures
 ```
 
-Every one of the ten item kinds and a list of 53 labels must have been accepted at least once, so the test cannot pass by offering nothing. Services are compiled once for each position, all on one line. It takes 2 min 54 s on this 2-CPU machine (the files are shared out to one worker per processor, at most four), 5 min 18 s on one.
+Every one of the ten item kinds and a list of 53 labels must have been accepted at least once, so the test cannot pass by offering nothing. Services are compiled once for each position, all on one line. It takes 2 min 54 s on this 2-CPU machine (the files are shared out to one worker per processor, at most four), 5 min 14 s on one.
 
 By design two error codes are allowed after accepting an item, because they are about what the user must write next: `MINT1314` after an `implements` target (the methods), `MINT1308` after a `use` target or a `requires` line (the host's members). An annotation on a line of its own (`"@ready\n"`) is part of a beginning only at positions where the completion offers that annotation; elsewhere the file was wrong before the item was accepted.
 
@@ -397,7 +397,15 @@ The control test `the_compile_step_rejects_what_the_completion_leaves_out` compi
 **Not checked:** anything in Zed. Whether Zed's fuzzy filter keeps the list's order, and whether `(` in `remote(to = all)` or `Heartbeat(deltaTime: number)` is handled as plain text by Zed, were not seen.
 
 ## R8 M3 luau-lsp completion inside function bodies
-(sub-checklist written when the milestone starts)
+
+- [ ] M3.1 The probe (D153): `mint_core::complete::probe` builds the marked copies of a buffer (at most three); the project's compiler thread compiles them and puts the buffer back; the answer is the check that compiled and the cursor's place in the generated module. Unit tests for the copies; the marker oracle as a test against the compiler.
+- [ ] M3.2 The second luau-lsp process (`crates/mint-cli/src/lsp/body.rs`): started at the first request in a body, given the probe's modules, asked `textDocument/completion`; a crash, a late answer and a cancelled request each end with Mint's own items.
+- [ ] M3.3 What is kept (D154, `keep_item`): the filter, the `textEdit` range mapped to the source line, free names limited to what Mint resolves.
+- [ ] M3.4 Mint's own members for a bare name in a body (fields, methods, signals of the class; the property test covers them).
+- [ ] M3.5 The stand-in learns completion; scripted sessions: member of a field, of a local, of a project class; a free name; an item that maps nowhere; the project broken elsewhere; luau-lsp missing; `"bodyCompletion": false`; a crash; cancel; unsaved buffers.
+- [ ] M3.6 One run against the real luau-lsp (a test that the gate runs, as for the snippets).
+- [ ] M3.7 Resolve and signature help: measure, then do or list under Deferred.
+- [ ] M3.8 `docs/LSP.md`, `docs/ZED.md`; note here; gate; commit; push.
 
 ## R8 M4 Inlay hints
 (sub-checklist written when the milestone starts)
