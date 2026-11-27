@@ -1,16 +1,52 @@
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
-**Resume point:** R8 M0 step 1 (the spike). After an environment reset: `git fetch origin`, compare, `git reset --mixed origin/arena/bdb32ce1-mint-extension` (never discard files; `git checkout -- crates/mint-core/src/build` restores the one directory snapshots drop), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
+**Resume point:** R8 M0.1 (luau-lsp capabilities), then M0.2, M0.4. M0.3 is done first because the tools were still building. After an environment reset: `git fetch origin`, compare, `git reset --mixed origin/arena/bdb32ce1-mint-extension` (never discard files; `git checkout -- crates/mint-core/src/build` restores the one directory snapshots drop), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
 
 ## R8 M0 Spike
 - [ ] M0.1 luau-lsp 1.70.1: the raw `initialize` answer; what it offers for completion, signature help, inlay hints; the settings that control hints.
 - [ ] M0.2 Completion on incomplete text, measured: line complete; line ending in `.` or `:`; half-typed identifier; project broken elsewhere. Options (a), (b), (c) with evidence; the decision.
-- [ ] M0.3 Zed, from the pinned source and docs: snippets of an extension; completion and inlay hint requests and the settings that gate them; how `initialization_options` and `binary` reach the server. File and line references.
+- [x] M0.3 Zed, from the pinned source and docs: snippets of an extension; completion and inlay hint requests and the settings that gate them; how `initialization_options` and `binary` reach the server. File and line references.
 - [ ] M0.4 Mapping for edits: a range in generated Luau back to the `.mint` buffer at column level; the ranges that map nowhere.
 - [ ] M0.5 Spike note here, decisions in `docs/DECISIONS.md`; gate; commit; push.
+
+### R8 M0 spike note
+
+#### M0.3 Zed, read from its source at tag `v1.29.3` (the owner's version) and the docs in that tag
+
+Nothing here was run in Zed. Paths are in `zed-industries/zed`; line numbers are those of the tag.
+
+**Snippets of an extension**
+
+- `docs/src/extensions/snippets.md`: `extension.toml` has a top-level `snippets` key, one path or a list, relative to `extension.toml` (`snippets = ["./snippets/rust.json"]`). `crates/extension/src/extension_manifest.rs` 67-79 (`ExtensionSnippets::Single | Multiple`), 118 (the field); 432-437: without the key, a `snippets.json` next to the manifest is used.
+- The file name decides the language: `crates/snippet_provider/src/registry.rs` 44-49 takes the file stem; `crates/snippet_provider/src/lib.rs` 27-33: stem `snippets` is global, any other stem is the key. The editor asks with `language.snippet_scope_id()` (`crates/editor/src/completions.rs` 1229, 1251), which is the language name in lower case without `/` and `\` (`crates/language_core/src/language_name.rs` 61-63). Mint's language is named `Mint`, so the file is `mint.json`.
+- Format: the VS Code JSON format, `{ "Name": { "prefix": ..., "body": ..., "description": ... } }` (`crates/snippet_provider/src/format.rs` 66-77). `prefix` and `description` are optional and may be a string or a list; `body` is a string or a list of lines, joined with newlines. Without `prefix` the name is the prefix (`lib.rs` 44-46). `docs/src/snippets.md`: only the first prefix of a list is used.
+- Body syntax (`crates/snippet/src/snippet.rs` 45-143): `$N`, `${N}`, `${N:default}` (the default may contain tab stops), `${N|a,b|}` (choices); `\$`, `\\`, `\}` are escapes. After `$` only a number or `{number` is accepted: **a variable such as `$TM_FILENAME_BASE` makes the whole snippet invalid** ("expected an integer"), and an invalid snippet is dropped with a log line (`lib.rs` 51-61, `registry.rs` 50-52).
+- **No scopes inside a language.** A snippet file is keyed by language only; the format has no `scope` field and nothing reads one. So "top level only" or "inside a function only" cannot be said in the file (plan M1.2: noted as a limit).
+- Snippets are shown in the completion menu; `snippet_sort_order` (`assets/settings/default.json` 338-348, default `"inline"`, `"none"` hides them).
+
+**Completion**
+
+- Zed asks a server only if it announced `completionProvider` (`crates/project/src/lsp_command.rs` 3170-3175) and `completions.lsp` is true for the language (`default.json` 2435-2438, default true).
+- When: `show_completions_on_input` (`default.json` 383, default true). A typed character triggers a request when it is a word character or one of the server's `triggerCharacters` (`crates/editor/src/completions.rs` 1524-1550; the characters come from `completion_trigger_characters_for_buffer`, `crates/project/src/lsp_store.rs` 15646-15656).
+- What Zed says it supports (`crates/lsp/src/lsp.rs` 979-1023): snippets in items, `insertReplaceSupport`, `labelDetailsSupport`, `resolveSupport` for `additionalTextEdits`, `command`, `detail`, `documentation` (not `textEdit`), list `itemDefaults` (`commitCharacters`, `editRange`, `insertTextMode`, `insertTextFormat`, `data`), `contextSupport`.
+- The answer (`lsp_command.rs` 3192-3310): an array or a list. An item with a `textEdit` whose range is not valid in the buffer is dropped, and the list is then treated as incomplete. An item without `textEdit` replaces the word around the cursor with `insertText` or `label`.
+- Signature help is announced by Zed (`lsp.rs` 1080-1093).
+
+**Inlay hints**
+
+- Zed asks a server only if it announced `inlayHintProvider` (`lsp_command.rs` 4447-4456) and hints are on: `inlay_hints.enabled` (`default.json` 847-876, **default false**; `show_type_hints`, `show_parameter_hints`, `show_value_hints`, `show_other_hints` default true; `edit_debounce_ms` 700, `scroll_debounce_ms` 50). `editor: toggle inlay hints` switches them for the editor (`crates/editor/src/inlays/inlay_hints.rs` 389-397). The setting can also be given per language under `languages`.
+- The request is `textDocument/inlayHint` with a range (`lsp_command.rs` 4473-4487). Zed announces `workspace.inlayHint.refreshSupport` (`lsp.rs` 911-913) and handles `workspace/inlayHint/refresh` from the server (`lsp_store.rs` 1188).
+
+**How `initialization_options` and `binary` reach the server**
+
+- The server's settings are read for the worktree of the buffer: `crates/project/src/manifest_tree/server_tree.rs` 251-296 calls `language_server_settings_for(SettingsLocation { worktree_id, path }, name)`, which is `ProjectSettings::get(Some(location), cx).lsp.get(name)` (`lsp_store.rs` 16994-17000). `lsp` is a key of the project settings (`crates/settings_content/src/project.rs` 44-60; `LspSettings` 274-294 has `binary`, `initialization_options`, `settings`).
+- `initialization_options`: the extension's answer (`crates/language_extension/src/extension_lsp_adapter.rs` 306-329; our extension returns `lsp.mint-lsp.initialization_options` unchanged) and then the settings' own value merged over it (`lsp_store.rs` 529, 662-676). The extension reads the settings through `LspSettings::for_worktree`, which asks with the worktree id (`crates/extension_api/src/settings.rs` 19-21; host side `crates/extension_host/src/wasm_host/wit/since_v0_8_0.rs` 952-999).
+- `binary`: with `binary.path` set, Zed starts that program with `binary.arguments` and the shell environment plus `binary.env` (`lsp_store.rs` 790-838); otherwise the extension's command, and `binary.arguments` and `binary.env` are still applied (`lsp_store.rs` 881-959).
+- **A project's `.zed/settings.json` is applied only to a trusted worktree** (`crates/project/src/project_settings.rs` 1440-1462: untrusted, the file's content is kept pending). An untrusted worktree does not start language servers either (`lsp_store.rs` 540-566), so a project in which `mint lsp` runs is trusted, and by this reading its `.zed/settings.json` reaches the server. This does not explain why `zed-sitting.py trace on` produced no file on the owner's machine (Round 7.2); followed up in M5.
+- A change of `binary` or `initialization_options` makes Zed start a new server (`server_tree.rs` 436-442).
 
 ## R8 M1 Snippets
 (sub-checklist written when the milestone starts)
