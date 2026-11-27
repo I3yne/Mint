@@ -1,7 +1,7 @@
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
-**Resume point:** R8 M5.1 (M0 to M4 are closed and gated). Next: the sitting items Z12 onward and the trace follow-up. The checklist below says what is done.
+**Resume point:** Round 8 closed; Zed sitting Z11+ unrun by owner. M0 to M6 are done and gated; pull request 10 is open against `main` and is the owner's to merge (with a merge commit, never a squash or rebase: `zed/extension.toml` names the grammar by commit). What the owner runs by hand is in `docs/ZED.md`, "The Round 8 sitting" (Z11 to Z18). Round 9 is in the backlog below ("Round 9, not started") and must not be started without the owner. What was left out is under "Round 8 Deferred / simplified".
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
 
@@ -552,7 +552,7 @@ The last three had no failing test at first. The unit test that now catches them
 - [x] M5.2 Sitting items Z12 to Z18 in `docs/ZED.md`, each with action, expected observation and what to paste back; setup, report format and a results table in which every item is "not run in Zed".
 - [x] M5.3 `zed-sitting.py expect` prints what the server answers for Z12 to Z17; three sitting files (`Trainee`, `Mentor`, `Stamina`); `add Round8` / `remove Round8`.
 - [x] M5.4 Trace follow-up: the cause is not established; the server now says in the editor's log which options it got and where its trace goes; `prepare` keeps the trace on; two ways documented; sitting item Z18.
-- [x] M5.5 Checks, commit, push.
+- [x] M5.5 Checks, commit, push. `scripts/check-all.sh` exit 0 on `c0cb7e1`, first run (22 min 13 s; the result lines in its log add up to 714 tests passed, 0 failed, 5 ignored).
 
 ### R8 M5 note
 
@@ -590,6 +590,8 @@ What was changed so that the next sitting gives the answer:
 - **`trace on` prints both checks and the second way**, `env MINT_LSP_TRACE=... zeditor DIR`. That a language server gets Zed's environment was read, not tried.
 - Zed's `RPC Messages` view is documented as a way to see the traffic without the server's trace; it records only from the moment it is opened (`rpc_state` in `log_store.rs`).
 
+**Decision.** D158 (the start line), in `docs/DECISIONS.md`, where D155 to D157 of M3 and M4 now stand as well; until M6 they were in this file only.
+
 **Tests.** `lsp_trace.rs` 7 (two new: the start line with the option, with no options, with a file that cannot be opened; and with the variable). `zed_check.py` `sitting-trace` now also reads the start line from the server's output and runs `prepare` after `trace on`. `zed-sitting.py expect` ran whole here (exit 0, 2 min 19 s); its Round 8 part is not run by the gate, because it needs the real luau-lsp and takes 35 s; the same requests are covered by `lsp_completion`, `lsp_body`, `lsp_body_real`, `lsp_hints` and `lsp_hints_real`.
 
 **Also settled.** The editor's answer to `workspace/inlayHint/refresh` is ignored without a log line: `server.rs` `frame`, `Message::Response { .. } => {}` (an open point of M4; the comment there now names both requests). `lsp_hints` answers the refresh with `null` in every session.
@@ -597,7 +599,21 @@ What was changed so that the next sitting gives the answer:
 **Not checked.** Everything in Zed: Z11 to Z18. That the start line shows in `Server Logs` at Zed's default log level. The `MINT_LSP_TRACE` way through Zed's environment.
 
 ## R8 M6 Wrap-up
-(sub-checklist written when the milestone starts)
+
+- [x] M6.1 Gate green: `scripts/check-all.sh` exit 0 on `c0cb7e1`, first run (22 min 13 s; the result lines in its log add up to 714 tests passed, 0 failed, 5 ignored). The panic allowlist is unchanged (105 invariant sites, 8 assertions): Round 8 added no `unwrap`, `expect` or `panic!` outside tests that needed an entry.
+- [x] M6.2 This resume point; Round 9 recorded in the backlog and not started.
+- [x] M6.3 The Deferred list below read again against the plan; three entries added (M5, and two that were in notes only).
+- [ ] M6.4 CI on the last pushed head. Seen green on `5ab1575` (M4: Rust ubuntu, Rust windows, Zed extension, Catalog and extension). The run for the head that holds this line is in pull request 10; it cannot be written here, because this file is part of the commit CI runs on.
+
+### Round 9, not started (backlog)
+
+Recorded from the Round 8 plan. Nothing of it exists, and no hook was added for it.
+
+- **Runtime errors with possible causes.** A Luau runtime error in generated code, shown at the `.mint` line with the likely reasons, as `mint check` does for type errors.
+- **`--!strict` forwarding for nil.** What strict mode says about a value that may be `nil`, brought to the `.mint` source.
+- **A Studio sitting.** The owner runs the examples in Roblox Studio with a written list, as for Zed.
+
+Also open and not part of any round yet: the owner's Zed sitting Z11 to Z18; the test in `lsp_session` that failed once in an earlier round and has not failed since.
 
 ## Round 8 Deferred / simplified
 
@@ -613,6 +629,10 @@ What was changed so that the next sitting gives the answer:
 - **M4: inserting a hint.** luau-lsp's text edits are for the generated file and are dropped; so are tooltips and the link from a type to its definition.
 - **M4: an empty answer while the check is behind.** The request could instead wait for the check and be answered late, which would keep the hints on screen while typing. Not done: a request for text that never compiles would need its own end.
 - **M4: one whole-file answer per range.** luau-lsp ignores the range, and Mint does not keep the answer for the next chunk.
+- **M4: the hints of the real luau-lsp were not read one by one.** `lsp_hints_real` checks that each of the 29 hints stands where the same word is in the generated file; it does not judge the types luau-lsp infers (several are `: any`).
+- **M5: nothing was seen in Zed.** Z11 to Z18 are written and unrun. Everything the documents say about how Zed shows completion, signature help and hints was read in Zed's source and settings.
+- **M5: the cause of the missing trace file.** Not established. The server's start line, `prepare` keeping the trace, and item Z18 are there to establish it at the next sitting.
+- **M5: the Round 8 part of `zed-sitting.py expect` is not in the gate.** It needs the real luau-lsp and 35 s; it was run by hand.
 
 # Round 7.2 — the owner's second and third Zed sittings: Z09 step 3
 

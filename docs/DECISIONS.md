@@ -1932,3 +1932,43 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 
 **How to flip.** The filter is one function, `keep_item` in `crates/mint-cli/src/lsp/complete.rs`.
 
+
+## D155: Signature help goes through the same probe; the label stays Luau's (Round 8)
+
+**Question.** Is signature help part of Round 8, and in whose words is the signature shown?
+
+**Choice.** It is done in M3. `textDocument/signatureHelp` uses the probe of D153 (a marked copy of the buffer, the call found in the generated text) and passes luau-lsp's answer on unchanged; `signatures: []` becomes `null`. A method shows `self` as its first parameter: `function self:Heal(self: Hero, amount: number): ()`.
+
+**Reason.** The answer holds no position of the generated module, so nothing needs mapping, and the probe existed. Rewriting the label into Mint's words would need a parser for luau-lsp's text.
+
+**How to flip.** `Server::signature_help` in `crates/mint-cli/src/lsp/complete.rs`; the capability is announced in `server.rs` only when `luauLsp` and `bodyCompletion` are on.
+
+## D156: The second luau-lsp process is killed, not shut down (Round 8)
+
+**Question.** How does the process that answers completion and signature help end?
+
+**Choice.** It is killed when the server stops or its project is let go. Requests that wait are answered first, with Mint's own items or `null`, before the `shutdown` response.
+
+**Reason.** It holds nothing worth saving: it only reads copies of buffers. A `shutdown` and `exit` exchange would add a wait to every stop, and an editor that waits without limit for each request (Zed) needs the answers, not the process.
+
+**How to flip.** `Body::stop` in `crates/mint-cli/src/lsp/body.rs`.
+
+## D157: Inlay hints are luau-lsp's, placed by the map, and on by default (Round 8)
+
+**Question.** Which hints does a `.mint` file show, where, and who switches them?
+
+**Choice.** `textDocument/inlayHint` is answered from the luau-lsp process that checks types (D138). Mint's `workspace/configuration` answer switches luau-lsp's hint kinds on (all are off by default there). A hint is shown only where the same-word rule of D139 gives an exact place in the source; hints on lines Mint rewrote are dropped; a hint without kind 1 or 2 is dropped. The answer carries `position`, `label` as one string, `kind` and the padding; `textEdits`, `data`, `tooltip` and label locations are not passed on. Option `inlayHints`, a boolean, default `true`; with it off, nothing is announced and the request is answered `null`. While the buffer is not the checked text the answer is `[]`, and the editor is asked to refresh once luau-lsp has caught up, if it supports that.
+
+**Reason.** A hint in the wrong place states something false about the code, so the rule is the one diagnostics already use. On by default because the editor has its own switch (off by default in Zed) and a server that announces nothing cannot be switched on from the editor.
+
+**How to flip.** `settings()` and `place` in `crates/mint-cli/src/lsp/hints.rs`; the default in `Options::from_json` in `server.rs`.
+
+## D158: The server says at start which options it got and where its trace goes (Round 8)
+
+**Question.** The owner's Zed gave no trace file and nothing said why. How can a person tell whether the editor passed the setting?
+
+**Choice.** After `initialized` the server sends one `window/logMessage` of type Info: its version and pid, `initializationOptions` exactly as received (`none` when there were none), and the state of the trace (`off`, `written to <target> (<switch>)`, or `not started: cannot open the trace file ...` with the system's reason). `zed-sitting.py prepare` keeps a trace that was on.
+
+**Reason.** The editor's log is the one place a person can read without the trace working. One line per start is no noise. The cause on the owner's machine could not be established without a Zed; this line is what names it at the next sitting.
+
+**How to flip.** The `"initialized"` arm in `crates/mint-cli/src/lsp/server.rs`; `trace::state` in `trace.rs`.
