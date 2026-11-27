@@ -1347,6 +1347,28 @@ def check_sitting_trace() -> str:
             if at != len(wanted):
                 raise Failure(f"`mint lsp`, started with the options of {settings}, did not write the expected trace to {trace} "
                               f"(missing from {wanted[at]!r} on):\n" + "\n".join(lines))
+            # What a person reads in Zed's log (`dev: open language server logs`) when no file appears.
+            said = ran.stdout.decode("utf-8", "replace")
+            start = f"initializationOptions: {json.dumps(options, separators=(',', ':'))}. Trace: written to {trace} (initializationOptions.trace)."
+            if "window/logMessage" not in said or json.dumps(start)[1:-1] not in said:
+                raise Failure(f"`mint lsp` did not log at start which options it got and where the trace goes; expected {start!r} in:\n{said}")
+
+            # `prepare` replaces the project; the trace must stay on over it.
+            sitting = scratch / "sitting-project"
+
+            def sit(*words: str) -> str:
+                done = subprocess.run([sys.executable, str(script), *words, str(sitting)], capture_output=True, text=True,
+                                      env=dict(env, MINT_BIN=mint), timeout=300)
+                if done.returncode != 0 or "Traceback" in done.stdout + done.stderr:
+                    raise Failure(f"`zed-sitting.py {' '.join(words)}`: exit {done.returncode}:\n{done.stdout}{done.stderr}")
+                return done.stdout
+            if "trace: off" not in sit("prepare"):
+                raise Failure("`zed-sitting.py prepare` does not say that the trace is off")
+            sit("trace", "on")
+            kept = sitting / ".zed" / "settings.json"
+            before = kept.read_text(encoding="utf-8")
+            if "trace: on" not in sit("prepare") or not kept.is_file() or kept.read_text(encoding="utf-8") != before:
+                raise Failure("`zed-sitting.py prepare` after `trace on` lost the Zed settings that switch the trace on")
 
         run("off", 0, "removed")
         if settings.exists() or settings.parent.exists():
@@ -1361,7 +1383,8 @@ def check_sitting_trace() -> str:
     if not mint:
         return "SKIPPED: no mint binary (set MINT_BIN or build it); the settings `trace on` writes were not tried on the server"
     return (f"`zed-sitting.py trace on` sets lsp.{servers[0]}.initialization_options.trace in the project's Zed settings; "
-            "`mint lsp` started with those options wrote its trace; `trace off` removes the file; a settings file the script did not write is left alone")
+            "`mint lsp` started with those options wrote its trace and logged the options and the trace file at start; "
+            "`prepare` keeps the trace on; `trace off` removes the file; a settings file the script did not write is left alone")
 
 
 def check_docs() -> str:

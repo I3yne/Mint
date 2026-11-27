@@ -264,7 +264,7 @@ The trace is for the question "what did the editor send, and what did the server
 | `trace` in `initializationOptions` | the path of a file, or `stderr` | at `initialize` |
 | the environment variable `MINT_LSP_TRACE` | the same | when the server starts |
 
-The file is appended to, never emptied; with `stderr` each line starts with `mint lsp trace:`. A file that cannot be opened is said once on stderr and the server runs without a trace. Each line starts with the seconds since the trace began. What is written:
+The file is appended to, never emptied; with `stderr` each line starts with `mint lsp trace:`. A file that cannot be opened is said once on stderr and the server runs without a trace. Whether the trace is on is also in the editor's log: after `initialized` the server sends one `window/logMessage` of type Info, `mint lsp 0.1.0 started, pid 4711. initializationOptions: {...}. Trace: ...`, with the options exactly as the editor sent them (`none` when it sent none) and one of `off`, `written to <target> (<switch>)`, or `not started: cannot open the trace file <path> (<switch>): <reason>`. It answers "did my setting reach the server?" without the trace. Each line starts with the seconds since the trace began. What is written:
 
 - `initialize`: the editor's name and version, whether it can register file watchers, and the options it sent.
 - Every `didOpen`, `didChange`, `didSave` and `didClose`, with the number of documents of the project that are open, and whether the project was loaded by this `didOpen`.

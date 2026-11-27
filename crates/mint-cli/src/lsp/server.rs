@@ -275,6 +275,9 @@ pub struct Server {
     watch_registration: bool,
     /// The editor takes `workspace/inlayHint/refresh`.
     pub(super) hint_refresh: bool,
+    /// `initializationOptions` as the editor sent them, for the line logged
+    /// at start.
+    options_text: String,
     pub(super) documents: HashMap<String, Document>,
     pub(super) projects: BTreeMap<PathBuf, Project>,
     next_request: i64,
@@ -496,6 +499,7 @@ impl Server {
             snippets: false,
             watch_registration: false,
             hint_refresh: false,
+            options_text: String::new(),
             documents: HashMap::new(),
             projects: BTreeMap::new(),
             next_request: 0,
@@ -674,8 +678,9 @@ impl Server {
                     );
                 }
             }
-            // Answers to the two requests this server sends
-            // (`client/registerCapability`); nothing depends on them.
+            // Answers to the requests this server sends
+            // (`client/registerCapability`, `workspace/inlayHint/refresh`);
+            // nothing depends on them.
             Ok(Message::Response { .. }) => {}
         }
     }
@@ -785,6 +790,10 @@ impl Server {
             .as_bool()
             .unwrap_or(false);
         self.options = Options::from_json(params.get("initializationOptions"));
+        self.options_text = params
+            .get("initializationOptions")
+            .filter(|options| !options.is_null())
+            .map_or_else(|| "none".to_owned(), Value::to_string);
         if let Some(target) = &self.options.trace {
             trace::start(target, "initializationOptions.trace");
         }
@@ -855,6 +864,20 @@ impl Server {
         }
         match method {
             "initialized" => {
+                // One line for the editor's log, so that a person can see
+                // there which program runs, whether the editor passed its
+                // settings on, and where the trace is. Not through `log`:
+                // that keeps information out of the editor's log.
+                self.send(&rpc::notification(
+                    "window/logMessage",
+                    json!({"type": LOG_INFO, "message": format!(
+                        "mint lsp {} started, pid {}. initializationOptions: {}. Trace: {}.",
+                        env!("CARGO_PKG_VERSION"),
+                        std::process::id(),
+                        self.options_text,
+                        trace::state(),
+                    )}),
+                ));
                 trace!(
                     "initialized: {}",
                     if self.watch_registration {

@@ -547,7 +547,54 @@ The last three had no failing test at first. The unit test that now catches them
 **Not checked.** Anything in Zed (M5 writes the sitting items). The 10-second limit for a hint request that luau-lsp never answers: the code is the one hover uses and hover has the test. A replicated write on a real project. Hints on a large file: luau-lsp sends the whole file's hints for every range Zed asks for, and Zed asks per chunk of rows, so a long file costs one whole answer per chunk.
 
 ## R8 M5 Extension, docs and the Zed sitting
-(sub-checklist written when the milestone starts)
+
+- [x] M5.1 Snippets in the extension, the manifest check and the documents: done in M1 to M4 (`zed/snippets/mint.json`, `zed_check.py` `manifest`, `zed_snippets.rs`; `docs/ZED.md` Settings, Snippets, Signature help, Inlay hints, Limits; `docs/LSP.md` Completion, Signature help, Inlay hints). Checked again here: `zed_check.py` passes all 19 checks, `docs` among them.
+- [x] M5.2 Sitting items Z12 to Z18 in `docs/ZED.md`, each with action, expected observation and what to paste back; setup, report format and a results table in which every item is "not run in Zed".
+- [x] M5.3 `zed-sitting.py expect` prints what the server answers for Z12 to Z17; three sitting files (`Trainee`, `Mentor`, `Stamina`); `add Round8` / `remove Round8`.
+- [x] M5.4 Trace follow-up: the cause is not established; the server now says in the editor's log which options it got and where its trace goes; `prepare` keeps the trace on; two ways documented; sitting item Z18.
+- [x] M5.5 Checks, commit, push.
+
+### R8 M5 note
+
+**The sitting items.** Z11 (snippets, from M1) and Z12 to Z18 are in `docs/ZED.md` under "The Round 8 sitting". Z12 `@`; Z13 `extends` and `use`; Z14 members in a body and a free name; Z15 a half-typed member, an `if` without `then`, and another file broken (the outcome is "nothing", the limit decided in M0 and M3, and the item says so); Z16 signature help; Z17 inlay hints on, after an edit, and off in two ways; Z18 the trace. **None was run in Zed.** The expected lines are what `mint lsp` answered here to `zed-sitting.py expect` with luau-lsp 1.70.1:
+
+```
+Z12  2 items: client, server
+Z13  extends: Component, Mentor, System        use: Stamina
+Z14  where.  17 items: Abs, Angle, Ceil, Cross, Dot, Floor, FuzzyEq, Lerp, Magnitude, Max, Min, Sign, Unit, X, Y, Z, lerp
+     He      119 items, Heal among them; accepting `Heal` writes `Heal`
+Z15  `local reach = where.Mag` 17 items; `if where.` 17 items;
+     `where.` while BrokenOne.mint is in the project: 0 items; after it is removed: 17 items
+Z16  function self:Heal(self: Trainee, amount: number): ()   parameter at the cursor: amount: number
+     (the same with and without the closing bracket)
+Z17  local left[: number] = hp - amount / local far[: number] = where.Magnitude / Heal([amount: ]left)
+     after typing `local twice = far * 2`: a fourth hint `: number`
+     with "inlayHints": false: not announced, answer null
+```
+
+What the items say about Zed's side (the menu opens after a letter or a trigger character and may not after a space; Zed filters the list and adds snippets; `completions.words` is `fallback`; `auto_signature_help` is off, the key is `ctrl-i`; inlay hints are off until toggled) was read in Zed's `default.json` and source, not seen.
+
+**The trace (plan M5.3).** The question was whether Zed passes `initialization_options` from the project's `.zed/settings.json`. Read in Zed v1.29.3:
+
+- `zed_extension_api` 0.7.0 `LspSettings::for_worktree` asks the host for `lsp.<name>` with the worktree's id and an empty path (`crates/extension_api/src/settings.rs`).
+- The host answers from `ProjectSettings::get(location)` (`extension_host/src/wasm_host/wit/since_v0_8_0.rs`, `get_settings`), which is the settings as they apply at that worktree.
+- A project's settings file is applied to its worktree by `update_settings` (`project/src/project_settings.rs`) only if the worktree can be trusted; otherwise it is kept in `pending_local_settings` until it is.
+- A changed `initialization_options` makes Zed start a new server (`server_tree.rs`).
+
+So by the source the answer is yes, for a trusted worktree. **Why the owner's machine had no file is not established**, and it cannot be here without a Zed. Candidates, none confirmed: `prepare` run after `trace on` (it deleted `.zed/settings.json`; fixed, see below); a `mint` on PATH from before Round 7.2, which ignores the option silently; the worktree not trusted.
+
+What was changed so that the next sitting gives the answer:
+
+- **A start line in the editor's log.** After `initialized` the server sends one `window/logMessage` (Info): `mint lsp 0.1.0 started, pid N. initializationOptions: {...}. Trace: off | written to F (switch) | not started: cannot open the trace file F (switch): reason`. Zed keeps a server's log lines from its start (`log_store.rs`, the last 2,000) and shows them under `dev: open language server logs`, view `Server Logs`. A table in `docs/ZED.md` (Logs) says what each form of the line means. A trace file that cannot be opened was reported on stderr only; it is in this line now.
+- **`zed-sitting.py prepare` keeps the trace on** when it was on, and prints `trace: on, as before (file)` or `trace: off`.
+- **`trace on` prints both checks and the second way**, `env MINT_LSP_TRACE=... zeditor DIR`. That a language server gets Zed's environment was read, not tried.
+- Zed's `RPC Messages` view is documented as a way to see the traffic without the server's trace; it records only from the moment it is opened (`rpc_state` in `log_store.rs`).
+
+**Tests.** `lsp_trace.rs` 7 (two new: the start line with the option, with no options, with a file that cannot be opened; and with the variable). `zed_check.py` `sitting-trace` now also reads the start line from the server's output and runs `prepare` after `trace on`. `zed-sitting.py expect` ran whole here (exit 0, 2 min 19 s); its Round 8 part is not run by the gate, because it needs the real luau-lsp and takes 35 s; the same requests are covered by `lsp_completion`, `lsp_body`, `lsp_body_real`, `lsp_hints` and `lsp_hints_real`.
+
+**Also settled.** The editor's answer to `workspace/inlayHint/refresh` is ignored without a log line: `server.rs` `frame`, `Message::Response { .. } => {}` (an open point of M4; the comment there now names both requests). `lsp_hints` answers the refresh with `null` in every session.
+
+**Not checked.** Everything in Zed: Z11 to Z18. That the start line shows in `Server Logs` at Zed's default log level. The `MINT_LSP_TRACE` way through Zed's environment.
 
 ## R8 M6 Wrap-up
 (sub-checklist written when the milestone starts)

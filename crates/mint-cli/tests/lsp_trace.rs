@@ -281,3 +281,100 @@ fn a_trace_file_that_cannot_be_opened_does_not_stop_the_server() {
         client.log()
     );
 }
+
+/// The line the server logs to the editor when it starts (`window/logMessage`).
+fn start_line(client: &Client) -> String {
+    let lines: Vec<&str> = client
+        .notifications
+        .iter()
+        .filter(|note| note["method"] == "window/logMessage" && note["params"]["type"] == 3)
+        .filter_map(|note| note["params"]["message"].as_str())
+        .filter(|message| message.starts_with("mint lsp "))
+        .collect();
+    assert_eq!(lines.len(), 1, "one line at start: {lines:?}");
+    lines[0].to_owned()
+}
+
+/// The owner's Zed gave no trace file and nothing said why. The server now
+/// says in the editor's own log what it was given and where its trace goes,
+/// so that "the editor did not pass the setting" and "the file could not be
+/// opened" can be told apart without the trace.
+#[test]
+fn the_start_line_says_which_options_arrived_and_where_the_trace_goes() {
+    let project = project("trace-start-line");
+    let typed = project.path("TypeMismatch.mint");
+
+    // The trace is on through the option.
+    let trace = trace_file(&project);
+    let mut client = Client::start();
+    client.initialize(json!({}), options(Some(&trace)));
+    client.open(&typed, TYPED);
+    client.settle();
+    let line = start_line(&client);
+    assert!(
+        line.contains(&format!("pid {}.", client.pid())),
+        "the process is named: {line}"
+    );
+    assert!(
+        line.contains(&format!("\"trace\":{}", json!(trace.display().to_string()))),
+        "the options are shown as they arrived: {line}"
+    );
+    assert!(
+        line.ends_with(&format!(
+            "Trace: written to {} (initializationOptions.trace).",
+            trace.display()
+        )),
+        "{line}"
+    );
+    assert_eq!(client.shutdown(), 0);
+
+    // No options at all, which is what an editor sends that did not apply
+    // the user's settings.
+    let mut client = Client::start();
+    client.initialize(json!({}), serde_json::Value::Null);
+    client.open(&typed, TYPED);
+    client.settle();
+    let line = start_line(&client);
+    assert!(
+        line.ends_with("initializationOptions: none. Trace: off."),
+        "{line}"
+    );
+    assert_eq!(client.shutdown(), 0);
+
+    // A file that cannot be opened: the reason is in the line.
+    let nowhere = project.0.join("no-such-folder").join("trace.log");
+    let mut client = Client::start();
+    client.initialize(json!({}), options(Some(&nowhere)));
+    client.open(&typed, TYPED);
+    client.settle();
+    let line = start_line(&client);
+    assert!(
+        line.contains(&format!(
+            "Trace: not started: cannot open the trace file {} (initializationOptions.trace): ",
+            nowhere.display()
+        )),
+        "{line}"
+    );
+    assert_eq!(client.shutdown(), 0);
+}
+
+/// The variable is the other switch, and the line names it.
+#[test]
+fn the_start_line_names_the_variable_when_it_started_the_trace() {
+    let project = project("trace-start-variable");
+    let typed = project.path("TypeMismatch.mint");
+    let trace = trace_file(&project);
+    let mut client = Client::start_with(&[("MINT_LSP_TRACE", trace.to_str().unwrap())]);
+    client.initialize(json!({}), options(None));
+    client.open(&typed, TYPED);
+    client.settle();
+    let line = start_line(&client);
+    assert!(
+        line.ends_with(&format!(
+            "Trace: written to {} (MINT_LSP_TRACE).",
+            trace.display()
+        )),
+        "{line}"
+    );
+    assert_eq!(client.shutdown(), 0);
+}
