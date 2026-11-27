@@ -21,6 +21,9 @@ python3 scripts/gen-extension-grammar.py --check
 # The Zed extension (Round 7): grammar, queries, manifest. Needs
 # scripts/setup-zed-tools.sh once. A check whose tool is missing prints SKIP.
 python3 scripts/zed_check.py
+# The snippets of the Zed extension, expanded and passed through `mint check`
+# with the real luau-lsp (Round 8 M1). CI runs the same expansions with `mint build`.
+cargo test -j2 -p mint-cli --test zed_snippets -- --ignored
 after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 [[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }
 bash scripts/check-slice.sh

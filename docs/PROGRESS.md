@@ -1,7 +1,7 @@
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
-**Resume point:** R8 M1.1 (M0 closed, gate passed on the M0 commit). Draft snippets and templates were tried by hand; the list of what failed is in the M1 note once M1.2 is written.
+**Resume point:** R8 M2.1 (M1 is written and tested; its gate run is folded into the gate at the end of M2). Next: write the M2 sub-checklist, then `crates/mint-cli/src/lsp/complete.rs` with keyword and member completion.
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
 
@@ -262,11 +262,40 @@ Nothing here was run in Zed. Paths are in `zed-industries/zed`; line numbers are
 
 ## R8 M1 Snippets
 
-- [ ] M1.1 Upstream first: the compiler bug a snippet found (an empty `@bind` class generates Luau that luau-lsp rejects); fix, regression test, negative control.
-- [ ] M1.2 `zed/snippets/mint.json`: the legacy snippets in Zed's format, each checked against `docs/LANGUAGE.md`; `snippets` in `zed/extension.toml`.
-- [ ] M1.3 Test: every snippet parses by Zed's rules, expands with its defaults into a template, and the project compiles; on demand, `mint check` with the real luau-lsp.
-- [ ] M1.4 Manifest test and `scripts/zed_check.py` know the snippet file.
-- [ ] M1.5 Gate; commit; push.
+- [x] M1.1 Upstream first: the compiler bug a snippet found (an empty `@bind` class generates Luau that luau-lsp rejects); fix, regression test, negative control.
+- [x] M1.2 `zed/snippets/mint.json`: the legacy snippets in Zed's format, each checked against `docs/LANGUAGE.md`; `snippets` in `zed/extension.toml`.
+- [x] M1.3 Test: every snippet parses by Zed's rules, expands with its defaults into a template, and the project compiles; on demand, `mint check` with the real luau-lsp.
+- [x] M1.4 Manifest check in `scripts/zed_check.py` knows the snippet file; `docs/ZED.md` has the list and sitting item Z11.
+- [ ] M1.5 Gate; commit; push. (The gate runs once at the end of M2; the M1 commit ran the tests named below.)
+
+### R8 M1 note
+
+**A compiler bug found by a snippet, fixed first.** A `@client @bind(X)` class with nothing but `func _init()` generated, in a debug build,
+
+```
+    self.target = __mint_target
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
+```
+
+Luau reads the two statements as one call and rejects the module ("Ambiguous syntax: this looks like an argument list for a function call"). `mint build` does not see it, because Mint does not parse the Luau it writes; `mint check` with luau-lsp does. The arena example never hit it because its bind classes have a maid line in between. Fix: the assignment ends in `;` (`codegen.rs`). The unit test `binding_constructor_sets_typed_target_before_init` asserts the `;`; the two golden files `tests/fixtures/r5-binding-golden/*/View.luau` changed by that one character; `scripts/check-r5-binding.sh` passes. A scan of every generated file of the five examples and of the golden fixtures for "a line that starts with `(` after a line that ends in a name" found no second place (the other 72 hits end in a type or in `}`, which Luau does not continue into a call).
+Control: with the `;` removed, the unit test fails and the on-demand snippet test fails on "Bind replica".
+
+**Snippets.** 22 entries: the 21 prefixes of the legacy extension plus `var`. What changed from the legacy text, and why:
+
+| Snippet | Legacy text | Why it was wrong | Now |
+|---|---|---|---|
+| `struct` | default name `Stats` | `MINT0111` class name collides with a Roblox global | `DamageRecord`, field `amount` |
+| `match` | `case State.Idle then` | `MINT0811` invalid case list | `case State.Idle` |
+| `system` | `on Startup()` and `on Shutdown()`, no side | `MINT1403` Shutdown runs on the server only | `on Startup()` only; `shutdown` is its own snippet |
+| `class` and others | `${TM_FILENAME_BASE}` as the default name | Zed's parser has no variables and drops the whole snippet | a plain placeholder |
+| all | tab-indented bodies | the language is configured with spaces | four spaces |
+
+**Tests** (`crates/mint-cli/tests/zed_snippets.rs`, 5 that run everywhere, 1 that needs luau-lsp and runs in `scripts/check-all.sh`): the manifest lists the file and the file is named after the language; every body parses by Zed's snippet grammar (copied from Zed `v1.29.3` `crates/snippet/src/snippet.rs`), has a prefix of two or more characters that no other snippet has, tab stops 1..n, no tab character; every snippet has a template and compiles in it with `mint build`; controls: the three legacy bodies above fail with their codes, and `$TM_FILENAME_BASE`, `$name` and an unclosed `${1:` are rejected by the parser. With luau-lsp (`-- --ignored`, in the local gate): `mint check` on all 22, 22 pass with 1.70.1.
+
+**Scopes (plan M1 item 2).** Zed scopes a snippet file by language only (`snippet_scope_id`, the language name); there is no key for "inside a function" or "top level". Every snippet is offered everywhere in a `.mint` file. Noted as a limit in `docs/ZED.md`.
+
+**Not checked:** anything in Zed (Z11). Whether Zed's block auto-indent places a member snippet correctly when the cursor is already indented was read from the source, not seen.
 
 ## R8 M2 Mint-side completion
 (sub-checklist written when the milestone starts)

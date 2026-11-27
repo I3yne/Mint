@@ -1,6 +1,6 @@
 # Mint in Zed
 
-The Zed extension in [`zed/`](../zed) gives `.mint` files syntax highlighting, an outline, bracket matching and indentation, and connects Zed to the Mint language server (`mint lsp`) for diagnostics, hover and go-to-definition.
+The Zed extension in [`zed/`](../zed) gives `.mint` files syntax highlighting, an outline, bracket matching, indentation and snippets, and connects Zed to the Mint language server (`mint lsp`) for diagnostics, hover and go-to-definition.
 
 **Status: run in Zed 1.29.3 on Linux.** The owner installed it as a dev extension and went through the [sitting](#the-sitting-z01-to-z10) at the end of this page (Arch-based Linux, `mint` 0.1.0, luau-lsp 1.70.1). Nine of the ten items passed as written. The tenth (Z09) found a server bug; the Round 7.1 fix covered part of it, and the owner's second sitting found the rest (close the last Mint tab, break the project, open the tab again). That is fixed in Round 7.2, and the owner's third sitting (reported 2026-11-27) saw Z09 pass in all four steps. Not seen in Zed: the server's own trace, which produced no file on the owner's machine. Not run: any other Zed version, macOS, Windows. What was checked without Zed is under [What has been checked](#what-has-been-checked-and-how).
 
@@ -86,6 +86,38 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 
 The extension adds no setting of its own. What the server does with each key is in [LSP.md](LSP.md#options-initializationoptions). The path of luau-lsp is not a Zed setting: it is `analyzer` in the project's `mint.config` (without it, `luau-lsp` from the `PATH`). See [LSP.md](LSP.md#type-checking-luau-lsp).
 
+## Snippets
+
+Type a prefix in a `.mint` file and pick the entry from the completion menu; Tab moves to the next placeholder. Zed shows a snippet once two letters of its prefix are typed.
+
+| Prefix | Inserts |
+|---|---|
+| `class` | a class with `func _init()` (a whole file) |
+| `var` | a field: `var name: number = 0` |
+| `func` | a method |
+| `signal` | a signal |
+| `on` | a handler: `on Heartbeat(deltaTime: number)` |
+| `enum`, `struct`, `interface` | the declaration (each is a file of its own) |
+| `match` | `match value` with one `case` (inside a function) |
+| `remote` | `@remote static func` in a `@server` class (client to server) |
+| `remote-request` | `@remote(timeout = 10) static func` that returns a value |
+| `remote-client` | `@remote(to = all) static func` in a `@client` class (server to clients) |
+| `replicated-class` | a `@server @replicated(rate = 20)` class with one `@replicated var` (a whole file) |
+| `replicated-var` | a `@replicated var` |
+| `replicate` | `replicate(field)` |
+| `system` | a System with `on Startup()` (a whole file) |
+| `shutdown` | `on Shutdown()`; for a `@server` System |
+| `component` | a component with one `requires var` (a whole file) |
+| `use`, `implements` | the header line; it goes above `className` or directly below it |
+| `has` | an owned object with `delegates` |
+| `bind` | a `@client @bind(Class)` class (a whole file) |
+
+The remote, replication and `bind` snippets need `plugins = replication` in `mint.config`.
+
+The snippets are static text. Zed scopes a snippet file to a language and to nothing smaller, so every snippet is offered everywhere in a `.mint` file: `match` is offered outside a function, `class` inside one. The table says where each belongs. Zed's snippet format has no file-name variable (a snippet that uses one is dropped), so the class name is a placeholder to type over; the file must be named after it.
+
+Each snippet is tested without Zed (`crates/mint-cli/tests/zed_snippets.rs`): it must parse by the rules of Zed's snippet parser, and its text, with the default placeholder values, must compile in the place it is meant for. The same expansions pass `mint check` with luau-lsp 1.70.1; that test runs in the local gate (`scripts/check-all.sh`), not in CI, which has no luau-lsp. Three snippets of the legacy VS Code extension did not compile as written (`struct`, `match`, `system`) and are corrected here. Not seen in Zed yet: that the entries appear and expand with the right indentation ([Z11](#the-round-8-sitting-z11-onward)).
+
 ## Logs
 
 - `zed: open log` shows Zed's own log. Extension install errors and the "`mint` was not found" message go there.
@@ -112,7 +144,7 @@ The extension adds no setting of its own. What the server does with each key is 
 - **Indentation of `interface` members.** The extension indents the members of an `interface` like those of an `enum` or `struct`. Three files in this repository write them at the margin; Zed will indent new lines there.
 - **The grammar accepts more than the compiler.** The grammar does not know about line breaks, so some text the compiler rejects is highlighted without any red mark from the grammar (for example a parameter list split over two lines, or a `func` with `...`). The compiler's diagnostic still appears.
 - **After some broken lines the outline loses the next function.** After an unclosed string, a missing type, or a keyword with nothing after it, the following `func ... end` may be missing from the outline until the line is fixed.
-- **The legacy VS Code extension has features this one does not**: snippets, schema-driven completion, semantic field colours.
+- **The legacy VS Code extension has features this one does not**: schema-driven completion, semantic field colours.
 
 Limits of the server itself are in [LSP.md](LSP.md#limits).
 
@@ -124,6 +156,7 @@ Limits of the server itself are in [LSP.md](LSP.md#limits).
 | `tree-sitter-mint/src/` | the generated parser (`parser.c`) and the hand-written scanner (`scanner.c`). Committed, because Zed compiles these files and does not run the generator |
 | `tree-sitter-mint/test/` | grammar tests: `corpus/` (expected trees), `invalid/` (broken files); counts in the table of checks below |
 | `zed/extension.toml` | the extension manifest: id `mint`, the grammar's repository and commit, the language server `mint-lsp` |
+| `zed/snippets/mint.json` | the [snippets](#snippets); `extension.toml` lists the file |
 | `zed/languages/mint/` | `config.toml` and the queries: `highlights.scm`, `brackets.scm`, `indents.scm`, `outline.scm`, `overrides.scm` |
 | `zed/src/logic.rs` | which command to run and what to say when `mint` is missing; plain Rust, no dependencies |
 | `zed/src/lib.rs` | the part that talks to Zed (`zed_extension_api` 0.7.0) |
@@ -380,3 +413,26 @@ Hover: the second sitting reports it passing in three places; the third names th
 4. Z09 step 4, as the control: the `type checking is paused` entry, and no type error, in a Zed started on the broken project.
 
 Not verified in any Zed: the server's trace (`zed-sitting.py trace on` produced no file on the owner's machine), and with it the order of the messages Zed sends in Z09 step 3 (read from Zed's source, never recorded); whether Zed applies `initialization_options` from a project's `.zed/settings.json`; a broken file deleted while its tab is open; two unknown names in one file; the `type checking is paused` entry in Z10; indentation while typing; themes other than the one used; Zed versions other than 1.29.3; macOS and Windows.
+
+## The Round 8 sitting (Z11 onward)
+
+Items added in Round 8. The setup is the one of [the first sitting](#setup); run it again, because the dev extension must be rebuilt (`zed: install dev extension` again, or the "Rebuild" button on the extensions page) before new files in `zed/` take effect. **None of these items has been run in Zed.**
+
+**Z11 Snippets.** Make a new file `src/shared/Probe.mint` in the sitting project. Type `cl`.
+Expected: the completion menu has an entry `class` marked as a snippet ("A class with a constructor"). Accept it: the buffer holds
+
+```
+--!strict
+className Name
+
+func _init()
+    
+end
+```
+
+with `Name` selected. Type `Probe`, press Tab twice: the cursor is on the indented line inside `_init`. Then, on a new line below `end`, type `fu`, accept `func`, type `Run`, Tab, Tab, Tab: the cursor is on a line indented by four spaces between `func Run()` and `end`.
+Paste back: whether the two entries appeared, the buffer's text after both, and where the cursor stood after the last Tab. If no snippet entry appears: the lines of `zed: open log` that contain `snippet`.
+
+| Item | Status |
+|---|---|
+| Z11 Snippets appear and expand | not run in Zed |

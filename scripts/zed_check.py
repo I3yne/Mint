@@ -811,7 +811,7 @@ INDENT_KINDS = ["method_declaration", "handler_declaration", "if_statement", "fo
 # docs/src/extensions/{developing-extensions,languages}.md at the commit in
 # docs/ZED.md. An unknown key is a typo until it is added here on purpose.
 MANIFEST_KEYS = {"id", "name", "version", "schema_version", "authors", "description", "repository",
-                 "grammars", "language_servers", "lib"}
+                 "grammars", "language_servers", "lib", "snippets"}
 MANIFEST_REQUIRED = ["id", "name", "version", "schema_version", "authors", "description", "repository"]
 GRAMMAR_KEYS = {"repository", "rev", "path"}
 LANGUAGE_SERVER_KEYS = {"name", "languages", "language_ids"}
@@ -927,6 +927,25 @@ def check_manifest() -> str:
             elif line.startswith(b"  "):
                 spaces += 1
     need(config.get("hard_tabs", False) == (tabs > spaces), f"config.toml: hard_tabs must follow the repository's files ({tabs} tab-indented lines, {spaces} space-indented)")
+
+    # Snippets (ExtensionSnippets in crates/extension/src/extension_manifest.rs: one path or a list).
+    # Zed takes the language from the file's name: `<language name in lower case>.json`.
+    # The bodies are tested by crates/mint-cli/tests/zed_snippets.rs.
+    snippets = manifest.get("snippets")
+    need(snippets == ["./snippets/mint.json"], 'extension.toml: snippets must be ["./snippets/mint.json"]')
+    for entry in snippets if isinstance(snippets, list) else []:
+        path = ZED / entry
+        need(path.is_file(), f"extension.toml: the snippet file {entry} does not exist")
+        need(path.stem == str(config.get("name", "")).lower(),
+             f"{entry}: Zed reads it for the language `{path.stem}`; config.toml names `{config.get('name')}`")
+        if path.is_file():
+            try:
+                entries = json.loads(path.read_text(encoding="utf-8"))
+                need(isinstance(entries, dict) and bool(entries), f"{entry}: must be a non-empty JSON object")
+            except json.JSONDecodeError as error:
+                need(False, f"{entry}: not JSON ({error})")
+    on_disk = sorted(str(path.relative_to(ZED)) for path in (ZED / "snippets").glob("*")) if (ZED / "snippets").is_dir() else []
+    need(on_disk == ["snippets/mint.json"], f"zed/snippets holds {on_disk}; only snippets/mint.json is listed in extension.toml")
 
     # The Rust side and the manifest agree.
     cargo = tomllib.loads((ZED / "Cargo.toml").read_text(encoding="utf-8"))

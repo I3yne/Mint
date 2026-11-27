@@ -1,0 +1,213 @@
+{
+  "Class": {
+    "prefix": "class",
+    "description": "A class with a constructor",
+    "body": [
+      "--!strict",
+      "className ${1:Name}",
+      "",
+      "func _init(${2})",
+      "    $0",
+      "end"
+    ]
+  },
+  "Field": {
+    "prefix": "var",
+    "description": "A field with a type and a default value",
+    "body": [
+      "var ${1:name}: ${2:number} = ${3:0}"
+    ]
+  },
+  "Function": {
+    "prefix": "func",
+    "description": "A method",
+    "body": [
+      "func ${1:Name}(${2})${3}",
+      "    $0",
+      "end"
+    ]
+  },
+  "Signal": {
+    "prefix": "signal",
+    "description": "A signal; fire it with Name:Fire(...)",
+    "body": [
+      "signal ${1:Changed}(${2:value: number})"
+    ]
+  },
+  "Event handler": {
+    "prefix": "on",
+    "description": "A handler for a signal of this class or a scheduled event",
+    "body": [
+      "on ${1:Heartbeat}(${2:deltaTime: number})",
+      "    $0",
+      "end"
+    ]
+  },
+  "Enum": {
+    "prefix": "enum",
+    "description": "An enum; it is a file of its own",
+    "body": [
+      "enum ${1:State}",
+      "    ${2:Idle}",
+      "    ${3:Running}",
+      "end"
+    ]
+  },
+  "Struct": {
+    "prefix": "struct",
+    "description": "A struct; it is a file of its own",
+    "body": [
+      "struct ${1:DamageRecord}",
+      "    ${2:amount}: ${3:number} = ${4:10}",
+      "end"
+    ]
+  },
+  "Match": {
+    "prefix": "match",
+    "description": "Match a value against cases, inside a function",
+    "body": [
+      "match ${1:value}",
+      "case ${2:State.Idle}",
+      "    $0",
+      "end"
+    ]
+  },
+  "Remote (client to server)": {
+    "prefix": "remote",
+    "description": "Client-to-server remote in a @server class: the client stub omits `player`",
+    "body": [
+      "@remote",
+      "static func ${1:Name}(player: Player, ${2:value}: ${3:string})",
+      "    $0",
+      "end"
+    ]
+  },
+  "Remote request": {
+    "prefix": "remote-request",
+    "description": "Request and response remote: the stub returns T? (nil on timeout or error)",
+    "body": [
+      "@remote(timeout = ${1:10})",
+      "static func ${2:GetPrice}(player: Player, ${3:id}: ${4:string}): ${5:number}",
+      "    return ${6:0}",
+      "end"
+    ]
+  },
+  "Remote to clients": {
+    "prefix": "remote-client",
+    "description": "Server-to-client remote in a @client class, sent to every player",
+    "body": [
+      "@remote(to = ${1|all,except|})",
+      "static func ${2:Announce}(${3:text}: ${4:string})",
+      "    $0",
+      "end"
+    ]
+  },
+  "Replicated class": {
+    "prefix": "replicated-class",
+    "description": "Server class whose fields replicate to every client (rate in Hz)",
+    "body": [
+      "--!strict",
+      "@server",
+      "@replicated(rate = ${1:20})",
+      "className ${2:Name}",
+      "",
+      "@replicated var ${3:hp}: number = ${4:100}",
+      "",
+      "func _init(${5})",
+      "    $0",
+      "end"
+    ]
+  },
+  "Replicated field": {
+    "prefix": "replicated-var",
+    "description": "A replicated field: the server writes it, clients get a read-only copy",
+    "body": [
+      "@replicated var ${1:name}: ${2:number} = ${3:0}"
+    ]
+  },
+  "Mark replicated": {
+    "prefix": "replicate",
+    "description": "Mark a replicated field as changed when the compiler cannot see the write",
+    "body": [
+      "replicate(${1:field})"
+    ]
+  },
+  "System": {
+    "prefix": "system",
+    "description": "A System: one module, started with the game",
+    "body": [
+      "--!strict",
+      "extends System",
+      "className ${1:Name}",
+      "",
+      "on Startup()",
+      "    $0",
+      "end"
+    ]
+  },
+  "Component": {
+    "prefix": "component",
+    "description": "A reusable component that needs a field of its host",
+    "body": [
+      "extends Component",
+      "className ${1:ComponentName}",
+      "requires var ${2:hp}: ${3:number}",
+      "",
+      "func ${4:Apply}()",
+      "    $0",
+      "end"
+    ]
+  },
+  "Use component": {
+    "prefix": "use",
+    "description": "Compose a component into this class (a header line)",
+    "body": [
+      "use ${1:ComponentName}"
+    ]
+  },
+  "Owned object": {
+    "prefix": "has",
+    "description": "Own an object and forward some of its methods",
+    "body": [
+      "has ${1:inventory} := ${2:Inventory}.new() delegates ${3:Add}"
+    ]
+  },
+  "Interface": {
+    "prefix": "interface",
+    "description": "An interface; it is a file of its own",
+    "body": [
+      "interface ${1:Contract}",
+      "func ${2:Method}(${3}): ${4:boolean}",
+      "end"
+    ]
+  },
+  "Implement interface": {
+    "prefix": "implements",
+    "description": "Say that this class implements an interface (a header line)",
+    "body": [
+      "implements ${1:Contract}"
+    ]
+  },
+  "Bind replica": {
+    "prefix": "bind",
+    "description": "A client class with one instance for each replica of a server class",
+    "body": [
+      "@client",
+      "@bind(${1:Enemy})",
+      "className ${2:EnemyView}",
+      "",
+      "func _init()",
+      "    $0",
+      "end"
+    ]
+  },
+  "Shutdown handler": {
+    "prefix": "shutdown",
+    "description": "Runs when the server shuts down (in a @server System)",
+    "body": [
+      "on Shutdown()",
+      "    $0",
+      "end"
+    ]
+  }
+}
