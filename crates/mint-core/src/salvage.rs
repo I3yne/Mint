@@ -18,7 +18,7 @@ use crate::{
 
 /// Split a parameter list by top-level commas, keeping nested generics, function
 /// types and table types intact (`{number}` and `(number) -> string` stay whole).
-fn split_top_level(text: &str) -> Vec<&str> {
+pub(crate) fn split_top_level(text: &str) -> Vec<&str> {
     let mut result = Vec::new();
     let (mut depth, mut start, mut i) = (0i32, 0usize, 0usize);
     let mut quote: Option<u8> = None;
@@ -82,7 +82,7 @@ fn parameters(text: &str) -> Vec<Parameter> {
 
 /// Grab a balanced `( ... )` body starting at `open`, or everything that follows
 /// when the closing parenthesis has not been typed yet.
-fn paren_group(line: &str, open: usize) -> &str {
+pub(crate) fn paren_group(line: &str, open: usize) -> &str {
     let rest = &line[open + 1..];
     let mut depth = 1i32;
     for (index, c) in rest.char_indices() {
@@ -344,7 +344,7 @@ fn tags(value: &str) -> Vec<String> {
 
 /// The line without its leading `@annotation` or `@annotation(...)` words,
 /// and the names of those annotations.
-fn strip_annotations(line: &str) -> (&str, Vec<String>) {
+pub(crate) fn strip_annotations(line: &str) -> (&str, Vec<String>) {
     let mut rest = line.trim_start();
     let mut names = Vec::new();
     while let Some(after) = rest.strip_prefix('@') {
@@ -417,10 +417,18 @@ fn code_words(line: &str) -> Vec<&str> {
 /// How many blocks the line opens, minus how many it closes. Words are
 /// counted whole and outside strings, so `doubled` is not a `do`. An `if`
 /// opens a block only as a statement: `local x = if a then b else c` has no
-/// `end`.
-fn block_delta(line: &str) -> i32 {
+/// `end`. A `match` statement (the first word of its line, followed by the
+/// value) has an `end` of its own; `string.match(...)` and a variable named
+/// `match` do not.
+pub(crate) fn block_delta(line: &str) -> i32 {
     let mut delta = 0;
     let mut previous = "";
+    let trimmed = line.trim_start();
+    if trimmed.strip_prefix("match").is_some_and(|rest| {
+        rest.starts_with([' ', '\t']) && !rest.trim_start().starts_with(['=', ',', '.', ':', '('])
+    }) {
+        delta += 1;
+    }
     for word in code_words(line) {
         match word {
             "function" | "do" | "repeat" => delta += 1,
@@ -444,6 +452,27 @@ mod tests {
     use super::*;
     fn shared() -> Side {
         Side::Shared
+    }
+    #[test]
+    fn a_match_statement_does_not_end_the_function_it_is_in() {
+        // Before Round 8 the `end` of a `match` closed the function for this
+        // index: the lines after it were read as declarations of the class.
+        let source = "className Probe\n\
+                      func Check(value: State)\n\
+                      \x20   match value\n\
+                      \x20   case State.Idle\n\
+                      \x20       print(1)\n\
+                      \x20   end\n\
+                      \x20   var notAField: number = 1\n\
+                      end\n\
+                      var after: number = 2\n";
+        let schema = parse_schema(source, "Probe.mint", shared());
+        let fields: Vec<_> = schema.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(fields, ["after"]);
+        assert_eq!(block_delta("match value"), 1);
+        assert_eq!(block_delta("local match = 1"), 0);
+        assert_eq!(block_delta("match = 2"), 0);
+        assert_eq!(block_delta("local a = string.match(s, p)"), 0);
     }
     #[test]
     fn keeps_every_member_in_any_order() {

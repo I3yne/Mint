@@ -14,7 +14,9 @@ It works at compile time only. It does not run your game and does not need Roblo
 | Go to definition: class names, `Class.member`, `self.member`, members of the class and its parents | Mint | Across files. Works without luau-lsp and while a file has errors. |
 | Go to definition: locals and parameters | luau-lsp, through Mint | Inside function bodies only. |
 | Document symbols (outline) | Mint | The class, its fields, funcs and signals. Works while a file has errors. |
-| Completion, rename, references, formatting, code actions | nobody | Not implemented. |
+| Completion: annotations, declaration keywords, names after `extends`, `use`, `implements`, `has`, `delegates`, `on`, `override func`, `service` | Mint | From the position, on unsaved text, while the project has errors. See "Completion". |
+| Completion inside expressions (members after `.` and `:`, locals, types) | nobody | Not implemented yet. |
+| Rename, references, formatting, code actions | nobody | Not implemented. |
 
 Mint does not check types. Type checking is luau-lsp's job, on the Luau that Mint generates; Mint maps the results back to your `.mint` text.
 
@@ -131,6 +133,36 @@ Each of these is reported once per session with a `window/showMessage`, and Mint
 | luau-lsp exits unexpectedly | Restarted after 0.2 s, then 0.4 s; logged, not shown. The third exit within a minute stops the restarts, with one warning. |
 | luau-lsp does not answer a hover or definition request within 10 s | The request is answered with nothing. |
 
+## Completion
+
+Mint completes what its own index knows for certain, and nothing else. An item is offered only where the compiler accepts it: `@replicated` is not offered in a class that is not `@server`, `use` lists components and not classes, `Shutdown` is not offered to a client class. Where the server cannot tell what the position is, it offers nothing, and the editor falls back to whatever it does by itself (Zed: words from the buffer).
+
+It does not wait for a check and does not need the project to compile. The text is the editor's buffers for open files and the last checked text for the others; in a project that has not parsed since the server started, the files on disk.
+
+| Where the cursor is | What is offered |
+|---|---|
+| After `@` | `server`, `client`, and the annotations of the enabled plugins that fit this class: `replicated`, `bind`, `ready`, `remote` (in a client class, `remote(to = all)`). |
+| After `@bind(` | Server classes that replicate something. |
+| Start of a line in the class header | The header keywords that are not there yet and fit the class: `extends`, `className`, `use`, `implements`, `service`, `tags`, `dynamic tags`, `tracked tags`, `pooled`; in an empty file also `enum`, `struct`, `interface`. |
+| Start of a line between members | `var`, `private`, `static`, `reactive`, `func`, `signal`, `on`, `has`, and `override` or `requires` where they apply. |
+| After `private`, `static`, `reactive`, or an annotation | The words that may follow, in the order the compiler accepts. |
+| After `extends` | Classes this class can inherit from, and `System`, `Component`. |
+| After `use` | Components. After `implements`: interfaces. Both continue after a comma. |
+| After `className` | The file's name, if no other class has it. |
+| After `service` | Roblox services that exist on the class's side; continues after a comma. |
+| After `on` | The signals of the class and its parents, then the scheduled events of the class's side that have no handler yet. Inserted with the parameters: `Heartbeat(deltaTime: number)`. |
+| After `override func` | The parent's public methods that are not overridden yet, with their signature. |
+| After `has name :=` | Classes this class can own. After `has name := Class.new(...) delegates`: that class's public methods; continues after a comma. |
+| Start of a statement in a function body | `local`, `if`, `for`, `while`, `repeat`. |
+
+Nothing is offered: in a comment or a string; when text follows the cursor on its line; in `enum`, `struct` and `interface` files; for types and values (`var a: `, `local b = `); and in a class whose header contradicts itself (two sides, one annotation twice).
+
+Names are matched as written: `use`, `implements` and `has` take the name after `className`, which need not be the file's name.
+
+Each item replaces the word being typed, from its first letter to the cursor, with plain text. There are no placeholders and no edits elsewhere in the file. The list is complete for the position (`isIncomplete: false`), in the order it should be shown (`sortText`). `@` is the one trigger character; for the rest, editors ask as letters are typed.
+
+The rules were found by compiling, and a test keeps them honest: it puts the cursor before every line of every file of a 22-file project, with 43 different line beginnings, accepts every item that is offered, finishes the declaration, and compiles the project (`crates/mint-core/tests/complete_properties.rs`; about 4,500 compiles). Two errors are allowed there, because they are about what the user writes next and not about the item: a class that `implements` an interface must still write its methods, and a host that `use`s a component must still provide what it requires.
+
 ## Limits
 
 - **Positions that do not map are answered with nothing.** Hover and luau-lsp definitions work where the text of a function body went into the generated Luau unchanged. On declaration lines (`var`, `func` signatures, `signal`, annotations, the class header) hover answers nothing, because those lines are rewritten. One exception: the name of a parameter on a `func` line is found in the generated signature by its name, and hover answers for it. A parameter with a default value is not (the generated signature gives it another name), nor is the function's name or a type on that line.
@@ -191,7 +223,7 @@ With the [trace](#trace) switched on it also appends to the trace file you named
 
 For people writing a client configuration or debugging a session.
 
-**Requests answered:** `initialize`, `shutdown`, `textDocument/hover`, `textDocument/definition`, `textDocument/documentSymbol`. Any other request gets `MethodNotFound` (-32601). A request before `initialize` gets `ServerNotInitialized` (-32002); after `shutdown`, `InvalidRequest` (-32600).
+**Requests answered:** `initialize`, `shutdown`, `textDocument/hover`, `textDocument/definition`, `textDocument/documentSymbol`, `textDocument/completion` (always a `CompletionList`; an empty one when there is nothing to offer). Any other request gets `MethodNotFound` (-32601). A request before `initialize` gets `ServerNotInitialized` (-32002); after `shutdown`, `InvalidRequest` (-32600).
 
 **Notifications handled:** `initialized`, `exit`, `textDocument/didOpen`, `textDocument/didChange` (incremental or whole-document), `textDocument/didSave`, `textDocument/didClose`, `workspace/didChangeWatchedFiles`, `$/cancelRequest`. Others are ignored.
 

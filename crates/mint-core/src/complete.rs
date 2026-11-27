@@ -1,0 +1,1912 @@
+//! Completion from what Mint itself knows (Round 8, M2).
+//!
+//! The answer is computed from the position, never from a word list: the
+//! lines above the cursor say whether it stands in the header of a class
+//! file, between two members, or in a function body, and the words before it
+//! on its line say what may come next. Where that cannot be told, the answer
+//! is `None` and the editor shows nothing from Mint.
+//!
+//! **The rule of this module: an item is offered only where the compiler
+//! accepts it.** Every condition below was first observed by compiling (the
+//! notes are in `docs/PROGRESS.md`, "R8 M2"), and
+//! `tests/complete_properties.rs` accepts every offered item, at every line
+//! of every file of a project, and compiles the result. A condition that is
+//! too strict costs a missing item. A condition that is too loose fails that
+//! test.
+//!
+//! The index is lexical ([`crate::salvage`] and the scan below), so it works
+//! on a buffer that does not compile.
+use crate::{
+    config::{Side, valid_identifier},
+    plugins::PluginSet,
+    salvage,
+    schema::{ClassSchema, MethodKind, Parameter},
+};
+use std::collections::{BTreeSet, HashSet};
+
+/// What kind of thing an item is. The server maps it to an LSP kind; the
+/// property test uses it to know how to finish the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemKind {
+    /// A word of the language: `var`, `extends`, `local`.
+    Keyword,
+    /// An annotation that is a line of the class header (`@server`).
+    ClassAnnotation,
+    /// An annotation of the declaration that follows it (`@ready`).
+    MemberAnnotation,
+    Class,
+    Component,
+    Interface,
+    /// A scheduled event or phase: `Heartbeat`, `Startup`.
+    Event,
+    Signal,
+    Method,
+    /// A Roblox service after `service`.
+    Service,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub label: String,
+    /// The text that replaces the typed word. Plain text, no placeholders.
+    pub insert: String,
+    pub kind: ItemKind,
+    /// One short line for the menu.
+    pub detail: String,
+}
+
+/// The items for a position, and where the word they replace starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// Column (1-based, in characters) of the first character of the word
+    /// being typed; the cursor's column when no word has been started.
+    pub start: usize,
+    pub items: Vec<Item>,
+}
+
+/// One `.mint` file of the project other than the one being edited.
+#[derive(Clone, Copy, Debug)]
+pub struct File<'a> {
+    /// The file name without `.mint`.
+    pub stem: &'a str,
+    pub text: &'a str,
+}
+
+pub struct Request<'a> {
+    /// The buffer, with `\n` line ends.
+    pub text: &'a str,
+    /// The file name of the buffer without `.mint`.
+    pub stem: &'a str,
+    /// 1-based line and column (in characters) of the cursor.
+    pub line: usize,
+    pub column: usize,
+    /// `defaultSide` of `mint.config`.
+    pub default_side: Option<Side>,
+    /// Every other `.mint` file of the project.
+    pub files: &'a [File<'a>],
+    /// The enabled plugins: they own `@remote`, `@replicated`, `@bind`.
+    pub plugins: &'a PluginSet,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileKind {
+    Class,
+    System,
+    Component,
+    Interface,
+    Enum,
+    Struct,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LineClass {
+    /// Empty, or only a comment.
+    Blank,
+    Header,
+    Member,
+    Body,
+}
+
+/// What is known before a line, and what the line turned out to be.
+#[derive(Clone, Debug)]
+struct LineState {
+    /// Open blocks before the line: 0 between members.
+    depth: i32,
+    /// Every line above is a header line.
+    headers_open: bool,
+    /// Annotations on lines of their own directly above, waiting for a
+    /// declaration.
+    pending: Vec<String>,
+    /// `@remote(...)` is among them: it has arguments.
+    pending_remote_to: bool,
+    /// Open `(`, `{` and `[` in the function body so far.
+    brackets: i32,
+    /// The code of the nearest line above that has any.
+    previous: String,
+    class: LineClass,
+    /// A header line below the first member, where the compiler rejects it
+    /// (MINT0102). A member typed above it would put it there.
+    late_header: bool,
+}
+
+/// One `has field := Class.new(...) delegates A, B`.
+#[derive(Clone, Debug)]
+struct Owned {
+    field: String,
+    class: String,
+    delegates: Vec<String>,
+}
+
+/// One file, as far as its text tells without compiling.
+struct Summary<'a> {
+    stem: &'a str,
+    /// The name the file declares: `className`, or the name after
+    /// `interface`, `enum`, `struct`.
+    declared: Option<String>,
+    kind: FileKind,
+    side: Side,
+    explicit_side: bool,
+    parent: String,
+    /// Header keywords present.
+    keys: BTreeSet<&'static str>,
+    uses: Vec<String>,
+    /// Class annotations other than the side.
+    annotations: Vec<String>,
+    /// Annotations on members.
+    member_annotations: BTreeSet<String>,
+    replicated_fields: Vec<String>,
+    owned: Vec<Owned>,
+    /// Names after `requires var` and `requires func`.
+    requires: Vec<String>,
+    schema: ClassSchema,
+    words: HashSet<&'a str>,
+    lines: Vec<LineState>,
+    /// Lines that are not blank.
+    significant: usize,
+    /// The header says the same thing twice (two sides, one class
+    /// annotation twice): the compiler rejects the file whatever follows.
+    contradiction: bool,
+}
+
+impl Summary<'_> {
+    fn name(&self) -> &str {
+        self.declared.as_deref().unwrap_or(self.stem)
+    }
+
+    /// Fields, methods, signals, owned fields and what they forward, and the
+    /// change signal of each reactive field.
+    fn own_members(&self) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for field in &self.schema.fields {
+            names.insert(field.name.clone());
+            if field.reactive {
+                names.insert(format!("{}Changed", field.name));
+            }
+        }
+        names.extend(self.schema.methods.iter().map(|method| method.name.clone()));
+        names.extend(self.schema.signals.iter().map(|signal| signal.name.clone()));
+        for owned in &self.owned {
+            names.insert(owned.field.clone());
+            names.extend(owned.delegates.iter().cloned());
+        }
+        names
+    }
+}
+
+/// The line without its comment. Like the lenient index, a `--` inside a
+/// string ends the line here too; the cost is a context that is not found.
+fn code(raw: &str) -> &str {
+    match raw.find("--") {
+        Some(at) => &raw[..at],
+        None => raw,
+    }
+    .trim()
+}
+
+fn words(text: &str) -> HashSet<&str> {
+    let mut found = HashSet::new();
+    let mut start = None;
+    for (at, ch) in text.char_indices() {
+        let is_word = ch.is_alphanumeric() || ch == '_';
+        match (start, is_word) {
+            (None, true) => start = Some(at),
+            (Some(from), false) => {
+                found.insert(&text[from..at]);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(from) = start {
+        found.insert(&text[from..]);
+    }
+    found
+}
+
+/// Names of a comma-separated list after a keyword.
+fn name_list(rest: &str) -> Vec<String> {
+    rest.split(',')
+        .map(|name| name.trim().trim_matches(['"', '\'']).to_owned())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// `(`, `{`, `[` opened minus closed, outside strings.
+fn bracket_delta(line: &str) -> i32 {
+    let mut delta = 0;
+    let mut quote = None;
+    let mut chars = line.chars();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(_) if ch == '\\' => {
+                chars.next();
+            }
+            Some(open) if ch == open => quote = None,
+            Some(_) => {}
+            None => match ch {
+                '"' | '\'' | '`' => quote = Some(ch),
+                '(' | '{' | '[' => delta += 1,
+                ')' | '}' | ']' => delta -= 1,
+                _ => {}
+            },
+        }
+    }
+    delta
+}
+
+/// `has field := Class.new(...) delegates A, B`, as far as it is written.
+fn owned(rest: &str) -> Option<Owned> {
+    let rest = rest.strip_prefix("has")?;
+    if !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let (field, value) = rest.split_once(":=")?;
+    let field = field.trim();
+    if !valid_identifier(field) {
+        return None;
+    }
+    let value = value.trim();
+    let class: String = value
+        .chars()
+        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+        .collect();
+    let class = if value[class.len()..].starts_with(".new(") {
+        class
+    } else {
+        String::new()
+    };
+    let delegates = match value.rfind(" delegates") {
+        Some(at) => name_list(&value[at + " delegates".len()..]),
+        None => vec![],
+    };
+    Some(Owned {
+        field: field.to_owned(),
+        class,
+        delegates,
+    })
+}
+
+fn summarise<'a>(
+    text: &'a str,
+    stem: &'a str,
+    default_side: Option<Side>,
+    plugins: &PluginSet,
+) -> Summary<'a> {
+    let mut summary = Summary {
+        stem,
+        declared: None,
+        kind: FileKind::Class,
+        side: default_side.unwrap_or(Side::Shared),
+        explicit_side: false,
+        parent: String::new(),
+        keys: BTreeSet::new(),
+        uses: vec![],
+        annotations: vec![],
+        member_annotations: BTreeSet::new(),
+        replicated_fields: vec![],
+        owned: vec![],
+        requires: vec![],
+        schema: salvage::parse_schema(
+            text,
+            &format!("{stem}.mint"),
+            default_side.unwrap_or(Side::Shared),
+        ),
+        words: words(text),
+        lines: vec![],
+        significant: 0,
+        contradiction: false,
+    };
+    let mut depth = 0i32;
+    let mut headers_open = true;
+    let mut pending: Vec<String> = vec![];
+    let mut pending_remote_to = false;
+    let mut brackets = 0i32;
+    let mut previous = String::new();
+    // `enum`, `struct` and `interface` files have no members this module
+    // knows: every line after the first is treated as a body.
+    let mut special = false;
+    for raw in text.split('\n') {
+        let line = code(raw);
+        summary.lines.push(LineState {
+            depth,
+            headers_open,
+            pending: pending.clone(),
+            pending_remote_to,
+            brackets,
+            previous: previous.clone(),
+            class: LineClass::Blank,
+            late_header: false,
+        });
+        if line.is_empty() {
+            continue;
+        }
+        summary.significant += 1;
+        previous = line.to_owned();
+        let index = summary.lines.len() - 1;
+        if special || depth > 0 {
+            summary.lines[index].class = LineClass::Body;
+            depth = (depth + salvage::block_delta(line)).max(0);
+            brackets = if depth == 0 {
+                0
+            } else {
+                (brackets + bracket_delta(line)).max(0)
+            };
+            pending.clear();
+            pending_remote_to = false;
+            continue;
+        }
+        let (rest, annotations) = salvage::strip_annotations(line);
+        if headers_open {
+            if let Some(first) = annotations.first() {
+                // parser.rs: a class annotation, or one that may stand in
+                // the header when no declaration follows on its line.
+                let side = matches!(first.as_str(), "server" | "client");
+                let claims = side
+                    || plugins.annotation(first).is_some_and(|annotation| {
+                        annotation.target == "class" || (annotation.class_header && rest.is_empty())
+                    });
+                if claims {
+                    summary.lines[index].class = LineClass::Header;
+                    if side {
+                        summary.contradiction |= summary.explicit_side;
+                        summary.side = if first == "server" {
+                            Side::Server
+                        } else {
+                            Side::Client
+                        };
+                        summary.explicit_side = true;
+                    } else {
+                        summary.contradiction |= summary.annotations.contains(first);
+                        summary.annotations.push(first.clone());
+                    }
+                    continue;
+                }
+                headers_open = false;
+            } else {
+                let mut parts = line.splitn(2, [' ', '\t']);
+                let first = parts.next().unwrap_or("");
+                let value = parts.next().unwrap_or("").trim();
+                let second = value.split([' ', '\t', ',']).next().unwrap_or("");
+                if matches!(first, "enum" | "struct" | "interface")
+                    && summary.keys.is_empty()
+                    && !summary.explicit_side
+                {
+                    summary.kind = match first {
+                        "enum" => FileKind::Enum,
+                        "struct" => FileKind::Struct,
+                        _ => FileKind::Interface,
+                    };
+                    if valid_identifier(second) {
+                        summary.declared = Some(second.to_owned());
+                    }
+                    summary.lines[index].class = LineClass::Body;
+                    special = true;
+                    headers_open = false;
+                    continue;
+                }
+                let key: Option<&'static str> = match first {
+                    "extends" | "use"
+                        if value.is_empty()
+                            || valid_identifier(second)
+                            || value.starts_with(['"', '\'']) =>
+                    {
+                        Some(if first == "extends" { "extends" } else { "use" })
+                    }
+                    "className" | "name" if value.is_empty() || valid_identifier(second) => {
+                        Some("className")
+                    }
+                    "tags" if value.is_empty() || valid_identifier(second) => Some("tags"),
+                    "service" if value.is_empty() || valid_identifier(second) => Some("service"),
+                    "implements" if value.is_empty() || valid_identifier(second) => {
+                        Some("implements")
+                    }
+                    "pooled" if value.is_empty() || second.parse::<usize>().is_ok() => {
+                        Some("pooled")
+                    }
+                    "dynamic" if second == "tags" => Some("dynamic tags"),
+                    "tracked" if second == "tags" => Some("tracked tags"),
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    summary.lines[index].class = LineClass::Header;
+                    summary.keys.insert(key);
+                    match key {
+                        "extends" => summary.parent = second.trim_matches(['"', '\'']).to_owned(),
+                        "className" if valid_identifier(second) => {
+                            summary.declared = Some(second.to_owned())
+                        }
+                        "use" => summary.uses = name_list(value),
+                        _ => {}
+                    }
+                    continue;
+                }
+                headers_open = false;
+            }
+        }
+        summary.lines[index].class = LineClass::Member;
+        if annotations.is_empty() {
+            let mut parts = line.split([' ', '\t']).filter(|part| !part.is_empty());
+            let (first, second) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+            summary.lines[index].late_header = matches!(
+                first,
+                "extends"
+                    | "use"
+                    | "className"
+                    | "name"
+                    | "tags"
+                    | "service"
+                    | "implements"
+                    | "pooled"
+            ) || (matches!(first, "dynamic" | "tracked")
+                && second == "tags");
+        }
+        if !annotations.is_empty() && rest.is_empty() {
+            summary
+                .member_annotations
+                .extend(annotations.iter().cloned());
+            pending.extend(annotations);
+            pending_remote_to |= line.contains("@remote(");
+            continue;
+        }
+        pending_remote_to = false;
+        let mut all = std::mem::take(&mut pending);
+        all.extend(annotations);
+        if all.iter().any(|name| name == "replicated")
+            && let Some(at) = rest.find("var ")
+        {
+            let name: String = rest[at + 4..]
+                .trim_start()
+                .chars()
+                .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                .collect();
+            summary.replicated_fields.push(name);
+        }
+        summary.member_annotations.extend(all);
+        if let Some(owned) = owned(rest) {
+            summary.owned.push(owned);
+        }
+        if let Some(requirement) = rest.strip_prefix("requires ") {
+            let mut parts = requirement.split_whitespace();
+            if matches!(parts.next(), Some("var" | "func")) {
+                let name: String = parts
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                    .collect();
+                summary.requires.push(name);
+            }
+        }
+        depth = (depth + salvage::block_delta(line)).max(0);
+        brackets = if depth == 0 {
+            0
+        } else {
+            bracket_delta(line).max(0)
+        };
+    }
+    summary.kind = match (summary.kind, summary.parent.as_str()) {
+        (FileKind::Class, "System") => FileKind::System,
+        (FileKind::Class, "Component") => FileKind::Component,
+        (kind, _) => kind,
+    };
+    summary
+}
+
+struct Event {
+    name: String,
+    phase: bool,
+    server: bool,
+    client: bool,
+    params: Vec<(String, String)>,
+}
+
+fn events() -> &'static [Event] {
+    static EVENTS: std::sync::OnceLock<Vec<Event>> = std::sync::OnceLock::new();
+    EVENTS.get_or_init(|| {
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../data/events.json"))
+                .unwrap_or(serde_json::Value::Null);
+        data["events"]
+            .as_array()
+            .map(|events| {
+                events
+                    .iter()
+                    .filter_map(|event| {
+                        let sides: Vec<&str> = event["sides"]
+                            .as_array()?
+                            .iter()
+                            .filter_map(|side| side.as_str())
+                            .collect();
+                        Some(Event {
+                            name: event["name"].as_str()?.to_owned(),
+                            phase: event["kind"] == "phase",
+                            server: sides.contains(&"server"),
+                            client: sides.contains(&"client"),
+                            params: event["params"]
+                                .as_array()?
+                                .iter()
+                                .filter_map(|param| {
+                                    Some((
+                                        param["name"].as_str()?.to_owned(),
+                                        param["type"].as_str()?.to_owned(),
+                                    ))
+                                })
+                                .collect(),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// Roblox services with the sides they exist on (`data/sides.json`, the
+/// list the compiler checks `service` lines against).
+fn services() -> &'static [(String, bool, bool)] {
+    static SERVICES: std::sync::OnceLock<Vec<(String, bool, bool)>> = std::sync::OnceLock::new();
+    SERVICES.get_or_init(|| {
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../data/sides.json"))
+                .unwrap_or(serde_json::Value::Null);
+        data["services"]
+            .as_object()
+            .map(|services| {
+                services
+                    .iter()
+                    .map(|(name, entry)| {
+                        let on = |side: &str| {
+                            entry["sides"]
+                                .as_array()
+                                .is_some_and(|sides| sides.iter().any(|found| found == side))
+                        };
+                        (name.clone(), on("server"), on("client"))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// Something that exists on `server` and `client` can be used by a class
+/// of this side. A shared class runs on both.
+fn on_side(side: Side, server: bool, client: bool) -> bool {
+    match side {
+        Side::Server => server,
+        Side::Client => client,
+        Side::Shared => server && client,
+    }
+}
+
+fn parameters(params: &[Parameter]) -> String {
+    params
+        .iter()
+        .map(|param| match &param.type_name {
+            Some(type_name) => format!("{}: {type_name}", param.name),
+            None => param.name.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn item(label: &str, kind: ItemKind, detail: impl Into<String>) -> Item {
+    Item {
+        label: label.to_owned(),
+        insert: label.to_owned(),
+        kind,
+        detail: detail.into(),
+    }
+}
+
+/// The file being edited among the others.
+struct World<'a> {
+    me: Summary<'a>,
+    others: Vec<Summary<'a>>,
+    plugins: &'a PluginSet,
+}
+
+impl World<'_> {
+    fn named(&self, name: &str) -> Option<&Summary<'_>> {
+        self.others
+            .iter()
+            .find(|other| other.declared.as_deref() == Some(name))
+    }
+
+    /// Another file mentions this class. A superset of the real references:
+    /// the name as a word anywhere in the text.
+    fn referenced_elsewhere(&self) -> bool {
+        self.others
+            .iter()
+            .any(|other| other.words.contains(self.me.name()) || other.words.contains(self.me.stem))
+    }
+
+    fn has_child(&self) -> bool {
+        self.others.iter().any(|other| {
+            !other.parent.is_empty()
+                && (other.parent == self.me.name() || other.parent == self.me.stem)
+        })
+    }
+
+    /// A chain of mentions leads from `start` back to the file being edited:
+    /// referring to `start` from here would close a cycle.
+    fn leads_back(&self, start: &Summary<'_>) -> bool {
+        let mine = [self.me.name(), self.me.stem];
+        let mut seen = vec![false; self.others.len()];
+        let mut queue: Vec<&Summary<'_>> = vec![start];
+        while let Some(current) = queue.pop() {
+            if mine.iter().any(|name| current.words.contains(name)) {
+                return true;
+            }
+            for (index, other) in self.others.iter().enumerate() {
+                if !seen[index]
+                    && !std::ptr::eq(other, current)
+                    && (current.words.contains(other.name()) || current.words.contains(other.stem))
+                {
+                    seen[index] = true;
+                    queue.push(other);
+                }
+            }
+        }
+        false
+    }
+
+    /// A class on `side` may refer to one on `target`.
+    fn visible(&self, target: Side) -> bool {
+        target == Side::Shared || target == self.me.side
+    }
+
+    /// Members of a class with those of its parents and of the components it
+    /// uses.
+    fn members_of(&self, summary: &Summary<'_>) -> BTreeSet<String> {
+        let mut names = summary.own_members();
+        let mut parent = summary.parent.as_str();
+        for _ in 0..8 {
+            let Some(found) = self.named(parent) else {
+                break;
+            };
+            names.extend(found.own_members());
+            parent = found.parent.as_str();
+        }
+        for used in &summary.uses {
+            if let Some(component) = self.named(used) {
+                names.extend(component.own_members());
+                for inner in &component.uses {
+                    if let Some(component) = self.named(inner) {
+                        names.extend(component.own_members());
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    fn plugin(&self, annotation: &str) -> bool {
+        self.plugins.annotation(annotation).is_some()
+    }
+
+    // --- targets -----------------------------------------------------------
+
+    fn extends_targets(&self) -> Vec<Item> {
+        let me = &self.me;
+        let mut items = vec![];
+        if me.kind != FileKind::Class
+            || me.keys.contains("extends")
+            || self.has_child()
+            || me.annotations.iter().any(|name| name == "bind")
+        {
+            return items;
+        }
+        let mine = me.own_members();
+        if me.annotations.is_empty() && !me.keys.contains("pooled") {
+            for other in &self.others {
+                let Some(name) = other.declared.as_deref() else {
+                    continue;
+                };
+                if other.kind == FileKind::Class
+                    && other.parent.is_empty()
+                    && other.annotations.is_empty()
+                    && !other.keys.contains("pooled")
+                    && self.visible(other.side)
+                    && !self.leads_back(other)
+                    && !me.owned.iter().any(|owned| owned.class == name)
+                    && self.members_of(other).is_disjoint(&mine)
+                {
+                    items.push(item(
+                        name,
+                        ItemKind::Class,
+                        format!("class ({})", other.side.as_str()),
+                    ));
+                }
+            }
+        }
+        // A class becomes a System or a Component only while it has nothing
+        // those cannot have, and nothing refers to it as a class.
+        let plain_members = me.owned.is_empty()
+            && !me.member_annotations.contains("ready")
+            && !me.words.contains("override")
+            && !self.referenced_elsewhere();
+        let allowed = |keys: &[&str]| me.keys.iter().all(|key| keys.contains(key));
+        if plain_members
+            && allowed(&["className", "service", "implements"])
+            && me.annotations.iter().all(|name| name == "replicated")
+        {
+            items.push(item("System", ItemKind::Class, "a singleton module"));
+        }
+        if plain_members
+            && !me.explicit_side
+            && allowed(&["className", "tags", "implements"])
+            && me.annotations.is_empty()
+            && me.member_annotations.is_empty()
+            && !me.schema.fields.iter().any(|field| field.is_static)
+            && !me
+                .schema
+                .methods
+                .iter()
+                .any(|method| method.kind == MethodKind::Static)
+        {
+            items.push(item("Component", ItemKind::Class, "a mixin for `use`"));
+        }
+        items
+    }
+
+    fn use_targets(&self, listed: &[String]) -> Vec<Item> {
+        let me = &self.me;
+        if !matches!(me.kind, FileKind::Class | FileKind::Component)
+            || me.annotations.iter().any(|name| name == "bind")
+            || self.has_child()
+        {
+            return vec![];
+        }
+        // Components nest to depth two: host, component, component.
+        let used_by_component = self.others.iter().any(|other| {
+            other.kind == FileKind::Component && other.uses.iter().any(|name| name == me.name())
+        });
+        let mut taken = self.members_of(me);
+        for name in listed {
+            if let Some(component) = self.named(name) {
+                taken.extend(self.members_of(component));
+            }
+        }
+        self.others
+            .iter()
+            .filter_map(|other| {
+                let name = other.declared.as_deref()?;
+                let nested_ok = if me.kind == FileKind::Component {
+                    other.uses.is_empty() && !used_by_component
+                } else {
+                    other
+                        .uses
+                        .iter()
+                        .all(|inner| self.named(inner).is_some_and(|inner| inner.uses.is_empty()))
+                };
+                (other.kind == FileKind::Component
+                    && !other.explicit_side
+                    && !listed.iter().any(|known| known == name)
+                    && nested_ok
+                    && !self.leads_back(other)
+                    && self.members_of(other).is_disjoint(&taken)
+                    && !other
+                        .requires
+                        .iter()
+                        .any(|required| me.replicated_fields.contains(required)))
+                .then(|| item(name, ItemKind::Component, "component"))
+            })
+            .collect()
+    }
+
+    fn implements_targets(&self, listed: &[String]) -> Vec<Item> {
+        self.others
+            .iter()
+            .filter_map(|other| {
+                let name = other.declared.as_deref()?;
+                (other.kind == FileKind::Interface && !listed.iter().any(|known| known == name))
+                    .then(|| item(name, ItemKind::Interface, "interface"))
+            })
+            .collect()
+    }
+
+    fn has_targets(&self) -> Vec<Item> {
+        if self.me.kind != FileKind::Class {
+            return vec![];
+        }
+        self.others
+            .iter()
+            .filter_map(|other| {
+                let name = other.declared.as_deref()?;
+                (other.kind == FileKind::Class
+                    && other.annotations.is_empty()
+                    && self.visible(other.side)
+                    && !self.leads_back(other))
+                .then(|| {
+                    item(
+                        name,
+                        ItemKind::Class,
+                        format!("class ({})", other.side.as_str()),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// Public instance methods of a class and its parents that this class
+    /// can forward.
+    fn delegate_targets(&self, class: &str, listed: &[String]) -> Vec<Item> {
+        if self.me.kind != FileKind::Class {
+            return vec![];
+        }
+        let taken = self.members_of(&self.me);
+        let mut items: Vec<Item> = vec![];
+        let mut current = self.named(class);
+        for _ in 0..8 {
+            let Some(summary) = current else { break };
+            if summary.kind != FileKind::Class {
+                break;
+            }
+            for method in &summary.schema.methods {
+                if matches!(method.kind, MethodKind::Public | MethodKind::Override)
+                    && !method.name.starts_with('_')
+                    && !taken.contains(&method.name)
+                    && !listed.contains(&method.name)
+                    && !items.iter().any(|known| known.label == method.name)
+                {
+                    items.push(item(
+                        &method.name,
+                        ItemKind::Method,
+                        format!("{}({})", method.name, parameters(&method.params)),
+                    ));
+                }
+            }
+            current = self.named(&summary.parent);
+        }
+        items
+    }
+
+    fn override_targets(&self) -> Vec<Item> {
+        let me = &self.me;
+        if me.kind != FileKind::Class {
+            return vec![];
+        }
+        let Some(parent) = self.named(&me.parent) else {
+            return vec![];
+        };
+        parent
+            .schema
+            .methods
+            .iter()
+            .filter(|method| {
+                matches!(method.kind, MethodKind::Public | MethodKind::Override)
+                    && !me.schema.methods.iter().any(|own| own.name == method.name)
+            })
+            .map(|method| {
+                let mut text = format!("{}({})", method.name, parameters(&method.params));
+                if let Some(returns) = &method.returns {
+                    text.push_str(&format!(": {returns}"));
+                }
+                Item {
+                    label: method.name.clone(),
+                    insert: text.clone(),
+                    kind: ItemKind::Method,
+                    detail: format!("{} of {}", text, parent.name()),
+                }
+            })
+            .collect()
+    }
+
+    fn on_targets(&self) -> Vec<Item> {
+        let me = &self.me;
+        let mut items = vec![];
+        // Signals: the class's own, and for a class those of its parents.
+        let mut sources: Vec<&Summary<'_>> = vec![me];
+        if me.kind == FileKind::Class {
+            let mut parent = me.parent.as_str();
+            for _ in 0..8 {
+                let Some(found) = self.named(parent) else {
+                    break;
+                };
+                sources.push(found);
+                parent = found.parent.as_str();
+            }
+        }
+        for source in &sources {
+            for signal in &source.schema.signals {
+                if !items.iter().any(|known: &Item| known.label == signal.name) {
+                    let text = format!("{}({})", signal.name, parameters(&signal.params));
+                    items.push(Item {
+                        label: signal.name.clone(),
+                        insert: text,
+                        kind: ItemKind::Signal,
+                        detail: format!("signal of {}", source.name()),
+                    });
+                }
+            }
+        }
+        // Events: one handler for each in a class and its parents.
+        let handled: BTreeSet<&str> = sources
+            .iter()
+            .flat_map(|source| source.schema.ons.iter().map(|on| on.target.as_str()))
+            .collect();
+        for event in events() {
+            let available = on_side(me.side, event.server, event.client);
+            if available
+                && !handled.contains(event.name.as_str())
+                && !items.iter().any(|known| known.label == event.name)
+            {
+                let params = event
+                    .params
+                    .iter()
+                    .map(|(name, type_name)| format!("{name}: {type_name}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                items.push(Item {
+                    label: event.name.clone(),
+                    insert: format!("{}({params})", event.name),
+                    kind: ItemKind::Event,
+                    detail: if event.phase {
+                        "phase".into()
+                    } else {
+                        "RunService event".into()
+                    },
+                });
+            }
+        }
+        items
+    }
+
+    /// This class can be a `@bind` view: an explicit client class with no
+    /// parent, no components, no pool and no member named `target`.
+    fn bind_fits(&self) -> bool {
+        let me = &self.me;
+        self.plugin("bind")
+            && me.explicit_side
+            && me.side == Side::Client
+            && me.kind == FileKind::Class
+            && me.parent.is_empty()
+            && me.uses.is_empty()
+            && me.annotations.is_empty()
+            && !me.keys.contains("pooled")
+            && !self.members_of(me).contains("target")
+            && !me
+                .schema
+                .methods
+                .iter()
+                .any(|method| method.name == "_init" && !method.params.is_empty())
+            && !self.referenced_elsewhere()
+    }
+
+    fn bind_targets(&self) -> Vec<Item> {
+        self.others
+            .iter()
+            .filter_map(|other| {
+                let name = other.declared.as_deref()?;
+                (other.kind == FileKind::Class
+                    && other.explicit_side
+                    && other.side == Side::Server
+                    && (other.annotations.iter().any(|name| name == "replicated")
+                        || !other.replicated_fields.is_empty()))
+                .then(|| item(name, ItemKind::Class, "replicated server class"))
+            })
+            .collect()
+    }
+
+    // --- annotations --------------------------------------------------------
+
+    /// `@server` or `@client` can be added: nothing here needs the other
+    /// side, and nothing elsewhere refers to this class.
+    fn side_fits(&self, side: Side) -> bool {
+        let me = &self.me;
+        if me.explicit_side || me.kind == FileKind::Component || self.referenced_elsewhere() {
+            return false;
+        }
+        let other_side_class = self.others.iter().any(|other| {
+            other.side != Side::Shared
+                && other.side != side
+                && (me.words.contains(other.name()) || me.words.contains(other.stem))
+        });
+        let wrong_event = me.schema.ons.iter().any(|on| {
+            events().iter().any(|event| {
+                event.name == on.target
+                    && !(if side == Side::Server {
+                        event.server
+                    } else {
+                        event.client
+                    })
+            })
+        });
+        let replicates = me.annotations.iter().any(|name| name == "replicated")
+            || me.member_annotations.contains("replicated");
+        !other_side_class
+            && !wrong_event
+            && !me.member_annotations.contains("remote")
+            && !(side == Side::Client && replicates)
+            && !(side == Side::Server && me.annotations.iter().any(|name| name == "bind"))
+    }
+
+    fn header_annotations(&self) -> Vec<Item> {
+        let me = &self.me;
+        let mut items = vec![];
+        for (name, side) in [("server", Side::Server), ("client", Side::Client)] {
+            if self.side_fits(side) {
+                items.push(item(
+                    name,
+                    ItemKind::ClassAnnotation,
+                    format!("this class exists on the {name} only"),
+                ));
+            }
+        }
+        let server = me.explicit_side && me.side == Side::Server;
+        if self.plugin("replicated")
+            && server
+            && me.annotations.is_empty()
+            && (me.kind == FileKind::System
+                || (me.kind == FileKind::Class && me.parent.is_empty() && me.uses.is_empty()))
+        {
+            items.push(item(
+                "replicated",
+                ItemKind::ClassAnnotation,
+                "replicate this class to clients",
+            ));
+        }
+        if self.bind_fits() && !self.bind_targets().is_empty() {
+            items.push(item(
+                "bind",
+                ItemKind::ClassAnnotation,
+                "one instance for each replica of a server class",
+            ));
+        }
+        items
+    }
+
+    /// `@replicated` on a field.
+    fn replicated_field_fits(&self) -> bool {
+        let me = &self.me;
+        self.plugin("replicated")
+            && me.explicit_side
+            && me.side == Side::Server
+            && (me.kind == FileKind::System
+                || (me.kind == FileKind::Class
+                    && me.parent.is_empty()
+                    && me.uses.is_empty()
+                    && !self.has_child()))
+    }
+
+    /// `@remote` on a function: the label to offer.
+    fn remote_fits(&self) -> Option<&'static str> {
+        let me = &self.me;
+        let fits = self.plugin("remote")
+            && me.explicit_side
+            && matches!(me.kind, FileKind::Class | FileKind::System)
+            && me.annotations.is_empty()
+            && (me.member_annotations.contains("remote") || !self.referenced_elsewhere());
+        fits.then(|| {
+            if me.side == Side::Server {
+                "remote"
+            } else {
+                "remote(to = all)"
+            }
+        })
+    }
+
+    fn ready_fits(&self) -> bool {
+        self.me.kind == FileKind::Class
+    }
+
+    fn member_annotations(&self) -> Vec<Item> {
+        let mut items = vec![];
+        if self.ready_fits() {
+            items.push(item(
+                "ready",
+                ItemKind::MemberAnnotation,
+                "set this field in the ready phase",
+            ));
+        }
+        if self.replicated_field_fits() {
+            items.push(item(
+                "replicated",
+                ItemKind::MemberAnnotation,
+                "replicate this field to clients",
+            ));
+        }
+        if let Some(label) = self.remote_fits() {
+            let detail = if label == "remote" {
+                "a function the client calls on the server"
+            } else {
+                "a function the server calls on clients"
+            };
+            items.push(item(label, ItemKind::MemberAnnotation, detail));
+        }
+        items
+    }
+
+    // --- declarations --------------------------------------------------------
+
+    /// What may follow the annotations and modifiers written so far, on a
+    /// line between members. `None`: the words so far are not a valid start.
+    ///
+    /// `remote_to`: the `@remote` among the annotations has arguments
+    /// (`to = ...`), which only a remote that runs on clients takes.
+    fn after(
+        &self,
+        annotations: &[String],
+        modifiers: &[&str],
+        remote_to: bool,
+    ) -> Option<Vec<Item>> {
+        let me = &self.me;
+        if remote_to && me.side != Side::Client {
+            return None;
+        }
+        let has = |name: &str| annotations.iter().any(|known| known == name);
+        let (ready, replicated, remote) = (has("ready"), has("replicated"), has("remote"));
+        for name in annotations {
+            let fits = match name.as_str() {
+                "ready" => self.ready_fits(),
+                "replicated" => self.replicated_field_fits(),
+                "remote" => self.remote_fits().is_some(),
+                _ => false,
+            };
+            if !fits {
+                return None;
+            }
+        }
+        if annotations.len() > 1 && (remote || (ready && replicated)) {
+            return None;
+        }
+        let rank = |modifier: &str| match modifier {
+            "private" => 1,
+            "static" => 2,
+            "reactive" => 3,
+            _ => 0,
+        };
+        let mut items: Vec<Item> = vec![];
+        let mut push = |label: &str, detail: &str| {
+            if !items.iter().any(|known| known.label == label) {
+                items.push(item(label, ItemKind::Keyword, detail));
+            }
+        };
+        let component = me.kind == FileKind::Component;
+        let overrides = !self.override_targets().is_empty();
+        // A field: annotations, then private, static, reactive in that
+        // order, then `var`.
+        let ascending = modifiers
+            .windows(2)
+            .all(|pair| rank(pair[0]) < rank(pair[1]));
+        let is_static = modifiers.contains(&"static");
+        // `static reactive` is rejected (MINT0721), `static` in a component
+        // too, and `@ready` and `@replicated` are for instance fields.
+        let static_fits =
+            !is_static || (!component && !ready && !replicated && !modifiers.contains(&"reactive"));
+        let private_fits = !(replicated && modifiers.contains(&"private"));
+        if !remote
+            && ascending
+            && static_fits
+            && private_fits
+            && modifiers.iter().all(|modifier| rank(modifier) > 0)
+        {
+            let last = modifiers.last().map_or(0, |modifier| rank(modifier));
+            push("var", "a field");
+            if last < 1 && !replicated {
+                push("private", "not part of the public type");
+            }
+            if last < 2 && !component && !ready && !replicated {
+                push("static", "one value for the class");
+            }
+            if last < 3 && !is_static {
+                push("reactive", "a field with a change signal");
+            }
+        }
+        // A function: at most one of private, static, override.
+        if !ready && !replicated {
+            match modifiers {
+                [] => {
+                    if !remote {
+                        push("func", "a method");
+                        push("private", "not part of the public type");
+                        if overrides && annotations.is_empty() {
+                            push("override", "replace a method of the parent");
+                        }
+                    }
+                    if !component {
+                        push("static", "one value for the class");
+                    }
+                }
+                ["static"] if !component => push("func", "a method"),
+                ["private"] if !remote => push("func", "a method"),
+                ["override"] if !remote && overrides && annotations.is_empty() => {
+                    push("func", "a method")
+                }
+                _ => {}
+            }
+        }
+        if items.is_empty() { None } else { Some(items) }
+    }
+
+    fn header_keywords(&self, alone: bool) -> Vec<Item> {
+        let me = &self.me;
+        let mut items = vec![];
+        let mut push =
+            |label: &str, detail: &str| items.push(item(label, ItemKind::Keyword, detail));
+        let class = me.kind == FileKind::Class;
+        let bind = me.annotations.iter().any(|name| name == "bind");
+        if !me.keys.contains("extends") && !self.extends_targets().is_empty() {
+            push("extends", "the parent class, System or Component");
+        }
+        if !me.keys.contains("className") {
+            push("className", "the name of this class");
+        }
+        if !me.keys.contains("use") && !self.use_targets(&[]).is_empty() {
+            push("use", "compose components into this class");
+        }
+        if !me.keys.contains("implements") && !self.implements_targets(&[]).is_empty() {
+            push("implements", "interfaces this class provides");
+        }
+        if !me.keys.contains("service") {
+            push("service", "Roblox services this class uses");
+        }
+        if !me.keys.contains("tags") && me.kind != FileKind::System {
+            push("tags", "static tags of every instance");
+        }
+        if class && !me.keys.contains("dynamic tags") {
+            push("dynamic tags", "allow AddTag and RemoveTag");
+        }
+        if class && !me.keys.contains("tracked tags") {
+            push("tracked tags", "tags Mint keeps lists of");
+        }
+        if class
+            && !bind
+            && !me.keys.contains("pooled")
+            && !self.has_child()
+            && me.parent.is_empty()
+        {
+            push("pooled", "reuse destroyed instances");
+        }
+        if alone {
+            push("enum", "an enum; the whole file");
+            push("struct", "a struct; the whole file");
+            push("interface", "an interface; the whole file");
+        }
+        items
+    }
+
+    fn member_keywords(&self) -> Vec<Item> {
+        let me = &self.me;
+        let mut items = self.after(&[], &[], false).unwrap_or_default();
+        let mut push =
+            |label: &str, detail: &str| items.push(item(label, ItemKind::Keyword, detail));
+        push("signal", "a signal of this class");
+        if !self.on_targets().is_empty() {
+            push("on", "handle a signal or a scheduled event");
+        }
+        if me.kind == FileKind::Class {
+            push("has", "own an object, and forward some of its methods");
+        }
+        if me.kind == FileKind::Component {
+            push("requires", "a member the host must have");
+        }
+        items
+    }
+}
+
+/// The start of a statement in a function body: nothing open, and the line
+/// above does not continue onto this one.
+fn statement_start(state: &LineState) -> bool {
+    if state.brackets != 0 {
+        return false;
+    }
+    let previous = state.previous.trim();
+    // A Luau attribute on the line above waits for a function.
+    if previous.starts_with('@') {
+        return false;
+    }
+    let first = previous.split([' ', '\t', '(']).next().unwrap_or("");
+    // After `return` nothing may follow in the block; directly under `match`
+    // only `case` may stand.
+    if matches!(first, "return" | "break" | "continue" | "match") {
+        return false;
+    }
+    let last_word: String = previous
+        .chars()
+        .rev()
+        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    if matches!(
+        last_word.as_str(),
+        "and"
+            | "or"
+            | "not"
+            | "local"
+            | "return"
+            | "function"
+            | "in"
+            | "until"
+            | "if"
+            | "elseif"
+            | "while"
+            | "for"
+    ) {
+        return false;
+    }
+    !previous.ends_with([
+        ',', '=', '+', '-', '*', '/', '%', '^', '<', '>', '~', '.', ':', '(', '{', '[', '#', '&',
+        '|', '\\',
+    ])
+}
+
+const MODIFIERS: [&str; 4] = ["private", "static", "override", "reactive"];
+
+/// Completion at a position, from Mint's own index. `None` when the context
+/// is not one this module knows; `Some` with no items when it is known and
+/// nothing fits.
+pub fn complete(request: &Request<'_>) -> Option<Answer> {
+    let lines: Vec<&str> = request.text.split('\n').collect();
+    let raw = lines.get(request.line.checked_sub(1)?)?;
+    let chars: Vec<char> = raw.chars().collect();
+    let cursor = request.column.checked_sub(1)?;
+    if cursor > chars.len() {
+        return None;
+    }
+    let prefix: String = chars[..cursor].iter().collect();
+    let suffix: String = chars[cursor..].iter().collect();
+    // Only at the end of a line: the rest of a line that is being edited in
+    // the middle is not looked at.
+    if !suffix.trim().is_empty() {
+        return None;
+    }
+    // In a comment or a string.
+    if prefix.contains("--")
+        || prefix
+            .chars()
+            .filter(|ch| matches!(ch, '"' | '\'' | '`'))
+            .count()
+            % 2
+            == 1
+    {
+        return None;
+    }
+    let word_length = prefix
+        .chars()
+        .rev()
+        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+        .count();
+    let start = cursor - word_length + 1;
+    let typed: String = chars[cursor - word_length..cursor].iter().collect();
+    if typed.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+        return None;
+    }
+    let before: String = chars[..cursor - word_length].iter().collect();
+    let glued = before.chars().last().is_some_and(|ch| !ch.is_whitespace());
+    let before = before.trim();
+
+    // The file without the line being typed: what the cursor's line is
+    // depends on the lines around it, not on its own half-written text.
+    let mut blanked = String::with_capacity(request.text.len());
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            blanked.push('\n');
+        }
+        if index + 1 != request.line {
+            blanked.push_str(line);
+        }
+    }
+    let me = summarise(
+        &blanked,
+        request.stem,
+        request.default_side,
+        request.plugins,
+    );
+    if matches!(
+        me.kind,
+        FileKind::Enum | FileKind::Struct | FileKind::Interface
+    ) {
+        return None;
+    }
+    let state = me.lines.get(request.line - 1)?.clone();
+    if me.contradiction && state.depth == 0 {
+        return None;
+    }
+    let header_below = me.lines[request.line..]
+        .iter()
+        .any(|line| line.class == LineClass::Header || line.late_header);
+    let alone = me.significant == 0;
+    let header_ok = state.headers_open;
+    let member_ok = state.depth == 0 && !header_below;
+    let body = state.depth > 0;
+    let world = World {
+        me,
+        others: request
+            .files
+            .iter()
+            .map(|file| summarise(file.text, file.stem, request.default_side, request.plugins))
+            .collect(),
+        plugins: request.plugins,
+    };
+    let answer = |items: Vec<Item>| Some(Answer { start, items });
+
+    if body {
+        // Statement keywords, at the start of a statement.
+        if !before.is_empty() || !statement_start(&state) {
+            return None;
+        }
+        return answer(
+            [
+                ("local", "a local variable"),
+                ("if", "if ... then ... end"),
+                ("for", "for ... do ... end"),
+                ("while", "while ... do ... end"),
+                ("repeat", "repeat ... until"),
+            ]
+            .into_iter()
+            .map(|(label, detail)| item(label, ItemKind::Keyword, detail))
+            .collect(),
+        );
+    }
+
+    // `@name`
+    if before == "@" {
+        if !state.pending.is_empty() {
+            return None;
+        }
+        let mut items = vec![];
+        if header_ok {
+            items.extend(world.header_annotations());
+        }
+        if member_ok {
+            for candidate in world.member_annotations() {
+                if !items
+                    .iter()
+                    .any(|known: &Item| known.label == candidate.label)
+                {
+                    items.push(candidate);
+                }
+            }
+        }
+        return answer(items);
+    }
+    if before == "@bind(" {
+        if !header_ok || !state.pending.is_empty() || !world.bind_fits() {
+            return None;
+        }
+        return answer(world.bind_targets());
+    }
+    // Everything else starts with a word that is complete.
+    if glued {
+        return None;
+    }
+
+    // The start of a line.
+    if before.is_empty() {
+        let mut items = vec![];
+        if !state.pending.is_empty() {
+            if !member_ok {
+                return None;
+            }
+            return answer(world.after(&state.pending, &[], state.pending_remote_to)?);
+        }
+        if header_ok {
+            items.extend(world.header_keywords(alone));
+        }
+        if member_ok {
+            items.extend(world.member_keywords());
+        }
+        return answer(items);
+    }
+
+    // Header lines.
+    let (first, rest) = match before.split_once([' ', '\t']) {
+        Some((first, rest)) => (first, rest.trim()),
+        None => (before, ""),
+    };
+    let listed = |rest: &str| -> Option<Vec<String>> {
+        // `A, B,` so far: every name complete, the last followed by a comma.
+        if rest.is_empty() {
+            return Some(vec![]);
+        }
+        let inner = rest.strip_suffix(',')?;
+        let names: Vec<&str> = inner.split(',').map(str::trim).collect();
+        names
+            .iter()
+            .all(|name| valid_identifier(name))
+            .then(|| names.into_iter().map(str::to_owned).collect())
+    };
+    if state.pending.is_empty() && header_ok {
+        match first {
+            "extends" if rest.is_empty() => return answer(world.extends_targets()),
+            "className" if rest.is_empty() && !world.me.keys.contains("className") => {
+                let free = valid_identifier(request.stem)
+                    && !world
+                        .others
+                        .iter()
+                        .any(|other| other.declared.as_deref() == Some(request.stem));
+                return answer(if free {
+                    vec![item(request.stem, ItemKind::Class, "the file's name")]
+                } else {
+                    vec![]
+                });
+            }
+            // The names already on the line must be ones that fit, or the
+            // line is not one this module can continue.
+            "use" if !world.me.keys.contains("use") => {
+                let known = listed(rest)?;
+                let fitting = world.use_targets(&[]);
+                if !known
+                    .iter()
+                    .all(|name| fitting.iter().any(|item| item.label == *name))
+                {
+                    return None;
+                }
+                return answer(world.use_targets(&known));
+            }
+            "implements" if !world.me.keys.contains("implements") => {
+                let known = listed(rest)?;
+                let fitting = world.implements_targets(&[]);
+                if !known
+                    .iter()
+                    .all(|name| fitting.iter().any(|item| item.label == *name))
+                {
+                    return None;
+                }
+                return answer(world.implements_targets(&known));
+            }
+            "service" if !world.me.keys.contains("service") => {
+                let known = listed(rest)?;
+                let side = world.me.side;
+                let fitting: Vec<&str> = services()
+                    .iter()
+                    .filter(|(_, server, client)| on_side(side, *server, *client))
+                    .map(|(name, _, _)| name.as_str())
+                    .collect();
+                if !known.iter().all(|name| fitting.contains(&name.as_str())) {
+                    return None;
+                }
+                return answer(
+                    fitting
+                        .into_iter()
+                        .filter(|name| !known.iter().any(|listed| listed == name))
+                        .map(|name| item(name, ItemKind::Service, "Roblox service"))
+                        .collect(),
+                );
+            }
+            _ => {}
+        }
+    }
+    if !member_ok {
+        return None;
+    }
+
+    // Members.
+    if state.pending.is_empty() {
+        if before == "on" {
+            return answer(world.on_targets());
+        }
+        if before == "override func" {
+            return answer(world.override_targets());
+        }
+        if first == "has" {
+            // `has field :=` and `has field := Class.new(...) delegates A,`
+            let (field, value) = rest.split_once(":=")?;
+            if !valid_identifier(field.trim()) || world.me.kind != FileKind::Class {
+                return None;
+            }
+            let value = value.trim();
+            if value.is_empty() {
+                return answer(world.has_targets());
+            }
+            let class: String = value
+                .chars()
+                .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                .collect();
+            let call = value[class.len()..].strip_prefix(".new")?;
+            if !call.starts_with('(') {
+                return None;
+            }
+            let arguments = salvage::paren_group(call, 0);
+            let tail = call.get(arguments.len() + 2..)?.trim();
+            let names = tail.strip_prefix("delegates")?;
+            if !names.is_empty() && !names.starts_with([' ', '\t']) {
+                return None;
+            }
+            let known = listed(names.trim())?;
+            let fitting = world.delegate_targets(&class, &[]);
+            let mut seen = BTreeSet::new();
+            if !known
+                .iter()
+                .all(|name| seen.insert(name) && fitting.iter().any(|item| item.label == *name))
+            {
+                return None;
+            }
+            return answer(world.delegate_targets(&class, &known));
+        }
+    }
+
+    // Annotations and modifiers, each complete, then the next word.
+    let (after_annotations, same_line) = salvage::strip_annotations(before);
+    if before.starts_with('@') && same_line.is_empty() {
+        return None;
+    }
+    let mut annotations = state.pending.clone();
+    annotations.extend(same_line);
+    let modifiers: Vec<&str> = after_annotations.split_whitespace().collect();
+    if !modifiers.iter().all(|word| MODIFIERS.contains(word)) {
+        return None;
+    }
+    let remote_to = state.pending_remote_to || before.contains("@remote(");
+    answer(world.after(&annotations, &modifiers, remote_to)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels(text: &str, files: &[(&str, &str)]) -> Option<Vec<String>> {
+        // `|` marks the cursor.
+        let at = text.find('|').expect("a cursor");
+        let clean = format!("{}{}", &text[..at], &text[at + 1..]);
+        let line = text[..at].matches('\n').count() + 1;
+        let column = text[..at].rsplit('\n').next().unwrap_or("").chars().count() + 1;
+        let files: Vec<File<'_>> = files
+            .iter()
+            .map(|(stem, text)| File { stem, text })
+            .collect();
+        let plugins = PluginSet::load(std::path::Path::new("."), &["replication".to_owned()])
+            .expect("the built-in plugin");
+        complete(&Request {
+            text: &clean,
+            stem: "Probe",
+            line,
+            column,
+            default_side: Some(Side::Shared),
+            files: &files,
+            plugins: &plugins,
+        })
+        .map(|answer| answer.items.into_iter().map(|item| item.label).collect())
+    }
+
+    #[test]
+    fn an_empty_file_offers_what_a_file_can_start_with() {
+        let found = labels("|", &[]).unwrap();
+        for expected in [
+            "className",
+            "service",
+            "tags",
+            "enum",
+            "struct",
+            "interface",
+            "var",
+            "func",
+            "signal",
+            "on",
+        ] {
+            assert!(
+                found.iter().any(|label| label == expected),
+                "{expected} is missing from {found:?}"
+            );
+        }
+        assert!(
+            !found
+                .iter()
+                .any(|label| label == "requires" || label == "override" || label == "local")
+        );
+    }
+
+    #[test]
+    fn header_keywords_stop_where_the_members_start() {
+        let found = labels("className Probe\nvar a: number = 1\n|", &[]).unwrap();
+        assert!(found.contains(&"var".to_owned()));
+        assert!(!found.contains(&"tags".to_owned()), "{found:?}");
+        // Above a header line only header keywords fit.
+        let found = labels("|\nclassName Probe\n", &[]).unwrap();
+        assert!(found.contains(&"tags".to_owned()));
+        assert!(!found.contains(&"var".to_owned()), "{found:?}");
+        assert!(!found.contains(&"className".to_owned()), "{found:?}");
+    }
+
+    #[test]
+    fn a_function_body_offers_statement_keywords_only_at_a_statement() {
+        let found = labels("className Probe\nfunc F()\n    |\nend\n", &[]).unwrap();
+        assert_eq!(found, ["local", "if", "for", "while", "repeat"]);
+        assert_eq!(
+            labels(
+                "className Probe\nfunc F()\n    local t = {\n        |\n    }\nend\n",
+                &[]
+            ),
+            None
+        );
+        assert_eq!(
+            labels("className Probe\nfunc F()\n    return 1\n    |\nend\n", &[]),
+            None
+        );
+        assert_eq!(
+            labels(
+                "className Probe\nfunc F()\n    local a = 1 +\n    |\nend\n",
+                &[]
+            ),
+            None
+        );
+        assert_eq!(
+            labels("className Probe\nfunc F()\n    local a = |\nend\n", &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn modifiers_follow_the_order_the_compiler_accepts() {
+        let source = |line: &str| format!("className Probe\n{line}|\n");
+        assert_eq!(
+            labels(&source("private "), &[]).unwrap(),
+            ["var", "static", "reactive", "func"]
+        );
+        assert_eq!(labels(&source("private static "), &[]).unwrap(), ["var"]);
+        assert_eq!(labels(&source("static "), &[]).unwrap(), ["var", "func"]);
+        assert_eq!(labels(&source("reactive "), &[]).unwrap(), ["var"]);
+        assert_eq!(labels(&source("reactive private "), &[]), None);
+        assert_eq!(
+            labels(&source("override "), &[]),
+            None,
+            "no parent, nothing to override"
+        );
+        assert_eq!(
+            labels(&source("@ready "), &[]).unwrap(),
+            ["var", "private", "reactive"]
+        );
+        assert_eq!(
+            labels(&source("@ready\n"), &[]).unwrap(),
+            ["var", "private", "reactive"]
+        );
+        assert_eq!(
+            labels(&source("@replicated "), &[]),
+            None,
+            "not a @server class"
+        );
+    }
+
+    #[test]
+    fn nothing_is_offered_where_the_context_is_not_known() {
+        assert_eq!(labels("className Probe\nvar a: |\n", &[]), None);
+        assert_eq!(
+            labels("className Probe\nvar a: number = 1 -- no|\n", &[]),
+            None
+        );
+        assert_eq!(labels("className Probe\nvar a: string = \"x|\n", &[]), None);
+        assert_eq!(labels("className Probe\nfu|nc F()\nend\n", &[]), None);
+        assert_eq!(labels("enum Probe\n    |\nend\n", &[]), None);
+        assert_eq!(labels("interface Probe\n|\nend\n", &[]), None);
+    }
+
+    /// Every position of awkward texts, and positions outside them, give an
+    /// answer or `None`; nothing indexes out of a line.
+    #[test]
+    fn any_position_of_any_text_is_answered_without_a_panic() {
+        let plugins = PluginSet::load(std::path::Path::new("."), &["replication".to_owned()])
+            .expect("the built-in plugin");
+        let texts = [
+            "",
+            "\n",
+            "@",
+            "@bind(",
+            "@remote(to = \u{1F600}",
+            "has é := Ünï.new(\"\u{1F600}\") delegates Ä, ",
+            "has x := .new( delegates",
+            "has := \nhas x :=\nhas x := Y.new",
+            "className\nclassName \u{0}\nextends extends extends\n",
+            "func F(\n    local t = {{{\n)))\nend end end\n",
+            "@server\n@server\n@client @bind(X) @bind(X)\nclassName P\n@ready @replicated @remote\n",
+            "enum\nstruct\ninterface\n",
+            "on \non\toverride func\tprivate  static\t reactive ",
+            "service A,,B, \nuse ,\nimplements , ,\n",
+            "className P\nfunc F()\n    match\n    match x\n    case\nend\n@\n",
+            "\u{FEFF}className P\r\nvar a = \"\\\"\n-- \u{2028}\n",
+        ];
+        let files = [File {
+            stem: "é",
+            text: "className é\nhas x := é.new()\nextends é\n",
+        }];
+        let mut answered = 0;
+        for text in texts {
+            let lines = text.split('\n').count();
+            for line in 0..=lines + 1 {
+                let width = text
+                    .split('\n')
+                    .nth(line.saturating_sub(1))
+                    .map_or(0, |line| line.chars().count());
+                for column in 0..=width + 2 {
+                    let answer = complete(&Request {
+                        text,
+                        stem: "P",
+                        line,
+                        column,
+                        default_side: None,
+                        files: &files,
+                        plugins: &plugins,
+                    });
+                    answered += usize::from(answer.is_some());
+                }
+            }
+        }
+        assert!(answered > 0, "some of these positions have a known context");
+    }
+
+    #[test]
+    fn targets_are_filtered_to_the_kind_that_fits() {
+        let files = [
+            (
+                "Plain",
+                "className Plain\nvar hp: number = 1\nsignal Changed(value: number)\nfunc Act()\nend\n",
+            ),
+            (
+                "Health",
+                "extends Component\nclassName Health\nfunc Heal()\nend\n",
+            ),
+            (
+                "Contract",
+                "interface Contract\nfunc Method(): boolean\nend\n",
+            ),
+            ("State", "enum State\n    Idle\nend\n"),
+            ("Sys", "@server\nextends System\nclassName Sys\n"),
+            ("Unnamed", "var q: number = 1\n"),
+        ];
+        assert_eq!(
+            labels("extends |\nclassName Probe\n", &files).unwrap(),
+            ["Plain", "System", "Component"]
+        );
+        assert_eq!(
+            labels("use |\nclassName Probe\n", &files).unwrap(),
+            ["Health"]
+        );
+        assert_eq!(
+            labels("implements |\nclassName Probe\n", &files).unwrap(),
+            ["Contract"]
+        );
+        assert_eq!(
+            labels("className Probe\nhas inv := |\n", &files).unwrap(),
+            ["Plain"]
+        );
+        assert_eq!(
+            labels(
+                "className Probe\nhas inv := Plain.new() delegates |\n",
+                &files
+            )
+            .unwrap(),
+            ["Act"]
+        );
+        assert_eq!(
+            labels(
+                "className Probe\nfunc Act()\nend\nhas inv := Plain.new() delegates |\n",
+                &files
+            )
+            .unwrap(),
+            Vec::<String>::new()
+        );
+        let found = labels("extends Plain\nclassName Probe\non |\n", &files).unwrap();
+        assert_eq!(found[0], "Changed");
+        assert!(found.contains(&"Heartbeat".to_owned()));
+        assert!(
+            !found.contains(&"Shutdown".to_owned()),
+            "a shared class has no Shutdown"
+        );
+        assert_eq!(
+            labels("extends Plain\nclassName Probe\noverride func |\n", &files).unwrap(),
+            ["Act"]
+        );
+        assert_eq!(labels("className |\n", &files).unwrap(), ["Probe"]);
+    }
+}

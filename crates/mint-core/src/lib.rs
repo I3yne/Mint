@@ -4,6 +4,7 @@ pub mod build;
 pub mod builtins;
 pub mod catalog;
 pub mod codegen;
+pub mod complete;
 mod component;
 pub mod config;
 pub mod data_file;

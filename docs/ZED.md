@@ -88,7 +88,7 @@ The extension adds no setting of its own. What the server does with each key is 
 
 ## Snippets
 
-Type a prefix in a `.mint` file and pick the entry from the completion menu; Tab moves to the next placeholder. Zed shows a snippet once two letters of its prefix are typed.
+Type a prefix in a `.mint` file and pick the entry from the completion menu; Tab moves to the next placeholder. Zed shows a snippet once two letters of its prefix are typed, or sooner when the completion menu is already open.
 
 | Prefix | Inserts |
 |---|---|
@@ -136,7 +136,7 @@ Each snippet is tested without Zed (`crates/mint-cli/tests/zed_snippets.rs`): it
 
 ## Limits
 
-- **No completion.** `mint lsp` does not offer it, so Zed completes only from words in the buffer.
+- **Completion covers declarations, not expressions.** `mint lsp` completes annotations, declaration keywords and the names after `extends`, `use`, `implements`, `has`, `delegates`, `on`, `override func` and `service` ([LSP.md](LSP.md), "Completion"). Inside an expression (after `.` or `:`, a local, a type) it offers nothing yet, and Zed completes from words in the buffer. Not seen in Zed yet.
 - **Hover and go-to-definition need luau-lsp and an up-to-date `out/`.** Run `mint build` after adding a file. Hover answers for names inside function bodies and for a parameter's name on the `func` line (not for a parameter with a default value, the function's name, or a type on that line); go-to-definition on a type name in the `func` line works. Hover on a keyword (`if`, `end`, `return`, ...) answers nothing.
 - **Errors in declarations: the first one in a file.** Every function reports its own errors, so two unknown names in two functions of one file show as two errors. An error in the declarations (a misspelled keyword such as `clName`, a duplicate member) is reported alone until it is fixed, because no function can be checked without the class's member list.
 - **Type errors are shown for open tabs, and are paused while the project does not compile.** A file whose text has not changed since the project last compiled keeps its type errors, also when its tab was closed and opened again in between. Any other open file shows one information entry on line 1, `type checking is paused: ...`, instead. A single click in the project panel opens a preview tab, which the next click replaces; the replaced file is then closed and its type errors leave the diagnostics list until it is opened again. See [LSP.md](LSP.md#while-the-project-does-not-compile).

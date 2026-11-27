@@ -1,7 +1,7 @@
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
-**Resume point:** R8 M2.1 (M1 is written and tested; its gate run is folded into the gate at the end of M2). Next: write the M2 sub-checklist, then `crates/mint-cli/src/lsp/complete.rs` with keyword and member completion.
+**Resume point:** R8 M2.7 (M2 is written and tested; the gate for M1 and M2 has not run). Next: `scripts/check-all.sh`, tick M1.5 and M2.7, then M3: write its sub-checklist and start with the marker compile of D153 (`crates/mint-cli/src/lsp/luau.rs`, a second luau-lsp process).
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
 
@@ -298,7 +298,103 @@ Control: with the `;` removed, the unit test fails and the on-demand snippet tes
 **Not checked:** anything in Zed (Z11). Whether Zed's block auto-indent places a member snippet correctly when the cursor is already indented was read from the source, not seen.
 
 ## R8 M2 Mint-side completion
-(sub-checklist written when the milestone starts)
+
+- [x] M2.1 Oracle: what the compiler accepts where, measured by compiling variants of a 15-file project (members, header lines, handlers, reference targets, `has`/`delegates`, `@bind`, `@remote`, statements).
+- [x] M2.2 The engine `mint_core::complete`: position to items, from the buffer and the other files' text; no compile.
+- [x] M2.3 Property test `crates/mint-core/tests/complete_properties.rs`: every offered item, accepted where it is offered, compiles; a control test for what is left out.
+- [x] M2.4 Server: `textDocument/completion`, `completionProvider` announced, text from buffers, the last check, or the disk.
+- [x] M2.5 Scripted sessions `crates/mint-cli/tests/lsp_completion.rs`: each context, "returns nothing" cases, a project with errors, unsaved buffers, encodings; negative controls.
+- [x] M2.6 `docs/LSP.md` ("Completion"), the limit line in `docs/ZED.md`.
+- [ ] M2.7 Gate (also closes M1.5); commit; push.
+
+### R8 M2 note
+
+**Where the engine lives.** `crates/mint-core/src/complete.rs`, not the server: the acceptance test has to compile what is offered, and `build::Session` is in `mint-core`. `complete(&Request) -> Option<Answer>` takes the buffer, the cursor (1-based line, column in characters), the other files as (stem, text), `defaultSide` and the plugin set. `None` is "the context is not known"; `Some` with no items is "known, nothing fits". The server (`crates/mint-cli/src/lsp/complete.rs`) gathers the text and writes LSP; it decides nothing.
+
+**How a position is read.** The cursor's line is blanked and the file is summarised line by line (header line, member, body; block depth from `salvage::block_delta`; open brackets; lone annotation lines waiting for a declaration). The words before the cursor on its line then pick the context. Other files are summarised the same way plus `salvage::parse_schema` for members. Nothing is compiled, so it works on text that does not compile. Answers are given only at the end of a line, outside comments and strings.
+
+**A bug in the lenient index, found on the way.** `salvage::block_delta` did not count `match ... end` as a block, so the `end` of a `match` closed the function around it and the lines after it were read as class members (document symbols used the same function). Fixed: a line whose first word is `match` followed by a value opens a block. Test `a_match_statement_does_not_end_the_function_it_is_in`.
+
+**What the compiler accepts (the oracle).** Measured with `mint build` on variants of one project, plugin `replication` on. These are the conditions the engine encodes.
+
+| Declaration | Accepted in | Otherwise |
+|---|---|---|
+| `var`, `func`, `signal`, `private var`, `private func`, `reactive var`, `on Heartbeat`, `on Startup` | class, System, Component | |
+| `has` | class | System, Component: `MINT1315` |
+| `requires var`, `requires func` | Component | `MINT1305`; a new one breaks every host (`MINT1308`) |
+| `static var`, `static func` | class, System | Component |
+| `static reactive var` | nowhere offered | `MINT0721` in a class |
+| `@ready var` | class | System, Component; never with `static`, never on a `func` |
+| `@replicated var` | explicit `@server` class, System | `MINT1202`; Component `MINT1303` |
+| `@remote` + `static func N(player: Player)` | `@server` class or System | shared `MINT1002`; without `player` `MINT1003`; not static `MINT1001` |
+| `@remote` or `@remote(to = all)` + `static func N()` | `@client` class | `(to = ...)` on the server `MINT1009`; `player` on the client `MINT1013` |
+| `on <event>` | both sides: `Heartbeat`, `PostSimulation`, `PreAnimation`, `PreSimulation`, `Stepped`, `PreStartup`, `Startup`, `PostStartup`; client: `PreRender`, `RenderStepped`; server: `Shutdown` | `MINT0710`; a second handler for one event `MINT0701` |
+| `on <Signal>` | own and inherited signals | a used Component's signal `MINT0101` |
+| `override func` | a public instance method of the parent | `MINT0211`; without `override` `MINT0210` |
+
+Modifier order for `var` is `private`, `static`, `reactive`; a `func` takes one of `private`, `static`, `override`.
+
+| Header line | Accepted in | Otherwise |
+|---|---|---|
+| `tags` | class, Component | System `MINT1402` |
+| `dynamic tags`, `tracked tags` | class | |
+| `pooled` | class without parent or children, not a bind view | System `MINT1401`, view `MINT1501` |
+| `service` | everywhere; each name must exist on the class's side (`data/sides.json`) | `MINT0902`; a second `service` or `use` line `MINT0101` |
+| `@server`, `@client` | a class with no side yet that nothing else refers to | `MINT0904`, `MINT0903` |
+| `@replicated` (class) | explicit `@server` class or System | |
+| `@bind(X)` | explicit `@client` class; X a server class that replicates | `MINT1501` |
+
+| Reference | Target | Otherwise |
+|---|---|---|
+| `extends` | a plain class with no parent, from a file with no children; `System`, `Component` | has a parent `MINT0201`; Component `MINT1312`; interface, enum, struct `MINT0202`; itself `MINT0601`; member collision `MINT0210` |
+| `use` | Components, from any side; not in a System or a bind view | `MINT1304`; missing `requires` member `MINT1308` |
+| `implements` | interfaces | `MINT1313`; missing method `MINT1314` |
+| `has x := C.new()` | classes; not a Component (`MINT1312`), not a System (`MINT1409`), no cycle (`MINT1315`) | |
+| `delegates` | public instance methods of C and its parents, each once, no collision with an own member | `MINT1315`, `MINT0101` |
+
+`use`, `implements` and `has` resolve by the name after `className`, never by the file's stem; `extends` accepts either. Sides for `extends` and `has`: a shared class sees shared only (`MINT0903`), a server class not client (`MINT0902`), a client class not server (`MINT0901`).
+
+**The property test.** For each of the 22 files, before each line and after the last, with each of 43 line beginnings (`""`, `"@"`, `"on "`, `"private static "`, `"@ready\n"`, `"has zz9 := Inv.new() delegates Add, "`, and so on): ask; accept every item; finish the declaration the way a user would (after a modifier or keyword the test asks again and takes an item from that answer); compile with the text as an overlay. Result of the last run:
+
+```
+5891 positions asked, 1575 with a known context, 4452 projects compiled
+accepted by kind: Class 395, ClassAnnotation 52, Component 86, Event 441, Interface 156,
+                  Keyword 2811, MemberAnnotation 66, Method 327, Service 33670, Signal 18
+0 failures
+```
+
+Every one of the ten item kinds and a list of 53 labels must have been accepted at least once, so the test cannot pass by offering nothing. Services are compiled once for each position, all on one line. It takes 2 min 54 s on this 2-CPU machine (the files are shared out to one worker per processor, at most four), 5 min 18 s on one.
+
+By design two error codes are allowed after accepting an item, because they are about what the user must write next: `MINT1314` after an `implements` target (the methods), `MINT1308` after a `use` target or a `requires` line (the host's members). An annotation on a line of its own (`"@ready\n"`) is part of a beginning only at positions where the completion offers that annotation; elsewhere the file was wrong before the item was accepted.
+
+The first run that got as far as compiling had 1,494 failing items. What they were, and what changed in the engine (never in the list of allowed codes):
+
+| Failure | Cause | Change |
+|---|---|---|
+| `service` names, `MINT0902` | services were taken from `data/services.json`, which has no sides | read `data/sides.json`; filter by the class's side |
+| `static reactive ` then `var`, `MINT0721` | the modifier chain was checked for order only | `static` excludes `reactive`, `@ready`, `@replicated`, and Components |
+| `@bind(` in a shared class, `MINT1501` | targets were listed without asking whether this class can be a view | `bind_fits` |
+| `use Mover, `, `delegates Add, ` with a name that does not fit | the names already on the line were not looked at | they must be among the names that fit, or the answer is `None` |
+| a member after `@ready` above a `className` line, `MINT0102` | header lines below the cursor were found only while the header was open | every header-like line below counts |
+| `local` under a lone `@...` line in a body, `MINT0301` | | no statement keyword under an attribute line |
+| `@remote(to = all) ` in a server class, `MINT1009` | arguments of `@remote` were dropped | kept; `(to = ...)` needs a client class |
+| a second lone `@replicated` line, `MINT0120` | | a header that says a thing twice gives `None` outside bodies |
+
+The control test `the_compile_step_rejects_what_the_completion_leaves_out` compiles six things the engine does not offer and expects their codes (`MINT0721`, `MINT0710`, `MINT0201`, `MINT1315` twice, `MINT0101`): the compile step of the property test can fail.
+
+**The server.** `completionProvider: {triggerCharacters: ["@"]}`. The answer is always a `CompletionList` with `isIncomplete: false`. Each item: `label`, `kind`, `detail`, `sortText` (the index, so the engine's order is kept), `filterText`, `insertTextFormat: 1`, and a `textEdit` on the cursor's line from the first letter of the typed word to the cursor. Kinds: keyword 14, annotation 10, class and service 7, Component 9, interface 8, signal and event 23, method 2. Text of the other files: open documents from their buffers; the rest from the last check that indexed the project (or the last that compiled); if there is none, because a file has not parsed since the server started, the `.mint` files under `src` on disk. The plugin set is loaded for each request from `mint.config`'s list; one that does not load gives no plugin annotations.
+
+**Session tests** (`lsp_completion.rs`, 11): the capability; line starts (one item compared whole); annotations by class; reference targets; handlers and overrides with parameters; modifiers, services by side, statements; 14 texts and 6 requests that return nothing; a project with errors in the typed file and in another; a project that never compiled; unsaved buffers of other files, a file that exists only in the editor, a closed buffer; UTF-16 and UTF-8 columns with an emoji and CRLF. Controls, each run and restored: without the disk fallback the never-compiled test fails; without the open documents the unsaved test fails (and three others); with columns counted in characters the encoding test fails.
+
+**Other tests.** Unit tests in `complete.rs` (7), one of which asks at every position of 16 awkward texts (non-ASCII names, unclosed brackets, repeated header lines) and at positions outside them: no panic. `lsp_fuzz.rs` now sends `textDocument/completion` with random positions.
+
+**The `doctest failed` line of `cargo test -p mint-core`** (seen before the M1 commit) is this sandbox: `rustdoc` is not installed ("could not execute process `rustdoc`: No such file or directory"). The crate has no doctest; the gate does not run that target.
+
+**Measured for D153:** one `Session::check` after a one-file change in the 15-file oracle project takes 47 to 49 ms in a debug build (2 classes compiled, 13 reused; `emit_classes` 36 to 38 ms of it). The first check takes 439 ms.
+
+**Not offered, and why.** Members inside `enum`, `struct` and `interface` files (not measured). `Object` after `extends` (it compiles; nobody writes it). A replicated or bind class after `has` (it compiled from shared and client files in the oracle, which contradicts the side rule; left out until understood). `@component("Tag")` and a `@server` Component with a `className` were not measured. Types and values are M3.
+
+**Not checked:** anything in Zed. Whether Zed's fuzzy filter keeps the list's order, and whether `(` in `remote(to = all)` or `Heartbeat(deltaTime: number)` is handled as plain text by Zed, were not seen.
 
 ## R8 M3 luau-lsp completion inside function bodies
 (sub-checklist written when the milestone starts)

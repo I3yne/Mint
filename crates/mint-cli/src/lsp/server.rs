@@ -543,6 +543,9 @@ impl Server {
             }
             (Lifecycle::Running, "textDocument/definition") => self.definition(id, params),
             (Lifecycle::Running, "textDocument/hover") => self.hover(id, params),
+            (Lifecycle::Running, "textDocument/completion") => {
+                Some(rpc::response(id, self.completion(params)))
+            }
             (Lifecycle::Running, "mint/debug/panic") if self.test_hooks => {
                 test_panic("mint/debug/panic")
             }
@@ -628,6 +631,9 @@ impl Server {
                     "hoverProvider": true,
                     "definitionProvider": true,
                     "documentSymbolProvider": true,
+                    // `@` starts an annotation; everything else Mint offers
+                    // starts with a letter, where editors ask by themselves.
+                    "completionProvider": {"triggerCharacters": ["@"]},
                 },
                 "serverInfo": {"name": "mint", "version": env!("CARGO_PKG_VERSION")},
             }),
