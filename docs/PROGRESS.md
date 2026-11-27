@@ -1,7 +1,7 @@
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
-**Resume point:** R8 M0.5 (decisions D153 and D154 written; run the full gate, then start M1 snippets).
+**Resume point:** R8 M1.1 (M0 closed, gate passed on the M0 commit). Draft snippets and templates were tried by hand; the list of what failed is in the M1 note once M1.2 is written.
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
 
@@ -10,7 +10,7 @@ Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per mil
 - [x] M0.2 Completion on incomplete text, measured: line complete; line ending in `.` or `:`; half-typed identifier; project broken elsewhere. Options (a), (b), (c) with evidence; the decision.
 - [x] M0.3 Zed, from the pinned source and docs: snippets of an extension; completion and inlay hint requests and the settings that gate them; how `initialization_options` and `binary` reach the server. File and line references.
 - [x] M0.4 Mapping for edits: a range in generated Luau back to the `.mint` buffer at column level; the ranges that map nowhere.
-- [ ] M0.5 Spike note here, decisions in `docs/DECISIONS.md`; gate; commit; push.
+- [x] M0.5 Spike note here, decisions in `docs/DECISIONS.md`; gate; commit; push.
 
 ### R8 M0 spike note
 
@@ -261,7 +261,12 @@ Nothing here was run in Zed. Paths are in `zed-industries/zed`; line numbers are
 - A change of `binary` or `initialization_options` makes Zed start a new server (`server_tree.rs` 436-442).
 
 ## R8 M1 Snippets
-(sub-checklist written when the milestone starts)
+
+- [ ] M1.1 Upstream first: the compiler bug a snippet found (an empty `@bind` class generates Luau that luau-lsp rejects); fix, regression test, negative control.
+- [ ] M1.2 `zed/snippets/mint.json`: the legacy snippets in Zed's format, each checked against `docs/LANGUAGE.md`; `snippets` in `zed/extension.toml`.
+- [ ] M1.3 Test: every snippet parses by Zed's rules, expands with its defaults into a template, and the project compiles; on demand, `mint check` with the real luau-lsp.
+- [ ] M1.4 Manifest test and `scripts/zed_check.py` know the snippet file.
+- [ ] M1.5 Gate; commit; push.
 
 ## R8 M2 Mint-side completion
 (sub-checklist written when the milestone starts)
