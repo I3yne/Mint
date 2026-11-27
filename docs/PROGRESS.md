@@ -1,3 +1,39 @@
+# Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
+
+**Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
+**Resume point:** R8 M0 step 1 (the spike). After an environment reset: `git fetch origin`, compare, `git reset --mixed origin/arena/bdb32ce1-mint-extension` (never discard files; `git checkout -- crates/mint-core/src/build` restores the one directory snapshots drop), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
+
+Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
+
+## R8 M0 Spike
+- [ ] M0.1 luau-lsp 1.70.1: the raw `initialize` answer; what it offers for completion, signature help, inlay hints; the settings that control hints.
+- [ ] M0.2 Completion on incomplete text, measured: line complete; line ending in `.` or `:`; half-typed identifier; project broken elsewhere. Options (a), (b), (c) with evidence; the decision.
+- [ ] M0.3 Zed, from the pinned source and docs: snippets of an extension; completion and inlay hint requests and the settings that gate them; how `initialization_options` and `binary` reach the server. File and line references.
+- [ ] M0.4 Mapping for edits: a range in generated Luau back to the `.mint` buffer at column level; the ranges that map nowhere.
+- [ ] M0.5 Spike note here, decisions in `docs/DECISIONS.md`; gate; commit; push.
+
+## R8 M1 Snippets
+(sub-checklist written when the milestone starts)
+
+## R8 M2 Mint-side completion
+(sub-checklist written when the milestone starts)
+
+## R8 M3 luau-lsp completion inside function bodies
+(sub-checklist written when the milestone starts)
+
+## R8 M4 Inlay hints
+(sub-checklist written when the milestone starts)
+
+## R8 M5 Extension, docs and the Zed sitting
+(sub-checklist written when the milestone starts)
+
+## R8 M6 Wrap-up
+(sub-checklist written when the milestone starts)
+
+## Round 8 Deferred / simplified
+
+(filled in as the round goes)
+
 # Round 7.2 — the owner's second and third Zed sittings: Z09 step 3
 
 **Branch:** `arena/3fbe49a5-mint-extension` (the Round 7.1 branch, pull request 9).
