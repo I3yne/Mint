@@ -1,7 +1,7 @@
-# Round 7.2 — the owner's second Zed sitting: Z09 step 3
+# Round 7.2 — the owner's second and third Zed sittings: Z09 step 3
 
-**Branch:** `arena/3fbe49a5-mint-extension` (the Round 7.1 branch, pull request 9, still open).
-**Resume point:** R7.2 closed except for the owner's re-run in Zed (the list at the end of "R7.2 the fix"). After an environment reset: the commands in the Round 7.1 resume point below.
+**Branch:** `arena/3fbe49a5-mint-extension` (the Round 7.1 branch, pull request 9).
+**Resume point:** Round 7.2 closed. The owner saw Z09 pass in Zed in all four steps (reported 2026-11-27) and approved merging pull request 9 with a merge commit (never a squash or rebase: `zed/extension.toml` names the grammar by commit). If you read this on `main`, that merge has happened. Open: "Round 7.2 Deferred" below (the trace in a real Zed); it did not block the merge. Anything new starts from `main` on a new branch with a new pull request. After an environment reset: `git fetch origin`, reset to the branch you work on, `git checkout -- crates/mint-core/src/build` (directories named `build` are not kept in workspace snapshots), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
 
 The owner ran the Round 7.1 server (`af99bfc`) in Zed 1.29.3 on Linux, `mint` 0.1.0, luau-lsp 1.70.1:
 
@@ -20,6 +20,8 @@ Hover (three places) and Z07 pass.
 - [x] Fix (D152), regression test, negative control.
 - [x] `docs/LSP.md`, `docs/ZED.md` (Z09 as steps 1 to 4), the re-run list.
 - [x] One gate; CI; pull request 9. Results under "R7.2 the fix".
+- [x] The owner's re-run in Zed: Z09 steps 1 to 4 pass. "R7.2 the owner's third sitting".
+- [ ] The trace seen in a real Zed. Deferred.
 
 ## R7.2 (a) Step 3 replayed
 
@@ -121,7 +123,7 @@ The table of (b) after the fix: the compiled text is dropped when the next check
 - CI on `87dfeec` (pull request 9): "Rust (ubuntu-latest)", "Rust (windows-latest)", "Catalog and extension" and "Zed extension" pass.
 - With luau-lsp 1.70.1 (`zed-sitting.py expect`): step 1 type error; step 2 type error and both `MINT0320`; step 3 nothing while the tab is closed, then the type error and both `MINT0320`; step 4 the entry; after removing both, the type error.
 
-**Not verified in Zed**
+**Not verified in Zed** (as of `60e78fd`, before the owner's third sitting; what that sitting changed is in the next section)
 
 - Step 3 with this server. Nothing can be run in Zed here.
 - The order of Zed's messages in step 3. It is read from Zed's source. No trace of a real Zed has been recorded.
@@ -134,6 +136,30 @@ The table of (b) after the fix: the compiled text is dropped when the next check
 2. Step 2: add both broken files; the type error stays.
 3. Step 3: remove both, close the tab, add both, open the tab; the type error is shown. With the trace on, so that a failure comes with its recording.
 4. Step 4, the control: the entry, in a Zed started on the broken project.
+
+## R7.2 the owner's third sitting
+
+Reported by the owner on 2026-11-27: pull request 9 at `60e78fd`, Zed 1.29.3, Arch-based Linux (CachyOS, kernel 7.3.5-2-cachyos), `mint` 0.1.0, luau-lsp 1.70.1, dev extension installed.
+
+On the owner's machine: `cargo install --locked` exit 0; clippy with `-D clippy::unwrap_used -D clippy::expect_used` exit 0; `scripts/check-all.sh` exit 0.
+
+| Step | What the owner did | Result |
+|---|---|---|
+| 1 | project good, one Mint tab open | type error on `TypeMismatch.mint` line 8: pass |
+| 2 | add `BrokenOne` and `BrokenTwo`, tabs not touched | the type error stays: pass |
+| 3 | remove both, close the `TypeMismatch` tab, add both, reopen the tab | **the type error shows: pass** (the fail before the fix) |
+| 4 | remove both, quit Zed, add both, start Zed | only the `type checking is paused` entry, as designed: pass |
+
+Also passed: hover on `if`, on `record` and on a parameter in the `func` line; Z07 with `zed-sitting.py mint off` and `mint on`; the paused entry reads clearly and goes away when the project compiles again.
+
+**Not seen: the trace.** After `zed-sitting.py trace on` the owner found no `/tmp/mint-lsp-trace.log` and no other trace or log file. So the order of Zed's messages in step 3 is still unrecorded: it is read from Zed's source, and step 3 passing in Zed agrees with that reading but does not show the messages.
+
+After this report only documents changed (`docs/ZED.md`, `docs/PROGRESS.md`, one line of D152 in `docs/DECISIONS.md`). No full gate was run for that commit; `python3 scripts/zed_check.py` (19 checks, with the `docs` check) and CI were.
+
+## Round 7.2 Deferred
+
+- **Make the trace work in a real Zed, or document the way that works.** Find out whether Zed passes `lsp.mint-lsp.initialization_options` from a project's `.zed/settings.json` to the server, or where the file went. Things to look at, none of them tried on the owner's machine: the same block in Zed's own settings file; the environment variable `MINT_LSP_TRACE`, through `lsp.mint-lsp.binary.env` or the shell Zed is started from; `"trace": "stderr"`, read in `dev: open language server logs`; whether Zed asks to trust a project before it applies its settings. This did not block the merge of pull request 9.
+- **Still not seen in Zed:** a broken file deleted while its tab is open (its error should stay until the tab closes); two unknown names in one file; the paused entry in Z10; whether Zed ever stops `mint lsp` while no Mint tab is open; indentation while typing; other themes, other Zed versions, macOS, Windows.
 
 # Round 7.1 — results of the first Zed sitting
 

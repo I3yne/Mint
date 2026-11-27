@@ -2,7 +2,7 @@
 
 The Zed extension in [`zed/`](../zed) gives `.mint` files syntax highlighting, an outline, bracket matching and indentation, and connects Zed to the Mint language server (`mint lsp`) for diagnostics, hover and go-to-definition.
 
-**Status: run in Zed 1.29.3 on Linux.** The owner installed it as a dev extension and went through the [sitting](#the-sitting-z01-to-z10) at the end of this page (Arch-based Linux, `mint` 0.1.0, luau-lsp 1.70.1). Nine of the ten items passed as written. The tenth (Z09) found a server bug; the Round 7.1 fix covered part of it, and the owner's second sitting found the rest (close the last Mint tab, break the project, open the tab again). That is fixed in Round 7.2 and **not yet seen in Zed**. Not run: any other Zed version, macOS, Windows. What was checked without Zed is under [What has been checked](#what-has-been-checked-and-how).
+**Status: run in Zed 1.29.3 on Linux.** The owner installed it as a dev extension and went through the [sitting](#the-sitting-z01-to-z10) at the end of this page (Arch-based Linux, `mint` 0.1.0, luau-lsp 1.70.1). Nine of the ten items passed as written. The tenth (Z09) found a server bug; the Round 7.1 fix covered part of it, and the owner's second sitting found the rest (close the last Mint tab, break the project, open the tab again). That is fixed in Round 7.2, and the owner's third sitting (reported 2026-11-27) saw Z09 pass in all four steps. Not seen in Zed: the server's own trace, which produced no file on the owner's machine. Not run: any other Zed version, macOS, Windows. What was checked without Zed is under [What has been checked](#what-has-been-checked-and-how).
 
 **The command name.** Zed's terminal command is `zed` on most systems. Some Linux packages (Arch, CachyOS) install it as `zeditor`. This page writes `zed`; type the name your system has.
 
@@ -98,7 +98,8 @@ The extension adds no setting of its own. What the server does with each key is 
   cat /tmp/mint-lsp-trace.log                  # the path `trace on` printed
   python3 scripts/zed-sitting.py trace off
   ```
-  The first line of the file says `trace started by initializationOptions.trace`. If the file does not exist after a `.mint` file was opened, Zed did not apply the project's settings: put the block that `trace on` prints into Zed's own settings (`zed: open settings file`) and run `editor: restart language server`. For any other project, add `"trace": "/tmp/mint-lsp-trace.log"` to `lsp.mint-lsp.initialization_options` yourself. `zed-sitting.py prepare` replaces the sitting project, so run `trace on` after it. Every server start adds a line `trace started by`; more than one of them in a recording means Zed started the server again in between (it stops a server that no open tab uses when its settings change).
+  The first line of the file says `trace started by initializationOptions.trace`. If the file does not exist after a `.mint` file was opened, the option did not reach the server. One possible cause is that Zed did not apply the project's settings; to try that, put the block that `trace on` prints into Zed's own settings (`zed: open settings file`) and run `editor: restart language server`. For any other project, add `"trace": "/tmp/mint-lsp-trace.log"` to `lsp.mint-lsp.initialization_options` yourself. `zed-sitting.py prepare` replaces the sitting project, so run `trace on` after it. Every server start adds a line `trace started by`; more than one of them in a recording means Zed started the server again in between (it stops a server that no open tab uses when its settings change).
+- **The trace has not been seen in Zed.** On the owner's machine (Zed 1.29.3, CachyOS, reported 2026-11-27) `zed-sitting.py trace on` was followed by no `/tmp/mint-lsp-trace.log` and no other trace or log file. The cause is not known, and the way through Zed's own settings described above has not been tried there. Without Zed the switch works: the `sitting-trace` check starts `mint lsp` with the settings `trace on` writes and reads the file.
 - When `mint` is not found, Zed 1.29.3 shows no pop-up. The message is in the language server list (the server icon at the bottom of the window, entry "Language server mint-lsp"), as text with a button.
 
 ## Limits
@@ -303,7 +304,7 @@ python3 scripts/zed-sitting.py add BrokenOne
 python3 scripts/zed-sitting.py add BrokenTwo
 ```
 Open `TypeMismatch.mint` again.
-Expected: the two `MINT0320` errors, and `TypeMismatch.mint` line 8 shows its type error. (Up to Round 7.1 it showed the `type checking is paused` entry instead: the server forgot the project when its last tab closed. This is the step that failed in the second sitting.)
+Expected: the two `MINT0320` errors, and `TypeMismatch.mint` line 8 shows its type error. (Up to Round 7.1 it showed the `type checking is paused` entry instead: the server forgot the project when its last tab closed. This is the step that failed in the second sitting and passed in the third.)
 
 *Step 4, start Zed on a project that is already broken.*
 ```fish
@@ -320,7 +321,7 @@ Expected: the two `MINT0320` errors; `TypeMismatch.mint` shows **no** type error
 
 Afterwards: `python3 scripts/zed-sitting.py remove BrokenOne` and `python3 scripts/zed-sitting.py remove BrokenTwo`. The entry goes away and the type error on line 8 comes back.
 
-If step 3 shows the entry and not the type error, record a trace of it: [Logs](#logs), "The server's own trace". A second line `trace started by` between the close and the reopen means Zed stopped the server while no Mint tab was open (it does that when its settings change), and step 3 was then step 4.
+If step 3 shows the entry and not the type error, try to record a trace of it: [Logs](#logs), "The server's own trace" (no trace has been recorded in Zed so far). A second line `trace started by` between the close and the reopen means Zed stopped the server while no Mint tab was open (it does that when its settings change), and step 3 was then step 4.
 
 Two things about tabs of the broken files, if you open them: each shows the `type checking is paused` entry on line 1 next to its `MINT0320`; and a broken file that is deleted while its tab is open keeps its error until the tab is closed, because the tab's text stands in for the file (tested against the server; not seen in Zed).
 
@@ -354,7 +355,7 @@ Attach `~/mint-zed.log` and `~/mint-zed-expect.txt`.
 
 ### Results
 
-Two sittings by the owner, both on Zed 1.29.3, Arch-based Linux (CachyOS), `mint` 0.1.0, luau-lsp 1.70.1, dev extension installed, terminal command `zeditor`. The first went through Z01 to Z10; the second, on the Round 7.1 server, ran Z07 with the new steps, hover in three places, and Z09 in four steps.
+Three sittings by the owner, all on Zed 1.29.3, Arch-based Linux (CachyOS), `mint` 0.1.0, luau-lsp 1.70.1, dev extension installed, terminal command `zeditor`. The first went through Z01 to Z10. The second, on the Round 7.1 server, ran Z07 with the new steps, hover in three places, and Z09 in four steps. The third, on the Round 7.2 server (`60e78fd`, kernel 7.3.5-2-cachyos, reported 2026-11-27), ran Z09 in four steps, the three hovers and Z07 again.
 
 | Item | Status |
 |---|---|
@@ -364,18 +365,18 @@ Two sittings by the owner, both on Zed 1.29.3, Arch-based Linux (CachyOS), `mint
 | Z04 luau-lsp type error on the `.mint` line | verified on Zed 1.29.3, Linux |
 | Z05 Hover | verified on Zed 1.29.3, Linux |
 | Z06 Go to definition across files | verified on Zed 1.29.3, Linux |
-| Z07 Missing `mint` shows the install hint | verified on Zed 1.29.3, Linux, in both sittings: the text is in the language server list under "Language server mint-lsp", with a button; no pop-up. The second sitting used `zed-sitting.py mint off` and `mint on` |
+| Z07 Missing `mint` shows the install hint | verified on Zed 1.29.3, Linux, in all three sittings: the text is in the language server list under "Language server mint-lsp", with a button; no pop-up. The second and third sittings used `zed-sitting.py mint off` and `mint on` |
 | Z08 Missing `luau-lsp` degrades with one message | verified on Zed 1.29.3, Linux |
-| Z09 Project with two or more errors | **partial on Zed 1.29.3, Linux.** Second sitting: step 1 pass, step 2 pass, **step 3 fail** (only the `type checking is paused` entry), step 4 the entry, as intended. Cause of step 3: the server forgot a project when its last tab closed. Fixed in Round 7.2 (the project stays loaded); tested against the server and against luau-lsp 1.70.1 with scripted sessions; **step 3 not yet seen passing in Zed** |
+| Z09 Project with two or more errors | **verified on Zed 1.29.3, Linux, by the owner, reported 2026-11-27** (third sitting, Round 7.2 server `60e78fd`): step 1 the type error; step 2 it stays; step 3 it shows after "remove both, close the tab, add both, reopen the tab"; step 4 only the `type checking is paused` entry, as designed. The entry reads clearly and goes away when the project compiles again. History: the first sitting did not show the type error at all; the second (Round 7.1 server) failed step 3 with only the entry |
 | Z10 Unsaved-buffer diagnostics | verified on Zed 1.29.3, Linux, in the first sitting. Since Round 7.1 the file also shows the `type checking is paused` entry while it has the `hpp` error; the entry was seen in Zed in Z09, **not in this item** |
 
-Hover, second sitting: the owner reports it passing in three places. The Round 7.1 list asked for a keyword (`if` in `Combatant.mint`: nothing) and the parameter `record` on the `func` line (the box of Z05).
+Hover: the second sitting reports it passing in three places; the third names them: on `if`, on `record`, and on a parameter in the `func` line, each as expected.
 
-**To run again in Zed** after Round 7.2, with the server rebuilt from this branch (`cargo install --path crates/mint-cli --locked`):
+**To run again in Zed** after any change to how `mint lsp` loads projects or talks to luau-lsp (last run: third sitting, all four pass):
 
 1. Z09 step 1: the type error on line 8.
 2. Z09 step 2: it stays when the two broken files are added.
-3. Z09 step 3: it is shown again after "remove both, close the tab, add both, open the tab". This is the one that failed.
+3. Z09 step 3: it is shown again after "remove both, close the tab, add both, open the tab".
 4. Z09 step 4, as the control: the `type checking is paused` entry, and no type error, in a Zed started on the broken project.
 
-Not verified in any Zed: Z09 step 3 with the Round 7.2 server; the order of the messages Zed sends in that step (read from Zed's source, never recorded); whether Zed applies `initialization_options` from a project's `.zed/settings.json` (the trace switch relies on it; the fallback is under [Logs](#logs)); two unknown names in one file; indentation while typing; themes other than the one used; Zed versions other than 1.29.3; macOS and Windows.
+Not verified in any Zed: the server's trace (`zed-sitting.py trace on` produced no file on the owner's machine), and with it the order of the messages Zed sends in Z09 step 3 (read from Zed's source, never recorded); whether Zed applies `initialization_options` from a project's `.zed/settings.json`; a broken file deleted while its tab is open; two unknown names in one file; the `type checking is paused` entry in Z10; indentation while typing; themes other than the one used; Zed versions other than 1.29.3; macOS and Windows.
