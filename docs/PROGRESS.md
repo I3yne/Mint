@@ -1,7 +1,7 @@
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
-**Resume point:** R8 M4.1 (M0 to M3 are closed and gated). Next: inlay hints, `crates/mint-cli/src/lsp/hints.rs`. The checklist below says what is done.
+**Resume point:** R8 M5.1 (M0 to M4 are closed and gated). Next: the sitting items Z12 onward and the trace follow-up. The checklist below says what is done.
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
 
@@ -497,7 +497,7 @@ After the second failure the whole test suite was run once without the gate (`ca
 - [x] M4.5 One run against the real luau-lsp (`lsp_hints_real.rs`, run by the gate); `lsp_fuzz` sends the request.
 - [x] M4.6 Faults put in on purpose: each must make a test fail.
 - [x] M4.7 The Zed extension's list of option keys (eight); `docs/LSP.md`, `docs/ZED.md`.
-- [ ] M4.8 Note here; gate; commit; push.
+- [x] M4.8 Note here; gate; commit; push. The gate passed at the first run.
 
 ### R8 M4 note
 
@@ -538,6 +538,8 @@ The last three had no failing test at first. The unit test that now catches them
 **Tests.** `hints.rs` 8 unit tests; `lsp_hints.rs` 7 sessions against the stand-in; `lsp_hints_real.rs` 1 (ignored by default, run by the gate); `lsp_fuzz` sends `textDocument/inlayHint` with a random range and with random parameters (the 40 seeds of the suite, and 80 more run by hand).
 
 **A race in an older test, fixed.** The whole suite failed once in `lsp_luau` (`flags_and_settings_from_mint_config_reach_luau_lsp`): the stand-in reads the answer to its configuration request after the first document, so its log could lack that line when the test read it. It passed six times alone. The test now waits for the line; the new option test in `lsp_hints.rs` reads it after a later request for the same reason. The server was not changed.
+
+**Gate.** `scripts/check-all.sh` exit 0 on `0ef79cf`, first run (21 min 32 s; the result lines in its log add up to 712 tests passed and 5 ignored, and `lsp_hints_real` ran against luau-lsp 1.70.1 in it).
 
 **Decision.**
 - **D157: inlay hints are luau-lsp's, placed by the map, and on by default.** Option `inlayHints` (a boolean; anything else is ignored), default `true`; `inlayHintProvider` is announced when `luauLsp` and `inlayHints` are both on, and with the option off the request is answered `null`. The answer carries `position`, `label` as one string, `kind` and the padding; `textEdits`, `data`, `tooltip` and the `location` of a label part are not passed on, because they point into the generated file and there is no resolve. On by default because the editor has its own switch (off by default in Zed) and a server that announces nothing cannot be switched on from there.
