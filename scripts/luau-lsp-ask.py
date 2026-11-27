@@ -16,6 +16,7 @@ and `definitions` in its mint.config. SCRIPT.json is a list of steps:
      "insert":  {"line": 20, "text": "..."},                             (optional: a new line before)
      "ask": "completion" | "signatureHelp" | "inlayHint" | "hover",
      "at": [20, 29],                                                      (1-based line, column)
+     "range": [9, 14],                                                    (optional, inlayHint only: first and last line, 1-based)
      "settings": {...},                                                   (optional: merged into luau-lsp's settings)
      "show": 12}                                                          (how many items to print)
 
@@ -219,8 +220,9 @@ def main():
         position = {"line": line - 1, "character": column - 1}
         ask = step["ask"]
         if ask == "inlayHint":
-            params = {"textDocument": {"uri": uri}, "range": {"start": {"line": 0, "character": 0},
-                                                              "end": {"line": len(lines), "character": 0}}}
+            first, last = step.get("range", [1, len(lines)])
+            params = {"textDocument": {"uri": uri}, "range": {"start": {"line": first - 1, "character": 0},
+                                                              "end": {"line": last, "character": 0}}}
         else:
             params = {"textDocument": {"uri": uri}, "position": position}
         answer, took = server.request(f"textDocument/{ask}", params)

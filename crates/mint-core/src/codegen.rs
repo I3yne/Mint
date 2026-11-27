@@ -358,7 +358,7 @@ fn known_globals_for(replicated: bool) -> std::borrow::Cow<'static, [String]> {
     )
 }
 
-fn known_globals() -> &'static Vec<String> {
+pub(crate) fn known_globals() -> &'static Vec<String> {
     static GLOBALS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     GLOBALS.get_or_init(|| {
         let data: serde_json::Value =

@@ -115,9 +115,13 @@ const FILES: [(&str, &str); 22] = [
 
 /// What the new line starts with. A `\n` inside puts an annotation on a
 /// line of its own above the cursor's line.
-const BEGINNINGS: [&str; 33] = [
+const BEGINNINGS: [&str; 37] = [
     "",
     "    ",
+    "    local zz9 = ",
+    "    print(",
+    "    if ",
+    "    local zz9 = 1 + ",
     "@",
     "@bind(",
     "on ",
@@ -334,7 +338,12 @@ fn finish(
         ItemKind::Component => {
             allowed.insert("MINT1308");
         }
-        ItemKind::Class | ItemKind::Method | ItemKind::Service => {}
+        ItemKind::Class
+        | ItemKind::Method
+        | ItemKind::Service
+        | ItemKind::Field
+        | ItemKind::Enum
+        | ItemKind::Struct => {}
     }
     Ok(allowed)
 }
@@ -369,6 +378,26 @@ fn compile(
             Err("the check failed without an error".to_owned())
         }
         None => Ok(()),
+    }
+}
+
+/// A name a function body may use as a value: a member of the class, or a
+/// name the project declares.
+fn is_name(item: &Item) -> bool {
+    !matches!(item.kind, ItemKind::Keyword)
+}
+
+/// For a beginning that stands in a function body: how the names offered
+/// after it are put on the line (what opens the list, what stands between
+/// two names, what closes the line).
+fn body_use(beginning: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    match beginning {
+        "" | "    " => Some(("print(", ", ", ")")),
+        "    local zz9 = " => Some(("{", ", ", "}")),
+        "    print(" => Some(("", ", ", ")")),
+        "    if " => Some(("", " or ", " then end")),
+        "    local zz9 = 1 + " => Some(("", " + ", "")),
+        _ => None,
     }
 }
 
@@ -440,6 +469,19 @@ fn sweep(part: usize, parts: usize) -> Tally {
                         continue;
                     }
                 }
+                // A beginning that is a statement (`local zz9 = `) is part
+                // of the test only where a statement may start: directly
+                // under `match` or `return` the line was wrong before any
+                // name was accepted.
+                if !beginning.trim().is_empty() && body_use(beginning).is_some() {
+                    let before = format!("{}    ", &head[..head.len() - beginning.len()]);
+                    let statement = ask(&project, name, &before, &tail).is_some_and(|answer| {
+                        answer.items.iter().any(|item| item.label == "local")
+                    });
+                    if !statement {
+                        continue;
+                    }
+                }
                 asked += 1;
                 let Some(answer) = ask(&project, name, &head, &tail) else {
                     continue;
@@ -477,7 +519,57 @@ fn sweep(part: usize, parts: usize) -> Tally {
                     }
                     continue;
                 }
-                for item in &answer.items {
+                // The members a function body may name: one compile with
+                // all of them on the line, used as values.
+                let (names, rest): (Vec<&Item>, Vec<&Item>) = answer
+                    .items
+                    .iter()
+                    .partition(|item| body_use(beginning).is_some() && is_name(item));
+                if let Some((open, between, close)) = body_use(beginning)
+                    && !names.is_empty()
+                {
+                    let used = |items: &[&Item]| {
+                        let list = items
+                            .iter()
+                            .map(|item| match item.kind {
+                                ItemKind::Method => format!("{}()", item.insert),
+                                _ => item.insert.clone(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(between);
+                        format!("{head}{open}{list}{close}{tail}")
+                    };
+                    compiled += 1;
+                    match compile(&mut project, name, &used(&names), &BTreeSet::new()) {
+                        Ok(()) => {
+                            for item in &names {
+                                *accepted.entry(item.label.clone()).or_default() += 1;
+                                *by_kind
+                                    .entry(format!("{:?} in a body", item.kind))
+                                    .or_default() += 1;
+                            }
+                        }
+                        // Which of them it was.
+                        Err(_) => {
+                            for item in &names {
+                                compiled += 1;
+                                match compile(&mut project, name, &used(&[*item]), &BTreeSet::new())
+                                {
+                                    Ok(()) => {
+                                        *accepted.entry(item.label.clone()).or_default() += 1;
+                                    }
+                                    Err(error) => failures.push(format!(
+                                        "{name} line {}: `{}` + `{}` in a body: {error}",
+                                        at + 1,
+                                        beginning,
+                                        item.label
+                                    )),
+                                }
+                            }
+                        }
+                    }
+                }
+                for item in rest {
                     let mut finished = head.clone();
                     let outcome =
                         finish(&project, name, &mut finished, &tail, item).and_then(|allowed| {
@@ -546,6 +638,8 @@ fn every_offered_item_compiles_where_it_is_offered() {
     );
     println!("accepted by kind: {by_kind:?}");
     println!("accepted by label: {accepted:?}");
+    // The failures in function bodies first: they are the newer rules.
+    failures.sort_by_key(|line| !line.contains("in a body"));
     let shown: Vec<&String> = failures.iter().take(40).collect();
     // One line for each kind of failure: the beginning and the error code.
     let mut groups: BTreeMap<String, usize> = BTreeMap::new();
@@ -643,10 +737,19 @@ fn every_offered_item_compiles_where_it_is_offered() {
         "Signal",
         "Method",
         "Service",
+        // As names in a function body.
+        "Field in a body",
+        "Method in a body",
+        "Signal in a body",
+        "Class in a body",
+        "Component in a body",
+        "Interface in a body",
+        "Enum in a body",
+        "Struct in a body",
     ] {
         assert!(
             by_kind.contains_key(kind),
-            "FAIL: no item of kind {kind} was offered"
+            "FAIL: no item of kind {kind} was offered ({by_kind:?})"
         );
     }
 }

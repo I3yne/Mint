@@ -5,9 +5,12 @@
 //! The text is the editor's buffers where a file is open and the last
 //! check's text elsewhere, so the answer does not wait for a check and does
 //! not need the project to compile.
+use super::body::Want;
 use super::features::At;
+use super::rpc;
 use super::server::Server;
 use super::text;
+use mint_core::complete::probe::{self, Probe};
 use mint_core::complete::{self, File, ItemKind, Request};
 use mint_core::plugins::PluginSet;
 use serde_json::{Value, json};
@@ -21,6 +24,9 @@ const MODULE: u8 = 9;
 const PROPERTY: u8 = 10;
 const KEYWORD: u8 = 14;
 const EVENT: u8 = 23;
+const FIELD: u8 = 5;
+const ENUM: u8 = 13;
+const STRUCT: u8 = 22;
 
 fn kind(kind: ItemKind) -> u8 {
     match kind {
@@ -33,6 +39,9 @@ fn kind(kind: ItemKind) -> u8 {
         ItemKind::Interface => INTERFACE,
         ItemKind::Event | ItemKind::Signal => EVENT,
         ItemKind::Method => METHOD,
+        ItemKind::Field => FIELD,
+        ItemKind::Enum => ENUM,
+        ItemKind::Struct => STRUCT,
     }
 }
 
@@ -111,10 +120,50 @@ impl Server {
         files
     }
 
-    pub(super) fn completion(&self, params: &Value) -> Value {
+    /// `textDocument/completion`. `Some` is the reply; `None` means it is
+    /// sent later: the request is in a function body and luau-lsp is asked
+    /// (`body.rs`).
+    pub(super) fn completion(&mut self, id: &Value, params: &Value) -> Option<Value> {
+        let Some(at) = self.at(params) else {
+            return Some(rpc::response(id, nothing()));
+        };
+        let (items, probe) = self.own_items(&at, Want::Completion);
+        let Some(probe) = probe else {
+            return Some(rpc::response(
+                id,
+                json!({"isIncomplete": false, "items": items}),
+            ));
+        };
+        // The buffer as the editor has it, which the probe puts back.
+        let buffer = self
+            .open_document(&at.path)
+            .map_or_else(|| at.text.clone(), |(_, document)| document.text.clone());
+        self.body_ask(id, &at, buffer, probe, items, Want::Completion)
+            .map(|items| rpc::response(id, json!({"isIncomplete": false, "items": items})))
+    }
+
+    /// `textDocument/signatureHelp`: luau-lsp's answer for the call the
+    /// cursor is in, found the way completion finds its place (`body.rs`).
+    /// `Some` is the reply (`null`: nothing to show); `None` means it is
+    /// sent later.
+    pub(super) fn signature_help(&mut self, id: &Value, params: &Value) -> Option<Value> {
+        let nothing = || Some(rpc::response(id, Value::Null));
         let Some(at) = self.at(params) else {
             return nothing();
         };
+        let (_, Some(probe)) = self.own_items(&at, Want::Signature) else {
+            return nothing();
+        };
+        let buffer = self
+            .open_document(&at.path)
+            .map_or_else(|| at.text.clone(), |(_, document)| document.text.clone());
+        self.body_ask(id, &at, buffer, probe, Vec::new(), Want::Signature)
+            .map(|_| rpc::response(id, Value::Null))
+    }
+
+    /// Mint's own items at a position, and the probe for luau-lsp when the
+    /// position is in a function body.
+    fn own_items(&self, at: &At, want: Want) -> (Vec<Value>, Option<Probe>) {
         let config = self
             .projects
             .get(&at.root)
@@ -128,29 +177,34 @@ impl Server {
         // Without a configuration the side of a file is not known, and the
         // side decides most of what fits.
         let Some(config) = config else {
-            return nothing();
+            return (Vec::new(), None);
         };
         // A plugin that does not load is a diagnostic of the check; here its
         // annotations are simply not offered.
         let plugins = PluginSet::load(&at.root, &config.plugins).unwrap_or_default();
-        let others = self.other_files(&at, &config.src);
+        let others = self.other_files(at, &config.src);
         let stems: Vec<String> = others.iter().map(|(path, _)| stem(path)).collect();
         let files: Vec<File<'_>> = others
             .iter()
             .zip(&stems)
             .map(|((_, text), stem)| File { stem, text })
             .collect();
-        let answer = complete::complete(&Request {
+        let own = stem(&at.path);
+        let request = Request {
             text: &at.text,
-            stem: &stem(&at.path),
+            stem: &own,
             line: at.line,
             column: at.column,
             default_side: config.default_side,
             files: &files,
             plugins: &plugins,
-        });
-        let Some(answer) = answer else {
-            return nothing();
+        };
+        if want == Want::Signature {
+            return (Vec::new(), probe::probe_in_call(&request));
+        }
+        let probe = probe::probe(&request);
+        let Some(answer) = complete::complete(&request) else {
+            return (Vec::new(), probe);
         };
         let starts = text::line_starts(&at.text);
         let content = text::line_text(&at.text, &starts, at.line - 1);
@@ -177,6 +231,6 @@ impl Server {
                 })
             })
             .collect();
-        json!({"isIncomplete": false, "items": items})
+        (items, probe)
     }
 }

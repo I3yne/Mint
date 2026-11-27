@@ -17,17 +17,42 @@
 //!   `local`, a parameter, else a member of the generated type, else the first
 //!   mention; nothing when that is the asked position itself.
 //!
+//! * completion answers with what it was asked: the item `asked: <the line up
+//!   to the cursor>`. After `.` or `:` it adds `memberOne` and `memberTwo`;
+//!   elsewhere every name after `local ` in the document, `print`, `self`,
+//!   `_G`, and the keywords `local` and `true`. Then, always, the items the
+//!   server has to judge: `__generated` (a generated name), `ImportMe` (with
+//!   `additionalTextEdits`), `EditHere` (a `textEdit` over the typed word),
+//!   `EditLine` (a `textEdit` from the start of the line), `EditElsewhere`
+//!   (a `textEdit` on line 1) and `WithCommand` (a snippet with `command`
+//!   and `data`). A document that contains `CompletionHangHere` gets no
+//!   answer; one that contains `CompletionCrashHere` ends the process.
+//!
+//! * signature help answers `asked: <the line, with `|` at the cursor>` as
+//!   the one signature when a `(` stands before the cursor on its line, and
+//!   no signature otherwise. A document that contains `CompletionHangHere`
+//!   gets no answer.
+//!
 //! `FAKE_LUAU_LOG=<file>` records the arguments and every message received,
-//! one JSON value per line. `FAKE_LUAU_ENCODING=utf-16` makes it decline
+//! one JSON value per line. A process whose client announces completion (the
+//! one `mint lsp` starts for completion in function bodies) records its
+//! messages in `<file>.completion` instead, so that a test can tell what
+//! each of the two was given. `FAKE_LUAU_ENCODING=utf-16` makes it decline
 //! utf-8 positions, as an older luau-lsp would.
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 
+/// The client announced completion in `initialize`.
+static FOR_COMPLETION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn log(value: &Value) {
-    let Ok(path) = std::env::var("FAKE_LUAU_LOG") else {
+    let Ok(mut path) = std::env::var("FAKE_LUAU_LOG") else {
         return;
     };
+    if FOR_COMPLETION.load(std::sync::atomic::Ordering::Relaxed) {
+        path.push_str(".completion");
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -147,6 +172,97 @@ impl Fake {
         (end > start).then(|| (content[start..end].to_owned(), (line, start, end)))
     }
 
+    /// The items for a position; `None` when no answer is to be sent.
+    fn completion(&self, uri: &str, position: &Value) -> Option<Vec<Value>> {
+        let Some((_, text)) = self.documents.get(uri) else {
+            return Some(vec![]);
+        };
+        if !occurrences(text, "CompletionCrashHere").is_empty() {
+            std::process::exit(3);
+        }
+        if !occurrences(text, "CompletionHangHere").is_empty() {
+            return None;
+        }
+        let line = position["line"].as_u64().unwrap_or(0) as usize;
+        let content = text.lines().nth(line).unwrap_or("");
+        let at = self.byte(
+            content,
+            position["character"].as_u64().unwrap_or(0) as usize,
+        );
+        let before = &content[..at];
+        let start = before
+            .char_indices()
+            .rev()
+            .take_while(|(_, ch)| is_word(*ch))
+            .last()
+            .map_or(at, |(index, _)| index);
+        let mut items =
+            vec![json!({"label": format!("asked: {}", before.trim_start()), "kind": 1})];
+        if before[..start].ends_with(['.', ':']) {
+            items.push(json!({"label": "memberOne", "kind": 5, "sortText": "0"}));
+            items.push(json!({"label": "memberTwo", "kind": 2, "sortText": "1"}));
+        } else {
+            for (number, other) in text.lines().enumerate() {
+                let mut rest = other;
+                while let Some(found) = rest.find("local ") {
+                    rest = &rest[found + 6..];
+                    let name: String = rest.chars().take_while(|ch| is_word(*ch)).collect();
+                    if !name.is_empty() && number != line {
+                        items.push(json!({"label": name, "kind": 6}));
+                    }
+                }
+            }
+            for name in ["print", "self", "_G"] {
+                items.push(json!({"label": name, "kind": 6}));
+            }
+            for word in ["local", "true"] {
+                items.push(json!({"label": word, "kind": 14}));
+            }
+        }
+        let here = |from: usize| {
+            json!({
+                "start": {"line": line, "character": self.character(content, from)},
+                "end": {"line": line, "character": self.character(content, at)},
+            })
+        };
+        items.push(json!({"label": "__generated", "kind": 6}));
+        items.push(json!({
+            "label": "ImportMe",
+            "kind": 9,
+            "additionalTextEdits": [{
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                "newText": "local ImportMe = require(script.Parent.ImportMe)\n",
+            }],
+        }));
+        items.push(json!({
+            "label": "EditHere",
+            "kind": 6,
+            "textEdit": {"range": here(start), "newText": "EditHere"},
+        }));
+        items.push(json!({
+            "label": "EditLine",
+            "kind": 6,
+            "textEdit": {"range": here(content.len() - content.trim_start().len()), "newText": "EditLine"},
+        }));
+        items.push(json!({
+            "label": "EditElsewhere",
+            "kind": 6,
+            "textEdit": {
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                "newText": "EditElsewhere",
+            },
+        }));
+        items.push(json!({
+            "label": "WithCommand",
+            "kind": 3,
+            "insertText": "WithCommand($1)",
+            "insertTextFormat": 2,
+            "command": {"title": "", "command": "editor.action.triggerParameterHints"},
+            "data": {"from": "luau-lsp"},
+        }));
+        Some(items)
+    }
+
     fn publish(&self, uri: &str) {
         let Some((version, text)) = self.documents.get(uri) else {
             return;
@@ -242,6 +358,11 @@ fn main() {
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut shut_down = false;
     while let Some(message) = read(&mut input) {
+        if message["method"] == "initialize"
+            && message["params"]["capabilities"]["textDocument"]["completion"].is_object()
+        {
+            FOR_COMPLETION.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         log(&message);
         let id = message.get("id").cloned();
         let params = &message["params"];
@@ -266,6 +387,8 @@ fn main() {
                     "textDocumentSync": 1,
                     "hoverProvider": true,
                     "definitionProvider": true,
+                    "completionProvider": {"triggerCharacters": [".", ":"]},
+                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                 }}));
             }
             Some("initialized") => send(&json!({
@@ -336,6 +459,39 @@ fn main() {
                             .then(|| json!([{"uri": uri, "range": fake.range(text, place)}]))
                     });
                 reply(found.unwrap_or(Value::Null));
+            }
+            Some("textDocument/completion") => {
+                // No answer for a document that says so.
+                if let Some(items) = fake.completion(&uri, &params["position"]) {
+                    reply(json!({"isIncomplete": false, "items": items}));
+                }
+            }
+            Some("textDocument/signatureHelp") => {
+                let found = fake.documents.get(&uri).and_then(|(_, text)| {
+                    let line = params["position"]["line"].as_u64()? as usize;
+                    let content = text.lines().nth(line)?;
+                    let at = fake.byte(content, params["position"]["character"].as_u64()? as usize);
+                    Some((
+                        content.get(..at)?.trim_start().to_owned(),
+                        content.get(at..)?.to_owned(),
+                        !occurrences(text, "CompletionHangHere").is_empty(),
+                    ))
+                });
+                match found {
+                    // No answer.
+                    Some((_, _, true)) => {}
+                    Some((before, after, _)) if before.contains('(') => reply(json!({
+                        "signatures": [{
+                            "label": format!("asked: {before}|{after}"),
+                            "parameters": [{"label": [0, 5]}],
+                        }],
+                        "activeSignature": 0,
+                        "activeParameter": 0,
+                    })),
+                    _ => {
+                        reply(json!({"signatures": [], "activeSignature": 0, "activeParameter": 0}))
+                    }
+                }
             }
             Some("shutdown") => {
                 shut_down = true;

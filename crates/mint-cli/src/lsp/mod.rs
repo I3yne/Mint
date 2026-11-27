@@ -3,6 +3,7 @@
 //! stdout carries protocol frames and nothing else; logs go to stderr.
 //! `docs/LSP.md` describes what the server does; D135 to D138 in
 //! `docs/DECISIONS.md` say why it is built this way.
+mod body;
 mod complete;
 mod convert;
 mod features;

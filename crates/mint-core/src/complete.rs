@@ -24,6 +24,8 @@ use crate::{
 };
 use std::collections::{BTreeSet, HashSet};
 
+pub mod probe;
+
 /// What kind of thing an item is. The server maps it to an LSP kind; the
 /// property test uses it to know how to finish the line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +45,10 @@ pub enum ItemKind {
     Method,
     /// A Roblox service after `service`.
     Service,
+    /// A field of the class, as a bare name in a function body.
+    Field,
+    Enum,
+    Struct,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,6 +164,8 @@ struct Summary<'a> {
     owned: Vec<Owned>,
     /// Names after `requires var` and `requires func`.
     requires: Vec<String>,
+    /// Those of them after `requires func`.
+    required_funcs: Vec<String>,
     schema: ClassSchema,
     words: HashSet<&'a str>,
     lines: Vec<LineState>,
@@ -306,6 +314,7 @@ fn summarise<'a>(
         replicated_fields: vec![],
         owned: vec![],
         requires: vec![],
+        required_funcs: vec![],
         schema: salvage::parse_schema(
             text,
             &format!("{stem}.mint"),
@@ -487,13 +496,17 @@ fn summarise<'a>(
         }
         if let Some(requirement) = rest.strip_prefix("requires ") {
             let mut parts = requirement.split_whitespace();
-            if matches!(parts.next(), Some("var" | "func")) {
+            let keyword = parts.next();
+            if matches!(keyword, Some("var" | "func")) {
                 let name: String = parts
                     .next()
                     .unwrap_or("")
                     .chars()
                     .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
                     .collect();
+                if keyword == Some("func") {
+                    summary.required_funcs.push(name.clone());
+                }
                 summary.requires.push(name);
             }
         }
@@ -1238,6 +1251,185 @@ impl World<'_> {
         if items.is_empty() { None } else { Some(items) }
     }
 
+    /// The members of the class that a function body may name without a
+    /// qualifier. `declaration` is the line that opens the function.
+    ///
+    /// Measured (`docs/PROGRESS.md`, "R8 M3"): an instance function sees the
+    /// class's own fields, functions and signals, and the public instance
+    /// members and static functions of its parents; a static function sees
+    /// only static members.
+    fn body_names(&self, declaration: &str) -> Vec<Item> {
+        let me = &self.me;
+        let words: Vec<&str> = declaration.split_whitespace().collect();
+        let keyword = words
+            .iter()
+            .position(|word| *word == "func" || *word == "on")
+            .unwrap_or(words.len());
+        let system = me.kind == FileKind::System;
+        let in_static = !system && words[..keyword].contains(&"static");
+        let mut items: Vec<Item> = vec![];
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut add = |items: &mut Vec<Item>, label: &str, kind: ItemKind, detail: String| {
+            if seen.insert(label.to_owned()) {
+                items.push(item(label, kind, detail));
+            }
+        };
+        let field_detail = |field: &crate::schema::Field| match &field.type_name {
+            Some(type_name) => format!("var {}: {type_name}", field.name),
+            None => format!("var {}", field.name),
+        };
+        let method_detail = |method: &crate::schema::Method| {
+            format!("func {}({})", method.name, parameters(&method.params))
+        };
+        for field in &me.schema.fields {
+            if !in_static || field.is_static {
+                add(
+                    &mut items,
+                    &field.name,
+                    ItemKind::Field,
+                    field_detail(field),
+                );
+            }
+        }
+        if !in_static {
+            for owned in &me.owned {
+                add(
+                    &mut items,
+                    &owned.field,
+                    ItemKind::Field,
+                    format!("has {} := {}.new()", owned.field, owned.class),
+                );
+            }
+        }
+        for method in &me.schema.methods {
+            if !in_static || method.kind == MethodKind::Static {
+                add(
+                    &mut items,
+                    &method.name,
+                    ItemKind::Method,
+                    method_detail(method),
+                );
+            }
+        }
+        if !in_static {
+            for signal in &me.schema.signals {
+                add(
+                    &mut items,
+                    &signal.name,
+                    ItemKind::Signal,
+                    format!("signal {}({})", signal.name, parameters(&signal.params)),
+                );
+            }
+        }
+        let mut parent = me.parent.as_str();
+        for _ in 0..8 {
+            let Some(found) = self.named(parent) else {
+                break;
+            };
+            if !in_static {
+                for field in &found.schema.fields {
+                    if !field.private && !field.is_static {
+                        add(
+                            &mut items,
+                            &field.name,
+                            ItemKind::Field,
+                            field_detail(field),
+                        );
+                    }
+                }
+                for signal in &found.schema.signals {
+                    add(
+                        &mut items,
+                        &signal.name,
+                        ItemKind::Signal,
+                        format!("signal {}({})", signal.name, parameters(&signal.params)),
+                    );
+                }
+            }
+            for method in &found.schema.methods {
+                let fits = match method.kind {
+                    MethodKind::Static => true,
+                    MethodKind::Private => false,
+                    MethodKind::Public | MethodKind::Override => !in_static,
+                };
+                if fits {
+                    add(
+                        &mut items,
+                        &method.name,
+                        ItemKind::Method,
+                        method_detail(method),
+                    );
+                }
+            }
+            parent = found.parent.as_str();
+        }
+        if !in_static {
+            // What a component asks of the class it is used in, and what
+            // the components this class uses bring.
+            for name in &me.requires {
+                if me.required_funcs.contains(name) {
+                    add(
+                        &mut items,
+                        name,
+                        ItemKind::Method,
+                        format!("requires func {name}"),
+                    );
+                } else {
+                    add(
+                        &mut items,
+                        name,
+                        ItemKind::Field,
+                        format!("requires var {name}"),
+                    );
+                }
+            }
+            for used in &me.uses {
+                let Some(found) = self.named(used) else {
+                    continue;
+                };
+                for method in &found.schema.methods {
+                    if method.kind == MethodKind::Public {
+                        add(
+                            &mut items,
+                            &method.name,
+                            ItemKind::Method,
+                            format!("{} (use {used})", method_detail(method)),
+                        );
+                    }
+                }
+            }
+        }
+        // The names the project declares, on a side this file may refer to.
+        // luau-lsp knows such a name only once the generated module
+        // requires it, which is after its first use.
+        for other in std::iter::once(me).chain(&self.others) {
+            let Some(name) = other.declared.as_deref() else {
+                continue;
+            };
+            // A name whose file already leads back to this one would close
+            // a circle of imports (MINT0601).
+            let own = std::ptr::eq(other, me);
+            if !self.visible(other.side) || (!own && self.leads_back(other)) {
+                continue;
+            }
+            let (kind, word) = match other.kind {
+                FileKind::Class => (ItemKind::Class, "class"),
+                FileKind::System => (ItemKind::Class, "System"),
+                FileKind::Component => (ItemKind::Component, "component"),
+                FileKind::Interface => (ItemKind::Interface, "interface"),
+                FileKind::Enum => (ItemKind::Enum, "enum"),
+                FileKind::Struct => (ItemKind::Struct, "struct"),
+            };
+            add(
+                &mut items,
+                name,
+                kind,
+                format!("{word} ({})", other.side.as_str()),
+            );
+        }
+        items
+    }
+
     fn header_keywords(&self, alone: bool) -> Vec<Item> {
         let me = &self.me;
         let mut items = vec![];
@@ -1352,6 +1544,87 @@ fn statement_start(state: &LineState) -> bool {
     ])
 }
 
+/// Where a value may start on a line of a function body: after an operator,
+/// an opening bracket, a comma, or a word that takes an expression. Not
+/// where a name is declared (`local a, b`, the names of a `for`, the
+/// parameters of a function), and not after `.` or `:`.
+fn value_start(before: &str, glued: bool) -> bool {
+    let first = before
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .next()
+        .unwrap_or("");
+    let words: Vec<&str> = before
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.contains(&"function") {
+        return false;
+    }
+    // A line that starts like a declaration or an annotation is not a
+    // statement, whatever follows on it.
+    if before.starts_with('@')
+        || matches!(
+            first,
+            "has"
+                | "var"
+                | "signal"
+                | "func"
+                | "on"
+                | "private"
+                | "static"
+                | "reactive"
+                | "override"
+                | "requires"
+                | "className"
+                | "extends"
+                | "use"
+                | "implements"
+                | "service"
+                | "tags"
+                | "tracked"
+                | "dynamic"
+                | "pooled"
+                | "interface"
+                | "enum"
+                | "struct"
+        )
+    {
+        return false;
+    }
+    if matches!(first, "local" | "for") && !before.contains('=') && !words.contains(&"in") {
+        return false;
+    }
+    if before.ends_with("..") {
+        return true;
+    }
+    if before.ends_with([
+        '=', '(', ',', '+', '-', '*', '/', '%', '^', '<', '>', '{', '[', '#',
+    ]) {
+        return true;
+    }
+    let last: String = before
+        .chars()
+        .rev()
+        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    !glued
+        && matches!(
+            last.as_str(),
+            "return" | "if" | "elseif" | "while" | "until" | "and" | "or" | "not" | "in"
+        )
+}
+
+/// Whether the compiler knows `name` as a global in a function body (the
+/// names that are never MINT0320 "unknown name").
+pub fn known_global(name: &str) -> bool {
+    crate::codegen::known_globals()
+        .iter()
+        .any(|known| known == name)
+}
+
 const MODIFIERS: [&str; 4] = ["private", "static", "override", "reactive"];
 
 /// Completion at a position, from Mint's own index. `None` when the context
@@ -1443,22 +1716,41 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
     let answer = |items: Vec<Item>| Some(Answer { start, items });
 
     if body {
+        let statement = before.is_empty() && statement_start(&state);
+        let mut items: Vec<Item> = vec![];
         // Statement keywords, at the start of a statement.
-        if !before.is_empty() || !statement_start(&state) {
+        if statement {
+            items.extend(
+                [
+                    ("local", "a local variable"),
+                    ("if", "if ... then ... end"),
+                    ("for", "for ... do ... end"),
+                    ("while", "while ... do ... end"),
+                    ("repeat", "repeat ... until"),
+                ]
+                .into_iter()
+                .map(|(label, detail)| item(label, ItemKind::Keyword, detail)),
+            );
+        }
+        // The class's own members, where a name is used: Mint writes them
+        // without `self`, so no Luau tool knows them as names.
+        if statement || value_start(before, glued) {
+            let declaration = (0..request.line - 1)
+                .rev()
+                .find(|index| {
+                    world
+                        .me
+                        .lines
+                        .get(*index)
+                        .is_some_and(|line| line.depth == 0)
+                })
+                .and_then(|index| lines.get(index))
+                .map_or("", |line| code(line));
+            items.extend(world.body_names(declaration));
+        } else if !statement {
             return None;
         }
-        return answer(
-            [
-                ("local", "a local variable"),
-                ("if", "if ... then ... end"),
-                ("for", "for ... do ... end"),
-                ("while", "while ... do ... end"),
-                ("repeat", "repeat ... until"),
-            ]
-            .into_iter()
-            .map(|(label, detail)| item(label, ItemKind::Keyword, detail))
-            .collect(),
-        );
+        return answer(items);
     }
 
     // `@name`
@@ -1721,9 +2013,15 @@ mod tests {
     }
 
     #[test]
-    fn a_function_body_offers_statement_keywords_only_at_a_statement() {
+    fn a_function_body_offers_statement_keywords_only_at_a_statement_and_names_where_a_value_begins()
+     {
+        // At a statement: the keywords, then the names of the class and the
+        // project (what luau-lsp adds comes through `mint lsp`).
         let found = labels("className Probe\nfunc F()\n    |\nend\n", &[]).unwrap();
-        assert_eq!(found, ["local", "if", "for", "while", "repeat"]);
+        assert_eq!(
+            found,
+            ["local", "if", "for", "while", "repeat", "F", "Probe"]
+        );
         assert_eq!(
             labels(
                 "className Probe\nfunc F()\n    local t = {\n        |\n    }\nend\n",
@@ -1742,9 +2040,10 @@ mod tests {
             ),
             None
         );
+        // Where a value begins: the names, no statement keyword.
         assert_eq!(
-            labels("className Probe\nfunc F()\n    local a = |\nend\n", &[]),
-            None
+            labels("className Probe\nfunc F()\n    local a = |\nend\n", &[]).unwrap(),
+            ["F", "Probe"]
         );
     }
 

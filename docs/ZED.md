@@ -63,6 +63,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
         "onChange": "all",
         "buildOnSave": false,
         "luauLsp": true,
+        "bodyCompletion": true,
         "rojo": "rojo"
       }
     }
@@ -73,7 +74,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 - `binary.path`: the `mint` program to run. Without it the extension looks for `mint` on the `PATH` of the project's shell environment.
 - `binary.arguments`: replaces the default arguments, which are `lsp`.
 - `binary.env`: an object of environment variables, added on top of the project's shell environment. Useful when `rojo` is not on the `PATH` Zed sees: set `PATH` here.
-- `initialization_options`: passed to the server unchanged. The server reads these six keys and ignores any other:
+- `initialization_options`: passed to the server unchanged. The server reads these seven keys and ignores any other:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -81,10 +82,23 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 | `onChange` | not set | `"all"` also shows `compile` and `post-compile` lints for unsaved text |
 | `buildOnSave` | `false` | run `mint build` (write `out/`) after a save that compiles |
 | `luauLsp` | `true` | start luau-lsp |
+| `bodyCompletion` | `true` | ask luau-lsp for completion and signature help inside function bodies (a second luau-lsp process per project, started at the first such request) |
 | `rojo` | `"rojo"` | the Rojo program, for `rojo sourcemap` |
 | `trace` | not set | a file the server writes a trace to: what Zed sent and what the server did with it (see [Logs](#logs)) |
 
 The extension adds no setting of its own. What the server does with each key is in [LSP.md](LSP.md#options-initializationoptions). The path of luau-lsp is not a Zed setting: it is `analyzer` in the project's `mint.config` (without it, `luau-lsp` from the `PATH`). See [LSP.md](LSP.md#type-checking-luau-lsp).
+
+### Signature help
+
+Zed does not show signature help by itself. Press `ctrl-i` inside the brackets of a call (the action `editor: show signature help`; the key is the one of Zed's default Linux keymap), or turn it on in Zed's settings:
+
+```json
+{
+  "auto_signature_help": true
+}
+```
+
+`"show_signature_help_after_edits": true` shows it after a bracket pair is inserted or a completion is accepted. Zed does not ask for signature help while the completion menu is open. What the server answers is in [LSP.md](LSP.md#signature-help). Not seen in Zed yet.
 
 ## Snippets
 
@@ -136,7 +150,7 @@ Each snippet is tested without Zed (`crates/mint-cli/tests/zed_snippets.rs`): it
 
 ## Limits
 
-- **Completion covers declarations, not expressions.** `mint lsp` completes annotations, declaration keywords and the names after `extends`, `use`, `implements`, `has`, `delegates`, `on`, `override func` and `service` ([LSP.md](LSP.md), "Completion"). Inside an expression (after `.` or `:`, a local, a type) it offers nothing yet, and Zed completes from words in the buffer. Not seen in Zed yet.
+- **Completion inside a function needs luau-lsp, Rojo, a built `out/`, and a project that compiles apart from the line being typed.** Then members after `.` and `:`, locals, parameters and globals come from luau-lsp ([LSP.md](LSP.md#inside-function-bodies)). Without one of them the menu holds Mint's own names only (the class's members, the project's classes). The first menu in a project takes about two seconds: a second luau-lsp process starts then. Types (`var a: `) are not completed. Not seen in Zed yet.
 - **Hover and go-to-definition need luau-lsp and an up-to-date `out/`.** Run `mint build` after adding a file. Hover answers for names inside function bodies and for a parameter's name on the `func` line (not for a parameter with a default value, the function's name, or a type on that line); go-to-definition on a type name in the `func` line works. Hover on a keyword (`if`, `end`, `return`, ...) answers nothing.
 - **Errors in declarations: the first one in a file.** Every function reports its own errors, so two unknown names in two functions of one file show as two errors. An error in the declarations (a misspelled keyword such as `clName`, a duplicate member) is reported alone until it is fixed, because no function can be checked without the class's member list.
 - **Type errors are shown for open tabs, and are paused while the project does not compile.** A file whose text has not changed since the project last compiled keeps its type errors, also when its tab was closed and opened again in between. Any other open file shows one information entry on line 1, `type checking is paused: ...`, instead. A single click in the project panel opens a preview tab, which the next click replaces; the replaced file is then closed and its type errors leave the diagnostics list until it is opened again. See [LSP.md](LSP.md#while-the-project-does-not-compile).

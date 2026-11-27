@@ -196,10 +196,13 @@ impl Run {
             11 => self.notify("textDocument/didClose", json!({"textDocument": document})),
             12 | 13 => self.request("textDocument/hover", json!({"textDocument": document, "position": random_position(rng)})),
             14 | 15 => self.request("textDocument/definition", json!({"textDocument": document, "position": random_position(rng)})),
-            16 if rng.chance(50) => self.request("textDocument/completion", json!({"textDocument": document, "position": random_position(rng)})),
+            16 if rng.chance(50) => {
+                let method = *rng.pick(&["textDocument/completion", "textDocument/signatureHelp"]);
+                self.request(method, json!({"textDocument": document, "position": random_position(rng)}));
+            }
             16 => self.request("textDocument/documentSymbol", json!({"textDocument": document})),
             17 => {
-                let method = *rng.pick(&["textDocument/completion", "workspace/symbol", "", "$/unknown", "mint/debug/panic", "mint/debug/state", "shutdown\u{0}"]);
+                let method = *rng.pick(&["textDocument/completion", "textDocument/signatureHelp", "workspace/symbol", "", "$/unknown", "mint/debug/panic", "mint/debug/state", "shutdown\u{0}"]);
                 let params = random_value(rng, 0);
                 self.request(method, params);
             }

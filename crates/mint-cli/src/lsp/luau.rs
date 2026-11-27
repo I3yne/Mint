@@ -50,7 +50,7 @@ pub enum Event {
     Exited(u64),
 }
 
-fn hash_of(bytes: &[u8]) -> u64 {
+pub(super) fn hash_of(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     // 0 is reserved for "no file".
@@ -223,6 +223,109 @@ impl Preparer {
         }
         Some(sync)
     }
+}
+
+/// A started luau-lsp: the process, and where frames for it are put.
+pub(super) struct Spawned {
+    pub(super) child: Child,
+    pub(super) writer: Sender<Vec<u8>>,
+}
+
+/// The reason [`spawn`] gives when the process started without pipes.
+pub(super) const NO_PIPES: &str = "no pipes";
+
+/// Start `command` in `root` with pipes. A thread writes the frames put into
+/// `writer`; another reads what the process says and hands each message to
+/// the server as the event `wrap` makes of it, with `epoch` to tell this
+/// process from an earlier one. `Err` is the reason it did not start.
+pub(super) fn spawn(
+    root: &Path,
+    command: &(PathBuf, Vec<String>),
+    epoch: u64,
+    events: &SyncSender<ServerEvent>,
+    wrap: fn(PathBuf, Event) -> ServerEvent,
+) -> Result<Spawned, String> {
+    let mut child = Command::new(&command.0)
+        .args(&command.1)
+        .current_dir(root)
+        .stdin(Stdio::piped())
+        // Never inherited: this server's stdout carries protocol frames.
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(NO_PIPES.to_owned());
+    };
+    let (writer, frames) = std::sync::mpsc::channel::<Vec<u8>>();
+    let _ = std::thread::Builder::new()
+        .name("mint-luau-write".to_owned())
+        .spawn(move || {
+            for frame in frames {
+                if stdin.write_all(&frame).is_err() || stdin.flush().is_err() {
+                    return;
+                }
+            }
+        });
+    let events = events.clone();
+    let root = root.to_owned();
+    let _ = std::thread::Builder::new()
+        .name("mint-luau-read".to_owned())
+        .spawn(move || {
+            let mut input = BufReader::new(stdout);
+            loop {
+                let event = match rpc::read_frame(&mut input) {
+                    Frame::Body(body) => match serde_json::from_slice::<Value>(&body) {
+                        Ok(value) => Event::Message(epoch, value),
+                        Err(_) => continue,
+                    },
+                    Frame::Malformed(_) => continue,
+                    Frame::End(_) => Event::Exited(epoch),
+                };
+                let last = matches!(event, Event::Exited(_));
+                if events.send(wrap(root.clone(), event)).is_err() || last {
+                    return;
+                }
+            }
+        });
+    Ok(Spawned { child, writer })
+}
+
+/// The `initialize` request for a luau-lsp started in `root`. `completion`
+/// is `Some` for the process that answers completion (D153), with whether
+/// the editor takes snippets.
+pub(super) fn initialize_params(root: &Path, completion: Option<bool>) -> Value {
+    let root_uri = text::path_to_uri(root);
+    let mut documents = json!({
+        "publishDiagnostics": {"versionSupport": true},
+        "hover": {"contentFormat": ["markdown", "plaintext"]},
+        "definition": {"linkSupport": false},
+    });
+    if let Some(snippets) = completion {
+        documents["completion"] = json!({
+            "completionItem": {
+                "snippetSupport": snippets,
+                "documentationFormat": ["markdown", "plaintext"],
+                "labelDetailsSupport": true,
+            },
+        });
+    }
+    json!({
+        "processId": std::process::id(),
+        "clientInfo": {"name": "mint lsp", "version": env!("CARGO_PKG_VERSION")},
+        "rootUri": root_uri,
+        "workspaceFolders": [{"uri": root_uri, "name": "mint"}],
+        "capabilities": {
+            "general": {"positionEncodings": ["utf-8", "utf-16", "utf-32"]},
+            "workspace": {
+                "configuration": true,
+                "didChangeWatchedFiles": {"dynamicRegistration": true},
+            },
+            "textDocument": documents,
+        },
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -472,6 +575,12 @@ impl Proxy {
         )
     }
 
+    /// luau-lsp cannot be used in this session: it did not start, or it
+    /// exited too often.
+    pub(super) fn unavailable(&self) -> bool {
+        matches!(self.state, State::Missing | State::GaveUp)
+    }
+
     pub(super) fn is_ready(&self) -> bool {
         self.state == State::Ready && self.synced
     }
@@ -509,93 +618,33 @@ impl Proxy {
         self.restart_at = None;
         self.epoch += 1;
         let epoch = self.epoch;
-        let spawned = Command::new(&command.0)
-            .args(&command.1)
-            .current_dir(&self.root)
-            .stdin(Stdio::piped())
-            // Never inherited: this server's stdout carries protocol frames.
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn();
         let program = mint_core::paths::display_path(&command.0);
         trace!("luau-lsp start: {program} {}", command.1.join(" "));
+        let spawned = spawn(&self.root, &command, epoch, events, ServerEvent::Luau);
         self.command = Some(command);
-        let mut child = match spawned {
-            Ok(child) => child,
-            Err(error) => {
+        let Spawned { child, writer } = match spawned {
+            Ok(spawned) => spawned,
+            Err(reason) => {
                 self.state = State::Missing;
-                return Err(format!(
-                    "Mint: luau-lsp could not be started ({program}: {error}). Type checking, and hover and go-to-definition inside function bodies, are off. Mint's own diagnostics still work. Set `analyzer` in mint.config to the luau-lsp program."
-                ));
+                return Err(if reason == NO_PIPES {
+                    format!("Mint: luau-lsp could not be started ({program}: no pipes).")
+                } else {
+                    format!(
+                        "Mint: luau-lsp could not be started ({program}: {reason}). Type checking, and hover and go-to-definition inside function bodies, are off. Mint's own diagnostics still work. Set `analyzer` in mint.config to the luau-lsp program."
+                    )
+                });
             }
         };
-        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            self.state = State::Missing;
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!(
-                "Mint: luau-lsp could not be started ({program}: no pipes)."
-            ));
-        };
-        let (writer, frames) = std::sync::mpsc::channel::<Vec<u8>>();
-        let _ = std::thread::Builder::new()
-            .name("mint-luau-write".to_owned())
-            .spawn(move || {
-                for frame in frames {
-                    if stdin.write_all(&frame).is_err() || stdin.flush().is_err() {
-                        return;
-                    }
-                }
-            });
-        let events = events.clone();
-        let root = self.root.clone();
-        let _ = std::thread::Builder::new()
-            .name("mint-luau-read".to_owned())
-            .spawn(move || {
-                let mut input = BufReader::new(stdout);
-                loop {
-                    let event = match rpc::read_frame(&mut input) {
-                        Frame::Body(body) => match serde_json::from_slice::<Value>(&body) {
-                            Ok(value) => Event::Message(epoch, value),
-                            Err(_) => continue,
-                        },
-                        Frame::Malformed(_) => continue,
-                        Frame::End(_) => Event::Exited(epoch),
-                    };
-                    let last = matches!(event, Event::Exited(_));
-                    if events.send(ServerEvent::Luau(root.clone(), event)).is_err() || last {
-                        return;
-                    }
-                }
-            });
         self.child = Some(child);
         self.writer = Some(writer);
         self.state = State::Starting;
         self.started = Instant::now();
         self.next_id += 1;
         self.initialize_id = self.next_id;
-        let root_uri = text::path_to_uri(&self.root);
         self.write(&rpc::request(
             self.initialize_id,
             "initialize",
-            json!({
-                "processId": std::process::id(),
-                "clientInfo": {"name": "mint lsp", "version": env!("CARGO_PKG_VERSION")},
-                "rootUri": root_uri,
-                "workspaceFolders": [{"uri": root_uri, "name": "mint"}],
-                "capabilities": {
-                    "general": {"positionEncodings": ["utf-8", "utf-16", "utf-32"]},
-                    "workspace": {
-                        "configuration": true,
-                        "didChangeWatchedFiles": {"dynamicRegistration": true},
-                    },
-                    "textDocument": {
-                        "publishDiagnostics": {"versionSupport": true},
-                        "hover": {"contentFormat": ["markdown", "plaintext"]},
-                        "definition": {"linkSupport": false},
-                    },
-                },
-            }),
+            initialize_params(&self.root, None),
         ));
         Ok(())
     }

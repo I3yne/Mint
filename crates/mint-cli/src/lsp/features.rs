@@ -565,6 +565,7 @@ impl Server {
         for project in self.projects.values_mut() {
             cancelled |= project.luau.cancel(id);
         }
+        cancelled |= self.body_cancel(id);
         if cancelled {
             self.send(&rpc::error(id, rpc::REQUEST_CANCELLED, "cancelled"));
         }

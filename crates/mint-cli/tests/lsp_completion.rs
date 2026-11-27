@@ -402,7 +402,10 @@ fn modifiers_services_and_statements() {
     let body = |line: &str| format!("className Fresh\nfunc F(a: number)\n{line}\nend\n");
     assert_eq!(
         stage.labels("Fresh.mint", &body("    |")),
-        ["local", "if", "for", "while", "repeat"]
+        [
+            "local", "if", "for", "while", "repeat", "F", "Fresh", "Contract", "Health", "Inv",
+            "Plain", "State"
+        ]
     );
     let started = stage.ask("Fresh.mint", &body("    wh|"));
     assert_eq!(
@@ -412,13 +415,37 @@ fn modifiers_services_and_statements() {
             "newText": "while",
         })
     );
+    // Where a value is written: the names of the class and of the project
+    // that the compiler accepts there (the classes of other sides are not
+    // among them), and no statement keyword.
+    let names = ["F", "Fresh", "Contract", "Health", "Inv", "Plain", "State"];
+    for inside in ["    local b = |", "    local b = a + |", "    print(|"] {
+        assert_eq!(
+            stage.labels("Fresh.mint", &body(inside)),
+            names,
+            "{inside:?}"
+        );
+    }
+    let class = "className Fresh\nvar hp: number = 1\nsignal Hit(by: number)\nfunc F(a: number)\n    local b = |\nend\nprivate func G()\nend\n";
+    let answer = stage.ask("Fresh.mint", class);
+    assert_eq!(
+        labels(&answer),
+        [
+            "hp", "F", "G", "Hit", "Fresh", "Contract", "Health", "Inv", "Plain", "State"
+        ]
+    );
+    assert_eq!(item(&answer, "hp")["kind"], 5);
+    assert_eq!(item(&answer, "F")["kind"], 2);
+    assert_eq!(item(&answer, "Hit")["kind"], 23);
+    assert_eq!(item(&answer, "State")["kind"], 13);
+    assert_eq!(item(&answer, "Plain")["detail"], "class (shared)");
+    // Nothing: a line that continues the one before, after `return`, a
+    // member (luau-lsp's, and this project has none), a name being declared.
     for inside in [
-        "    local b = |",
-        "    local b = a + |",
-        "    print(|",
         "    local b = a +\n    |",
         "    return a\n    |",
         "    a.|",
+        "    local |",
     ] {
         assert_eq!(
             stage.ask("Fresh.mint", &body(inside)),

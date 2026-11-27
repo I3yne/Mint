@@ -1,7 +1,7 @@
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
-**Resume point:** R8 M3.1 (M0 to M2 are closed and gated). Next: the probe of D153 on the compiler thread (`crates/mint-cli/src/lsp/server.rs`, `compiler`), then the second luau-lsp process (`crates/mint-cli/src/lsp/body.rs`). The checklist below says what is done.
+**Resume point:** R8 M4.1 (M0 to M3 are closed and gated). Next: inlay hints, `crates/mint-cli/src/lsp/hints.rs`. The checklist below says what is done.
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
 
@@ -363,7 +363,7 @@ accepted by kind: Class 395, ClassAnnotation 52, Component 86, Event 441, Interf
 0 failures
 ```
 
-Every one of the ten item kinds and a list of 53 labels must have been accepted at least once, so the test cannot pass by offering nothing. Services are compiled once for each position, all on one line. It takes 2 min 54 s on this 2-CPU machine (the files are shared out to one worker per processor, at most four), 5 min 14 s on one.
+Every one of the ten item kinds and a list of 53 labels must have been accepted at least once, so the test cannot pass by offering nothing. Services are compiled once for each position, all on one line. It takes 2 min 54 s on this 2-CPU machine (the files are shared out to one worker per processor, at most four), 5 min 14 s on one. With the names in function bodies of M3 it is 3 min 11 s to 4 min 7 s; it stays in the default `cargo test` run and in CI.
 
 By design two error codes are allowed after accepting an item, because they are about what the user must write next: `MINT1314` after an `implements` target (the methods), `MINT1308` after a `use` target or a `requires` line (the host's members). An annotation on a line of its own (`"@ready\n"`) is part of a beginning only at positions where the completion offers that annotation; elsewhere the file was wrong before the item was accepted.
 
@@ -398,14 +398,95 @@ The control test `the_compile_step_rejects_what_the_completion_leaves_out` compi
 
 ## R8 M3 luau-lsp completion inside function bodies
 
-- [ ] M3.1 The probe (D153): `mint_core::complete::probe` builds the marked copies of a buffer (at most three); the project's compiler thread compiles them and puts the buffer back; the answer is the check that compiled and the cursor's place in the generated module. Unit tests for the copies; the marker oracle as a test against the compiler.
-- [ ] M3.2 The second luau-lsp process (`crates/mint-cli/src/lsp/body.rs`): started at the first request in a body, given the probe's modules, asked `textDocument/completion`; a crash, a late answer and a cancelled request each end with Mint's own items.
-- [ ] M3.3 What is kept (D154, `keep_item`): the filter, the `textEdit` range mapped to the source line, free names limited to what Mint resolves.
-- [ ] M3.4 Mint's own members for a bare name in a body (fields, methods, signals of the class; the property test covers them).
-- [ ] M3.5 The stand-in learns completion; scripted sessions: member of a field, of a local, of a project class; a free name; an item that maps nowhere; the project broken elsewhere; luau-lsp missing; `"bodyCompletion": false`; a crash; cancel; unsaved buffers.
-- [ ] M3.6 One run against the real luau-lsp (a test that the gate runs, as for the snippets).
-- [ ] M3.7 Resolve and signature help: measure, then do or list under Deferred.
-- [ ] M3.8 `docs/LSP.md`, `docs/ZED.md`; note here; gate; commit; push.
+- [x] M3.1 The probe (D153): `mint_core::complete::probe` builds the marked copies of a buffer (at most three); the project's compiler thread compiles them and puts the buffer back; the answer is the check that compiled and the cursor's place in the generated module. Unit tests for the copies; the marker oracle as a test against the compiler.
+- [x] M3.2 The second luau-lsp process (`crates/mint-cli/src/lsp/body.rs`): started at the first request in a body, given the probe's modules, asked `textDocument/completion`; a crash, a late answer and a cancelled request each end with Mint's own items.
+- [x] M3.3 What is kept (D154, `keep_item`): the filter, the `textEdit` range mapped to the source line, free names limited to what Mint resolves.
+- [x] M3.4 Mint's own members for a bare name in a body (fields, methods, signals of the class; the property test covers them).
+- [x] M3.5 The stand-in learns completion; scripted sessions: member of a field, of a local, of a project class; a free name; an item that maps nowhere; the project broken elsewhere; luau-lsp missing; `"bodyCompletion": false`; a crash; cancel; unsaved buffers.
+- [x] M3.6 One run against the real luau-lsp (a test that the gate runs, as for the snippets).
+- [x] M3.7 Resolve and signature help: measured. Signature help is done through the same probe (D155); luau-lsp 1.70.1 has no resolve, so there is none to proxy (D154).
+- [x] M3.8 `docs/LSP.md`, `docs/ZED.md`; note here; gate; commit; push. The gate passed at the third run (see the note).
+
+### R8 M3 note
+
+**What was built.** `crates/mint-core/src/complete/probe.rs` (the marked copies and the cursor's place, D153), the body branch of `crates/mint-core/src/complete.rs` (Mint's own names in a body), `crates/mint-cli/src/lsp/body.rs` (the second luau-lsp process, the filter, the waiting requests), and the probe job on the project's compiler thread (`server.rs`, `Work::Probe`, `run_probe`). Completion became asynchronous: `Server::completion` returns `None` when the answer comes later.
+
+**The probe, as tested against the compiler** (`crates/mint-core/tests/complete_probe.rs`, 9 tests: each line is typed into a function of a three-file project, the copies are compiled in order as the server does, and the generated cursor line is compared with a table).
+
+| Typed (`|` is the cursor) | Copy that compiled | Generated line luau-lsp is asked about |
+|---|---|---|
+| `position.|` | `position.__mint_cursor__()` | `self.position.|` |
+| `Died:|` | `Died:__mint_cursor__()` | `self.Died:|` |
+| `le|` | `math.__mint_cursor__()` | `le|` |
+| `hp = |` | `hp = math.__mint_cursor__()` | `self.hp = |` |
+| `Heal(|` | `Heal(math.__mint_cursor__())` | `self:Heal(|)` |
+| `if position.|` | `if position.__mint_cursor__() then end` | `if self.position.| then end` |
+| `return position.|` | `do return position.__mint_cursor__ end` | `do return self.position.| end` |
+| `Enemy.|`, `Clock.|`, `self.|`, a local, a parameter | the same with the marker | unchanged |
+
+Repairs, at most three copies (`COPIES`): open brackets are closed; an `if`, `elseif`, `while` or `for` without `then` or `do` gets it, tried with ` end` first (not for `elseif`); a line that ends in `then` or `do` is tried as it stands, then with ` end`; `return x` is tried as it stands, then as `do return x end` (a `return` must end its block), and is never called; anything else is tried with `()` after the marker first (a bare name is not a statement), then without. A string that is still open is closed.
+
+No probe: the buffer already holds `__mint_cursor__`; the cursor is in a comment, a string or a number; a name is being declared (`local na`, `for i`, `function f`); the file is an enum, struct or interface; the line is not in a function body; a bracket closes what is not open. In a `static func` a field gives `MINT0313` in every copy and luau-lsp is not asked.
+
+**The marker of a free name needs a holder.** A bare `__mint_cursor__` is an unknown name (`MINT0320`), so the copy says `math.__mint_cursor__()`. In a class with a member named `math` that is `self.math.__mint_cursor__()`, which is another place. The holder is therefore the first of `math`, `table`, `string`, `os`, `bit32` that is not a word of the buffer, and `place` gives nothing unless the generated text has the holder as written (a parent's member of that name is not in the buffer).
+
+**luau-lsp's fragment autocomplete is switched off for the second process** (`completion.enableFragmentAutocomplete: false`). With it on, luau-lsp 1.70.1 gave 0 items for `Enemy.` when the `require` of `Enemy` arrived in the same `didChange` as the line: the generated module requires a project class only when the file uses it, so the probe's copy is the first text that has the `require`. A second ask, a `triggerKind`, waiting for diagnostics and opening `Enemy.luau` did not help; a `hover` before the completion did, and so does the setting. Measured in `/tmp/r8/m3a`, `/tmp/r8/m3b` (not kept).
+
+**Mint's own names in a body (M3.4), by the oracle.** A name is offered where a name is used: at the start of a statement, and after `= ( , + - * / % ^ < > { [ #`, `..`, `return if elseif while until and or not in`. Offered: the class's fields, `has` fields, methods and signals; from parents (up to 8) the non-private, non-static fields, the signals, and the public, override and static methods; in a `static func` (not in a System) only static members; outside one, what `use`d components provide and require; and the project's declared names (class, component, interface, enum, struct) that the file's side can see. Measured: every declared name compiles as a value when its file is shared or on the user's side; another side gives `MINT0903`, `MINT0902` or `MINT0901`.
+
+**A project name that closes an import cycle is not offered.** Using a class in a body makes the file require it. If that class's file already leads back to the edited file (it extends it, owns it or uses it in a body), the compiler answers `MINT0601` (cyclic class imports). The property test found it (108 items in run 3: `Child` in `Plain.mint`, `Health`, `Inv`); `World::leads_back` now leaves such names out.
+
+**The property test covers the bodies.** 37 line beginnings (33 in M2), 6,031 positions, 1,715 with a known context, 4,662 compiles, 191 to 197 s here. Accepted by kind in the last run: `Class in a body` 1,626, `Component in a body` 420, `Interface in a body` 420, `Method in a body` 396, `Field in a body` 216, `Enum in a body` 210, `Struct in a body` 210, `Signal in a body` 90; each of these kinds must have been accepted at least once. Two earlier runs failed and were fixed in the engine: names after declaration beginnings inside a body (1,444 items), and the import cycle above.
+
+**The second luau-lsp process** (`body.rs`). States `Idle, Starting, Ready, Missing, GaveUp, Stopped`. It is started at the first probe that compiles, gets the modules of that compile (`didOpen` / `didChange`, the same sync as the first process, with its own record of what it has seen), and is asked at the place the probe found. Patience: 5 s for an answer (`ASK_PATIENCE`), 30 s for a start; three exits within 60 s and it is left alone (`GaveUp`). One request of each kind (completion, signature help) waits per project; a newer one of the same kind answers the older with Mint's items or `null`.
+
+**The first request waits for the start.** The process takes about 2 s to start and read the project. The request that started it is asked as soon as luau-lsp is ready and answered then. If that takes more than 5 s it is answered with Mint's items and `isIncomplete: true`, so the editor asks again; the request is sent to luau-lsp all the same, so that the project is read before the next one.
+
+**Every request is answered once** (Zed waits without limit). Timeout, exit, cancel (`-32800`), a newer request, no compiling copy, `sync.blocked` (no `out/`, no Rojo), and stop: Mint's items, or `null` for signature help. At `shutdown` and when a project is let go, `Body::stop` returns the answers of the requests that were waiting and the server sends them before the `shutdown` response. The second process is killed, not asked to shut down: it holds nothing worth saving (D156). A session of 300 random steps (edits, requests of both kinds that are not waited for, cancellations) checks that each request gets exactly one answer.
+
+**What is kept of an item** (`keep_item`, D154, 8 unit tests): see `docs/LSP.md`, "Inside function bodies". Added in M3: a `textEdit` whose position is past the end of the generated line or inside a character is dropped; for a free name only a word of the buffer, `self` or a global the compiler knows (`known_global`) is kept, and of the keywords only `true false nil not and or function`.
+
+**Signature help (M3.7, D155).** `probe_in_call` is the same probe with three differences: there must be a `(` still open before the cursor on its line; the cursor may be in a number (`1.5` is one word) or in a string, where the marker is put into the string as it is, because the compiler does not change a string; nothing is asked where no call is open. The answer of luau-lsp has no position of the generated module in it and is passed on unchanged; `signatures: []` becomes `null`. `signatureHelpProvider` (`(` and `,`) is announced only when luau-lsp may be asked. The M0 finding (`self:SetPosition(` gave no signature) was not seen again: `self:Heal(|)` answers, with and without the closing bracket. One form does not answer in luau-lsp 1.70.1: `Hero.Heal(self, |)`.
+
+**Measured through `mint lsp` with the real luau-lsp 1.70.1** (`crates/mint-cli/tests/lsp_body_real.rs`, in the gate; typed into `Hero.Damage` of a two-class project):
+
+| Typed | Items | Among them |
+|---|---|---|
+| `position.` | 17 | `X Y Z Magnitude Unit Dot Cross Lerp` |
+| `point.` (a local table) | 2 | `across down` |
+| `Enemy.` | 7 | `new is cast Count` |
+| `Enemy.new():` | 3 | `Chase Destroy HasTag` |
+| `local other = Enemy.new(); other.` | 4 | `speed Chase` |
+| `self.` / `self:` | 7 / 4 | `position hp Died Damage Heal`; no `__signals` |
+| `print(math.` | 44 | `floor pi clamp` |
+| `le` | 116 | `local if position hp Damage Died Hero Enemy left amount point print math task Vector3 self`; no `__mint_Object`, `HeroInternal`, `do`, `end`, `_G` |
+| `print(` | 115 | the same names, `true nil not function`; no `local`, `if` |
+
+| Typed | Signature | Active parameter |
+|---|---|---|
+| `Heal(|`, `Heal(|)`, `Heal(amo|)`, `Heal(12|)`, `Heal(1.5|)` | `function self:Heal(self: Hero, amount: number): ()` | `amount: number` |
+| `Died:Fire("fel|` | `function Signal:Fire(signal: __mint_Signal.Signal<string>, string): ()` | `string` |
+| `local low = math.clamp(hp, |)` | `function math.clamp(n: number, min: number, max: number): number` | `min: number` |
+| `Enemy.new():Chase(|)` | `function Enemy:Chase(self: Enemy.Enemy, target: Vector3): ()` | `target: Vector3` |
+| `print(position:Dot(|))` | `function Vector3:Dot(other: Vector3): number` | `other: Vector3` |
+
+The first answer came 2.2 s after the request (the process starts); the others took 17 to 85 ms for completion (about 20 ms for the members of a value, 53 to 85 ms for the 115 names at the start of a word; two runs) and 9 to 32 ms for signature help. The second process held 143 MB.
+
+**Tests.** `complete_probe.rs` 9 (the compiler); `probe.rs` 3 unit tests; `body.rs` 8 unit tests; `lsp_body.rs` 26 sessions against the stand-in (a member of a field, of a local, of a project class; a half-typed member; UTF-16; items that map nowhere; a free name; outside a body; another file broken; unsaved text of another file; nothing reaches the diagnostics; `bodyCompletion: false`; luau-lsp missing; no build yet; exits; no answer; cancel; a newer request; shutdown; six for signature help; the random session); `lsp_body_real.rs` 1 (real luau-lsp, gate only). The stand-in (`crates/fake-luau-lsp`) answers completion and signature help, and its second process writes its own log (`<FAKE_LUAU_LOG>.completion`).
+
+**A race in the tests, fixed.** Two sessions read the stand-in's log for the `$/cancelRequest` right after the server's answer; the stand-in writes it later. They passed alone and failed when 25 tests ran together. They now wait for the line (`Stage::sent_soon`).
+
+**Decisions.**
+- **D155: signature help is part of M3**, through the probe, because it was cheap: the answer needs no mapping. The label is Luau's (a method shows `self` as its first parameter); rewriting it into Mint's words would need a parser for luau-lsp's text and is not done.
+- **D156: the second luau-lsp process is killed when the server stops**, without `shutdown` and `exit`, and a request that waits is answered first.
+
+**Gate.** `scripts/check-all.sh` exit 0 at the third run (21 min 16 s with a warm build; the result lines in its log add up to 696 tests passed and 4 ignored). The first two runs failed, each on one test that M3 had made out of date, and each was fixed before the next run:
+1. `zed_extension`: the new option key `bodyCompletion` was not in the extension's list of keys (`zed/src/logic.rs`). Added there and in the extension's two tests.
+2. A unit test in `crates/mint-core/src/complete.rs` still expected only the five statement keywords at the start of a statement. Since M3.4 the names of the class and of the project are offered there too. The test was changed to say so; the engine was not changed.
+
+After the second failure the whole test suite was run once without the gate (`cargo test --workspace --lib --bins --tests --no-fail-fast`, 9 minutes) so that every failing test would show in one run. It showed none.
+
+**Not checked.** Anything in Zed (sitting items for completion in a body and signature help are written in M5). Completion on a large project: each request compiles the project one to three times, and a check of 1,000 classes takes 1.7 s (Round 6). The memory of the second process on a large project.
 
 ## R8 M4 Inlay hints
 (sub-checklist written when the milestone starts)
@@ -418,7 +499,14 @@ The control test `the_compile_step_rejects_what_the_completion_leaves_out` compi
 
 ## Round 8 Deferred / simplified
 
-(filled in as the round goes)
+- **M1: no snippet scope smaller than the language.** Zed has none; every snippet is offered everywhere in a `.mint` file (`docs/ZED.md`, "Snippets").
+- **M2: positions the oracle did not measure.** Members inside `enum`, `struct` and `interface` files; `@component("Tag")`; a `@server` Component with a `className`; a replicated or bind class after `has`. Nothing is offered there.
+- **M3: completion of types** (`var a: `, `local b: `). Not started.
+- **M3: a call or a bracket opened on an earlier line.** The probe repairs the cursor's line only; no signature help and no luau-lsp items there.
+- **M3: luau-lsp's items while the project does not compile elsewhere.** The probe needs a compile. Asking about the last text that compiled was rejected in M0 (option (b)): the cursor's line is not in it.
+- **M3: resolve.** luau-lsp 1.70.1 has none.
+- **M3: the signature label is Luau's**, with `self` as the first parameter of a method (D155).
+- **M3: cost on a large project.** One to three compiles per request, and a second luau-lsp process; neither was measured beyond the test project. `Config::load` and `PluginSet::load` run on every completion request.
 
 # Round 7.2 — the owner's second and third Zed sittings: Z09 step 3
 
