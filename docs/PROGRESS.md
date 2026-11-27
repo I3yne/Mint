@@ -1,18 +1,230 @@
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
-**Resume point:** R8 M0.1 (luau-lsp capabilities), then M0.2, M0.4. M0.3 is done first because the tools were still building. After an environment reset: `git fetch origin`, compare, `git reset --mixed origin/arena/bdb32ce1-mint-extension` (never discard files; `git checkout -- crates/mint-core/src/build` restores the one directory snapshots drop), then `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-tools.sh` and `MINT_SANDBOX_OFFLINE=1 bash scripts/setup-zed-tools.sh`.
+**Resume point:** R8 M0.5 (decisions D153 and D154 written; run the full gate, then start M1 snippets).
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
 
 ## R8 M0 Spike
-- [ ] M0.1 luau-lsp 1.70.1: the raw `initialize` answer; what it offers for completion, signature help, inlay hints; the settings that control hints.
-- [ ] M0.2 Completion on incomplete text, measured: line complete; line ending in `.` or `:`; half-typed identifier; project broken elsewhere. Options (a), (b), (c) with evidence; the decision.
+- [x] M0.1 luau-lsp 1.70.1: the raw `initialize` answer; what it offers for completion, signature help, inlay hints; the settings that control hints.
+- [x] M0.2 Completion on incomplete text, measured: line complete; line ending in `.` or `:`; half-typed identifier; project broken elsewhere. Options (a), (b), (c) with evidence; the decision.
 - [x] M0.3 Zed, from the pinned source and docs: snippets of an extension; completion and inlay hint requests and the settings that gate them; how `initialization_options` and `binary` reach the server. File and line references.
-- [ ] M0.4 Mapping for edits: a range in generated Luau back to the `.mint` buffer at column level; the ranges that map nowhere.
+- [x] M0.4 Mapping for edits: a range in generated Luau back to the `.mint` buffer at column level; the ranges that map nowhere.
 - [ ] M0.5 Spike note here, decisions in `docs/DECISIONS.md`; gate; commit; push.
 
 ### R8 M0 spike note
+
+#### M0.1 What luau-lsp 1.70.1 announces
+
+Asked with `python3 scripts/luau-lsp-ask.py PROJECT capabilities` on a built copy of `examples/arena` (the script starts the real luau-lsp the way `mint lsp` does and prints the `initialize` result). Raw, keys sorted:
+
+```json
+{
+  "capabilities": {
+    "callHierarchyProvider": true,
+    "codeActionProvider": {
+      "codeActionKinds": [
+        "quickfix",
+        "refactor.extract",
+        "refactor.inline",
+        "source",
+        "source.organizeImports"
+      ],
+      "resolveProvider": true
+    },
+    "colorProvider": true,
+    "completionProvider": {
+      "completionItem": {
+        "labelDetailsSupport": true
+      },
+      "resolveProvider": false,
+      "triggerCharacters": [
+        ".",
+        ":",
+        "'",
+        "\"",
+        "/",
+        "\n"
+      ]
+    },
+    "declarationProvider": false,
+    "definitionProvider": true,
+    "diagnosticProvider": {
+      "identifier": "luau",
+      "interFileDependencies": true,
+      "workspaceDiagnostics": true
+    },
+    "documentLinkProvider": {
+      "resolveProvider": false
+    },
+    "documentOnTypeFormattingProvider": {
+      "firstTriggerCharacter": "{"
+    },
+    "documentSymbolProvider": true,
+    "foldingRangeProvider": true,
+    "hoverProvider": true,
+    "implementationProvider": false,
+    "inlayHintProvider": true,
+    "positionEncoding": "utf-8",
+    "referencesProvider": true,
+    "renameProvider": true,
+    "semanticTokensProvider": {
+      "full": true,
+      "legend": {
+        "tokenModifiers": [
+          "declaration",
+          "definition",
+          "readonly",
+          "static",
+          "deprecated",
+          "abstract",
+          "async",
+          "modification",
+          "documentation",
+          "defaultLibrary"
+        ],
+        "tokenTypes": [
+          "namespace",
+          "type",
+          "class",
+          "enum",
+          "interface",
+          "struct",
+          "typeParameter",
+          "parameter",
+          "variable",
+          "property",
+          "enumMember",
+          "event",
+          "function",
+          "method",
+          "macro",
+          "keyword",
+          "modifier",
+          "comment",
+          "string",
+          "number",
+          "regexp",
+          "operator",
+          "decorator"
+        ]
+      },
+      "range": false
+    },
+    "signatureHelpProvider": {
+      "triggerCharacters": [
+        "(",
+        ","
+      ]
+    },
+    "textDocumentSync": {
+      "change": 2,
+      "openClose": true,
+      "save": {
+        "includeText": false
+      },
+      "willSave": false,
+      "willSaveWaitUntil": false
+    },
+    "typeDefinitionProvider": true,
+    "workspace": {
+      "workspaceFolders": {
+        "changeNotifications": false,
+        "supported": true
+      }
+    },
+    "workspaceSymbolProvider": true
+  },
+  "serverInfo": {
+    "name": "Luau",
+    "version": "1.70.1"
+  }
+}
+```
+
+What matters for this round:
+
+- **Completion:** offered; `resolveProvider` is `false`, so there is no `completionItem/resolve` to forward. Trigger characters `.`, `:`, `'`, `"`, `/` and newline (the newline is for its "autocomplete `end`" option, which is off by default: `src/include/LSP/ClientConfiguration.hpp` 183).
+- **Signature help:** offered, trigger characters `(` and `,`.
+- **Inlay hints:** offered (`inlayHintProvider: true`), but **every kind is off by default** in luau-lsp's settings (`ClientInlayHintsConfiguration`, same file, 84-94: `parameterNames: "none"`, `variableTypes`, `parameterTypes`, `functionReturnTypes` all `false`; `makeInsertable: true`, `typeHintMaxLength: 50`). Measured: 0 hints with the default settings, 137 for `out/server/Enemy.luau` with every kind on. So Mint has to send `inlayHints` settings in its answer to `workspace/configuration`. A type hint carries a `textEdits` entry (insert the type) unless `makeInsertable` is false, and a label part can carry a `location` in another generated file.
+- luau-lsp asks for a refresh of the hints when its settings change, if the client says it supports that (`src/Client.cpp` 244-248).
+
+#### M0.2 Completion on incomplete text
+
+Measured with `scripts/luau-lsp-ask.py PROJECT ask STEPS.json` (real luau-lsp 1.70.1, `out/server/Enemy.luau` of the arena example, the text changed in memory) and with `mint build` on a copy of the example.
+
+What Mint does with the text being typed, inside a function body of `src/Enemy.mint`:
+
+| The line | `mint build` |
+|---|---|
+| `local x = position.` | MINT0301 "expected identifier after `.`"; nothing generated |
+| `position.` (a statement) | MINT0301; nothing generated |
+| `rad` (half of `radiusDistance`) | MINT0301 "unexpected expression when looking for a statement"; nothing generated |
+| `rad()` or `hp = rad` | MINT0320 "unknown name 'rad'"; nothing generated |
+| any line, while another file has an error | nothing generated for any file (the pipeline is all or nothing, `build/mod.rs` `run_stages`) |
+
+So the four cases of the plan, for a server that asks luau-lsp only about compiled text (option (b)):
+
+| Case | Text compiles? | (b) answers |
+|---|---|---|
+| 1. The line is complete | yes, but the request arrives with the keystroke, before the debounce and the check | only if the request waits for the check |
+| 2. The line ends in `.` or `:` | no | nothing: this is the case completion exists for |
+| 3. Half-typed identifier | no (an unknown name is an error in Mint) | nothing |
+| 4. The project is broken elsewhere | no | nothing |
+
+What luau-lsp does when it is given such text (generated text with one line changed):
+
+| Generated line given to luau-lsp | Answer |
+|---|---|
+| `local x = self.position.X`, cursor at the end | 17 items (`X`, `Y`, `Z`, `lerp`, ...), first answer 2.1 s after start, later ones 15 to 60 ms |
+| `local x = self.position.` | the same 17 items |
+| `self.` alone on a line | 9 items: `hp`, `position`, `SetHp`, ..., and `Damage`, `distance` from the components |
+| `self:` alone on a line | the 6 methods, written without `self` |
+| `rad` alone on a line | 517 items: locals, parameters, globals, keywords; **384 of them carry `additionalTextEdits`** (automatic `require` and service imports at the top of the file); 133 with `completion.imports.enabled` false. 10 labels start with `__` (`__mint_Pool`, `__rmark`, ...): names Mint generated |
+| `if self.position.` with no `then` | the 17 items |
+| `local x = position.` (**the source line copied as it is**, option (a) taken literally) | **0 items**: `position` is a field, and only Mint knows it means `self.position` |
+| `local x = workspace.` (the same, for a field that is named like a Roblox global) | **159 items of the global `workspace`: wrong** |
+| `local m = math.min(1, ` (signature help) | the signature of `math.min`, second parameter active |
+| `self:SetPosition(` (signature help) | no signature |
+
+No item carried a `textEdit`. Function items carry a `command` (`editor.action.triggerParameterHints`, a VS Code command) and a snippet as `insertText`. luau-lsp held 143 MB.
+
+So: **luau-lsp copes with incomplete Luau; what is missing is the generated text for the line being typed, and only the compiler can produce it** (copying the line gives nothing for a field and wrong items when a field has a global's name).
+
+What the compiler accepts when the word at the cursor is replaced by a marker (the marker is a member, or a member of a known global, so MINT0320 does not fire):
+
+| Line typed | Line compiled | Generated |
+|---|---|---|
+| `local x = position.` | `local x = position.__mint_cursor__()` | `local x = self.position.__mint_cursor__()` |
+| `position:` | `position:__mint_cursor__()` | `self.position:__mint_cursor__()` |
+| `rad` | `math.__mint_cursor__()` | `math.__mint_cursor__()` |
+| `hp = rad` | `hp = math.__mint_cursor__()` | `do local __rold1 = self.hp; self.hp = math.__mint_cursor__(); if self.hp ~= __rold1 then __rmark(self, 0) end end` |
+| `SetPosition(Vector3.new(1, ` + closers | `SetPosition(Vector3.new(1, math.__mint_cursor__()))` | `self:SetPosition(Vector3.new(1, math.__mint_cursor__()))` |
+| `if position.` | `if position.__mint_cursor__() then end` | `if self.position.__mint_cursor__() then end` |
+
+The marker appears once in the generated text, on the same line, and marks exactly where the cursor is there. Taking the marker (and what was added after it) out again leaves the line as luau-lsp wants it: what the author typed, translated by the compiler.
+
+**Decision (D153): option (a), with the line translated by the compiler instead of copied.** For a completion request inside a function body, `mint lsp` compiles a copy of the buffer in which the word at the cursor is replaced by a marker (plus a short repair: `()`, closing brackets, `then end` or `do end`), takes the marker out of the generated text, gives that text to a **second luau-lsp process** that is used for nothing else, and asks it at the marker's position. If no repaired copy compiles (case 4, or a line the repairs do not cover) the answer is no items from luau-lsp. Option (c) (Mint's own completion, M2) answers in declarations, at once and without a compile. Option (b) alone was rejected: it answers in none of cases 2 to 4.
+
+Why a second process: the text is not the text of any check. Given to the process that produces diagnostics, it would produce diagnostics for text nobody wrote (for this file and for the files that depend on it), and hover and definitions would lose the compiled text they answer from. The second process starts at the first completion request in a body and costs the memory of one more luau-lsp (143 MB measured on the arena example). `"bodyCompletion": false` in the options switches it off.
+
+#### M0.4 Positions in generated code back to `.mint`, at column level
+
+`crates/mint-cli/src/lsp/map.rs` (`Pair::to_source`, D139) already answers for one position: a generated position has a source position only when the source map gives one **and the same word stands at both, at the same offset inside the word**. What that leaves without a source position, on the arena example's `Enemy`:
+
+| Generated range | Why it maps nowhere |
+|---|---|
+| Line 1 (the prologue: `require`s, the class table, replication descriptor) | generated; the map sends it to line 1 or to a declaration (`remap`) |
+| Lines after the last source line (`Destroy`, `new`, `is`, `cast`, the type declarations) | generated for one declaration (`generated` ranges of the map) |
+| A `func` line: `function Enemy.SetHp(self: EnemyInternal, value: number)` | rewritten; only a parameter name is found again (`parameter_to_generated`) |
+| A `var`, `signal`, `on`, annotation or header line | rewritten, or blank in the output |
+| Inside a body line, text Mint inserted: `self.` before a field, `self:` before a method, the wrapper of a replicated write (`do local __rold1 = self.hp; ... __rmark(self, 0) end end`) | the words do not exist in the source |
+| Punctuation and blanks | `to_source` compares single punctuation characters, which is weaker than a word; a blank has no place |
+
+Consequences for this round:
+
+- **Completion:** the cursor is found through the marker, not through the map, so it is exact wherever the compiler puts it. An item with a `textEdit` is kept only when its range lies on the cursor's generated line and the text between the range and the cursor is the same in the source line; then the range is the same distance from the cursor in the source. An item with `additionalTextEdits` is dropped (they edit the top of the generated file, which is line 1). Items whose label starts with `__` are dropped (generated names).
+- **Inlay hints:** a hint has one position. It is kept when the word character next to it (after it for a parameter name, before it for a type) maps by the word rule, or when it stands on punctuation that is tied to such a word by identical text. Hints on line 1, on generated lines, on declaration lines and next to inserted text are dropped. `textEdits` of a hint are not forwarded (`makeInsertable: false`), and `location`s in label parts are removed, because they point into generated files.
 
 #### M0.3 Zed, read from its source at tag `v1.29.3` (the owner's version) and the docs in that tag
 

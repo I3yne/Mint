@@ -1909,3 +1909,26 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 - Negative control: with `KEPT_WITHOUT_DOCUMENTS = 0` (the old behaviour) 8 of the 11 tests in `lsp_step3.rs` fail, and `scripts/zed-sitting.py expect` prints the paused entry for step 3 with the real luau-lsp.
 - Verified in Zed 1.29.3, Linux, by the owner (reported 2026-11-27): step 3 shows the type error, step 4 the entry. Not recorded: the messages Zed sends (the trace produced no file on the owner's machine). Read, not seen: Zed's source (1.29.3) keeps the server running when the last buffer closes, but stops a server that no open buffer uses when the settings change or a manifest file changes (`refresh_server_tree`). If that happens between the close and the reopen, step 3 is step 4. The trace (`docs/LSP.md`, "Trace") shows it as a second `trace started by` line.
 - How to flip: set `KEPT_WITHOUT_DOCUMENTS` to 0.
+
+## D153: Completion in a function body: compile a marked copy, ask a second luau-lsp (Round 8)
+
+**Question.** Completion is asked for while a line is being typed. `player.` does not compile, a half-typed name is an unknown name (MINT0320), and while Mint reports an error nothing is generated, so luau-lsp has no text for the line (the reason completion was left out in Round 6, D139). The plan names three ways: (a) reuse the last compiled text and patch the current line, (b) ask luau-lsp only after a compile, (c) Mint's own completion only.
+
+**Choice.** (a), with the patch made by the compiler. For a completion request inside a function body the server builds a copy of the buffer in which the word at the cursor is replaced by a marker name (`__mint_cursor__` as a member after `.` or `:`, `math.__mint_cursor__` where a free name stands), followed by a short repair (`()`; closing brackets the line lacks; `then end` or `do end` after an `if`, `while` or `for` that has none). The copy is compiled by the project's compiler thread. If it compiles, the marker stands once in the generated module, on the cursor's line; it is taken out again together with the repair, and the word the author typed is put back. That text goes to a second luau-lsp process, which only answers completion and signature help, and the request is asked at the marker's place. If no copy compiles, luau-lsp is not asked and the answer has no items from it. Mint's own completion (M2) covers declarations and needs no compile.
+
+**Reason.** Measured (`docs/PROGRESS.md`, "R8 M0 spike note"): luau-lsp 1.70.1 answers on incomplete Luau (`self.position.`, `if x.` without `then`) with the right members. The source line copied into the generated text gives 0 items for a field (`position.`) and 159 wrong items for a field named like a Roblox global (`workspace.`), because only the compiler knows that a bare field is `self.field`. (b) answers in none of the cases completion is for. The marker makes the cursor's generated position exact without the source map. A second process, because the marked text belongs to no check: in the process that reports diagnostics it would produce diagnostics for text nobody wrote, in this file and in its dependents, and take away the compiled text that hover answers from.
+
+**Cost.** One more luau-lsp per project once completion in a body was asked for (143 MB on the arena example), and one to three compiles per request (about 45 ms each on a 30-class project). While another file has an error, no copy compiles and bodies get no luau-lsp completion.
+
+**How to flip.** `"bodyCompletion": false` in `initializationOptions` switches the second process off. To use one process instead, give the marked text to `Project::luau` and hold back every `publishDiagnostics` until the next check has been given to it (`crates/mint-cli/src/lsp/complete.rs` names the place).
+
+## D154: What is kept from luau-lsp's completion items (Round 8)
+
+**Question.** luau-lsp's items are about the generated module. Which of them may be shown in a `.mint` file?
+
+**Choice.** An item is dropped when its label starts with `__` (every name Mint generates does: `__mint_Pool`, `__rmark`, `__rold1`), when it has `additionalTextEdits` (automatic imports: they edit the top of the generated file, which has no place in the source; they are also switched off with `completion.imports.enabled: false`), or when it has a `textEdit` whose range is not on the cursor's line with identical text between it and the cursor. `command` and `data` are removed from the items that stay (the command is a VS Code command; luau-lsp has no resolve). Everything else is passed on as it is, including snippets in `insertText`.
+
+**Reason.** The honesty rule of the plan: an edit is applied only where its place in the source is certain. An item without a `textEdit` replaces the word at the cursor in the editor, and that word is the same in both texts by construction.
+
+**How to flip.** The filter is one function, `keep_item` in `crates/mint-cli/src/lsp/complete.rs`.
+
