@@ -7,6 +7,7 @@ mod body;
 mod complete;
 mod convert;
 mod features;
+mod hints;
 mod luau;
 mod map;
 mod rpc;

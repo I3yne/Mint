@@ -33,6 +33,22 @@
 //!   no signature otherwise. A document that contains `CompletionHangHere`
 //!   gets no answer.
 //!
+//! * inlay hints are made from the text of the document alone, and only the
+//!   kinds that the client's answer to `workspace/configuration` switches on
+//!   under `inlayHints` (none without that answer, as in luau-lsp):
+//!   `variableTypes`: `: TypeOf_<name>` after the name of every `local`, as
+//!   label parts of which the second has a `location`, with `data`, and with
+//!   `textEdits` unless `makeInsertable` is `false`; `parameterNames` =
+//!   `"all"`: `arg:` after every `(` that follows a name and is not followed
+//!   by `)`, except in a `function` signature (when the line ends with the
+//!   `(`, the hint stands where the next line begins); `functionReturnTypes`:
+//!   `: Returns` after the `)` of every `function` parameter list;
+//!   `parameterTypes`: `: Param` after every parameter without a type of a
+//!   `function(` value. The range of the request is ignored: the hints of
+//!   the whole document are sent, which is what luau-lsp 1.70.1 does. A
+//!   document that contains `HintHangHere` gets no answer; one that contains
+//!   `HintCrashHere` ends the process.
+//!
 //! `FAKE_LUAU_LOG=<file>` records the arguments and every message received,
 //! one JSON value per line. A process whose client announces completion (the
 //! one `mint lsp` starts for completion in function bodies) records its
@@ -115,6 +131,8 @@ fn occurrences(text: &str, word: &str) -> Vec<(usize, usize, usize)> {
 struct Fake {
     utf8: bool,
     documents: HashMap<String, (i64, String)>,
+    /// `inlayHints` of the client's answer to `workspace/configuration`.
+    hints: Value,
 }
 
 impl Fake {
@@ -170,6 +188,134 @@ impl Fake {
                 .map(char::len_utf8)
                 .sum::<usize>();
         (end > start).then(|| (content[start..end].to_owned(), (line, start, end)))
+    }
+
+    /// The hints of a document; `None` when no answer is to be sent.
+    fn inlay_hints(&self, uri: &str) -> Option<Vec<Value>> {
+        let Some((_, text)) = self.documents.get(uri) else {
+            return Some(Vec::new());
+        };
+        if !occurrences(text, "HintCrashHere").is_empty() {
+            std::process::exit(3);
+        }
+        if !occurrences(text, "HintHangHere").is_empty() {
+            return None;
+        }
+        let on = |key: &str| self.hints[key] == true;
+        let insertable = self.hints["makeInsertable"] != false;
+        let mut hints = Vec::new();
+        let all: Vec<&str> = text.lines().collect();
+        for (number, line) in all.iter().copied().enumerate() {
+            let at = |byte: usize| json!({"line": number, "character": self.character(line, byte)});
+            let word_end = |start: usize| {
+                start
+                    + line[start..]
+                        .chars()
+                        .take_while(|ch| is_word(*ch))
+                        .map(char::len_utf8)
+                        .sum::<usize>()
+            };
+            if on("variableTypes") {
+                for (found, _) in line.match_indices("local ") {
+                    let start = found + "local ".len();
+                    let end = word_end(start);
+                    let name = &line[start..end];
+                    if name.is_empty() || name == "function" {
+                        continue;
+                    }
+                    let mut hint = json!({
+                        "kind": 1,
+                        "position": at(end),
+                        "label": [
+                            {"value": ": "},
+                            {"value": format!("TypeOf_{name}"), "location": {
+                                "uri": uri,
+                                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+                            }},
+                        ],
+                        "paddingLeft": false,
+                        "paddingRight": false,
+                        "data": {"fake": true},
+                    });
+                    if insertable {
+                        hint["textEdits"] = json!([{
+                            "range": {"start": at(end), "end": at(end)},
+                            "newText": format!(": TypeOf_{name}"),
+                        }]);
+                    }
+                    hints.push(hint);
+                }
+            }
+            if self.hints["parameterNames"] == "all" {
+                for (byte, _) in line.match_indices('(') {
+                    let named = line[..byte].chars().next_back().is_some_and(is_word);
+                    let empty = line[byte + 1..].starts_with(')');
+                    // The argument: behind the bracket, or where the next
+                    // line begins when the line ends with the bracket.
+                    let position = match all.get(number + 1) {
+                        Some(next) if line[byte + 1..].trim().is_empty() => {
+                            let indent = next.len() - next.trim_start().len();
+                            json!({"line": number + 1, "character": self.character(next, indent)})
+                        }
+                        _ => at(byte + 1),
+                    };
+                    if named && !empty && !line[..byte].contains("function") {
+                        hints.push(json!({
+                            "kind": 2,
+                            "position": position,
+                            "label": [{"value": "arg:"}],
+                            "paddingLeft": false,
+                            "paddingRight": true,
+                        }));
+                    }
+                }
+            }
+            for (found, _) in line.match_indices("function") {
+                let Some(open) = line[found..].find('(').map(|at| found + at) else {
+                    continue;
+                };
+                let mut depth = 0;
+                let close = line[open..].char_indices().find_map(|(index, ch)| {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => depth -= 1,
+                        _ => {}
+                    }
+                    (depth == 0).then_some(open + index)
+                });
+                let Some(close) = close else {
+                    continue;
+                };
+                if on("functionReturnTypes") {
+                    hints.push(json!({
+                        "kind": 1,
+                        "position": at(close + 1),
+                        "label": [{"value": ": "}, {"value": "Returns"}],
+                        "paddingLeft": false,
+                        "paddingRight": false,
+                    }));
+                }
+                // A function value: `function(` with nothing between.
+                if on("parameterTypes") && open == found + "function".len() {
+                    let mut start = open + 1;
+                    for part in line[open + 1..close].split(',') {
+                        let name = part.trim();
+                        let lead = part.len() - part.trim_start().len();
+                        if !name.is_empty() && name.chars().all(is_word) {
+                            hints.push(json!({
+                                "kind": 1,
+                                "position": at(start + lead + name.len()),
+                                "label": [{"value": ": "}, {"value": "Param"}],
+                                "paddingLeft": false,
+                                "paddingRight": false,
+                            }));
+                        }
+                        start += part.len() + 1;
+                    }
+                }
+            }
+        }
+        Some(hints)
     }
 
     /// The items for a position; `None` when no answer is to be sent.
@@ -354,6 +500,7 @@ fn main() {
     let mut fake = Fake {
         utf8: false,
         documents: HashMap::new(),
+        hints: Value::Null,
     };
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut shut_down = false;
@@ -389,6 +536,7 @@ fn main() {
                     "definitionProvider": true,
                     "completionProvider": {"triggerCharacters": [".", ":"]},
                     "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+                    "inlayHintProvider": true,
                 }}));
             }
             Some("initialized") => send(&json!({
@@ -493,6 +641,12 @@ fn main() {
                     }
                 }
             }
+            Some("textDocument/inlayHint") => {
+                // No answer for a document that says so.
+                if let Some(hints) = fake.inlay_hints(&uri) {
+                    reply(Value::Array(hints));
+                }
+            }
             Some("shutdown") => {
                 shut_down = true;
                 reply(Value::Null);
@@ -501,6 +655,10 @@ fn main() {
             // Other requests are answered with nothing; notifications and
             // responses need no answer.
             Some(_) => reply(Value::Null),
+            // The answer to the configuration request.
+            None if message["id"] == "configuration" => {
+                fake.hints = message["result"][0]["inlayHints"].clone();
+            }
             None => {}
         }
     }

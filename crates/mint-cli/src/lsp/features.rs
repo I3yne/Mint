@@ -595,6 +595,7 @@ impl Server {
             true
         };
         match pending.kind {
+            Kind::Hints(span) => self.hints_answer(root, pending, span, &result, luau_encoding),
             Kind::Hover => {
                 if result.is_null() || result.get("contents").is_none() {
                     return Value::Null;

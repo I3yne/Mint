@@ -28,6 +28,7 @@ cargo test -j2 -p mint-cli --test zed_snippets -- --ignored
 # with the real luau-lsp (Round 8 M3). CI runs the same sessions against the
 # stand-in (`lsp_body`).
 cargo test -j2 -p mint-cli --test lsp_body_real -- --ignored
+cargo test -j2 -p mint-cli --test lsp_hints_real -- --ignored
 after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 [[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }
 bash scripts/check-slice.sh

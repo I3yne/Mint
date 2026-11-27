@@ -64,6 +64,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
         "buildOnSave": false,
         "luauLsp": true,
         "bodyCompletion": true,
+        "inlayHints": true,
         "rojo": "rojo"
       }
     }
@@ -74,7 +75,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 - `binary.path`: the `mint` program to run. Without it the extension looks for `mint` on the `PATH` of the project's shell environment.
 - `binary.arguments`: replaces the default arguments, which are `lsp`.
 - `binary.env`: an object of environment variables, added on top of the project's shell environment. Useful when `rojo` is not on the `PATH` Zed sees: set `PATH` here.
-- `initialization_options`: passed to the server unchanged. The server reads these seven keys and ignores any other:
+- `initialization_options`: passed to the server unchanged. The server reads these eight keys and ignores any other:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -83,6 +84,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 | `buildOnSave` | `false` | run `mint build` (write `out/`) after a save that compiles |
 | `luauLsp` | `true` | start luau-lsp |
 | `bodyCompletion` | `true` | ask luau-lsp for completion and signature help inside function bodies (a second luau-lsp process per project, started at the first such request) |
+| `inlayHints` | `true` | answer Zed's requests for inlay hints with luau-lsp's hints (Zed asks only when its own `inlay_hints` setting is on; see [Inlay hints](#inlay-hints)) |
 | `rojo` | `"rojo"` | the Rojo program, for `rojo sourcemap` |
 | `trace` | not set | a file the server writes a trace to: what Zed sent and what the server did with it (see [Logs](#logs)) |
 
@@ -148,8 +150,29 @@ Each snippet is tested without Zed (`crates/mint-cli/tests/zed_snippets.rs`): it
 - **The trace has not been seen in Zed.** On the owner's machine (Zed 1.29.3, CachyOS, reported 2026-11-27) `zed-sitting.py trace on` was followed by no `/tmp/mint-lsp-trace.log` and no other trace or log file. The cause is not known, and the way through Zed's own settings described above has not been tried there. Without Zed the switch works: the `sitting-trace` check starts `mint lsp` with the settings `trace on` writes and reads the file.
 - When `mint` is not found, Zed 1.29.3 shows no pop-up. The message is in the language server list (the server icon at the bottom of the window, entry "Language server mint-lsp"), as text with a button.
 
+### Inlay hints
+
+Zed draws no inlay hints until you turn them on. Run `editor: toggle inlay hints` for the open file, or set this in Zed's settings (for Mint files only, as here, or at the top level for every language):
+
+```json
+{
+  "languages": {
+    "Mint": {
+      "inlay_hints": { "enabled": true }
+    }
+  }
+}
+```
+
+Then a `local` in a function body shows its type (`local left: number = ...`) and a call shows the names of its parameters (`Heal(amount: left)`). The hints are luau-lsp's; which ones are shown and where is in [LSP.md](LSP.md#inlay-hints). Zed's `show_type_hints` and `show_parameter_hints` (both `true` by default) hide one kind or the other.
+
+Zed asks for hints 700 ms after an edit (`edit_debounce_ms`). By then the server has usually checked the new text. When it has not, or while the file does not compile, the server answers with no hints and tells Zed to ask again once it has.
+
+To turn hints off for Mint while they stay on for other languages, set `"inlay_hints": { "enabled": false }` under `"Mint"` as above, or `"inlayHints": false` in the server's `initialization_options`. Not seen in Zed yet; the sitting has an item for it.
+
 ## Limits
 
+- **Inlay hints are off in Zed by default**, and they are shown in function bodies and top-level `local` statements only ([Inlay hints](#inlay-hints)).
 - **Completion inside a function needs luau-lsp, Rojo, a built `out/`, and a project that compiles apart from the line being typed.** Then members after `.` and `:`, locals, parameters and globals come from luau-lsp ([LSP.md](LSP.md#inside-function-bodies)). Without one of them the menu holds Mint's own names only (the class's members, the project's classes). The first menu in a project takes about two seconds: a second luau-lsp process starts then. Types (`var a: `) are not completed. Not seen in Zed yet.
 - **Hover and go-to-definition need luau-lsp and an up-to-date `out/`.** Run `mint build` after adding a file. Hover answers for names inside function bodies and for a parameter's name on the `func` line (not for a parameter with a default value, the function's name, or a type on that line); go-to-definition on a type name in the `func` line works. Hover on a keyword (`if`, `end`, `return`, ...) answers nothing.
 - **Errors in declarations: the first one in a file.** Every function reports its own errors, so two unknown names in two functions of one file show as two errors. An error in the declarations (a misspelled keyword such as `clName`, a duplicate member) is reported alone until it is fixed, because no function can be checked without the class's member list.

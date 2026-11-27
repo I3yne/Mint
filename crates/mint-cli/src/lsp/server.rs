@@ -43,6 +43,8 @@ pub struct Options {
     pub luau: bool,
     /// Ask a second luau-lsp for completion inside function bodies (D153).
     pub body_completion: bool,
+    /// Answer inlay hint requests with luau-lsp's hints (D157).
+    pub inlay_hints: bool,
     /// The Rojo program, for `rojo sourcemap`.
     pub rojo: String,
     /// Where to write the trace (`trace.rs`): a file path, or `stderr`.
@@ -57,6 +59,7 @@ impl Default for Options {
             build_on_save: false,
             luau: true,
             body_completion: true,
+            inlay_hints: true,
             rojo: "rojo".to_owned(),
             trace: None,
         }
@@ -85,6 +88,9 @@ impl Options {
         }
         if let Some(body) = value.get("bodyCompletion").and_then(Value::as_bool) {
             options.body_completion = body;
+        }
+        if let Some(hints) = value.get("inlayHints").and_then(Value::as_bool) {
+            options.inlay_hints = hints;
         }
         if let Some(rojo) = value.get("rojo").and_then(Value::as_str)
             && !rojo.is_empty()
@@ -267,6 +273,8 @@ pub struct Server {
     /// The editor takes snippets in completion items.
     pub(super) snippets: bool,
     watch_registration: bool,
+    /// The editor takes `workspace/inlayHint/refresh`.
+    pub(super) hint_refresh: bool,
     pub(super) documents: HashMap<String, Document>,
     pub(super) projects: BTreeMap<PathBuf, Project>,
     next_request: i64,
@@ -487,6 +495,7 @@ impl Server {
             client: Client::default(),
             snippets: false,
             watch_registration: false,
+            hint_refresh: false,
             documents: HashMap::new(),
             projects: BTreeMap::new(),
             next_request: 0,
@@ -713,6 +722,7 @@ impl Server {
             (Lifecycle::Running, "textDocument/hover") => self.hover(id, params),
             (Lifecycle::Running, "textDocument/completion") => self.completion(id, params),
             (Lifecycle::Running, "textDocument/signatureHelp") => self.signature_help(id, params),
+            (Lifecycle::Running, "textDocument/inlayHint") => self.inlay_hints(id, params),
             (Lifecycle::Running, "mint/debug/panic") if self.test_hooks => {
                 test_panic("mint/debug/panic")
             }
@@ -755,6 +765,7 @@ impl Server {
                 "documents": self.open_in(root),
                 "luau": project.luau.state(),
                 "body": project.body.state(),
+                "hints": project.luau.hints_state(),
             })).collect::<Vec<_>>(),
         })
     }
@@ -770,6 +781,9 @@ impl Server {
             capabilities["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"]
                 .as_bool()
                 .unwrap_or(false);
+        self.hint_refresh = capabilities["workspace"]["inlayHint"]["refreshSupport"]
+            .as_bool()
+            .unwrap_or(false);
         self.options = Options::from_json(params.get("initializationOptions"));
         if let Some(target) = &self.options.trace {
             trace::start(target, "initializationOptions.trace");
@@ -815,6 +829,10 @@ impl Server {
         if in_bodies {
             // Answered by luau-lsp alone: not announced without it.
             capabilities["signatureHelpProvider"] = json!({"triggerCharacters": ["(", ","]});
+        }
+        if self.options.luau && self.options.inlay_hints {
+            // luau-lsp's hints, placed in the `.mint` file (`hints.rs`).
+            capabilities["inlayHintProvider"] = json!(true);
         }
         rpc::response(
             id,

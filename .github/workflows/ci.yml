@@ -37,7 +37,7 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       # The same targets as the `cargo test` line of scripts/check-all.sh. That
       # script also runs two tests that are ignored here because they need the
-      # real luau-lsp and Rojo (zed_snippets, lsp_body_real). There are no
+      # real luau-lsp and Rojo (zed_snippets, lsp_body_real, lsp_hints_real). There are no
       # doctests. This includes the language server tests
       # (crates/mint-cli/tests/lsp_*.rs): scripted sessions against the real
       # `mint lsp` process, the message fuzzer, and the luau-lsp proxy tests,

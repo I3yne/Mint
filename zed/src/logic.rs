@@ -19,12 +19,13 @@ pub const INSTALL_COMMAND: &str = "cargo install --path crates/mint-cli --locked
 /// (crates/mint-cli/tests/zed_extension.rs), so the extension itself never
 /// reads it.
 #[cfg_attr(not(test), allow(dead_code))]
-pub const INITIALIZATION_OPTION_KEYS: [&str; 7] = [
+pub const INITIALIZATION_OPTION_KEYS: [&str; 8] = [
     "debounceMs",
     "onChange",
     "buildOnSave",
     "luauLsp",
     "bodyCompletion",
+    "inlayHints",
     "rojo",
     "trace",
 ];

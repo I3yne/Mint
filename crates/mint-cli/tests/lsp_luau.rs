@@ -285,7 +285,18 @@ fn flags_and_settings_from_mint_config_reach_luau_lsp() {
         json!({}),
         HERO,
     );
-    let sent = fake_log(&stage.log);
+    // The stand-in reads the answer to its configuration request after the
+    // document it was opened with, so its log can lack that line for a
+    // moment after the diagnostics have arrived.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let sent = loop {
+        let sent = fake_log(&stage.log);
+        let answered = sent.iter().any(|message| message["id"] == "configuration");
+        if answered || std::time::Instant::now() >= deadline {
+            break sent;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
     let lsp: Vec<&Value> = sent
         .iter()
         .filter(|entry| entry["argv"][0] == "lsp")

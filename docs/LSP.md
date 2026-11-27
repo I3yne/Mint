@@ -17,6 +17,7 @@ It works at compile time only. It does not run your game and does not need Roblo
 | Completion: annotations, declaration keywords, names after `extends`, `use`, `implements`, `has`, `delegates`, `on`, `override func`, `service` | Mint | From the position, on unsaved text, while the project has errors. See "Completion". |
 | Completion inside function bodies: members after `.` and `:`, locals, parameters, globals | luau-lsp, through Mint, with Mint's own names | Needs luau-lsp, Rojo and text that compiles apart from the line being typed. See "Inside function bodies". |
 | Signature help (the parameters of the call being written) | luau-lsp, through Mint | Inside function bodies only. See "Signature help". |
+| Inlay hints: the type of a `local`, the parameter name at an argument | luau-lsp, through Mint | In function bodies and top-level `local` statements. See "Inlay hints". |
 | Completion of types (`var a: `, `local b: `) | nobody | Not implemented. |
 | Rename, references, formatting, code actions | nobody | Not implemented. |
 
@@ -74,8 +75,9 @@ The names `command`, `filetypes` and `rootPatterns` differ from client to client
 | `debounceMs` | `150` | How long the server waits after the last keystroke before it checks. `0` checks at once. Values above 10000 are read as 10000. |
 | `onChange` | not set | Which lints are shown for unsaved text. When not set, a lint appears at its stage, which `mint lints` prints in brackets: a `compile` or `post-compile` lint (today that is every lint) appears when the file is opened or saved and is withdrawn from a file while it has unsaved edits. `"all"` shows every lint as you type. Errors are always shown as you type. |
 | `buildOnSave` | `false` | Run the equivalent of `mint build` when a `.mint` file is saved. Off by default: the server then never writes into your project, except for one cache file (see "What it writes"). |
-| `luauLsp` | `true` | Start luau-lsp for type checking, hover, definitions of locals, and completion and signature help inside function bodies. `false` turns all of them off. |
+| `luauLsp` | `true` | Start luau-lsp for type checking, hover, definitions of locals, inlay hints, and completion and signature help inside function bodies. `false` turns all of them off. |
 | `bodyCompletion` | `true` | Ask luau-lsp for completion and signature help inside function bodies. That starts a second luau-lsp process per project at the first such request. `false`: no second process; completion in a body offers Mint's own names only, and signature help is not announced. |
+| `inlayHints` | `true` | Answer `textDocument/inlayHint` with luau-lsp's hints. `false`: the capability is not announced and luau-lsp is not told to make hints. Your editor has its own switch as well, and in Zed that one is off by default. See "Inlay hints". |
 | `rojo` | `"rojo"` | The Rojo program, used for `rojo sourcemap`. |
 | `trace` | not set | Write a trace to this file (a path), or to the server's stderr (`"stderr"`). See [Trace](#trace). |
 
@@ -204,8 +206,35 @@ Inside the brackets of a call in a function body, `textDocument/signatureHelp` a
 
 The answer is luau-lsp's, unchanged: it shows the Luau signature, with `self` as the first parameter of a method (`function self:Heal(self: Hero, amount: number): ()`), and a signal's `Fire` with Mint's signal type. The answer is `null` (nothing to show) when no bracket is open before the cursor on its line, outside a function body, when the line does not compile even after repair, when luau-lsp knows no signature, and in every case listed above in which luau-lsp is not asked. The trigger characters are `(` and `,`. The capability is not announced when `luauLsp` or `bodyCompletion` is `false`.
 
+## Inlay hints
+
+An inlay hint is a small grey label the editor draws inside a line. Mint shows the ones luau-lsp makes, and none of its own:
+
+```
+local left = hp - amount          local left: number = hp - amount
+Heal(left)                 ->     Heal(amount: left)
+for index, name in names do       for index: number, name: string in names do
+```
+
+**Which hints.** Mint asks luau-lsp for four kinds: the type of a `local` and of a `for` variable, the name of the parameter at each argument of a call, the type of a parameter without one in a function value (`function(value)`), and the result type of a function value. luau-lsp leaves out a parameter name when the argument is a variable of the same name (`Heal(amount)`), and a type it cannot work out.
+
+**Where.** luau-lsp makes the hints for the generated Luau, so each one is placed in your `.mint` text before it is sent, by the rule used for hover: the name the hint belongs to must be a word you wrote, in a line that went into the Luau as you wrote it. That holds inside function bodies and in `local` statements at the top level of a file. A hint that has no such place is dropped:
+
+- on the lines Mint rewrites: `var`, `func`, `signal`, the `className` line, annotations. A `func` line has no result-type hint, and the initial value of a `var` has no hints.
+- on Luau that Mint adds: the first line of the module, the constructor, `is`, `cast`.
+
+Where Mint puts `self.` or `self:` in front of a name (`Heal(hp)` is `self:Heal(self.hp)` in the Luau), the hint stands in front of the name you wrote. On a two-class test file luau-lsp 1.70.1 gave 43 hints, of which 29 are shown; the other 14 stand on generated lines.
+
+**The request.** The editor asks for a range of lines. luau-lsp 1.70.1 answers with the hints of the whole file whatever range it is asked for, so Mint cuts the answer to the range. A hint is `position`, `label` (one string), `kind`, and the padding luau-lsp gave. Its text edits ("insert this type") are not passed on, because they are edits of the generated file. The answer took 8 to 13 ms on that file.
+
+**When there are none.** The hints belong to the text of the last check. In the moment between a keystroke and the next check, and while the file or the project does not compile, the answer is an empty list. When the check has caught up, the server sends `workspace/inlayHint/refresh`, and the editor asks again; it does so only for an editor that announces `workspace.inlayHint.refreshSupport`. The answer is also empty when luau-lsp is missing or has stopped, for a file outside a project, and when luau-lsp does not answer within 10 seconds.
+
+**Switches.** `inlayHints: false` in `initializationOptions` turns the feature off in the server; so does `luauLsp: false`. The editor decides whether hints are drawn at all: in Zed they are off until `"inlay_hints": {"enabled": true}` is set or `editor: toggle inlay hints` is run ([ZED.md](ZED.md#settings)).
+
 ## Limits
 
+- **Inlay hints follow the last check.** While the text does not compile there are none, and after an edit they come back with the next check. Hints on declaration lines (`var`, `func`, `signal`) are not shown at all.
+- **Inlay hints cannot be inserted.** Double-clicking a type hint to write the type into the file is luau-lsp's text edit for the generated Luau; Mint does not pass it on. Hints have no tooltip and cannot be clicked to go to the type.
 - **Completion and signature help in a body need the rest of the project to compile.** One error anywhere else, and luau-lsp is not asked (see "Inside function bodies"). Mint's own names are still offered.
 - **Completion and signature help in a body cost a check.** Each request compiles the project once to three times (one copy per repair tried) before luau-lsp is asked: 17 to 85 ms in all on a two-class project. On a large project a check takes much longer (see "Large projects are not live"); completion there was not measured.
 - **A call split over several lines has no signature help.** The open bracket must be on the cursor's line. The same holds for completion's repairs: a bracket opened on an earlier line is not closed.
@@ -269,11 +298,11 @@ With the [trace](#trace) switched on it also appends to the trace file you named
 
 For people writing a client configuration or debugging a session.
 
-**Requests answered:** `initialize`, `shutdown`, `textDocument/hover`, `textDocument/definition`, `textDocument/documentSymbol`, `textDocument/completion` (always a `CompletionList`; an empty one when there is nothing to offer), `textDocument/signatureHelp` (a `SignatureHelp`, or `null`). Completion and signature help in a function body are answered after the compiler and luau-lsp have been asked, so other messages are handled in between; every such request is answered exactly once, also when it is overtaken by a newer one (with Mint's items, or `null`), cancelled (`RequestCancelled`, -32800), or still waiting at `shutdown` (answered before the `shutdown` response). Any other request gets `MethodNotFound` (-32601). A request before `initialize` gets `ServerNotInitialized` (-32002); after `shutdown`, `InvalidRequest` (-32600).
+**Requests answered:** `initialize`, `shutdown`, `textDocument/hover`, `textDocument/definition`, `textDocument/documentSymbol`, `textDocument/completion` (always a `CompletionList`; an empty one when there is nothing to offer), `textDocument/signatureHelp` (a `SignatureHelp`, or `null`), `textDocument/inlayHint` (a list, possibly empty; `null` when `inlayHints` or `luauLsp` is `false`, in which case `inlayHintProvider` is not announced either). Completion and signature help in a function body are answered after the compiler and luau-lsp have been asked, so other messages are handled in between; every such request is answered exactly once, also when it is overtaken by a newer one (with Mint's items, or `null`), cancelled (`RequestCancelled`, -32800), or still waiting at `shutdown` (answered before the `shutdown` response). Any other request gets `MethodNotFound` (-32601). A request before `initialize` gets `ServerNotInitialized` (-32002); after `shutdown`, `InvalidRequest` (-32600).
 
 **Notifications handled:** `initialized`, `exit`, `textDocument/didOpen`, `textDocument/didChange` (incremental or whole-document), `textDocument/didSave`, `textDocument/didClose`, `workspace/didChangeWatchedFiles`, `$/cancelRequest`. Others are ignored.
 
-**Sent by the server:** `textDocument/publishDiagnostics` (with `version` for open documents), `window/showMessage`, `window/logMessage`, and, if the client supports dynamic registration, one `client/registerCapability` asking it to watch `**/*.mint`, `**/mint.config` and `**/plugin.config`.
+**Sent by the server:** `textDocument/publishDiagnostics` (with `version` for open documents), `window/showMessage`, `window/logMessage`, and, if the client supports dynamic registration, one `client/registerCapability` asking it to watch `**/*.mint`, `**/mint.config` and `**/plugin.config`; and `workspace/inlayHint/refresh` (a request without parameters, whose answer is ignored) if the client announces `workspace.inlayHint.refreshSupport`.
 
 **Position encoding:** `utf-8`, `utf-16` or `utf-32`, the first of those the client lists in `general.positionEncodings`; `utf-16` if it lists none.
 
@@ -288,4 +317,5 @@ For people writing a client configuration or debugging a session.
 - Scripted sessions against the real `mint lsp` process over pipes: `crates/mint-cli/tests/lsp_*.rs`. They run in `cargo test`, in `scripts/check-all.sh` and in CI.
 - The luau-lsp parts are tested against a stand-in program (`crates/fake-luau-lsp`), because CI has no luau-lsp and its output changes between versions. What that proves is the proxy: mapping, restart, timeouts, degraded modes. It does not prove that a given luau-lsp version behaves like the stand-in.
 - Completion and signature help inside function bodies: the copies and the place of the cursor are tested against the compiler (`crates/mint-core/tests/complete_probe.rs`), the sessions against the stand-in (`crates/mint-cli/tests/lsp_body.rs`), and one session against the real luau-lsp 1.70.1 (`crates/mint-cli/tests/lsp_body_real.rs`), which runs in the local gate (`scripts/check-all.sh`) and not in CI.
+- Inlay hints: where a hint is placed is tested on compiled text (`crates/mint-cli/src/lsp/hints.rs`, 8 unit tests), the sessions against the stand-in (`crates/mint-cli/tests/lsp_hints.rs`, 7: placement in UTF-8 and UTF-16, generated lines, ranges, unsaved text, the refresh, the option, a luau-lsp that hangs or exits), and one session against the real luau-lsp 1.70.1 (`crates/mint-cli/tests/lsp_hints_real.rs`), which compares the whole list of hints of a 51-line file and runs in the local gate, not in CI. Eight deliberate faults were put into the placement and the handler one at a time; each made at least one test fail. Not tested: the 10-second limit for a hint request (the same code as for hover, which has that test), and anything in an editor.
 - With the real luau-lsp (1.70.1) the server was run on `examples/arena` and on a generated 1,000-class project, on Linux: by hand, and by the measurement in `crates/mint-cli/tests/lsp_cost.rs`, which checks that a typed type error is shown and cleared. Neither runs in the gate or in CI.

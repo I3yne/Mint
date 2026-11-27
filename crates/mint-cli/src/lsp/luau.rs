@@ -21,7 +21,7 @@ use super::trace::{self, trace};
 use mint_core::build::Check;
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -302,6 +302,7 @@ pub(super) fn initialize_params(root: &Path, completion: Option<bool>) -> Value 
         "publishDiagnostics": {"versionSupport": true},
         "hover": {"contentFormat": ["markdown", "plaintext"]},
         "definition": {"linkSupport": false},
+        "inlayHint": {},
     });
     if let Some(snippets) = completion {
         documents["completion"] = json!({
@@ -362,6 +363,8 @@ struct OpenDoc {
 pub(super) enum Kind {
     Hover,
     Definition,
+    /// Inlay hints for a stretch of the `.mint` file (`hints.rs`).
+    Hints(super::hints::Span),
 }
 
 pub(super) struct Pending {
@@ -432,6 +435,12 @@ pub struct Proxy {
     restart_at: Option<Instant>,
     /// Requests sent, for the debug state.
     restarts: u64,
+    /// The `.mint` files whose hint request was answered with nothing
+    /// because luau-lsp did not hold the buffer's text (`hints_refresh`).
+    pub(super) hints_owed: BTreeSet<PathBuf>,
+    /// Hint requests sent to luau-lsp, hints it gave, hints shown, and how
+    /// often the editor was asked to ask again.
+    pub(super) hints: [u64; 4],
 }
 
 impl Drop for Proxy {
@@ -463,7 +472,20 @@ impl Proxy {
             crashes: Vec::new(),
             restart_at: None,
             restarts: 0,
+            hints_owed: BTreeSet::new(),
+            hints: [0; 4],
         }
+    }
+
+    /// The hint counters, for the debug state.
+    pub fn hints_state(&self) -> Value {
+        json!({
+            "asked": self.hints[0],
+            "given": self.hints[1],
+            "shown": self.hints[2],
+            "refreshes": self.hints[3],
+            "owed": self.hints_owed.len(),
+        })
     }
 
     fn kill(&mut self) {
@@ -794,17 +816,20 @@ impl Proxy {
         generated_line: &str,
         pending: Pending,
     ) {
+        let params = json!({
+            "textDocument": {"uri": text::path_to_uri(output)},
+            "position": text::position(line - 1, text::character(generated_line, column, self.encoding)),
+        });
+        self.ask(method, params, pending);
+    }
+
+    /// Send a request to luau-lsp; its answer goes to the editor request
+    /// in `pending`.
+    pub(super) fn ask(&mut self, method: &str, params: Value, pending: Pending) {
         self.next_id += 1;
         let id = self.next_id;
         self.pending.insert(id, pending);
-        self.write(&rpc::request(
-            id,
-            method,
-            json!({
-                "textDocument": {"uri": text::path_to_uri(output)},
-                "position": text::position(line - 1, text::character(generated_line, column, self.encoding)),
-            }),
-        ));
+        self.write(&rpc::request(id, method, params));
     }
 
     /// Whether luau-lsp holds this generated file as an answered document.
@@ -1096,6 +1121,7 @@ impl Server {
         if let Some(project) = self.projects.get_mut(root) {
             project.luau.flush(&open_sources, editor);
         }
+        self.hints_refresh(root);
     }
 
     /// Recompute what luau-lsp's findings show as. A file's findings are
@@ -1308,11 +1334,15 @@ impl Server {
     fn luau_request(&mut self, root: &Path, method: &str, params: &Value) -> Value {
         match method {
             "workspace/configuration" => {
-                let settings = self
+                let mut settings = self
                     .projects
                     .get(root)
                     .and_then(|project| project.luau.target.as_ref())
                     .map_or(Value::Null, |target| target.sync.settings.clone());
+                // Every kind of hint is off in luau-lsp until it is asked for.
+                if self.options.inlay_hints && settings.is_object() {
+                    settings["inlayHints"] = super::hints::settings();
+                }
                 let items = params["items"].as_array().map_or(1, Vec::len);
                 Value::Array(
                     (0..items)
@@ -1441,13 +1471,25 @@ impl Server {
         proxy.open.clear();
         proxy.disk_seen.clear();
         proxy.synced = false;
-        let replies: Vec<Value> = proxy
-            .pending
-            .drain()
-            .map(|(_, pending)| {
-                rpc::response(&pending.editor_id, pending.fallback.unwrap_or(Value::Null))
-            })
-            .collect();
+        let waiting: Vec<Pending> = proxy.pending.drain().map(|(_, pending)| pending).collect();
+        let mut replies = Vec::new();
+        for pending in waiting {
+            // Hints that were on their way: the editor is told to ask again
+            // when the next process holds the text.
+            if matches!(pending.kind, Kind::Hints(_))
+                && let Some(source) = pending
+                    .check
+                    .sources
+                    .iter()
+                    .find(|source| source.output == pending.output)
+            {
+                proxy.hints_owed.insert(source.path.clone());
+            }
+            replies.push(rpc::response(
+                &pending.editor_id,
+                pending.fallback.unwrap_or(Value::Null),
+            ));
+        }
         let now = Instant::now();
         proxy
             .crashes

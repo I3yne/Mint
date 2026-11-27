@@ -489,7 +489,60 @@ After the second failure the whole test suite was run once without the gate (`ca
 **Not checked.** Anything in Zed (sitting items for completion in a body and signature help are written in M5). Completion on a large project: each request compiles the project one to three times, and a check of 1,000 classes takes 1.7 s (Round 6). The memory of the second process on a large project.
 
 ## R8 M4 Inlay hints
-(sub-checklist written when the milestone starts)
+
+- [x] M4.1 Measure luau-lsp 1.70.1 (`scripts/luau-lsp-ask.py`, an `inlayHint` step with a range): which kinds, which settings, what a hint looks like, whether the range is honoured.
+- [x] M4.2 `crates/mint-cli/src/lsp/hints.rs`: the place of a hint in the source, the range, the answer.
+- [x] M4.3 Wiring: `Kind::Hints`, `Proxy::ask`, the settings for luau-lsp, the capability, the option `inlayHints`, `workspace/inlayHint/refresh`, counters in `mint/debug/state`.
+- [x] M4.4 The stand-in answers `textDocument/inlayHint`; `crates/mint-cli/tests/lsp_hints.rs` (7 sessions).
+- [x] M4.5 One run against the real luau-lsp (`lsp_hints_real.rs`, run by the gate); `lsp_fuzz` sends the request.
+- [x] M4.6 Faults put in on purpose: each must make a test fail.
+- [x] M4.7 The Zed extension's list of option keys (eight); `docs/LSP.md`, `docs/ZED.md`.
+- [ ] M4.8 Note here; gate; commit; push.
+
+### R8 M4 note
+
+**What luau-lsp 1.70.1 does** (measured on a project of two classes, `python3 scripts/luau-lsp-ask.py PROJECT ask SCRIPT.json`).
+- Every kind of hint is off until the client's answer to `workspace/configuration` switches it on. Mint sends `inlayHints: {parameterNames: "all", variableTypes: true, parameterTypes: true, functionReturnTypes: true, hideHintsForErrorTypes: true, makeInsertable: false}`.
+- A type hint has `kind: 1`, a label in parts (`": "`, then the type, which can carry a `location`), and stands right after the name. A parameter hint has `kind: 2`, the label `amount:`, `paddingRight: true`, and stands where the argument begins.
+- **The range of the request is ignored.** Asked for lines 9 to 14, it gave the 39 hints of the whole file. Mint cuts the answer itself.
+- `Heal(hp)` is `self:Heal(self.hp)` in the Luau, and the hint stands before the `self.` that Mint put there.
+
+**What was built.** `hints.rs`: `place` (a generated position to a source position), `translate` (luau-lsp's list to the editor's), `Server::inlay_hints`, `hints_answer`, `hints_refresh`. A request goes to the project's first luau-lsp process (the one that holds the checked text), not to the second one of M3.
+
+**The rule for a place.**
+- A type hint stands after a name, or after up to four punctuation characters behind one (the `)` of `function(value)`). The last character of the name must map to a source column (`Place::Exact`: the compiler's column map, and the same word on both sides), and the characters between must stand behind the name in the source too.
+- A parameter hint stands before an argument. The innermost open bracket, looked for up to 40 lines above, must be `name(` with a name that maps. The first word of the argument must map, with the same characters before it; when the word is a `self` that Mint inserted, the word after `self.` or `self:` is taken.
+- A hint without `kind` 1 or 2 is dropped: nothing says which side its text belongs to.
+
+**A draft rule that was removed.** The first draft also dropped every hint outside a function body, with a new function in `mint-core` that marked body lines. A fault put in on purpose (the check taken out) made no test fail, which showed the check decided nothing that the mapping had not decided already: on a `var`, `func` or `signal` line the map gives the declaration as a whole and never a column, so nothing there maps. The one case where the check did decide was wrong: a `local` at the top level of a file is plain Luau, is copied, and its hints are right. The check and the `mint-core` function were deleted; top-level locals keep their hints (tested against the stand-in and the real luau-lsp). A second check, that the source line equals the generated line, was removed for the same reason: `SourceMap::lookup` cannot give another line for a position that maps to a column.
+
+**Faults put in on purpose** (`hints.rs`, one at a time; each made at least one test fail):
+
+| Fault | Test that failed |
+|---|---|
+| the range is not applied | `only_the_asked_range_is_answered`; unit `hints_are_translated_and_cut_to_the_asked_range` |
+| the option is not read | `the_option_switches_hints_off` |
+| the refresh is never sent | `the_editor_is_told_to_ask_again_when_luau_lsp_has_caught_up` |
+| a declaration counts as a place | all 7 sessions |
+| a hint without a kind is kept | unit `hints_are_translated_and_cut_to_the_asked_range` |
+| the text behind the name is not compared | unit `text_mint_put_next_to_a_name_gets_no_hint` |
+| the text before the argument is not compared | the same |
+| the called name is not checked | the same |
+
+The last three had no failing test at first. The unit test that now catches them changes the generated text by hand behind the words the map knows; the real case it stands for is a write to a replicated field, which Mint wraps on its line (`do local ...; self.hp = left; if ... end end`) and which needs a plugin to compile. That real case is not tested.
+
+**When the server has no hints.** The hints are luau-lsp's for the text of the last check. If the buffer is other text (a keystroke the check has not caught up with, or text that does not compile), the answer is `[]` and the file is noted; when luau-lsp has been given the module for the buffer's text, the server sends `workspace/inlayHint/refresh` once (only to an editor that announces `refreshSupport`). A request that waits when luau-lsp exits is answered `[]` and noted in the same way. Zed asks 700 ms after an edit (`inlay_hints.edit_debounce_ms`), and the server checks after 150 ms, so the empty answer should be the rare case; that has not been seen in Zed.
+
+**Measured against the real luau-lsp** (`lsp_hints_real.rs`, a 51-line file with a second class): luau-lsp gives 43 hints, 29 are shown, 14 stand on generated lines. The answer took 8 to 13 ms (four runs). The test compares the whole list, a range of five lines, and the hints after an unsaved edit.
+
+**Tests.** `hints.rs` 8 unit tests; `lsp_hints.rs` 7 sessions against the stand-in; `lsp_hints_real.rs` 1 (ignored by default, run by the gate); `lsp_fuzz` sends `textDocument/inlayHint` with a random range and with random parameters (the 40 seeds of the suite, and 80 more run by hand).
+
+**A race in an older test, fixed.** The whole suite failed once in `lsp_luau` (`flags_and_settings_from_mint_config_reach_luau_lsp`): the stand-in reads the answer to its configuration request after the first document, so its log could lack that line when the test read it. It passed six times alone. The test now waits for the line; the new option test in `lsp_hints.rs` reads it after a later request for the same reason. The server was not changed.
+
+**Decision.**
+- **D157: inlay hints are luau-lsp's, placed by the map, and on by default.** Option `inlayHints` (a boolean; anything else is ignored), default `true`; `inlayHintProvider` is announced when `luauLsp` and `inlayHints` are both on, and with the option off the request is answered `null`. The answer carries `position`, `label` as one string, `kind` and the padding; `textEdits`, `data`, `tooltip` and the `location` of a label part are not passed on, because they point into the generated file and there is no resolve. On by default because the editor has its own switch (off by default in Zed) and a server that announces nothing cannot be switched on from there.
+
+**Not checked.** Anything in Zed (M5 writes the sitting items). The 10-second limit for a hint request that luau-lsp never answers: the code is the one hover uses and hover has the test. A replicated write on a real project. Hints on a large file: luau-lsp sends the whole file's hints for every range Zed asks for, and Zed asks per chunk of rows, so a long file costs one whole answer per chunk.
 
 ## R8 M5 Extension, docs and the Zed sitting
 (sub-checklist written when the milestone starts)
@@ -507,6 +560,10 @@ After the second failure the whole test suite was run once without the gate (`ca
 - **M3: resolve.** luau-lsp 1.70.1 has none.
 - **M3: the signature label is Luau's**, with `self` as the first parameter of a method (D155).
 - **M3: cost on a large project.** One to three compiles per request, and a second luau-lsp process; neither was measured beyond the test project. `Config::load` and `PluginSet::load` run on every completion request.
+- **M4: hints on declaration lines.** The initial value of a `var` (`var hp: number = math.max(1, 2)`) and the parameters of a `func` get no hints: the map knows these lines only as a whole.
+- **M4: inserting a hint.** luau-lsp's text edits are for the generated file and are dropped; so are tooltips and the link from a type to its definition.
+- **M4: an empty answer while the check is behind.** The request could instead wait for the check and be answered late, which would keep the hints on screen while typing. Not done: a request for text that never compiles would need its own end.
+- **M4: one whole-file answer per range.** luau-lsp ignores the range, and Mint does not keep the answer for the next chunk.
 
 # Round 7.2 — the owner's second and third Zed sittings: Z09 step 3
 
