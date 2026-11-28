@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M1.2**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. Next step: **M1.3**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -172,7 +172,7 @@ Candidates for M1, from this table: (1) one switch that puts every Mint file in 
 
 ## R9 M1 Static nil safety
 - [x] M1.1 `typeStrict = true` in `mint.config`: `mint check` and `mint lsp` hand luau-lsp a base `.luaurc` with strict mode, so every file without its own mode comment is checked strictly. Tests with the stand-in and with the real luau-lsp.
-- [ ] M1.2 Row 4a: the generated replica facade gets a type, so `Enemy.getById(id)` is `EnemyReplica?` on a client and luau-lsp reports the unchecked use.
+- [x] M1.2 Row 4a: the generated replica facade gets a type, so `Enemy.getById(id)` is `EnemyReplica?` on a client and luau-lsp reports the unchecked use.
 - [ ] M1.3 Row 4b: a Mint lint for a replicated System field that reads as nil on a client before readiness although its type is not optional. Fixture, certainty, negative controls.
 - [ ] M1.4 Docs (`LINTS.md`, `LANGUAGE.md`, `LSP.md`, `ERRORS.md` through the generator), the M0.4 table with the new status, the decision.
 - [ ] M1.5 Full gate.

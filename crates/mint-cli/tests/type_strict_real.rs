@@ -42,7 +42,24 @@ fn program(name: &str, variable: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("FAIL: no {name} in tools/ or on PATH; set {variable}"))
 }
 
+/// A replicated server class and a strict client class that reads a replica
+/// by id: unchecked on line 6, checked in `Safe`.
+const REPLICATED: &str = "@server\n@replicated\nclassName Mob\n@replicated var hp: number = 100\n";
+const VIEWER: &str = "--!strict\n@client\nclassName Viewer\nfunc Read(id: number): number\n    local replica = Mob.getById(id)\n    return replica.hp\nend\nfunc Safe(id: number): number\n    local replica = Mob.getById(id)\n    if replica then return replica.hp end\n    return 0\nend\n";
+
 fn project(tag: &str, extra: &str) -> (TempProject, PathBuf) {
+    project_with(
+        tag,
+        extra,
+        &[
+            ("Reader.mint", READER),
+            ("Enemy.mint", ENEMY),
+            ("Loose.mint", LOOSE),
+        ],
+    )
+}
+
+fn project_with(tag: &str, extra: &str, files: &[(&str, &str)]) -> (TempProject, PathBuf) {
     let analyzer = program("luau-lsp", "MINT_SNIPPET_LUAU_LSP");
     let rojo = program("rojo", "MINT_SNIPPET_ROJO");
     let definitions = std::env::var_os("MINT_SNIPPET_DEFINITIONS").map_or_else(
@@ -60,11 +77,7 @@ fn project(tag: &str, extra: &str) -> (TempProject, PathBuf) {
             analyzer.display(),
             definitions.display()
         ),
-        &[
-            ("Reader.mint", READER),
-            ("Enemy.mint", ENEMY),
-            ("Loose.mint", LOOSE),
-        ],
+        files,
     );
     (project, rojo)
 }
@@ -94,7 +107,11 @@ fn check(root: &Path, rojo: &Path) -> (Option<i32>, Vec<String>) {
         .unwrap_or_else(|| panic!("a list of diagnostics: {document}"));
     let mut found: Vec<String> = list
         .iter()
-        .filter(|diagnostic| diagnostic["code"] == "Luau.TypeError")
+        .filter(|diagnostic| {
+            // The vendored SignalPlus has known type errors that `mint check`
+            // lowers to warnings (D018, D021); they are not the subject here.
+            diagnostic["code"] == "Luau.TypeError" && diagnostic["severity"] == "error"
+        })
         .map(|diagnostic| {
             format!(
                 "{}:{}:{} {}",
@@ -174,4 +191,24 @@ fn mint_lsp_reports_the_unchecked_cast_only_under_type_strict() {
     assert_eq!(reader[0].0, 3, "line 4 of Reader.mint: {reader:?}");
     assert!(reader[0].1.contains("could be nil"), "{reader:?}");
     assert!(loose.is_empty(), "--!nonstrict in the file wins: {loose:?}");
+}
+
+/// Round 9 M0.4, row 4a: on a client `Mob.getById(id)` is `MobReplica?`, so
+/// luau-lsp reports the unchecked use. Before the facade had a type the
+/// result was `any` and nothing was reported.
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo"]
+fn a_replica_looked_up_by_id_is_optional_on_a_client() {
+    let (project, rojo) = project_with(
+        "strict-real-replica",
+        "plugins = replication\n",
+        &[("Mob.mint", REPLICATED), ("Viewer.mint", VIEWER)],
+    );
+    let (code, found) = check(&project.0, &rojo);
+    assert_eq!(code, Some(1), "{found:#?}");
+    assert_eq!(
+        found,
+        vec!["Viewer.mint:6:12 Value of type 'MobReplica?' could be nil".to_owned()],
+        "the checked use in `Safe` is not reported"
+    );
 }

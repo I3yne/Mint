@@ -43,4 +43,14 @@ function Enemy.count(): number
     return Replication.count(CLASS)
 end
 
-return Enemy
+type EnemyReplicaClass = {
+    Added: any,
+    Removed: any,
+    HpChanged: any,
+    onEach: (fn: (EnemyReplica) -> ()) -> any,
+    getAll: () -> { EnemyReplica },
+    getById: (id: number) -> EnemyReplica?,
+    count: () -> number,
+}
+
+return Enemy :: EnemyReplicaClass
