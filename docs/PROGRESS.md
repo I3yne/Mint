@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M0.4**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. Next step: **M0.5**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -9,7 +9,7 @@ Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per mil
 - [x] M0.1 Messages from the real Luau VM in Lune for the nil and wrong-type mistakes, and how the traceback maps to `.mint` lines.
 - [x] M0.2 Error entry points in generated code and the runtime: which catch, what they print, what S55 and Round 4 prove.
 - [x] M0.3 Every runtime warning or error Mint emits today: text, place, debug and release behaviour.
-- [ ] M0.4 Static nil safety: strictness of generated Luau, `--!strict` pass-through, luau-lsp 1.70.1 on six nil sources, mapped to `.mint`.
+- [x] M0.4 Static nil safety: strictness of generated Luau, `--!strict` pass-through, luau-lsp 1.70.1 on six nil sources, mapped to `.mint`.
 - [ ] M0.5 The questions only Studio can answer. Spike note complete.
 
 ### R9 M0 spike note
@@ -128,6 +128,36 @@ Reports of an error in the user's code (the subject of M3, not lints): `Mint sch
 Errors that state a broken contract and are the same in both modes (not lints: lowering one would leave the runtime in a state it does not handle): `remote folder <name> is not available`, `remote <name> is not available`, `invalid arguments for <Remote>` (the calling side validates before sending), `Mint startup has already begun`, `Mint startup is already running`, `Mint lifecycle setup already running or failed; do not retry`, `System <name>._init must not yield`, the replication registration errors (`Mint replication instance id space exhausted`, `invalid singleton class key`, `singleton class must be described before registration`, `duplicate singleton class registration`, `object already registered for replication`, `replicated singleton cannot be unregistered`, `singleton class must be described before facade creation`), `component method collision: <name>`, `component scheduler slot collision`, `Mint.use expects a host and component descriptor`, and the scheduler's `instance batch required` / `cannot add an instance to a static batch` / `cannot remove an instance from a static batch`.
 
 Trace lines, on request only (not diagnostics): `[mint startup] ...` (debug bootstrap), `[mint timer] ...`, `[mint input] ...`, `[mint replication] <class> objects=... ops/s=...` (`replicationReport`).
+
+#### M0.4 Static nil safety today
+
+**What the generated Luau declares.** A `--!strict` on line 1 of a `.mint` file is copied to line 1 of the generated `.luau` (the prologue goes on the line after it), so the file is checked in strict mode. A `.mint` file without it produces a `.luau` with no mode comment. The modules Mint generates itself (class registry, replica facades, remotes, schedule, bootstrap) and the runtime always start with `--!strict`. `mint init` writes `out/.luaurc` with `{"languageMode":"strict"}`; a project not made by `mint init` has none (of the examples only `examples/basic` has a `.luaurc`), and `mint build` does not write one.
+
+**luau-lsp's real options (read in its 1.70.1 source and `--help`, then tried).** The mode of a file is its own hot comment (`--!strict`, `--!nonstrict`, `--!nocheck`), otherwise the `languageMode` of the nearest `.luaurc`, otherwise **nonstrict** (`Frontend.cpp`: `sourceModule.mode.value_or(config.mode)`; `Config.h`: `Mode mode = Mode::Nonstrict`). `luau-lsp analyze` and `luau-lsp lsp` both take `--base-luaurc PATH`, "a .luaurc file which acts as the base default configuration". Tried with `luau-lsp analyze` on files without a hot comment: `--base-luaurc` with `{"languageMode":"strict"}`, a `.luaurc` in the project root, and a `.luaurc` in `out/` each give exactly the findings of `--!strict` in every file; a file's own hot comment still wins over the base file. Other switches that exist: `--flag:NAME=VALUE` (Mint forwards it as `analyzerFlags`), `--no-strict-dm-types` for `analyze`, and the setting `diagnostics.strictDatamodelTypes` for `lsp`. There is no switch that makes a declared non-optional type optional, and none that reports a value of type `any`.
+
+**Six nil sources, on generated output, `luau-lsp analyze --platform=roblox` with the project's definitions and sourcemap.** "old" is `--flag:LuauSolverV2=false`, "new" is `=true`. "no" means no finding at all. `mint check` maps each finding to the `.mint` line and column (for example `src/NilOptional.mint:4:12`).
+
+| # | Nil source (Mint source) | no mode comment, old | no mode comment, new | strict, old | strict, new | Finding |
+|---|---|---|---|---|---|---|
+| 1 | `local e = Enemy.cast(v); return e.hp` | no | no | **caught** | **caught** | `Value of type 'Enemy?' could be nil` |
+| 2 | `var target: Part? = nil`, then `target.Name` | **caught** | no | **caught** | **caught** | `Value of type 'Part?' could be nil` |
+| 3 | `has bag := Inventory.new()`, then `bag:Count()` | no | no | no | no | none: the field is typed `Inventory` |
+| 4a | client: `local r = Enemy.getById(id); return r.hp` | no | no | no | no | none: see below |
+| 4b | client: `ScoreBoard.total + 1`, a replicated System field whose initializer is not a literal | no | no | no | no | none: the field is typed `number` |
+| 5a | `part:FindFirstChild("x").Name`, `part` typed `Part` or `Instance` | no | no | **caught** | **caught** | `Value of type 'Instance?' could be nil` |
+| 5b | `workspace:FindFirstChild("x").Name` (also through `game:GetService`) | no | no | no | **caught** | old solver types the result `any` |
+| 6a | `signal Hit(target: Part?)`, handler uses `target.Name` | **caught** | no | **caught** | **caught** | `Value of type 'Part?' could be nil` |
+| 6b | `signal Scored(points: number)`, `Scored:Fire(nil)` | **caught** | no | **caught** | **caught** | `Expected this to be 'number', but got 'nil'` |
+
+Why the rows that are not caught are not caught:
+
+- **No mode comment.** In nonstrict mode the old solver gives an unannotated local the type `any` (rows 1, 5), and the new solver reported nothing at all for these files. Strict mode is what catches them.
+- **Row 3, `has`.** The field is set in the constructor before `_init` runs, so there is no "before initialization" inside the class. It is nil after `Destroy`: run in Lune, release gives `attempt to index nil with 'Count'`, debug gives `use after Destroy` with the creation traceback. Nothing static sees this; the type says `Inventory`.
+- **Row 4a, the replica facade.** The generated client module declares `function Enemy.getById(id: number): EnemyReplica?`, but the table it lives in is `local Enemy: any = {}` and is returned as it is, so on the client `Enemy.getById(id)` has type `any` (seen with `luau-lsp analyze --annotate`: `local replica:any=Enemy.getById(id)`). This is a gap in what Mint generates, not in luau-lsp.
+- **Row 4b, a replicated System field.** The client facade types `total` as `number`. `docs/LANGUAGE.md` and `Replication.singleton` agree that before readiness only literal and shared enum defaults exist on the client; any other initializer reads as nil. Mint knows this from its own declaration (the initializer); luau-lsp cannot. Debug has a runtime warning for it (R5).
+- **Row 5b.** With the old solver a child lookup on `workspace` or on a service is `any`, with or without `--no-strict-dm-types`; on a value typed `Part` or `Instance` it is `Instance?` and is caught.
+
+Candidates for M1, from this table: (1) one switch that puts every Mint file in strict mode without editing each file; (2) row 4a, give the facade a type so luau-lsp does the work; (3) row 4b, the one nil source that only Mint's declarations show.
 
 ## R9 M1 Static nil safety
 - [ ] (sub-checklist written when M0 is done)
