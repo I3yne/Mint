@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M1.5** (the full gate; it was started on the M1.4 commit). Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. Next step: **M2.1** (`runtime/Explain.luau` and `tests/runtime/explain.test.luau` exist and pass; commit them, then M2.2). Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -175,7 +175,7 @@ Candidates for M1, from this table: (1) one switch that puts every Mint file in 
 - [x] M1.2 Row 4a: the generated replica facade gets a type, so `Enemy.getById(id)` is `EnemyReplica?` on a client and luau-lsp reports the unchecked use.
 - [x] M1.3 Row 4b: a Mint lint for a replicated System field that reads as nil on a client before readiness although its type is not optional. Fixture, certainty, negative controls.
 - [x] M1.4 Docs (`LINTS.md`, `LANGUAGE.md`, `LSP.md`, `ERRORS.md` through the generator), the M0.4 table with the new status, the decision.
-- [ ] M1.5 Full gate.
+- [x] M1.5 Full gate. Passed in two parts. `scripts/check-all.sh` on `1a7d0c6` (the M1.4 tree): formatting, clippy, every test target (722 passed, 9 ignored), the generators, the 20 Zed checks, the snippet and body tests with the real luau-lsp, and the check scripts up to `check-snapshot.sh`, which stopped: `tests/snapshot/manifest.json` held the hashes from before M1.2. The differences were exactly the generated `*Replica.luau` facades of `arena`, `combat` and `replication-measure` (debug and release; the typed return of M1.2) and the two new fixtures. After `scripts/mint-snapshot.py write` (commit `31c1696`), the rest of the script from `check-snapshot.sh` to the end ran and ended with "All enabled checks passed". The script has not passed in one run on one commit; the M2 gate is the next full run. Before this run, `out/` and `.mint/` directories that an earlier trial build had left inside `tests/fixtures/*` and `examples/*` (ignored by Git) were removed, so the gate saw what a clean checkout has.
 
 ### R9 M1 note
 
@@ -217,7 +217,12 @@ The fact behind it is tested at run time in `tests/runtime/replication.test.luau
 **The examples under `typeStrict = true`** (copies, measured): `basic`, `combat` and `shop` report no type error. `arena` reports 8 in two files: `src/PlayerPositions.mint:8:12` (`Key 'Position' not found in external type 'Instance'`) and `src/ClientEffect.mint` lines 10 to 14 (`Expected type table, got 'nil' instead`) and 19, 20 (`Value of type 'Part?' could be nil`). No example or fixture in the repository triggers `MINT1216` apart from its own fixture. The examples keep `typeStrict` off (see Deferred).
 
 ## R9 M2 Runtime explain engine (debug builds only)
-- [ ] (sub-checklist written when M1 is done)
+- [ ] M2.1 `runtime/Explain.luau`: split a VM message into chunk, line and text; classify the text with patterns from the M0.1 table; build possible causes from facts recorded for the class; render the report. Lune test on messages the VM produces for real (`tests/runtime/explain.test.luau`), including "unknown message adds nothing" and "no cause is an order".
+- [ ] M2.2 Compiler: in debug builds each class module registers its facts (fields that can be nil, methods with their lines, the nil sources each method contains); `Explain` joins the runtime closure in debug only. Release output unchanged.
+- [ ] M2.3 Fixture `tests/fixtures/r9-errors` end to end in Lune (`run.luau`, `scripts/check-r9-errors.sh`): every fault raised by built code, one class per grounded cause, negative controls.
+- [ ] M2.4 Goldens and snapshot for the changed debug output; proof that release output is byte-identical.
+- [ ] M2.5 Numbers: debug size added, happy-path cost, error-path cost.
+- [ ] M2.6 Docs; full gate.
 
 ## R9 M3 Hook and render at Mint-managed entry points
 - [ ] (sub-checklist written when M2 is done)
