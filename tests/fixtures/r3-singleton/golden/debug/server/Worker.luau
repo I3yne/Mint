@@ -2,7 +2,7 @@
 local World = require("./World"); type World = World.World; local __mint_Object = require("../shared/Mint/Object"); local Worker = {} :: any; Worker.__index = Worker; Worker.__mint = true; Worker.Destroy = __mint_Object.Destroy; Worker.HasTag = __mint_Object.HasTag;
 
 function Worker.Run()
-    do local __mint_old = World.score; do local __mint_repold0 = World.score; World.score += 2; if World.score ~= __mint_repold0 then (World :: any).__mint_repmark(World, 0) end end; if World.score ~= __mint_old then if rawget(World :: any, "__reactive_score") then warn("Mint: suppressed reentrant ScoreChanged") else World.ScoreChanged:Fire(World.score, __mint_old) end end end
+    do local __mint_old = World.score; do local __mint_repold0 = World.score; World.score += 2; if World.score ~= __mint_repold0 then (World :: any).__mint_repmark(World, 0) end end; if World.score ~= __mint_old then if rawget(World :: any, "__reactive_score") then warn("[MINT2103] Mint: suppressed reentrant ScoreChanged") else World.ScoreChanged:Fire(World.score, __mint_old) end end end
     do (World :: any).__mint_repmark(World, 1) end; World.items[1] = 3
 end
 function Worker.Shadow()

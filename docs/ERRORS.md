@@ -56,7 +56,7 @@ local x = ((((((( ... 201 levels ... )))))))
 
 ## MINT0005 — Unknown lint, lint category, level or preset
 
-A `lint.<name> = <level>` line in mint.config, a `lints = <preset>` line, or an inline `-- mint:allow(<name>, "reason")` comment names something Mint does not know. An unknown name is an error rather than ignored, so that a misspelled setting cannot silently leave a check on or off.
+A `lint.<name> = <level>` line in mint.config, a `lints = <preset>` line, or an inline `-- mint:allow(<name>, "reason")` comment names something Mint does not know. An unknown name is an error rather than ignored, so that a misspelled setting cannot silently leave a check on or off. An inline comment that names a runtime lint is the same error: a runtime lint is reported while the game runs, so there is no source line for the comment to cover; its level is set in mint.config.
 
 **Certainty:** definite. Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.
 
@@ -1549,6 +1549,275 @@ Run time, debug builds only. A view class bound to a replicated class with `@bin
   (then the same lines as in MINT2001: where, error, possible causes or `hints: none`, traceback)
 ```
 
+## MINT2101 — Destroy called twice on a pooled object
+
+Run time. `Destroy` was called on an object of a `pooled` class that was already destroyed. The second call does nothing. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build is silent and the second call does nothing.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- two owners both destroy the object, for example a System and the object's own timer
+- a reference was kept after the first `Destroy`, and the pool may already have handed the object out again to someone else
+
+**Lint:** `double-destroy-pooled` (category `memory`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2101] double Destroy on pooled Bullet
+```
+
+## MINT2102 — Object used after Destroy
+
+Run time. A field of an object was read or written after its `Destroy`, on a class that is not pooled. The message carries the traceback of where the object was created. With `allow` or `warn` a read gives the value the object had when it was destroyed and a write is kept on the dead object, as in a release build; `warn` reports each object once. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `deny`. A release build has no check: the fields of a destroyed object stay readable and writable.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a reference to the object is still held somewhere after its owner destroyed it, for example in a table or in a closure of a connection
+- a callback that was already scheduled (a timer, a deferred signal) ran after the object was destroyed
+
+**Lint:** `use-after-destroy` (category `memory`, default `deny`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2102] use after Destroy
+Mint instance created
+<traceback of Enemy.new>
+```
+
+## MINT2103 — Reactive field written from its own Changed handler
+
+Run time. While the `Changed` handler of a reactive field was running, the same field was written again. The value is stored; the nested `Changed` signal is not fired, so that the handler does not call itself without end. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error at the write inside the handler; the handler stops there, and because a handler runs in the thread of its signal, the first writer goes on. The default is `warn`. A release build suppresses the nested signal silently.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the handler clamps or corrects the value it was told about by assigning the field again
+- the handler calls a method that writes the field as a side effect
+
+**Lint:** `reentrant-changed` (category `lifecycle`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2103] Mint: suppressed reentrant HpChanged
+```
+
+## MINT2104 — Replicated field changed without instrumentation
+
+Run time. The server-side audit found that a `@replicated` field has a value that differs from the last one sent, and no instrumented write marked it as changed. Clients did not receive the change. The audit then adopts the value, so each class and field is reported once. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build does not run the audit.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the field was written through an alias (`local e = enemy; e.hp = 0` in plain Luau that Mint does not compile) or with `rawset`
+- a table held in the field was changed in place; Mint sees assignments to the field, not changes inside its value
+
+**Lint:** `replication-desync` (category `network`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2104] desync: Enemy.hp changed without instrumentation (write via alias or another class?)
+```
+
+## MINT2105 — Replicated System field read before the System is ready
+
+Run time. On a client, a `@replicated` field of a System was read before the first snapshot of that System arrived. The read returns the declared literal default, or nil when the field has none. Reported once per field. This is the run-time twin of the compile-time lint `MINT1216`. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build does not check.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the read is in `on Startup` or in other code that runs before the server's snapshot arrives
+- the read is in a handler that can fire before readiness, for example an input handler
+
+**Lint:** `early-replicated-read` (category `network`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2105] Mint: reading replicated singleton ScoreBoard.startedAt before onReady
+```
+
+## MINT2106 — Client wrote a replicated field
+
+Run time. Client code assigned a field of a replica, or a `@replicated` field of a System facade. Replicated state is owned by the server: the assignment does not reach it, and the next update from the server overwrites it. With `allow` or `warn` the assignment changes the local copy, as in a release build. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `deny`. A release build has no check: the assignment changes the local copy until the server's next update.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the code was meant to run on the server and runs on the client
+- the field holds view state that belongs in the client's own class, not in the replicated one
+
+**Lint:** `replica-write` (category `network`, default `deny`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2106] replica fields are read-only (server authoritative): cannot assign hp on Enemy #12
+```
+
+## MINT2107 — Unknown replication class on the client
+
+Run time. A client received the creation of a replicated object whose class key it does not know, and skipped the object. Reported once per class key, with the classes the client does know. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build skips the object silently.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the client's modules are from an older build than the server's
+- the replicated class is not required on the client, so its facade never registered
+
+**Lint:** `unknown-replication-class` (category `network`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2107] Mint: unknown replication class key 7; skipping it. Known classes: Enemy(3), Bullet(4)
+```
+
+## MINT2108 — Unknown replication operation
+
+Run time. A replication batch contained an operation code that this build does not know. The length of an unknown operation cannot be known, so the rest of the batch is dropped. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build drops the rest of the batch silently.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the client and the server run different builds of the replication runtime
+- the batch was not produced by Mint's replication, for example another script fired the same RemoteEvent
+
+**Lint:** `unknown-replication-op` (category `network`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2108] Mint: unknown replication op 42
+```
+
+## MINT2109 — Start phase still running
+
+Run time. A start phase (`PreStartup`, `Startup`, `PostStartup`) has been running for longer than `startupWarnSeconds`. The message names the handlers that have not returned. Startup keeps waiting; the next phase starts only when they return. Reported once per phase. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build prints the same message; the level applies to debug builds only.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a handler waits for something that never arrives, for example `WaitForChild` without a timeout on an Instance that does not exist
+- a handler does long work on purpose (loading data); the phase is then slow, not stuck
+
+**Lint:** `slow-startup-phase` (category `lifecycle`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2109] Mint startup phase Startup is still running after 10.00s (waiting on: DataSystem, Waves)
+```
+
+## MINT2110 — System startup still running
+
+Run time. The Systems of one dependency layer have been starting for longer than `startupWarnSeconds`. The message names the ones that have not returned; the Systems that depend on them wait. Reported once per layer. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build prints the same message; the level applies to debug builds only.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a System's startup waits for something that never arrives
+- a System's startup does long work on purpose
+
+**Lint:** `slow-system-startup` (category `lifecycle`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2110] Mint System startup still running: DataSystem
+```
+
+## MINT2111 — System shutdown timed out
+
+Run time. The shutdown of the Systems did not finish within the time limit (25 seconds unless the bootstrap passes another one). Mint stops waiting: the Systems named in the message were still shutting down, and the layers after them did not start to shut down. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build prints the same message; the level applies to debug builds only.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a System's shutdown yields for longer than the engine allows a closing server, for example a data store call that retries
+- a System's shutdown waits for something that is already gone
+
+**Lint:** `system-shutdown-timeout` (category `lifecycle`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2111] Mint System shutdown timed out waiting for: DataSystem
+```
+
+## MINT2112 — Bootstrap folder did not appear
+
+Run time. `Mint.waitForRoot` waited for a folder of generated modules and it did not appear within the time limit. Requires through that folder fail afterwards. (The generated client bootstrap prints two messages of its own about `ReplicatedStorage` before any module can be loaded; those have no level.) In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build prints the same message; the level applies to debug builds only.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the Rojo project file does not map the output folder to the place the bootstrap expects
+- the place was published or synced without the generated folder
+
+**Lint:** `bootstrap-root-missing` (category `project`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2112] Mint bootstrap: SharedContent did not appear within 5s; requires through it will fail
+```
+
+## MINT2113 — Remote call rejected
+
+Run time. A call of a `@remote` was rejected before it reached the handler: the caller is over the rate limit, or the arguments fail the generated validation. Listeners of `Net.Violation` run in every build and at every level. The message is throttled per player and remote. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build prints nothing; `Net.Violation` still fires.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a client sends more calls than the remote's `rate` allows, for example one per frame
+- the client and the server were built from different sources, so the argument shapes differ
+- a modified client sends arguments the game's own code never would
+
+**Lint:** `remote-violation` (category `network`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2113] [mint net] Shop.Buy from Player1: rate limit
+```
+
+## MINT2114 — Remote never arrived on the client
+
+Run time. A client class has a handler for a server-to-client `@remote`, and the RemoteEvent did not appear within the remote's timeout. The handler is not connected, so messages of that remote are lost on this client. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build does not connect the handler and prints nothing.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The condition is real: the runtime observed it. Why it happened is not known to Mint.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the server never created the remote, because the class that declares it is not loaded on the server
+- the server created it later than the client's timeout
+
+**Lint:** `remote-never-arrived` (category `network`, default `warn`). Its level can be changed; see `docs/LINTS.md`. A runtime lint: the level applies in debug builds, at run time.
+
+```
+[MINT2114] [mint net] Hud.Show never arrived; handler not connected
+```
+
 ## MINT9001 — Runtime or vendor unavailable
 
 A required runtime module or owner-supplied vendor library is missing.
@@ -1567,4 +1836,4 @@ The `round3_diagnostic_matrix` test runs real diagnostic fixtures and checks
 their code, line and column against expected values. It fails if any catalog
 entry is not exercised; see that test for the fixtures.
 
-107 catalog codes are subject to this check. The 6 run-time codes are tested in Lune instead (`tests/runtime/entry_points.test.luau`, `tests/runtime/net.test.luau`, `tests/fixtures/r9-entry`).
+107 catalog codes are subject to this check. The 20 run-time codes are tested in Lune instead (`tests/runtime/entry_points.test.luau`, `tests/runtime/net.test.luau`, `tests/fixtures/r9-entry`).

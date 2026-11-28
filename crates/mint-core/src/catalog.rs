@@ -255,7 +255,9 @@ mod tests {
             [
                 "MINT0102", "MINT0202", "MINT0211", "MINT0301", "MINT0320", "MINT0420", "MINT0702",
                 "MINT0711", "MINT0731", "MINT1304", "MINT1313", "MINT1315", "MINT2001", "MINT2002",
-                "MINT2003", "MINT2004", "MINT2005", "MINT2006",
+                "MINT2003", "MINT2004", "MINT2005", "MINT2006", "MINT2101", "MINT2102", "MINT2103",
+                "MINT2104", "MINT2105", "MINT2106", "MINT2107", "MINT2108", "MINT2109", "MINT2110",
+                "MINT2111", "MINT2112", "MINT2113", "MINT2114",
             ]
         );
         assert_eq!(
@@ -264,9 +266,11 @@ mod tests {
         );
     }
 
-    /// A runtime code is printed by a runtime module, not by the compiler.
-    /// Each one in the catalog is in a runtime module, each one in a runtime
-    /// module is in the catalog, and none is reported by Rust code.
+    /// A runtime code is printed while the game runs, not by the compiler.
+    /// Each one in the catalog is in a runtime module or in the code the
+    /// generator writes for a runtime lint, and each one found there is in the
+    /// catalog. `MINT20xx` are caught errors; `MINT21xx` are the runtime lints
+    /// and are exactly the lints of stage `runtime`.
     #[test]
     fn runtime_codes_are_the_ones_the_runtime_modules_print() {
         let modules = [
@@ -274,14 +278,19 @@ mod tests {
             include_str!("../../../runtime/Mint.luau"),
             include_str!("../../../runtime/Net.luau"),
             include_str!("../../../runtime/Binding.luau"),
+            include_str!("../../../runtime/Object.luau"),
+            include_str!("../../../runtime/Replication.luau"),
+            // The two runtime lints that generated code reports.
+            include_str!("lints.rs"),
         ];
         let mut printed = std::collections::BTreeSet::new();
         for module in modules {
             let mut rest = module;
             while let Some(at) = rest.find("\"MINT") {
                 let code = &rest[at + 1..at + 9];
-                assert!(code[4..].bytes().all(|b| b.is_ascii_digit()), "{code}");
-                printed.insert(code.to_owned());
+                if code[4..].bytes().all(|b| b.is_ascii_digit()) && code.starts_with("MINT2") {
+                    printed.insert(code.to_owned());
+                }
                 rest = &rest[at + 9..];
             }
         }
@@ -292,6 +301,25 @@ mod tests {
             .collect();
         assert_eq!(printed, catalog);
         assert!(!catalog.is_empty());
+        let lints: std::collections::BTreeSet<String> = crate::lints::lints()
+            .iter()
+            .filter(|lint| lint.stage == crate::lints::Stage::Runtime)
+            .map(|lint| lint.code.clone())
+            .collect();
+        let lint_range: std::collections::BTreeSet<String> = catalog
+            .iter()
+            .filter(|code| code.starts_with("MINT21"))
+            .cloned()
+            .collect();
+        assert_eq!(lints, lint_range);
+        for lint in crate::lints::lints() {
+            assert_eq!(
+                lint.stage == crate::lints::Stage::Runtime,
+                lint.code.starts_with("MINT2"),
+                "{}",
+                lint.code
+            );
+        }
         for entry in entries() {
             assert_eq!(
                 entry.is_runtime(),
@@ -307,13 +335,14 @@ mod tests {
             );
             if entry.is_runtime() {
                 assert_ne!(entry.certainty, Certainty::Definite, "{}", entry.code);
-                assert!(
-                    entry
-                        .explanation
-                        .starts_with("Run time, debug builds only. "),
-                    "{}",
-                    entry.code
-                );
+                // A caught error is reported in debug builds only. A runtime
+                // lint says per entry what a release build does.
+                let start = if entry.code.starts_with("MINT20") {
+                    "Run time, debug builds only. "
+                } else {
+                    "Run time. "
+                };
+                assert!(entry.explanation.starts_with(start), "{}", entry.code);
                 assert!(
                     entry.explanation.contains("A release build"),
                     "{}",

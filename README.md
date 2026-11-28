@@ -90,7 +90,7 @@ mint explain <code>
 mint --version
 ```
 
-`mint check` builds first and then analyzes the output, mapping diagnostics back to the `.mint` line and column. `mint map` resolves a runtime traceback from generated Luau back to source, and `mint explain MINT0311` prints the long form of any diagnostic code. `mint schema` is the editor interface; `--stdin --tolerant` let an editor ask about a buffer that is still being typed (see the extension README).
+`mint check` builds first and then analyzes the output, mapping diagnostics back to the `.mint` line and column. `mint map` resolves a runtime traceback from generated Luau back to source, and `mint explain MINT0311` prints the long form of any diagnostic code. `mint schema` is the editor interface; `--stdin --tolerant` let an editor ask about a buffer that is still being typed (see the extension README). `mint lints` lists every lint with its level in the project; lints of stage `runtime` are conditions the Mint runtime detects while the game runs (an object used after `Destroy`, a client write to replicated state, a start phase that does not finish), and their level from `mint.config` is applied in debug builds: `allow` is silent, `warn` prints `[MINT21xx] message`, `deny` raises it. See "Runtime lints" in [docs/LANGUAGE.md](docs/LANGUAGE.md).
 
 In a debug build, an error raised in a callback that Mint runs (a frame handler, a start phase, a System's startup or shutdown, a `@remote` handler, a bound view) is printed as a report with a `MINT2xxx` code, the `.mint` line, the VM's message and the possible causes Mint can see in that method; see "Errors at run time" in [docs/LANGUAGE.md](docs/LANGUAGE.md). A release build prints the plain message as before.
 

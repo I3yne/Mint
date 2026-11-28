@@ -55,8 +55,15 @@ local function byClass(class: string): Facts?
     return nil
 end
 
--- Lint levels of this build, by code. The build writes this table; a code that
--- is absent keeps its default.
+-- Where a runtime lint at level `warn` is printed. `warn` exists in Roblox and
+-- in Lune but is not a global of standard Luau, so it is not named as one: it
+-- is taken from the environment. Where there is no `getfenv` (a sandbox) or
+-- no `warn`, the line goes to `print`.
+local environment: any = if getfenv ~= nil then getfenv() else nil
+local output: (text: string) -> () = (if environment ~= nil then environment.warn else nil) or print
+
+-- Levels of the runtime lints in this build, by code. The build writes this
+-- table from `mint.config`; a code that is absent keeps its default.
 local LEVELS: { [string]: string } = {} -- [mint:lint-levels]
 
 --- What a debug class module does at the end of its own source, as a
@@ -348,6 +355,26 @@ end
 --- configured, or `default`.
 function Explain.level(code: string, default: string): string
     return LEVELS[code] or default
+end
+
+--- Report the runtime lint `code` at the level this build gives it. `allow`:
+--- nothing. `warn`: `[code] message` is printed. `deny` and `forbid`: that
+--- text is returned and the caller raises it, so that the error has the
+--- caller's position and traceback, not this module's.
+function Explain.lint(code: string, default: string, message: string): string?
+    local level = LEVELS[code] or default
+    if level == "allow" then return nil end
+    local text = `[{code}] {message}`
+    if level == "warn" then
+        output(text)
+        return nil
+    end
+    return text
+end
+
+--- For tests: set the level of one code, or forget it with nil.
+function Explain.setLevel(code: string, level: string?)
+    LEVELS[code] = level :: any
 end
 
 --- For tests: forget every registered class.

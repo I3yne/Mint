@@ -274,6 +274,60 @@ end
 
 print("explain: a lint level is the configured one or the default")
 equal(Explain.level("MINT0000", "warn"), "warn", "no configured level")
+Explain.setLevel("MINT0000", "deny")
+equal(Explain.level("MINT0000", "warn"), "deny", "a configured level")
+Explain.setLevel("MINT0000", nil)
+equal(Explain.level("MINT0000", "warn"), "warn", "forgotten again")
+
+print("explain: a runtime lint is silent, printed or handed back to be raised, according to its level")
+do
+    -- The engine with a `warn` that records.
+    local printed: { string } = {}
+    local source = require("@lune/fs").readFile("runtime/Explain.luau")
+    local chunk = assert(loadstring(source, "@Explain"))
+    setfenv(chunk, setmetatable({ warn = function(text: string) table.insert(printed, text) end }, { __index = getfenv() }) :: any)
+    local engine = chunk()
+
+    -- No level configured: the default the caller passes.
+    equal(engine.lint("MINT2999", "warn", "the message"), nil, "default warn hands nothing back")
+    equal(#printed, 1, "and prints once")
+    equal(printed[1], "[MINT2999] the message", "the code, then the message")
+    equal(engine.lint("MINT2999", "deny", "the message"), "[MINT2999] the message", "default deny hands back the text to raise")
+    equal(#printed, 1, "and prints nothing")
+
+    engine.setLevel("MINT2999", "allow")
+    equal(engine.lint("MINT2999", "deny", "the message"), nil, "allow hands nothing back, whatever the default")
+    equal(#printed, 1, "allow prints nothing")
+
+    engine.setLevel("MINT2999", "warn")
+    equal(engine.lint("MINT2999", "deny", "the message"), nil, "warn hands nothing back, whatever the default")
+    equal(printed[2], "[MINT2999] the message", "warn prints")
+
+    for _, level in { "deny", "forbid" } do
+        engine.setLevel("MINT2999", level)
+        equal(engine.lint("MINT2999", "warn", "the message"), "[MINT2999] the message", level .. " hands back the text, whatever the default")
+    end
+    equal(#printed, 2, "deny and forbid print nothing")
+    -- Another code is not affected.
+    equal(engine.lint("MINT2998", "warn", "other"), nil, "a code without a level keeps its default")
+    equal(printed[3], "[MINT2998] other", "and is printed")
+
+    -- The engine does not raise: the caller does, so the error keeps the
+    -- caller's frame. And it prints without naming `warn` as a global: in an
+    -- environment that has neither `getfenv` nor `warn`, the line goes to
+    -- `print`.
+    check(string.find(source, "error(", 1, true) == nil, "Explain has no error call")
+    local plain: { string } = {}
+    local bare = assert(loadstring(source, "@ExplainBare"))
+    local outer = getfenv()
+    setfenv(bare, setmetatable({ print = function(text: string) table.insert(plain, text) end }, { __index = function(_, key: string): any
+        if key == "getfenv" or key == "warn" then return nil end
+        return outer[key]
+    end }) :: any)
+    local bareEngine = bare()
+    equal(bareEngine.lint("MINT2999", "warn", "the message"), nil, "without getfenv the engine still loads and reports")
+    equal(plain[1], "[MINT2999] the message", "through print")
+end
 
 print("explain passed")
 return true

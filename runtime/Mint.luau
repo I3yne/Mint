@@ -278,6 +278,8 @@ function Mint.setStartupTrace(enabled: boolean)
     startupTrace = enabled
 end
 
+-- Runtime lints: see the note above the same line in `Object.luau`.
+local lint: (code: string, default: string, message: string) -> string? = function(_code, default, message) if default == "deny" then return message end; warn(message); return nil end -- [mint:lint-hook]
 local function trace(message: string)
     if startupTrace then print("[mint startup] " .. message) end
 end
@@ -296,7 +298,8 @@ function Mint.waitForRoot(service: Instance, name: string, timeout: number): boo
         trace("found " .. name)
         return true
     end
-    warn("Mint bootstrap: " .. name .. " did not appear within " .. tostring(timeout) .. "s; requires through it will fail")
+    local raised = lint("MINT2112", "warn", "Mint bootstrap: " .. name .. " did not appear within " .. tostring(timeout) .. "s; requires through it will fail")
+    if raised then error(raised, 0) end
     return false
 end
 
@@ -342,7 +345,8 @@ function Mint.runSystemLayers(layers: {{SystemStartupHandler}}, warnSeconds: num
                 local names: {string} = {}
                 for name in running do table.insert(names, name) end
                 table.sort(names)
-                warn("Mint System startup still running: " .. table.concat(names, ", "))
+                local raised = lint("MINT2110", "warn", "Mint System startup still running: " .. table.concat(names, ", "))
+                if raised then error(raised, 0) end
                 warned = true
             end
             task.wait()
@@ -357,7 +361,8 @@ function Mint.runSystemShutdown(layers: {{SystemStartupHandler}}, timeout: numbe
     local deadline = time() + (timeout or 25)
     for index = #layers, 1, -1 do
         if time() >= deadline then
-            warn("Mint System shutdown timed out before all layers started")
+            local raised = lint("MINT2111", "warn", "Mint System shutdown timed out before all layers started")
+            if raised then error(raised, 0) end
             return false
         end
         local pending = 0
@@ -379,7 +384,8 @@ function Mint.runSystemShutdown(layers: {{SystemStartupHandler}}, timeout: numbe
                 local names: {string} = {}
                 for name in running do table.insert(names, name) end
                 table.sort(names)
-                warn("Mint System shutdown timed out waiting for: " .. table.concat(names, ", "))
+                local raised = lint("MINT2111", "warn", "Mint System shutdown timed out waiting for: " .. table.concat(names, ", "))
+                if raised then error(raised, 0) end
                 return false
             end
             task.wait()
@@ -451,12 +457,13 @@ function Mint.runPhases(warnSeconds: number, systemLayers: {{SystemStartupHandle
                     if running[entry.name] then table.insert(names, entry.name) end
                 end
                 table.sort(names)
-                warn(string.format(
+                local raised = lint("MINT2109", "warn", string.format(
                     "Mint startup phase %s is still running after %.2fs (waiting on: %s)",
                     phase,
                     os.clock() - start,
                     table.concat(names, ", ")
                 ))
+                if raised then error(raised, 0) end
                 warned = true
             end
             task.wait()

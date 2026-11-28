@@ -79,7 +79,7 @@ end
 -- same technique net.test.luau uses: the module is loaded as a fresh chunk with
 -- its own `require`, `script`, `warn` and `task`, so module state cannot leak
 -- between cases and every warning can be captured.
-local function loadRuntime(isServer, debug)
+local function loadRuntime(isServer, debug, lint)
     local state = { warnings = {}, fired = {}, reports = {}, now = 0 }
     local Services = (function()
         local chunk = assert(loadstring(fs.readFile("runtime/Services.luau"), "@Services"))
@@ -128,8 +128,16 @@ local function loadRuntime(isServer, debug)
             runtimeText, count = string.gsub(runtimeText, 'if signal and %(type%(new%) == "table" or previous ~= new%) then', 'if signal then')
             assert(count == 1, "duplicate Changed mutation applies")
         end
+        if lint then
+            -- What a debug build does to the module (R9 M4): the line for
+            -- runtime lints becomes a binding to `Explain.lint`.
+            local replaced
+            runtimeText, replaced = string.gsub(runtimeText, "\nlocal lint[^\n]*%-%- %[mint:lint%-hook%]\n", "\nlocal lint = __lint -- [mint:lint-hook]\n")
+            assert(replaced == 1, "Replication.luau has one lint line")
+        end
         local chunk = assert(loadstring(runtimeText, "@Replication"))
         setfenv(chunk, setmetatable({
+            __lint = lint,
             script = { Parent = { Services = "Services", Signal = "Signal" } },
             -- `Replication` requires `Services` and `Signal` (the replica facade's
             -- class signals are created when the facade loads, D088).
@@ -1575,6 +1583,101 @@ for _, enabled in { false, true } do
     env.now = 1; env.flush(0.5)
     equal(#env.reports, if enabled then 1 else 0, "only debug emits periodic report")
     if enabled then check(string.find(env.reports[1], "Enemy objects=0", 1, true) ~= nil, "report prints class and counters") end
+end
+
+print("R9 M4: the runtime lints of Replication at each level")
+do
+    -- `Explain.lint` with a `warn` that records.
+    local function engine()
+        local printed = {}
+        local chunk = assert(loadstring(fs.readFile("runtime/Explain.luau"), "@Explain"))
+        setfenv(chunk, setmetatable({ warn = function(message) table.insert(printed, message) end }, { __index = getfenv() }))
+        return chunk(), printed
+    end
+    for _, level in { "allow", "warn", "deny", "forbid" } do
+        local raises = level == "deny" or level == "forbid"
+
+        -- MINT2106: a client write to a replica (default `deny`).
+        do
+            local Explain, printed = engine()
+            Explain.setLevel("MINT2106", level)
+            local Replication = loadRuntime(false, true, Explain.lint)
+            Replication.reset()
+            Replication.describe(7, "Enemy", { "hp" }, 20)
+            Replication.setDebug(true)
+            Replication.apply({ 1, 7, 1, 1, 0, 100 })
+            local replica = Replication.getById(1)
+            local ok, message = pcall(function() replica.hp = 999 end)
+            local text = "[MINT2106] replica fields are read-only (server authoritative): cannot assign hp on Enemy #1"
+            if raises then
+                check(not ok, level .. ": a write to a replica raises")
+                check(type(message) == "string" and string.sub(message, -#text) == text, level .. ": with the code and the message, got: " .. tostring(message))
+                check(string.find(tostring(message), debug.info(1, "s") .. ":", 1, true) == 1, level .. ": and the place of the write, got: " .. tostring(message))
+                equal(replica.hp, 100, level .. ": the value is unchanged")
+                equal(#printed, 0, level .. ": nothing is printed")
+            else
+                check(ok, level .. ": a write to a replica returns: " .. tostring(message))
+                equal(replica.hp, 999, level .. ": the local copy changes, as in a release build")
+                equal(#printed, if level == "warn" then 1 else 0, level .. ": printed lines")
+                if level == "warn" then equal(printed[1], text, "warn: the printed line") end
+            end
+        end
+
+        -- MINT2104: the auditor finds a write that was not instrumented
+        -- (default `warn`).
+        do
+            local Explain, printed = engine()
+            Explain.setLevel("MINT2104", level)
+            local Replication = loadRuntime(true, true, Explain.lint)
+            Replication.reset()
+            Replication.describe(7, "Enemy", { "hp" }, 20)
+            Replication.start({ folder = "MintRemotes", chunk = 50 })
+            Replication.setDebug(true)
+            local class = { __repId = 7, __repName = "Enemy" }
+            Replication.mark(class)
+            local object = setmetatable({ hp = 1 }, class)
+            Replication.register(object)
+            Replication.flush()
+            object.hp = 99
+            local ok, found = pcall(Replication.audit)
+            local text = "[MINT2104] desync: Enemy.hp changed without instrumentation (write via alias or another class?)"
+            if raises then
+                check(not ok, level .. ": the audit raises")
+                equal(found, text, level .. ": the raised text")
+                equal(#printed, 0, level .. ": nothing is printed")
+            else
+                check(ok and found >= 1, level .. ": the audit finds the desync and returns: " .. tostring(found))
+                equal(#printed, if level == "warn" then 1 else 0, level .. ": printed lines")
+                if level == "warn" then equal(printed[1], text, "warn: the printed line") end
+            end
+            equal(Replication.stats().desyncs, 1, level .. ": the counter counts it at every level")
+        end
+
+        -- MINT2108 and MINT2107: a client receives an operation, and a class
+        -- key, that it does not know (default `warn`).
+        for _, case in {
+            { "MINT2108", { 42 }, "[MINT2108] Mint: unknown replication op 42" },
+            { "MINT2107", { 1, 9, 1, 1, 0, 100 }, "[MINT2107] Mint: unknown replication class key 9; skipping it. Known classes: Enemy (7)" },
+        } do
+            local code, batch, text = case[1], case[2], case[3]
+            local Explain, printed = engine()
+            Explain.setLevel(code, level)
+            local Replication = loadRuntime(false, true, Explain.lint)
+            Replication.reset()
+            Replication.describe(7, "Enemy", { "hp" }, 20)
+            Replication.setDebug(true)
+            local ok, message = pcall(Replication.apply, batch)
+            if raises then
+                check(not ok, `{level}: applying the batch raises {code}`)
+                equal(message, text, `{level}: the raised text of {code}`)
+                equal(#printed, 0, `{level}: nothing is printed for {code}`)
+            else
+                check(ok, `{level}: applying the batch returns for {code}: {tostring(message)}`)
+                equal(#printed, if level == "warn" then 1 else 0, `{level}: printed lines for {code}`)
+                if level == "warn" then equal(printed[1], text, `warn: the printed line of {code}`) end
+            end
+        end
+    end
 end
 
 print(string.format("%d checks, %d failed", checks, failures))

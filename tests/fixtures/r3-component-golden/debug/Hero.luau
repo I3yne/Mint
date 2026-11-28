@@ -14,7 +14,7 @@ function Hero._destroy(self: HeroInternal) if rawget(self :: any, "__destroying"
     table.insert(self.trace, "host destroy")
 end
 function Hero.Damage(self: HeroInternal)
-    do local __mint_old = self.hp; self.hp -= 2; if self.hp ~= __mint_old then if rawget(self :: any, "__reactive_hp") then warn("Mint: suppressed reentrant HpChanged") else self.HpChanged:Fire(self.hp, __mint_old) end end end
+    do local __mint_old = self.hp; self.hp -= 2; if self.hp ~= __mint_old then if rawget(self :: any, "__reactive_hp") then warn("[MINT2103] Mint: suppressed reentrant HpChanged") else self.HpChanged:Fire(self.hp, __mint_old) end end end
 end
 function Hero.__on_Heartbeat_1(self: HeroInternal, dt: number)
     table.insert(self.trace, "host tick")

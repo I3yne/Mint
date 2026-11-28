@@ -16,6 +16,8 @@
 -- this module with fakes. Debug-only work (shadows, the auditor, incoming
 -- validation, the replica write guard) is behind `setDebug` and is absent in
 -- release behaviour as well as cost.
+-- Runtime lints: see the note above the same line in `Object.luau`.
+local lint: (code: string, default: string, message: string) -> string? = function(_code, default, message) if default == "deny" then return message end; warn(message); return nil end -- [mint:lint-hook]
 local Services = require(script.Parent.Services)
 local Signal = require(script.Parent.Signal)
 
@@ -619,7 +621,8 @@ local function filterFor(state: PlayerState, ops: { any }): { any }
             if debug then
                 local message = "unknown replication op " .. tostring(op)
                 recordIssue(message)
-                warn("Mint: " .. message)
+                local raised = lint("MINT2108", "warn", "Mint: " .. message)
+                if raised then error(raised, 0) end
             end
             return out
         end
@@ -1059,16 +1062,21 @@ local function makeReplica(spec: ClassSpec, id: number): Replica
                 if own ~= nil then return own end
                 return fields[key]
             end,
-            __newindex = function(_: any, key: any, _: any)
-                error(
+            __newindex = function(_: any, key: any, value: any)
+                local raised = lint(
+                    "MINT2106",
+                    "deny",
                     string.format(
                         "replica fields are read-only (server authoritative): cannot assign %s on %s #%d",
                         tostring(key),
                         spec.name,
                         id
-                    ),
-                    2
+                    )
                 )
+                if raised then error(raised, 2) end
+                -- Reached when the lint is `allow` or `warn`: the local copy
+                -- changes, as it does in a release build.
+                fields[key] = value
             end,
         })
         rawset(proxy, "__fields", fields)
@@ -1122,7 +1130,8 @@ function Replication.apply(ops: { any })
                         .. tostring(classKey)
                         .. "; skipping it. Known classes: " .. knownClassList()
                     recordIssue(message)
-                    warn("Mint: " .. message)
+                    local raised = lint("MINT2107", "warn", "Mint: " .. message)
+                    if raised then error(raised, 0) end
                 end
                 continue
             end
@@ -1227,7 +1236,8 @@ function Replication.apply(ops: { any })
             index += 1
         else
             if debug then
-                warn("Mint: unknown replication op " .. tostring(op))
+                local raised = lint("MINT2108", "warn", "Mint: unknown replication op " .. tostring(op))
+                if raised then error(raised, 0) end
             end
             break
         end
@@ -1368,7 +1378,8 @@ function Replication.singleton(classKey: number, defaults: { [string]: any }, pr
             if fields[key] then
                 if protect and not state.ready and not warnedEarly[key] then
                     warnedEarly[key] = true
-                    warn("Mint: reading replicated singleton " .. spec.name .. "." .. key .. " before onReady")
+                    local raised = lint("MINT2105", "warn", "Mint: reading replicated singleton " .. spec.name .. "." .. key .. " before onReady")
+                    if raised then error(raised, 2) end
                 end
                 return values[key]
             end
@@ -1376,7 +1387,8 @@ function Replication.singleton(classKey: number, defaults: { [string]: any }, pr
         end,
         __newindex = function(_self: any, key: string, value: any)
             if protect then
-                error("replicated singleton fields are read-only: cannot assign " .. spec.name .. "." .. tostring(key), 2)
+                local raised = lint("MINT2106", "deny", "replicated singleton fields are read-only: cannot assign " .. spec.name .. "." .. tostring(key))
+                if raised then error(raised, 2) end
             end
             if fields[key] then values[key] = value else api[key] = value end
         end,
@@ -1569,11 +1581,14 @@ function Replication.audit(): number
                             warned[key] = true
                             stats.desyncs += 1
                             found += 1
-                            warn(
+                            local raised = lint(
+                                "MINT2104",
+                                "warn",
                                 "desync: "
                                     .. key
                                     .. " changed without instrumentation (write via alias or another class?)"
                             )
+                            if raised then error(raised, 0) end
                         end
                         -- Adopt the divergent value as the new baseline, so a
                         -- second pass does not re-report the same write and the

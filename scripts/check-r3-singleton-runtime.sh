@@ -4,7 +4,8 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/runtime" "$tmp/tests/runtime" "$tmp/vendor/signalplus/source"
-cp "$ROOT"/runtime/{Replication,Services,Signal}.luau "$tmp/runtime/"
+# `Explain` is read by the runtime-lint section of the test (R9 M4).
+cp "$ROOT"/runtime/{Replication,Services,Signal,Explain}.luau "$tmp/runtime/"
 cp "$ROOT/tests/runtime/replication.test.luau" "$tmp/tests/runtime/"
 cp "$ROOT/vendor/signalplus/source/init.luau" "$tmp/vendor/signalplus/source/"
 (cd "$tmp" && lune run tests/runtime/replication.test.luau)
@@ -22,7 +23,7 @@ changes = {
     'id': ('local SINGLETON_ID_BASE = 4294967296', 'local SINGLETON_ID_BASE = 2147483648'),
     'eager-signals': ('api[name] = signal', 'api[name] = nil'),
     'snapshot-ready': ('clientSnapshotDone = true\n            index += 1', 'clientSnapshotDone = false\n            index += 1'),
-    'guard': ('if protect then\n                error("replicated singleton fields are read-only', 'if false then\n                error("replicated singleton fields are read-only'),
+    'guard': ('if protect then\n                local raised = lint("MINT2106", "deny", "replicated singleton fields are read-only', 'if false then\n                local raised = lint("MINT2106", "deny", "replicated singleton fields are read-only'),
     'early-warning': ('if protect and not state.ready and not warnedEarly[key] then', 'if false then'),
     'forwarding': ('singleton.values[field] = new', 'singleton.values[field] = previous'),
     'late-audit': ('if value and not debug then\n        -- Manual setup', 'if false then\n        -- Manual setup'),

@@ -3,7 +3,7 @@ local World = require("./World"); type World = World.World; local Helper = {} ::
 
 
 function Helper.Run()
-    do local __mint_old = World.score; do local __mint_repold0 = World.score; World.score += 3; if World.score ~= __mint_repold0 then (World :: any).__mint_repmark(World, 0) end end; if World.score ~= __mint_old then if rawget(World :: any, "__reactive_score") then warn("Mint: suppressed reentrant ScoreChanged") else World.ScoreChanged:Fire(World.score, __mint_old) end end end
+    do local __mint_old = World.score; do local __mint_repold0 = World.score; World.score += 3; if World.score ~= __mint_repold0 then (World :: any).__mint_repmark(World, 0) end end; if World.score ~= __mint_old then if rawget(World :: any, "__reactive_score") then warn("[MINT2103] Mint: suppressed reentrant ScoreChanged") else World.ScoreChanged:Fire(World.score, __mint_old) end end end
 end
 
 export type Helper = { Run: () -> () }

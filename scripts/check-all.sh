@@ -42,6 +42,7 @@ bash scripts/check-lifecycle.sh
 # Round 9 M2: runtime explain reports on built code in Lune; release carries none of it.
 bash scripts/check-r9-errors.sh
 bash scripts/check-r9-entry.sh
+bash scripts/check-r9-lints.sh
 bash scripts/check-signals.sh
 bash scripts/check-scheduler.sh
 bash scripts/check-r3-static-scheduler.sh

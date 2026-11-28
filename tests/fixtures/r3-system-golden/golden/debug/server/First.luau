@@ -31,7 +31,7 @@ function First.__mint_handler_7()
 end
 First.score = 0
 function First.Add(value: number)
-    do local __mint_old = First.score; First.score += value; if First.score ~= __mint_old then if rawget(First :: any, "__reactive_score") then warn("Mint: suppressed reentrant ScoreChanged") else First.ScoreChanged:Fire(First.score, __mint_old) end end end
+    do local __mint_old = First.score; First.score += value; if First.score ~= __mint_old then if rawget(First :: any, "__reactive_score") then warn("[MINT2103] Mint: suppressed reentrant ScoreChanged") else First.ScoreChanged:Fire(First.score, __mint_old) end end end
 end
 function First.Describe(value: State): string
     local __mint_match_0 = value

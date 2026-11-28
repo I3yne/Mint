@@ -7,7 +7,7 @@ function __component.__phase_0()
     print("inner phase")
 end
 function __component.Hit(self: any)
-    do local __mint_old = self.hp; self.hp -= 1; if self.hp ~= __mint_old then if rawget(self :: any, "__reactive_hp") then warn("Mint: suppressed reentrant HpChanged") else self.HpChanged:Fire(self.hp, __mint_old) end end end
+    do local __mint_old = self.hp; self.hp -= 1; if self.hp ~= __mint_old then if rawget(self :: any, "__reactive_hp") then warn("[MINT2103] Mint: suppressed reentrant HpChanged") else self.HpChanged:Fire(self.hp, __mint_old) end end end
 end
 function __component.Explode(self: any)
     error("component traceback probe")

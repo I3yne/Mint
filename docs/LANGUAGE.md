@@ -518,6 +518,55 @@ A release build has none of this: no `Mint/Explain` module, no recorded facts, a
 
 Cost in a debug build, measured in Lune (`scripts/bench-explain.sh`): about 15 KB for `Mint/Explain` once per project and a few hundred bytes per class; nothing per call of a method; a frame handler is called under `xpcall` instead of `pcall`. The report itself is built only when an error is caught. The figures are in `docs/PROGRESS.md` ("R9 M2 note", "R9 M3 note").
 
+## Runtime lints
+
+Some mistakes in how a program uses Mint can only be seen while the game runs: an object used after `Destroy`, a client that writes replicated state, a start phase that never finishes. The Mint runtime detects fourteen such conditions. Each is a lint of stage `runtime`: it has a code, a name, a category and a level, and `mint lints` lists it with the others.
+
+```
+lint.use-after-destroy = warn      -- one lint, by name or by code (lint.MINT2102)
+lint.network = deny                -- a whole category, compile-time and runtime lints alike
+```
+
+The level is written into a **debug** build when it is built, and the runtime acts on it when the condition occurs:
+
+| Level | In a debug build |
+|---|---|
+| `allow` | nothing is printed |
+| `warn` | one line in the Output: the code, then the message, for example `[MINT2101] double Destroy on pooled Bullet` |
+| `deny` | the same text is raised as an error, in the code Mint was running when it saw the condition (the table below says where that is) |
+| `forbid` | as `deny`; and a `lint.<name>` line that lowers it is a build error (`MINT0007`) |
+
+A **release** build does not read the levels. It behaves as it did before these conditions had codes, which the last column gives.
+
+| Code | Name | Default | What happened | With `deny`, the error is raised | Release build |
+|---|---|---|---|---|---|
+| `MINT2101` | `double-destroy-pooled` | warn | `Destroy` on a pooled object that is already destroyed | in the caller of the second `Destroy` | silent; the second call does nothing |
+| `MINT2102` | `use-after-destroy` | deny | a field of an unpooled object read or written after `Destroy` | at the line that reads or writes | no check; the fields stay readable and writable |
+| `MINT2103` | `reentrant-changed` | warn | a `Changed` handler of a reactive field writes that field; the value is stored and the nested signal is not fired | at the write inside the handler. The handler stops there; it runs in the thread of its signal, so the first writer goes on | silent; the nested signal is not fired |
+| `MINT2104` | `replication-desync` | warn | the server audit finds a `@replicated` field that changed without an instrumented write | out of the audit pass; the rest of that pass is skipped | no audit |
+| `MINT2105` | `early-replicated-read` | warn | a client reads a `@replicated` System field before the System is ready | in the code that read the field | no check |
+| `MINT2106` | `replica-write` | deny | a client assigns a field of a replica or a `@replicated` System field | at the assignment | no check; the local copy changes until the next update |
+| `MINT2107` | `unknown-replication-class` | warn | a client receives an object of a class it has no description for | while the batch is applied; the rest of the batch is not applied | the object is skipped silently |
+| `MINT2108` | `unknown-replication-op` | warn | a replication batch has an operation code this build does not know | while the batch is read; the batch is dropped either way | the rest of the batch is dropped silently |
+| `MINT2109` | `slow-startup-phase` | warn | a start phase runs longer than `startupWarnSeconds` | out of the start sequence: the bootstrap script stops and the later phases do not run | prints the message, without the code |
+| `MINT2110` | `slow-system-startup` | warn | Systems of one layer are still starting after `startupWarnSeconds` | out of the start sequence, as above | prints the message, without the code |
+| `MINT2111` | `system-shutdown-timeout` | warn | System shutdown did not finish within its time limit | out of the shutdown, which has given up at that point anyway | prints the message, without the code |
+| `MINT2112` | `bootstrap-root-missing` | warn | a folder the bootstrap waits for did not appear | out of `Mint.waitForRoot`: the bootstrap script stops | prints the message, without the code |
+| `MINT2113` | `remote-violation` | warn | a remote call was rejected (rate limit, invalid arguments) | in the handler of that call, after the `Net.Violation` listeners ran; the call is rejected either way | prints nothing; `Net.Violation` fires |
+| `MINT2114` | `remote-never-arrived` | warn | a client handler waited for its remote and it never appeared | in the thread that waited; nothing else changes | the handler is not connected; prints nothing |
+
+What the levels do not do:
+
+- `deny` does not fail a build. The condition does not exist until the game runs.
+- With `allow` and `warn`, the two checks that exist only to report (`MINT2102`, `MINT2106`) let the read or write through, so the program behaves as in a release build. `warn` reports a destroyed object once, not at every use.
+- An inline `-- mint:allow(...)` cannot name a runtime lint (`MINT0005`): there is no source line for it to cover. Set the level in `mint.config`.
+- The presets `relaxed` and `strict` do not change a runtime lint.
+- The two messages the generated client bootstrap prints while it waits for `ReplicatedStorage` have no level: they are printed before any Mint module can be loaded.
+
+The message after the code is the text Mint printed before Round 9. `mint explain MINT2104` gives the possible causes of a code; Mint does not know which applies, so it gives no fix.
+
+Verified so far in Lune only: `MINT2101`, `MINT2102`, `MINT2103` and `MINT2109` at every level on code built by `mint`; `MINT2104`, `MINT2106`, `MINT2107`, `MINT2108` and `MINT2113` at every level, and `MINT2114` at `allow` and `warn`, against the runtime module with stand-in services. `MINT2105`, `MINT2110`, `MINT2111` and `MINT2112` go through the same call and are tested only for the message they print as written. Nothing here has run in Studio yet.
+
 ## Configuration and diagnostics
 
 `mint.config` uses `key = value`, comma-separated lists and `--` comments. Paths (`src`, `out`, `project`, `cache`), mode, default side, registry behavior, bootstrap, tag policy, analyzer, definitions, `typeStrict` (see "Nil safety") and plugins are configured there; `mint init` writes defaults. `clientWaitForChild`, `useReadModifier` and `nativeScheduler` are opt-in. **Leave `useReadModifier = false`:** it emits Luau's `read` property modifier, which Studio's analyzer rejects with `read keyword is illegal here` (only luau-lsp's new solver accepts it). `clientWaitForChild = false` is the Studio-verified default; turning it on makes client requires use `:WaitForChild` chains. `nativeScheduler = true` emits `--!native` on the generated Scheduler module only (D051): Studio measured ~17–26% faster release dispatch and ~13% in debug, but it is off by default because the gain is modest, shrinks at 50k instances, and native code costs extra compile time per platform. Turn it on when profiling shows scheduler dispatch is hot. Warnings normally do not fail; use `--deny-warnings` to make them errors. See [ERRORS.md](ERRORS.md) and `mint explain CODE` for fixes. See [DECISIONS.md](DECISIONS.md) for supported limits and upstream vendor warnings.

@@ -43,7 +43,8 @@ for entry in entries:
         lines.append('')
     lint = lints.get(entry['code'])
     if lint:
-        lines.extend([f"**Lint:** `{lint['name']}` (category `{lint['category']}`, default `{lint['default']}`). Its level can be changed; see `docs/LINTS.md`.", ''])
+        runtime = ' A runtime lint: the level applies in debug builds, at run time.' if lint['stage'] == 'runtime' else ''
+        lines.extend([f"**Lint:** `{lint['name']}` (category `{lint['category']}`, default `{lint['default']}`). Its level can be changed; see `docs/LINTS.md`.{runtime}", ''])
     lines.extend(['```', entry['example'], '```', ''])
 if problems:
     raise SystemExit('diagnostic catalog:\n  ' + '\n  '.join(problems))

@@ -6,7 +6,7 @@ local function __def_trace(): {string} return {} end
 Pooled.__pool = __mint_Pool.new(1)
 function Pooled.Destroy(self: any)
     if rawget(self, "__destroyed") then
-        if Pooled.__debug then warn("double Destroy on pooled Pooled") end
+        if Pooled.__debug then warn("[MINT2101] double Destroy on pooled Pooled") end
         return
     end
     local __thread = rawget(self, "__mintReadyThread")

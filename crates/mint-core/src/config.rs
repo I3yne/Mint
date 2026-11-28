@@ -88,8 +88,10 @@ pub struct Config {
     pub replication_audit: f64,
     pub replication_report: f64,
     /// Lint levels (`lints = <preset>`, `lint.<name or category> = <level>`).
-    /// Not serialized: levels decide what is reported, never what is
-    /// generated, so changing them must not invalidate the build cache.
+    /// Not serialized: the levels of compile-time lints decide what is
+    /// reported, never what is generated, so changing them must not
+    /// invalidate the build cache. The levels of runtime lints are written
+    /// into debug output; the build adds those to the cache key itself.
     #[serde(skip)]
     pub lints: crate::lints::Settings,
     /// Luau FFlags passed to `luau-lsp analyze` as `--flag:NAME=VALUE`, in the

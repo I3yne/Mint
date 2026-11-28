@@ -5,7 +5,7 @@ local __mint_Signal = require("../shared/Mint/Signal"); local World = {} :: any;
 World.score = 1
 World.items = {}
 function World.Add()
-    do local __mint_old = World.score; do local __mint_repold0 = World.score; World.score += 1; if World.score ~= __mint_repold0 then (World :: any).__mint_repmark(World, 0) end end; if World.score ~= __mint_old then if rawget(World :: any, "__reactive_score") then warn("Mint: suppressed reentrant ScoreChanged") else World.ScoreChanged:Fire(World.score, __mint_old) end end end
+    do local __mint_old = World.score; do local __mint_repold0 = World.score; World.score += 1; if World.score ~= __mint_repold0 then (World :: any).__mint_repmark(World, 0) end end; if World.score ~= __mint_old then if rawget(World :: any, "__reactive_score") then warn("[MINT2103] Mint: suppressed reentrant ScoreChanged") else World.ScoreChanged:Fire(World.score, __mint_old) end end end
     do (World :: any).__mint_repmark(World, 1) end; table.insert(World.items, 7)
 end
 function World._init()

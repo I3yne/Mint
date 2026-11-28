@@ -109,7 +109,7 @@ Warnings about how the program uses Mint (the candidates for runtime lints in M4
 | # | Text (placeholders in `<>`) | Emitted by | Debug | Release |
 |---|---|---|---|---|
 | R1 | `double Destroy on pooled <Class>` | generated pooled `Destroy` | warn | silent, returns |
-| R2 | `use after Destroy` + the creation traceback | `Object.luau`, proxy put on a destroyed unpooled object | error at the caller | no proxy: reads give nil |
+| R2 | `use after Destroy` + the creation traceback | `Object.luau`, proxy put on a destroyed unpooled object | error at the caller | no proxy: the fields stay readable and writable (corrected in M4, measured; this row said "reads give nil") |
 | R3 | `Mint: suppressed reentrant <Field>Changed` | generated reactive write | warn | silent, suppressed |
 | R4 | `desync: <Class.field> changed without instrumentation (write via alias or another class?)` | `Replication.audit`, server, once per class and field | warn | not checked |
 | R5 | `Mint: reading replicated singleton <System.field> before onReady` | `Replication.singleton` facade, client, once per field | warn | not checked |
@@ -278,7 +278,7 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 "Idle" is the same debug build with the two added lines removed from each class.
 
 ## R9 M3 Hook and render at Mint-managed entry points
-- [x] M3.1 `Explain.caught(print, code, what, message, traceback)`; one hook line marked `-- [mint:explain]` in `Scheduler`, `Mint`, `Net`, `Binding`. A debug build turns the line into a require of `Mint/Explain`; a release build keeps the inert line. The report prints the VM message once, whole.
+- [x] M3.1 `Explain.caught(print, code, what, message, traceback)`; one hook line marked `-- [mint:explain-hook]` in `Scheduler`, `Mint`, `Net`, `Binding`. A debug build turns the line into a require of `Mint/Explain`; a release build keeps the inert line. The report prints the VM message once, whole.
 - [x] M3.2 The catch sites of M0.2 call it: scheduler handlers (debug batches, with the traceback of the raise), start phases, System startup, System shutdown, remote handlers, binding views. Release prints what it printed before.
 - [x] M3.3 Codes `MINT2001` to `MINT2006` in `data/errors.json` (stage `runtime`), `docs/ERRORS.md`, `mint explain`.
 - [x] M3.4 Lune tests: one per entry-point kind; a renderer that fails does not hide the error; release text unchanged; nothing swallowed; one run through built output.
@@ -327,7 +327,65 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 **Seen once, not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once (line 506, the log did not yet contain "not inside a Mint project") in a workspace test run, and passed in the 7 runs after it (1 alone three times, the whole file six times). The test is from Round 7 and nothing in this round touches the server. Logged under Deferred.
 
 ## R9 M4 Runtime lints in the registry
-- [ ] (sub-checklist written when M3 is done)
+- [ ] M4.1 Registry: the fourteen M0.3 diagnostics as lints of stage `runtime` (`MINT2101` to `MINT2114`) in `data/lints.json` and `data/errors.json`; `Stage::Runtime`; `mint lints`, `mint explain`, `docs/ERRORS.md`, `docs/LINTS.md`.
+- [ ] M4.2 Levels reach the debug output at build time: the table in `Mint/Explain`, one `-- [mint:lint-hook]` line in `Object`, `Replication`, `Mint`, `Net`, and the two reports in generated code. Release unchanged. Cache key.
+- [ ] M4.3 Tests: a fixture per level on built output (`tests/fixtures/r9-lints`, `scripts/check-r9-lints.sh`), the `forbid` conflict, `mint lints` shows stage `runtime`; module-level tests for `Replication` and `Net`.
+- [ ] M4.4 Docs (`docs/LANGUAGE.md` "Runtime lints", D164), goldens and snapshot, full gate. The gate also stands for M2.6 and M3.5.
+
+### R9 M4 note
+
+**What exists.** Decision D164; user text in `docs/LANGUAGE.md`, "Runtime lints", which has the table of the fourteen lints with what `deny` does and what a release build does. The codes follow the M0.3 inventory: R1 is `MINT2101`, R14 is `MINT2114`.
+
+- No check was added. Twelve lints default to `warn`; `use-after-destroy` (`MINT2102`) and `replica-write` (`MINT2106`) default to `deny` because they raised an error before.
+- Debug builds only. `allow` prints nothing, `warn` prints `[CODE] message`, `deny` and `forbid` raise that text. A release build ignores the levels and is byte for byte what it was, except for one inert line per module (below).
+- Mechanism: one line per module marked `-- [mint:lint-hook]`. As written it prints the bare message or hands it back; a debug build replaces it by `local lint = require(script.Parent.Explain).lint`. The module that called `lint` raises what it gets back, so an error has the same top frame as before M4. The levels are one table in `Mint/Explain`, written by the build from `mint.config`.
+- `MINT2101` and `MINT2103` are reported by generated code. The build rewrites those two statements in the debug text of a class according to the level; the source map offsets are carried over.
+- The levels of the runtime lints are in the build cache key in debug mode. Before this, lint levels never changed generated text, and `Config.lints` is deliberately left out of the key; without the addition a level change would have been served from the cache. `scripts/check-r9-lints.sh` rebuilds one directory with a changed level to prove it is not.
+- An inline `mint:allow` that names a runtime lint is `MINT0005`. Presets do not change a runtime lint.
+
+**Corrections to M0.**
+
+- Row R2 of the M0.3 table said that in a release build a read after `Destroy` gives nil. Measured in M4 on a release build of `tests/fixtures/r9-lints`: the read gives the value the object had (99 after `Hurt(1)` on 100), and a write is kept. The table row is corrected in place. Debug with `allow` or `warn` now behaves the same way; before M4 the debug proxy cleared the fields.
+- `MINT2103` with `deny`: the error is raised in the thread of the `Changed` handler and is printed by the engine; it does not reach the code that made the first write. This follows from the M0.2 finding that signal handlers run in the signal's own thread, and is what the test expects.
+
+**Found by the gate on the M3 commit, fixed here.** The full gate on `ba324d1` failed in `scripts/check-pool.sh`, debug mode: the loader in `tests/fixtures/pool/run.luau` has a list of runtime module names, `Explain` was not in it, and M3 made `Mint` require `Explain` in a debug build. Everything before that step passed (cargo tests, the golden scripts, `check-r9-errors`, `check-r9-entry`). The M3 check run had used twelve chosen scripts and not the whole gate, so it missed this; the fix is one name in the loader. The same gate run is the reason M3.5 was not ticked on that commit.
+
+**Found by running every gate script on the M4 tree, fixed before the commit.** Five more scripts failed for reasons M3 or M4 introduced:
+
+| Script | Cause | Fix |
+|---|---|---|
+| `check-data.sh`, `check-tags.sh` | the same loader list as the pool fixture, without `Explain` | one name in `tests/fixtures/data/run.luau` and `tests/fixtures/tags/run.luau` |
+| `check-r3-singleton-runtime.sh` | copies named runtime files into a scratch directory; `Explain.luau` was not copied | copied too; the script's mutation strings follow the new call form |
+| `check-r9-errors.sh` | its release check greps `out/` for the word `Explain`; M4 comments in `Object` and `Replication`, which ship in release, contained it | comments reworded |
+| `check-r9-arena-probe.sh`, `check-session.sh` | the first version of `Explain.lint` called `getfenv()` for `warn`; both harnesses run modules in a sandbox without `getfenv` | `Explain` tests `getfenv ~= nil` and falls back to `print` |
+| `check-session.sh`, probe S43 | the first version raised inside `Explain.lint`, so the top traceback frame was `Mint/Explain.luau` and not the user's line | `lint` hands the text back and the module raises (D164, point 2) |
+
+**Two cargo tests failed on the M4 tree; both fixed.**
+
+- `lints::lint_levels_do_not_change_generated_code_or_the_cache` asserted what M4 changes on purpose: `lint.network = allow` now changes the level table in `Mint/Explain.luau`. The test is now `compile_lint_levels_do_not_change_generated_code_or_the_cache` and states the new rule in four parts: compile-time levels change no output file; `lint.network = allow` changes exactly `out/shared/Mint/Explain.luau` in a debug build; a release build is identical under any runtime levels; a compile-time level change recompiles nothing and a runtime level change recompiles.
+- `robustness::mutated_projects_never_panic` found a compiler panic that is older than this round. The test picks projects with a fixed seed; the new fixture `r9-lints` lengthened the project list, so the same seed picked other mutations, and round 38 repeated a `func Refresh()` line inside a client class that reads a `@replicated` System (`tests/fixtures/r9-early-read`, `Hud.mint`). `check_replica_writes` in `project_loader.rs` parsed that body before anything had checked that it is Luau, and hit `invariant violated: resolved body already parsed`. The `mint` binary reproduced it. Fix: `body::replication::try_collect_for_root` returns `None` for a body that is not Luau and the check skips it; the build then reports `MINT0301` at `Hud.mint:13:6`. Tests: a unit test with two negative controls and `robustness::a_broken_body_in_a_class_that_reads_a_replicated_system_is_an_error_not_a_panic`. The mutation test also passes with seeds 1 to 6. The other three places with the same invariant text (`reactive.rs`, two in `replication.rs`) are called from code generation, after the body has been parsed; they were not changed and were not audited further.
+
+**Tests.**
+
+| What | Where | Result |
+|---|---|---|
+| `MINT2101`, `MINT2102`, `MINT2103`, `MINT2109` at the defaults, `allow`, `warn`, `deny`, `forbid`, and in a release build, on code built by `mint` | `tests/fixtures/r9-lints`, `scripts/check-r9-lints.sh` (in the gate) | 29, 23, 29, 28, 28 and 22 checks |
+| a level change is not served from the cache | same script | passes |
+| `forbid` on a category, lowered for one lint: build fails with `MINT0007` at `mint.config:11`, nothing written | same script | passes |
+| inline `mint:allow(use-after-destroy, ...)`: `MINT0005` at the comment | same script and a unit test | passes |
+| `mint lints` (text and JSON): 14 lints with stage `runtime` and the project's levels; `mint explain` for each | same script | passes |
+| debug and release Roblox builds of the fixture pass both solvers (`Object`, `Mint`, `Explain`, the four classes) | same script | passes |
+| `MINT2104`, `MINT2106`, `MINT2107`, `MINT2108` at four levels | `tests/runtime/replication.test.luau` | passes |
+| `MINT2113` at five levels (the default included), `MINT2114` at `allow`, `warn`, default | `tests/runtime/net.test.luau` | passes |
+| `Explain.lint`: level lookup, text printed or handed back, no `error` call in the engine, output through `print` where there is no `getfenv` | `tests/runtime/explain.test.luau` | passes |
+| the read-only error on a replica has its top frame in user code (S43), debug and release | `scripts/check-session.sh` (in the gate, existed before) | passes |
+| every `lint("CODE", "default", ...)` call names a runtime lint with the registry default; every runtime lint has a call or is one of the two generated ones; no module prints one of the fourteen messages past the hook | `crates/mint-core/src/lints.rs` | passes |
+| release and debug forms of each module differ in the hook lines only | `crates/mint-core/src/runtime_assets.rs` | passes |
+
+- Ten mutations were each caught: four of `Explain.lint` (level ignored, default ignored, code not printed, `deny` hands nothing back), two of `Replication` (replica write not raised, wrong code), two of `Net` (violation not raised, wrong code), and, on a rebuilt `mint`, `Object` not raising use after destroy and `Mint` not raising a slow start phase (both caught by `check-r9-lints.sh`). Run by hand; not kept as a script.
+- Not exercised at any level other than as written: `MINT2105`, `MINT2110`, `MINT2111`, `MINT2112`. They use the same call; their plain messages are covered by the tests that existed before.
+- Lune only. Unverified until the Studio sitting: that `[CODE] message` appears in Studio's Output at `warn`, that a `deny` error surfaces there with the code, and that `getfenv().warn` is the engine's `warn` inside a ModuleScript (if it is not, the line goes to `print`).
+
 
 ## R9 M5 Studio probes and the one sitting
 - [ ] (sub-checklist written when M4 is done)
@@ -341,6 +399,7 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 - **The examples are not made strict (M1).** Under `typeStrict = true`, `examples/arena` reports 8 type errors in `src/PlayerPositions.mint` and `src/ClientEffect.mint` (listed in the M1 note). They are real strict-mode findings in example code. Fixing them changes example sources that the snapshot manifest, the arena goldens and the Studio probes are built on, which is outside this round; the examples keep `typeStrict` off, and the key is documented as opt-in.
 - **`MINT1216` is lexical (M1).** It does not follow calls and does not look at field initializers or aliases; a read in a method that only runs after readiness is reported. Certainty `possible` says so. A flow-sensitive version would need the call graph of the client code, which Mint does not build.
 - **Row 3 of the nil table stays uncaught statically (M1).** A `has` field used after `Destroy` has a non-optional type by design; no lint was added because Mint cannot know from declarations when `Destroy` has run. The debug runtime check (R2) remains the only report.
+- **A Round 7 LSP test failed once and was not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once in eight runs during M3 (the log line "not inside a Mint project" had not arrived when the test looked). Not caused by this round as far as can be told: nothing here touches `mint lsp`. Not fixed, because the cause was not found; a rerun passes.
 
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
@@ -348,7 +407,6 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 **Resume point:** Round 8 closed. The owner ran the Round 8 sitting (Z11 to Z18) on Zed 1.30.2; all eight items passed, Z17 way 2 in part: one of its two starts is unexplained ("R8 M8" below). The follow-up to that sitting is under "R8 M7"; "R8 M8" corrects its record with documents only, in a pull request of its own after pull request 10. Pull request 10 is merged into `main` with a merge commit (never a squash or rebase: `zed/extension.toml` names the grammar by commit); if you read this on `main`, that merge has happened. Anything new starts from `main` on a new branch with a new pull request. Round 9 is in the backlog below ("Round 9, not started") and must not be started without the owner. What was left out is under "Round 8 Deferred / simplified".
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
-- **A Round 7 LSP test failed once and was not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once in eight runs during M3 (the log line "not inside a Mint project" had not arrived when the test looked). Not caused by this round as far as can be told: nothing here touches `mint lsp`. Not fixed, because the cause was not found; a rerun passes.
 
 
 ## R8 M0 Spike
