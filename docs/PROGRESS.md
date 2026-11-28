@@ -1,13 +1,13 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M0.2**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. Next step: **M0.3**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
 ## R9 M0 Spike
 - [x] M0.1 Messages from the real Luau VM in Lune for the nil and wrong-type mistakes, and how the traceback maps to `.mint` lines.
-- [ ] M0.2 Error entry points in generated code and the runtime: which catch, what they print, what S55 and Round 4 prove.
+- [x] M0.2 Error entry points in generated code and the runtime: which catch, what they print, what S55 and Round 4 prove.
 - [ ] M0.3 Every runtime warning or error Mint emits today: text, place, debug and release behaviour.
 - [ ] M0.4 Static nil safety: strictness of generated Luau, `--!strict` pass-through, luau-lsp 1.70.1 on six nil sources, mapped to `.mint`.
 - [ ] M0.5 The questions only Studio can answer. Spike note complete.
@@ -66,6 +66,39 @@ What else the VM showed:
 - **Lune adds its own text in one place.** An error that crosses `coroutine.resume` in Lune comes back as `runtime error: <message>` followed by `stack traceback:`. This wrapper is Lune's, not Luau's.
 
 Unverified (Roblox only, not written from memory, to be collected in the sitting): the chunk name Studio uses in the prefix (the Round 3 record of S31 shows `ServerScriptService.ServerCode.server.Shop:15: boom`, a dotted DataModel path, and S12 and S55 record that the line numbers match the `.mint` lines); every message the engine itself raises (a missing member of an Instance, a wrong property type, a call across the client and server boundary, a destroyed Instance, an infinite yield warning); whether Studio's Luau prints the same texts as the table above (same VM family, but the version differs).
+
+#### M0.2 Error entry points (read in `runtime/`, `plugins/` and the code generator)
+
+"Catches" means Mint wraps the user's function in `pcall` or `xpcall`. Where it does not, the error leaves Mint's code and the host (Roblox, or Lune in tests) reports it; Mint prints nothing and hides nothing.
+
+| Entry point | Where | Caught by | What is printed today | Traceback today |
+|---|---|---|---|---|
+| Scheduler tick, instance handler (`on Heartbeat` and the other RunService events), debug | `Scheduler.luau` `dispatch` | `pcall` per instance | `warn("Mint scheduler: " .. debug.traceback(message, 2))` | frames of `dispatch` only (taken after `pcall` returned); the throw site is in the message prefix |
+| Scheduler tick, instance handler, release | same | one `pcall` per class batch; after a failure, per instance until a clean pass | `Mint scheduler: <message>`, then `Mint scheduler: instance skipped in <Class>: <message>` once per failing instance | none |
+| Scheduler tick, System handler (static batch) | same | `pcall` | debug: as the first row; release: `Mint scheduler: <message>` | debug: frames of `dispatch` only |
+| Startup phases `PreStartup`, `Startup`, `PostStartup` | `Mint.luau` `runPhases` | `pcall`, each handler in its own thread | `warn("Mint <phase> handler <Class>: <message>")`; debug also `[mint startup] <phase> handler ERROR <Class>: <message>` | none |
+| System `_ready` and `on Startup` (dependency layers) | `Mint.luau` `runSystemLayers` | `pcall` | `warn("Mint System startup <Class>: <message>")` | none |
+| System `on Shutdown` | `Mint.luau` `runSystemShutdown` | `pcall` | `warn("Mint System shutdown <Class>: <message>")` | none |
+| Remote handler, server request, server event, client event | `Net.luau` `handleServer`, `handleClient` | `xpcall`, the handler takes `debug.traceback(nil, 2)` | debug: `warn("[mint net] <Class.Remote> handler error: <message>\n<frames>")`. **Release: nothing is printed**; the error is counted in `Net.stats()[name].errors` and a request returns nil | debug: the real frames, throw site first |
+| `@bind` view constructor and view `Destroy` | `Binding.luau` | `pcall` | `warn("Mint binding constructor failed: <message>")`, `warn("Mint binding destroy failed: <message>")` | none |
+| Tag-bound component constructor (plugin `component`) | `ComponentService.luau` `attach` | `pcall`, cleans up, then raises the same value again with `error(object, 0)` | nothing by Mint; the host reports the re-raised error | whatever the host prints for the re-raise |
+| Reactive `Changed` handler | generated (`codegen.rs`, `component.rs`, `system.rs`) | `pcall` to clear the re-entrancy flag, then `error(__error, 0)` | nothing by Mint | host |
+| System handler wrapper with cleanup | generated (`system.rs`) | `pcall`, cleanup, then `error(__mint_error, 0)` | nothing by Mint | host |
+| Violation listeners (`Net.Violation`) | `Net.luau` `reportViolation` | `pcall`, result ignored | nothing: a listener that throws is silent, in both modes | none |
+| `_init` and field initializers | generated `new` | not caught: runs on the caller's stack | host | host |
+| `_ready`, `@ready var`, signal and service-event connections | generated `new`, in `task.spawn` | not caught | host | host |
+| Signal handlers (`on Hit(...)`, `signal:Connect`) | vendored SignalPlus, one reusable thread per call | not caught | host | host |
+| Service events (`on Players.PlayerAdded`) | `maid:Connect` on the engine's signal | not caught | host | host |
+| Timer callbacks | `Timer.luau`, `task.spawn(entry.callback)` | not caught | host | host |
+| `_destroy`, owned `Destroy`, maid cleanup | `Object.luau` `Destroy` | not caught: runs on the caller's stack | host | host |
+| Pooled objects | `Pool.luau` has no callbacks; the pooled `Destroy` wrapper adds no catch | not caught | host | host |
+
+What earlier sittings prove (from `docs/STUDIO_TODO.md`, not re-run): S12 (passed, Studio 0.745.0.7451137) an uncaught error in a compiled method shows a Studio traceback whose line is the `.mint` line, and `mint map` resolves it. S31 (passed, round 3) a throwing remote handler is contained; the server prints the `[mint net]` warning with frames in debug, the message once; release is silent. S55 (owner-verified 2026-11-16) the top frame of a component error was `ProbeMixin:14`, which `mint map` turns into `ProbeMixin.mint:14:5`.
+
+Two things this inventory shows that the plan asks about:
+
+1. **Release swallows remote handler errors.** This is the recorded design (`docs/REPLICATION.md`, rule 5: "Server handler errors never return to the client"; D067), not an accident, and Round 9 keeps release as it is. It is the one place where an error leaves no line in Output.
+2. **`pcall` on the scheduler drops the throw stack.** Measured here in Lune, 1000 calls per round, best of 15: direct call 12 ns, `pcall` 51 ns, `xpcall` with a handler 67 ns per call. Changing the scheduler to `xpcall` to get real frames would add about 16 ns per handler call on the path where nothing fails, so it is not done; the `.mint` line comes from the message prefix instead.
 
 ## R9 M1 Static nil safety
 - [ ] (sub-checklist written when M0 is done)
