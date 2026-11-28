@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. M1 to M5 are written and committed; M2.6, M3.5, M4.1 to M4.4 and M5.1 to M5.4 are unticked until one full gate (`scripts/check-all.sh`) passes on the committed tree. Next step: run that gate; when it exits 0, tick those boxes with the note that the M2 gate failed in `check-r8-arena.sh`, the M3 gate in `check-pool.sh` and the first M4 gate in the Zed docs check (counts in `docs/ZED.md` stale after new `.mint` files); then M6 (sub-checklist, Deferred list, CI green, final report). Do not merge the PR.
+**Resume point:** Round 9 closed; Studio sitting unrun by owner. Pull request 12 (branch `arena/f14139ee-mint-extension`) is open and must not be merged by the agent: the owner runs `scripts/check-all.sh` on their machine and the sitting in `docs/STUDIO_TODO.md` ("Round 9 Studio sitting: UNRUN", two place files, about a minute each) first. One full gate passed on `ac9dcd3` and stands for M2 to M6; three earlier gates failed and are listed in the R9 M6 note. What was not done is under "Round 9 Deferred / simplified".
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -222,7 +222,7 @@ The fact behind it is tested at run time in `tests/runtime/replication.test.luau
 - [x] M2.3 Fixture `tests/fixtures/r9-errors` end to end in Lune (`run.luau`, `scripts/check-r9-errors.sh`): every fault raised by built code, one class per grounded cause, negative controls.
 - [x] M2.4 Goldens and snapshot for the changed debug output; proof that release output is byte-identical.
 - [x] M2.5 Numbers: debug size added, happy-path cost, error-path cost.
-- [ ] M2.6 Docs; full gate.
+- [x] M2.6 Docs; full gate.
 
 ### R9 M2 note
 
@@ -282,7 +282,7 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 - [x] M3.2 The catch sites of M0.2 call it: scheduler handlers (debug batches, with the traceback of the raise), start phases, System startup, System shutdown, remote handlers, binding views. Release prints what it printed before.
 - [x] M3.3 Codes `MINT2001` to `MINT2006` in `data/errors.json` (stage `runtime`), `docs/ERRORS.md`, `mint explain`.
 - [x] M3.4 Lune tests: one per entry-point kind; a renderer that fails does not hide the error; release text unchanged; nothing swallowed; one run through built output.
-- [ ] M3.5 Docs (which errors are covered and which are not); numbers (frame-handler cost in debug before and after); goldens and snapshot; full gate.
+- [x] M3.5 Docs (which errors are covered and which are not); numbers (frame-handler cost in debug before and after); goldens and snapshot; full gate.
 
 ### R9 M3 note
 
@@ -327,10 +327,10 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 **Seen once, not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once (line 506, the log did not yet contain "not inside a Mint project") in a workspace test run, and passed in the 7 runs after it (1 alone three times, the whole file six times). The test is from Round 7 and nothing in this round touches the server. Logged under Deferred.
 
 ## R9 M4 Runtime lints in the registry
-- [ ] M4.1 Registry: the fourteen M0.3 diagnostics as lints of stage `runtime` (`MINT2101` to `MINT2114`) in `data/lints.json` and `data/errors.json`; `Stage::Runtime`; `mint lints`, `mint explain`, `docs/ERRORS.md`, `docs/LINTS.md`.
-- [ ] M4.2 Levels reach the debug output at build time: the table in `Mint/Explain`, one `-- [mint:lint-hook]` line in `Object`, `Replication`, `Mint`, `Net`, and the two reports in generated code. Release unchanged. Cache key.
-- [ ] M4.3 Tests: a fixture per level on built output (`tests/fixtures/r9-lints`, `scripts/check-r9-lints.sh`), the `forbid` conflict, `mint lints` shows stage `runtime`; module-level tests for `Replication` and `Net`.
-- [ ] M4.4 Docs (`docs/LANGUAGE.md` "Runtime lints", D164), goldens and snapshot, full gate. The gate also stands for M2.6 and M3.5.
+- [x] M4.1 Registry: the fourteen M0.3 diagnostics as lints of stage `runtime` (`MINT2101` to `MINT2114`) in `data/lints.json` and `data/errors.json`; `Stage::Runtime`; `mint lints`, `mint explain`, `docs/ERRORS.md`, `docs/LINTS.md`.
+- [x] M4.2 Levels reach the debug output at build time: the table in `Mint/Explain`, one `-- [mint:lint-hook]` line in `Object`, `Replication`, `Mint`, `Net`, and the two reports in generated code. Release unchanged. Cache key.
+- [x] M4.3 Tests: a fixture per level on built output (`tests/fixtures/r9-lints`, `scripts/check-r9-lints.sh`), the `forbid` conflict, `mint lints` shows stage `runtime`; module-level tests for `Replication` and `Net`.
+- [x] M4.4 Docs (`docs/LANGUAGE.md` "Runtime lints", D164), goldens and snapshot, full gate. The gate also stands for M2.6 and M3.5.
 
 ### R9 M4 note
 
@@ -388,10 +388,10 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 
 
 ## R9 M5 Studio probes and the one sitting
-- [ ] M5.1 Probe place `examples/explain` and the probe script, S65 to S72: server only, no attribute, `RESULT` lines and one `PROBE SUMMARY`, every FAIL with a reason, at most eight lines of evidence.
-- [ ] M5.2 The probe runs in Lune against a stand-in DataModel (`tests/runtime/explain_studio_harness.luau`) in debug and release, with three controls; `scripts/check-r9-studio.sh` is in the gate and also builds the two place files and analyzes the probe with both solvers.
-- [ ] M5.3 Recipe in `docs/STUDIO_TODO.md` ("Round 9 Studio sitting: UNRUN"): fish, `rojo build` to `.rbxlx`, no live sync; expected output; the table of what is assumed about Studio.
-- [ ] M5.4 Full gate.
+- [x] M5.1 Probe place `examples/explain` and the probe script, S65 to S72: server only, no attribute, `RESULT` lines and one `PROBE SUMMARY`, every FAIL with a reason, at most eight lines of evidence.
+- [x] M5.2 The probe runs in Lune against a stand-in DataModel (`tests/runtime/explain_studio_harness.luau`) in debug and release, with three controls; `scripts/check-r9-studio.sh` is in the gate and also builds the two place files and analyzes the probe with both solvers.
+- [x] M5.3 Recipe in `docs/STUDIO_TODO.md` ("Round 9 Studio sitting: UNRUN"): fish, `rojo build` to `.rbxlx`, no live sync; expected output; the table of what is assumed about Studio.
+- [x] M5.4 Full gate.
 
 ### R9 M5 note
 
@@ -426,7 +426,32 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 - The harness stands in for Studio in exactly the points the sitting is meant to verify (shared `_G`, chunk names, `MessageOut`). A green harness therefore proves that the probe is consistent with Mint as built, and that the probe notices when those points do not hold; it does not prove that they hold.
 
 ## R9 M6 Wrap-up
-- [ ] (sub-checklist written when M5 is done)
+- [x] M6.1 One full gate (`scripts/check-all.sh`) exits 0 on the committed tree; the panic allowlist is unchanged.
+- [x] M6.2 "Round 9 Deferred / simplified" below is complete; the plan's own section points to it.
+- [x] M6.3 CI green on the head of pull request 12.
+- [x] M6.4 Resume point "Round 9 closed; Studio sitting unrun by owner". The pull request is not merged.
+
+### R9 M6 note
+
+**The gate.** `scripts/check-all.sh` on commit `ac9dcd3` (the M5 commit, the last one that changes anything but documents), in a separate worktree with its own target directory: exit 0, "All enabled checks passed". Cargo tests in that run: 752 passed, 0 failed, 9 ignored (the 9 need the real luau-lsp or Rojo; the gate runs them in separate steps, which passed). All 20 Zed checks passed. `check-r9-errors`, `check-r9-entry`, `check-r9-lints` and `check-r9-studio` are part of it. This one run is the gate for M2.6, M3.5, M4.4, M5.4 and M6.1.
+
+**Gates before it, all on this branch:**
+
+| Commit | Milestone | Result | Cause |
+|---|---|---|---|
+| `fbbcc6e`, then `31c1696` | M1 | passed in two parts: the run on `fbbcc6e` stopped at the snapshot check; after the snapshot was rewritten (`31c1696`) the rest of the script ran to the end | the snapshot held the hashes from before M1.2 |
+| `cdf6e12` | M2 | exit 1, last step | `check-r8-arena.sh`: the facts statement indexed `_G`, which the arena stand-in does not provide. Fixed in M3 |
+| `ba324d1` | M3 | exit 1 | `check-pool.sh`: a fixture loader did not know `Explain`. Fixed in `e554141` |
+| `dd3a639` | M4 | exit 1, before the scripts | Zed document check: counts in `docs/ZED.md` stale after four new `.mint` files. Fixed in `ac9dcd3` |
+| `ac9dcd3` | M2 to M6 | exit 0 | |
+
+Between the last two, every script of the gate was run on the working tree by hand (51 scripts and the Lune test runner, all exit 0 except the snapshot check, which was then rewritten for the new example).
+
+**Panic allowlist.** `data/panic-allowlist.json` is unchanged against `main`: 105 invariant sites, 8 assertions. One invariant moved inside `body/replication.rs` (the fix of the panic described in the M4 note); the count per file is the same.
+
+**CI.** All four jobs passed on `ac9dcd3` (Rust on Linux and on Windows, catalog and extension, Zed extension). The commits after it change documents only.
+
+**Not merged.** Pull request 12 stays open for the owner, who runs the gate and the Studio sitting first.
 
 ## Round 9 Deferred / simplified
 
@@ -434,6 +459,16 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 - **The examples are not made strict (M1).** Under `typeStrict = true`, `examples/arena` reports 8 type errors in `src/PlayerPositions.mint` and `src/ClientEffect.mint` (listed in the M1 note). They are real strict-mode findings in example code. Fixing them changes example sources that the snapshot manifest, the arena goldens and the Studio probes are built on, which is outside this round; the examples keep `typeStrict` off, and the key is documented as opt-in.
 - **`MINT1216` is lexical (M1).** It does not follow calls and does not look at field initializers or aliases; a read in a method that only runs after readiness is reported. Certainty `possible` says so. A flow-sensitive version would need the call graph of the client code, which Mint does not build.
 - **Row 3 of the nil table stays uncaught statically (M1).** A `has` field used after `Destroy` has a non-optional type by design; no lint was added because Mint cannot know from declarations when `Destroy` has run. The debug runtime check (R2) remains the only report.
+- **Three of the gates failed, so M2 and M3 did not each have a green gate of their own.** The gate on the M2 commit (`cdf6e12`) failed in `check-r8-arena.sh` (the facts statement indexed a `_G` that the arena stand-in does not have). The gate on the M3 commit (`ba324d1`) failed in `check-pool.sh` (a fixture loader did not know the new `Explain` module). The first gate on the M4 commit (`dd3a639`) failed in the Zed document check (the counts in `docs/ZED.md` were stale after four new `.mint` files). Each cause was fixed in the next commit and is described in the note of that milestone. M2.6, M3.5 and the M4 boxes were ticked by the first gate that passed, which ran on a later commit. The plan asked for one gate per milestone; what was delivered is one green gate over M2 to M5 together.
+- **Not every error is explained (M3).** A report appears only where Mint already caught the error: scheduler handlers, start phases, System startup and shutdown, `@remote` handlers, `@bind` views. `_init`, field initializers, `_ready`, signal handlers, service events, timers, `_destroy` and cleanup tasks are not caught and print what the engine prints. Wrapping them would change when and in which thread an error surfaces, which M0.2 measured and the plan did not ask for. `docs/LANGUAGE.md` lists both sets.
+- **Possible causes come from a fixed set of facts (M2).** Optional fields, `cast`, `getById`, `FindFirst...`, replicated System fields, fields without an initial value, pooled classes, optional or untyped parameters. A nil that comes from anywhere else gets "no hints". Two causes from the first draft were removed because no test could make them occur (M2 note).
+- **Four runtime lints are tested only as written (M4).** `MINT2105`, `MINT2110`, `MINT2111` and `MINT2112` use the same call as the ten that are tested at every level; no test sets a level for them. Reaching them needs a client that reads before readiness, a System that never finishes starting, a shutdown that times out and a missing folder under a real `WaitForChild`.
+- **Runtime lint levels reach generated code by rewriting text (M4, D164).** Two reports are written by the code generator and rewritten afterwards per level. The match is exact (`then warn("<message><identifier>")`); the alternative, passing the levels through the generator, touches about a dozen call sites and was not done.
+- **The mutation controls of M4 were run by hand.** Ten mutations of the runtime were each caught by a test; they are listed in the M4 note and are not kept as a script, so nothing reruns them.
+- **A compiler panic older than this round was fixed, and its three sibling sites were not audited (M4).** The mutation test found a panic in the replica-write check on a body that is not Luau. That call site now reports the syntax error. The same invariant text exists in three other functions that are called after the body has been parsed; they were left as they are.
+- **The Studio sitting covers a part of the round, and none of it has been run (M5).** In Studio: `MINT2001`, the two lints `MINT2101` and `MINT2102`, facts in `_G`, the cost of a frame handler. Not in Studio: `MINT2002` to `MINT2006`, the other twelve runtime lints, anything on a client. The assumptions the sitting is meant to check are in `docs/STUDIO_TODO.md`; until the owner runs it, every statement about Studio in this round is unverified.
+- **Four of the eight Studio questions of M0.5 are not asked in the sitting (M5).** M0.5 said each would become a probe or a paste-back line. Questions 1, 3 and 7 did, and 2 and 6 in part (one message text; the scheduler but not the remote handler). Questions 4, 5 and 8 (errors Mint does not catch, errors Mint raises again, the engine's own texts) did not: they are about what the engine prints for errors that Round 9 does not touch, and each needs its own way to break the place. `docs/STUDIO_TODO.md` has the table.
+- **All timings are from Lune on the build sandbox (M2, M3, M5).** 2 CPUs, other jobs running. They are given to compare debug with release on one machine, not as figures for a game.
 - **A Round 7 LSP test failed once and was not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once in eight runs during M3 (the log line "not inside a Mint project" had not arrived when the test looked). Not caused by this round as far as can be told: nothing here touches `mint lsp`. Not fixed, because the cause was not found; a rerun passes.
 
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)

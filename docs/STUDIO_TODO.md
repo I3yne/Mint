@@ -52,6 +52,19 @@ S70 has no threshold. Compare `per_object_ns` of the two files on the same machi
 | `getfenv().warn` inside `Mint/Explain` is the engine's `warn` | S71 prints `kind=MessageWarning`; `kind=MessageOutput` means the fallback to `print` was taken | runtime-lint lines are white instead of orange; nothing is lost |
 | handlers of the same rank run in name order inside one Heartbeat | S70 `PARTIAL reason=handler-order` | only the measurement is affected |
 
+**The eight questions of the M0 spike (`docs/PROGRESS.md`, "M0.5") and where each went:**
+
+| # | Question | In this sitting |
+|---|---|---|
+| 1 | chunk name in front of an error, and `debug.info(1, "s")` | S66, S67 |
+| 2 | are the VM's message texts the ones from Lune | S67, for one text (`attempt to index nil with '<key>'`); the others are not asked |
+| 3 | how a `warn` of several lines looks in Output | paste-back: S67 prints `lines=1` when the report arrived as one entry; the pasted Output shows whether the indentation is kept and whether anything is cut |
+| 4 | errors Mint does not catch (`_ready`, signal handlers, timers): are any lost | not asked; open |
+| 5 | an error Mint catches and raises again: what Output shows | not asked; open |
+| 6 | release: the scheduler line unchanged; a remote handler error prints nothing | S67 and S68 for the scheduler; the remote half needs a client and is not asked |
+| 7 | debug overhead when nothing fails, idle against loaded | S70, both files |
+| 8 | texts of errors the engine itself raises | not asked; open. The pasted Output of S67 is the only engine text collected |
+
 Not covered by this sitting, and unrun: `MINT2002` to `MINT2006` (start phases, System startup and shutdown, `@remote` handlers, `@bind` views), the runtime lints other than `MINT2101` and `MINT2102`, and anything on a client. They pass in Lune (`scripts/check-r9-entry.sh`, `scripts/check-r9-lints.sh`, `tests/runtime`).
 
 **Paste back:** the Studio version; for each file the Output from `EXPLAIN PROBE build=` to `PROBE done`; any red line; if a probe fails, the whole Output of that run.
