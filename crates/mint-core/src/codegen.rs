@@ -358,7 +358,7 @@ fn known_globals_for(replicated: bool) -> std::borrow::Cow<'static, [String]> {
     )
 }
 
-fn known_globals() -> &'static Vec<String> {
+pub(crate) fn known_globals() -> &'static Vec<String> {
     static GLOBALS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     GLOBALS.get_or_init(|| {
         let data: serde_json::Value =
@@ -3451,7 +3451,11 @@ pub fn compile_project(
         "function {name}.new({decl}): {name}\n{initialization}"
     ));
     if binding_target.is_some() {
-        out.push_str("    self.target = __mint_target\n");
+        // The `;` matters: the next generated statement may start with `(`
+        // (`(self :: any).__creationTrace = ...`), and Luau reads
+        // `__mint_target` followed by `(` on the next line as a call
+        // ("Ambiguous syntax").
+        out.push_str("    self.target = __mint_target;\n");
     }
     if has_components {
         out.push_str(&format!("    __mint_Mint.componentFields({name}, self)\n"));
@@ -3768,6 +3772,14 @@ mod tests {
         assert!(
             output.find("self.target = __mint_target").unwrap()
                 < output.find("self:_init()").unwrap()
+        );
+        // The assignment ends in `;`. In a debug build the next statement is
+        // `(self :: any).__creationTrace = ...`, and without the `;` Luau
+        // reads the two lines as one call ("Ambiguous syntax"): found by
+        // the "Bind replica" snippet in Round 8, with the real luau-lsp.
+        assert!(
+            output.contains("    self.target = __mint_target;\n"),
+            "{output}"
         );
         for statement in [
             "target = nil",

@@ -26,13 +26,13 @@ const STRUCT: u8 = 23;
 const EVENT: u8 = 24;
 
 /// A position in an open document: 1-based line and scalar column.
-struct At {
-    root: PathBuf,
-    path: PathBuf,
+pub(super) struct At {
+    pub(super) root: PathBuf,
+    pub(super) path: PathBuf,
     /// The document's text as the compiler reads it.
-    text: String,
-    line: usize,
-    column: usize,
+    pub(super) text: String,
+    pub(super) line: usize,
+    pub(super) column: usize,
 }
 
 /// One class of the project: where it is, what it declares, and the text
@@ -167,7 +167,7 @@ fn class_line(text: &str) -> usize {
 }
 
 impl Server {
-    fn at(&self, params: &Value) -> Option<At> {
+    pub(super) fn at(&self, params: &Value) -> Option<At> {
         let uri = params["textDocument"]["uri"].as_str()?;
         let document = self.documents.get(uri)?;
         let root = document.root.clone()?;
@@ -565,6 +565,7 @@ impl Server {
         for project in self.projects.values_mut() {
             cancelled |= project.luau.cancel(id);
         }
+        cancelled |= self.body_cancel(id);
         if cancelled {
             self.send(&rpc::error(id, rpc::REQUEST_CANCELLED, "cancelled"));
         }
@@ -594,6 +595,7 @@ impl Server {
             true
         };
         match pending.kind {
+            Kind::Hints(span) => self.hints_answer(root, pending, span, &result, luau_encoding),
             Kind::Hover => {
                 if result.is_null() || result.get("contents").is_none() {
                     return Value::Null;

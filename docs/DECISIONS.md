@@ -1909,3 +1909,86 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 - Negative control: with `KEPT_WITHOUT_DOCUMENTS = 0` (the old behaviour) 8 of the 11 tests in `lsp_step3.rs` fail, and `scripts/zed-sitting.py expect` prints the paused entry for step 3 with the real luau-lsp.
 - Verified in Zed 1.29.3, Linux, by the owner (reported 2026-11-27): step 3 shows the type error, step 4 the entry. Not recorded: the messages Zed sends (the trace produced no file on the owner's machine). Read, not seen: Zed's source (1.29.3) keeps the server running when the last buffer closes, but stops a server that no open buffer uses when the settings change or a manifest file changes (`refresh_server_tree`). If that happens between the close and the reopen, step 3 is step 4. The trace (`docs/LSP.md`, "Trace") shows it as a second `trace started by` line.
 - How to flip: set `KEPT_WITHOUT_DOCUMENTS` to 0.
+
+## D153: Completion in a function body: compile a marked copy, ask a second luau-lsp (Round 8)
+
+**Question.** Completion is asked for while a line is being typed. `player.` does not compile, a half-typed name is an unknown name (MINT0320), and while Mint reports an error nothing is generated, so luau-lsp has no text for the line (the reason completion was left out in Round 6, D139). The plan names three ways: (a) reuse the last compiled text and patch the current line, (b) ask luau-lsp only after a compile, (c) Mint's own completion only.
+
+**Choice.** (a), with the patch made by the compiler. For a completion request inside a function body the server builds a copy of the buffer in which the word at the cursor is replaced by a marker name (`__mint_cursor__` as a member after `.` or `:`, `math.__mint_cursor__` where a free name stands), followed by a short repair (`()`; closing brackets the line lacks; `then end` or `do end` after an `if`, `while` or `for` that has none). The copy is compiled by the project's compiler thread. If it compiles, the marker stands once in the generated module, on the cursor's line; it is taken out again together with the repair, and the word the author typed is put back. That text goes to a second luau-lsp process, which only answers completion and signature help, and the request is asked at the marker's place. If no copy compiles, luau-lsp is not asked and the answer has no items from it. Mint's own completion (M2) covers declarations and needs no compile.
+
+**Reason.** Measured (`docs/PROGRESS.md`, "R8 M0 spike note"): luau-lsp 1.70.1 answers on incomplete Luau (`self.position.`, `if x.` without `then`) with the right members. The source line copied into the generated text gives 0 items for a field (`position.`) and 159 wrong items for a field named like a Roblox global (`workspace.`), because only the compiler knows that a bare field is `self.field`. (b) answers in none of the cases completion is for. The marker makes the cursor's generated position exact without the source map. A second process, because the marked text belongs to no check: in the process that reports diagnostics it would produce diagnostics for text nobody wrote, in this file and in its dependents, and take away the compiled text that hover answers from.
+
+**Cost.** One more luau-lsp per project once completion in a body was asked for (143 MB on the arena example), and one to three compiles per request (about 45 ms each on a 30-class project). While another file has an error, no copy compiles and bodies get no luau-lsp completion.
+
+**How to flip.** `"bodyCompletion": false` in `initializationOptions` switches the second process off. To use one process instead, give the marked text to `Project::luau` and hold back every `publishDiagnostics` until the next check has been given to it (`crates/mint-cli/src/lsp/complete.rs` names the place).
+
+## D154: What is kept from luau-lsp's completion items (Round 8)
+
+**Question.** luau-lsp's items are about the generated module. Which of them may be shown in a `.mint` file?
+
+**Choice.** An item is dropped when its label starts with `__` (every name Mint generates does: `__mint_Pool`, `__rmark`, `__rold1`), when it has `additionalTextEdits` (automatic imports: they edit the top of the generated file, which has no place in the source; they are also switched off with `completion.imports.enabled: false`), or when it has a `textEdit` whose range is not on the cursor's line with identical text between it and the cursor. `command` and `data` are removed from the items that stay (the command is a VS Code command; luau-lsp has no resolve). Everything else is passed on as it is, including snippets in `insertText`.
+
+**Reason.** The honesty rule of the plan: an edit is applied only where its place in the source is certain. An item without a `textEdit` replaces the word at the cursor in the editor, and that word is the same in both texts by construction.
+
+**How to flip.** The filter is one function, `keep_item` in `crates/mint-cli/src/lsp/complete.rs`.
+
+
+## D155: Signature help goes through the same probe; the label stays Luau's (Round 8)
+
+**Question.** Is signature help part of Round 8, and in whose words is the signature shown?
+
+**Choice.** It is done in M3. `textDocument/signatureHelp` uses the probe of D153 (a marked copy of the buffer, the call found in the generated text) and passes luau-lsp's answer on unchanged; `signatures: []` becomes `null`. A method shows `self` as its first parameter: `function self:Heal(self: Hero, amount: number): ()`.
+
+**Reason.** The answer holds no position of the generated module, so nothing needs mapping, and the probe existed. Rewriting the label into Mint's words would need a parser for luau-lsp's text.
+
+**How to flip.** `Server::signature_help` in `crates/mint-cli/src/lsp/complete.rs`; the capability is announced in `server.rs` only when `luauLsp` and `bodyCompletion` are on.
+
+## D156: The second luau-lsp process is killed, not shut down (Round 8)
+
+**Question.** How does the process that answers completion and signature help end?
+
+**Choice.** It is killed when the server stops or its project is let go. Requests that wait are answered first, with Mint's own items or `null`, before the `shutdown` response.
+
+**Reason.** It holds nothing worth saving: it only reads copies of buffers. A `shutdown` and `exit` exchange would add a wait to every stop, and an editor that waits without limit for each request (Zed) needs the answers, not the process.
+
+**How to flip.** `Body::stop` in `crates/mint-cli/src/lsp/body.rs`.
+
+## D157: Inlay hints are luau-lsp's, placed by the map, and on by default (Round 8)
+
+**Question.** Which hints does a `.mint` file show, where, and who switches them?
+
+**Choice.** `textDocument/inlayHint` is answered from the luau-lsp process that checks types (D138). Mint's `workspace/configuration` answer switches luau-lsp's hint kinds on (all are off by default there). A hint is shown only where the same-word rule of D139 gives an exact place in the source; hints on lines Mint rewrote are dropped; a hint without kind 1 or 2 is dropped. The answer carries `position`, `label` as one string, `kind` and the padding; `textEdits`, `data`, `tooltip` and label locations are not passed on. Option `inlayHints`, a boolean, default `true`; with it off, nothing is announced and the request is answered `null`. While the buffer is not the checked text the answer is `[]`, and the editor is asked to refresh once luau-lsp has caught up, if it supports that.
+
+**Reason.** A hint in the wrong place states something false about the code, so the rule is the one diagnostics already use. On by default because the editor has its own switch (off by default in Zed) and a server that announces nothing cannot be switched on from the editor.
+
+**How to flip.** `settings()` and `place` in `crates/mint-cli/src/lsp/hints.rs`; the default in `Options::from_json` in `server.rs`.
+
+## D158: The server says at start which options it got and where its trace goes (Round 8)
+
+**Question.** The owner's Zed gave no trace file and nothing said why. How can a person tell whether the editor passed the setting?
+
+**Choice.** After `initialized` the server sends one `window/logMessage` of type Info: its version and pid, `initializationOptions` exactly as received (`none` when there were none), and the state of the trace (`off`, `written to <target> (<switch>)`, or `not started: cannot open the trace file ...` with the system's reason). `zed-sitting.py prepare` keeps a trace that was on.
+
+**Reason.** The editor's log is the one place a person can read without the trace working. One line per start is no noise. The cause on the owner's machine could not be established without a Zed; this line is what names it at the next sitting.
+
+**How to flip.** The `"initialized"` arm in `crates/mint-cli/src/lsp/server.rs`; `trace::state` in `trace.rs`.
+
+## D159: `zed-sitting.py expect` works on a private copy (Round 8 follow-up)
+
+**Question.** `expect` adds broken files and switches the analyzer off for some steps. It did so in the sitting project, which Zed may have open, and an interrupted run left some of it behind. How is the project kept as it was?
+
+**Choice.** `expect` builds its own project in the temporary folder, the way `prepare` builds the sitting project, runs every step there, and removes it at the end (also on Ctrl-C, on a wait that exceeds its limit, and when the terminal is closed). It takes the sitting directory only to print its state afterwards. Every wait has a limit and says what it waited for.
+
+**Reason.** Restoring with `try`/`finally` covers an interrupt and not a kill, and a restore still changes files under an open editor twice. A copy the editor never opens needs no restore. The expected answers do not depend on the directory.
+
+**How to flip.** `expect` and `make_project` in `scripts/zed-sitting.py`; the limits are `SETTLE_LIMIT` and `REQUEST_LIMIT` (environment `MINT_SITTING_SETTLE_LIMIT`, `MINT_SITTING_REQUEST_LIMIT`).
+
+## D160: luau-lsp is killed before its pipe is closed (Round 8 follow-up)
+
+**Question.** The owner's Zed log had `terminate called without an active exception` from luau-lsp. luau-lsp prints it and aborts when its input ends without a `shutdown`. Mint kills luau-lsp without a `shutdown` in several places (a changed program or flag, a start that takes too long, the second process, D156). Does that produce the line?
+
+**Choice.** `kill()` in `luau.rs` and `body.rs` kills the process, waits for it, and closes the pipe last. It used to close the pipe first. Nothing else is changed: the places that kill still do not ask first, and Mint does not handle being killed itself.
+
+**Reason.** With the pipe closed first, luau-lsp could read the end of its input before the kill arrived. That was not seen in 65 restarts, so it is a window closed, not a bug reproduced. The line appears for certain when `mint lsp` itself is killed (measured); stopping the children then needs a signal handler or a parent-death signal, which the standard library does not have (D135). A `shutdown` exchange before each kill would add a wait of up to 300 ms to every restart and to every stop of the second process (D156).
+
+**How to flip.** `kill` in `crates/mint-cli/src/lsp/luau.rs` and `crates/mint-cli/src/lsp/body.rs`.

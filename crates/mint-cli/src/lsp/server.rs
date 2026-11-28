@@ -41,6 +41,10 @@ pub struct Options {
     pub build_on_save: bool,
     /// Start luau-lsp for type checking, hover and go-to-definition.
     pub luau: bool,
+    /// Ask a second luau-lsp for completion inside function bodies (D153).
+    pub body_completion: bool,
+    /// Answer inlay hint requests with luau-lsp's hints (D157).
+    pub inlay_hints: bool,
     /// The Rojo program, for `rojo sourcemap`.
     pub rojo: String,
     /// Where to write the trace (`trace.rs`): a file path, or `stderr`.
@@ -54,6 +58,8 @@ impl Default for Options {
             on_change_all: false,
             build_on_save: false,
             luau: true,
+            body_completion: true,
+            inlay_hints: true,
             rojo: "rojo".to_owned(),
             trace: None,
         }
@@ -80,6 +86,12 @@ impl Options {
         if let Some(luau) = value.get("luauLsp").and_then(Value::as_bool) {
             options.luau = luau;
         }
+        if let Some(body) = value.get("bodyCompletion").and_then(Value::as_bool) {
+            options.body_completion = body;
+        }
+        if let Some(hints) = value.get("inlayHints").and_then(Value::as_bool) {
+            options.inlay_hints = hints;
+        }
         if let Some(rojo) = value.get("rojo").and_then(Value::as_str)
             && !rojo.is_empty()
         {
@@ -102,6 +114,19 @@ pub enum Event {
     Checked(Checked),
     /// Something from a project's luau-lsp process.
     Luau(PathBuf, super::luau::Event),
+    /// A project's compiler thread finished a completion probe (D153).
+    Probed(Probed),
+    /// Something from a project's second luau-lsp process, the one that
+    /// answers completion.
+    Body(PathBuf, super::luau::Event),
+}
+
+/// What a completion probe found: the check of the first copy that
+/// compiled, what luau-lsp needs to follow it, and which copy it was.
+pub(super) struct Probed {
+    pub(super) root: PathBuf,
+    pub(super) number: u64,
+    pub(super) found: Option<(Box<Check>, super::luau::Sync, usize)>,
 }
 
 pub struct Checked {
@@ -119,8 +144,8 @@ enum Outcome {
     Panicked(String),
 }
 
-/// One unit of work for a compiler thread.
-struct Job {
+/// One check for a compiler thread.
+pub(super) struct Job {
     generation: u64,
     /// Buffers to set (`Some`) or drop (`None`) before checking.
     changes: Vec<(PathBuf, Option<String>)>,
@@ -134,6 +159,27 @@ struct Job {
     panic: bool,
     /// Prepare the check for luau-lsp, with this Rojo program.
     luau: Option<String>,
+}
+
+/// A probe for completion or signature help (D153): compile copies of one
+/// buffer in which the word at the cursor is a marker, until one compiles.
+pub(super) struct ProbeJob {
+    pub(super) number: u64,
+    /// What it is for. A newer probe replaces an older one of its kind.
+    pub(super) want: super::body::Want,
+    pub(super) path: PathBuf,
+    /// Buffers to set or drop first, as for a check.
+    pub(super) changes: Vec<(PathBuf, Option<String>)>,
+    /// The buffer as the editor has it, put back when the probe is over.
+    pub(super) buffer: String,
+    pub(super) copies: Vec<String>,
+    pub(super) cancel: Arc<AtomicBool>,
+    pub(super) rojo: String,
+}
+
+pub(super) enum Work {
+    Check(Job),
+    Probe(ProbeJob),
 }
 
 /// Where framed messages for the editor go. Shared with nothing that writes
@@ -179,7 +225,7 @@ pub(super) struct Document {
 }
 
 pub(super) struct Project {
-    jobs: Sender<Job>,
+    pub(super) jobs: Sender<Work>,
     /// Counts every change to the project's text. A result is used only if
     /// it was computed for the current generation.
     generation: u64,
@@ -192,7 +238,7 @@ pub(super) struct Project {
     save: bool,
     build: bool,
     panic: bool,
-    pending: Vec<(PathBuf, Option<String>)>,
+    pub(super) pending: Vec<(PathBuf, Option<String>)>,
     /// Mint's diagnostics by file, as last computed.
     mint: BTreeMap<PathBuf, Vec<Value>>,
     /// The lints that wait for a save (D137), by file, from the last check of
@@ -211,6 +257,8 @@ pub(super) struct Project {
     /// The last check that compiled: generated text and maps for navigation.
     pub(super) compiled: Option<Arc<Check>>,
     pub(super) luau: super::luau::Proxy,
+    /// The second luau-lsp, for completion inside function bodies.
+    pub(super) body: super::body::Body,
     /// When the project's last document closed; `None` while one is open.
     idle_since: Option<Instant>,
 }
@@ -222,7 +270,14 @@ pub struct Server {
     pub(super) encoding: Encoding,
     pub(super) options: Options,
     client: Client,
+    /// The editor takes snippets in completion items.
+    pub(super) snippets: bool,
     watch_registration: bool,
+    /// The editor takes `workspace/inlayHint/refresh`.
+    pub(super) hint_refresh: bool,
+    /// `initializationOptions` as the editor sent them, for the line logged
+    /// at start.
+    options_text: String,
     pub(super) documents: HashMap<String, Document>,
     pub(super) projects: BTreeMap<PathBuf, Project>,
     next_request: i64,
@@ -276,24 +331,113 @@ fn test_panic(method: &str) -> ! {
     panic!("requested by {method}")
 }
 
+/// Compile the copies of a probe in turn; the first that compiles is the
+/// answer. The buffer is put back whatever happens.
+fn run_probe(
+    root: &Path,
+    session: &mut Session,
+    preparer: &mut super::luau::Preparer,
+    probe: &ProbeJob,
+) -> Option<(Box<Check>, super::luau::Sync, usize)> {
+    let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        for (index, copy) in probe.copies.iter().enumerate() {
+            if probe.cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            session.set_overlay(&probe.path, copy);
+            match session.check(Some(probe.cancel.clone())) {
+                Ok(check) if !check.failed => return Some((check, index)),
+                Ok(_) => {}
+                // Cancelled.
+                Err(_) => return None,
+            }
+        }
+        None
+    }))
+    .unwrap_or(None);
+    session.set_overlay(&probe.path, &probe.buffer);
+    let (check, index) = found?;
+    let sync = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        preparer.prepare(root, &check, &probe.rojo)
+    }))
+    .unwrap_or(None)?;
+    Some((Box::new(check), sync, index))
+}
+
 /// The compiler thread of one project: it owns the `Session`.
-fn compiler(root: PathBuf, jobs: Receiver<Job>, events: SyncSender<Event>) {
+fn compiler(root: PathBuf, jobs: Receiver<Work>, events: SyncSender<Event>) {
     let mut session = Session::new(&root, BuildTarget::Roblox, None);
     let mut preparer = super::luau::Preparer::default();
-    while let Ok(mut job) = jobs.recv() {
-        // Only the newest job matters, but every job's buffers do.
-        loop {
-            for (path, text) in job.changes.drain(..) {
+    // The second luau-lsp is told about the sourcemap by itself, so what it
+    // has seen of it is kept apart from the first one's.
+    let mut probe_preparer = super::luau::Preparer::default();
+    while let Ok(first) = jobs.recv() {
+        // Only the newest check and the newest probe of each kind matter,
+        // but every job's buffers do.
+        let mut job: Option<Job> = None;
+        // One probe of each kind (completion, signature help).
+        let mut probes: Vec<ProbeJob> = Vec::new();
+        let mut stale: Vec<u64> = Vec::new();
+        let mut next = Some(first);
+        while let Some(work) = next {
+            let (changes, asked) = match work {
+                Work::Check(mut check) => {
+                    let changes = std::mem::take(&mut check.changes);
+                    job = Some(check);
+                    (changes, None)
+                }
+                // Its own buffers are part of what it is about.
+                Work::Probe(mut asked) => (std::mem::take(&mut asked.changes), Some(asked)),
+            };
+            for (path, text) in changes {
+                // The buffer a waiting probe is about has changed: its
+                // answer would be about text that is gone.
+                probes.retain(|older| {
+                    let same = older.path == path;
+                    if same {
+                        stale.push(older.number);
+                    }
+                    !same
+                });
                 match text {
                     Some(text) => session.set_overlay(&path, &text),
                     None => session.clear_overlay(&path),
                 }
             }
-            match jobs.try_recv() {
-                Ok(next) => job = next,
-                Err(_) => break,
+            if let Some(asked) = asked {
+                probes.retain(|older| {
+                    let same = older.want == asked.want;
+                    if same {
+                        stale.push(older.number);
+                    }
+                    !same
+                });
+                probes.push(asked);
+            }
+            next = jobs.try_recv().ok();
+        }
+        for number in stale {
+            let _ = events.send(Event::Probed(Probed {
+                root: root.clone(),
+                number,
+                found: None,
+            }));
+        }
+        // The probe first: somebody is waiting for a menu.
+        for probe in probes {
+            let found = run_probe(&root, &mut session, &mut probe_preparer, &probe);
+            let sent = events.send(Event::Probed(Probed {
+                root: root.clone(),
+                number: probe.number,
+                found,
+            }));
+            if sent.is_err() {
+                return;
             }
         }
+        let Some(job) = job else {
+            continue;
+        };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if job.panic {
                 test_panic("mint/debug/panicInCheck");
@@ -352,7 +496,10 @@ impl Server {
             encoding: Encoding::Utf16,
             options: Options::default(),
             client: Client::default(),
+            snippets: false,
             watch_registration: false,
+            hint_refresh: false,
+            options_text: String::new(),
             documents: HashMap::new(),
             projects: BTreeMap::new(),
             next_request: 0,
@@ -407,6 +554,7 @@ impl Server {
             .values()
             .filter_map(|project| project.deadline)
             .chain(self.projects.values().filter_map(|p| p.luau.deadline()))
+            .chain(self.projects.values().filter_map(|p| p.body.deadline()))
             .min()
     }
 
@@ -422,6 +570,34 @@ impl Server {
                         LOG_ERROR,
                         &format!(
                             "internal error while publishing: {}",
+                            panic_text(payload.as_ref())
+                        ),
+                    );
+                }
+            }
+            Event::Probed(probed) => {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    self.body_probed(probed)
+                }));
+                if let Err(payload) = outcome {
+                    self.log(
+                        LOG_ERROR,
+                        &format!(
+                            "internal error in completion: {}",
+                            panic_text(payload.as_ref())
+                        ),
+                    );
+                }
+            }
+            Event::Body(root, event) => {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    self.body_event(&root, event)
+                }));
+                if let Err(payload) = outcome {
+                    self.log(
+                        LOG_ERROR,
+                        &format!(
+                            "internal error in completion: {}",
                             panic_text(payload.as_ref())
                         ),
                     );
@@ -502,8 +678,9 @@ impl Server {
                     );
                 }
             }
-            // Answers to the two requests this server sends
-            // (`client/registerCapability`); nothing depends on them.
+            // Answers to the requests this server sends
+            // (`client/registerCapability`, `workspace/inlayHint/refresh`);
+            // nothing depends on them.
             Ok(Message::Response { .. }) => {}
         }
     }
@@ -531,10 +708,15 @@ impl Server {
             (Lifecycle::Running, "shutdown") => {
                 trace!("shutdown");
                 self.lifecycle = Lifecycle::ShuttingDown;
+                let mut unanswered: Vec<Value> = Vec::new();
                 for project in self.projects.values_mut() {
                     project.cancel.store(true, Ordering::Relaxed);
                     project.deadline = None;
                     project.luau.stop();
+                    unanswered.extend(project.body.stop());
+                }
+                for answer in unanswered {
+                    self.send(&answer);
                 }
                 Some(rpc::response(id, Value::Null))
             }
@@ -543,6 +725,9 @@ impl Server {
             }
             (Lifecycle::Running, "textDocument/definition") => self.definition(id, params),
             (Lifecycle::Running, "textDocument/hover") => self.hover(id, params),
+            (Lifecycle::Running, "textDocument/completion") => self.completion(id, params),
+            (Lifecycle::Running, "textDocument/signatureHelp") => self.signature_help(id, params),
+            (Lifecycle::Running, "textDocument/inlayHint") => self.inlay_hints(id, params),
             (Lifecycle::Running, "mint/debug/panic") if self.test_hooks => {
                 test_panic("mint/debug/panic")
             }
@@ -584,6 +769,8 @@ impl Server {
                 "lastFailed": project.last.as_ref().map(|check| check.failed),
                 "documents": self.open_in(root),
                 "luau": project.luau.state(),
+                "body": project.body.state(),
+                "hints": project.luau.hints_state(),
             })).collect::<Vec<_>>(),
         })
     }
@@ -599,7 +786,14 @@ impl Server {
             capabilities["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"]
                 .as_bool()
                 .unwrap_or(false);
+        self.hint_refresh = capabilities["workspace"]["inlayHint"]["refreshSupport"]
+            .as_bool()
+            .unwrap_or(false);
         self.options = Options::from_json(params.get("initializationOptions"));
+        self.options_text = params
+            .get("initializationOptions")
+            .filter(|options| !options.is_null())
+            .map_or_else(|| "none".to_owned(), Value::to_string);
         if let Some(target) = &self.options.trace {
             trace::start(target, "initializationOptions.trace");
         }
@@ -614,21 +808,45 @@ impl Server {
                 .map_or_else(|| "none".to_owned(), Value::to_string),
         );
         self.lifecycle = Lifecycle::Running;
+        self.snippets =
+            capabilities["textDocument"]["completion"]["completionItem"]["snippetSupport"]
+                .as_bool()
+                .unwrap_or(false);
+        let in_bodies = self.options.luau && self.options.body_completion;
+        let triggers = if in_bodies {
+            json!(["@", ".", ":"])
+        } else {
+            json!(["@"])
+        };
+        let mut capabilities = json!({
+            "positionEncoding": self.encoding.name(),
+            "textDocumentSync": {
+                "openClose": true,
+                // 2 = incremental
+                "change": 2,
+                "save": {"includeText": false},
+            },
+            "hoverProvider": true,
+            "definitionProvider": true,
+            "documentSymbolProvider": true,
+            // `@` starts an annotation; `.` and `:` start a member
+            // in a function body, which luau-lsp is asked about.
+            // Everything else starts with a letter, where editors
+            // ask by themselves.
+            "completionProvider": {"triggerCharacters": triggers},
+        });
+        if in_bodies {
+            // Answered by luau-lsp alone: not announced without it.
+            capabilities["signatureHelpProvider"] = json!({"triggerCharacters": ["(", ","]});
+        }
+        if self.options.luau && self.options.inlay_hints {
+            // luau-lsp's hints, placed in the `.mint` file (`hints.rs`).
+            capabilities["inlayHintProvider"] = json!(true);
+        }
         rpc::response(
             id,
             json!({
-                "capabilities": {
-                    "positionEncoding": self.encoding.name(),
-                    "textDocumentSync": {
-                        "openClose": true,
-                        // 2 = incremental
-                        "change": 2,
-                        "save": {"includeText": false},
-                    },
-                    "hoverProvider": true,
-                    "definitionProvider": true,
-                    "documentSymbolProvider": true,
-                },
+                "capabilities": capabilities,
                 "serverInfo": {"name": "mint", "version": env!("CARGO_PKG_VERSION")},
             }),
         )
@@ -646,6 +864,20 @@ impl Server {
         }
         match method {
             "initialized" => {
+                // One line for the editor's log, so that a person can see
+                // there which program runs, whether the editor passed its
+                // settings on, and where the trace is. Not through `log`:
+                // that keeps information out of the editor's log.
+                self.send(&rpc::notification(
+                    "window/logMessage",
+                    json!({"type": LOG_INFO, "message": format!(
+                        "mint lsp {} started, pid {}. initializationOptions: {}. Trace: {}.",
+                        env!("CARGO_PKG_VERSION"),
+                        std::process::id(),
+                        self.options_text,
+                        trace::state(),
+                    )}),
+                ));
                 trace!(
                     "initialized: {}",
                     if self.watch_registration {
@@ -757,6 +989,7 @@ impl Server {
                     last: None,
                     compiled: None,
                     luau: super::luau::Proxy::new(root),
+                    body: super::body::Body::new(root),
                     idle_since: None,
                 }
             })
@@ -805,12 +1038,13 @@ impl Server {
             };
             // A send fails only if the compiler thread is gone; the next
             // event for the project reports that.
-            project.in_flight = project.jobs.send(job).is_ok();
+            project.in_flight = project.jobs.send(Work::Check(job)).is_ok();
             project.stats[0] += 1;
         }
         let roots: Vec<PathBuf> = self.projects.keys().cloned().collect();
         for root in roots {
             self.luau_tick(&root);
+            self.body_tick(&root);
         }
         self.answer_settled();
     }
@@ -820,10 +1054,12 @@ impl Server {
         if self.settle.is_empty() {
             return;
         }
-        let busy = self
-            .projects
-            .values()
-            .any(|project| project.deadline.is_some() || project.in_flight || project.luau.busy());
+        let busy = self.projects.values().any(|project| {
+            project.deadline.is_some()
+                || project.in_flight
+                || project.luau.busy()
+                || project.body.busy()
+        });
         if !busy {
             for id in std::mem::take(&mut self.settle) {
                 self.send(&rpc::response(&id, Value::Null));
@@ -836,6 +1072,8 @@ impl Server {
         for project in self.projects.values_mut() {
             project.cancel.store(true, Ordering::Relaxed);
             project.luau.stop();
+            // The editor is gone or going: nobody reads the answer.
+            let _ = project.body.stop();
         }
         code
     }
@@ -1065,6 +1303,9 @@ impl Server {
                 );
                 project.cancel.store(true, Ordering::Relaxed);
                 project.luau.stop();
+                for answer in project.body.stop() {
+                    self.send(&answer);
+                }
                 for path in project.published.keys() {
                     self.publish(path, Vec::new());
                 }

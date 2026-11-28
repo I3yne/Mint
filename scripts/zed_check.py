@@ -31,6 +31,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -811,7 +812,7 @@ INDENT_KINDS = ["method_declaration", "handler_declaration", "if_statement", "fo
 # docs/src/extensions/{developing-extensions,languages}.md at the commit in
 # docs/ZED.md. An unknown key is a typo until it is added here on purpose.
 MANIFEST_KEYS = {"id", "name", "version", "schema_version", "authors", "description", "repository",
-                 "grammars", "language_servers", "lib"}
+                 "grammars", "language_servers", "lib", "snippets"}
 MANIFEST_REQUIRED = ["id", "name", "version", "schema_version", "authors", "description", "repository"]
 GRAMMAR_KEYS = {"repository", "rev", "path"}
 LANGUAGE_SERVER_KEYS = {"name", "languages", "language_ids"}
@@ -927,6 +928,25 @@ def check_manifest() -> str:
             elif line.startswith(b"  "):
                 spaces += 1
     need(config.get("hard_tabs", False) == (tabs > spaces), f"config.toml: hard_tabs must follow the repository's files ({tabs} tab-indented lines, {spaces} space-indented)")
+
+    # Snippets (ExtensionSnippets in crates/extension/src/extension_manifest.rs: one path or a list).
+    # Zed takes the language from the file's name: `<language name in lower case>.json`.
+    # The bodies are tested by crates/mint-cli/tests/zed_snippets.rs.
+    snippets = manifest.get("snippets")
+    need(snippets == ["./snippets/mint.json"], 'extension.toml: snippets must be ["./snippets/mint.json"]')
+    for entry in snippets if isinstance(snippets, list) else []:
+        path = ZED / entry
+        need(path.is_file(), f"extension.toml: the snippet file {entry} does not exist")
+        need(path.stem == str(config.get("name", "")).lower(),
+             f"{entry}: Zed reads it for the language `{path.stem}`; config.toml names `{config.get('name')}`")
+        if path.is_file():
+            try:
+                entries = json.loads(path.read_text(encoding="utf-8"))
+                need(isinstance(entries, dict) and bool(entries), f"{entry}: must be a non-empty JSON object")
+            except json.JSONDecodeError as error:
+                need(False, f"{entry}: not JSON ({error})")
+    on_disk = sorted(str(path.relative_to(ZED)) for path in (ZED / "snippets").glob("*")) if (ZED / "snippets").is_dir() else []
+    need(on_disk == ["snippets/mint.json"], f"zed/snippets holds {on_disk}; only snippets/mint.json is listed in extension.toml")
 
     # The Rust side and the manifest agree.
     cargo = tomllib.loads((ZED / "Cargo.toml").read_text(encoding="utf-8"))
@@ -1328,6 +1348,28 @@ def check_sitting_trace() -> str:
             if at != len(wanted):
                 raise Failure(f"`mint lsp`, started with the options of {settings}, did not write the expected trace to {trace} "
                               f"(missing from {wanted[at]!r} on):\n" + "\n".join(lines))
+            # What a person reads in Zed's log (`dev: open language server logs`) when no file appears.
+            said = ran.stdout.decode("utf-8", "replace")
+            start = f"initializationOptions: {json.dumps(options, separators=(',', ':'))}. Trace: written to {trace} (initializationOptions.trace)."
+            if "window/logMessage" not in said or json.dumps(start)[1:-1] not in said:
+                raise Failure(f"`mint lsp` did not log at start which options it got and where the trace goes; expected {start!r} in:\n{said}")
+
+            # `prepare` replaces the project; the trace must stay on over it.
+            sitting = scratch / "sitting-project"
+
+            def sit(*words: str) -> str:
+                done = subprocess.run([sys.executable, str(script), *words, str(sitting)], capture_output=True, text=True,
+                                      env=dict(env, MINT_BIN=mint), timeout=300)
+                if done.returncode != 0 or "Traceback" in done.stdout + done.stderr:
+                    raise Failure(f"`zed-sitting.py {' '.join(words)}`: exit {done.returncode}:\n{done.stdout}{done.stderr}")
+                return done.stdout
+            if "trace: off" not in sit("prepare"):
+                raise Failure("`zed-sitting.py prepare` does not say that the trace is off")
+            sit("trace", "on")
+            kept = sitting / ".zed" / "settings.json"
+            before = kept.read_text(encoding="utf-8")
+            if "trace: on" not in sit("prepare") or not kept.is_file() or kept.read_text(encoding="utf-8") != before:
+                raise Failure("`zed-sitting.py prepare` after `trace on` lost the Zed settings that switch the trace on")
 
         run("off", 0, "removed")
         if settings.exists() or settings.parent.exists():
@@ -1342,7 +1384,171 @@ def check_sitting_trace() -> str:
     if not mint:
         return "SKIPPED: no mint binary (set MINT_BIN or build it); the settings `trace on` writes were not tried on the server"
     return (f"`zed-sitting.py trace on` sets lsp.{servers[0]}.initialization_options.trace in the project's Zed settings; "
-            "`mint lsp` started with those options wrote its trace; `trace off` removes the file; a settings file the script did not write is left alone")
+            "`mint lsp` started with those options wrote its trace and logged the options and the trace file at start; "
+            "`prepare` keeps the trace on; `trace off` removes the file; a settings file the script did not write is left alone")
+
+
+# A `mint` that never falls silent, for `check_sitting_state`: `build` succeeds,
+# `lsp` answers every request and sends a log line every 0.2 s.
+CHATTY_MINT = r"""#!/usr/bin/env python3
+import json, sys, threading, time
+if sys.argv[1:2] != ["lsp"]:
+    sys.exit(0)
+out, lock = sys.stdout.buffer, threading.Lock()
+def send(message):
+    body = json.dumps(message).encode()
+    with lock:
+        out.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        out.flush()
+def chatter():
+    while True:
+        time.sleep(0.2)
+        send({"jsonrpc": "2.0", "method": "window/logMessage", "params": {"type": 3, "message": "still busy"}})
+threading.Thread(target=chatter, daemon=True).start()
+stdin = sys.stdin.buffer
+while True:
+    length = 0
+    while True:
+        line = stdin.readline()
+        if not line:
+            sys.exit(0)
+        if line in (b"\r\n", b"\n"):
+            break
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":")[1])
+    message = json.loads(stdin.read(length))
+    if "id" in message and "method" in message:
+        result = {"capabilities": {}, "serverInfo": {"name": "mint", "version": "chatty"}} if message["method"] == "initialize" else None
+        send({"jsonrpc": "2.0", "id": message["id"], "result": result})
+"""
+
+
+def check_sitting_state() -> str:
+    """`zed-sitting.py expect` never changes the sitting project and never waits for ever; every command says what state the project is in.
+
+    The owner's `expect` was interrupted while it waited (Round 8 sitting).
+    Until then it ran in the sitting project itself, where it adds broken
+    files and switches the analyzer off for some of its steps.
+    """
+    script = ROOT / "scripts" / "zed-sitting.py"
+    mint = find_mint()
+    if not mint:
+        return "SKIPPED: no mint binary (set MINT_BIN or build it)"
+    with tempfile.TemporaryDirectory(prefix="mint-zed-state-") as scratch:
+        scratch = Path(scratch).resolve()
+        sitting = scratch / "sitting-project"
+        env = dict(os.environ, TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch), MINT_BIN=mint)
+
+        def sit(*words: str, code: int = 0, extra: dict | None = None) -> str:
+            done = subprocess.run([sys.executable, str(script), *words, str(sitting)], capture_output=True, text=True,
+                                  env=dict(env, **(extra or {})), timeout=300)
+            text = done.stdout + done.stderr
+            if done.returncode != code or "Traceback" in text:
+                raise Failure(f"`zed-sitting.py {' '.join(words)}`: exit {done.returncode} (expected {code}):\n{text}")
+            return text
+
+        def options() -> dict:
+            settings = sitting / ".zed" / "settings.json"
+            return json.loads(settings.read_text(encoding="utf-8"))["lsp"]["mint-lsp"]["initialization_options"] if settings.is_file() else {}
+
+        def tree() -> dict:
+            return {path.relative_to(sitting).as_posix(): path.read_bytes() for path in sorted(sitting.rglob("*")) if path.is_file()}
+
+        def copies() -> list:
+            return [path.name for path in scratch.iterdir() if path.name.startswith("mint-zed-expect-")]
+
+        said = sit("prepare")
+        for wanted in ("state of ", "  analyzer: ", "  src/shared: CombatState.mint, Combatant.mint, DamageRecord.mint", "  sitting files in src/shared: none"):
+            if wanted not in said:
+                raise Failure(f"`zed-sitting.py prepare` does not print {wanted!r}:\n{said}")
+        def notes(text: str) -> list:
+            """The NOTE lines of the state, apart from the one about a machine without luau-lsp."""
+            return [line for line in text.splitlines() if line.startswith("  NOTE:") and "does not exist: there is no type checking" not in line]
+        if notes(said):
+            raise Failure(f"a fresh sitting project has a NOTE in its state:\n{said}")
+
+        # Z17: the two option keys live side by side; neither command drops the other's.
+        sit("trace", "on")
+        sit("hints", "off")
+        both = options()
+        if both.get("inlayHints") is not False or "trace" not in both or len(both) != 2:
+            raise Failure(f"after `trace on` and `hints off` the options are {both}")
+        sit("trace", "on")
+        if options() != both:
+            raise Failure(f"`trace on` changed the other option: {options()}")
+        sit("prepare")
+        if options() != both:
+            raise Failure(f"`prepare` did not keep both options: {options()}")
+        sit("trace", "off")
+        if options() != {"inlayHints": False}:
+            raise Failure(f"`trace off` did not leave exactly the hints option: {options()}")
+        sit("trace", "on")
+        sit("hints", "on")
+        if list(options()) != ["trace"]:
+            raise Failure(f"`hints on` did not leave exactly the trace: {options()}")
+        sit("trace", "off")
+        if (sitting / ".zed").exists():
+            raise Failure("with both options off the settings folder is still there")
+
+        # What a step leaves switched off is named, with the command that undoes it.
+        said = sit("add", "BrokenOne")
+        if "NOTE: BrokenOne.mint is in src/shared" not in said or "remove BrokenOne" not in said:
+            raise Failure(f"`add BrokenOne` does not say that the project is left broken:\n{said}")
+        said = sit("analyzer", "off")
+        if "analyzer: /nonexistent/luau-lsp" not in said or "analyzer on" not in said:
+            raise Failure(f"`analyzer off` does not say that the analyzer is left off:\n{said}")
+        said = sit("status")
+        if len(notes(said)) != 2:
+            raise Failure(f"`status` does not name both leftovers:\n{said}")
+        sit("remove", "BrokenOne")
+        said = sit("analyzer", "on")
+        if notes(said):
+            raise Failure(f"after undoing both, the state still has a NOTE:\n{said}")
+
+        sit("add", "Round8")
+        sit("trace", "on")
+        before = tree()
+        if os.name == "nt":
+            return ("`trace on`, `hints off` and `prepare` keep each other's option; `add`, `analyzer off` and `status` name what is left switched off. "
+                    "SKIPPED on Windows: the two `expect` runs (a stand-in program and an interrupt)")
+
+        # A server that never falls silent: `expect` gives up, says what it waited for, and leaves the project alone.
+        chatty = scratch / "chatty-mint"
+        chatty.write_text(CHATTY_MINT, encoding="utf-8")
+        chatty.chmod(0o755)
+        said = sit("expect", code=3, extra={"MINT_BIN": str(chatty), "MINT_SITTING_SETTLE_LIMIT": "3"})
+        for wanted in ("GAVE UP", "waited for `mint lsp` to fall silent", "after `textDocument/didOpen`", "at step: Z01 to Z03", "window/logMessage", "state of "):
+            if wanted not in said:
+                raise Failure(f"`expect` with a server that never falls silent does not say {wanted!r}:\n{said}")
+        if tree() != before or copies():
+            raise Failure(f"`expect` that gave up changed the sitting project or left its copy behind ({copies()})")
+
+        # Ctrl-C in the middle: the same.
+        run = subprocess.Popen([sys.executable, str(script), "expect", str(sitting)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                               preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        seen = ""
+        for line in run.stderr:
+            seen += line
+            if "Z01 to Z03" in line:
+                break
+        time.sleep(2.0)
+        during = copies()
+        run.send_signal(signal.SIGINT)
+        try:
+            out, err = run.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            run.kill()
+            raise Failure("`zed-sitting.py expect` did not end within 60 s of an interrupt")
+        said = seen + err + out
+        if run.returncode != 130 or "was interrupted" not in said or "at step: Z01 to Z03" not in said or "Traceback" in said:
+            raise Failure(f"an interrupted `expect`: exit {run.returncode} (expected 130):\n{said}")
+        if len(during) != 1:
+            raise Failure(f"`expect` was not working in one private copy when it was interrupted: {during}")
+        if tree() != before or copies():
+            raise Failure(f"an interrupted `expect` changed the sitting project or left its copy behind ({copies()})")
+    return ("`trace on`, `hints off` and `prepare` keep each other's option; `add`, `analyzer off` and `status` name what is left switched off; "
+            "`expect` with a server that never falls silent gives up after its limit and says what it waited for; that run and an interrupted "
+            f"one leave all {len(before)} files of the sitting project as they were and remove their private copy")
 
 
 def check_docs() -> str:
@@ -1399,6 +1605,7 @@ CHECKS = {
     "setup-hints": check_setup_hints,
     "sitting-mint": check_sitting_mint,
     "sitting-trace": check_sitting_trace,
+    "sitting-state": check_sitting_state,
     "docs": check_docs,
 }
 COMMANDS = {"update-corpus": update_corpus, "set-rev": set_rev, "generate": generate,

@@ -102,12 +102,12 @@ mod tests {
     #[test]
     fn initialization_options_pass_through_unchanged() {
         let settings = settings(
-            r#"{ "initialization_options": { "debounceMs": 300, "onChange": "all", "buildOnSave": true, "luauLsp": false, "rojo": "/opt/rojo", "trace": "/tmp/mint-lsp-trace.log", "future": [1, 2] } }"#,
+            r#"{ "initialization_options": { "debounceMs": 300, "onChange": "all", "buildOnSave": true, "luauLsp": false, "bodyCompletion": false, "inlayHints": false, "rojo": "/opt/rojo", "trace": "/tmp/mint-lsp-trace.log", "future": [1, 2] } }"#,
         );
         let options = initialization_options(Some(&settings)).expect("an object");
         assert_eq!(
             options,
-            serde_json::json!({ "debounceMs": 300, "onChange": "all", "buildOnSave": true, "luauLsp": false, "rojo": "/opt/rojo", "trace": "/tmp/mint-lsp-trace.log", "future": [1, 2] })
+            serde_json::json!({ "debounceMs": 300, "onChange": "all", "buildOnSave": true, "luauLsp": false, "bodyCompletion": false, "inlayHints": false, "rojo": "/opt/rojo", "trace": "/tmp/mint-lsp-trace.log", "future": [1, 2] })
         );
         for key in logic::INITIALIZATION_OPTION_KEYS {
             assert!(options.get(key).is_some(), "{key} is forwarded");

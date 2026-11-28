@@ -17,7 +17,7 @@ type ViewInternal = View & { maid: __mint_Maid.Maid }
 View.__debug = true
 function View.new(__mint_target: Enemy): View
     local self = (setmetatable({ target = nil } :: any, View) :: any) :: ViewInternal
-    self.target = __mint_target
+    self.target = __mint_target;
     self.maid = __mint_Maid.new() :: any
     -- [mint:debug]
     (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)

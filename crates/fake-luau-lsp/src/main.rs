@@ -17,17 +17,60 @@
 //!   `local`, a parameter, else a member of the generated type, else the first
 //!   mention; nothing when that is the asked position itself.
 //!
+//! * completion answers with what it was asked: the item `asked: <the line up
+//!   to the cursor>`. After `.` or `:` it adds `memberOne` and `memberTwo`;
+//!   elsewhere every name after `local ` in the document, `print`, `self`,
+//!   `_G`, and the keywords `local` and `true`. Then, always, the items the
+//!   server has to judge: `__generated` (a generated name), `ImportMe` (with
+//!   `additionalTextEdits`), `EditHere` (a `textEdit` over the typed word),
+//!   `EditLine` (a `textEdit` from the start of the line), `EditElsewhere`
+//!   (a `textEdit` on line 1) and `WithCommand` (a snippet with `command`
+//!   and `data`). A document that contains `CompletionHangHere` gets no
+//!   answer; one that contains `CompletionCrashHere` ends the process.
+//!
+//! * signature help answers `asked: <the line, with `|` at the cursor>` as
+//!   the one signature when a `(` stands before the cursor on its line, and
+//!   no signature otherwise. A document that contains `CompletionHangHere`
+//!   gets no answer.
+//!
+//! * inlay hints are made from the text of the document alone, and only the
+//!   kinds that the client's answer to `workspace/configuration` switches on
+//!   under `inlayHints` (none without that answer, as in luau-lsp):
+//!   `variableTypes`: `: TypeOf_<name>` after the name of every `local`, as
+//!   label parts of which the second has a `location`, with `data`, and with
+//!   `textEdits` unless `makeInsertable` is `false`; `parameterNames` =
+//!   `"all"`: `arg:` after every `(` that follows a name and is not followed
+//!   by `)`, except in a `function` signature (when the line ends with the
+//!   `(`, the hint stands where the next line begins); `functionReturnTypes`:
+//!   `: Returns` after the `)` of every `function` parameter list;
+//!   `parameterTypes`: `: Param` after every parameter without a type of a
+//!   `function(` value. The range of the request is ignored: the hints of
+//!   the whole document are sent, which is what luau-lsp 1.70.1 does. A
+//!   document that contains `HintHangHere` gets no answer; one that contains
+//!   `HintCrashHere` ends the process.
+//!
 //! `FAKE_LUAU_LOG=<file>` records the arguments and every message received,
-//! one JSON value per line. `FAKE_LUAU_ENCODING=utf-16` makes it decline
-//! utf-8 positions, as an older luau-lsp would.
+//! one JSON value per line. A process whose client announces completion (the
+//! one `mint lsp` starts for completion in function bodies) records its
+//! messages in `<file>.completion` instead, so that a test can tell what
+//! each of the two was given. `FAKE_LUAU_ENCODING=utf-16` makes it decline
+//! utf-8 positions, as an older luau-lsp would. When the input ends and no
+//! `shutdown` came first, the log gets a line `{"end": ...}`: the real
+//! luau-lsp prints `terminate called without an active exception` there.
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 
+/// The client announced completion in `initialize`.
+static FOR_COMPLETION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn log(value: &Value) {
-    let Ok(path) = std::env::var("FAKE_LUAU_LOG") else {
+    let Ok(mut path) = std::env::var("FAKE_LUAU_LOG") else {
         return;
     };
+    if FOR_COMPLETION.load(std::sync::atomic::Ordering::Relaxed) {
+        path.push_str(".completion");
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -90,6 +133,8 @@ fn occurrences(text: &str, word: &str) -> Vec<(usize, usize, usize)> {
 struct Fake {
     utf8: bool,
     documents: HashMap<String, (i64, String)>,
+    /// `inlayHints` of the client's answer to `workspace/configuration`.
+    hints: Value,
 }
 
 impl Fake {
@@ -145,6 +190,225 @@ impl Fake {
                 .map(char::len_utf8)
                 .sum::<usize>();
         (end > start).then(|| (content[start..end].to_owned(), (line, start, end)))
+    }
+
+    /// The hints of a document; `None` when no answer is to be sent.
+    fn inlay_hints(&self, uri: &str) -> Option<Vec<Value>> {
+        let Some((_, text)) = self.documents.get(uri) else {
+            return Some(Vec::new());
+        };
+        if !occurrences(text, "HintCrashHere").is_empty() {
+            std::process::exit(3);
+        }
+        if !occurrences(text, "HintHangHere").is_empty() {
+            return None;
+        }
+        let on = |key: &str| self.hints[key] == true;
+        let insertable = self.hints["makeInsertable"] != false;
+        let mut hints = Vec::new();
+        let all: Vec<&str> = text.lines().collect();
+        for (number, line) in all.iter().copied().enumerate() {
+            let at = |byte: usize| json!({"line": number, "character": self.character(line, byte)});
+            let word_end = |start: usize| {
+                start
+                    + line[start..]
+                        .chars()
+                        .take_while(|ch| is_word(*ch))
+                        .map(char::len_utf8)
+                        .sum::<usize>()
+            };
+            if on("variableTypes") {
+                for (found, _) in line.match_indices("local ") {
+                    let start = found + "local ".len();
+                    let end = word_end(start);
+                    let name = &line[start..end];
+                    if name.is_empty() || name == "function" {
+                        continue;
+                    }
+                    let mut hint = json!({
+                        "kind": 1,
+                        "position": at(end),
+                        "label": [
+                            {"value": ": "},
+                            {"value": format!("TypeOf_{name}"), "location": {
+                                "uri": uri,
+                                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+                            }},
+                        ],
+                        "paddingLeft": false,
+                        "paddingRight": false,
+                        "data": {"fake": true},
+                    });
+                    if insertable {
+                        hint["textEdits"] = json!([{
+                            "range": {"start": at(end), "end": at(end)},
+                            "newText": format!(": TypeOf_{name}"),
+                        }]);
+                    }
+                    hints.push(hint);
+                }
+            }
+            if self.hints["parameterNames"] == "all" {
+                for (byte, _) in line.match_indices('(') {
+                    let named = line[..byte].chars().next_back().is_some_and(is_word);
+                    let empty = line[byte + 1..].starts_with(')');
+                    // The argument: behind the bracket, or where the next
+                    // line begins when the line ends with the bracket.
+                    let position = match all.get(number + 1) {
+                        Some(next) if line[byte + 1..].trim().is_empty() => {
+                            let indent = next.len() - next.trim_start().len();
+                            json!({"line": number + 1, "character": self.character(next, indent)})
+                        }
+                        _ => at(byte + 1),
+                    };
+                    if named && !empty && !line[..byte].contains("function") {
+                        hints.push(json!({
+                            "kind": 2,
+                            "position": position,
+                            "label": [{"value": "arg:"}],
+                            "paddingLeft": false,
+                            "paddingRight": true,
+                        }));
+                    }
+                }
+            }
+            for (found, _) in line.match_indices("function") {
+                let Some(open) = line[found..].find('(').map(|at| found + at) else {
+                    continue;
+                };
+                let mut depth = 0;
+                let close = line[open..].char_indices().find_map(|(index, ch)| {
+                    match ch {
+                        '(' => depth += 1,
+                        ')' => depth -= 1,
+                        _ => {}
+                    }
+                    (depth == 0).then_some(open + index)
+                });
+                let Some(close) = close else {
+                    continue;
+                };
+                if on("functionReturnTypes") {
+                    hints.push(json!({
+                        "kind": 1,
+                        "position": at(close + 1),
+                        "label": [{"value": ": "}, {"value": "Returns"}],
+                        "paddingLeft": false,
+                        "paddingRight": false,
+                    }));
+                }
+                // A function value: `function(` with nothing between.
+                if on("parameterTypes") && open == found + "function".len() {
+                    let mut start = open + 1;
+                    for part in line[open + 1..close].split(',') {
+                        let name = part.trim();
+                        let lead = part.len() - part.trim_start().len();
+                        if !name.is_empty() && name.chars().all(is_word) {
+                            hints.push(json!({
+                                "kind": 1,
+                                "position": at(start + lead + name.len()),
+                                "label": [{"value": ": "}, {"value": "Param"}],
+                                "paddingLeft": false,
+                                "paddingRight": false,
+                            }));
+                        }
+                        start += part.len() + 1;
+                    }
+                }
+            }
+        }
+        Some(hints)
+    }
+
+    /// The items for a position; `None` when no answer is to be sent.
+    fn completion(&self, uri: &str, position: &Value) -> Option<Vec<Value>> {
+        let Some((_, text)) = self.documents.get(uri) else {
+            return Some(vec![]);
+        };
+        if !occurrences(text, "CompletionCrashHere").is_empty() {
+            std::process::exit(3);
+        }
+        if !occurrences(text, "CompletionHangHere").is_empty() {
+            return None;
+        }
+        let line = position["line"].as_u64().unwrap_or(0) as usize;
+        let content = text.lines().nth(line).unwrap_or("");
+        let at = self.byte(
+            content,
+            position["character"].as_u64().unwrap_or(0) as usize,
+        );
+        let before = &content[..at];
+        let start = before
+            .char_indices()
+            .rev()
+            .take_while(|(_, ch)| is_word(*ch))
+            .last()
+            .map_or(at, |(index, _)| index);
+        let mut items =
+            vec![json!({"label": format!("asked: {}", before.trim_start()), "kind": 1})];
+        if before[..start].ends_with(['.', ':']) {
+            items.push(json!({"label": "memberOne", "kind": 5, "sortText": "0"}));
+            items.push(json!({"label": "memberTwo", "kind": 2, "sortText": "1"}));
+        } else {
+            for (number, other) in text.lines().enumerate() {
+                let mut rest = other;
+                while let Some(found) = rest.find("local ") {
+                    rest = &rest[found + 6..];
+                    let name: String = rest.chars().take_while(|ch| is_word(*ch)).collect();
+                    if !name.is_empty() && number != line {
+                        items.push(json!({"label": name, "kind": 6}));
+                    }
+                }
+            }
+            for name in ["print", "self", "_G"] {
+                items.push(json!({"label": name, "kind": 6}));
+            }
+            for word in ["local", "true"] {
+                items.push(json!({"label": word, "kind": 14}));
+            }
+        }
+        let here = |from: usize| {
+            json!({
+                "start": {"line": line, "character": self.character(content, from)},
+                "end": {"line": line, "character": self.character(content, at)},
+            })
+        };
+        items.push(json!({"label": "__generated", "kind": 6}));
+        items.push(json!({
+            "label": "ImportMe",
+            "kind": 9,
+            "additionalTextEdits": [{
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                "newText": "local ImportMe = require(script.Parent.ImportMe)\n",
+            }],
+        }));
+        items.push(json!({
+            "label": "EditHere",
+            "kind": 6,
+            "textEdit": {"range": here(start), "newText": "EditHere"},
+        }));
+        items.push(json!({
+            "label": "EditLine",
+            "kind": 6,
+            "textEdit": {"range": here(content.len() - content.trim_start().len()), "newText": "EditLine"},
+        }));
+        items.push(json!({
+            "label": "EditElsewhere",
+            "kind": 6,
+            "textEdit": {
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                "newText": "EditElsewhere",
+            },
+        }));
+        items.push(json!({
+            "label": "WithCommand",
+            "kind": 3,
+            "insertText": "WithCommand($1)",
+            "insertTextFormat": 2,
+            "command": {"title": "", "command": "editor.action.triggerParameterHints"},
+            "data": {"from": "luau-lsp"},
+        }));
+        Some(items)
     }
 
     fn publish(&self, uri: &str) {
@@ -238,10 +502,16 @@ fn main() {
     let mut fake = Fake {
         utf8: false,
         documents: HashMap::new(),
+        hints: Value::Null,
     };
     let mut input = BufReader::new(std::io::stdin().lock());
     let mut shut_down = false;
     while let Some(message) = read(&mut input) {
+        if message["method"] == "initialize"
+            && message["params"]["capabilities"]["textDocument"]["completion"].is_object()
+        {
+            FOR_COMPLETION.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         log(&message);
         let id = message.get("id").cloned();
         let params = &message["params"];
@@ -266,6 +536,9 @@ fn main() {
                     "textDocumentSync": 1,
                     "hoverProvider": true,
                     "definitionProvider": true,
+                    "completionProvider": {"triggerCharacters": [".", ":"]},
+                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+                    "inlayHintProvider": true,
                 }}));
             }
             Some("initialized") => send(&json!({
@@ -337,6 +610,45 @@ fn main() {
                     });
                 reply(found.unwrap_or(Value::Null));
             }
+            Some("textDocument/completion") => {
+                // No answer for a document that says so.
+                if let Some(items) = fake.completion(&uri, &params["position"]) {
+                    reply(json!({"isIncomplete": false, "items": items}));
+                }
+            }
+            Some("textDocument/signatureHelp") => {
+                let found = fake.documents.get(&uri).and_then(|(_, text)| {
+                    let line = params["position"]["line"].as_u64()? as usize;
+                    let content = text.lines().nth(line)?;
+                    let at = fake.byte(content, params["position"]["character"].as_u64()? as usize);
+                    Some((
+                        content.get(..at)?.trim_start().to_owned(),
+                        content.get(at..)?.to_owned(),
+                        !occurrences(text, "CompletionHangHere").is_empty(),
+                    ))
+                });
+                match found {
+                    // No answer.
+                    Some((_, _, true)) => {}
+                    Some((before, after, _)) if before.contains('(') => reply(json!({
+                        "signatures": [{
+                            "label": format!("asked: {before}|{after}"),
+                            "parameters": [{"label": [0, 5]}],
+                        }],
+                        "activeSignature": 0,
+                        "activeParameter": 0,
+                    })),
+                    _ => {
+                        reply(json!({"signatures": [], "activeSignature": 0, "activeParameter": 0}))
+                    }
+                }
+            }
+            Some("textDocument/inlayHint") => {
+                // No answer for a document that says so.
+                if let Some(hints) = fake.inlay_hints(&uri) {
+                    reply(Value::Array(hints));
+                }
+            }
             Some("shutdown") => {
                 shut_down = true;
                 reply(Value::Null);
@@ -345,7 +657,17 @@ fn main() {
             // Other requests are answered with nothing; notifications and
             // responses need no answer.
             Some(_) => reply(Value::Null),
+            // The answer to the configuration request.
+            None if message["id"] == "configuration" => {
+                fake.hints = message["result"][0]["inlayHints"].clone();
+            }
             None => {}
         }
+    }
+    // The input ended. The real luau-lsp ends through `std::terminate` here
+    // when no `shutdown` came first, and prints `terminate called without an
+    // active exception`; a test can see that it would have.
+    if !shut_down {
+        log(&json!({"end": "the input closed without a shutdown"}));
     }
 }

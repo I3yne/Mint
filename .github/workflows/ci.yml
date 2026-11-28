@@ -35,11 +35,14 @@ jobs:
       # are never built (borsh, bytes, cfg_aliases), so cargo adds them here (D134).
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      # The same targets as scripts/check-all.sh. There are no doctests. This
-      # includes the language server tests (crates/mint-cli/tests/lsp_*.rs):
-      # scripted sessions against the real `mint lsp` process, the message
-      # fuzzer, and the luau-lsp proxy tests, which use a stand-in program
-      # (crates/fake-luau-lsp; there is no luau-lsp or Rojo here).
+      # The same targets as the `cargo test` line of scripts/check-all.sh. That
+      # script also runs two tests that are ignored here because they need the
+      # real luau-lsp and Rojo (zed_snippets, lsp_body_real, lsp_hints_real). There are no
+      # doctests. This includes the language server tests
+      # (crates/mint-cli/tests/lsp_*.rs): scripted sessions against the real
+      # `mint lsp` process, the message fuzzer, and the luau-lsp proxy tests,
+      # which use a stand-in program (crates/fake-luau-lsp; there is no
+      # luau-lsp or Rojo here).
       - name: Test
         shell: bash
         run: |

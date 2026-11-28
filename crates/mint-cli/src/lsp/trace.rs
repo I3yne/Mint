@@ -29,9 +29,13 @@ enum Sink {
 struct Trace {
     sink: Sink,
     started: Instant,
+    /// Where it goes and which switch started it, for `state`.
+    described: String,
 }
 
 static TRACE: OnceLock<Mutex<Trace>> = OnceLock::new();
+/// Why the trace was not started, when a switch asked for one.
+static FAILED: OnceLock<String> = OnceLock::new();
 
 /// Start tracing to `target` (a file path, or `stderr`). The first switch
 /// that is set wins; a second call does nothing. A file that cannot be
@@ -47,6 +51,9 @@ pub(super) fn start(target: &str, switch: &str) {
             Ok(file) => Sink::File(file),
             Err(error) => {
                 eprintln!("mint lsp: cannot open the trace file {target}: {error}");
+                let _ = FAILED.set(format!(
+                    "not started: cannot open the trace file {target} ({switch}): {error}"
+                ));
                 return;
             }
         }
@@ -54,6 +61,7 @@ pub(super) fn start(target: &str, switch: &str) {
     let trace = Trace {
         sink,
         started: Instant::now(),
+        described: format!("written to {target} ({switch})"),
     };
     if TRACE.set(Mutex::new(trace)).is_ok() {
         line(&format!(
@@ -73,6 +81,19 @@ pub(super) fn start_from_environment() {
 
 pub(super) fn on() -> bool {
     TRACE.get().is_some()
+}
+
+/// Whether the trace is written and where, or why it is not: for the line
+/// the server logs to the editor when it starts.
+pub(super) fn state() -> String {
+    if let Some(trace) = TRACE.get() {
+        return trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .described
+            .clone();
+    }
+    FAILED.get().cloned().unwrap_or_else(|| "off".to_owned())
 }
 
 /// Write one line, stamped with the seconds since the trace started.

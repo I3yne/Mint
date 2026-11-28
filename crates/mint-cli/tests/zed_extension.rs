@@ -131,7 +131,8 @@ fn the_command_the_extension_builds_starts_the_server() {
     let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
 
     let options = json!({
-        "debounceMs": 300, "onChange": "all", "buildOnSave": false, "luauLsp": false, "rojo": "rojo",
+        "debounceMs": 300, "onChange": "all", "buildOnSave": false, "luauLsp": false,
+        "bodyCompletion": false, "inlayHints": false, "rojo": "rojo",
         // The server's stderr is not read here, so the trace goes nowhere.
         "trace": "stderr",
     });

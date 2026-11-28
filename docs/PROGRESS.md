@@ -1,3 +1,672 @@
+# Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
+
+**Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
+**Resume point:** Round 8 closed. The owner ran the Round 8 sitting (Z11 to Z18) on Zed 1.30.2; all eight items passed, Z17 with a remark that is explained under "R8 M7" below, where the follow-up to that sitting is recorded. Pull request 10 is merged into `main` with a merge commit (never a squash or rebase: `zed/extension.toml` names the grammar by commit); if you read this on `main`, that merge has happened. Anything new starts from `main` on a new branch with a new pull request. Round 9 is in the backlog below ("Round 9, not started") and must not be started without the owner. What was left out is under "Round 8 Deferred / simplified".
+
+Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
+
+## R8 M0 Spike
+- [x] M0.1 luau-lsp 1.70.1: the raw `initialize` answer; what it offers for completion, signature help, inlay hints; the settings that control hints.
+- [x] M0.2 Completion on incomplete text, measured: line complete; line ending in `.` or `:`; half-typed identifier; project broken elsewhere. Options (a), (b), (c) with evidence; the decision.
+- [x] M0.3 Zed, from the pinned source and docs: snippets of an extension; completion and inlay hint requests and the settings that gate them; how `initialization_options` and `binary` reach the server. File and line references.
+- [x] M0.4 Mapping for edits: a range in generated Luau back to the `.mint` buffer at column level; the ranges that map nowhere.
+- [x] M0.5 Spike note here, decisions in `docs/DECISIONS.md`; gate; commit; push.
+
+### R8 M0 spike note
+
+#### M0.1 What luau-lsp 1.70.1 announces
+
+Asked with `python3 scripts/luau-lsp-ask.py PROJECT capabilities` on a built copy of `examples/arena` (the script starts the real luau-lsp the way `mint lsp` does and prints the `initialize` result). Raw, keys sorted:
+
+```json
+{
+  "capabilities": {
+    "callHierarchyProvider": true,
+    "codeActionProvider": {
+      "codeActionKinds": [
+        "quickfix",
+        "refactor.extract",
+        "refactor.inline",
+        "source",
+        "source.organizeImports"
+      ],
+      "resolveProvider": true
+    },
+    "colorProvider": true,
+    "completionProvider": {
+      "completionItem": {
+        "labelDetailsSupport": true
+      },
+      "resolveProvider": false,
+      "triggerCharacters": [
+        ".",
+        ":",
+        "'",
+        "\"",
+        "/",
+        "\n"
+      ]
+    },
+    "declarationProvider": false,
+    "definitionProvider": true,
+    "diagnosticProvider": {
+      "identifier": "luau",
+      "interFileDependencies": true,
+      "workspaceDiagnostics": true
+    },
+    "documentLinkProvider": {
+      "resolveProvider": false
+    },
+    "documentOnTypeFormattingProvider": {
+      "firstTriggerCharacter": "{"
+    },
+    "documentSymbolProvider": true,
+    "foldingRangeProvider": true,
+    "hoverProvider": true,
+    "implementationProvider": false,
+    "inlayHintProvider": true,
+    "positionEncoding": "utf-8",
+    "referencesProvider": true,
+    "renameProvider": true,
+    "semanticTokensProvider": {
+      "full": true,
+      "legend": {
+        "tokenModifiers": [
+          "declaration",
+          "definition",
+          "readonly",
+          "static",
+          "deprecated",
+          "abstract",
+          "async",
+          "modification",
+          "documentation",
+          "defaultLibrary"
+        ],
+        "tokenTypes": [
+          "namespace",
+          "type",
+          "class",
+          "enum",
+          "interface",
+          "struct",
+          "typeParameter",
+          "parameter",
+          "variable",
+          "property",
+          "enumMember",
+          "event",
+          "function",
+          "method",
+          "macro",
+          "keyword",
+          "modifier",
+          "comment",
+          "string",
+          "number",
+          "regexp",
+          "operator",
+          "decorator"
+        ]
+      },
+      "range": false
+    },
+    "signatureHelpProvider": {
+      "triggerCharacters": [
+        "(",
+        ","
+      ]
+    },
+    "textDocumentSync": {
+      "change": 2,
+      "openClose": true,
+      "save": {
+        "includeText": false
+      },
+      "willSave": false,
+      "willSaveWaitUntil": false
+    },
+    "typeDefinitionProvider": true,
+    "workspace": {
+      "workspaceFolders": {
+        "changeNotifications": false,
+        "supported": true
+      }
+    },
+    "workspaceSymbolProvider": true
+  },
+  "serverInfo": {
+    "name": "Luau",
+    "version": "1.70.1"
+  }
+}
+```
+
+What matters for this round:
+
+- **Completion:** offered; `resolveProvider` is `false`, so there is no `completionItem/resolve` to forward. Trigger characters `.`, `:`, `'`, `"`, `/` and newline (the newline is for its "autocomplete `end`" option, which is off by default: `src/include/LSP/ClientConfiguration.hpp` 183).
+- **Signature help:** offered, trigger characters `(` and `,`.
+- **Inlay hints:** offered (`inlayHintProvider: true`), but **every kind is off by default** in luau-lsp's settings (`ClientInlayHintsConfiguration`, same file, 84-94: `parameterNames: "none"`, `variableTypes`, `parameterTypes`, `functionReturnTypes` all `false`; `makeInsertable: true`, `typeHintMaxLength: 50`). Measured: 0 hints with the default settings, 137 for `out/server/Enemy.luau` with every kind on. So Mint has to send `inlayHints` settings in its answer to `workspace/configuration`. A type hint carries a `textEdits` entry (insert the type) unless `makeInsertable` is false, and a label part can carry a `location` in another generated file.
+- luau-lsp asks for a refresh of the hints when its settings change, if the client says it supports that (`src/Client.cpp` 244-248).
+
+#### M0.2 Completion on incomplete text
+
+Measured with `scripts/luau-lsp-ask.py PROJECT ask STEPS.json` (real luau-lsp 1.70.1, `out/server/Enemy.luau` of the arena example, the text changed in memory) and with `mint build` on a copy of the example.
+
+What Mint does with the text being typed, inside a function body of `src/Enemy.mint`:
+
+| The line | `mint build` |
+|---|---|
+| `local x = position.` | MINT0301 "expected identifier after `.`"; nothing generated |
+| `position.` (a statement) | MINT0301; nothing generated |
+| `rad` (half of `radiusDistance`) | MINT0301 "unexpected expression when looking for a statement"; nothing generated |
+| `rad()` or `hp = rad` | MINT0320 "unknown name 'rad'"; nothing generated |
+| any line, while another file has an error | nothing generated for any file (the pipeline is all or nothing, `build/mod.rs` `run_stages`) |
+
+So the four cases of the plan, for a server that asks luau-lsp only about compiled text (option (b)):
+
+| Case | Text compiles? | (b) answers |
+|---|---|---|
+| 1. The line is complete | yes, but the request arrives with the keystroke, before the debounce and the check | only if the request waits for the check |
+| 2. The line ends in `.` or `:` | no | nothing: this is the case completion exists for |
+| 3. Half-typed identifier | no (an unknown name is an error in Mint) | nothing |
+| 4. The project is broken elsewhere | no | nothing |
+
+What luau-lsp does when it is given such text (generated text with one line changed):
+
+| Generated line given to luau-lsp | Answer |
+|---|---|
+| `local x = self.position.X`, cursor at the end | 17 items (`X`, `Y`, `Z`, `lerp`, ...), first answer 2.1 s after start, later ones 15 to 60 ms |
+| `local x = self.position.` | the same 17 items |
+| `self.` alone on a line | 9 items: `hp`, `position`, `SetHp`, ..., and `Damage`, `distance` from the components |
+| `self:` alone on a line | the 6 methods, written without `self` |
+| `rad` alone on a line | 517 items: locals, parameters, globals, keywords; **384 of them carry `additionalTextEdits`** (automatic `require` and service imports at the top of the file); 133 with `completion.imports.enabled` false. 10 labels start with `__` (`__mint_Pool`, `__rmark`, ...): names Mint generated |
+| `if self.position.` with no `then` | the 17 items |
+| `local x = position.` (**the source line copied as it is**, option (a) taken literally) | **0 items**: `position` is a field, and only Mint knows it means `self.position` |
+| `local x = workspace.` (the same, for a field that is named like a Roblox global) | **159 items of the global `workspace`: wrong** |
+| `local m = math.min(1, ` (signature help) | the signature of `math.min`, second parameter active |
+| `self:SetPosition(` (signature help) | no signature |
+
+No item carried a `textEdit`. Function items carry a `command` (`editor.action.triggerParameterHints`, a VS Code command) and a snippet as `insertText`. luau-lsp held 143 MB.
+
+So: **luau-lsp copes with incomplete Luau; what is missing is the generated text for the line being typed, and only the compiler can produce it** (copying the line gives nothing for a field and wrong items when a field has a global's name).
+
+What the compiler accepts when the word at the cursor is replaced by a marker (the marker is a member, or a member of a known global, so MINT0320 does not fire):
+
+| Line typed | Line compiled | Generated |
+|---|---|---|
+| `local x = position.` | `local x = position.__mint_cursor__()` | `local x = self.position.__mint_cursor__()` |
+| `position:` | `position:__mint_cursor__()` | `self.position:__mint_cursor__()` |
+| `rad` | `math.__mint_cursor__()` | `math.__mint_cursor__()` |
+| `hp = rad` | `hp = math.__mint_cursor__()` | `do local __rold1 = self.hp; self.hp = math.__mint_cursor__(); if self.hp ~= __rold1 then __rmark(self, 0) end end` |
+| `SetPosition(Vector3.new(1, ` + closers | `SetPosition(Vector3.new(1, math.__mint_cursor__()))` | `self:SetPosition(Vector3.new(1, math.__mint_cursor__()))` |
+| `if position.` | `if position.__mint_cursor__() then end` | `if self.position.__mint_cursor__() then end` |
+
+The marker appears once in the generated text, on the same line, and marks exactly where the cursor is there. Taking the marker (and what was added after it) out again leaves the line as luau-lsp wants it: what the author typed, translated by the compiler.
+
+**Decision (D153): option (a), with the line translated by the compiler instead of copied.** For a completion request inside a function body, `mint lsp` compiles a copy of the buffer in which the word at the cursor is replaced by a marker (plus a short repair: `()`, closing brackets, `then end` or `do end`), takes the marker out of the generated text, gives that text to a **second luau-lsp process** that is used for nothing else, and asks it at the marker's position. If no repaired copy compiles (case 4, or a line the repairs do not cover) the answer is no items from luau-lsp. Option (c) (Mint's own completion, M2) answers in declarations, at once and without a compile. Option (b) alone was rejected: it answers in none of cases 2 to 4.
+
+Why a second process: the text is not the text of any check. Given to the process that produces diagnostics, it would produce diagnostics for text nobody wrote (for this file and for the files that depend on it), and hover and definitions would lose the compiled text they answer from. The second process starts at the first completion request in a body and costs the memory of one more luau-lsp (143 MB measured on the arena example). `"bodyCompletion": false` in the options switches it off.
+
+#### M0.4 Positions in generated code back to `.mint`, at column level
+
+`crates/mint-cli/src/lsp/map.rs` (`Pair::to_source`, D139) already answers for one position: a generated position has a source position only when the source map gives one **and the same word stands at both, at the same offset inside the word**. What that leaves without a source position, on the arena example's `Enemy`:
+
+| Generated range | Why it maps nowhere |
+|---|---|
+| Line 1 (the prologue: `require`s, the class table, replication descriptor) | generated; the map sends it to line 1 or to a declaration (`remap`) |
+| Lines after the last source line (`Destroy`, `new`, `is`, `cast`, the type declarations) | generated for one declaration (`generated` ranges of the map) |
+| A `func` line: `function Enemy.SetHp(self: EnemyInternal, value: number)` | rewritten; only a parameter name is found again (`parameter_to_generated`) |
+| A `var`, `signal`, `on`, annotation or header line | rewritten, or blank in the output |
+| Inside a body line, text Mint inserted: `self.` before a field, `self:` before a method, the wrapper of a replicated write (`do local __rold1 = self.hp; ... __rmark(self, 0) end end`) | the words do not exist in the source |
+| Punctuation and blanks | `to_source` compares single punctuation characters, which is weaker than a word; a blank has no place |
+
+Consequences for this round:
+
+- **Completion:** the cursor is found through the marker, not through the map, so it is exact wherever the compiler puts it. An item with a `textEdit` is kept only when its range lies on the cursor's generated line and the text between the range and the cursor is the same in the source line; then the range is the same distance from the cursor in the source. An item with `additionalTextEdits` is dropped (they edit the top of the generated file, which is line 1). Items whose label starts with `__` are dropped (generated names).
+- **Inlay hints:** a hint has one position. It is kept when the word character next to it (after it for a parameter name, before it for a type) maps by the word rule, or when it stands on punctuation that is tied to such a word by identical text. Hints on line 1, on generated lines, on declaration lines and next to inserted text are dropped. `textEdits` of a hint are not forwarded (`makeInsertable: false`), and `location`s in label parts are removed, because they point into generated files.
+
+#### M0.3 Zed, read from its source at tag `v1.29.3` (the owner's version) and the docs in that tag
+
+Nothing here was run in Zed. Paths are in `zed-industries/zed`; line numbers are those of the tag.
+
+**Snippets of an extension**
+
+- `docs/src/extensions/snippets.md`: `extension.toml` has a top-level `snippets` key, one path or a list, relative to `extension.toml` (`snippets = ["./snippets/rust.json"]`). `crates/extension/src/extension_manifest.rs` 67-79 (`ExtensionSnippets::Single | Multiple`), 118 (the field); 432-437: without the key, a `snippets.json` next to the manifest is used.
+- The file name decides the language: `crates/snippet_provider/src/registry.rs` 44-49 takes the file stem; `crates/snippet_provider/src/lib.rs` 27-33: stem `snippets` is global, any other stem is the key. The editor asks with `language.snippet_scope_id()` (`crates/editor/src/completions.rs` 1229, 1251), which is the language name in lower case without `/` and `\` (`crates/language_core/src/language_name.rs` 61-63). Mint's language is named `Mint`, so the file is `mint.json`.
+- Format: the VS Code JSON format, `{ "Name": { "prefix": ..., "body": ..., "description": ... } }` (`crates/snippet_provider/src/format.rs` 66-77). `prefix` and `description` are optional and may be a string or a list; `body` is a string or a list of lines, joined with newlines. Without `prefix` the name is the prefix (`lib.rs` 44-46). `docs/src/snippets.md`: only the first prefix of a list is used.
+- Body syntax (`crates/snippet/src/snippet.rs` 45-143): `$N`, `${N}`, `${N:default}` (the default may contain tab stops), `${N|a,b|}` (choices); `\$`, `\\`, `\}` are escapes. After `$` only a number or `{number` is accepted: **a variable such as `$TM_FILENAME_BASE` makes the whole snippet invalid** ("expected an integer"), and an invalid snippet is dropped with a log line (`lib.rs` 51-61, `registry.rs` 50-52).
+- **No scopes inside a language.** A snippet file is keyed by language only; the format has no `scope` field and nothing reads one. So "top level only" or "inside a function only" cannot be said in the file (plan M1.2: noted as a limit).
+- Snippets are shown in the completion menu; `snippet_sort_order` (`assets/settings/default.json` 338-348, default `"inline"`, `"none"` hides them).
+
+**Completion**
+
+- Zed asks a server only if it announced `completionProvider` (`crates/project/src/lsp_command.rs` 3170-3175) and `completions.lsp` is true for the language (`default.json` 2435-2438, default true).
+- When: `show_completions_on_input` (`default.json` 383, default true). A typed character triggers a request when it is a word character or one of the server's `triggerCharacters` (`crates/editor/src/completions.rs` 1524-1550; the characters come from `completion_trigger_characters_for_buffer`, `crates/project/src/lsp_store.rs` 15646-15656).
+- What Zed says it supports (`crates/lsp/src/lsp.rs` 979-1023): snippets in items, `insertReplaceSupport`, `labelDetailsSupport`, `resolveSupport` for `additionalTextEdits`, `command`, `detail`, `documentation` (not `textEdit`), list `itemDefaults` (`commitCharacters`, `editRange`, `insertTextMode`, `insertTextFormat`, `data`), `contextSupport`.
+- The answer (`lsp_command.rs` 3192-3310): an array or a list. An item with a `textEdit` whose range is not valid in the buffer is dropped, and the list is then treated as incomplete. An item without `textEdit` replaces the word around the cursor with `insertText` or `label`.
+- Signature help is announced by Zed (`lsp.rs` 1080-1093).
+
+**Inlay hints**
+
+- Zed asks a server only if it announced `inlayHintProvider` (`lsp_command.rs` 4447-4456) and hints are on: `inlay_hints.enabled` (`default.json` 847-876, **default false**; `show_type_hints`, `show_parameter_hints`, `show_value_hints`, `show_other_hints` default true; `edit_debounce_ms` 700, `scroll_debounce_ms` 50). `editor: toggle inlay hints` switches them for the editor (`crates/editor/src/inlays/inlay_hints.rs` 389-397). The setting can also be given per language under `languages`.
+- The request is `textDocument/inlayHint` with a range (`lsp_command.rs` 4473-4487). Zed announces `workspace.inlayHint.refreshSupport` (`lsp.rs` 911-913) and handles `workspace/inlayHint/refresh` from the server (`lsp_store.rs` 1188).
+
+**How `initialization_options` and `binary` reach the server**
+
+- The server's settings are read for the worktree of the buffer: `crates/project/src/manifest_tree/server_tree.rs` 251-296 calls `language_server_settings_for(SettingsLocation { worktree_id, path }, name)`, which is `ProjectSettings::get(Some(location), cx).lsp.get(name)` (`lsp_store.rs` 16994-17000). `lsp` is a key of the project settings (`crates/settings_content/src/project.rs` 44-60; `LspSettings` 274-294 has `binary`, `initialization_options`, `settings`).
+- `initialization_options`: the extension's answer (`crates/language_extension/src/extension_lsp_adapter.rs` 306-329; our extension returns `lsp.mint-lsp.initialization_options` unchanged) and then the settings' own value merged over it (`lsp_store.rs` 529, 662-676). The extension reads the settings through `LspSettings::for_worktree`, which asks with the worktree id (`crates/extension_api/src/settings.rs` 19-21; host side `crates/extension_host/src/wasm_host/wit/since_v0_8_0.rs` 952-999).
+- `binary`: with `binary.path` set, Zed starts that program with `binary.arguments` and the shell environment plus `binary.env` (`lsp_store.rs` 790-838); otherwise the extension's command, and `binary.arguments` and `binary.env` are still applied (`lsp_store.rs` 881-959).
+- **A project's `.zed/settings.json` is applied only to a trusted worktree** (`crates/project/src/project_settings.rs` 1440-1462: untrusted, the file's content is kept pending). An untrusted worktree does not start language servers either (`lsp_store.rs` 540-566), so a project in which `mint lsp` runs is trusted, and by this reading its `.zed/settings.json` reaches the server. This does not explain why `zed-sitting.py trace on` produced no file on the owner's machine (Round 7.2); followed up in M5.
+- A change of `binary` or `initialization_options` makes Zed start a new server (`server_tree.rs` 436-442).
+
+## R8 M1 Snippets
+
+- [x] M1.1 Upstream first: the compiler bug a snippet found (an empty `@bind` class generates Luau that luau-lsp rejects); fix, regression test, negative control.
+- [x] M1.2 `zed/snippets/mint.json`: the legacy snippets in Zed's format, each checked against `docs/LANGUAGE.md`; `snippets` in `zed/extension.toml`.
+- [x] M1.3 Test: every snippet parses by Zed's rules, expands with its defaults into a template, and the project compiles; on demand, `mint check` with the real luau-lsp.
+- [x] M1.4 Manifest check in `scripts/zed_check.py` knows the snippet file; `docs/ZED.md` has the list and sitting item Z11.
+- [x] M1.5 Gate; commit; push. (The gate ran once, at the end of M2; see M2.7.)
+
+### R8 M1 note
+
+**A compiler bug found by a snippet, fixed first.** A `@client @bind(X)` class with nothing but `func _init()` generated, in a debug build,
+
+```
+    self.target = __mint_target
+    -- [mint:debug]
+    (self :: any).__creationTrace = debug.traceback("Mint instance created", 2)
+```
+
+Luau reads the two statements as one call and rejects the module ("Ambiguous syntax: this looks like an argument list for a function call"). `mint build` does not see it, because Mint does not parse the Luau it writes; `mint check` with luau-lsp does. The arena example never hit it because its bind classes have a maid line in between. Fix: the assignment ends in `;` (`codegen.rs`). The unit test `binding_constructor_sets_typed_target_before_init` asserts the `;`; the two golden files `tests/fixtures/r5-binding-golden/*/View.luau` changed by that one character; `scripts/check-r5-binding.sh` passes. A scan of every generated file of the five examples and of the golden fixtures for "a line that starts with `(` after a line that ends in a name" found no second place (the other 72 hits end in a type or in `}`, which Luau does not continue into a call).
+Control: with the `;` removed, the unit test fails and the on-demand snippet test fails on "Bind replica".
+
+**Snippets.** 22 entries: the 21 prefixes of the legacy extension plus `var`. What changed from the legacy text, and why:
+
+| Snippet | Legacy text | Why it was wrong | Now |
+|---|---|---|---|
+| `struct` | default name `Stats` | `MINT0111` class name collides with a Roblox global | `DamageRecord`, field `amount` |
+| `match` | `case State.Idle then` | `MINT0811` invalid case list | `case State.Idle` |
+| `system` | `on Startup()` and `on Shutdown()`, no side | `MINT1403` Shutdown runs on the server only | `on Startup()` only; `shutdown` is its own snippet |
+| `class` and others | `${TM_FILENAME_BASE}` as the default name | Zed's parser has no variables and drops the whole snippet | a plain placeholder |
+| all | tab-indented bodies | the language is configured with spaces | four spaces |
+
+**Tests** (`crates/mint-cli/tests/zed_snippets.rs`, 5 that run everywhere, 1 that needs luau-lsp and runs in `scripts/check-all.sh`): the manifest lists the file and the file is named after the language; every body parses by Zed's snippet grammar (copied from Zed `v1.29.3` `crates/snippet/src/snippet.rs`), has a prefix of two or more characters that no other snippet has, tab stops 1..n, no tab character; every snippet has a template and compiles in it with `mint build`; controls: the three legacy bodies above fail with their codes, and `$TM_FILENAME_BASE`, `$name` and an unclosed `${1:` are rejected by the parser. With luau-lsp (`-- --ignored`, in the local gate): `mint check` on all 22, 22 pass with 1.70.1.
+
+**Scopes (plan M1 item 2).** Zed scopes a snippet file by language only (`snippet_scope_id`, the language name); there is no key for "inside a function" or "top level". Every snippet is offered everywhere in a `.mint` file. Noted as a limit in `docs/ZED.md`.
+
+**Not checked:** anything in Zed (Z11). Whether Zed's block auto-indent places a member snippet correctly when the cursor is already indented was read from the source, not seen.
+
+## R8 M2 Mint-side completion
+
+- [x] M2.1 Oracle: what the compiler accepts where, measured by compiling variants of a 15-file project (members, header lines, handlers, reference targets, `has`/`delegates`, `@bind`, `@remote`, statements).
+- [x] M2.2 The engine `mint_core::complete`: position to items, from the buffer and the other files' text; no compile.
+- [x] M2.3 Property test `crates/mint-core/tests/complete_properties.rs`: every offered item, accepted where it is offered, compiles; a control test for what is left out.
+- [x] M2.4 Server: `textDocument/completion`, `completionProvider` announced, text from buffers, the last check, or the disk.
+- [x] M2.5 Scripted sessions `crates/mint-cli/tests/lsp_completion.rs`: each context, "returns nothing" cases, a project with errors, unsaved buffers, encodings; negative controls.
+- [x] M2.6 `docs/LSP.md` ("Completion"), the limit line in `docs/ZED.md`.
+- [x] M2.7 Gate (also closes M1.5); commit; push. The gate passed in two parts. The first run of `scripts/check-all.sh` on `5f74b2a` passed formatting, clippy, every test target, the generators, the Zed checks, the snippet test with the real luau-lsp and `check-slice.sh`, and stopped at `check-snapshot.sh`: `tests/snapshot/manifest.json` still held the hashes from before the M1 change to the generated `@bind` constructor (`self.target = __mint_target;`). The four hashes that differed are the debug and release output of the two `@bind` views of `examples/arena` (`EnemyView`, `PlayerStateView`), the only files that change generates differently. After `scripts/mint-snapshot.py write`, the rest of the script, from `check-snapshot.sh` to the end, was run and ended with "All enabled checks passed". The script has not passed in one run on this commit; the M3 gate is the next full run.
+
+### R8 M2 note
+
+**Where the engine lives.** `crates/mint-core/src/complete.rs`, not the server: the acceptance test has to compile what is offered, and `build::Session` is in `mint-core`. `complete(&Request) -> Option<Answer>` takes the buffer, the cursor (1-based line, column in characters), the other files as (stem, text), `defaultSide` and the plugin set. `None` is "the context is not known"; `Some` with no items is "known, nothing fits". The server (`crates/mint-cli/src/lsp/complete.rs`) gathers the text and writes LSP; it decides nothing.
+
+**How a position is read.** The cursor's line is blanked and the file is summarised line by line (header line, member, body; block depth from `salvage::block_delta`; open brackets; lone annotation lines waiting for a declaration). The words before the cursor on its line then pick the context. Other files are summarised the same way plus `salvage::parse_schema` for members. Nothing is compiled, so it works on text that does not compile. Answers are given only at the end of a line, outside comments and strings.
+
+**A bug in the lenient index, found on the way.** `salvage::block_delta` did not count `match ... end` as a block, so the `end` of a `match` closed the function around it and the lines after it were read as class members (document symbols used the same function). Fixed: a line whose first word is `match` followed by a value opens a block. Test `a_match_statement_does_not_end_the_function_it_is_in`.
+
+**What the compiler accepts (the oracle).** Measured with `mint build` on variants of one project, plugin `replication` on. These are the conditions the engine encodes.
+
+| Declaration | Accepted in | Otherwise |
+|---|---|---|
+| `var`, `func`, `signal`, `private var`, `private func`, `reactive var`, `on Heartbeat`, `on Startup` | class, System, Component | |
+| `has` | class | System, Component: `MINT1315` |
+| `requires var`, `requires func` | Component | `MINT1305`; a new one breaks every host (`MINT1308`) |
+| `static var`, `static func` | class, System | Component |
+| `static reactive var` | nowhere offered | `MINT0721` in a class |
+| `@ready var` | class | System, Component; never with `static`, never on a `func` |
+| `@replicated var` | explicit `@server` class, System | `MINT1202`; Component `MINT1303` |
+| `@remote` + `static func N(player: Player)` | `@server` class or System | shared `MINT1002`; without `player` `MINT1003`; not static `MINT1001` |
+| `@remote` or `@remote(to = all)` + `static func N()` | `@client` class | `(to = ...)` on the server `MINT1009`; `player` on the client `MINT1013` |
+| `on <event>` | both sides: `Heartbeat`, `PostSimulation`, `PreAnimation`, `PreSimulation`, `Stepped`, `PreStartup`, `Startup`, `PostStartup`; client: `PreRender`, `RenderStepped`; server: `Shutdown` | `MINT0710`; a second handler for one event `MINT0701` |
+| `on <Signal>` | own and inherited signals | a used Component's signal `MINT0101` |
+| `override func` | a public instance method of the parent | `MINT0211`; without `override` `MINT0210` |
+
+Modifier order for `var` is `private`, `static`, `reactive`; a `func` takes one of `private`, `static`, `override`.
+
+| Header line | Accepted in | Otherwise |
+|---|---|---|
+| `tags` | class, Component | System `MINT1402` |
+| `dynamic tags`, `tracked tags` | class | |
+| `pooled` | class without parent or children, not a bind view | System `MINT1401`, view `MINT1501` |
+| `service` | everywhere; each name must exist on the class's side (`data/sides.json`) | `MINT0902`; a second `service` or `use` line `MINT0101` |
+| `@server`, `@client` | a class with no side yet that nothing else refers to | `MINT0904`, `MINT0903` |
+| `@replicated` (class) | explicit `@server` class or System | |
+| `@bind(X)` | explicit `@client` class; X a server class that replicates | `MINT1501` |
+
+| Reference | Target | Otherwise |
+|---|---|---|
+| `extends` | a plain class with no parent, from a file with no children; `System`, `Component` | has a parent `MINT0201`; Component `MINT1312`; interface, enum, struct `MINT0202`; itself `MINT0601`; member collision `MINT0210` |
+| `use` | Components, from any side; not in a System or a bind view | `MINT1304`; missing `requires` member `MINT1308` |
+| `implements` | interfaces | `MINT1313`; missing method `MINT1314` |
+| `has x := C.new()` | classes; not a Component (`MINT1312`), not a System (`MINT1409`), no cycle (`MINT1315`) | |
+| `delegates` | public instance methods of C and its parents, each once, no collision with an own member | `MINT1315`, `MINT0101` |
+
+`use`, `implements` and `has` resolve by the name after `className`, never by the file's stem; `extends` accepts either. Sides for `extends` and `has`: a shared class sees shared only (`MINT0903`), a server class not client (`MINT0902`), a client class not server (`MINT0901`).
+
+**The property test.** For each of the 22 files, before each line and after the last, with each of 33 line beginnings (`""`, `"@"`, `"on "`, `"private static "`, `"@ready\n"`, `"has zz9 := Inv.new() delegates Add, "`, and so on): ask; accept every item; finish the declaration the way a user would (after a modifier or keyword the test asks again and takes an item from that answer); compile with the text as an overlay. Result of the last run:
+
+```
+5891 positions asked, 1575 with a known context, 4452 projects compiled
+accepted by kind: Class 395, ClassAnnotation 52, Component 86, Event 441, Interface 156,
+                  Keyword 2811, MemberAnnotation 66, Method 327, Service 33670, Signal 18
+0 failures
+```
+
+Every one of the ten item kinds and a list of 53 labels must have been accepted at least once, so the test cannot pass by offering nothing. Services are compiled once for each position, all on one line. It takes 2 min 54 s on this 2-CPU machine (the files are shared out to one worker per processor, at most four), 5 min 14 s on one. With the names in function bodies of M3 it is 3 min 11 s to 4 min 7 s; it stays in the default `cargo test` run and in CI.
+
+By design two error codes are allowed after accepting an item, because they are about what the user must write next: `MINT1314` after an `implements` target (the methods), `MINT1308` after a `use` target or a `requires` line (the host's members). An annotation on a line of its own (`"@ready\n"`) is part of a beginning only at positions where the completion offers that annotation; elsewhere the file was wrong before the item was accepted.
+
+The first run that got as far as compiling had 1,494 failing items. What they were, and what changed in the engine (never in the list of allowed codes):
+
+| Failure | Cause | Change |
+|---|---|---|
+| `service` names, `MINT0902` | services were taken from `data/services.json`, which has no sides | read `data/sides.json`; filter by the class's side |
+| `static reactive ` then `var`, `MINT0721` | the modifier chain was checked for order only | `static` excludes `reactive`, `@ready`, `@replicated`, and Components |
+| `@bind(` in a shared class, `MINT1501` | targets were listed without asking whether this class can be a view | `bind_fits` |
+| `use Mover, `, `delegates Add, ` with a name that does not fit | the names already on the line were not looked at | they must be among the names that fit, or the answer is `None` |
+| a member after `@ready` above a `className` line, `MINT0102` | header lines below the cursor were found only while the header was open | every header-like line below counts |
+| `local` under a lone `@...` line in a body, `MINT0301` | | no statement keyword under an attribute line |
+| `@remote(to = all) ` in a server class, `MINT1009` | arguments of `@remote` were dropped | kept; `(to = ...)` needs a client class |
+| a second lone `@replicated` line, `MINT0120` | | a header that says a thing twice gives `None` outside bodies |
+
+The control test `the_compile_step_rejects_what_the_completion_leaves_out` compiles six things the engine does not offer and expects their codes (`MINT0721`, `MINT0710`, `MINT0201`, `MINT1315` twice, `MINT0101`): the compile step of the property test can fail.
+
+**The server.** `completionProvider: {triggerCharacters: ["@"]}`. The answer is always a `CompletionList` with `isIncomplete: false`. Each item: `label`, `kind`, `detail`, `sortText` (the index, so the engine's order is kept), `filterText`, `insertTextFormat: 1`, and a `textEdit` on the cursor's line from the first letter of the typed word to the cursor. Kinds: keyword 14, annotation 10, class and service 7, Component 9, interface 8, signal and event 23, method 2. Text of the other files: open documents from their buffers; the rest from the last check that indexed the project (or the last that compiled); if there is none, because a file has not parsed since the server started, the `.mint` files under `src` on disk. The plugin set is loaded for each request from `mint.config`'s list; one that does not load gives no plugin annotations.
+
+**Session tests** (`lsp_completion.rs`, 11): the capability; line starts (one item compared whole); annotations by class; reference targets; handlers and overrides with parameters; modifiers, services by side, statements; 14 texts and 6 requests that return nothing; a project with errors in the typed file and in another; a project that never compiled; unsaved buffers of other files, a file that exists only in the editor, a closed buffer; UTF-16 and UTF-8 columns with an emoji and CRLF. Controls, each run and restored: without the disk fallback the never-compiled test fails; without the open documents the unsaved test fails (and three others); with columns counted in characters the encoding test fails.
+
+**Other tests.** Unit tests in `complete.rs` (7), one of which asks at every position of 16 awkward texts (non-ASCII names, unclosed brackets, repeated header lines) and at positions outside them: no panic. `lsp_fuzz.rs` now sends `textDocument/completion` with random positions.
+
+**The `doctest failed` line of `cargo test -p mint-core`** (seen before the M1 commit) is this sandbox: `rustdoc` is not installed ("could not execute process `rustdoc`: No such file or directory"). The crate has no doctest; the gate does not run that target.
+
+**Measured for D153:** one `Session::check` after a one-file change in the 15-file oracle project takes 47 to 49 ms in a debug build (2 classes compiled, 13 reused; `emit_classes` 36 to 38 ms of it). The first check takes 439 ms.
+
+**Not offered, and why.** Members inside `enum`, `struct` and `interface` files (not measured). `Object` after `extends` (it compiles; nobody writes it). A replicated or bind class after `has` (it compiled from shared and client files in the oracle, which contradicts the side rule; left out until understood). `@component("Tag")` and a `@server` Component with a `className` were not measured. Types and values are M3.
+
+**Not checked:** anything in Zed. Whether Zed's fuzzy filter keeps the list's order, and whether `(` in `remote(to = all)` or `Heartbeat(deltaTime: number)` is handled as plain text by Zed, were not seen.
+
+## R8 M3 luau-lsp completion inside function bodies
+
+- [x] M3.1 The probe (D153): `mint_core::complete::probe` builds the marked copies of a buffer (at most three); the project's compiler thread compiles them and puts the buffer back; the answer is the check that compiled and the cursor's place in the generated module. Unit tests for the copies; the marker oracle as a test against the compiler.
+- [x] M3.2 The second luau-lsp process (`crates/mint-cli/src/lsp/body.rs`): started at the first request in a body, given the probe's modules, asked `textDocument/completion`; a crash, a late answer and a cancelled request each end with Mint's own items.
+- [x] M3.3 What is kept (D154, `keep_item`): the filter, the `textEdit` range mapped to the source line, free names limited to what Mint resolves.
+- [x] M3.4 Mint's own members for a bare name in a body (fields, methods, signals of the class; the property test covers them).
+- [x] M3.5 The stand-in learns completion; scripted sessions: member of a field, of a local, of a project class; a free name; an item that maps nowhere; the project broken elsewhere; luau-lsp missing; `"bodyCompletion": false`; a crash; cancel; unsaved buffers.
+- [x] M3.6 One run against the real luau-lsp (a test that the gate runs, as for the snippets).
+- [x] M3.7 Resolve and signature help: measured. Signature help is done through the same probe (D155); luau-lsp 1.70.1 has no resolve, so there is none to proxy (D154).
+- [x] M3.8 `docs/LSP.md`, `docs/ZED.md`; note here; gate; commit; push. The gate passed at the third run (see the note).
+
+### R8 M3 note
+
+**What was built.** `crates/mint-core/src/complete/probe.rs` (the marked copies and the cursor's place, D153), the body branch of `crates/mint-core/src/complete.rs` (Mint's own names in a body), `crates/mint-cli/src/lsp/body.rs` (the second luau-lsp process, the filter, the waiting requests), and the probe job on the project's compiler thread (`server.rs`, `Work::Probe`, `run_probe`). Completion became asynchronous: `Server::completion` returns `None` when the answer comes later.
+
+**The probe, as tested against the compiler** (`crates/mint-core/tests/complete_probe.rs`, 9 tests: each line is typed into a function of a three-file project, the copies are compiled in order as the server does, and the generated cursor line is compared with a table).
+
+| Typed (`|` is the cursor) | Copy that compiled | Generated line luau-lsp is asked about |
+|---|---|---|
+| `position.|` | `position.__mint_cursor__()` | `self.position.|` |
+| `Died:|` | `Died:__mint_cursor__()` | `self.Died:|` |
+| `le|` | `math.__mint_cursor__()` | `le|` |
+| `hp = |` | `hp = math.__mint_cursor__()` | `self.hp = |` |
+| `Heal(|` | `Heal(math.__mint_cursor__())` | `self:Heal(|)` |
+| `if position.|` | `if position.__mint_cursor__() then end` | `if self.position.| then end` |
+| `return position.|` | `do return position.__mint_cursor__ end` | `do return self.position.| end` |
+| `Enemy.|`, `Clock.|`, `self.|`, a local, a parameter | the same with the marker | unchanged |
+
+Repairs, at most three copies (`COPIES`): open brackets are closed; an `if`, `elseif`, `while` or `for` without `then` or `do` gets it, tried with ` end` first (not for `elseif`); a line that ends in `then` or `do` is tried as it stands, then with ` end`; `return x` is tried as it stands, then as `do return x end` (a `return` must end its block), and is never called; anything else is tried with `()` after the marker first (a bare name is not a statement), then without. A string that is still open is closed.
+
+No probe: the buffer already holds `__mint_cursor__`; the cursor is in a comment, a string or a number; a name is being declared (`local na`, `for i`, `function f`); the file is an enum, struct or interface; the line is not in a function body; a bracket closes what is not open. In a `static func` a field gives `MINT0313` in every copy and luau-lsp is not asked.
+
+**The marker of a free name needs a holder.** A bare `__mint_cursor__` is an unknown name (`MINT0320`), so the copy says `math.__mint_cursor__()`. In a class with a member named `math` that is `self.math.__mint_cursor__()`, which is another place. The holder is therefore the first of `math`, `table`, `string`, `os`, `bit32` that is not a word of the buffer, and `place` gives nothing unless the generated text has the holder as written (a parent's member of that name is not in the buffer).
+
+**luau-lsp's fragment autocomplete is switched off for the second process** (`completion.enableFragmentAutocomplete: false`). With it on, luau-lsp 1.70.1 gave 0 items for `Enemy.` when the `require` of `Enemy` arrived in the same `didChange` as the line: the generated module requires a project class only when the file uses it, so the probe's copy is the first text that has the `require`. A second ask, a `triggerKind`, waiting for diagnostics and opening `Enemy.luau` did not help; a `hover` before the completion did, and so does the setting. Measured in `/tmp/r8/m3a`, `/tmp/r8/m3b` (not kept).
+
+**Mint's own names in a body (M3.4), by the oracle.** A name is offered where a name is used: at the start of a statement, and after `= ( , + - * / % ^ < > { [ #`, `..`, `return if elseif while until and or not in`. Offered: the class's fields, `has` fields, methods and signals; from parents (up to 8) the non-private, non-static fields, the signals, and the public, override and static methods; in a `static func` (not in a System) only static members; outside one, what `use`d components provide and require; and the project's declared names (class, component, interface, enum, struct) that the file's side can see. Measured: every declared name compiles as a value when its file is shared or on the user's side; another side gives `MINT0903`, `MINT0902` or `MINT0901`.
+
+**A project name that closes an import cycle is not offered.** Using a class in a body makes the file require it. If that class's file already leads back to the edited file (it extends it, owns it or uses it in a body), the compiler answers `MINT0601` (cyclic class imports). The property test found it (108 items in run 3: `Child` in `Plain.mint`, `Health`, `Inv`); `World::leads_back` now leaves such names out.
+
+**The property test covers the bodies.** 37 line beginnings (33 in M2), 6,031 positions, 1,715 with a known context, 4,662 compiles, 191 to 197 s here. Accepted by kind in the last run: `Class in a body` 1,626, `Component in a body` 420, `Interface in a body` 420, `Method in a body` 396, `Field in a body` 216, `Enum in a body` 210, `Struct in a body` 210, `Signal in a body` 90; each of these kinds must have been accepted at least once. Two earlier runs failed and were fixed in the engine: names after declaration beginnings inside a body (1,444 items), and the import cycle above.
+
+**The second luau-lsp process** (`body.rs`). States `Idle, Starting, Ready, Missing, GaveUp, Stopped`. It is started at the first probe that compiles, gets the modules of that compile (`didOpen` / `didChange`, the same sync as the first process, with its own record of what it has seen), and is asked at the place the probe found. Patience: 5 s for an answer (`ASK_PATIENCE`), 30 s for a start; three exits within 60 s and it is left alone (`GaveUp`). One request of each kind (completion, signature help) waits per project; a newer one of the same kind answers the older with Mint's items or `null`.
+
+**The first request waits for the start.** The process takes about 2 s to start and read the project. The request that started it is asked as soon as luau-lsp is ready and answered then. If that takes more than 5 s it is answered with Mint's items and `isIncomplete: true`, so the editor asks again; the request is sent to luau-lsp all the same, so that the project is read before the next one.
+
+**Every request is answered once** (Zed waits without limit). Timeout, exit, cancel (`-32800`), a newer request, no compiling copy, `sync.blocked` (no `out/`, no Rojo), and stop: Mint's items, or `null` for signature help. At `shutdown` and when a project is let go, `Body::stop` returns the answers of the requests that were waiting and the server sends them before the `shutdown` response. The second process is killed, not asked to shut down: it holds nothing worth saving (D156). A session of 300 random steps (edits, requests of both kinds that are not waited for, cancellations) checks that each request gets exactly one answer.
+
+**What is kept of an item** (`keep_item`, D154, 8 unit tests): see `docs/LSP.md`, "Inside function bodies". Added in M3: a `textEdit` whose position is past the end of the generated line or inside a character is dropped; for a free name only a word of the buffer, `self` or a global the compiler knows (`known_global`) is kept, and of the keywords only `true false nil not and or function`.
+
+**Signature help (M3.7, D155).** `probe_in_call` is the same probe with three differences: there must be a `(` still open before the cursor on its line; the cursor may be in a number (`1.5` is one word) or in a string, where the marker is put into the string as it is, because the compiler does not change a string; nothing is asked where no call is open. The answer of luau-lsp has no position of the generated module in it and is passed on unchanged; `signatures: []` becomes `null`. `signatureHelpProvider` (`(` and `,`) is announced only when luau-lsp may be asked. The M0 finding (`self:SetPosition(` gave no signature) was not seen again: `self:Heal(|)` answers, with and without the closing bracket. One form does not answer in luau-lsp 1.70.1: `Hero.Heal(self, |)`.
+
+**Measured through `mint lsp` with the real luau-lsp 1.70.1** (`crates/mint-cli/tests/lsp_body_real.rs`, in the gate; typed into `Hero.Damage` of a two-class project):
+
+| Typed | Items | Among them |
+|---|---|---|
+| `position.` | 17 | `X Y Z Magnitude Unit Dot Cross Lerp` |
+| `point.` (a local table) | 2 | `across down` |
+| `Enemy.` | 7 | `new is cast Count` |
+| `Enemy.new():` | 3 | `Chase Destroy HasTag` |
+| `local other = Enemy.new(); other.` | 4 | `speed Chase` |
+| `self.` / `self:` | 7 / 4 | `position hp Died Damage Heal`; no `__signals` |
+| `print(math.` | 44 | `floor pi clamp` |
+| `le` | 116 | `local if position hp Damage Died Hero Enemy left amount point print math task Vector3 self`; no `__mint_Object`, `HeroInternal`, `do`, `end`, `_G` |
+| `print(` | 115 | the same names, `true nil not function`; no `local`, `if` |
+
+| Typed | Signature | Active parameter |
+|---|---|---|
+| `Heal(|`, `Heal(|)`, `Heal(amo|)`, `Heal(12|)`, `Heal(1.5|)` | `function self:Heal(self: Hero, amount: number): ()` | `amount: number` |
+| `Died:Fire("fel|` | `function Signal:Fire(signal: __mint_Signal.Signal<string>, string): ()` | `string` |
+| `local low = math.clamp(hp, |)` | `function math.clamp(n: number, min: number, max: number): number` | `min: number` |
+| `Enemy.new():Chase(|)` | `function Enemy:Chase(self: Enemy.Enemy, target: Vector3): ()` | `target: Vector3` |
+| `print(position:Dot(|))` | `function Vector3:Dot(other: Vector3): number` | `other: Vector3` |
+
+The first answer came 2.2 s after the request (the process starts); the others took 17 to 85 ms for completion (about 20 ms for the members of a value, 53 to 85 ms for the 115 names at the start of a word; two runs) and 9 to 32 ms for signature help. The second process held 143 MB.
+
+**Tests.** `complete_probe.rs` 9 (the compiler); `probe.rs` 3 unit tests; `body.rs` 8 unit tests; `lsp_body.rs` 26 sessions against the stand-in (a member of a field, of a local, of a project class; a half-typed member; UTF-16; items that map nowhere; a free name; outside a body; another file broken; unsaved text of another file; nothing reaches the diagnostics; `bodyCompletion: false`; luau-lsp missing; no build yet; exits; no answer; cancel; a newer request; shutdown; six for signature help; the random session); `lsp_body_real.rs` 1 (real luau-lsp, gate only). The stand-in (`crates/fake-luau-lsp`) answers completion and signature help, and its second process writes its own log (`<FAKE_LUAU_LOG>.completion`).
+
+**A race in the tests, fixed.** Two sessions read the stand-in's log for the `$/cancelRequest` right after the server's answer; the stand-in writes it later. They passed alone and failed when 25 tests ran together. They now wait for the line (`Stage::sent_soon`).
+
+**Decisions.**
+- **D155: signature help is part of M3**, through the probe, because it was cheap: the answer needs no mapping. The label is Luau's (a method shows `self` as its first parameter); rewriting it into Mint's words would need a parser for luau-lsp's text and is not done.
+- **D156: the second luau-lsp process is killed when the server stops**, without `shutdown` and `exit`, and a request that waits is answered first.
+
+**Gate.** `scripts/check-all.sh` exit 0 at the third run (21 min 16 s with a warm build; the result lines in its log add up to 696 tests passed and 4 ignored). The first two runs failed, each on one test that M3 had made out of date, and each was fixed before the next run:
+1. `zed_extension`: the new option key `bodyCompletion` was not in the extension's list of keys (`zed/src/logic.rs`). Added there and in the extension's two tests.
+2. A unit test in `crates/mint-core/src/complete.rs` still expected only the five statement keywords at the start of a statement. Since M3.4 the names of the class and of the project are offered there too. The test was changed to say so; the engine was not changed.
+
+After the second failure the whole test suite was run once without the gate (`cargo test --workspace --lib --bins --tests --no-fail-fast`, 9 minutes) so that every failing test would show in one run. It showed none.
+
+**Not checked.** Anything in Zed (sitting items for completion in a body and signature help are written in M5). Completion on a large project: each request compiles the project one to three times, and a check of 1,000 classes takes 1.7 s (Round 6). The memory of the second process on a large project.
+
+## R8 M4 Inlay hints
+
+- [x] M4.1 Measure luau-lsp 1.70.1 (`scripts/luau-lsp-ask.py`, an `inlayHint` step with a range): which kinds, which settings, what a hint looks like, whether the range is honoured.
+- [x] M4.2 `crates/mint-cli/src/lsp/hints.rs`: the place of a hint in the source, the range, the answer.
+- [x] M4.3 Wiring: `Kind::Hints`, `Proxy::ask`, the settings for luau-lsp, the capability, the option `inlayHints`, `workspace/inlayHint/refresh`, counters in `mint/debug/state`.
+- [x] M4.4 The stand-in answers `textDocument/inlayHint`; `crates/mint-cli/tests/lsp_hints.rs` (7 sessions).
+- [x] M4.5 One run against the real luau-lsp (`lsp_hints_real.rs`, run by the gate); `lsp_fuzz` sends the request.
+- [x] M4.6 Faults put in on purpose: each must make a test fail.
+- [x] M4.7 The Zed extension's list of option keys (eight); `docs/LSP.md`, `docs/ZED.md`.
+- [x] M4.8 Note here; gate; commit; push. The gate passed at the first run.
+
+### R8 M4 note
+
+**What luau-lsp 1.70.1 does** (measured on a project of two classes, `python3 scripts/luau-lsp-ask.py PROJECT ask SCRIPT.json`).
+- Every kind of hint is off until the client's answer to `workspace/configuration` switches it on. Mint sends `inlayHints: {parameterNames: "all", variableTypes: true, parameterTypes: true, functionReturnTypes: true, hideHintsForErrorTypes: true, makeInsertable: false}`.
+- A type hint has `kind: 1`, a label in parts (`": "`, then the type, which can carry a `location`), and stands right after the name. A parameter hint has `kind: 2`, the label `amount:`, `paddingRight: true`, and stands where the argument begins.
+- **The range of the request is ignored.** Asked for lines 9 to 14, it gave the 39 hints of the whole file. Mint cuts the answer itself.
+- `Heal(hp)` is `self:Heal(self.hp)` in the Luau, and the hint stands before the `self.` that Mint put there.
+
+**What was built.** `hints.rs`: `place` (a generated position to a source position), `translate` (luau-lsp's list to the editor's), `Server::inlay_hints`, `hints_answer`, `hints_refresh`. A request goes to the project's first luau-lsp process (the one that holds the checked text), not to the second one of M3.
+
+**The rule for a place.**
+- A type hint stands after a name, or after up to four punctuation characters behind one (the `)` of `function(value)`). The last character of the name must map to a source column (`Place::Exact`: the compiler's column map, and the same word on both sides), and the characters between must stand behind the name in the source too.
+- A parameter hint stands before an argument. The innermost open bracket, looked for up to 40 lines above, must be `name(` with a name that maps. The first word of the argument must map, with the same characters before it; when the word is a `self` that Mint inserted, the word after `self.` or `self:` is taken.
+- A hint without `kind` 1 or 2 is dropped: nothing says which side its text belongs to.
+
+**A draft rule that was removed.** The first draft also dropped every hint outside a function body, with a new function in `mint-core` that marked body lines. A fault put in on purpose (the check taken out) made no test fail, which showed the check decided nothing that the mapping had not decided already: on a `var`, `func` or `signal` line the map gives the declaration as a whole and never a column, so nothing there maps. The one case where the check did decide was wrong: a `local` at the top level of a file is plain Luau, is copied, and its hints are right. The check and the `mint-core` function were deleted; top-level locals keep their hints (tested against the stand-in and the real luau-lsp). A second check, that the source line equals the generated line, was removed for the same reason: `SourceMap::lookup` cannot give another line for a position that maps to a column.
+
+**Faults put in on purpose** (`hints.rs`, one at a time; each made at least one test fail):
+
+| Fault | Test that failed |
+|---|---|
+| the range is not applied | `only_the_asked_range_is_answered`; unit `hints_are_translated_and_cut_to_the_asked_range` |
+| the option is not read | `the_option_switches_hints_off` |
+| the refresh is never sent | `the_editor_is_told_to_ask_again_when_luau_lsp_has_caught_up` |
+| a declaration counts as a place | all 7 sessions |
+| a hint without a kind is kept | unit `hints_are_translated_and_cut_to_the_asked_range` |
+| the text behind the name is not compared | unit `text_mint_put_next_to_a_name_gets_no_hint` |
+| the text before the argument is not compared | the same |
+| the called name is not checked | the same |
+
+The last three had no failing test at first. The unit test that now catches them changes the generated text by hand behind the words the map knows; the real case it stands for is a write to a replicated field, which Mint wraps on its line (`do local ...; self.hp = left; if ... end end`) and which needs a plugin to compile. That real case is not tested.
+
+**When the server has no hints.** The hints are luau-lsp's for the text of the last check. If the buffer is other text (a keystroke the check has not caught up with, or text that does not compile), the answer is `[]` and the file is noted; when luau-lsp has been given the module for the buffer's text, the server sends `workspace/inlayHint/refresh` once (only to an editor that announces `refreshSupport`). A request that waits when luau-lsp exits is answered `[]` and noted in the same way. Zed asks 700 ms after an edit (`inlay_hints.edit_debounce_ms`), and the server checks after 150 ms, so the empty answer should be the rare case; that has not been seen in Zed.
+
+**Measured against the real luau-lsp** (`lsp_hints_real.rs`, a 51-line file with a second class): luau-lsp gives 43 hints, 29 are shown, 14 stand on generated lines. The answer took 8 to 13 ms (four runs). The test compares the whole list, a range of five lines, and the hints after an unsaved edit.
+
+**Tests.** `hints.rs` 8 unit tests; `lsp_hints.rs` 7 sessions against the stand-in; `lsp_hints_real.rs` 1 (ignored by default, run by the gate); `lsp_fuzz` sends `textDocument/inlayHint` with a random range and with random parameters (the 40 seeds of the suite, and 80 more run by hand).
+
+**A race in an older test, fixed.** The whole suite failed once in `lsp_luau` (`flags_and_settings_from_mint_config_reach_luau_lsp`): the stand-in reads the answer to its configuration request after the first document, so its log could lack that line when the test read it. It passed six times alone. The test now waits for the line; the new option test in `lsp_hints.rs` reads it after a later request for the same reason. The server was not changed.
+
+**Gate.** `scripts/check-all.sh` exit 0 on `0ef79cf`, first run (21 min 32 s; the result lines in its log add up to 712 tests passed and 5 ignored, and `lsp_hints_real` ran against luau-lsp 1.70.1 in it).
+
+**Decision.**
+- **D157: inlay hints are luau-lsp's, placed by the map, and on by default.** Option `inlayHints` (a boolean; anything else is ignored), default `true`; `inlayHintProvider` is announced when `luauLsp` and `inlayHints` are both on, and with the option off the request is answered `null`. The answer carries `position`, `label` as one string, `kind` and the padding; `textEdits`, `data`, `tooltip` and the `location` of a label part are not passed on, because they point into the generated file and there is no resolve. On by default because the editor has its own switch (off by default in Zed) and a server that announces nothing cannot be switched on from there.
+
+**Not checked.** Anything in Zed (M5 writes the sitting items). The 10-second limit for a hint request that luau-lsp never answers: the code is the one hover uses and hover has the test. A replicated write on a real project. Hints on a large file: luau-lsp sends the whole file's hints for every range Zed asks for, and Zed asks per chunk of rows, so a long file costs one whole answer per chunk.
+
+## R8 M5 Extension, docs and the Zed sitting
+
+- [x] M5.1 Snippets in the extension, the manifest check and the documents: done in M1 to M4 (`zed/snippets/mint.json`, `zed_check.py` `manifest`, `zed_snippets.rs`; `docs/ZED.md` Settings, Snippets, Signature help, Inlay hints, Limits; `docs/LSP.md` Completion, Signature help, Inlay hints). Checked again here: `zed_check.py` passes all 19 checks, `docs` among them.
+- [x] M5.2 Sitting items Z12 to Z18 in `docs/ZED.md`, each with action, expected observation and what to paste back; setup, report format and a results table in which every item is "not run in Zed".
+- [x] M5.3 `zed-sitting.py expect` prints what the server answers for Z12 to Z17; three sitting files (`Trainee`, `Mentor`, `Stamina`); `add Round8` / `remove Round8`.
+- [x] M5.4 Trace follow-up: the cause is not established; the server now says in the editor's log which options it got and where its trace goes; `prepare` keeps the trace on; two ways documented; sitting item Z18.
+- [x] M5.5 Checks, commit, push. `scripts/check-all.sh` exit 0 on `c0cb7e1`, first run (22 min 13 s; the result lines in its log add up to 714 tests passed, 0 failed, 5 ignored).
+
+### R8 M5 note
+
+**The sitting items.** Z11 (snippets, from M1) and Z12 to Z18 are in `docs/ZED.md` under "The Round 8 sitting". Z12 `@`; Z13 `extends` and `use`; Z14 members in a body and a free name; Z15 a half-typed member, an `if` without `then`, and another file broken (the outcome is "nothing", the limit decided in M0 and M3, and the item says so); Z16 signature help; Z17 inlay hints on, after an edit, and off in two ways; Z18 the trace. **None was run in Zed.** The expected lines are what `mint lsp` answered here to `zed-sitting.py expect` with luau-lsp 1.70.1:
+
+```
+Z12  2 items: client, server
+Z13  extends: Component, Mentor, System        use: Stamina
+Z14  where.  17 items: Abs, Angle, Ceil, Cross, Dot, Floor, FuzzyEq, Lerp, Magnitude, Max, Min, Sign, Unit, X, Y, Z, lerp
+     He      119 items, Heal among them; accepting `Heal` writes `Heal`
+Z15  `local reach = where.Mag` 17 items; `if where.` 17 items;
+     `where.` while BrokenOne.mint is in the project: 0 items; after it is removed: 17 items
+Z16  function self:Heal(self: Trainee, amount: number): ()   parameter at the cursor: amount: number
+     (the same with and without the closing bracket)
+Z17  local left[: number] = hp - amount / local far[: number] = where.Magnitude / Heal([amount: ]left)
+     after typing `local twice = far * 2`: a fourth hint `: number`
+     with "inlayHints": false: not announced, answer null
+```
+
+What the items say about Zed's side (the menu opens after a letter or a trigger character and may not after a space; Zed filters the list and adds snippets; `completions.words` is `fallback`; `auto_signature_help` is off, the key is `ctrl-i`; inlay hints are off until toggled) was read in Zed's `default.json` and source, not seen.
+
+**The trace (plan M5.3).** The question was whether Zed passes `initialization_options` from the project's `.zed/settings.json`. Read in Zed v1.29.3:
+
+- `zed_extension_api` 0.7.0 `LspSettings::for_worktree` asks the host for `lsp.<name>` with the worktree's id and an empty path (`crates/extension_api/src/settings.rs`).
+- The host answers from `ProjectSettings::get(location)` (`extension_host/src/wasm_host/wit/since_v0_8_0.rs`, `get_settings`), which is the settings as they apply at that worktree.
+- A project's settings file is applied to its worktree by `update_settings` (`project/src/project_settings.rs`) only if the worktree can be trusted; otherwise it is kept in `pending_local_settings` until it is.
+- A changed `initialization_options` makes Zed start a new server (`server_tree.rs`).
+
+So by the source the answer is yes, for a trusted worktree. **Why the owner's machine had no file is not established**, and it cannot be here without a Zed. Candidates, none confirmed: `prepare` run after `trace on` (it deleted `.zed/settings.json`; fixed, see below); a `mint` on PATH from before Round 7.2, which ignores the option silently; the worktree not trusted.
+
+What was changed so that the next sitting gives the answer:
+
+- **A start line in the editor's log.** After `initialized` the server sends one `window/logMessage` (Info): `mint lsp 0.1.0 started, pid N. initializationOptions: {...}. Trace: off | written to F (switch) | not started: cannot open the trace file F (switch): reason`. Zed keeps a server's log lines from its start (`log_store.rs`, the last 2,000) and shows them under `dev: open language server logs`, view `Server Logs`. A table in `docs/ZED.md` (Logs) says what each form of the line means. A trace file that cannot be opened was reported on stderr only; it is in this line now.
+- **`zed-sitting.py prepare` keeps the trace on** when it was on, and prints `trace: on, as before (file)` or `trace: off`.
+- **`trace on` prints both checks and the second way**, `env MINT_LSP_TRACE=... zeditor DIR`. That a language server gets Zed's environment was read, not tried.
+- Zed's `RPC Messages` view is documented as a way to see the traffic without the server's trace; it records only from the moment it is opened (`rpc_state` in `log_store.rs`).
+
+**Decision.** D158 (the start line), in `docs/DECISIONS.md`, where D155 to D157 of M3 and M4 now stand as well; until M6 they were in this file only.
+
+**Tests.** `lsp_trace.rs` 7 (two new: the start line with the option, with no options, with a file that cannot be opened; and with the variable). `zed_check.py` `sitting-trace` now also reads the start line from the server's output and runs `prepare` after `trace on`. `zed-sitting.py expect` ran whole here (exit 0, 2 min 19 s); its Round 8 part is not run by the gate, because it needs the real luau-lsp and takes 35 s; the same requests are covered by `lsp_completion`, `lsp_body`, `lsp_body_real`, `lsp_hints` and `lsp_hints_real`.
+
+**Also settled.** The editor's answer to `workspace/inlayHint/refresh` is ignored without a log line: `server.rs` `frame`, `Message::Response { .. } => {}` (an open point of M4; the comment there now names both requests). `lsp_hints` answers the refresh with `null` in every session.
+
+**Not checked.** Everything in Zed: Z11 to Z18. That the start line shows in `Server Logs` at Zed's default log level. The `MINT_LSP_TRACE` way through Zed's environment.
+
+## R8 M6 Wrap-up
+
+- [x] M6.1 Gate green: `scripts/check-all.sh` exit 0 on `c0cb7e1`, first run (22 min 13 s; the result lines in its log add up to 714 tests passed, 0 failed, 5 ignored). The panic allowlist is unchanged (105 invariant sites, 8 assertions): Round 8 added no `unwrap`, `expect` or `panic!` outside tests that needed an entry.
+- [x] M6.2 This resume point; Round 9 recorded in the backlog and not started.
+- [x] M6.3 The Deferred list below read again against the plan; three entries added (M5, and two that were in notes only).
+- [x] M6.4 CI on the last pushed head: green on `37e0d0f` (run 46013101393, all four jobs), and again on the head of the follow-up (M7). Earlier: seen green on `5ab1575` (M4: Rust ubuntu, Rust windows, Zed extension, Catalog and extension). The run for the head that holds this line is in pull request 10; it cannot be written here, because this file is part of the commit CI runs on.
+
+## R8 M7 The owner's Round 8 sitting, and its follow-up
+
+The owner ran Z11 to Z18 on **Zed 1.30.2** (the sittings of Rounds 7, 7.1 and 7.2 were on Zed 1.29.3), Arch-based Linux (CachyOS, kernel 7.3.5-2-cachyos), `mint` 0.1.0 at `37e0d0f`, luau-lsp 1.70.1, dev extension rebuilt.
+
+| Item | Result in Zed 1.30.2 |
+|---|---|
+| Z11 snippets | pass |
+| Z12 completion after `@` | pass: `client`, `server` |
+| Z13 `extends`, `use` | pass: `Component`, `Mentor`, `System`; `Stamina`. `ctrl-space` is needed after the space |
+| Z14 members in a function | pass: 17 `Vector3` members; `He` shows `Heal` plus Zed's fuzzy matches |
+| Z15 half-typed line, another file broken | pass: `Magnitude` after `if where.`; no members while `BrokenOne` is in the project, back after its removal |
+| Z16 signature help | pass: `function self:Heal(self: Trainee, amount: number): ()` |
+| Z17 inlay hints | way 1 (toggle) pass. Way 2 partial: one start got `{"trace":...}` only and the hints stayed; a later start got `{"inlayHints":false,"trace":...}` and there were none. The server was right both times |
+| Z18 the trace | pass: the file was written and the start line was in Zed's log. **The trace gap of Rounds 7.1 and 7.2 is closed for Zed 1.30.2**; why 1.29.3 gave no file is not established and was not looked for again |
+
+Not reported: memory of the luau-lsp processes, time to the first completion menu.
+
+- [x] M7.1 **Z17 way 2, from Zed's source at v1.30.2** (tag commit `610ea4b8de1c`; the version the owner ran). `initialization_options` for one server id from Zed's own settings and from the project's `.zed/settings.json` are **merged key by key**, the project winning for a key in both (`crates/settings_content/src/merge_from.rs` lines 3 to 13, 89 to 103 and 159 to 174; `crates/settings/src/settings_store.rs` lines 1465 to 1500; `crates/settings_content/src/project.rs` lines 22 and 272 to 294). A change takes effect when the settings file is saved, **without a restart by hand**: Zed compares the merged options of a running server with the new ones and starts a new server when they differ (`crates/project/src/manifest_tree/server_tree.rs` lines 430 to 450; `crates/project/src/lsp_store.rs` lines 6414, 6599 to 6601). `editor: restart language server` reads the settings of that moment (`lsp_store.rs` lines 13265 to 13312). **Does it explain the two starts?** The second, yes: both keys, one from each file, is the merge. The first, in part: by the source a start has the settings Zed had applied when it began, so `inlayHints` was not among them yet; whether the file had not been saved or the key stood somewhere else at that moment the source cannot say, and where the owner put the setting was not recorded. `zed-sitting.py trace on` was not the cause: it writes only the project's file, and the merge keeps the user's key. It did overwrite its own file as a whole, which is harmless while `trace` is the only key the script writes; with the new `hints off` both keys live in that file, and each command now keeps the other's. The step in `docs/ZED.md` is rewritten to `hints off` and Zed's own new start, with the by-hand way (add the key, save, no restart before the save) next to it. The rewritten step has not been run in Zed.
+- [x] M7.2 **`zed-sitting.py expect`.** It now works on a private copy that it removes afterwards, so the sitting project is never changed, interrupted or not (D159). A wait has a limit: 90 s for the server to fall silent, 60 s for an answer; the message names the step, the last message sent and the last ones received, and the exit code is 3. Steps are printed to the terminal while the answers go to a file. `prepare`, `add`, `remove`, `analyzer`, `trace`, `hints` and `expect` end with the state of the project (analyzer, files in `src/shared`, trace, hints option) and a `NOTE` line with the undoing command for a broken file, a missing analyzer or a hidden `mint`; `status` prints it alone. Tried by hand: a full run (2 min 18 s, every file of the sitting project identical before and after), Ctrl-C at 45 s during Z09 (exit 130), `SIGTERM` at 75 s (exit 143), a server that never falls silent (exit 3 after the limit); after each, no file changed, no copy left, no process left. The new check `sitting-state` repeats the interrupt and the never-silent server on every run. **Confirm or refute, from the script at `37e0d0f`:** an interrupt at line 579 left nothing behind (refuted for that run: nothing had been copied in yet); but every `expect` run did put `BrokenOne.mint` and `BrokenTwo.mint` (Z09, lines 337 to 356) and `analyzer = /nonexistent/luau-lsp` (Z08, line 640) into the sitting project itself for seconds at a time, and a run interrupted during Z09 left the files there, so what the owner's Zed showed is what `expect` did to a project that was open (confirmed as the mechanism; which run it was cannot be told). Why the run waited at line 579 is not established: there was no limit, and there was also no output for two minutes, so it may not have been stuck. Details in `docs/ZED.md`, "Round 8 results".
+- [x] M7.3 **Two lines from luau-lsp in Zed's log.** *"No documentation file given. Documentation will not be provided"*, once per start of the luau-lsp that checks types (a log message of luau-lsp that Mint passes on): luau-lsp was started without `--docs` (`src/DocumentationParser.cpp` lines 19 to 25, `src/main.cpp` lines 89 and 137 of the source of 1.70.1 that the setup builds). Hover and completion then show a Roblox API name with its type and no description (`src/operations/Hover.cpp` lines 352 to 362); measured: hover on `Magnitude` answers `number`, on `print` `function print(number): ()`. Comments in the project's own code are not affected. Deferred below. *"terminate called without an active exception"*: luau-lsp aborts when its input closes without a `shutdown` (`main.cpp` 151 to 162, `LanguageServer.cpp` 35 and 616 to 671). Measured with the real luau-lsp: input closed, exit by signal 6 with the line; killed, no line; `shutdown` and `exit`, exit 0. Measured with `mint lsp`: stopped by `shutdown` and `exit` or by end of input, no line (old and new binary); killed by `SIGTERM` or `SIGKILL`, one line from each of the two luau-lsp processes, every time, and both processes gone afterwards. **Does Mint's way of stopping luau-lsp cause it?** By the code it could: `kill()` in `luau.rs` and `body.rs` closed the pipe and then killed, and in between luau-lsp could read the end of its input. By measurement it did not: 0 lines in 65 restarts through a changed flag in `mint.config` (25 idle, 40 with six busy processes on two CPUs). The order is now kill, wait, close (D160), which removes the window. The certain cause, `mint lsp` itself being killed, is Zed's side (`crates/lsp/src/lsp.rs` at v1.30.2, `kill_on_drop` line 548 and the kill at line 1264) and is documented, not fixed. Tests: the stand-in logs a line when it reads the end of its input without a `shutdown`; `lsp_luau` restarts it 12 times and `lsp_body` checks it at the end of each of its tests. Mutation tried: a stop that closes the pipe without killing is caught (12 of 13 starts; 17 of 26 tests in `lsp_body`). The old order itself is **not** caught by any test: the stand-in is dead before it can write.
+- [x] M7.4 Checks, and the merge: see "R8 M7 results".
+
+### R8 M7 results
+
+- Targeted: `python3 scripts/zed_check.py` → all 20 checks pass, none skipped (the new one is `sitting-state`); `lsp_luau` 14, `lsp_body` 26, `lsp_hints` 7, `lsp_completion` 11, `lsp_trace` 7 pass; the new test in `lsp_luau` 20 times in a row, 0 failures.
+- By hand, with the real luau-lsp 1.70.1: `zed-sitting.py expect` in full, interrupted, terminated and with a never-silent server (M7.2); the three ways of ending luau-lsp, the four ways of ending `mint lsp`, and 65 restarts with the old order of `kill()` (M7.3).
+- One full gate, because server code, the stand-in and two scripts changed: `scripts/check-all.sh` on the tree of this commit (before these result lines were written) → exit 0, 21 min 56 s; the result lines add up to 715 tests passed, 0 failed, 5 ignored (one more than on `c0cb7e1`: the new test in `lsp_luau`).
+- CI on the pushed head and the merge of pull request 10 (merge commit, two parents; the rev in `zed/extension.toml`, `b6bbf728ba27`, an ancestor of `origin/main`) are verified after the push and are in the pull request and the report to the owner; they cannot be written here, because this file is part of the commit they are about.
+
+### Round 9, not started (backlog)
+
+Recorded from the Round 8 plan. Nothing of it exists, and no hook was added for it.
+
+- **Runtime errors with possible causes.** A Luau runtime error in generated code, shown at the `.mint` line with the likely reasons, as `mint check` does for type errors.
+- **`--!strict` forwarding for nil.** What strict mode says about a value that may be `nil`, brought to the `.mint` source.
+- **A Studio sitting.** The owner runs the examples in Roblox Studio with a written list, as for Zed.
+
+Also open and not part of any round yet: the rewritten way 2 of Z17 (`zed-sitting.py hints off`) has not been run in Zed; the test in `lsp_session` that failed once in an earlier round and has not failed since.
+
+## Round 8 Deferred / simplified
+
+- **M1: no snippet scope smaller than the language.** Zed has none; every snippet is offered everywhere in a `.mint` file (`docs/ZED.md`, "Snippets").
+- **M2: positions the oracle did not measure.** Members inside `enum`, `struct` and `interface` files; `@component("Tag")`; a `@server` Component with a `className`; a replicated or bind class after `has`. Nothing is offered there.
+- **M3: completion of types** (`var a: `, `local b: `). Not started.
+- **M3: a call or a bracket opened on an earlier line.** The probe repairs the cursor's line only; no signature help and no luau-lsp items there.
+- **M3: luau-lsp's items while the project does not compile elsewhere.** The probe needs a compile. Asking about the last text that compiled was rejected in M0 (option (b)): the cursor's line is not in it.
+- **M3: resolve.** luau-lsp 1.70.1 has none.
+- **M3: the signature label is Luau's**, with `self` as the first parameter of a method (D155).
+- **M3: cost on a large project.** One to three compiles per request, and a second luau-lsp process; neither was measured beyond the test project. `Config::load` and `PluginSet::load` run on every completion request.
+- **M4: hints on declaration lines.** The initial value of a `var` (`var hp: number = math.max(1, 2)`) and the parameters of a `func` get no hints: the map knows these lines only as a whole.
+- **M4: inserting a hint.** luau-lsp's text edits are for the generated file and are dropped; so are tooltips and the link from a type to its definition.
+- **M4: an empty answer while the check is behind.** The request could instead wait for the check and be answered late, which would keep the hints on screen while typing. Not done: a request for text that never compiles would need its own end.
+- **M4: one whole-file answer per range.** luau-lsp ignores the range, and Mint does not keep the answer for the next chunk.
+- **M4: the hints of the real luau-lsp were not read one by one.** `lsp_hints_real` checks that each of the 29 hints stands where the same word is in the generated file; it does not judge the types luau-lsp infers (several are `: any`).
+- **M5: seen in Zed 1.30.2 only.** Z11 to Z18 passed in the owner's sitting ("R8 M7"). Not seen: the rewritten way 2 of Z17 (`hints off`), the `MINT_LSP_TRACE` way of Z18, any other Zed version, macOS, Windows.
+- **M5: the cause of the missing trace file on Zed 1.29.3.** Not established, and not looked for again: on Zed 1.30.2 the file was written (Z18).
+- **M5: the Round 8 part of `zed-sitting.py expect` is not in the gate.** It needs the real luau-lsp and 35 s; it was run by hand.
+- **M7: a documentation file for luau-lsp.** Mint could pass `--docs=<file>` (a new `mint.config` key next to `definitions`), and hover and completion would then describe Roblox API names. Not done: the file is a download of several megabytes that the luau-lsp editor extensions fetch for the user (`editors/README.md` of luau-lsp names the address), Mint downloads nothing, and no such file was available here to test with.
+- **M7: luau-lsp's abort message when `mint lsp` is killed.** Mint cannot stop its luau-lsp processes when it is killed itself; doing so needs a signal handler or a parent-death signal, both outside the standard library (D135: no new dependency). The message is harmless and documented (`docs/ZED.md`, "Logs").
+- **M7: why Z17's first start lacked `inlayHints`, and why `expect` waited.** Both not established; what the source and the script do say is in "R8 M7".
+- **M7: no test catches the order inside `kill()`** (pipe closed a moment before the kill). The window was never hit in a run here.
+
 # Round 7.2 — the owner's second and third Zed sittings: Z09 step 3
 
 **Branch:** `arena/3fbe49a5-mint-extension` (the Round 7.1 branch, pull request 9).

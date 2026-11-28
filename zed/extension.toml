@@ -6,6 +6,11 @@ schema_version = 1
 authors = ["I3yne <145872676+I3yne@users.noreply.github.com>"]
 repository = "https://github.com/I3yne/Mint-Extension"
 
+# Zed reads a snippet file for the language whose name, in lower case, is the
+# file's name: `mint.json` is for "Mint". Tested by
+# crates/mint-cli/tests/zed_snippets.rs.
+snippets = ["./snippets/mint.json"]
+
 # Zed fetches this commit and compiles tree-sitter-mint/src/parser.c and
 # scanner.c from it. The commit must hold the grammar that is in this tree:
 # `python3 scripts/zed_check.py rev` checks that, `set-rev` updates the line.
