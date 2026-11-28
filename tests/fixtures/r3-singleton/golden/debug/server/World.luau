@@ -20,4 +20,6 @@ end
 export type World = { score: number, items: { number }, ScoreChanged: __mint_Signal.Signal<number, number>, Add: () -> (), _init: () -> (), AliasWrite: () -> () }
 __mint_Rep.registerSingleton(3714116915, World)
 do local __mint_init = coroutine.create(World._init); local __mint_ok, __mint_error = coroutine.resume(__mint_init); if not __mint_ok then error(__mint_error, 0) end; if coroutine.status(__mint_init) ~= "dead" then coroutine.close(__mint_init); error("System World._init must not yield", 0) end end
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="World",file="src/World.mint",side="server",lines=18,parent=nil,fields={items="",score=""},methods={{"Add","7","10"},{"_init","11","13"},{"AliasWrite","14","18"}}} end
 return World :: World

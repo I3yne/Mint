@@ -528,7 +528,12 @@ pub fn narrowing_warnings(
     warnings
 }
 
-pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -> Vec<Diagnostic> {
+/// Names of the fields `_init` assigns, as bare names or through `self.`.
+pub fn assigned_in_init(
+    path: &Path,
+    source: &str,
+    class: &ParsedClass,
+) -> std::collections::BTreeSet<String> {
     use full_moon::{
         ast::{Assignment, Var},
         visitors::Visitor,
@@ -569,6 +574,10 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
             assigned.visit_ast(&ast);
         }
     }
+    assigned.0
+}
+pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -> Vec<Diagnostic> {
+    let assigned = assigned_in_init(path, source, class);
     let mut warnings: Vec<Diagnostic> = class
         .fields
         .iter()
@@ -579,7 +588,7 @@ pub fn initialization_warnings(path: &Path, source: &str, class: &ParsedClass) -
                 && !field.is_static
                 && !field.ready
                 && decl.initializer.is_none()
-                && !assigned.0.contains(&field.name)
+                && !assigned.contains(&field.name)
                 && !ty.ends_with('?')
                 && ty != "any"
                 && ty != "unknown"

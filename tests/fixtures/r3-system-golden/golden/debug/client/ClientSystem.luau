@@ -15,4 +15,6 @@ function ClientSystem.__mint_cleanup() ClientSystem.maid:Destroy() end
 function ClientSystem.__mint_phase_Startup() ClientSystem._ready() end
 function ClientSystem.__mint_phase_Shutdown() local __mint_ok, __mint_error = pcall(function()  end); ClientSystem.__mint_cleanup(); if not __mint_ok then error(__mint_error, 0) end end
 ClientSystem.maid:Connect((ClientSystem.Ping :: any), function(...) ClientSystem.__mint_handler_0(...) end)
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="ClientSystem",file="src/ClientSystem.mint",side="client",lines=11,parent=nil,fields={count=""},methods={{"Ping","6","8"},{"_ready","9","11"}}} end
 return ClientSystem :: ClientSystem

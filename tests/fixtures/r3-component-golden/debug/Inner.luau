@@ -39,4 +39,6 @@ __component.__methods = { Hit = __component.Hit, Explode = __component.Explode, 
 __component.__init = __component._init
 __component.__ready = __component._ready
 __component.__destroy = __component._destroy
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Inner",file="src/Inner.mint",side="shared",lines=26,parent=nil,fields={hp=""},methods={{"PreStartup","6","8"},{"Hit","9","11"},{"Explode","12","14"},{"Heartbeat","15","17","a","dt",""},{"_init","18","20"},{"_ready","21","23"},{"_destroy","24","26"}}} end
 return __component

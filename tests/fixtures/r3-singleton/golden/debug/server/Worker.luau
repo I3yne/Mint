@@ -32,4 +32,6 @@ function Worker.cast(obj: any): Worker?
     return nil
 end
 type WorkerClass = { new: () -> Worker, is: (obj: any) -> boolean, cast: (obj: any) -> Worker?, Destroy: (self: Worker) -> (), HasTag: (self: Worker, tag: string) -> boolean, Run: () -> (), Shadow: () -> () }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Worker",file="src/Worker.mint",side="server",lines=13,parent=nil,fields={},methods={{"Run","4","7"},{"Shadow","8","13"}}} end
 return Worker :: WorkerClass

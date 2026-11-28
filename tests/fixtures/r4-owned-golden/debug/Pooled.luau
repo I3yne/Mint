@@ -68,4 +68,6 @@ function Pooled.cast(obj: any): Pooled?
     return nil
 end
 type PooledClass = { new: () -> Pooled, is: (obj: any) -> boolean, cast: (obj: any) -> Pooled?, Destroy: (self: Pooled) -> (), HasTag: (self: Pooled, tag: string) -> boolean, _destroy: (self: Pooled) -> (), Add: (self: Pooled, item: string, count: number?) -> number }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Pooled",file="src/Pooled.mint",side="shared",lines=7,parent=nil,fields={inventory=""},methods={{"_destroy","5","7"}}} end
 return Pooled :: PooledClass

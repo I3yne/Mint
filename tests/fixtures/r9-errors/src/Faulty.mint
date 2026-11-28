@@ -47,7 +47,7 @@ func WrongTypeInsert(): any
     return table.insert(target, 1)
 end
 func MissingArg(): any
-    return math.floor()
+    return (math.floor :: any)()
 end
 func IndexNumber(): any
     return (count :: any).Name

@@ -29,4 +29,6 @@ function Ticker.cast(obj: any): Ticker?
     return nil
 end
 type TickerClass = { new: () -> Ticker, is: (obj: any) -> boolean, cast: (obj: any) -> Ticker?, Destroy: (self: Ticker) -> (), HasTag: (self: Ticker, tag: string) -> boolean }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Ticker",file="src/Ticker.mint",side="server",lines=5,parent=nil,fields={},methods={{"Heartbeat","3","5"}}} end
 return Ticker :: TickerClass

@@ -29,4 +29,6 @@ function ScoreCard.cast(obj: any): ScoreCard?
     return nil
 end
 type ScoreCardClass = { new: () -> ScoreCard, is: (obj: any) -> boolean, cast: (obj: any) -> ScoreCard?, Destroy: (self: ScoreCard) -> (), HasTag: (self: ScoreCard, tag: string) -> boolean, Get: (self: ScoreCard) -> number }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="ScoreCard",file="src/common/ScoreCard.mint",side="shared",lines=6,parent=nil,fields={score=""},methods={{"Get","4","6"}}} end
 return ScoreCard :: ScoreCardClass

@@ -54,4 +54,6 @@ function Knight.cast(obj: any): Knight?
     return nil
 end
 type KnightClass = { new: () -> Knight, is: (obj: any) -> boolean, cast: (obj: any) -> Knight?, Destroy: (self: Knight) -> (), HasTag: (self: Knight, tag: string) -> boolean, _init: (self: Knight) -> (), _ready: (self: Knight) -> (), Damage: (self: Knight) -> (), Special: (self: Knight) -> number, _destroy: (self: Knight) -> () }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Knight",file="src/Knight.mint",side="shared",lines=10,parent="Hero",fields={},methods={{"Special","4","6"},{"_destroy","7","10"}}} end
 return Knight :: KnightClass

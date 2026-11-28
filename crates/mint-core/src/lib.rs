@@ -9,6 +9,7 @@ mod component;
 pub mod config;
 pub mod data_file;
 pub mod diagnostics;
+pub mod explain_facts;
 pub mod interface_file;
 pub mod invariant;
 pub mod lexer;

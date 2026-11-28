@@ -6,38 +6,59 @@
 -- fix, and nothing here runs unless an error was caught or a lint fired.
 local Explain = {}
 
--- { kind, name, line }: something in a method body that can produce nil or an
--- unchecked value. Kinds:
+-- A fact is something in a method body that can produce nil or an unchecked
+-- value: a kind, a name, and the line it is on. Kinds:
 --   c  `<name>.cast(...)` is called            g  `<name>.getById(...)` is called
 --   s  replicated System field <name> is read  f  `<name>(...)` (FindFirstChild family) is called
---   o  optional field <name> is read           h  owned (`has`) field <name> is read
+--   o  optional field <name> is read           d  field <name> of a pooled class is read
 --   u  field <name> without initial value read y  field <name> declared `any` is read
 --   p  parameter <name> has an optional type   a  parameter <name> has no type or `any`
---   r  the method is a remote handler
-type Fact = { any }
--- { name, first line, last line, { Fact } }
-type Method = { any }
+--      (third slot: the declared type)            (third slot: the declared type, "" for none)
+type Fact = { kind: string, name: string, line: number, declared: string }
+-- As the compiler writes a method: name, first line, last line, then three
+-- strings per fact. Strings only, so that the table costs nothing to check
+-- and little to load; it is decoded when an error is being reported.
+type Packed = { string }
+type Method = { name: string, first: number, last: number, facts: { Fact } }
 export type Facts = {
     class: string,
     file: string,
     side: string,
     lines: number,
     parent: string?,
+    -- Every field by name; the value is the declared type of an optional
+    -- field and "" otherwise.
     fields: { [string]: string },
-    methods: { Method },
+    methods: { Packed },
 }
 
-local byChunk: { [string]: Facts } = {}
-local byClass: { [string]: Facts } = {}
+-- Every debug class module puts its facts into `_G.__mintFacts`, under its
+-- own chunk name (the text the VM puts in front of an error raised there).
+-- The table is read here only when an error is being reported.
+local function all(): { [string]: Facts }
+    local shared: any = _G
+    local facts = shared.__mintFacts
+    if facts == nil then
+        facts = {}
+        shared.__mintFacts = facts
+    end
+    return facts
+end
+local function byClass(class: string): Facts?
+    for _, facts in all() do
+        if facts.class == class then return facts end
+    end
+    return nil
+end
 
 -- Lint levels of this build, by code. The build writes this table; a code that
 -- is absent keeps its default.
 local LEVELS: { [string]: string } = {} -- [mint:lint-levels]
 
---- Called once by every debug class module, with its own chunk name.
+--- What a debug class module does at the end of its own source, as a
+--- function: record `facts` for `chunk`.
 function Explain.register(chunk: string, facts: Facts)
-    byChunk[chunk] = facts
-    byClass[facts.class] = facts
+    all()[chunk] = facts
 end
 
 --- `<chunk>:<line>: <text>` split into its parts. An error value that is not a
@@ -46,33 +67,45 @@ function Explain.parse(message: any): (string?, number?, string)
     if type(message) ~= "string" then return nil, nil, tostring(message) end
     local chunk, line, text = string.match(message, "^(.-):(%d+): (.*)$")
     if chunk == nil then return nil, nil, message end
-    return chunk, tonumber(line), text
+    return chunk, tonumber(line), text :: string
 end
 
 local function methodAt(facts: Facts, line: number): Method?
-    for _, method in facts.methods do
-        if line >= method[2] and line <= method[3] then return method end
+    for _, packed in facts.methods do
+        local first, last = tonumber(packed[2]) or 0, tonumber(packed[3]) or 0
+        if line >= first and line <= last then
+            local decoded: { Fact } = {}
+            for index = 4, #packed, 3 do
+                local kind, third = packed[index], packed[index + 2]
+                local typed = kind == "p" or kind == "a"
+                table.insert(decoded, {
+                    kind = kind,
+                    name = packed[index + 1],
+                    line = if typed then first else tonumber(third) or first,
+                    declared = if typed then third else "",
+                })
+            end
+            return { name = packed[1], first = first, last = last, facts = decoded }
+        end
     end
     return nil
 end
 
 local function fieldType(facts: Facts, name: string): string
-    local entry = facts.fields[name]
-    if entry == nil then return "" end
-    return (string.match(entry, "^.|(.*)$")) or ""
+    return facts.fields[name] or ""
 end
 
 --- Whether `class` (or a parent that is loaded) declares a field or a method
 --- called `member`.
 local function hasMember(class: string, member: string): boolean
-    local facts = byClass[class]
+    local facts: Facts? = byClass(class)
     local guard = 0
     while facts ~= nil and guard < 32 do
         if facts.fields[member] ~= nil then return true end
-        for _, method in facts.methods do
-            if method[1] == member then return true end
+        for _, packed in facts.methods do
+            if packed[1] == member then return true end
         end
-        facts = if facts.parent then byClass[facts.parent] else nil
+        facts = if facts.parent then byClass(facts.parent) else nil
         guard += 1
     end
     return false
@@ -126,8 +159,13 @@ function Explain.classify(text: string): (string?, string?)
     return nil, nil
 end
 
+local function untyped(declared: string): string
+    if declared ~= "" then return `is declared \`{declared}\`` end
+    return "has no declared type"
+end
+
 local function nilCause(facts: Facts, method: Method, fact: Fact, key: string?): (string?, boolean)
-    local kind, name, line = fact[1], fact[2], fact[3]
+    local kind, name, line = fact.kind, fact.name, fact.line
     local member = false
     local text: string? = nil
     if kind == "c" then
@@ -145,30 +183,26 @@ local function nilCause(facts: Facts, method: Method, fact: Fact, key: string?):
         local declared = fieldType(facts, name)
         text = `field \`{name}\` is declared \`{declared}\` and is read on line {line}`
         member = key ~= nil and hasMember((string.gsub(declared, "%?$", "")), key)
-    elseif kind == "h" then
-        text = `field \`{name}\` is an owned (\`has\`) field, read on line {line}; it is nil after Destroy has run on this object`
+    elseif kind == "d" then
+        text = `\`{facts.class}\` is pooled and field \`{name}\` is read on line {line}; every field of a pooled object reads nil after Destroy, until the pool hands the object out again`
     elseif kind == "u" then
         text = `field \`{name}\` is declared without an initial value and is read on line {line}; it is nil until something assigns it`
     elseif kind == "y" then
         text = `field \`{name}\` is declared \`any\` and is read on line {line}, so it can hold nil`
     elseif kind == "p" then
-        text = `parameter \`{name}\` of \`{method[1]}\` is declared \`{line}\``
+        text = `parameter \`{name}\` of \`{method.name}\` is declared \`{fact.declared}\``
     elseif kind == "a" then
-        text = `parameter \`{name}\` of \`{method[1]}\` has no declared type, so a caller can pass nil`
+        text = `parameter \`{name}\` of \`{method.name}\` {untyped(fact.declared)}, so a caller can pass nil`
     end
-    if text ~= nil and member then text ..= `; \`{key}\` is a member of that class` end
+    if text ~= nil and member and key ~= nil then text ..= `; \`{key}\` is a member of that class` end
     return text, member
 end
 
-local function typeCause(facts: Facts, method: Method, fact: Fact, remote: boolean): string?
-    local kind, name, line = fact[1], fact[2], fact[3]
-    if kind == "a" then
-        if remote then
-            return `\`{method[1]}\` is a remote handler and parameter \`{name}\` has no declared type, so the value the other side sent is not checked`
-        end
-        return `parameter \`{name}\` of \`{method[1]}\` has no declared type, so nothing checks what a caller passes`
-    elseif kind == "y" then
-        return `field \`{name}\` is declared \`any\` and is read on line {line}, so nothing checks what was stored in it`
+local function typeCause(method: Method, fact: Fact): string?
+    if fact.kind == "a" then
+        return `parameter \`{fact.name}\` of \`{method.name}\` {untyped(fact.declared)}, so nothing checks what a caller passes`
+    elseif fact.kind == "y" then
+        return `field \`{fact.name}\` is declared \`any\` and is read on line {fact.line}, so nothing checks what was stored in it`
     end
     return nil
 end
@@ -182,8 +216,8 @@ function Explain.causes(message: any): { string }
     if category == nil then return out end
     if category == "method" and key ~= nil then
         local owners: { string } = {}
-        for class in byClass do
-            if hasMember(class, key) then table.insert(owners, class) end
+        for _, facts in all() do
+            if hasMember(facts.class, key) and not table.find(owners, facts.class) then table.insert(owners, facts.class) end
         end
         table.sort(owners)
         if #owners > 0 then
@@ -194,38 +228,41 @@ function Explain.causes(message: any): { string }
         return out
     end
     if chunk == nil or line == nil then return out end
-    local facts = byChunk[chunk]
+    local facts = all()[chunk]
     if facts == nil then return out end
     local method = methodAt(facts, line)
     if method == nil then return out end
-    local remote = false
-    for _, fact in method[4] do
-        if fact[1] == "r" then remote = true end
-    end
     -- Nearest first: what is on the failing line, then what is before it,
     -- then what is after it (a loop can bring a later line back).
-    local ordered = table.clone(method[4])
+    local ordered = table.clone(method.facts)
     local function distance(fact: Fact): number
-        local at = if type(fact[3]) == "number" then fact[3] else method[2]
-        if at <= line then return line - at end
-        return 100000 + at - line
+        if fact.line <= line then return line - fact.line end
+        return 100000 + fact.line - line
     end
     table.sort(ordered, function(a: Fact, b: Fact)
         local da, db = distance(a), distance(b)
         if da ~= db then return da < db end
-        return tostring(a[1]) .. tostring(a[2]) < tostring(b[1]) .. tostring(b[2])
+        return a.kind .. a.name < b.kind .. b.name
     end)
     local first: { string } = {}
     local seen: { [string]: boolean } = {}
+    -- The pooled-class cause is one statement about the object; it is listed
+    -- once, with the nearest read.
+    local pooled = false
     for _, fact in ordered do
-        local cause: string? = nil
-        local member = false
+        local cause, member = "", false
         if category == "nil" then
-            cause, member = nilCause(facts, method, fact, key)
+            if fact.kind ~= "d" or not pooled then
+                local found, isMember = nilCause(facts, method, fact, key)
+                if found ~= nil then
+                    cause, member = found, isMember
+                end
+                if fact.kind == "d" then pooled = true end
+            end
         else
-            cause = typeCause(facts, method, fact, remote)
+            cause = typeCause(method, fact) or ""
         end
-        if cause ~= nil and not seen[cause] then
+        if cause ~= "" and not seen[cause] then
             seen[cause] = true
             table.insert(if member then first else out, cause)
         end
@@ -245,13 +282,13 @@ end
 function Explain.where(message: any): string?
     local chunk, line = Explain.parse(message)
     if chunk == nil or line == nil then return nil end
-    local facts = byChunk[chunk]
+    local facts = all()[chunk]
     if facts == nil then return nil end
     if line > facts.lines then
         return `{facts.file}, in code Mint generated for class {facts.class} (line {line} of the generated module)`
     end
     local method = methodAt(facts, line)
-    if method ~= nil then return `{facts.file}:{line}, in {facts.class}.{method[1]}` end
+    if method ~= nil then return `{facts.file}:{line}, in {facts.class}.{method.name}` end
     return `{facts.file}:{line}, in class {facts.class}`
 end
 
@@ -284,34 +321,25 @@ function Explain.render(code: string, what: string, message: any, traceback: str
     return table.concat(lines, "\n")
 end
 
---- Report an error Mint caught. Returns false when the report itself failed,
---- so that the caller prints what it printed before Mint had reports: an
---- error in here never hides the error it was called for.
-function Explain.caught(code: string, what: string, message: any, traceback: string?): boolean
+--- The report for an error Mint caught, or nil when building the report
+--- itself failed. On nil the caller prints what it printed before Mint had
+--- reports: an error in here never hides the error it was called for. This
+--- module prints nothing itself; the caller owns the output.
+function Explain.report(code: string, what: string, message: any, traceback: string?): string?
     local ok, text = pcall(Explain.render, code, what, message, traceback)
-    if not ok or type(text) ~= "string" then return false end
-    warn(text)
-    return true
+    if not ok or type(text) ~= "string" then return nil end
+    return text
 end
 
---- A runtime lint fired. Returns true when the level of this build has dealt
---- with it (`allow`: nothing; `warn`: printed with its code); raises at the
---- caller's caller for `deny` and `forbid`. Returns false when the code has no
---- level here, and the caller does what it did before lints existed.
-function Explain.lint(code: string, default: string, message: string, depth: number?): boolean
-    local level = LEVELS[code] or default
-    if level == "allow" then return true end
-    if level == "deny" or level == "forbid" then
-        error(`{message} [{code}]`, if depth == nil then 3 elseif depth == 0 then 0 else depth + 1)
-    end
-    warn(`{message} [{code}]`)
-    return true
+--- The level of runtime lint `code` in this build: the one the project
+--- configured, or `default`.
+function Explain.level(code: string, default: string): string
+    return LEVELS[code] or default
 end
 
 --- For tests: forget every registered class.
 function Explain.reset()
-    table.clear(byChunk)
-    table.clear(byClass)
+    table.clear(all())
 end
 
 return Explain

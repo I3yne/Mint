@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M2.2**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. Next step: **M2.6** (docs are written; run the full gate for M2 on the committed tree, then tick M2.6 and write the M3 sub-checklist). Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -218,11 +218,63 @@ The fact behind it is tested at run time in `tests/runtime/replication.test.luau
 
 ## R9 M2 Runtime explain engine (debug builds only)
 - [x] M2.1 `runtime/Explain.luau`: split a VM message into chunk, line and text; classify the text with patterns from the M0.1 table; build possible causes from facts recorded for the class; render the report. Lune test on messages the VM produces for real (`tests/runtime/explain.test.luau`), including "unknown message adds nothing" and "no cause is an order".
-- [ ] M2.2 Compiler: in debug builds each class module registers its facts (fields that can be nil, methods with their lines, the nil sources each method contains); `Explain` joins the runtime closure in debug only. Release output unchanged.
-- [ ] M2.3 Fixture `tests/fixtures/r9-errors` end to end in Lune (`run.luau`, `scripts/check-r9-errors.sh`): every fault raised by built code, one class per grounded cause, negative controls.
-- [ ] M2.4 Goldens and snapshot for the changed debug output; proof that release output is byte-identical.
-- [ ] M2.5 Numbers: debug size added, happy-path cost, error-path cost.
+- [x] M2.2 Compiler: in debug builds each class module records its facts (fields that can be nil, methods with their lines, the nil sources each method contains); `Explain` joins the runtime closure in debug only. Release output unchanged.
+- [x] M2.3 Fixture `tests/fixtures/r9-errors` end to end in Lune (`run.luau`, `scripts/check-r9-errors.sh`): every fault raised by built code, one class per grounded cause, negative controls.
+- [x] M2.4 Goldens and snapshot for the changed debug output; proof that release output is byte-identical.
+- [x] M2.5 Numbers: debug size added, happy-path cost, error-path cost.
 - [ ] M2.6 Docs; full gate.
+
+### R9 M2 note
+
+**What exists.** `runtime/Explain.luau` (debug builds only) and `crates/mint-core/src/explain_facts.rs`.
+
+- A debug class module ends with one extra statement (after the last source line, so no `.mint` line moves): it stores a table of facts in `_G.__mintFacts` under its own chunk name (`debug.info(1, "s")`, the text the VM puts in front of an error raised in that module). No `require` is added to a class.
+- A fact is something in a method that can produce nil or an unchecked value, with its line. The compiler finds facts in the Luau it generated, where names are already resolved. Kinds: `<Class>.cast(...)` called; `<Class>.getById(...)` called on a replica facade; a replicated System field read that is nil on a client until ready (the M1.3 set); a `FindFirst...` method called (the type definitions declare `Instance?`); a field read whose type is optional, or `any`, or that has no initial value and no assignment in `_init`; any field read in a pooled class (the pool clears the object on Destroy); a parameter with an optional type; a parameter with no type or `any`.
+- `Explain.causes(message)` takes the VM message, finds the class by chunk and the method by line, classifies the text with patterns built from the M0.1 table (`nil`, wrong type, missing method, or unknown), and returns sentences made only from that method's facts: nearest line first, a source whose class declares the indexed key first, at most six. A wrong-type message is explained only by untyped parameters and `any` fields.
+- An unknown text, a class without facts, or a line in generated code gives an empty list, and the report says `hints: none; Mint has no hints for this error`.
+- `Explain.render` builds the report; `Explain.report` is the same under `pcall` and returns nil when rendering fails. The module prints nothing: the caller owns the output (M3).
+
+A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 (code and entry-point text are placeholders until M3):
+
+```
+[MINT0000] sample entry point
+  where: src/Causes.mint:37, in Causes.Several
+  error: attempt to index nil with 'partner'
+  possible causes (Mint cannot tell which applies; check each):
+    - `Causes.cast(...)` on line 35 returns nil when its argument is not an instance of Causes; `partner` is a member of that class
+    - parameter `value` of `Several` is declared `any`, so a caller can pass nil
+    - parameter `amount` of `Several` is declared `number?`
+  original message: /tmp/r9/m2/errs/out/shared/Causes:37: attempt to index nil with 'partner'
+```
+
+**Removed because they could not be grounded.**
+
+- "owned (`has`) field is nil after Destroy": in a debug build a destroyed object that is not pooled raises Mint's own `use after Destroy` on any access (`Object.luau`), so the nil is never seen where Explain exists. Replaced by the pooled-class fact, which is real: `Pool.Put` clears the table.
+- "remote handler with an unchecked parameter": `MINT1004` rejects `any` over a remote, and the runtime validates what arrives, so the case cannot occur.
+- Mint's own `use after Destroy` text is not in the pattern table: it gets no causes.
+
+**Tests.**
+
+- `tests/runtime/explain.test.luau` (in `tests/runtime/run.luau`): 37 mistakes made for real under `pcall`, each classified; one cause per fact kind; unknown message; generated-code line; report layout; a word check over every cause (no imperative first word, no "should", "must", "need to", "instead", "try", "you"); a renderer that throws gives nil.
+- `tests/fixtures/r9-errors` with `scripts/check-r9-errors.sh` (in the gate): 4 classes built by `mint` in debug, 32 faults of `Faulty` and one method per fact kind in `Causes` and `Pooled`, 858 assertions; negative controls (a method with no facts, an unknown message in a class full of facts, a write to an optional field, a fault outside Mint classes, `use after Destroy`); `mint check` clean; both solvers on the Roblox build.
+- `crates/mint-core/tests/explain_facts.rs` (5 tests): the facts that need the replication plugin, on the Luau the compiler writes; a comment or a string that looks like a call is not a fact; a write is not a read; release has no module and no facts; switching the mode does not reuse the other mode's artifact.
+- Passed only in Lune: all of the above. Unverified until the Studio sitting: that `debug.info(1, "s")` equals the chunk name in a Studio error message, and that `_G` is shared between the modules of one side.
+
+**Release carries none of it.** `tests/snapshot/manifest.json` holds a hash of every generated file of 27 projects in both modes. After M2 no release hash changed except in `r9-errors` itself, whose sources changed. The debug changes are: `shared/Mint/Explain.luau` added, and two lines added to each class module (52 golden files, each exactly +2 lines).
+
+**Numbers** (`scripts/bench-explain.sh --arena`, Lune 0.10.5, sandbox, 2 CPUs; not a Studio prediction).
+
+| What | Value |
+|---|---|
+| Debug size, engine | `Mint/Explain.luau` 15,011 bytes, once per project |
+| Debug size, facts, `examples/arena` | 8,740 bytes over 26 classes (336 bytes per class on average) |
+| Debug size, `examples/arena` in total | 272,874 bytes generated Luau; release 246,150 |
+| Debug size, facts, `r9-errors` | 2,723 bytes over 4 classes |
+| Happy path, per method call | idle 67.5 ns, loaded 69.2 ns, idle again 67.2 ns. The method bodies of the two builds are byte-identical (the script diffs them); the difference is within the spread between runs |
+| Load time, per class | 1.72 us once, when the module is required (`Causes`, 12 methods) |
+| Error path, per caught error | report with 3 possible causes 13.8 us; report with no hints 8.8 us; a traceback and a concatenation, which is what a catch site does today, 0.36 us |
+
+"Idle" is the same debug build with the two added lines removed from each class.
 
 ## R9 M3 Hook and render at Mint-managed entry points
 - [ ] (sub-checklist written when M2 is done)

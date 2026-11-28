@@ -43,4 +43,6 @@ function Elite.cast(obj: any): Elite?
     return nil
 end
 type EliteClass = { new: () -> Elite, is: (obj: any) -> boolean, cast: (obj: any) -> Elite?, Destroy: (self: Elite) -> (), HasTag: (self: Elite, tag: string) -> boolean, Hit: (self: Elite, amount: number) -> boolean }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Elite",file="src/Elite.mint",side="shared",lines=2,parent="Composite",fields={},methods={}} end
 return Elite :: EliteClass

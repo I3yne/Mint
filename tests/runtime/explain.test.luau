@@ -94,18 +94,25 @@ end
 -- line of this file.
 local function register(facts: { any }, fields: { [string]: string }?)
     Explain.reset()
+    -- name, first line, last line, then three strings per fact.
+    local packed = { "Show", "1", "100000" }
+    for _, fact in facts do
+        table.insert(packed, fact[1])
+        table.insert(packed, fact[2] or "")
+        table.insert(packed, if fact[3] == nil then "" else tostring(fact[3]))
+    end
     Explain.register(chunk, {
         class = "Hud", file = "src/Hud.mint", side = "client", lines = 100000, parent = nil,
         fields = fields or {},
-        methods = { { "Show", 1, 100000, facts } },
+        methods = { packed },
     })
     Explain.register("elsewhere/Enemy", {
         class = "Enemy", file = "src/Enemy.mint", side = "shared", lines = 9, parent = "Base",
-        fields = { hp = "|number" }, methods = { { "Hit", 3, 5, {} } },
+        fields = { hp = "" }, methods = { { "Hit", "3", "5" } },
     })
     Explain.register("elsewhere/Base", {
         class = "Base", file = "src/Base.mint", side = "shared", lines = 9, parent = nil,
-        fields = { id = "|number" }, methods = { { "Describe", 3, 5, {} } },
+        fields = { id = "" }, methods = { { "Describe", "3", "5" } },
     })
 end
 
@@ -131,13 +138,13 @@ local nilFacts: { { any } } = {
     { { "s", "ScoreBoard.startedAt", 5 }, "`ScoreBoard.startedAt`, read on line 5, is nil on a client until ScoreBoard is ready (its initial value is not a literal)" },
     { { "f", "FindFirstChild", 6 }, "`FindFirstChild(...)` on line 6 returns nil when nothing matches" },
     { { "o", "target", 7 }, "field `target` is declared `Part?` and is read on line 7" },
-    { { "h", "bag", 8 }, "field `bag` is an owned (`has`) field, read on line 8; it is nil after Destroy has run on this object" },
+    { { "d", "bag", 8 }, "`Hud` is pooled and field `bag` is read on line 8; every field of a pooled object reads nil after Destroy, until the pool hands the object out again" },
     { { "u", "hp", 9 }, "field `hp` is declared without an initial value and is read on line 9; it is nil until something assigns it" },
     { { "y", "data", 10 }, "field `data` is declared `any` and is read on line 10, so it can hold nil" },
     { { "p", "other", "Part?" }, "parameter `other` of `Show` is declared `Part?`" },
     { { "a", "value" }, "parameter `value` of `Show` has no declared type, so a caller can pass nil" },
 }
-local fields = { target = "o|Part?", bag = "h|Inventory", hp = "u|number", data = "y|any" }
+local fields = { target = "Part?", bag = "", hp = "", data = "" }
 for _, entry in nilFacts do
     register({ entry[1] }, fields)
     local found = causes("call nil")
@@ -161,8 +168,12 @@ for _, entry in nilFacts do
         equal(#found, 0, "fact " .. kind .. " does not explain a wrong type")
     end
 end
-register({ { "a", "value" }, { "r" } })
-equal(causes("string + number")[1], "`Show` is a remote handler and parameter `value` has no declared type, so the value the other side sent is not checked", "remote handler")
+
+register({ { "a", "value", "any" } })
+equal(causes("call nil")[1], "parameter `value` of `Show` is declared `any`, so a caller can pass nil", "a parameter declared any, nil message")
+equal(causes("string + number")[1], "parameter `value` of `Show` is declared `any`, so nothing checks what a caller passes", "a parameter declared any, type message")
+register({ { "a", "value", "" } })
+equal(causes("call nil")[1], "parameter `value` of `Show` has no declared type, so a caller can pass nil", "a parameter without a type, as the compiler writes it")
 
 print("explain: the indexed key puts the class that declares it first")
 register({ { "o", "target", 7 }, { "c", "Enemy", 3 }, { "g", "Enemy", 4 } }, fields)
@@ -200,7 +211,7 @@ print("explain: a line outside every method has a place and no causes")
 Explain.reset()
 Explain.register(chunk, {
     class = "Hud", file = "src/Hud.mint", side = "client", lines = 3, parent = nil,
-    fields = {}, methods = { { "Show", 1, 2, { { "c", "Enemy", 1 } } } },
+    fields = {}, methods = { { "Show", "1", "2", "c", "Enemy", "1" } },
 })
 equal(#Explain.causes(messages["call nil"]), 0, "generated code has no causes")
 check(string.find(Explain.where(messages["call nil"]) :: string, "src/Hud.mint, in code Mint generated for class Hud (line ", 1, true) == 1, "generated code is named as such")
@@ -242,18 +253,16 @@ end
 
 print("explain: a failure inside the report does not hide the error")
 do
-    local printed: { string } = {}
-    local realWarn = warn
-    local env: any = getfenv(Explain.caught)
-    env.warn = function(value: any) table.insert(printed, tostring(value)) end
-    check(Explain.caught("MINT2001", "what", messages["index nil"], nil) == true, "a report was made")
-    equal(#printed, 1, "one warning per report")
+    local report = Explain.report("MINT2001", "what", messages["index nil"], nil)
+    check(type(report) == "string" and string.find(report :: string, "original message: " .. messages["index nil"], 1, true) ~= nil, "a report was made")
     -- Break the renderer: a traceback that is not a string makes gmatch throw.
     local broken: any = { 1 }
-    check(Explain.caught("MINT2001", "what", messages["index nil"], broken) == false, "a broken report says so")
-    equal(#printed, 1, "a broken report prints nothing of its own")
-    env.warn = realWarn
+    check(not pcall(Explain.render, "MINT2001", "what", messages["index nil"], broken), "the renderer does fail on this input")
+    equal(Explain.report("MINT2001", "what", messages["index nil"], broken), nil, "a broken report is nil, not an error")
 end
+
+print("explain: a lint level is the configured one or the default")
+equal(Explain.level("MINT0000", "warn"), "warn", "no configured level")
 
 print("explain passed")
 return true

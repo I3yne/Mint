@@ -25,4 +25,6 @@ function Owner.cast(obj: any): Owner?
     return nil
 end
 type OwnerClass = { new: () -> Owner, is: (obj: any) -> boolean, cast: (obj: any) -> Owner?, Destroy: (self: Owner) -> (), HasTag: (self: Owner, tag: string) -> boolean, Fresh: (self: Owner) -> ScoreCard }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Owner",file="src/Owner.mint",side="shared",lines=6,parent=nil,fields={stats=""},methods={{"Fresh","4","6"}}} end
 return Owner :: OwnerClass

@@ -25,4 +25,6 @@ function Unicode.cast(obj: any): Unicode?
     return nil
 end
 type UnicodeClass = { new: () -> Unicode, is: (obj: any) -> boolean, cast: (obj: any) -> Unicode?, Destroy: (self: Unicode) -> (), HasTag: (self: Unicode, tag: string) -> boolean, Read: (self: Unicode) -> string }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Unicode",file="src/Unicode.mint",side="shared",lines=6,parent=nil,fields={name=""},methods={{"Read","4","6"}}} end
 return Unicode :: UnicodeClass

@@ -21,6 +21,7 @@ fn source(name: &str) -> Option<&'static str> {
         "Net" => include_str!("../../../runtime/Net.luau"),
         "Replication" => include_str!("../../../runtime/Replication.luau"),
         "Binding" => include_str!("../../../runtime/Binding.luau"),
+        "Explain" => include_str!("../../../runtime/Explain.luau"),
         "vendor/Trove" => include_str!("../../../vendor/trove/init.luau"),
         "vendor/SignalPlus" => include_str!("../../../vendor/signalplus/source/init.luau"),
         _ => return None,

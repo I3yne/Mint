@@ -106,7 +106,9 @@ pub(crate) fn enum_members(ctx: &BuildContext) -> Result<Vec<(String, Vec<String
 /// (`codegen::constant_initializer`, the same test `emit_project` uses to
 /// write them). Every other initial value exists only on the server until the
 /// first Create arrives.
-fn late_fields(ctx: &BuildContext) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+pub(super) fn late_fields(
+    ctx: &BuildContext,
+) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
     let mut late = BTreeMap::<String, BTreeMap<String, String>>::new();
     if !ctx
         .replicated

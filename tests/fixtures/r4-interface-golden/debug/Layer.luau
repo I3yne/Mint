@@ -11,4 +11,6 @@ __component.__tags = { }
 __component.__phases = { }
 __component.__scheduled = { }
 __component.__methods = { }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Layer",file="src/Layer.mint",side="shared",lines=3,parent=nil,fields={},methods={}} end
 return __component

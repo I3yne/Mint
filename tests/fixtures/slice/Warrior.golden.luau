@@ -48,4 +48,6 @@ function Warrior.cast(obj: any): Warrior?
     return nil
 end
 type WarriorClass = { new: (start: number) -> Warrior, is: (obj: any) -> boolean, cast: (obj: any) -> Warrior?, Destroy: (self: Warrior) -> (), HasTag: (self: Warrior, tag: string) -> boolean, count: number, initial: number, _init: (self: Warrior, start: number) -> (), Heal: (self: Warrior, amount: number?) -> (), SetEnabled: (self: Warrior, value: boolean?) -> (), Damage: (self: Warrior, amount: number) -> (), BumpCount: () -> () }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Warrior",file="src/Warrior.mint",side="shared",lines=28,parent=nil,fields={bonus="",count="",enabled="",hidden="",hp="",initial="",secret=""},methods={{"_init","10","12"},{"Heal","13","15"},{"SetEnabled","16","18"},{"BonusHeal","19","21"},{"BumpCount","22","24"},{"Damage","25","28"}}} end
 return Warrior :: WarriorClass

@@ -25,4 +25,6 @@ function TableValues.cast(obj: any): TableValues?
     return nil
 end
 type TableValuesClass = { new: () -> TableValues, is: (obj: any) -> boolean, cast: (obj: any) -> TableValues?, Destroy: (self: TableValues) -> (), HasTag: (self: TableValues, tag: string) -> boolean, Set: (self: TableValues, value: number) -> () }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="TableValues",file="src/TableValues.mint",side="shared",lines=6,parent=nil,fields={data=""},methods={{"Set","4","6"}}} end
 return TableValues :: TableValuesClass

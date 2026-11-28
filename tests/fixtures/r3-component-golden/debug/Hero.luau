@@ -74,4 +74,6 @@ function Hero.cast(obj: any): Hero?
     return nil
 end
 type HeroClass = { new: () -> Hero, is: (obj: any) -> boolean, cast: (obj: any) -> Hero?, Destroy: (self: Hero) -> (), HasTag: (self: Hero, tag: string) -> boolean, _init: (self: Hero) -> (), _ready: (self: Hero) -> (), _destroy: (self: Hero) -> (), Damage: (self: Hero) -> () }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Hero",file="src/Hero.mint",side="shared",lines=21,parent=nil,fields={trace=""},methods={{"PreStartup","4","6"},{"_init","7","9"},{"_ready","10","12"},{"_destroy","13","15"},{"Damage","16","18"},{"Heartbeat","19","21","a","dt",""}}} end
 return Hero :: HeroClass

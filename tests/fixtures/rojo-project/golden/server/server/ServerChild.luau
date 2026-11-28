@@ -29,4 +29,6 @@ function ServerChild.cast(obj: any): ServerChild?
     return nil
 end
 type ServerChildClass = { new: () -> ServerChild, is: (obj: any) -> boolean, cast: (obj: any) -> ServerChild?, Destroy: (self: ServerChild) -> (), HasTag: (self: ServerChild, tag: string) -> boolean, Get: (self: ServerChild) -> number }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="ServerChild",file="src/server/ServerChild.mint",side="server",lines=8,parent="ScoreCard",fields={bonus=""},methods={{"Get","6","8"}}} end
 return ServerChild :: ServerChildClass

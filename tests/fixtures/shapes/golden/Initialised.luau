@@ -29,4 +29,6 @@ function Initialised.cast(obj: any): Initialised?
     return nil
 end
 type InitialisedClass = { new: (valueIn: number) -> Initialised, is: (obj: any) -> boolean, cast: (obj: any) -> Initialised?, Destroy: (self: Initialised) -> (), HasTag: (self: Initialised, tag: string) -> boolean, _init: (self: Initialised, valueIn: number) -> (), Get: (self: Initialised) -> number }
+-- [mint:explain]
+do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Initialised",file="src/Initialised.mint",side="shared",lines=9,parent=nil,fields={value=""},methods={{"_init","4","6"},{"Get","7","9"}}} end
 return Initialised :: InitialisedClass
