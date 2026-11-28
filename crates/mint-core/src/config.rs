@@ -98,6 +98,13 @@ pub struct Config {
     /// `mint check` reports, not what is generated.
     #[serde(skip)]
     pub analyzer_flags: Vec<(String, String)>,
+    /// `typeStrict = true`: luau-lsp is given a base `.luaurc` that says
+    /// `languageMode = strict`, so a generated file without a mode comment of
+    /// its own is checked in strict mode (D161). A file's own `--!nonstrict`
+    /// or `--!nocheck` still wins; that is luau-lsp's rule, not Mint's. Not
+    /// serialized: it changes what is reported, not what is generated.
+    #[serde(skip)]
+    pub type_strict: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -136,6 +143,7 @@ impl Default for Config {
             replication_report: 0.0,
             lints: crate::lints::Settings::default(),
             analyzer_flags: Vec::new(),
+            type_strict: false,
         }
     }
 }
@@ -259,6 +267,7 @@ impl Config {
                 "clientWaitForChild" => boolean!(client_wait_for_child),
                 "useReadModifier" => boolean!(use_read_modifier),
                 "tagsStrict" => boolean!(tags_strict),
+                "typeStrict" => boolean!(type_strict),
                 "nativeScheduler" => boolean!(native_scheduler),
                 "tags" => c.tags = split_list(value.trim()),
                 "plugins" => c.plugins = split_list(value.trim()),
@@ -590,6 +599,23 @@ mod tests {
             let error = Config::parse(path, &format!("replicationReport = {value}\n")).unwrap_err();
             assert_eq!((error.0[0].code, error.0[0].span.line), ("MINT0001", 1));
         }
+    }
+
+    #[test]
+    fn type_strict_is_a_boolean_that_is_off_by_default() {
+        let (plain, _) = Config::parse(Path::new("mint.config"), "").unwrap();
+        assert!(!plain.type_strict);
+        let (on, _) = Config::parse(Path::new("mint.config"), "typeStrict = true\n").unwrap();
+        assert!(on.type_strict);
+        let (off, _) = Config::parse(Path::new("mint.config"), "typeStrict = false\n").unwrap();
+        assert!(!off.type_strict);
+        // It changes what is reported, not what is generated: it is not part
+        // of the serialized configuration the build cache is keyed on.
+        assert_eq!(
+            serde_json::to_string(&on).unwrap(),
+            serde_json::to_string(&plain).unwrap()
+        );
+        assert!(Config::parse(Path::new("mint.config"), "typeStrict = strict\n").is_err());
     }
 
     #[test]

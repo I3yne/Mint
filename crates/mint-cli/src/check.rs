@@ -296,6 +296,10 @@ fn render(diagnostics: &[Value], json_format: bool) {
     }
 }
 
+/// The base configuration luau-lsp gets under `typeStrict = true`. luau-lsp
+/// reads it as the default for every file; a mode comment in a file wins.
+pub const STRICT_LUAURC: &str = "{\"languageMode\": \"strict\"}\n";
+
 struct Temporary(PathBuf);
 impl Drop for Temporary {
     fn drop(&mut self) {
@@ -360,8 +364,20 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
         .map_err(|e| e.to_string())?;
     file.write_all(&rojo.stdout).map_err(|e| e.to_string())?;
     drop(file);
+    // `typeStrict = true`: a base `.luaurc` for luau-lsp, next to the sourcemap
+    // and removed with it. Mint only hands the setting over (D123, D161).
+    let base_luaurc = if config.type_strict {
+        let path = Temporary(
+            std::env::temp_dir().join(format!("mint-check-{}-{unique}.luaurc", std::process::id())),
+        );
+        fs::write(&path.0, STRICT_LUAURC).map_err(|e| e.to_string())?;
+        Some(path)
+    } else {
+        None
+    };
     let analyzer = crate::doctor::analyzer_path(&root, &config.analyzer);
-    let result = Command::new(&analyzer)
+    let mut command = Command::new(&analyzer);
+    command
         .current_dir(&root)
         .arg("analyze")
         .arg("--platform=roblox")
@@ -369,7 +385,11 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
             "--defs={}",
             mint_core::paths::display_path(&root.join(&config.definitions))
         ))
-        .args(analyzer_flags(&config.analyzer_flags))
+        .args(analyzer_flags(&config.analyzer_flags));
+    if let Some(path) = &base_luaurc {
+        command.arg("--base-luaurc").arg(&path.0);
+    }
+    let result = command
         .arg("--sourcemap")
         .arg(&temp.0)
         .arg("--formatter=gnu")

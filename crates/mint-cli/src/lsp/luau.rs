@@ -12,7 +12,8 @@
 //!   generated file to exist under `out/` (a `mint build` at some point);
 //!   when a check produces a file that is not there yet, type checking waits
 //!   and the user is told once.
-//! * The one file this writes is `<cache>/lsp/sourcemap.json`.
+//! * The files this writes are `<cache>/lsp/sourcemap.json` and, under
+//!   `typeStrict = true`, `<cache>/lsp/strict.luaurc`.
 use super::map::{Pair, Place};
 use super::rpc::{self, Frame, Message};
 use super::server::{Event as ServerEvent, Server};
@@ -130,6 +131,14 @@ impl Preparer {
                 .map(|(name, value)| format!("--flag:{name}={value}")),
         );
         let sourcemap = check.cache.join("lsp").join("sourcemap.json");
+        // `typeStrict = true` from mint.config, as for `mint check`: a base
+        // `.luaurc` next to the sourcemap. A changed argument list restarts
+        // luau-lsp, so turning the key on or off takes effect on save.
+        let base_luaurc = check.cache.join("lsp").join("strict.luaurc");
+        if config.type_strict {
+            arguments.push("--base-luaurc".to_owned());
+            arguments.push(base_luaurc.to_string_lossy().into_owned());
+        }
         let relative = sourcemap
             .strip_prefix(root)
             .map_or_else(|_| sourcemap.clone(), Path::to_owned);
@@ -171,6 +180,22 @@ impl Preparer {
                 mint_core::paths::display_path(first.strip_prefix(root).unwrap_or(first)),
             ));
             return Some(sync);
+        }
+        if config.type_strict
+            && std::fs::read(&base_luaurc).ok().as_deref()
+                != Some(crate::check::STRICT_LUAURC.as_bytes())
+        {
+            let written = base_luaurc
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&base_luaurc, crate::check::STRICT_LUAURC));
+            if let Err(error) = written {
+                sync.blocked = Some(format!(
+                    "Mint: type checking is off: cannot write {}: {error}",
+                    mint_core::paths::display_path(&base_luaurc)
+                ));
+                return Some(sync);
+            }
         }
         // The sourcemap depends on which files exist and on the Rojo project.
         let project = root.join(&config.project);
