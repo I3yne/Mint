@@ -1,14 +1,14 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M0.3**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. Next step: **M0.4**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
 ## R9 M0 Spike
 - [x] M0.1 Messages from the real Luau VM in Lune for the nil and wrong-type mistakes, and how the traceback maps to `.mint` lines.
 - [x] M0.2 Error entry points in generated code and the runtime: which catch, what they print, what S55 and Round 4 prove.
-- [ ] M0.3 Every runtime warning or error Mint emits today: text, place, debug and release behaviour.
+- [x] M0.3 Every runtime warning or error Mint emits today: text, place, debug and release behaviour.
 - [ ] M0.4 Static nil safety: strictness of generated Luau, `--!strict` pass-through, luau-lsp 1.70.1 on six nil sources, mapped to `.mint`.
 - [ ] M0.5 The questions only Studio can answer. Spike note complete.
 
@@ -99,6 +99,35 @@ Two things this inventory shows that the plan asks about:
 
 1. **Release swallows remote handler errors.** This is the recorded design (`docs/REPLICATION.md`, rule 5: "Server handler errors never return to the client"; D067), not an accident, and Round 9 keeps release as it is. It is the one place where an error leaves no line in Output.
 2. **`pcall` on the scheduler drops the throw stack.** Measured here in Lune, 1000 calls per round, best of 15: direct call 12 ns, `pcall` 51 ns, `xpcall` with a handler 67 ns per call. Changing the scheduler to `xpcall` to get real frames would add about 16 ns per handler call on the path where nothing fails, so it is not done; the `.mint` line comes from the message prefix instead.
+
+#### M0.3 Runtime diagnostics Mint emits today (read in the runtime and the code generator)
+
+None of these has a code today; the text is all there is. "Debug" means the message exists only in a debug build (a `__debug` flag on the class, `Net.setDebug(true)`, `Replication.setDebug(true)`, or code the generator only emits in debug).
+
+Warnings about how the program uses Mint (the candidates for runtime lints in M4):
+
+| # | Text (placeholders in `<>`) | Emitted by | Debug | Release |
+|---|---|---|---|---|
+| R1 | `double Destroy on pooled <Class>` | generated pooled `Destroy` | warn | silent, returns |
+| R2 | `use after Destroy` + the creation traceback | `Object.luau`, proxy put on a destroyed unpooled object | error at the caller | no proxy: reads give nil |
+| R3 | `Mint: suppressed reentrant <Field>Changed` | generated reactive write | warn | silent, suppressed |
+| R4 | `desync: <Class.field> changed without instrumentation (write via alias or another class?)` | `Replication.audit`, server, once per class and field | warn | not checked |
+| R5 | `Mint: reading replicated singleton <System.field> before onReady` | `Replication.singleton` facade, client, once per field | warn | not checked |
+| R6 | `replica fields are read-only (server authoritative): cannot assign <key> on <Class> #<id>` and `replicated singleton fields are read-only: cannot assign <System.key>` | `Replication.luau` debug proxies | error at the caller | the write changes the local copy |
+| R7 | `Mint: unknown replication class key <key>; skipping it. Known classes: <list>` | `Replication.luau` client apply, once per key | warn | skipped silently |
+| R8 | `Mint: unknown replication op <op>` | `Replication.luau`, two places (server filter, client apply) | warn | batch dropped silently |
+| R9 | `Mint startup phase <phase> is still running after <t>s (waiting on: <names>)` | `Mint.runPhases`, once per phase | warn | warn |
+| R10 | `Mint System startup still running: <names>` | `Mint.runSystemLayers`, once per layer | warn | warn |
+| R11 | `Mint System shutdown timed out before all layers started`, `Mint System shutdown timed out waiting for: <names>` | `Mint.runSystemShutdown` | warn | warn |
+| R12 | `Mint bootstrap: <name> did not appear within <t>s; requires through it will fail`; in the generated client bootstrap `Mint bootstrap: waiting up to 5s for ReplicatedStorage.<root>` and `Mint bootstrap: ReplicatedStorage.<root> missing after 5s; client modules will fail to load` | `Mint.waitForRoot`; generated client bootstrap | warn | warn |
+| R13 | `[mint net] <Remote> from <player>: <reason>`, reason one of `rate limit`, `invalid arguments`, `invalid arguments from server` | `Net.luau` `reportViolation`, throttled per player and remote | warn | silent (listeners of `Net.Violation` still run) |
+| R14 | `[mint net] <Remote> never arrived; handler not connected` | `Net.luau` `handleClient` | warn | silent |
+
+Reports of an error in the user's code (the subject of M3, not lints): `Mint scheduler: ...`, `Mint <phase> handler <Class>: ...`, `Mint System startup <Class>: ...`, `Mint System shutdown <Class>: ...`, `[mint net] <Remote> handler error: ...`, `Mint binding constructor failed: ...`, `Mint binding destroy failed: ...` (the table in M0.2 has the modes).
+
+Errors that state a broken contract and are the same in both modes (not lints: lowering one would leave the runtime in a state it does not handle): `remote folder <name> is not available`, `remote <name> is not available`, `invalid arguments for <Remote>` (the calling side validates before sending), `Mint startup has already begun`, `Mint startup is already running`, `Mint lifecycle setup already running or failed; do not retry`, `System <name>._init must not yield`, the replication registration errors (`Mint replication instance id space exhausted`, `invalid singleton class key`, `singleton class must be described before registration`, `duplicate singleton class registration`, `object already registered for replication`, `replicated singleton cannot be unregistered`, `singleton class must be described before facade creation`), `component method collision: <name>`, `component scheduler slot collision`, `Mint.use expects a host and component descriptor`, and the scheduler's `instance batch required` / `cannot add an instance to a static batch` / `cannot remove an instance from a static batch`.
+
+Trace lines, on request only (not diagnostics): `[mint startup] ...` (debug bootstrap), `[mint timer] ...`, `[mint input] ...`, `[mint replication] <class> objects=... ops/s=...` (`replicationReport`).
 
 ## R9 M1 Static nil safety
 - [ ] (sub-checklist written when M0 is done)
