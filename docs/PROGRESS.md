@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M1.4**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. Next step: **M1.5** (the full gate; it was started on the M1.4 commit). Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -174,8 +174,47 @@ Candidates for M1, from this table: (1) one switch that puts every Mint file in 
 - [x] M1.1 `typeStrict = true` in `mint.config`: `mint check` and `mint lsp` hand luau-lsp a base `.luaurc` with strict mode, so every file without its own mode comment is checked strictly. Tests with the stand-in and with the real luau-lsp.
 - [x] M1.2 Row 4a: the generated replica facade gets a type, so `Enemy.getById(id)` is `EnemyReplica?` on a client and luau-lsp reports the unchecked use.
 - [x] M1.3 Row 4b: a Mint lint for a replicated System field that reads as nil on a client before readiness although its type is not optional. Fixture, certainty, negative controls.
-- [ ] M1.4 Docs (`LINTS.md`, `LANGUAGE.md`, `LSP.md`, `ERRORS.md` through the generator), the M0.4 table with the new status, the decision.
+- [x] M1.4 Docs (`LINTS.md`, `LANGUAGE.md`, `LSP.md`, `ERRORS.md` through the generator), the M0.4 table with the new status, the decision.
 - [ ] M1.5 Full gate.
+
+### R9 M1 note
+
+What M1 changed, measured in this sandbox with luau-lsp 1.70.1 (`/tmp/r9/nil-strict`, both solvers; tests named below).
+
+1. **`typeStrict = true` in `mint.config`** (D161). `mint check` and `mint lsp` hand luau-lsp a base `.luaurc` holding `{"languageMode": "strict"}` (`--base-luaurc`), so every generated file without its own mode comment is checked in strict mode. A file's own first-line `--!strict` or `--!nonstrict` still wins. Nothing is written into the project: `mint check` uses a temporary file and removes it; `mint lsp` keeps one under the cache directory. The key changes what is reported, not what is generated, and is not part of the build cache key. Default `false`.
+2. **Row 4a, the replica facade.** The generated `<Class>Replica` module is now returned with a type (`return Enemy :: EnemyReplicaClass`), so on a client `Enemy.getById(id)` is `EnemyReplica?` and luau-lsp reports the unchecked use in strict mode, with both solvers. This is a change in generated code (one type declaration and a cast on the last line; no runtime effect). The `r5-binding-golden` files hold the new ending.
+3. **Row 4b, lint `MINT1216` `replicated-read-before-ready`** (category `type`, stage `compile`, default `warn`, certainty `possible`). The one nil source of the table that luau-lsp cannot see and Mint knows from its own declarations. Described below.
+
+The M0.4 table with the status after M1. "strict" now means: the file says `--!strict`, or the project has `typeStrict = true`.
+
+| # | Nil source | no mode comment, old | no mode comment, new | strict, old | strict, new | After M1 |
+|---|---|---|---|---|---|---|
+| 1 | `Enemy.cast(v).hp` | no | no | caught | caught | unchanged per mode; `typeStrict = true` moves every file into the strict columns |
+| 2 | optional field, `target.Name` | caught | no | caught | caught | unchanged |
+| 3 | `has` field after `Destroy` | no | no | no | no | **not caught, by anything static.** The type says `Inventory`. Debug builds report `use after Destroy` at run time (R2) |
+| 4a | client `Enemy.getById(id).hp` | no | no | **caught** | **caught** | was "no" in all four: `Value of type 'EnemyReplica?' could be nil` |
+| 4b | replicated System field read before readiness | **MINT1216** | **MINT1216** | **MINT1216** | **MINT1216** | was "no" in all four; reported by Mint in every mode, luau-lsp still reports nothing |
+| 5a | `part:FindFirstChild("x").Name` | no | no | caught | caught | unchanged |
+| 5b | `workspace:FindFirstChild("x").Name` | no | no | no (`any`) | caught | unchanged: with the old solver the result is `any` |
+| 6a | optional signal parameter | caught | no | caught | caught | unchanged |
+| 6b | `Scored:Fire(nil)` for `number` | caught | no | caught | caught | unchanged |
+
+**What `typeStrict` cannot do** (read from luau-lsp's options and source, M0.4): it cannot make a declared non-optional type optional (rows 3 and 4b), it does not report a value of type `any` (row 5b with the old solver, and everything that flows from an untyped parameter), and it does not override a file's own mode comment. It is the same check the owner gets by writing `--!strict` on the first line of every `.mint` file, without editing the files.
+
+**`MINT1216`, exactly.** Reported at a read of `<System>.<field>` in a method, handler or function body of a class that can run on a client (`@client` or shared), when all of these hold:
+
+- `<System>` is a `@server` System with `@replicated var`, and `<field>` is one of them;
+- the declared type of the field does not allow nil (`T?`, `any` and `unknown` are skipped);
+- the field's initial value is not copied into the client facade: it is neither a literal (number, string, `true`, `false`, a negative number) nor a member of a shared enum. This is the same test (`codegen::constant_initializer`) that decides what the generated facade holds before readiness, so the lint and the generated code cannot disagree;
+- the read is not lexically inside one of: a function passed to `<System>.onReady(...)`; the `then` block of `if <System>.isReady() then` (also joined with `and`); the `else` block of `if not <System>.isReady() then`, or the rest of the block after such an `if` whose branch ends in `return`, `break` or `continue`; the rest of the block after `while not <System>.isReady() do ... end` or `repeat ... until <System>.isReady()`.
+
+The rule is lexical. Mint does not follow calls, so a read in a method that is only ever called after readiness is still reported; that is why the certainty is `possible`, the report lists two possible causes ("this line can run before the System is ready", "this line runs only after readiness") and carries no fix. `lints = relaxed` turns it off; `-- mint:allow(replicated-read-before-ready, "reason")` silences one line or one function. Not looked at: field initializers of the reading class, and reads through an alias (`local board = ScoreBoard`).
+
+The fact behind it is tested at run time in `tests/runtime/replication.test.luau` on a generated facade ("Startup sees literal default", "nonconstant table default is nil"); the debug runtime twin is warning R5.
+
+**Tests.** `crates/mint-core/tests/early_read.rs` on the fixture `tests/fixtures/r9-early-read` (three reports at exact places; each condition removed in turn removes exactly its report; each guard removed brings its report back; levels, preset, inline allow; text has possible causes and no fix). `body::spike::facade_read_tests` (every guard form, and what a guard does not cover). `crates/mint-cli/tests/type_strict_real.rs`, against the real luau-lsp: `typeStrict` on and off in `mint check` and `mint lsp`; row 4a; and that luau-lsp reports nothing on the `MINT1216` fixture in strict mode while Mint reports three. `lints_cli.rs` and `lsp_luau.rs` check the `--base-luaurc` argument with the stand-in.
+
+**The examples under `typeStrict = true`** (copies, measured): `basic`, `combat` and `shop` report no type error. `arena` reports 8 in two files: `src/PlayerPositions.mint:8:12` (`Key 'Position' not found in external type 'Instance'`) and `src/ClientEffect.mint` lines 10 to 14 (`Expected type table, got 'nil' instead`) and 19, 20 (`Value of type 'Part?' could be nil`). No example or fixture in the repository triggers `MINT1216` apart from its own fixture. The examples keep `typeStrict` off (see Deferred).
 
 ## R9 M2 Runtime explain engine (debug builds only)
 - [ ] (sub-checklist written when M1 is done)
@@ -195,6 +234,9 @@ Candidates for M1, from this table: (1) one switch that puts every Mint file in 
 ## Round 9 Deferred / simplified
 
 - **M0 had no full gate of its own.** M0 changed documents and added one fixture directory that nothing referenced yet; `python3 scripts/zed_check.py` was run (20 checks pass after `update-docs`, because the new `.mint` file changes the corpus counts in `docs/ZED.md`). The first full gate of the round is the one at the end of M1.
+- **The examples are not made strict (M1).** Under `typeStrict = true`, `examples/arena` reports 8 type errors in `src/PlayerPositions.mint` and `src/ClientEffect.mint` (listed in the M1 note). They are real strict-mode findings in example code. Fixing them changes example sources that the snapshot manifest, the arena goldens and the Studio probes are built on, which is outside this round; the examples keep `typeStrict` off, and the key is documented as opt-in.
+- **`MINT1216` is lexical (M1).** It does not follow calls and does not look at field initializers or aliases; a read in a method that only runs after readiness is reported. Certainty `possible` says so. A flow-sensitive version would need the call graph of the client code, which Mint does not build.
+- **Row 3 of the nil table stays uncaught statically (M1).** A `has` field used after `Destroy` has a non-optional type by design; no lint was added because Mint cannot know from declarations when `Destroy` has run. The debug runtime check (R2) remains the only report.
 
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 

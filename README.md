@@ -122,7 +122,7 @@ Four keys deserve a decision rather than a default. All are documented in [LANGU
 | `clientWaitForChild` | `false` | Makes client requires use `:WaitForChild` chains. Off is the Studio-verified default because the analyzer cannot resolve those chains statically (D008). Turn it on when replication safety matters more. |
 | `registry` | `eager` | `eager` requires all classes at startup; `lazy` requires on first `__index`. |
 
-`mode`, `defaultSide`, `bootstrap`, `tagsStrict`, `tags`, `startupWarnSeconds`, `analyzer`, `definitions`, `plugins` and `allowFakeVendor` are covered in the language reference.
+`mode`, `defaultSide`, `bootstrap`, `tagsStrict`, `tags`, `startupWarnSeconds`, `analyzer`, `definitions`, `typeStrict`, `plugins` and `allowFakeVendor` are covered in the language reference.
 
 ## Pinned tool versions
 

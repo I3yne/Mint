@@ -354,7 +354,8 @@ write form *is* a compile error (`MINT1207`), so the silent cases are only the o
 no scan can reach.
 
 On a client, `Enemy` is the generated facade and its surface is the replica type:
-`Enemy.onEach(fn)`, `Enemy.getAll()`, `Enemy.getById(id)`, `Enemy.count()`, the
+`Enemy.onEach(fn)`, `Enemy.getAll()`, `Enemy.getById(id)` (an `EnemyReplica?`: there
+may be no replica with that id, and strict mode reports an unchecked use), `Enemy.count()`, the
 `Enemy.Added`/`Enemy.Removed` signals, and on each replica `Id`, the replicated fields
 (read-only), one `<Field>Changed(new, old)` per field, and `Destroyed`. There is no
 `Enemy.new()` and no server method: those are `MINT1010`. A replica's fields are set
@@ -415,7 +416,8 @@ join snapshot completes. `onReady` calls a late subscriber immediately. All fiel
 signals and readiness methods exist at require time. Before readiness, literal and
 shared enum defaults are available; other initializers yield `nil` even when their
 field is typed non-nil. Wait for `onReady` before relying on a value. Debug warns
-once per field for an early read. Initial Create does not fire `Changed`; subsequent
+once per field for an early read, and the compiler warns where it can see one
+(`MINT1216`, see "Nil safety"). Initial Create does not fire `Changed`; subsequent
 changes fire `(new, old)` in wire order. Singleton IDs occupy the reserved range
 `2^32 + classKey`; instances use IDs below that range. IR version 3 carries
 `singleton` and `singletonId` and matches the runtime spec version.
@@ -431,6 +433,44 @@ Neither the server nor another client sees the local write. No `getAll`, `new` o
 trusted and table values are sent in full. Debug and release paths are tested in
 Lune; actual Studio network timing remains a Studio verification.
 
+## Nil safety
+
+Mint has no type checker of its own (D123). `mint check` and the editor run luau-lsp on the generated Luau and map what it finds back to `.mint` lines. How much it finds depends on the mode of each file:
+
+- A file whose first line is `--!strict` is checked in strict mode; `--!nonstrict` and `--!nocheck` are passed through the same way.
+- A file without a mode comment is checked in **nonstrict** mode, where an unannotated local is `any` and most nil mistakes are not reported.
+- `typeStrict = true` in `mint.config` checks every file without a mode comment in strict mode. Mint only forwards the setting (a base `.luaurc` given to luau-lsp); it changes what is reported and nothing that is generated. Default `false`. `mint init` projects already have a strict `out/.luaurc`.
+
+What is reported, measured with luau-lsp 1.70.1 (old solver, and the new one with `analyzerFlags = LuauSolverV2=true`):
+
+| Nil source | Nonstrict | Strict | Report |
+|---|---|---|---|
+| `Enemy.cast(v)` used unchecked | no | yes | `Value of type 'Enemy?' could be nil` |
+| Optional field (`var target: Part? = nil`) used unchecked | old solver only | yes | `Value of type 'Part?' could be nil` |
+| Client: `Enemy.getById(id)` used unchecked | no | yes | `Value of type 'EnemyReplica?' could be nil` |
+| `part:FindFirstChild("x")` used unchecked | no | yes | `Value of type 'Instance?' could be nil` |
+| `workspace:FindFirstChild("x")` used unchecked | no | new solver only | the old solver types it `any` |
+| Optional signal parameter used unchecked; `Fire(nil)` for a non-optional parameter | old solver only | yes | `Value of type 'Part?' could be nil`; `Expected this to be 'number', but got 'nil'` |
+| Client: replicated System field read before the System is ready | Mint: `MINT1216` | Mint: `MINT1216` | luau-lsp reports nothing; see below |
+| `has` field used after `Destroy` | no | no | nothing static; a debug build reports `use after Destroy` when it happens |
+
+What strict mode cannot do: it does not make a declared non-optional type optional (the last two rows), and it reports nothing about a value of type `any`, which includes everything that comes from a parameter without a type.
+
+**`MINT1216`, `replicated-read-before-ready`.** On a client, a `@replicated var` of a System whose initial value is not a literal or a member of a shared enum is `nil` until the System is ready, although its type does not say so (see "Replicated Systems"). Mint warns where client or shared code reads such a field outside these forms:
+
+```luau
+ScoreBoard.onReady(function()
+    print(ScoreBoard.startedAt)          -- inside an onReady callback
+end)
+if ScoreBoard.isReady() then ... end     -- inside the then block
+if not ScoreBoard.isReady() then return end
+print(ScoreBoard.startedAt)              -- after an early return (or break, continue)
+while not ScoreBoard.isReady() do task.wait() end
+print(ScoreBoard.startedAt)              -- after a loop that waits (also repeat ... until)
+```
+
+The rule looks at the text of one body. It does not follow calls: a read in a method that only runs after readiness is reported too, which is why the warning says "possible", lists both possibilities and offers no fix. Not looked at: field initializers, and reads through an alias such as `local board = ScoreBoard`. A field with an optional type, or with a literal or shared enum default, is never reported. Level and inline allow work as for every lint ([LINTS.md](LINTS.md)).
+
 ## Configuration and diagnostics
 
-`mint.config` uses `key = value`, comma-separated lists and `--` comments. Paths (`src`, `out`, `project`, `cache`), mode, default side, registry behavior, bootstrap, tag policy, analyzer, definitions and plugins are configured there; `mint init` writes defaults. `clientWaitForChild`, `useReadModifier` and `nativeScheduler` are opt-in. **Leave `useReadModifier = false`:** it emits Luau's `read` property modifier, which Studio's analyzer rejects with `read keyword is illegal here` (only luau-lsp's new solver accepts it). `clientWaitForChild = false` is the Studio-verified default; turning it on makes client requires use `:WaitForChild` chains. `nativeScheduler = true` emits `--!native` on the generated Scheduler module only (D051): Studio measured ~17–26% faster release dispatch and ~13% in debug, but it is off by default because the gain is modest, shrinks at 50k instances, and native code costs extra compile time per platform. Turn it on when profiling shows scheduler dispatch is hot. Warnings normally do not fail; use `--deny-warnings` to make them errors. See [ERRORS.md](ERRORS.md) and `mint explain CODE` for fixes. See [DECISIONS.md](DECISIONS.md) for supported limits and upstream vendor warnings.
+`mint.config` uses `key = value`, comma-separated lists and `--` comments. Paths (`src`, `out`, `project`, `cache`), mode, default side, registry behavior, bootstrap, tag policy, analyzer, definitions, `typeStrict` (see "Nil safety") and plugins are configured there; `mint init` writes defaults. `clientWaitForChild`, `useReadModifier` and `nativeScheduler` are opt-in. **Leave `useReadModifier = false`:** it emits Luau's `read` property modifier, which Studio's analyzer rejects with `read keyword is illegal here` (only luau-lsp's new solver accepts it). `clientWaitForChild = false` is the Studio-verified default; turning it on makes client requires use `:WaitForChild` chains. `nativeScheduler = true` emits `--!native` on the generated Scheduler module only (D051): Studio measured ~17–26% faster release dispatch and ~13% in debug, but it is off by default because the gain is modest, shrinks at 50k instances, and native code costs extra compile time per platform. Turn it on when profiling shows scheduler dispatch is hot. Warnings normally do not fail; use `--deny-warnings` to make them errors. See [ERRORS.md](ERRORS.md) and `mint explain CODE` for fixes. See [DECISIONS.md](DECISIONS.md) for supported limits and upstream vendor warnings.
