@@ -1111,11 +1111,11 @@ Nil-safety Warning: client code reads a field of a replicated System outside the
 
 ```
 -- server
-@replicated var total: number = Compute()
+@replicated var startedAt: number = os.time()
 
 -- client
 on Startup()
-    print(ScoreBoard.total + 1)
+    print(ScoreBoard.startedAt + 1)
 ```
 
 ## MINT1301 — Component is a reserved base name
