@@ -277,7 +277,11 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 "Idle" is the same debug build with the two added lines removed from each class.
 
 ## R9 M3 Hook and render at Mint-managed entry points
-- [ ] (sub-checklist written when M2 is done)
+- [ ] M3.1 `Explain.caught(print, code, what, message, traceback)`; one hook line marked `-- [mint:explain]` in `Scheduler`, `Mint`, `Net`, `Binding`. A debug build turns the line into a require of `Mint/Explain`; a release build keeps the inert line. The report prints the VM message once, whole.
+- [ ] M3.2 The catch sites of M0.2 call it: scheduler handlers (debug batches, with the traceback of the raise), start phases, System startup, System shutdown, remote handlers, binding views. Release prints what it printed before.
+- [ ] M3.3 Codes `MINT2001` to `MINT2006` in `data/errors.json` (stage `runtime`), `docs/ERRORS.md`, `mint explain`.
+- [ ] M3.4 Lune tests: one per entry-point kind; a renderer that fails does not hide the error; release text unchanged; nothing swallowed; one run through built output.
+- [ ] M3.5 Docs (which errors are covered and which are not); numbers (frame-handler cost in debug before and after); goldens and snapshot; full gate.
 
 ## R9 M4 Runtime lints in the registry
 - [ ] (sub-checklist written when M3 is done)
