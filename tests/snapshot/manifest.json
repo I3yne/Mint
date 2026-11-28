@@ -259,6 +259,65 @@
     "status": "ok"
    }
   },
+  "examples/explain": {
+   "debug": {
+    "files": {
+     "client/Classes.luau": "903a24e71990486f6d8205dfe46db15e1693067280b65108e2bfe11812789d8b",
+     "client/MintBootstrap.client.luau": "e277757115b6d9cd07f0ca2a9a6e7bfd573ca0d47ad69dc827e56e6dcb16590a",
+     "client/MintSchedule.luau": "623a5ce785f8aef5bf336dcbf807b8641d566e0d6245501d77dc57cec6a002e8",
+     "server/Classes.luau": "437254b9d415d0828ca5b35ddd36d9fa8a007073749b394872455a897f61f427",
+     "server/MintBootstrap.server.luau": "a070ffb9e2eb74ded3fa0ef5134cb0f7f141ab96e6bef906bf56c5c9338dfa7d",
+     "server/MintSchedule.luau": "5ac5f79684ca753d06c353eb877d5029a8527f927802a74e808e29b9b7ccb612",
+     "server/ProbeBullet.luau": "8c219f4b7a875c984054902d3de639abb795ac850c717d18cb6191ae09df45a5",
+     "server/ProbeEnemy.luau": "3ea86ef96ab77c4665f33ffa8f2ebd35cfb8559c89266b335985e8f13163ac22",
+     "server/ProbeLoadA.luau": "3344ed6b10e54d496e30637d623028a3c90d31092718abecf7f788a8c360064d",
+     "server/ProbeLoadB.luau": "59220ae855f9b3a08e0d21d24474099b5a6b66c95cebd10eb59d7681f17ea972",
+     "server/ProbeLoadC.luau": "f417600f096801986b15c4ffc6e7f933abdf88eeabc26773c33b3424567d2a23",
+     "server/ProbeTicker.luau": "e97cce1d1c427fbe1e77643ec7cc5293c8383d169d2d74c1b781ff902eacf33c",
+     "shared/Classes.luau": "903a24e71990486f6d8205dfe46db15e1693067280b65108e2bfe11812789d8b",
+     "shared/Mint/Explain.luau": "ba6ebc8f742fa3e7068d2f33ab56d5feb15836915cfb7d8d3328c6e0d85ca481",
+     "shared/Mint/Mint.luau": "7ed8f3e75ecaa59be3ec24f0ede1dd2208bbe85f0080c17a899a40250b16dc2f",
+     "shared/Mint/MintSchedule.luau": "e7137fed56dccf9dfd934d214771d2b9725c5e5a81d598d41db0f77a02f96811",
+     "shared/Mint/Object.luau": "c04442269fc7e8380ee82b003e66b0440d79062b4c8a1d3513345191ebb7c224",
+     "shared/Mint/Pool.luau": "394d810d7adaf63df872f5ee87ee78e08a1b61cf3394894b0a5bfa15418934c2",
+     "shared/Mint/Scheduler.luau": "206d61153b177282f7e80c0815081565c165609b5769fcdd79ef2ac141c61658",
+     "shared/Mint/Services.luau": "ab01612de1d7cd8d1775f951006789ff37898543971141eb0fe2200abceb1e3d",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "3a96d9172cf30bdb90a0b196bc0cb29ee63e619fdfa1d926b36a3a44d6caae5c"
+    },
+    "status": "ok"
+   },
+   "release": {
+    "files": {
+     "client/Classes.luau": "903a24e71990486f6d8205dfe46db15e1693067280b65108e2bfe11812789d8b",
+     "client/MintBootstrap.client.luau": "83ed17de163c731b66e9a5674c7afaefb5bba38025748e3dbd81cf9f32b9b009",
+     "client/MintSchedule.luau": "623a5ce785f8aef5bf336dcbf807b8641d566e0d6245501d77dc57cec6a002e8",
+     "server/Classes.luau": "437254b9d415d0828ca5b35ddd36d9fa8a007073749b394872455a897f61f427",
+     "server/MintBootstrap.server.luau": "23e9db36c3f67aa013038082a110f2b45e7b54c3ef5568b727620756a892191a",
+     "server/MintSchedule.luau": "5ac5f79684ca753d06c353eb877d5029a8527f927802a74e808e29b9b7ccb612",
+     "server/ProbeBullet.luau": "6934a9744c2488c07263a67bcc1b9777ebe9e24067a37964ee3e1cbdb2926d53",
+     "server/ProbeEnemy.luau": "7a86af1b5ce81707b351d2b9a725a7470bc3af1afd32d58b17ab397844ad8d97",
+     "server/ProbeLoadA.luau": "84f41400c3033f6e27a58896a1447317dd101bb5c632931993de3290545ce5c5",
+     "server/ProbeLoadB.luau": "9518c8089d14e2875cd81e3e8dcd3acf167242ff8d551aadc720016c799e69d5",
+     "server/ProbeLoadC.luau": "9dea06189af4e43a94c28bee204fa4f6c1f5e82c54c9b9b6ccbf8037f62ea1d5",
+     "server/ProbeTicker.luau": "76cb74e9900093be223414fb14cb7ed42c5a3369e3fadff16169cc709bd8117b",
+     "shared/Classes.luau": "903a24e71990486f6d8205dfe46db15e1693067280b65108e2bfe11812789d8b",
+     "shared/Mint/Mint.luau": "e22f55e248089d5f2d85b077311d59f61a5f2e36dfb227940aad11fe18733752",
+     "shared/Mint/MintSchedule.luau": "e7137fed56dccf9dfd934d214771d2b9725c5e5a81d598d41db0f77a02f96811",
+     "shared/Mint/Object.luau": "307dad0ab22b8c555939f00b9552bda937c7e21bbad7cda88af9ec1db4fef5ba",
+     "shared/Mint/Pool.luau": "394d810d7adaf63df872f5ee87ee78e08a1b61cf3394894b0a5bfa15418934c2",
+     "shared/Mint/Scheduler.luau": "d45bb563375c217bf6aac7d635a56be94a12b5d42d111e2b7bdb60577bc547c3",
+     "shared/Mint/Services.luau": "ab01612de1d7cd8d1775f951006789ff37898543971141eb0fe2200abceb1e3d",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "e6c4692606f8982416f1fd04485d18a07c294ee4d074eb578a4c8dc3ea7d2b4a"
+    },
+    "status": "ok"
+   }
+  },
   "examples/replication-measure": {
    "debug": {
     "files": {
@@ -1638,6 +1697,30 @@
   },
   "examples/combat/src/shared/DamageRecord.mint": {
    "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"DamageRecord\",\n  \"file\": \"examples/combat/src/shared/DamageRecord.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"DamageRecord\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/explain/src/ProbeBullet.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ProbeBullet\",\n  \"file\": \"examples/explain/src/ProbeBullet.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"ProbeBullet\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"speed\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/explain/src/ProbeEnemy.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ProbeEnemy\",\n  \"file\": \"examples/explain/src/ProbeEnemy.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"ProbeEnemy\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"hp\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 3,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/explain/src/ProbeLoadA.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ProbeLoadA\",\n  \"file\": \"examples/explain/src/ProbeLoadA.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"ProbeLoadA\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"startedAt\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": true,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 3,\n      \"inferredType\": \"number\"\n    },\n    {\n      \"name\": \"frame\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": true,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [],\n  \"signals\": [],\n  \"ons\": [\n    {\n      \"target\": \"Heartbeat\",\n      \"params\": [\n        {\n          \"name\": \"dt\",\n          \"type\": \"number\",\n          \"default\": null\n        }\n      ],\n      \"order\": {\n        \"before\": [],\n        \"after\": [],\n        \"priority\": null\n      },\n      \"line\": 6\n    }\n  ],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/explain/src/ProbeLoadB.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ProbeLoadB\",\n  \"file\": \"examples/explain/src/ProbeLoadB.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"ProbeLoadB\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"travelled\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 3,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [],\n  \"signals\": [],\n  \"ons\": [\n    {\n      \"target\": \"Heartbeat\",\n      \"params\": [\n        {\n          \"name\": \"dt\",\n          \"type\": \"number\",\n          \"default\": null\n        }\n      ],\n      \"order\": {\n        \"before\": [],\n        \"after\": [],\n        \"priority\": null\n      },\n      \"line\": 5\n    }\n  ],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/explain/src/ProbeLoadC.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ProbeLoadC\",\n  \"file\": \"examples/explain/src/ProbeLoadC.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"ProbeLoadC\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"active\",\n      \"type\": \"boolean\",\n      \"private\": false,\n      \"static\": true,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 3,\n      \"inferredType\": \"boolean\"\n    },\n    {\n      \"name\": \"total\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": true,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4,\n      \"inferredType\": \"number\"\n    },\n    {\n      \"name\": \"samples\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": true,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 5,\n      \"inferredType\": \"number\"\n    },\n    {\n      \"name\": \"misordered\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": true,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 6,\n      \"inferredType\": \"number\"\n    },\n    {\n      \"name\": \"seenFrame\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": true,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 7,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [],\n  \"signals\": [],\n  \"ons\": [\n    {\n      \"target\": \"Heartbeat\",\n      \"params\": [\n        {\n          \"name\": \"dt\",\n          \"type\": \"number\",\n          \"default\": null\n        }\n      ],\n      \"order\": {\n        \"before\": [],\n        \"after\": [],\n        \"priority\": null\n      },\n      \"line\": 9\n    }\n  ],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/explain/src/ProbeTicker.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ProbeTicker\",\n  \"file\": \"examples/explain/src/ProbeTicker.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"ProbeTicker\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"target\",\n      \"type\": \"ProbeTicker?\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 3\n    },\n    {\n      \"name\": \"ticks\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4,\n      \"inferredType\": \"number\"\n    },\n    {\n      \"name\": \"fault\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 5,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [],\n  \"signals\": [],\n  \"ons\": [\n    {\n      \"target\": \"Heartbeat\",\n      \"params\": [\n        {\n          \"name\": \"dt\",\n          \"type\": \"number\",\n          \"default\": null\n        }\n      ],\n      \"order\": {\n        \"before\": [],\n        \"after\": [],\n        \"priority\": null\n      },\n      \"line\": 7\n    }\n  ],\n  \"usesMaid\": false\n}\n",
    "status": "ok"
   },
   "examples/replication-measure/src/MeasureObject.mint": {

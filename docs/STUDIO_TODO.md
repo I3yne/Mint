@@ -1,5 +1,68 @@
 # Studio verification queue
 
+## Round 9 Studio sitting: UNRUN
+
+Nothing in Round 9 has been run in Studio. Everything below was checked only in Lune, against a stand-in DataModel (`bash scripts/check-r9-studio.sh`). The sitting is two runs of one server-only place, about a minute each. It needs no player, no attribute and no live sync.
+
+**Build, on the Linux machine** (fish, repository root, the installed `mint` and `rojo` on `PATH`):
+
+```fish
+mint build examples/explain --mode debug
+rojo build examples/explain/studio.project.json -o explain-debug.rbxlx
+mint build examples/explain --mode release
+rojo build examples/explain/studio.project.json -o explain-release.rbxlx
+```
+
+Copy `explain-debug.rbxlx` and `explain-release.rbxlx` to the Windows machine.
+
+**In Studio, once per file:**
+
+1. Open the file. Show the Output window (View > Output) and clear it.
+2. Test tab > **Run** (F8). Not Play: the probe is a Script in `ServerScriptService.ExplainProbe` and needs no player.
+3. Wait for the line `PROBE done; paste the PROBE SUMMARY block, plus any red errors` (about 10 seconds).
+4. Copy the Output from `EXPLAIN PROBE build=` to `PROBE done`. Press Stop.
+
+**Expected, debug file:** `EXPLAIN PROBE build=debug debug=true`, eight `RESULT S..: PASS` lines, `TOTALS: PASS=8`. Above them, in orange: one report that starts `[MINT2001] Mint scheduler: a Heartbeat handler of ProbeTicker raised an error` and has the lines `where: src/ProbeTicker.mint:11, in ProbeTicker.Heartbeat`, `error: ServerScriptService.ServerCode.ProbeTicker:11: attempt to index nil with 'ticks'`, `possible causes (...)` with one cause about the field `target`, and `traceback:`; a second report for line 14 with `hints: none; Mint has no hints for this error`; and one line `[MINT2102] use after Destroy` followed by a creation traceback. No red error.
+
+**Expected, release file:** `EXPLAIN PROBE build=release debug=false`, `TOTALS: PASS=8`. In orange, two plain lines: `Mint scheduler: ServerScriptService.ServerCode.ProbeTicker:11: attempt to index nil with 'ticks'` and the same for line 14 with `probe failure 4711, raised on purpose`. No `[MINT....]` code, no `where:`, no `possible causes` anywhere. No red error.
+
+**The probes** (`examples/explain/studio/ExplainProbe.server.luau`; every FAIL line carries `reason=` and at most eight lines of what the Output held):
+
+| Probe | Debug build | Release build |
+|---|---|---|
+| S65 | `Mint/Explain` exists; the probe can read the Output through `LogService.MessageOut` | `Mint/Explain` does not exist; the Output can be read |
+| S66 | the facts of `ProbeTicker` are in `_G.__mintFacts` under the module's full name | `_G.__mintFacts` is nil |
+| S67 | nil read in a handler: header with `MINT2001`, the `.mint` line, the VM's message, possible causes, a traceback; no `fix:`, no `help:` | the one line `Mint scheduler: <message>`; no code, no `where:`, no causes |
+| S68 | an `error("...")` of the game's own: header, `.mint` line, message, `hints: none; Mint has no hints for this error`; no causes | the one line |
+| S69 | each of the two messages is in the Output exactly once; both objects keep running | the same |
+| S70 | frame handlers of 2000 objects, idle against loaded: `idle_us`, `loaded_us`, `per_object_ns` | the same, to compare |
+| S71 | `lint.use-after-destroy = warn`: a read after `Destroy` returns the value; `[MINT2102] use after Destroy` is printed once for two reads | the read returns the value; nothing is printed |
+| S72 | `lint.double-destroy-pooled = deny`: the second `Destroy` raises `[MINT2101] double Destroy on pooled ProbeBullet` at the probe script; nothing is printed | the second `Destroy` returns; nothing is printed |
+
+S70 has no threshold. Compare `per_object_ns` of the two files on the same machine; in Lune on the build machine it was about 190 ns in debug and 70 to 90 ns in release, which is not a prediction for Studio. `PARTIAL` there means the measurement is not usable and says why (`handler-order` if the three load handlers did not run in name order inside one Heartbeat).
+
+**What the probes test that Lune could not, and what a failure would mean:**
+
+| Assumption about Studio | Probe | If it is wrong |
+|---|---|---|
+| `_G` is one table for all scripts and modules of the server | S66 `reason=no-shared-_G` | a debug report has no `where:` line and no causes (S67 fails with `missing-where,missing-causes`); the error message itself is still printed |
+| `debug.info(1, "s")` in a ModuleScript, the position in an error message and `GetFullName()` are the same text | S66 `reason=key-mismatch` (prints three of the names it found) | as above |
+| the VM's message is `attempt to index nil with 'ticks'` | S67 `missing-message` | the pattern in `Mint/Explain` needs the Studio wording |
+| a server Script receives its own prints and warnings through `LogService.MessageOut` in Run mode | S65 `reason=no-MessageOut-within-3s` | S67, S68, S69 and S71 report SKIP; compare the Output with the expected text above by eye |
+| `getfenv().warn` inside `Mint/Explain` is the engine's `warn` | S71 prints `kind=MessageWarning`; `kind=MessageOutput` means the fallback to `print` was taken | runtime-lint lines are white instead of orange; nothing is lost |
+| handlers of the same rank run in name order inside one Heartbeat | S70 `PARTIAL reason=handler-order` | only the measurement is affected |
+
+Not covered by this sitting, and unrun: `MINT2002` to `MINT2006` (start phases, System startup and shutdown, `@remote` handlers, `@bind` views), the runtime lints other than `MINT2101` and `MINT2102`, and anything on a client. They pass in Lune (`scripts/check-r9-entry.sh`, `scripts/check-r9-lints.sh`, `tests/runtime`).
+
+**Paste back:** the Studio version; for each file the Output from `EXPLAIN PROBE build=` to `PROBE done`; any red line; if a probe fails, the whole Output of that run.
+
+**Results (not run):**
+- Studio version:
+- Debug file, summary block:
+- Release file, summary block:
+- S70 `per_object_ns`, debug / release:
+- Errors / notes:
+
 ## Round 4 Studio recipe — optional and UNRUN (owner decision)
 
 The owner decided there will be no further Studio testing for Round 4. Keep the following recipe only as an optional reference; do not treat it as a required closeout or imply it was run.

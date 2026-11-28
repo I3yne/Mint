@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M3.5** (docs and numbers are written; run the full gate on the committed tree; it also stands for M2.6, whose first gate failed in `check-r8-arena.sh`, see the R9 M3 note. Then tick M2.6 and M3.5 and write the M4 sub-checklist). Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. M1 to M5 are written and committed; M2.6, M3.5, M4.1 to M4.4 and M5.1 to M5.4 are unticked until one full gate (`scripts/check-all.sh`) passes on the committed tree. Next step: run that gate; when it exits 0, tick those boxes with the note that the M2 gate failed in `check-r8-arena.sh`, the M3 gate in `check-pool.sh` and the first M4 gate in the Zed docs check (counts in `docs/ZED.md` stale after new `.mint` files); then M6 (sub-checklist, Deferred list, CI green, final report). Do not merge the PR.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -388,7 +388,42 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 
 
 ## R9 M5 Studio probes and the one sitting
-- [ ] (sub-checklist written when M4 is done)
+- [ ] M5.1 Probe place `examples/explain` and the probe script, S65 to S72: server only, no attribute, `RESULT` lines and one `PROBE SUMMARY`, every FAIL with a reason, at most eight lines of evidence.
+- [ ] M5.2 The probe runs in Lune against a stand-in DataModel (`tests/runtime/explain_studio_harness.luau`) in debug and release, with three controls; `scripts/check-r9-studio.sh` is in the gate and also builds the two place files and analyzes the probe with both solvers.
+- [ ] M5.3 Recipe in `docs/STUDIO_TODO.md` ("Round 9 Studio sitting: UNRUN"): fish, `rojo build` to `.rbxlx`, no live sync; expected output; the table of what is assumed about Studio.
+- [ ] M5.4 Full gate.
+
+### R9 M5 note
+
+**Nothing here was run in Studio.** The sitting is written and unrun; `docs/STUDIO_TODO.md` has the steps, the expected Output for each build and the form to fill in.
+
+**What exists.**
+
+- `examples/explain`: six small server classes, a Rojo project and `studio/ExplainProbe.server.luau`. One place, two builds (debug, release), started with Run. `mint.config` sets two runtime lints away from their defaults (`use-after-destroy = warn`, `double-destroy-pooled = deny`) so that the sitting also shows a level from the file reaching a debug build.
+- Probes S65 to S72 (numbering continues after S64). The table is in `docs/STUDIO_TODO.md`. S65 output readable and build identity; S66 facts in the shared `_G`; S67 known error; S68 unknown error with the "no hints" note; S69 nothing swallowed and nothing repeated; S70 frame-handler cost idle against loaded; S71 a lint at `warn`; S72 a lint at `deny`.
+- The probe reads the Output through `LogService.MessageOut`. Around each action it prints a marker and waits for the marker to come back, so it does not depend on how late the Output delivers. If the first marker does not come back within 3 s it stops waiting for the rest: S65 fails with the reason and the probes that need the Output report SKIP.
+- `tests/runtime/explain_studio_harness.luau` builds a DataModel from the Rojo project file, loads the built modules under their full names (`ServerScriptService.ServerCode.ProbeTicker`), runs the generated server bootstrap and the real probe script, and fires `Heartbeat` and `MessageOut`.
+
+**Results in Lune** (`bash scripts/check-r9-studio.sh`, exit 0):
+
+| Run | Debug build | Release build |
+|---|---|---|
+| the probe as it is | 8 PASS | 8 PASS |
+| control: `MessageOut` never fires | S65 FAIL `no-MessageOut-within-3s`; S67, S68, S69, S71 SKIP; S66, S70, S72 PASS | S65 FAIL; S67, S68, S69, S71, S72 SKIP; S66, S70 PASS |
+| control: the Output loses every scheduler report | S67, S68 FAIL `missing-...`; S69 FAIL `nil-error-swallowed,custom-error-swallowed` | the same three FAIL |
+| control: every module has its own `_G` | S66 FAIL `no-shared-_G`; S67 FAIL `missing-where,missing-causes,missing-cause-target,unexpected-no-hints`; S68 FAIL `missing-where`; S69 PASS (the message is still printed) | 8 PASS (a release build does not use `_G`) |
+
+- S70 in Lune on the build machine, 2000 objects, 120 frames each: debug 187 to 235 ns per object per frame, release 68 to 90 ns, over the runs made while writing the probe (other jobs were running on the machine). This agrees with the M3 figures (186 and 63 ns). It says nothing about Studio.
+- The script also checks: `mint check` on the place reports exactly one error, the nil read on `ProbeTicker.mint:11` that the probe raises on purpose; both builds report no diagnostic; `rojo build` writes a place file that contains the probe, and the release file contains no `Explain` module and no facts line; the probe passes `luau-lsp analyze` with both solvers; the two line numbers in the probe are the lines in the source; the probe does not call `GetAttribute`.
+
+**Found while writing the harness.** One run in six failed with "cyclic require" of `Mint`: `fs.readFile` yields in Lune, so the bootstrap script asked for a module that the probe script was still loading. The harness now waits for a module that is loading, as the engine does. 25 runs of the control that had failed then passed. This was a fault of the harness, not of Mint.
+
+**Where this departs from the plan, and why.**
+
+- No lockstep: the probes are server only, because every code path they test runs on the server and a client would add a second machine state to the sitting without testing more of Round 9. The Round 3 protocol is not used.
+- "Idle against loaded" is measured inside one Heartbeat (the time between the handlers of two marker classes, with 0 and with 2000 objects between them), not as frame time. Frame time in Studio is dominated by the renderer and would hide a difference of 0.2 ms.
+- Only `MINT2001` is exercised in Studio. `MINT2002` to `MINT2006` and twelve of the fourteen runtime lints stay Lune-only; the table "Not covered" in `docs/STUDIO_TODO.md` says so. Adding them would need Systems that fail to start and a client, in a sitting that was asked to be short.
+- The harness stands in for Studio in exactly the points the sitting is meant to verify (shared `_G`, chunk names, `MessageOut`). A green harness therefore proves that the probe is consistent with Mint as built, and that the probe notices when those points do not hold; it does not prove that they hold.
 
 ## R9 M6 Wrap-up
 - [ ] (sub-checklist written when M5 is done)
