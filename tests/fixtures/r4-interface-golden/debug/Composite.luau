@@ -51,4 +51,6 @@ function Composite.cast(obj: any): Composite?
     return nil
 end
 type CompositeClass = { new: () -> Composite, is: (obj: any) -> boolean, cast: (obj: any) -> Composite?, Destroy: (self: Composite) -> (), HasTag: (self: Composite, tag: string) -> boolean, Hit: (self: Composite, amount: number) -> boolean }
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Composite",file="src/Composite.mint",side="shared",lines=6,parent=nil,fields={},methods={{"Hit","4","6"}}} end end
 return Composite :: CompositeClass

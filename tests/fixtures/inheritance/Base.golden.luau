@@ -41,4 +41,6 @@ function Base.cast(obj: any): Base?
     return nil
 end
 type BaseClass = { new: (start: number) -> Base, is: (obj: any) -> boolean, cast: (obj: any) -> Base?, Destroy: (self: Base) -> (), HasTag: (self: Base, tag: string) -> boolean, count: number, _init: (self: Base, start: number) -> (), Move: (self: Base, amount: number) -> number, Twice: (x: number) -> number }
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Base",file="src/Base.mint",side="shared",lines=17,parent=nil,fields={count="",hp="",secret="",stats=""},methods={{"_init","8","10"},{"Move","11","14"},{"Twice","15","17"}}} end end
 return Base :: BaseClass

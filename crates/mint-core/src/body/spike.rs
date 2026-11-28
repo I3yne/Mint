@@ -1368,6 +1368,331 @@ pub(crate) fn external_field_writes(
     out
 }
 
+/// One read of `<Receiver>.<field>` through a name no local declaration
+/// binds, with whether the read sits where the body itself has established
+/// that `<Receiver>` is ready.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FacadeRead {
+    /// Byte offset of the receiver in `body`.
+    pub offset: usize,
+    pub receiver: String,
+    pub field: String,
+    /// The read is lexically inside one of the forms listed at
+    /// [`facade_field_reads`].
+    pub guarded: bool,
+}
+
+/// Reads of `<Receiver>.<field>` in a preprocessed body, for the receivers in
+/// `receivers`. Assignment targets are not reads.
+///
+/// A read is `guarded` when it is lexically inside one of these, for the same
+/// receiver:
+///
+/// * a function passed to `<Receiver>.onReady(...)`;
+/// * the `then` block of `if <Receiver>.isReady() then` (also joined with
+///   `and`);
+/// * the `else` block of `if not <Receiver>.isReady() then`, and the rest of
+///   the enclosing block when that `then` block ends in `return`, `break` or
+///   `continue`;
+/// * the rest of the enclosing block after `while not <Receiver>.isReady() do`
+///   or `repeat ... until <Receiver>.isReady()`.
+///
+/// The rule is lexical on purpose (D161): Mint does not follow calls, so a
+/// read in a method that only ever runs after readiness is reported as not
+/// guarded. The caller reports it as possible, not as certain.
+pub(crate) fn facade_field_reads(
+    body: &str,
+    params: &[crate::schema::Parameter],
+    receivers: &BTreeSet<&str>,
+) -> Vec<FacadeRead> {
+    use ast::{Call, Expression, FunctionArgs, Index, LastStmt, Prefix, Stmt, Suffix, UnOp};
+    // The cheap test first: most bodies name no replicated System at all.
+    if !receivers.iter().any(|name| body.contains(name)) {
+        return Vec::new();
+    }
+    /// `Receiver.isReady()` as an expression.
+    fn ready_call(call: &ast::FunctionCall) -> Option<String> {
+        let Prefix::Name(root) = call.prefix() else {
+            return None;
+        };
+        let suffixes = call.suffixes().collect::<Vec<_>>();
+        match suffixes.as_slice() {
+            [
+                Suffix::Index(Index::Dot { name, .. }),
+                Suffix::Call(Call::AnonymousCall(_)),
+            ] if name.token().to_string() == "isReady" => Some(root.token().to_string()),
+            _ => None,
+        }
+    }
+    /// The receivers `expression` proves ready when it is true (`negated`
+    /// false) or when it is false (`negated` true).
+    fn proven(expression: &Expression, negated: bool, out: &mut Vec<String>) {
+        match expression {
+            Expression::Parentheses { expression, .. } => proven(expression, negated, out),
+            Expression::FunctionCall(call) if !negated => out.extend(ready_call(call)),
+            Expression::UnaryOperator {
+                unop: UnOp::Not(_),
+                expression,
+            } if negated => {
+                let mut inner = expression.as_ref();
+                while let Expression::Parentheses { expression, .. } = inner {
+                    inner = expression;
+                }
+                if let Expression::FunctionCall(call) = inner {
+                    out.extend(ready_call(call));
+                }
+            }
+            Expression::BinaryOperator { lhs, binop, rhs } => {
+                let joiner = binop.to_string();
+                // `a and b` is true only when both are; `a or b` is false only
+                // when both are.
+                if joiner.trim() == if negated { "or" } else { "and" } {
+                    proven(lhs, negated, out);
+                    proven(rhs, negated, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    #[derive(Default)]
+    struct Scan {
+        reads: Vec<(usize, String, String)>,
+        targets: BTreeSet<usize>,
+        guards: Vec<(String, usize, usize)>,
+    }
+    impl Scan {
+        fn guard(&mut self, receivers: Vec<String>, range: Option<(usize, usize)>) {
+            if let Some((start, end)) = range {
+                for receiver in receivers {
+                    self.guards.push((receiver, start, end));
+                }
+            }
+        }
+        fn read<'a>(&mut self, prefix: &Prefix, mut suffixes: impl Iterator<Item = &'a Suffix>) {
+            let Prefix::Name(root) = prefix else { return };
+            let Some(Suffix::Index(Index::Dot { name, .. })) = suffixes.next() else {
+                return;
+            };
+            self.reads.push((
+                root.token().start_position().bytes(),
+                root.token().to_string(),
+                name.token().to_string(),
+            ));
+        }
+    }
+    impl Visitor for Scan {
+        fn visit_assignment(&mut self, node: &ast::Assignment) {
+            for var in node.variables() {
+                if let ast::Var::Expression(target) = var
+                    && target.suffixes().count() == 1
+                    && let Prefix::Name(root) = target.prefix()
+                {
+                    self.targets.insert(root.token().start_position().bytes());
+                }
+            }
+        }
+        fn visit_var_expression(&mut self, node: &ast::VarExpression) {
+            self.read(node.prefix(), node.suffixes());
+        }
+        fn visit_function_call(&mut self, call: &ast::FunctionCall) {
+            self.read(call.prefix(), call.suffixes());
+            let Prefix::Name(root) = call.prefix() else {
+                return;
+            };
+            let suffixes = call.suffixes().collect::<Vec<_>>();
+            if let [
+                Suffix::Index(Index::Dot { name, .. }),
+                Suffix::Call(Call::AnonymousCall(arguments)),
+            ] = suffixes.as_slice()
+                && name.token().to_string() == "onReady"
+                && matches!(**arguments, FunctionArgs::Parentheses { .. })
+            {
+                self.guard(vec![root.token().to_string()], range_of(&**arguments));
+            }
+        }
+        fn visit_if(&mut self, node: &ast::If) {
+            let mut ready = Vec::new();
+            proven(node.condition(), false, &mut ready);
+            self.guard(ready, range_of(node.block()));
+            if node.else_if().is_none_or(|branches| branches.is_empty())
+                && let Some(otherwise) = node.else_block()
+            {
+                let mut ready = Vec::new();
+                proven(node.condition(), true, &mut ready);
+                self.guard(ready, range_of(otherwise));
+            }
+        }
+        fn visit_block(&mut self, block: &ast::Block) {
+            let Some((_, block_end)) = range_of(block) else {
+                return;
+            };
+            for statement in block.stmts() {
+                let mut ready = Vec::new();
+                match statement {
+                    // The branch leaves the block, so what follows runs only
+                    // when the condition was false.
+                    Stmt::If(node)
+                        if matches!(
+                            node.block().last_stmt(),
+                            Some(LastStmt::Return(_) | LastStmt::Break(_) | LastStmt::Continue(_))
+                        ) =>
+                    {
+                        proven(node.condition(), true, &mut ready)
+                    }
+                    Stmt::While(node) => proven(node.condition(), true, &mut ready),
+                    Stmt::Repeat(node) => proven(node.until(), false, &mut ready),
+                    _ => {}
+                }
+                if let Some((_, statement_end)) = range_of(statement) {
+                    self.guard(ready, Some((statement_end, block_end)));
+                }
+            }
+        }
+    }
+    let header = format!(
+        "local function __mint_body({}) ",
+        params
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let wrapped = format!("{header}{body}\nend\n");
+    let Ok(ast) = parse(&wrapped) else {
+        return Vec::new();
+    };
+    let mut collector = ResolverCollector::default();
+    collector.visit_ast(&ast);
+    let mut scan = Scan::default();
+    scan.visit_ast(&ast);
+    let mut out = Vec::new();
+    for (pos, receiver, field) in scan.reads {
+        if !receivers.contains(receiver.as_str()) || scan.targets.contains(&pos) {
+            continue;
+        }
+        // A local or a parameter of the same name is not the System.
+        let shadowed = collector.bindings.iter().any(|binding| {
+            binding.name == receiver
+                && binding.scope_start <= pos
+                && pos <= binding.scope_end
+                && binding.activation <= pos
+        });
+        let Some(offset) = pos.checked_sub(header.len()) else {
+            continue;
+        };
+        if shadowed {
+            continue;
+        }
+        let guarded = scan
+            .guards
+            .iter()
+            .any(|(name, start, end)| *name == receiver && *start <= pos && pos < *end);
+        out.push(FacadeRead {
+            offset,
+            receiver,
+            field,
+            guarded,
+        });
+    }
+    out.sort_by_key(|read| read.offset);
+    out.dedup();
+    out
+}
+
+#[cfg(test)]
+mod facade_read_tests {
+    use super::*;
+
+    fn reads(body: &str) -> Vec<(String, bool)> {
+        let receivers = BTreeSet::from(["Board"]);
+        facade_field_reads(body, &[], &receivers)
+            .into_iter()
+            // The caller keeps only replicated fields; the tests keep
+            // everything but the two readiness methods.
+            .filter(|read| !matches!(read.field.as_str(), "onReady" | "isReady"))
+            .map(|read| {
+                assert_eq!(
+                    &body[read.offset..read.offset + read.receiver.len()],
+                    read.receiver
+                );
+                (read.field, read.guarded)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_plain_read_is_not_guarded() {
+        assert_eq!(
+            reads("\n    print(Board.total + 1)\n"),
+            [("total".into(), false)]
+        );
+        assert_eq!(
+            reads("\n    local n = Board.total\n"),
+            [("total".into(), false)]
+        );
+        assert_eq!(
+            reads("\n    Board.items:Clear()\n"),
+            [("items".into(), false)]
+        );
+    }
+
+    #[test]
+    fn every_documented_guard_is_recognised() {
+        for body in [
+            "\n    Board.onReady(function()\n        print(Board.total)\n    end)\n",
+            "\n    if Board.isReady() then\n        print(Board.total)\n    end\n",
+            "\n    if enabled and Board.isReady() then\n        print(Board.total)\n    end\n",
+            "\n    if not Board.isReady() then\n        return\n    end\n    print(Board.total)\n",
+            "\n    if not Board.isReady() then\n        print(1)\n    else\n        print(Board.total)\n    end\n",
+            "\n    if paused or not Board.isReady() then\n        return\n    end\n    print(Board.total)\n",
+            "\n    while not Board.isReady() do\n        task.wait()\n    end\n    print(Board.total)\n",
+            "\n    repeat\n        task.wait()\n    until Board.isReady()\n    print(Board.total)\n",
+            "\n    Board.onReady(function()\n        task.defer(function()\n            print(Board.total)\n        end)\n    end)\n",
+        ] {
+            assert_eq!(reads(body), [("total".into(), true)], "{body}");
+        }
+    }
+
+    #[test]
+    fn a_guard_covers_only_what_it_proves() {
+        for body in [
+            // Before the callback, and after it.
+            "\n    print(Board.total)\n    Board.onReady(function()\n    end)\n",
+            "\n    Board.onReady(function()\n    end)\n    print(Board.total)\n",
+            // The other branch.
+            "\n    if Board.isReady() then\n        print(1)\n    else\n        print(Board.total)\n    end\n",
+            "\n    if not Board.isReady() then\n        print(Board.total)\n    end\n",
+            // `or` does not prove readiness; a branch that falls through does not either.
+            "\n    if enabled or Board.isReady() then\n        print(Board.total)\n    end\n",
+            "\n    if not Board.isReady() then\n        print(1)\n    end\n    print(Board.total)\n",
+            // Another System's readiness.
+            "\n    Other.onReady(function()\n        print(Board.total)\n    end)\n",
+            "\n    if Other.isReady() then\n        print(Board.total)\n    end\n",
+            // The guard ends with its block.
+            "\n    do\n        if not Board.isReady() then\n            return\n        end\n    end\n    print(Board.total)\n",
+        ] {
+            assert_eq!(reads(body), [("total".into(), false)], "{body}");
+        }
+    }
+
+    #[test]
+    fn writes_locals_and_other_receivers_are_not_reads() {
+        assert_eq!(reads("\n    Board.total = 1\n"), []);
+        assert_eq!(
+            reads("\n    local Board = {}\n    print(Board.total)\n"),
+            []
+        );
+        assert_eq!(reads("\n    print(Other.total, self.total)\n"), []);
+        assert_eq!(reads("\n    print(holder.Board.total)\n"), []);
+        // A method of the facade is reported like a field; the caller keeps
+        // only the names that are replicated fields.
+        let receivers = BTreeSet::from(["Board"]);
+        let found = facade_field_reads("\n    print(Board.isReady())\n", &[], &receivers);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].field, "isReady");
+    }
+}
+
 #[cfg(test)]
 mod narrowing_tests {
     use super::*;

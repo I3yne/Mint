@@ -43,6 +43,8 @@ local isServer = RunService:IsServer()
 local debugMode = false
 
 local handlers: { Handler } = {}
+-- Runtime lints: see the note above the same line in `Object.luau`.
+local lint: (code: string, default: string, message: string) -> string? = function(_code, default, message) if default == "deny" then return message end; warn(message); return nil end -- [mint:lint-hook]
 local lastViolation: { [string]: number } = {}
 local VIOLATION_INTERVAL = 1
 
@@ -74,7 +76,8 @@ local function reportViolation(player: Player, remote: string, reason: string)
         pcall(fn, player, remote, reason)
     end
     if debugMode then
-        warn(string.format("[mint net] %s from %s: %s", remote, player.Name, reason))
+        local raised = lint("MINT2113", "warn", string.format("[mint net] %s from %s: %s", remote, player.Name, reason))
+        if raised then error(raised, 0) end
     end
 end
 
@@ -167,6 +170,11 @@ local function validateCall(spec: Spec, args: { any }, expected: number): boolea
     return spec.validate(args)
 end
 
+-- Reports an error this module caught: true when a report was printed. This
+-- line is the release form and reports nothing; a debug build replaces it by
+-- a require of `Mint/Explain` (Round 9 M3, D163).
+local caught: (print: (string) -> (), code: string, what: string, message: any, traceback: string?) -> boolean = function() return false end -- [mint:explain-hook]
+
 -- A handler that throws is contained (the `pcall` in the wrapper) and, in debug,
 -- reported with a traceback. `pcall` alone loses the stack, so the traceback is
 -- captured inside it with `xpcall` at the call site and handed here -- a
@@ -184,6 +192,7 @@ local function handlerError(spec: Spec, entry: Stats, trace: any, stack: string?
         if stack and #stack > 0 then
             detail = detail .. "\n" .. stack
         end
+        if caught(warn, "MINT2005", "[mint net] the handler of " .. spec.name .. " raised an error", trace, stack) then return end
         warn(string.format("[mint net] %s handler error: %s", spec.name, detail))
     end
 end
@@ -270,7 +279,8 @@ local function handleClient(spec: Spec, fn: (...any) -> any, expected: number)
         local instance = getFolder():WaitForChild(spec.name, spec.timeout)
         if not instance then
             if debugMode then
-                warn(string.format("[mint net] %s never arrived; handler not connected", spec.name))
+                local raised = lint("MINT2114", "warn", string.format("[mint net] %s never arrived; handler not connected", spec.name))
+                if raised then error(raised, 0) end
             end
             return
         end

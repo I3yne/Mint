@@ -747,8 +747,24 @@ function {class}.count(): number
     return Replication.count(CLASS)
 end
 
-return {class}
 "#
+    ));
+    // The table above is built as `any`; returned as it is, every member of it
+    // was `any` on a client, and `{class}.getById(id)` lost the `?` of its
+    // result (Round 9 M0.4, row 4a). The type states what the functions above
+    // declare; the signals stay `any`, as they were.
+    out.push_str(&format!(
+        "type {class}ReplicaClass = {{\n    Added: any,\n    Removed: any,\n"
+    ));
+    for field in &fields {
+        let mut signal_name = field.name.clone();
+        if let Some(first) = signal_name.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        out.push_str(&format!("    {signal_name}Changed: any,\n"));
+    }
+    out.push_str(&format!(
+        "    onEach: (fn: ({class}Replica) -> ()) -> any,\n    getAll: () -> {{ {class}Replica }},\n    getById: (id: number) -> {class}Replica?,\n    count: () -> number,\n}}\n\nreturn {class} :: {class}ReplicaClass\n"
     ));
     out
 }
@@ -846,6 +862,57 @@ fn replace_word(text: &str, word: &str, replacement: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Round 9 M0.4, row 4a: the facade is returned with a type, so a client
+    /// sees `getById` as returning an optional replica (luau-lsp then reports
+    /// an unchecked use; `type_strict_real` runs that against the real tool).
+    #[test]
+    fn the_replica_facade_is_returned_with_a_type() {
+        let replicated = ReplicatedClass {
+            id: 7,
+            qualified_name: "Mob".into(),
+            singleton: false,
+            singleton_id: None,
+            file: "src/Mob.mint".into(),
+            line: 1,
+            parent: None,
+            visibility: Visibility::All,
+            rate: 20.0,
+            chunk: 50,
+            fields: vec![ReplicatedField {
+                index: 1,
+                name: "hp".into(),
+                type_name: "number".into(),
+                reactive: false,
+                line: 4,
+                owner: "Mob".into(),
+                data_types: Vec::new(),
+            }],
+        };
+        let text = render_replica_facade("Mob", &replicated, "Shared");
+        assert!(text.ends_with("return Mob :: MobReplicaClass\n"), "{text}");
+        let declared = text
+            .split("type MobReplicaClass = {")
+            .nth(1)
+            .expect("the type is declared");
+        for member in [
+            "Added: any,",
+            "Removed: any,",
+            "HpChanged: any,",
+            "onEach: (fn: (MobReplica) -> ()) -> any,",
+            "getAll: () -> { MobReplica },",
+            "getById: (id: number) -> MobReplica?,",
+            "count: () -> number,",
+        ] {
+            assert!(declared.contains(member), "{member} is missing: {declared}");
+        }
+        // Every function the module defines on the table is in the type.
+        let defined = text.matches("\nfunction Mob.").count();
+        assert_eq!(
+            defined, 4,
+            "a new function needs a line in the type: {text}"
+        );
+    }
 
     #[test]
     fn class_keys_are_stable_and_distinct() {

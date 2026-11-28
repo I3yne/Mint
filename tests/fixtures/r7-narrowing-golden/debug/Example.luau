@@ -34,4 +34,6 @@ function Example.cast(obj: any): Example?
     return nil
 end
 type ExampleClass = { new: () -> Example, is: (obj: any) -> boolean, cast: (obj: any) -> Example?, Destroy: (self: Example) -> (), HasTag: (self: Example, tag: string) -> boolean, Test: (self: Example, x: Enemy | Damageable | nil) -> number, Reassign: (self: Example, x: any) -> () }
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Example",file="src/Example.mint",side="shared",lines=15,parent=nil,fields={},methods={{"Test","3","10","p","x","Enemy | Damageable | nil"},{"Reassign","11","15","a","x","any"}}} end end
 return Example :: ExampleClass

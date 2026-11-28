@@ -271,8 +271,10 @@ fn malformed_messages_are_answered_and_survived() {
         "{:#?}",
         client.responses
     );
-    assert!(client.log().contains("larger than"), "{}", client.log());
-    assert!(client.log().contains("cannot apply"), "{}", client.log());
+    let log = client.log_with("larger than");
+    assert!(log.contains("larger than"), "{log}");
+    let log = client.log_with("cannot apply");
+    assert!(log.contains("cannot apply"), "{log}");
     assert_eq!(client.shutdown(), 0);
 }
 
@@ -342,11 +344,8 @@ fn a_panic_in_a_handler_or_in_a_check_does_not_end_the_session() {
     client.change(&hero, 2, GOOD);
     client.settle();
     assert_eq!(client.all_codes(), []);
-    assert!(
-        client.log().contains("internal compiler error"),
-        "{}",
-        client.log()
-    );
+    let log = client.log_with("internal compiler error");
+    assert!(log.contains("internal compiler error"), "{log}");
     assert_eq!(client.shutdown(), 0);
 }
 
@@ -503,11 +502,8 @@ fn files_outside_a_project_and_files_that_are_not_mint() {
     client.save(&stray);
     client.settle();
     assert!(client.publishes.is_empty());
-    assert!(
-        client.log().contains("not inside a Mint project"),
-        "{}",
-        client.log()
-    );
+    let log = client.log_with("not inside a Mint project");
+    assert!(log.contains("not inside a Mint project"), "{log}");
     client.close(&stray);
 
     // `mint.config` open in the editor: saving it re-checks the project, and

@@ -235,8 +235,32 @@ impl Client {
         client
     }
 
+    /// What the server has written to stderr and this side has read so far.
+    ///
+    /// A separate thread reads stderr, so a line the server wrote before its
+    /// last answer may not be here yet. Use this to assert that something is
+    /// absent, or to print; to assert that a line is present use
+    /// `log_with`.
     pub fn log(&self) -> String {
         self.stderr.lock().unwrap().clone()
+    }
+
+    /// The log once it contains `needle`, or the log as it stands after five
+    /// seconds without it. The caller asserts on the result.
+    ///
+    /// An answer on stdout and a log line on stderr travel through two pipes
+    /// read by two threads; nothing orders them. Reading the log right after
+    /// an answer therefore missed, now and then, a line the server had
+    /// already written.
+    pub fn log_with(&self, needle: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let log = self.log();
+            if log.contains(needle) || Instant::now() >= deadline {
+                return log;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     pub fn send_raw(&mut self, bytes: &[u8]) {

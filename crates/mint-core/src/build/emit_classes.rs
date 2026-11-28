@@ -223,13 +223,25 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
         .map(|class| !class.header.schema.signals.is_empty())
         .collect();
     let remote_enabled = ctx.config.plugins.iter().any(|name| name == "replication");
-    if uses_runtime.iter().any(|used| *used)
+    let runtime_emitted = uses_runtime.iter().any(|used| *used)
         || ctx.config.bootstrap
         || manual_lifecycle
         || uses_mint.iter().any(|used| *used)
-        || builtin_uses.iter().any(|names| !names.is_empty())
-    {
+        || builtin_uses.iter().any(|names| !names.is_empty());
+    // Debug builds of a project that has a runtime at all also get
+    // `Mint/Explain`, and every class records its facts for it (R9 M2).
+    // A release build has neither the module nor the facts.
+    let explain = runtime_emitted && ctx.config.mode == crate::config::Mode::Debug;
+    let late_fields = if explain {
+        super::validate::late_fields(ctx)?
+    } else {
+        Default::default()
+    };
+    if runtime_emitted {
         let mut modules = vec![];
+        if explain {
+            modules.push("Explain");
+        }
         if uses_runtime.iter().any(|used| *used) {
             modules.push("Object");
         }
@@ -288,6 +300,9 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             &modules,
             ctx.target_kind == super::BuildTarget::Lune,
             ctx.config.native_scheduler,
+            explain
+                .then(|| crate::lints::runtime_levels(&ctx.config.lints))
+                .as_deref(),
         )? {
             ctx.outputs
                 .push((ctx.out.join("shared/Mint").join(name), contents));
@@ -609,6 +624,25 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             } else {
                 None
             };
+            let explain_class = explain && class.header.kind == crate::parser::FileKind::Class;
+            // Replicated System fields this module can read before the
+            // System is ready: only Systems it imports as a replica facade.
+            let explain_late: Vec<(String, String)> = if explain_class {
+                imports
+                    .iter()
+                    .filter(|import| import.replica)
+                    .filter_map(|import| {
+                        late_fields.get(import.name).map(|fields| (import, fields))
+                    })
+                    .flat_map(|(import, fields)| {
+                        fields
+                            .keys()
+                            .map(|field| (import.name.to_owned(), field.clone()))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let mint_require = if uses_mint[id] {
                 let mint_path = ctx.out.join("shared/Mint/Mint.luau");
                 Some(resolver.require(
@@ -737,11 +771,16 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                 .iter()
                 .map(|import| (import.name, import.require))
                 .collect();
+            // In a debug build the levels of the runtime lints are part of the
+            // generated text, so they are part of the cache key. (The other
+            // lint levels are not: they decide what is reported only.)
+            let generated_lints = (ctx.config.mode == crate::config::Mode::Debug)
+                .then(|| crate::lints::runtime_levels(&ctx.config.lints));
             let key = serde_json::to_string(&serde_json::json!({
                 "compiler": ctx.compiler_hash, "target": format!("{:?}", ctx.target_kind), "config": ctx.config, "plugins": ctx.plugins,
                 "source": source, "path": path, "dependencies": dependencies,
                 "parentRequire": require, "components": component_requires, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
-                "usedAsParent": ctx.parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require, "bindingRequire": binding_require,
+                "usedAsParent": ctx.parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require, "bindingRequire": binding_require, "explain": explain_class, "explainLate": explain_late, "runtimeLints": generated_lints,
             }))
             .invariant("cache key serializes");
             // A `Session` remembers what it compiled from exactly this key. A
@@ -821,6 +860,52 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                                 ),
                             }),
                     )?;
+                    let (output, offsets) = if generated_lints.is_some() {
+                        crate::lints::apply_generated_levels(&output, &offsets, &ctx.config.lints)
+                    } else {
+                        (output, offsets)
+                    };
+                    let output = if explain_class {
+                        {
+                            let own = class.header.schema.class_name.as_deref();
+                            let castable: Vec<&str> = imports
+                                .iter()
+                                .filter(|import| !import.facade)
+                                .map(|import| import.name)
+                                .chain(own)
+                                .collect();
+                            let replicas: Vec<&str> = imports
+                                .iter()
+                                .filter(|import| import.replica)
+                                .map(|import| import.name)
+                                .collect();
+                            let file = path
+                                .strip_prefix(&ctx.root)
+                                .unwrap_or(path)
+                                .to_string_lossy()
+                                .replace('\\', "/");
+                            let facts = crate::explain_facts::table(
+                                &crate::explain_facts::Context {
+                                    file: &file,
+                                    source,
+                                    class,
+                                    castable: &castable,
+                                    replicas: &replicas,
+                                    late: &explain_late,
+                                    assigned_in_init: &crate::codegen::assigned_in_init(
+                                        path, source, class,
+                                    ),
+                                },
+                                &output,
+                            );
+                            match facts {
+                                Some(facts) => crate::explain_facts::splice(&output, &facts),
+                                None => output,
+                            }
+                        }
+                    } else {
+                        output
+                    };
                     (output, offsets)
                 } else if class.header.kind == crate::parser::FileKind::Interface {
                     let interface = crate::interface_file::parse(path, source)?;

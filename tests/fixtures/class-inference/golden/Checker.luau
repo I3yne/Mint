@@ -24,4 +24,6 @@ function Checker.cast(obj: any): Checker?
     return nil
 end
 type CheckerClass = { new: () -> Checker, is: (obj: any) -> boolean, cast: (obj: any) -> Checker?, Destroy: (self: Checker) -> (), HasTag: (self: Checker, tag: string) -> boolean, Check: (self: Checker, value: any) -> boolean }
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Checker",file="src/Checker.mint",side="shared",lines=5,parent=nil,fields={},methods={{"Check","3","5","a","value","any"}}} end end
 return Checker :: CheckerClass

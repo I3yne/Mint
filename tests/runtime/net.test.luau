@@ -237,8 +237,27 @@ local function harness(options)
 
     local Task = strictTask()
     local Net = (function()
-        local chunk = assert(loadstring(fs.readFile("runtime/Net.luau"), "@Net"))
+        local netSource = fs.readFile("runtime/Net.luau")
+        if options.explain then
+            -- What a debug build does to the module (R9 M3): its one hook line
+            -- becomes a binding to `Explain.caught`. The build writes a require
+            -- there (`runtime_assets.rs` tests that); here the same line takes
+            -- `caught` from the environment.
+            local replaced
+            netSource, replaced = string.gsub(netSource, "\nlocal caught[^\n]*%-%- %[mint:explain%-hook%]\n", "\nlocal caught = __caught -- [mint:explain-hook]\n")
+            assert(replaced == 1, "Net.luau has one hook line")
+        end
+        if options.lint then
+            -- And to the line for runtime lints (R9 M4), which becomes a
+            -- binding to `Explain.lint`.
+            local replaced
+            netSource, replaced = string.gsub(netSource, "\nlocal lint[^\n]*%-%- %[mint:lint%-hook%]\n", "\nlocal lint = __lint -- [mint:lint-hook]\n")
+            assert(replaced == 1, "Net.luau has one lint line")
+        end
+        local chunk = assert(loadstring(netSource, "@Net"))
         setfenv(chunk, setmetatable({
+            __lint = options.lint,
+            __caught = options.explain,
             script = { Parent = { Services = "Services" } },
             require = function(path)
                 assert(path == "Services", "unexpected require " .. tostring(path))
@@ -888,6 +907,174 @@ end)
 
 -- Each test already ran when it was registered above; this loop is what makes a
 -- failure surface. Returning true is the contract `tests/runtime/run.luau` needs.
+-- Round 9 M3: a remote handler that raises is reported through `Mint/Explain`
+-- in a debug build. The three places that run a handler (a request on the
+-- server, an event on the server, an event on the client) share one report.
+local Explain = require("../../runtime/Explain")
+local netChunk = debug.info(1, "s")
+local Shop = {}
+function Shop.Buy(_player: any, item: any): number
+    local price = item.price
+    return price
+end
+local buyLine = debug.info(Shop.Buy, "l")
+local function shopFacts(methods: any)
+    Explain.reset()
+    Explain.register(netChunk, {
+        class = "Shop", file = "src/Shop.mint", side = "server", lines = 4000, parent = nil, fields = {},
+        methods = methods or { { "Buy", tostring(buyLine), tostring(buyLine + 3), "p", "item", "Item?" } },
+    } :: any)
+end
+local function expectRemoteReport(text: string, remote: string, message: string)
+    local lines = string.split(text, "\n")
+    expect(lines[1] == "[MINT2005] [mint net] the handler of " .. remote .. " raised an error", "header: " .. lines[1])
+    expect(lines[2] == "  where: src/Shop.mint:" .. tostring(buyLine + 1) .. ", in Shop.Buy", "place: " .. lines[2])
+    expect(lines[3] == "  error: " .. message, "message whole: " .. lines[3])
+    local _, times = string.gsub(text, "attempt to index nil with 'price'", "")
+    expect(times == 1, "the message is printed once, got " .. tostring(times))
+    expect(lines[4] == "  possible causes (Mint cannot tell which applies; check each):", "causes labelled possible: " .. lines[4])
+    expect(string.find(lines[5], "parameter `item`", 1, true) ~= nil and string.find(lines[5], "Item?", 1, true) ~= nil, "the cause: " .. lines[5])
+    expect(lines[6] == "  traceback:", "traceback header: " .. tostring(lines[6]))
+    expect(string.find(lines[7], netChunk .. ":" .. tostring(buyLine + 1), 1, true) ~= nil, "the first frame is the raise: " .. tostring(lines[7]))
+end
+local buyOk, buyMessage = pcall(Shop.Buy, nil, nil)
+assert(not buyOk)
+
+test("a debug request handler that raises is reported with the Mint code, place, causes and traceback", function()
+    shopFacts()
+    local h = harness({ explain = Explain.caught })
+    h.Net.setDebug(true)
+    h.Net.handle(spec("Shop.Buy", "request"), Shop.Buy, 1)
+    local remote = h.state.remoteFolder:FindFirstChild("Shop.Buy")
+    local result = remote.OnServerInvoke(h.makePlayer("Ari"), nil)
+    expect(result == nil, "a request whose handler raised returns nil")
+    expect(#h.state.warnings == 1, "one report, got " .. tostring(#h.state.warnings))
+    expectRemoteReport(h.state.warnings[1], "Shop.Buy", buyMessage)
+    expect(h.Net.stats()["Shop.Buy"].errors == 1, "the error is counted")
+end)
+
+test("a debug event handler that raises is reported the same way, on the server and on the client", function()
+    shopFacts()
+    local h = harness({ explain = Explain.caught })
+    h.Net.setDebug(true)
+    h.Net.handle(spec("Shop.Buy", "event"), Shop.Buy, 1)
+    local remote = h.state.remoteFolder:FindFirstChild("Shop.Buy")
+    remote.onServerEvent(h.makePlayer("Bo"), nil)
+    expect(#h.state.warnings == 1, "one report on the server, got " .. tostring(#h.state.warnings))
+    expectRemoteReport(h.state.warnings[1], "Shop.Buy", buyMessage)
+    remote.onServerEvent(h.makePlayer("Cy"), { price = 3 })
+    expect(#h.state.warnings == 1, "the handler still runs after it raised")
+
+    local client = harness({ server = false, explain = Explain.caught })
+    client.Net.setDebug(true)
+    client.ReplicatedStorage.addChild(makeInstance("Folder", "MintRemotes"))
+    local folder = client.ReplicatedStorage:FindFirstChild("MintRemotes")
+    local event = makeInstance("RemoteEvent", "Shop.Buy")
+    folder.addChild(event)
+    client.Net.handle(spec("Shop.Buy", "event"), function(item: any) return Shop.Buy(nil, item) end, 1)
+    task.wait(0.05)
+    expect(event.onClientEvent ~= nil, "client handler connected")
+    event.onClientEvent(nil)
+    expect(#client.state.warnings == 1, "one report on the client, got " .. tostring(#client.state.warnings))
+    local lines = string.split(client.state.warnings[1], "\n")
+    expect(lines[1] == "[MINT2005] [mint net] the handler of Shop.Buy raised an error", "client header: " .. lines[1])
+    expect(lines[3] == "  error: " .. buyMessage, "client message whole: " .. lines[3])
+end)
+
+test("a report that fails leaves the warning Net printed before reports existed", function()
+    -- Facts the renderer cannot read make `Explain.render` raise.
+    shopFacts(5)
+    expect(not pcall(Explain.render, "MINT2005", "what", buyMessage, nil), "the renderer does fail on these facts")
+    local h = harness({ explain = Explain.caught })
+    h.Net.setDebug(true)
+    h.Net.handle(spec("Shop.Buy", "event"), Shop.Buy, 1)
+    local remote = h.state.remoteFolder:FindFirstChild("Shop.Buy")
+    remote.onServerEvent(h.makePlayer("Di"), nil)
+    expect(#h.state.warnings == 1, "the error is still printed, once; got " .. tostring(#h.state.warnings))
+    local text = h.state.warnings[1]
+    expect(string.find(text, "[mint net] Shop.Buy handler error: " .. buyMessage .. "\n", 1, true) == 1, "the old warning: " .. text)
+    shopFacts()
+end)
+
+test("a release build with the hook wired the release way says nothing, as before", function()
+    shopFacts()
+    local h = harness()
+    h.Net.setDebug(false)
+    h.Net.handle(spec("Shop.Buy", "event"), Shop.Buy, 1)
+    local remote = h.state.remoteFolder:FindFirstChild("Shop.Buy")
+    remote.onServerEvent(h.makePlayer("Eli"), nil)
+    expect(#h.state.warnings == 0, "release prints nothing for a handler that raised")
+    expect(h.Net.stats()["Shop.Buy"].errors == 1, "and still counts it")
+    Explain.reset()
+end)
+
+-- Round 9 M4: the two runtime lints of `Net` at the levels of a build. `Explain.lint`
+-- prints through the global `warn`; here it is the engine loaded with the
+-- harness's `warn`, so what it prints is recorded with everything else.
+local function lintEngine(h)
+    local chunk = assert(loadstring(fs.readFile("runtime/Explain.luau"), "@Explain"))
+    setfenv(chunk, setmetatable({ warn = function(message) table.insert(h.warnings, message) end }, { __index = getfenv() }))
+    return chunk()
+end
+local function lintHarness(options)
+    local sink = { warnings = {} }
+    local engine = lintEngine(sink)
+    options = options or {}
+    options.lint = engine.lint
+    local h = harness(options)
+    return h, engine, sink.warnings
+end
+
+test("a rejected remote call is MINT2113: allow is silent, warn prints the code, deny raises; the signal fires at every level", function()
+    for _, case in { { "allow", 0 }, { "warn", 1 }, { nil, 1 }, { "deny", 0 }, { "forbid", 0 } } do
+        local level, printed = case[1], case[2]
+        local h, engine, warnings = lintHarness()
+        engine.setLevel("MINT2113", level)
+        h.Net.setDebug(true)
+        h.Net.handle(spec("Loud.Drop", "event", { rate = 0, window = 1 }), function() end, 0)
+        local remote = h.state.remoteFolder:FindFirstChild("Loud.Drop")
+        local ok, message = pcall(remote.onServerEvent, h.makePlayer("Kim"))
+        local label = tostring(level)
+        expect(#h.state.violations == 1, label .. ": Net.Violation fires")
+        expect(#h.state.warnings == 0, label .. ": the module itself prints nothing")
+        expect(#warnings == printed, label .. ": printed " .. tostring(#warnings))
+        if level == "deny" or level == "forbid" then
+            expect(not ok, label .. ": the call raises")
+            expect(message == "[MINT2113] [mint net] Loud.Drop from Kim: rate limit", label .. ": the raised text: " .. tostring(message))
+        else
+            expect(ok, label .. ": the call returns: " .. tostring(message))
+            if printed == 1 then
+                expect(warnings[1] == "[MINT2113] [mint net] Loud.Drop from Kim: rate limit", label .. ": the printed text: " .. tostring(warnings[1]))
+            end
+        end
+    end
+end)
+
+test("a client handler whose remote never arrives is MINT2114 at the level of the build", function()
+    for _, case in { { "allow", 0 }, { "warn", 1 }, { nil, 1 } } do
+        local level, printed = case[1], case[2]
+        local h, engine, warnings = lintHarness({ server = false })
+        engine.setLevel("MINT2114", level)
+        h.Net.setDebug(true)
+        local called = 0
+        h.Net.handle(spec("Hud.Show", "event"), function() called += 1 end, 0)
+        expect(#warnings == printed, tostring(level) .. ": printed " .. tostring(#warnings) .. "; module: " .. table.concat(h.state.warnings, "; "))
+        expect(#h.state.warnings == 0, tostring(level) .. ": the module itself prints nothing")
+        if printed == 1 then
+            expect(warnings[1] == "[MINT2114] [mint net] Hud.Show never arrived; handler not connected", "the printed text: " .. tostring(warnings[1]))
+        end
+        expect(called == 0, "the handler was not connected")
+    end
+end)
+
+test("as written (a release build), a rejected call in debug mode prints the line from before Round 9", function()
+    local h = harness()
+    h.Net.setDebug(true)
+    h.Net.handle(spec("Loud.Drop", "event", { rate = 0, window = 1 }), function() end, 0)
+    h.state.remoteFolder:FindFirstChild("Loud.Drop").onServerEvent(h.makePlayer("Kim"))
+    expect(#h.state.warnings == 1 and h.state.warnings[1] == "[mint net] Loud.Drop from Kim: rate limit", "the old line: " .. tostring(h.state.warnings[1]))
+end)
+
 local failures = 0
 for _, entry in tests do
     local ok, problem = pcall(entry.fn)

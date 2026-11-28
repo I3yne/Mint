@@ -253,3 +253,63 @@ fn analyzer_flags_are_forwarded_to_luau_lsp_unchanged_and_in_order() {
     // Negative control: without the key, Mint sets no flag of its own.
     assert_eq!(run(""), Vec::<String>::new());
 }
+
+/// `typeStrict = true` hands luau-lsp a base `.luaurc` that says strict.
+/// Mint adds no check of its own (D123, D161): the stand-in records what it
+/// was given, and the file's content at the time of the call.
+#[cfg(unix)]
+#[test]
+fn type_strict_hands_luau_lsp_a_base_luaurc_and_removes_it_afterwards() {
+    use std::os::unix::fs::PermissionsExt;
+    let run = |extra: &str| {
+        let dir = project(
+            &format!("analyzer = bin/luau-lsp\n{extra}"),
+            "className Hero\nvar hp: number = 1\n",
+        );
+        let bin = dir.0.join("bin");
+        fs::create_dir(&bin).unwrap();
+        let args = dir.0.join("args.txt");
+        let seen = dir.0.join("seen.luaurc");
+        for (name, script) in [
+            ("rojo", "#!/bin/sh\necho '{}'\n".to_owned()),
+            (
+                "luau-lsp",
+                format!(
+                    "#!/bin/sh\nfor arg do printf '%s\\n' \"$arg\"; done > '{args}'\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --base-luaurc ]; then while IFS= read -r line; do printf '%s\\n' \"$line\"; done < \"$2\" > '{seen}'; fi; shift; done\nexit 0\n",
+                    args = args.display(),
+                    seen = seen.display()
+                ),
+            ),
+        ] {
+            let path = bin.join(name);
+            fs::write(&path, script).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+            .args(["check", "."])
+            .current_dir(&dir.0)
+            .env("PATH", &bin)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        let arguments: Vec<String> = fs::read_to_string(&args)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let base = arguments
+            .iter()
+            .position(|argument| argument == "--base-luaurc")
+            .map(|at| PathBuf::from(&arguments[at + 1]));
+        (base, fs::read_to_string(&seen).ok())
+    };
+    let (base, seen) = run("typeStrict = true\n");
+    let base = base.expect("--base-luaurc and a path");
+    let seen = seen.expect("the stand-in read the file");
+    let parsed: serde_json::Value = serde_json::from_str(&seen).expect("JSON");
+    assert_eq!(parsed, serde_json::json!({"languageMode": "strict"}));
+    assert!(!base.exists(), "the temporary file is removed: {base:?}");
+    // Negative controls: off, and absent.
+    assert_eq!(run("typeStrict = false\n"), (None, None));
+    assert_eq!(run(""), (None, None));
+}

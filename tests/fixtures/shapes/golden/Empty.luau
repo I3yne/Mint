@@ -21,4 +21,6 @@ function Empty.cast(obj: any): Empty?
     return nil
 end
 type EmptyClass = { new: () -> Empty, is: (obj: any) -> boolean, cast: (obj: any) -> Empty?, Destroy: (self: Empty) -> (), HasTag: (self: Empty, tag: string) -> boolean }
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Empty",file="src/Empty.mint",side="shared",lines=2,parent=nil,fields={},methods={}} end end
 return Empty :: EmptyClass

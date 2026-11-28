@@ -4,7 +4,7 @@ local loaded = {}
 local game = { GetService = function(_, name) assert(name == "RunService"); return {} end }
 local function load(name)
     if loaded[name] then return loaded[name] end
-    local runtime = string.find(name, "/") or name == "Object" or name == "Mint" or name == "Signal" or name == "Pool" or name == "Maid"
+    local runtime = string.find(name, "/") or name == "Object" or name == "Mint" or name == "Signal" or name == "Pool" or name == "Maid" or name == "Explain"
     local path = if runtime then "out/shared/Mint/" .. name .. ".luau" else "out/shared/" .. name .. ".luau"
     local chunk = assert(loadstring(fs.readFile(path), "@" .. name))
     setfenv(chunk, setmetatable({ task = task, game = game, script = { GetAttribute = function() return false end }, require = function(path)

@@ -1,0 +1,12 @@
+{
+  "name": "MintExplainStudioProbes",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": { "SharedContent": { "$path": "out/shared" } },
+    "ServerScriptService": {
+      "ServerCode": { "$path": "out/server" },
+      "ExplainProbe": { "$path": "studio/ExplainProbe.server.luau" }
+    },
+    "StarterPlayer": { "StarterPlayerScripts": { "ClientCode": { "$path": "out/client" } } }
+  }
+}

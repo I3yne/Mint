@@ -372,10 +372,18 @@ pub fn collect(body: &str, fields: &[String]) -> Vec<Write> {
 /// Writes through a statically resolved System receiver, excluding lexical
 /// shadows. Positions refer to the unwrapped input, as with reactive inserts.
 pub fn collect_for_root(body: &str, fields: &[String], root: &str) -> Vec<Write> {
+    try_collect_for_root(body, fields, root).invariant("resolved body already parsed")
+}
+
+/// As `collect_for_root`, for a body that has not been checked yet: `None`
+/// when the body is not Luau. The project loader looks for replica writes
+/// before the bodies are parsed for their own errors, so a body with a syntax
+/// error reaches it; that error is reported by the pass that owns it.
+pub fn try_collect_for_root(body: &str, fields: &[String], root: &str) -> Option<Vec<Write>> {
     use crate::{body::free_references, diagnostics::Span};
     use std::collections::BTreeSet;
     if fields.is_empty() {
-        return vec![];
+        return Some(vec![]);
     }
     let free: BTreeSet<usize> = free_references(&format!("\n{body}"), &[], 1)
         .unwrap_or_default()
@@ -384,8 +392,7 @@ pub fn collect_for_root(body: &str, fields: &[String], root: &str) -> Vec<Write>
         .map(|r| Span::at_line_column(body, r.location.line - 1, r.location.column).start)
         .collect();
     const PREFIX: &str = "local function __mint_replication()\n";
-    let ast =
-        full_moon::parse(&format!("{PREFIX}{body}\nend")).invariant("resolved body already parsed");
+    let ast = full_moon::parse(&format!("{PREFIX}{body}\nend")).ok()?;
     struct Scan<'a> {
         root: &'a str,
         fields: &'a [String],
@@ -514,7 +521,7 @@ pub fn collect_for_root(body: &str, fields: &[String], root: &str) -> Vec<Write>
     };
     scan.visit_ast(&ast);
     scan.writes.sort_by_key(|write| write.start);
-    scan.writes
+    Some(scan.writes)
 }
 
 #[cfg(test)]
@@ -523,6 +530,24 @@ mod tests {
 
     fn seen(writes: &[Write]) -> Vec<(&str, &WriteForm)> {
         writes.iter().map(|w| (w.field.as_str(), &w.form)).collect()
+    }
+
+    #[test]
+    fn a_body_that_is_not_luau_gives_no_answer_instead_of_a_panic() {
+        // Found by the mutation test in Round 9 (a second `func Refresh()`
+        // line inside a method of a class that reads a replicated System).
+        let fields = vec!["score".to_owned()];
+        assert!(
+            try_collect_for_root("func Refresh()\nWorld.score = 1\n", &fields, "World").is_none()
+        );
+        // Negative controls: the same write in a body that parses, and no
+        // fields to look for.
+        let writes = try_collect_for_root("World.score = 1\n", &fields, "World");
+        assert_eq!(writes.map(|writes| writes.len()), Some(1));
+        assert_eq!(
+            try_collect_for_root("func (", &[], "World").map(|writes| writes.len()),
+            Some(0)
+        );
     }
 
     #[test]

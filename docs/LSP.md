@@ -96,7 +96,9 @@ definitions = types/globalTypes.d.luau
 analyzerFlags = LuauSolverV2=true
 ```
 
-Each `analyzerFlags` entry `NAME=VALUE` is passed to luau-lsp as `--flag:NAME=VALUE`, the same as for `mint check`. Changing `analyzer`, `definitions` or `analyzerFlags` restarts luau-lsp at the next check.
+Each `analyzerFlags` entry `NAME=VALUE` is passed to luau-lsp as `--flag:NAME=VALUE`, the same as for `mint check`. Changing `analyzer`, `definitions`, `analyzerFlags` or `typeStrict` restarts luau-lsp at the next check.
+
+`typeStrict = true` makes luau-lsp check every file that has no mode comment of its own in strict mode, the same as for `mint check`. The server writes `{"languageMode": "strict"}` to `<cache>/lsp/strict.luaurc` and starts luau-lsp with `--base-luaurc <that file>`. Without the key there is no file and no argument. A file whose first line is `--!strict` or `--!nonstrict` keeps its own mode. What strict mode finds and what it cannot find is in [LANGUAGE.md](LANGUAGE.md), "Nil safety".
 
 Unsaved text is type checked too: after each check, the server gives luau-lsp the newly generated Luau in memory. It does not write the output folder to do this.
 

@@ -2500,9 +2500,14 @@ fn check_replica_writes(
             }
             let range = &function.body;
             let lowered = prepass::transform(path, &source[range.clone()], source, range.start)?;
-            if let Some(write) =
-                crate::body::replication::collect_for_root(&lowered.text, &fields, name).first()
-            {
+            // A body that is not Luau is skipped here; its syntax error is
+            // reported when the body is compiled.
+            let Some(writes) =
+                crate::body::replication::try_collect_for_root(&lowered.text, &fields, name)
+            else {
+                continue;
+            };
+            if let Some(write) = writes.first() {
                 let at = range.start + lowered.original_offset(write.start);
                 return Err(Diagnostic::error(
                     "MINT1209",

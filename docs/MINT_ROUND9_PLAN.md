@@ -73,6 +73,8 @@ Gate green (`scripts/check-all.sh`), CI green, panic allowlist unchanged or upda
 
 List what was not done and why. A blocker never skips a milestone: reorder or simplify and log it.
 
+Filled in at the end of the round: the list is in `docs/PROGRESS.md`, "Round 9 Deferred / simplified". In short: three gates failed and were fixed in the following commit, so M2 to M5 share one green gate; reports exist only where Mint already caught the error; four runtime lints are tested only at their default; the Studio sitting covers `MINT2001`, two lints and the frame-handler cost, and had not been run when the round closed. The owner ran it afterwards: S65 to S72 passed in debug and in release (`docs/PROGRESS.md`, "R9 M7").
+
 ## Final report (at most)
 
 Milestones done and not done; Deferred list; the M0 tables; the measured numbers (debug size, happy-path cost, error-path cost); what passed only in Lune; the Studio sitting in at most 20 lines (fish syntax) and what the owner must run by hand.

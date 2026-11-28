@@ -1,8 +1,10 @@
 //! Lint levels end to end (Round 5 M5): one project that triggers seven of the
-//! eight lints, built under different `mint.config` lint settings and inline
-//! directives. Each case states the exact list of what is reported.
+//! compile-time lints, built under different `mint.config` lint settings and
+//! inline directives. Each case states the exact list of what is reported.
+//! `MINT1216` has its own fixture and file (`early_read.rs`).
 use mint_core::{
-    build::{BuildTarget, build_report},
+    build::{BuildTarget, build_report, build_report_with_mode},
+    config::Mode,
     diagnostics::{Diagnostic, Severity},
 };
 use std::{
@@ -588,7 +590,7 @@ fn a_denied_lint_is_reported_together_with_independent_errors() {
 }
 
 #[test]
-fn lint_levels_do_not_change_generated_code_or_the_cache() {
+fn compile_lint_levels_do_not_change_generated_code_or_the_cache() {
     let read = |root: &Path| {
         let mut files = Vec::new();
         let mut stack = vec![root.join("out")];
@@ -608,24 +610,72 @@ fn lint_levels_do_not_change_generated_code_or_the_cache() {
         files.sort();
         files
     };
+    // The names of the files that differ, so that a failure prints a short
+    // list and not two build outputs.
+    let differing = |left: &Path, right: &Path| -> Vec<String> {
+        let (left, right) = (read(left), read(right));
+        let names = |files: &[(PathBuf, Vec<u8>)]| -> Vec<PathBuf> {
+            files.iter().map(|(path, _)| path.clone()).collect()
+        };
+        assert_eq!(names(&left), names(&right));
+        left.iter()
+            .zip(&right)
+            .filter(|(a, b)| a.1 != b.1)
+            .map(|(a, _)| a.0.to_string_lossy().replace('\\', "/"))
+            .collect()
+    };
     let plain = project("", &[]);
     build_report(&plain, BuildTarget::Roblox).unwrap();
+    // Compile-time lints only: a preset (presets leave runtime lints alone),
+    // a category that has no runtime lint, and one compile-time lint by code.
     let quiet = project(
-        "lint.network = allow\nlints = relaxed\nlint.type = allow\n",
+        "lints = relaxed\nlint.type = allow\nlint.MINT0420 = allow\n",
         &[],
     );
     build_report(&quiet, BuildTarget::Roblox).unwrap();
-    assert_eq!(read(&plain), read(&quiet));
-    // Changing levels afterwards recompiles nothing, and the warnings follow
-    // the new levels although every class comes from the cache.
+    assert_eq!(differing(&plain, &quiet), Vec::<String>::new());
+    // A category that has runtime lints (R9 M4): in a debug build their
+    // levels are written into the engine module, and nowhere else here (no
+    // class of this project has one of the two generated reports).
+    let network = project("lint.network = allow\n", &[]);
+    build_report(&network, BuildTarget::Roblox).unwrap();
+    assert_eq!(
+        differing(&plain, &network),
+        vec!["out/shared/Mint/Explain.luau".to_string()]
+    );
+    // A release build does not read the levels at all.
+    let release = |config: &str| {
+        let root = project(config, &[]);
+        build_report_with_mode(&root, BuildTarget::Roblox, Some(Mode::Release)).unwrap();
+        root
+    };
+    assert_eq!(
+        differing(
+            &release(""),
+            &release("lint.network = allow\nlint.reentrant-changed = deny\nlint.memory = allow\n")
+        ),
+        Vec::<String>::new()
+    );
+    // Changing the level of a compile-time lint afterwards recompiles
+    // nothing, and the warnings follow the new level although every class
+    // comes from the cache.
     fs::write(
         plain.join("mint.config"),
-        format!("{BASE_CONFIG}lint.lifecycle = allow\n"),
+        format!("{BASE_CONFIG}lint.yield-in-init = allow\n"),
     )
     .unwrap();
     let again = build_report(&plain, BuildTarget::Roblox).unwrap();
     assert_eq!((again.compiled, again.written), (0, 0));
     assert_eq!(rows(&plain, &again.warnings), without(&["MINT0420"]));
+    // Changing the level of a runtime lint recompiles the classes of a debug
+    // build: the level is part of their generated text.
+    fs::write(
+        plain.join("mint.config"),
+        format!("{BASE_CONFIG}lint.reentrant-changed = deny\n"),
+    )
+    .unwrap();
+    let runtime = build_report(&plain, BuildTarget::Roblox).unwrap();
+    assert!(runtime.compiled > 0, "{}", runtime.compiled);
 }
 
 #[test]

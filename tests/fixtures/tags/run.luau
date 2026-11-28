@@ -3,7 +3,7 @@ local task = require("@lune/task")
 local loaded = {}
 local function load(name)
     if loaded[name] then return loaded[name] end
-    local path = if string.find(name, "/") or name == "Object" or name == "Mint" or name == "Signal" then "out/shared/Mint/" .. name .. ".luau" else "out/shared/" .. name .. ".luau"
+    local path = if string.find(name, "/") or name == "Object" or name == "Mint" or name == "Signal" or name == "Explain" then "out/shared/Mint/" .. name .. ".luau" else "out/shared/" .. name .. ".luau"
     local chunk = assert(loadstring(fs.readFile(path), "@" .. name))
     setfenv(chunk, setmetatable({ task = task, script = { GetAttribute = function() return false end }, require = function(path)
         local name = string.match(path, "Mint/(.+)$") or string.match(path, "^%./(.+)$")

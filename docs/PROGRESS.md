@@ -1,9 +1,610 @@
+# Round 9 — honest runtime errors, nil safety, runtime lints
+
+**Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
+**Resume point:** Round 9 closed. The owner ran the gate on their machine (exit 0) and the Studio sitting (S65 to S72 PASS in debug and in release; "R9 M7" below). Pull request 12 (branch `arena/f14139ee-mint-extension`) is merged into `main` with a merge commit after the commit that holds this line; the hash is in the pull request, not here. Nothing is in progress. Anything new starts from `main` on a new branch with a new pull request; candidates are under "After Round 9, not started (backlog)" and "Round 9 Deferred / simplified".
+
+Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
+
+## R9 M0 Spike
+- [x] M0.1 Messages from the real Luau VM in Lune for the nil and wrong-type mistakes, and how the traceback maps to `.mint` lines.
+- [x] M0.2 Error entry points in generated code and the runtime: which catch, what they print, what S55 and Round 4 prove.
+- [x] M0.3 Every runtime warning or error Mint emits today: text, place, debug and release behaviour.
+- [x] M0.4 Static nil safety: strictness of generated Luau, `--!strict` pass-through, luau-lsp 1.70.1 on six nil sources, mapped to `.mint`.
+- [x] M0.5 The questions only Studio can answer. Spike note complete.
+
+### R9 M0 spike note
+
+Everything in this note was run or read in this sandbox on 2026-11-25. Tools here: luau-lsp 1.70.1, Lune 0.10.5 (`_VERSION` prints `Lune 0.10.5+709`; the plan names 0.11.1, the sandbox has the older fallback), Rojo from `tools/`. Nothing in this note was seen in Studio unless a line says which sitting recorded it.
+
+#### M0.1 Messages from the real Luau VM (Lune)
+
+How it was produced: a Mint class with one method per mistake (now `tests/fixtures/r9-errors/src/Faulty.mint`), built with `mint build --target lune --mode debug`, each method called under `xpcall` with `debug.traceback(nil, 2)` in the handler. The second column is the text after the position prefix, copied from the VM output.
+
+| Mistake (Mint source) | Message from the VM, after `<chunk>:<line>: ` |
+|---|---|
+| `target.Name`, `target` is nil | `attempt to index nil with 'Name'` |
+| `items.missing.Name` (missing key, then index) | `attempt to index nil with 'Name'` |
+| `target.Name = 1`, `target` is nil | `attempt to index nil with 'Name'` |
+| `target:GetChildren()`, `target` is nil | `attempt to index nil with 'GetChildren'` |
+| `s[1]`, `s` is nil | `attempt to index nil with number` |
+| `target()` or `items.missing()` | `attempt to call a nil value` |
+| `items:Missing()` | `attempt to call missing method 'Missing' of table` |
+| `target + 1` | `attempt to perform arithmetic (add) on nil and number` |
+| `count + items.missing` | `attempt to perform arithmetic (add) on number and nil` |
+| `-nil` | `attempt to perform arithmetic (unm) on nil` |
+| `target < 1` | `attempt to compare nil < number` |
+| `count < items.missing` | `attempt to compare number < nil` |
+| `label .. target` | `attempt to concatenate string with nil` |
+| `#target` | `attempt to get length of a nil value` |
+| `for _, v in target do` | `attempt to iterate over a nil value` |
+| `ipairs(target)` | `invalid argument #1 to 'ipairs' (table expected, got nil)` |
+| `table.insert(target, 1)` | `invalid argument #1 to 'insert' (table expected, got nil)` |
+| `math.max(1, nil)` | `invalid argument #2 to 'max' (number expected, got nil)` |
+| `for i = 1, nil do` | `invalid 'for' limit (number expected, got nil)` |
+| `items[target] = 1`, key is nil | `table index is nil` |
+| `math.floor(label)`, a string | `invalid argument #1 to 'floor' (number expected, got string)` |
+| `string.rep(items, 2)`, a table | `invalid argument #1 to 'rep' (string expected, got table)` |
+| `math.floor()` | `missing argument #1 to 'floor' (number expected)` |
+| `count.Name`, a number | `attempt to index number with 'Name'` |
+| `count()` | `attempt to call a number value` |
+| `items()` | `attempt to call a table value` |
+| `label + 1`, a string | `attempt to perform arithmetic (add) on string and number` |
+| `count < label` | `attempt to compare number < string` |
+| `error("custom failure")` | `custom failure` |
+| `assert(target, "target must be set")` | `target must be set` |
+| `assert(target)` | `assertion failed!` |
+| `error({ code = 7 })` | no text: the error value is the table itself, with no position |
+| `items.missing` read alone | no error: a missing key reads as nil; the error comes later, where the nil is used |
+
+What else the VM showed:
+
+- **Position prefix.** Every string error raised at level 1 arrives as `<chunk>:<line>: <text>`. In Lune the chunk name is the file path without the extension (`/tmp/r9/m01/out/shared/Faulty:8: attempt to index nil with 'Name'`). `error(text, 0)` has no prefix; `error(text, 2)` carries the caller's line; an error value that is not a string has no prefix at all.
+- **`debug.info(1, "s")` inside a module returns the same chunk name the prefix uses** (checked: `/tmp/r9/m01/probe2` in both). A module can therefore record its own chunk name without knowing how the host names chunks.
+- **Mapping to `.mint`.** Generated Luau keeps line numbers: line 8 of `Faulty.luau` is line 8 of `Faulty.mint` (`mint map out/shared/Faulty.luau:8` prints `src/Faulty.mint:8:1`). Lines past the end of the source are generated code; the map gives each of them a declaration line (`mint map out/shared/Faulty.luau:110` prints `src/Faulty.mint:1:1`).
+- **Traceback.** `debug.traceback(nil, 2)` taken inside the `xpcall` handler lists the throw site first, one frame per line, `<chunk>:<line> function <name>`: for a method that calls another, `Faulty:8 function IndexNil` then `Faulty:104 function Nested`. A traceback taken after `pcall` has returned describes the catching function only; the stack of the throw is gone.
+- **A re-raise keeps the text.** `error(message, 0)` after a `pcall` passes the first message through unchanged; `error(message)` puts a second prefix in front.
+- **Lune adds its own text in one place.** An error that crosses `coroutine.resume` in Lune comes back as `runtime error: <message>` followed by `stack traceback:`. This wrapper is Lune's, not Luau's.
+
+Unverified (Roblox only, not written from memory, to be collected in the sitting): the chunk name Studio uses in the prefix (the Round 3 record of S31 shows `ServerScriptService.ServerCode.server.Shop:15: boom`, a dotted DataModel path, and S12 and S55 record that the line numbers match the `.mint` lines); every message the engine itself raises (a missing member of an Instance, a wrong property type, a call across the client and server boundary, a destroyed Instance, an infinite yield warning); whether Studio's Luau prints the same texts as the table above (same VM family, but the version differs).
+
+#### M0.2 Error entry points (read in `runtime/`, `plugins/` and the code generator)
+
+"Catches" means Mint wraps the user's function in `pcall` or `xpcall`. Where it does not, the error leaves Mint's code and the host (Roblox, or Lune in tests) reports it; Mint prints nothing and hides nothing.
+
+| Entry point | Where | Caught by | What is printed today | Traceback today |
+|---|---|---|---|---|
+| Scheduler tick, instance handler (`on Heartbeat` and the other RunService events), debug | `Scheduler.luau` `dispatch` | `pcall` per instance | `warn("Mint scheduler: " .. debug.traceback(message, 2))` | frames of `dispatch` only (taken after `pcall` returned); the throw site is in the message prefix |
+| Scheduler tick, instance handler, release | same | one `pcall` per class batch; after a failure, per instance until a clean pass | `Mint scheduler: <message>`, then `Mint scheduler: instance skipped in <Class>: <message>` once per failing instance | none |
+| Scheduler tick, System handler (static batch) | same | `pcall` | debug: as the first row; release: `Mint scheduler: <message>` | debug: frames of `dispatch` only |
+| Startup phases `PreStartup`, `Startup`, `PostStartup` | `Mint.luau` `runPhases` | `pcall`, each handler in its own thread | `warn("Mint <phase> handler <Class>: <message>")`; debug also `[mint startup] <phase> handler ERROR <Class>: <message>` | none |
+| System `_ready` and `on Startup` (dependency layers) | `Mint.luau` `runSystemLayers` | `pcall` | `warn("Mint System startup <Class>: <message>")` | none |
+| System `on Shutdown` | `Mint.luau` `runSystemShutdown` | `pcall` | `warn("Mint System shutdown <Class>: <message>")` | none |
+| Remote handler, server request, server event, client event | `Net.luau` `handleServer`, `handleClient` | `xpcall`, the handler takes `debug.traceback(nil, 2)` | debug: `warn("[mint net] <Class.Remote> handler error: <message>\n<frames>")`. **Release: nothing is printed**; the error is counted in `Net.stats()[name].errors` and a request returns nil | debug: the real frames, throw site first |
+| `@bind` view constructor and view `Destroy` | `Binding.luau` | `pcall` | `warn("Mint binding constructor failed: <message>")`, `warn("Mint binding destroy failed: <message>")` | none |
+| Tag-bound component constructor (plugin `component`) | `ComponentService.luau` `attach` | `pcall`, cleans up, then raises the same value again with `error(object, 0)` | nothing by Mint; the host reports the re-raised error | whatever the host prints for the re-raise |
+| Reactive `Changed` handler | generated (`codegen.rs`, `component.rs`, `system.rs`) | `pcall` to clear the re-entrancy flag, then `error(__error, 0)` | nothing by Mint | host |
+| System handler wrapper with cleanup | generated (`system.rs`) | `pcall`, cleanup, then `error(__mint_error, 0)` | nothing by Mint | host |
+| Violation listeners (`Net.Violation`) | `Net.luau` `reportViolation` | `pcall`, result ignored | nothing: a listener that throws is silent, in both modes | none |
+| `_init` and field initializers | generated `new` | not caught: runs on the caller's stack | host | host |
+| `_ready`, `@ready var`, signal and service-event connections | generated `new`, in `task.spawn` | not caught | host | host |
+| Signal handlers (`on Hit(...)`, `signal:Connect`) | vendored SignalPlus, one reusable thread per call | not caught | host | host |
+| Service events (`on Players.PlayerAdded`) | `maid:Connect` on the engine's signal | not caught | host | host |
+| Timer callbacks | `Timer.luau`, `task.spawn(entry.callback)` | not caught | host | host |
+| `_destroy`, owned `Destroy`, maid cleanup | `Object.luau` `Destroy` | not caught: runs on the caller's stack | host | host |
+| Pooled objects | `Pool.luau` has no callbacks; the pooled `Destroy` wrapper adds no catch | not caught | host | host |
+
+What earlier sittings prove (from `docs/STUDIO_TODO.md`, not re-run): S12 (passed, Studio 0.745.0.7451137) an uncaught error in a compiled method shows a Studio traceback whose line is the `.mint` line, and `mint map` resolves it. S31 (passed, round 3) a throwing remote handler is contained; the server prints the `[mint net]` warning with frames in debug, the message once; release is silent. S55 (owner-verified 2026-11-16) the top frame of a component error was `ProbeMixin:14`, which `mint map` turns into `ProbeMixin.mint:14:5`.
+
+Two things this inventory shows that the plan asks about:
+
+1. **Release swallows remote handler errors.** This is the recorded design (`docs/REPLICATION.md`, rule 5: "Server handler errors never return to the client"; D067), not an accident, and Round 9 keeps release as it is. It is the one place where an error leaves no line in Output.
+2. **`pcall` on the scheduler drops the throw stack.** Measured here in Lune, 1000 calls per round, best of 15: direct call 12 ns, `pcall` 51 ns, `xpcall` with a handler 67 ns per call. Changing the scheduler to `xpcall` to get real frames would add about 16 ns per handler call on the path where nothing fails, so it is not done; the `.mint` line comes from the message prefix instead.
+
+#### M0.3 Runtime diagnostics Mint emits today (read in the runtime and the code generator)
+
+None of these has a code today; the text is all there is. "Debug" means the message exists only in a debug build (a `__debug` flag on the class, `Net.setDebug(true)`, `Replication.setDebug(true)`, or code the generator only emits in debug).
+
+Warnings about how the program uses Mint (the candidates for runtime lints in M4):
+
+| # | Text (placeholders in `<>`) | Emitted by | Debug | Release |
+|---|---|---|---|---|
+| R1 | `double Destroy on pooled <Class>` | generated pooled `Destroy` | warn | silent, returns |
+| R2 | `use after Destroy` + the creation traceback | `Object.luau`, proxy put on a destroyed unpooled object | error at the caller | no proxy: the fields stay readable and writable (corrected in M4, measured; this row said "reads give nil") |
+| R3 | `Mint: suppressed reentrant <Field>Changed` | generated reactive write | warn | silent, suppressed |
+| R4 | `desync: <Class.field> changed without instrumentation (write via alias or another class?)` | `Replication.audit`, server, once per class and field | warn | not checked |
+| R5 | `Mint: reading replicated singleton <System.field> before onReady` | `Replication.singleton` facade, client, once per field | warn | not checked |
+| R6 | `replica fields are read-only (server authoritative): cannot assign <key> on <Class> #<id>` and `replicated singleton fields are read-only: cannot assign <System.key>` | `Replication.luau` debug proxies | error at the caller | the write changes the local copy |
+| R7 | `Mint: unknown replication class key <key>; skipping it. Known classes: <list>` | `Replication.luau` client apply, once per key | warn | skipped silently |
+| R8 | `Mint: unknown replication op <op>` | `Replication.luau`, two places (server filter, client apply) | warn | batch dropped silently |
+| R9 | `Mint startup phase <phase> is still running after <t>s (waiting on: <names>)` | `Mint.runPhases`, once per phase | warn | warn |
+| R10 | `Mint System startup still running: <names>` | `Mint.runSystemLayers`, once per layer | warn | warn |
+| R11 | `Mint System shutdown timed out before all layers started`, `Mint System shutdown timed out waiting for: <names>` | `Mint.runSystemShutdown` | warn | warn |
+| R12 | `Mint bootstrap: <name> did not appear within <t>s; requires through it will fail`; in the generated client bootstrap `Mint bootstrap: waiting up to 5s for ReplicatedStorage.<root>` and `Mint bootstrap: ReplicatedStorage.<root> missing after 5s; client modules will fail to load` | `Mint.waitForRoot`; generated client bootstrap | warn | warn |
+| R13 | `[mint net] <Remote> from <player>: <reason>`, reason one of `rate limit`, `invalid arguments`, `invalid arguments from server` | `Net.luau` `reportViolation`, throttled per player and remote | warn | silent (listeners of `Net.Violation` still run) |
+| R14 | `[mint net] <Remote> never arrived; handler not connected` | `Net.luau` `handleClient` | warn | silent |
+
+Reports of an error in the user's code (the subject of M3, not lints): `Mint scheduler: ...`, `Mint <phase> handler <Class>: ...`, `Mint System startup <Class>: ...`, `Mint System shutdown <Class>: ...`, `[mint net] <Remote> handler error: ...`, `Mint binding constructor failed: ...`, `Mint binding destroy failed: ...` (the table in M0.2 has the modes).
+
+Errors that state a broken contract and are the same in both modes (not lints: lowering one would leave the runtime in a state it does not handle): `remote folder <name> is not available`, `remote <name> is not available`, `invalid arguments for <Remote>` (the calling side validates before sending), `Mint startup has already begun`, `Mint startup is already running`, `Mint lifecycle setup already running or failed; do not retry`, `System <name>._init must not yield`, the replication registration errors (`Mint replication instance id space exhausted`, `invalid singleton class key`, `singleton class must be described before registration`, `duplicate singleton class registration`, `object already registered for replication`, `replicated singleton cannot be unregistered`, `singleton class must be described before facade creation`), `component method collision: <name>`, `component scheduler slot collision`, `Mint.use expects a host and component descriptor`, and the scheduler's `instance batch required` / `cannot add an instance to a static batch` / `cannot remove an instance from a static batch`.
+
+Trace lines, on request only (not diagnostics): `[mint startup] ...` (debug bootstrap), `[mint timer] ...`, `[mint input] ...`, `[mint replication] <class> objects=... ops/s=...` (`replicationReport`).
+
+#### M0.4 Static nil safety today
+
+**What the generated Luau declares.** A `--!strict` on line 1 of a `.mint` file is copied to line 1 of the generated `.luau` (the prologue goes on the line after it), so the file is checked in strict mode. A `.mint` file without it produces a `.luau` with no mode comment. The modules Mint generates itself (class registry, replica facades, remotes, schedule, bootstrap) and the runtime always start with `--!strict`. `mint init` writes `out/.luaurc` with `{"languageMode":"strict"}`; a project not made by `mint init` has none (of the examples only `examples/basic` has a `.luaurc`), and `mint build` does not write one.
+
+**luau-lsp's real options (read in its 1.70.1 source and `--help`, then tried).** The mode of a file is its own hot comment (`--!strict`, `--!nonstrict`, `--!nocheck`), otherwise the `languageMode` of the nearest `.luaurc`, otherwise **nonstrict** (`Frontend.cpp`: `sourceModule.mode.value_or(config.mode)`; `Config.h`: `Mode mode = Mode::Nonstrict`). `luau-lsp analyze` and `luau-lsp lsp` both take `--base-luaurc PATH`, "a .luaurc file which acts as the base default configuration". Tried with `luau-lsp analyze` on files without a hot comment: `--base-luaurc` with `{"languageMode":"strict"}`, a `.luaurc` in the project root, and a `.luaurc` in `out/` each give exactly the findings of `--!strict` in every file; a file's own hot comment still wins over the base file. Other switches that exist: `--flag:NAME=VALUE` (Mint forwards it as `analyzerFlags`), `--no-strict-dm-types` for `analyze`, and the setting `diagnostics.strictDatamodelTypes` for `lsp`. There is no switch that makes a declared non-optional type optional, and none that reports a value of type `any`.
+
+**Six nil sources, on generated output, `luau-lsp analyze --platform=roblox` with the project's definitions and sourcemap.** "old" is `--flag:LuauSolverV2=false`, "new" is `=true`. "no" means no finding at all. `mint check` maps each finding to the `.mint` line and column (for example `src/NilOptional.mint:4:12`).
+
+| # | Nil source (Mint source) | no mode comment, old | no mode comment, new | strict, old | strict, new | Finding |
+|---|---|---|---|---|---|---|
+| 1 | `local e = Enemy.cast(v); return e.hp` | no | no | **caught** | **caught** | `Value of type 'Enemy?' could be nil` |
+| 2 | `var target: Part? = nil`, then `target.Name` | **caught** | no | **caught** | **caught** | `Value of type 'Part?' could be nil` |
+| 3 | `has bag := Inventory.new()`, then `bag:Count()` | no | no | no | no | none: the field is typed `Inventory` |
+| 4a | client: `local r = Enemy.getById(id); return r.hp` | no | no | no | no | none: see below |
+| 4b | client: `ScoreBoard.total + 1`, a replicated System field whose initializer is not a literal | no | no | no | no | none: the field is typed `number` |
+| 5a | `part:FindFirstChild("x").Name`, `part` typed `Part` or `Instance` | no | no | **caught** | **caught** | `Value of type 'Instance?' could be nil` |
+| 5b | `workspace:FindFirstChild("x").Name` (also through `game:GetService`) | no | no | no | **caught** | old solver types the result `any` |
+| 6a | `signal Hit(target: Part?)`, handler uses `target.Name` | **caught** | no | **caught** | **caught** | `Value of type 'Part?' could be nil` |
+| 6b | `signal Scored(points: number)`, `Scored:Fire(nil)` | **caught** | no | **caught** | **caught** | `Expected this to be 'number', but got 'nil'` |
+
+Why the rows that are not caught are not caught:
+
+- **No mode comment.** In nonstrict mode the old solver gives an unannotated local the type `any` (rows 1, 5), and the new solver reported nothing at all for these files. Strict mode is what catches them.
+- **Row 3, `has`.** The field is set in the constructor before `_init` runs, so there is no "before initialization" inside the class. It is nil after `Destroy`: run in Lune, release gives `attempt to index nil with 'Count'`, debug gives `use after Destroy` with the creation traceback. Nothing static sees this; the type says `Inventory`.
+- **Row 4a, the replica facade.** The generated client module declares `function Enemy.getById(id: number): EnemyReplica?`, but the table it lives in is `local Enemy: any = {}` and is returned as it is, so on the client `Enemy.getById(id)` has type `any` (seen with `luau-lsp analyze --annotate`: `local replica:any=Enemy.getById(id)`). This is a gap in what Mint generates, not in luau-lsp.
+- **Row 4b, a replicated System field.** The client facade types `total` as `number`. `docs/LANGUAGE.md` and `Replication.singleton` agree that before readiness only literal and shared enum defaults exist on the client; any other initializer reads as nil. Mint knows this from its own declaration (the initializer); luau-lsp cannot. Debug has a runtime warning for it (R5).
+- **Row 5b.** With the old solver a child lookup on `workspace` or on a service is `any`, with or without `--no-strict-dm-types`; on a value typed `Part` or `Instance` it is `Instance?` and is caught.
+
+Candidates for M1, from this table: (1) one switch that puts every Mint file in strict mode without editing each file; (2) row 4a, give the facade a type so luau-lsp does the work; (3) row 4b, the one nil source that only Mint's declarations show.
+
+#### M0.5 Questions only Studio can answer (each becomes a probe or a paste-back line in M5)
+
+(After the owner's sitting: questions 1, 3 and 7 are answered, 2 for one text and 6 for the scheduler; 4, 5 and 8 are not seen in Studio. See "R9 M7 note".)
+
+1. Which chunk name does Studio put in front of an error message, and does `debug.info(1, "s")` inside a module return the same string? The lookup from an error to a class depends on the two being equal (they are in Lune).
+2. Are the message texts of Studio's Luau the ones in the M0.1 table? The patterns are built from Lune's VM.
+3. How does one `warn` with several lines look in Output: one entry or several, is the indentation kept, is a long entry cut?
+4. Errors Mint does not catch (`_ready` in `task.spawn`, a signal handler on a SignalPlus thread, a timer callback): does Output show each with its stack, or is any of them lost?
+5. An error Mint catches and raises again with `error(value, 0)` (tag-bound component constructor, reactive handler): what does Output show, and is the line still there?
+6. Release: a remote handler error prints nothing (the recorded design); the scheduler prints `Mint scheduler: <message>` unchanged. Confirm both.
+7. Debug overhead when nothing fails, idle against loaded, on the same machine.
+8. The texts of errors the engine itself raises (a missing member of an Instance, a wrong property type, and so on): none is in the pattern table; the sitting collects them.
+
+## R9 M1 Static nil safety
+- [x] M1.1 `typeStrict = true` in `mint.config`: `mint check` and `mint lsp` hand luau-lsp a base `.luaurc` with strict mode, so every file without its own mode comment is checked strictly. Tests with the stand-in and with the real luau-lsp.
+- [x] M1.2 Row 4a: the generated replica facade gets a type, so `Enemy.getById(id)` is `EnemyReplica?` on a client and luau-lsp reports the unchecked use.
+- [x] M1.3 Row 4b: a Mint lint for a replicated System field that reads as nil on a client before readiness although its type is not optional. Fixture, certainty, negative controls.
+- [x] M1.4 Docs (`LINTS.md`, `LANGUAGE.md`, `LSP.md`, `ERRORS.md` through the generator), the M0.4 table with the new status, the decision.
+- [x] M1.5 Full gate. Passed in two parts. `scripts/check-all.sh` on `fbbcc6e` (the M1.4 tree): formatting, clippy, every test target (722 passed, 9 ignored), the generators, the 20 Zed checks, the snippet and body tests with the real luau-lsp, and the check scripts up to `check-snapshot.sh`, which stopped: `tests/snapshot/manifest.json` held the hashes from before M1.2. The differences were exactly the generated `*Replica.luau` facades of `arena`, `combat` and `replication-measure` (debug and release; the typed return of M1.2) and the two new fixtures. After `scripts/mint-snapshot.py write` (commit `31c1696`), the rest of the script from `check-snapshot.sh` to the end ran and ended with "All enabled checks passed". The script has not passed in one run on one commit; the M2 gate is the next full run. Before this run, `out/` and `.mint/` directories that an earlier trial build had left inside `tests/fixtures/*` and `examples/*` (ignored by Git) were removed, so the gate saw what a clean checkout has.
+
+### R9 M1 note
+
+What M1 changed, measured in this sandbox with luau-lsp 1.70.1 (`/tmp/r9/nil-strict`, both solvers; tests named below).
+
+1. **`typeStrict = true` in `mint.config`** (D161). `mint check` and `mint lsp` hand luau-lsp a base `.luaurc` holding `{"languageMode": "strict"}` (`--base-luaurc`), so every generated file without its own mode comment is checked in strict mode. A file's own first-line `--!strict` or `--!nonstrict` still wins. Nothing is written into the project: `mint check` uses a temporary file and removes it; `mint lsp` keeps one under the cache directory. The key changes what is reported, not what is generated, and is not part of the build cache key. Default `false`.
+2. **Row 4a, the replica facade.** The generated `<Class>Replica` module is now returned with a type (`return Enemy :: EnemyReplicaClass`), so on a client `Enemy.getById(id)` is `EnemyReplica?` and luau-lsp reports the unchecked use in strict mode, with both solvers. This is a change in generated code (one type declaration and a cast on the last line; no runtime effect). The `r5-binding-golden` files hold the new ending.
+3. **Row 4b, lint `MINT1216` `replicated-read-before-ready`** (category `type`, stage `compile`, default `warn`, certainty `possible`). The one nil source of the table that luau-lsp cannot see and Mint knows from its own declarations. Described below.
+
+The M0.4 table with the status after M1. "strict" now means: the file says `--!strict`, or the project has `typeStrict = true`.
+
+| # | Nil source | no mode comment, old | no mode comment, new | strict, old | strict, new | After M1 |
+|---|---|---|---|---|---|---|
+| 1 | `Enemy.cast(v).hp` | no | no | caught | caught | unchanged per mode; `typeStrict = true` moves every file into the strict columns |
+| 2 | optional field, `target.Name` | caught | no | caught | caught | unchanged |
+| 3 | `has` field after `Destroy` | no | no | no | no | **not caught, by anything static.** The type says `Inventory`. Debug builds report `use after Destroy` at run time (R2) |
+| 4a | client `Enemy.getById(id).hp` | no | no | **caught** | **caught** | was "no" in all four: `Value of type 'EnemyReplica?' could be nil` |
+| 4b | replicated System field read before readiness | **MINT1216** | **MINT1216** | **MINT1216** | **MINT1216** | was "no" in all four; reported by Mint in every mode, luau-lsp still reports nothing |
+| 5a | `part:FindFirstChild("x").Name` | no | no | caught | caught | unchanged |
+| 5b | `workspace:FindFirstChild("x").Name` | no | no | no (`any`) | caught | unchanged: with the old solver the result is `any` |
+| 6a | optional signal parameter | caught | no | caught | caught | unchanged |
+| 6b | `Scored:Fire(nil)` for `number` | caught | no | caught | caught | unchanged |
+
+**What `typeStrict` cannot do** (read from luau-lsp's options and source, M0.4): it cannot make a declared non-optional type optional (rows 3 and 4b), it does not report a value of type `any` (row 5b with the old solver, and everything that flows from an untyped parameter), and it does not override a file's own mode comment. It is the same check the owner gets by writing `--!strict` on the first line of every `.mint` file, without editing the files.
+
+**`MINT1216`, exactly.** Reported at a read of `<System>.<field>` in a method, handler or function body of a class that can run on a client (`@client` or shared), when all of these hold:
+
+- `<System>` is a `@server` System with `@replicated var`, and `<field>` is one of them;
+- the declared type of the field does not allow nil (`T?`, `any` and `unknown` are skipped);
+- the field's initial value is not copied into the client facade: it is neither a literal (number, string, `true`, `false`, a negative number) nor a member of a shared enum. This is the same test (`codegen::constant_initializer`) that decides what the generated facade holds before readiness, so the lint and the generated code cannot disagree;
+- the read is not lexically inside one of: a function passed to `<System>.onReady(...)`; the `then` block of `if <System>.isReady() then` (also joined with `and`); the `else` block of `if not <System>.isReady() then`, or the rest of the block after such an `if` whose branch ends in `return`, `break` or `continue`; the rest of the block after `while not <System>.isReady() do ... end` or `repeat ... until <System>.isReady()`.
+
+The rule is lexical. Mint does not follow calls, so a read in a method that is only ever called after readiness is still reported; that is why the certainty is `possible`, the report lists two possible causes ("this line can run before the System is ready", "this line runs only after readiness") and carries no fix. `lints = relaxed` turns it off; `-- mint:allow(replicated-read-before-ready, "reason")` silences one line or one function. Not looked at: field initializers of the reading class, and reads through an alias (`local board = ScoreBoard`).
+
+The fact behind it is tested at run time in `tests/runtime/replication.test.luau` on a generated facade ("Startup sees literal default", "nonconstant table default is nil"); the debug runtime twin is warning R5.
+
+**Tests.** `crates/mint-core/tests/early_read.rs` on the fixture `tests/fixtures/r9-early-read` (three reports at exact places; each condition removed in turn removes exactly its report; each guard removed brings its report back; levels, preset, inline allow; text has possible causes and no fix). `body::spike::facade_read_tests` (every guard form, and what a guard does not cover). `crates/mint-cli/tests/type_strict_real.rs`, against the real luau-lsp: `typeStrict` on and off in `mint check` and `mint lsp`; row 4a; and that luau-lsp reports nothing on the `MINT1216` fixture in strict mode while Mint reports three. `lints_cli.rs` and `lsp_luau.rs` check the `--base-luaurc` argument with the stand-in.
+
+**The examples under `typeStrict = true`** (copies, measured): `basic`, `combat` and `shop` report no type error. `arena` reports 8 in two files: `src/PlayerPositions.mint:8:12` (`Key 'Position' not found in external type 'Instance'`) and `src/ClientEffect.mint` lines 10 to 14 (`Expected type table, got 'nil' instead`) and 19, 20 (`Value of type 'Part?' could be nil`). No example or fixture in the repository triggers `MINT1216` apart from its own fixture. The examples keep `typeStrict` off (see Deferred).
+
+## R9 M2 Runtime explain engine (debug builds only)
+- [x] M2.1 `runtime/Explain.luau`: split a VM message into chunk, line and text; classify the text with patterns from the M0.1 table; build possible causes from facts recorded for the class; render the report. Lune test on messages the VM produces for real (`tests/runtime/explain.test.luau`), including "unknown message adds nothing" and "no cause is an order".
+- [x] M2.2 Compiler: in debug builds each class module records its facts (fields that can be nil, methods with their lines, the nil sources each method contains); `Explain` joins the runtime closure in debug only. Release output unchanged.
+- [x] M2.3 Fixture `tests/fixtures/r9-errors` end to end in Lune (`run.luau`, `scripts/check-r9-errors.sh`): every fault raised by built code, one class per grounded cause, negative controls.
+- [x] M2.4 Goldens and snapshot for the changed debug output; proof that release output is byte-identical.
+- [x] M2.5 Numbers: debug size added, happy-path cost, error-path cost.
+- [x] M2.6 Docs; full gate.
+
+### R9 M2 note
+
+**What exists.** `runtime/Explain.luau` (debug builds only) and `crates/mint-core/src/explain_facts.rs`.
+
+- A debug class module ends with one extra statement (after the last source line, so no `.mint` line moves): it stores a table of facts in `_G.__mintFacts` under its own chunk name (`debug.info(1, "s")`, the text the VM puts in front of an error raised in that module). No `require` is added to a class. Where `_G` is not a table the statement does nothing (added after the first M2 gate, see below).
+- A fact is something in a method that can produce nil or an unchecked value, with its line. The compiler finds facts in the Luau it generated, where names are already resolved. Kinds: `<Class>.cast(...)` called; `<Class>.getById(...)` called on a replica facade; a replicated System field read that is nil on a client until ready (the M1.3 set); a `FindFirst...` method called (the type definitions declare `Instance?`); a field read whose type is optional, or `any`, or that has no initial value and no assignment in `_init`; any field read in a pooled class (the pool clears the object on Destroy); a parameter with an optional type; a parameter with no type or `any`.
+- `Explain.causes(message)` takes the VM message, finds the class by chunk and the method by line, classifies the text with patterns built from the M0.1 table (`nil`, wrong type, missing method, or unknown), and returns sentences made only from that method's facts: nearest line first, a source whose class declares the indexed key first, at most six. A wrong-type message is explained only by untyped parameters and `any` fields.
+- An unknown text, a class without facts, or a line in generated code gives an empty list, and the report says `hints: none; Mint has no hints for this error`.
+- `Explain.render` builds the report; `Explain.report` is the same under `pcall` and returns nil when rendering fails. The module prints nothing: the caller owns the output (M3).
+
+A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 (code and entry-point text are placeholders here; M3 gives the real ones):
+
+```
+[MINT0000] sample entry point
+  where: src/Causes.mint:37, in Causes.Several
+  error: /tmp/r9/m2/errs/out/shared/Causes:37: attempt to index nil with 'partner'
+  possible causes (Mint cannot tell which applies; check each):
+    - `Causes.cast(...)` on line 35 returns nil when its argument is not an instance of Causes; `partner` is a member of that class
+    - parameter `value` of `Several` is declared `any`, so a caller can pass nil
+    - parameter `amount` of `Several` is declared `number?`
+```
+
+(The layout is the one after M3: the VM's message once, on the `error:` line. The M2 commit printed the text there and the whole message again on an `original message:` line.)
+
+**Removed because they could not be grounded.**
+
+- "owned (`has`) field is nil after Destroy": in a debug build a destroyed object that is not pooled raises Mint's own `use after Destroy` on any access (`Object.luau`), so the nil is never seen where Explain exists. Replaced by the pooled-class fact, which is real: `Pool.Put` clears the table.
+- "remote handler with an unchecked parameter": `MINT1004` rejects `any` over a remote, and the runtime validates what arrives, so the case cannot occur.
+- Mint's own `use after Destroy` text is not in the pattern table: it gets no causes.
+
+**Tests.**
+
+- `tests/runtime/explain.test.luau` (in `tests/runtime/run.luau`): 37 mistakes made for real under `pcall`, each classified; one cause per fact kind; unknown message; generated-code line; report layout; a word check over every cause (no imperative first word, no "should", "must", "need to", "instead", "try", "you"); a renderer that throws gives nil.
+- `tests/fixtures/r9-errors` with `scripts/check-r9-errors.sh` (in the gate): 4 classes built by `mint` in debug, 32 faults of `Faulty` and one method per fact kind in `Causes` and `Pooled`, 858 assertions; negative controls (a method with no facts, an unknown message in a class full of facts, a write to an optional field, a fault outside Mint classes, `use after Destroy`); `mint check` clean; both solvers on the Roblox build.
+- `crates/mint-core/tests/explain_facts.rs` (5 tests): the facts that need the replication plugin, on the Luau the compiler writes; a comment or a string that looks like a call is not a fact; a write is not a read; release has no module and no facts; switching the mode does not reuse the other mode's artifact.
+- Passed only in Lune: all of the above. Unverified until the Studio sitting: that `debug.info(1, "s")` equals the chunk name in a Studio error message, and that `_G` is shared between the modules of one side.
+
+**Release carries none of it.** `tests/snapshot/manifest.json` holds a hash of every generated file of 27 projects in both modes. After M2 no release hash changed except in `r9-errors` itself, whose sources changed. The debug changes are: `shared/Mint/Explain.luau` added, and two lines added to each class module (52 golden files, each exactly +2 lines).
+
+**Numbers** (`scripts/bench-explain.sh --arena`, Lune 0.10.5, sandbox, 2 CPUs; not a Studio prediction).
+
+| What | Value |
+|---|---|
+| Debug size, engine | `Mint/Explain.luau` 15,011 bytes, once per project |
+| Debug size, facts, `examples/arena` | 8,740 bytes over 26 classes (336 bytes per class on average) |
+| Debug size, `examples/arena` in total | 272,874 bytes generated Luau; release 246,150 |
+| Debug size, facts, `r9-errors` | 2,723 bytes over 4 classes |
+| Happy path, per method call | idle 67.5 ns, loaded 69.2 ns, idle again 67.2 ns. The method bodies of the two builds are byte-identical (the script diffs them); the difference is within the spread between runs |
+| Load time, per class | 1.72 us once, when the module is required (`Causes`, 12 methods) |
+| Error path, per caught error | report with 3 possible causes 13.8 us; report with no hints 8.8 us; a traceback and a concatenation, which is what a catch site does today, 0.36 us |
+
+"Idle" is the same debug build with the two added lines removed from each class.
+
+## R9 M3 Hook and render at Mint-managed entry points
+- [x] M3.1 `Explain.caught(print, code, what, message, traceback)`; one hook line marked `-- [mint:explain-hook]` in `Scheduler`, `Mint`, `Net`, `Binding`. A debug build turns the line into a require of `Mint/Explain`; a release build keeps the inert line. The report prints the VM message once, whole.
+- [x] M3.2 The catch sites of M0.2 call it: scheduler handlers (debug batches, with the traceback of the raise), start phases, System startup, System shutdown, remote handlers, binding views. Release prints what it printed before.
+- [x] M3.3 Codes `MINT2001` to `MINT2006` in `data/errors.json` (stage `runtime`), `docs/ERRORS.md`, `mint explain`.
+- [x] M3.4 Lune tests: one per entry-point kind; a renderer that fails does not hide the error; release text unchanged; nothing swallowed; one run through built output.
+- [x] M3.5 Docs (which errors are covered and which are not); numbers (frame-handler cost in debug before and after); goldens and snapshot; full gate.
+
+### R9 M3 note
+
+**What exists.** A callback that Mint runs and catches is reported through `Mint/Explain` in a debug build (decision D163; user text in `docs/LANGUAGE.md`, "Errors at run time").
+
+| Code | Catch site | Release prints (unchanged) |
+|---|---|---|
+| `MINT2001` | `Scheduler.dispatch`, debug batches: class handlers and static (System) handlers | `Mint scheduler: <message>`; `Mint scheduler: instance skipped in <Class>: <message>` |
+| `MINT2002` | `Mint.runPhases` | `Mint <phase> handler <name>: <message>` |
+| `MINT2003` | `Mint.runSystemLayers` | `Mint System startup <name>: <message>` |
+| `MINT2004` | `Mint.runSystemShutdown` | `Mint System shutdown <name>: <message>` |
+| `MINT2005` | `Net`: request on the server, event on the server, event on the client | nothing (D067); `Net.stats()` counts it |
+| `MINT2006` | `Binding`: view constructor, view `Destroy` | `Mint binding constructor failed: <message>`; `Mint binding destroy failed: <message>` |
+
+- Each of the four modules has one hook line. In release it is `local caught: (...) -> boolean = function() return false end -- [mint:explain-hook]`; a debug build writes `local caught = require(script.Parent.Explain).caught -- [mint:explain-hook]` there. No other line of the module differs between the modes (unit test in `runtime_assets.rs`, both targets).
+- A catch site calls `caught(warn, code, what, message, traceback)`; on false it prints the text of the right-hand column. `Explain.caught` returns false when building the report fails.
+- The report prints the VM's message once, on the `error:` line. The M2 layout printed it twice.
+- Debug batches of the scheduler, the start phases, System startup and shutdown and binding views now call the callback under `xpcall`, so the traceback is the one of the raise. Before, the scheduler's debug traceback was the stack of `dispatch`, and the phases and Systems had none.
+- Not hooked, and documented as such: `_init`, field initializers, `_ready`, signal handlers, service events, timers, `_destroy`, pool; and the three places that catch to restore state and raise again (`ComponentService.attach`, reactive `Changed` handlers, System cleanup wrappers).
+
+**Found by the M2 gate and fixed here.** The full gate on the M2 commit (`cdf6e12`) failed in its last step, `scripts/check-r8-arena.sh`: the Studio stand-in (`tests/runtime/arena_studio_harness.luau`) gives modules no `_G`, and the statement that records the facts indexed it (`attempt to index nil with '__mintFacts'`, 6 errors, the probe never finished). Everything before that step passed (742 tests, 0 failed, 9 ignored). Two changes: the statement now does nothing where `_G` is not a table, so recording facts cannot stop a class from loading, and `Explain` keeps working without `_G`; and the stand-in gives each peer its own `_G`, as Roblox does. `tests/fixtures/r9-entry/run.luau` loads a debug class and the engine in an environment without `_G`. Whether `_G` is shared between the ModuleScripts of one peer in Studio is assumed from the documentation and is a probe of the sitting.
+
+**Tests.**
+
+- `tests/runtime/entry_points.test.luau` (in `tests/runtime/run.luau`): seven kinds of callback (class frame handler, System frame handler, Startup handler, System startup, System shutdown, view constructor, view Destroy), each three times: debug wiring (the whole report is compared line by line: header, `.mint` place, message whole and once, cause, traceback whose first frame is the raise), release wiring (the text equals the text printed before Round 9), and a report that fails (the plain text is printed, once). Each also checks that the callbacks after the failing one still ran. Plus an unknown error (`hints: none`) and error values that are not strings.
+- `tests/runtime/net.test.luau`: four tests for the three `Net` sites, a failing report, and release.
+- `tests/fixtures/r9-entry` with `scripts/check-r9-entry.sh` (in the gate): two classes built by `mint`, the runtime modules the build wrote, loaded with the requires they were written with. Debug: a frame handler and a Startup handler raise and the two reports are compared line by line (40 checks). Release: the old lines (16 checks). A direct call outside any handler raises to its caller and Mint prints nothing. The Roblox build of both modes passes both solvers for `Scheduler`, `Mint` and `Explain`.
+- Nine mutations of the runtime were each caught by `entry_points.test.luau` (error swallowed; traceback of `dispatch` instead of the raise; report not printed; printed twice; wrong code; failure hidden when the report fails; message printed twice; `Explain.caught` raising; release text changed). They were run by hand and are not kept as a script.
+- `catalog.rs`: the `MINT2xxx` codes in the catalog are exactly the ones the four modules print.
+- Passed only in Lune. Unverified until the Studio sitting: the report in Studio's Output, the Studio traceback format inside the report, and `require(script.Parent.Explain)` in a live place.
+
+**Numbers** (`scripts/bench-explain.sh --arena`, Lune 0.10.5, sandbox; not a Studio prediction).
+
+| What | Value |
+|---|---|
+| Frame handler in a debug build, per object per frame, 1000 objects, no error | before 160 ns, after 186 ns (two alternating runs each: 159.8, 161.8 and 186.4, 185.1). The difference is `xpcall` in place of `pcall` |
+| Frame handler in a release build | unchanged code; 63 ns |
+| Debug size | `Mint/Explain.luau` 15,668 bytes; `examples/arena` debug 277,536 bytes in total, release 249,701; facts 9,546 bytes over 26 classes |
+| Release size | the hook line and the `xpcall` capture add 3,551 bytes over `Scheduler`, `Mint`, `Net` and `Binding` together |
+| Per caught error | report with 3 possible causes 13.3 us, with no hints 7.3 us (as in M2) |
+
+**Seen once, not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once (line 506, the log did not yet contain "not inside a Mint project") in a workspace test run, and passed in the 7 runs after it (1 alone three times, the whole file six times). The test is from Round 7 and nothing in this round touches the server. Explained and fixed in M6 (see the R9 M6 note).
+
+## R9 M4 Runtime lints in the registry
+- [x] M4.1 Registry: the fourteen M0.3 diagnostics as lints of stage `runtime` (`MINT2101` to `MINT2114`) in `data/lints.json` and `data/errors.json`; `Stage::Runtime`; `mint lints`, `mint explain`, `docs/ERRORS.md`, `docs/LINTS.md`.
+- [x] M4.2 Levels reach the debug output at build time: the table in `Mint/Explain`, one `-- [mint:lint-hook]` line in `Object`, `Replication`, `Mint`, `Net`, and the two reports in generated code. Release unchanged. Cache key.
+- [x] M4.3 Tests: a fixture per level on built output (`tests/fixtures/r9-lints`, `scripts/check-r9-lints.sh`), the `forbid` conflict, `mint lints` shows stage `runtime`; module-level tests for `Replication` and `Net`.
+- [x] M4.4 Docs (`docs/LANGUAGE.md` "Runtime lints", D164), goldens and snapshot, full gate. The gate also stands for M2.6 and M3.5.
+
+### R9 M4 note
+
+**What exists.** Decision D164; user text in `docs/LANGUAGE.md`, "Runtime lints", which has the table of the fourteen lints with what `deny` does and what a release build does. The codes follow the M0.3 inventory: R1 is `MINT2101`, R14 is `MINT2114`.
+
+- No check was added. Twelve lints default to `warn`; `use-after-destroy` (`MINT2102`) and `replica-write` (`MINT2106`) default to `deny` because they raised an error before.
+- Debug builds only. `allow` prints nothing, `warn` prints `[CODE] message`, `deny` and `forbid` raise that text. A release build ignores the levels and is byte for byte what it was, except for one inert line per module (below).
+- Mechanism: one line per module marked `-- [mint:lint-hook]`. As written it prints the bare message or hands it back; a debug build replaces it by `local lint = require(script.Parent.Explain).lint`. The module that called `lint` raises what it gets back, so an error has the same top frame as before M4. The levels are one table in `Mint/Explain`, written by the build from `mint.config`.
+- `MINT2101` and `MINT2103` are reported by generated code. The build rewrites those two statements in the debug text of a class according to the level; the source map offsets are carried over.
+- The levels of the runtime lints are in the build cache key in debug mode. Before this, lint levels never changed generated text, and `Config.lints` is deliberately left out of the key; without the addition a level change would have been served from the cache. `scripts/check-r9-lints.sh` rebuilds one directory with a changed level to prove it is not.
+- An inline `mint:allow` that names a runtime lint is `MINT0005`. Presets do not change a runtime lint.
+
+**Corrections to M0.**
+
+- Row R2 of the M0.3 table said that in a release build a read after `Destroy` gives nil. Measured in M4 on a release build of `tests/fixtures/r9-lints`: the read gives the value the object had (99 after `Hurt(1)` on 100), and a write is kept. The table row is corrected in place. Debug with `allow` or `warn` now behaves the same way; before M4 the debug proxy cleared the fields.
+- `MINT2103` with `deny`: the error is raised in the thread of the `Changed` handler and is printed by the engine; it does not reach the code that made the first write. This follows from the M0.2 finding that signal handlers run in the signal's own thread, and is what the test expects.
+
+**Found by the gate on the M3 commit, fixed here.** The full gate on `ba324d1` failed in `scripts/check-pool.sh`, debug mode: the loader in `tests/fixtures/pool/run.luau` has a list of runtime module names, `Explain` was not in it, and M3 made `Mint` require `Explain` in a debug build. Everything before that step passed (cargo tests, the golden scripts, `check-r9-errors`, `check-r9-entry`). The M3 check run had used twelve chosen scripts and not the whole gate, so it missed this; the fix is one name in the loader. The same gate run is the reason M3.5 was not ticked on that commit.
+
+**Found by running every gate script on the M4 tree, fixed before the commit.** Five more scripts failed for reasons M3 or M4 introduced:
+
+| Script | Cause | Fix |
+|---|---|---|
+| `check-data.sh`, `check-tags.sh` | the same loader list as the pool fixture, without `Explain` | one name in `tests/fixtures/data/run.luau` and `tests/fixtures/tags/run.luau` |
+| `check-r3-singleton-runtime.sh` | copies named runtime files into a scratch directory; `Explain.luau` was not copied | copied too; the script's mutation strings follow the new call form |
+| `check-r9-errors.sh` | its release check greps `out/` for the word `Explain`; M4 comments in `Object` and `Replication`, which ship in release, contained it | comments reworded |
+| `check-r9-arena-probe.sh`, `check-session.sh` | the first version of `Explain.lint` called `getfenv()` for `warn`; both harnesses run modules in a sandbox without `getfenv` | `Explain` tests `getfenv ~= nil` and falls back to `print` |
+| `check-session.sh`, probe S43 | the first version raised inside `Explain.lint`, so the top traceback frame was `Mint/Explain.luau` and not the user's line | `lint` hands the text back and the module raises (D164, point 2) |
+
+**Two cargo tests failed on the M4 tree; both fixed.**
+
+- `lints::lint_levels_do_not_change_generated_code_or_the_cache` asserted what M4 changes on purpose: `lint.network = allow` now changes the level table in `Mint/Explain.luau`. The test is now `compile_lint_levels_do_not_change_generated_code_or_the_cache` and states the new rule in four parts: compile-time levels change no output file; `lint.network = allow` changes exactly `out/shared/Mint/Explain.luau` in a debug build; a release build is identical under any runtime levels; a compile-time level change recompiles nothing and a runtime level change recompiles.
+- `robustness::mutated_projects_never_panic` found a compiler panic that is older than this round. The test picks projects with a fixed seed; the new fixture `r9-lints` lengthened the project list, so the same seed picked other mutations, and round 38 repeated a `func Refresh()` line inside a client class that reads a `@replicated` System (`tests/fixtures/r9-early-read`, `Hud.mint`). `check_replica_writes` in `project_loader.rs` parsed that body before anything had checked that it is Luau, and hit `invariant violated: resolved body already parsed`. The `mint` binary reproduced it. Fix: `body::replication::try_collect_for_root` returns `None` for a body that is not Luau and the check skips it; the build then reports `MINT0301` at `Hud.mint:13:6`. Tests: a unit test with two negative controls and `robustness::a_broken_body_in_a_class_that_reads_a_replicated_system_is_an_error_not_a_panic`. The mutation test also passes with seeds 1 to 6. The other three places with the same invariant text (`reactive.rs`, two in `replication.rs`) are called from code generation, after the body has been parsed; they were not changed and were not audited further.
+
+**Tests.**
+
+| What | Where | Result |
+|---|---|---|
+| `MINT2101`, `MINT2102`, `MINT2103`, `MINT2109` at the defaults, `allow`, `warn`, `deny`, `forbid`, and in a release build, on code built by `mint` | `tests/fixtures/r9-lints`, `scripts/check-r9-lints.sh` (in the gate) | 29, 23, 29, 28, 28 and 22 checks |
+| a level change is not served from the cache | same script | passes |
+| `forbid` on a category, lowered for one lint: build fails with `MINT0007` at `mint.config:11`, nothing written | same script | passes |
+| inline `mint:allow(use-after-destroy, ...)`: `MINT0005` at the comment | same script and a unit test | passes |
+| `mint lints` (text and JSON): 14 lints with stage `runtime` and the project's levels; `mint explain` for each | same script | passes |
+| debug and release Roblox builds of the fixture pass both solvers (`Object`, `Mint`, `Explain`, the four classes) | same script | passes |
+| `MINT2104`, `MINT2106`, `MINT2107`, `MINT2108` at four levels | `tests/runtime/replication.test.luau` | passes |
+| `MINT2113` at five levels (the default included), `MINT2114` at `allow`, `warn`, default | `tests/runtime/net.test.luau` | passes |
+| `Explain.lint`: level lookup, text printed or handed back, no `error` call in the engine, output through `print` where there is no `getfenv` | `tests/runtime/explain.test.luau` | passes |
+| the read-only error on a replica has its top frame in user code (S43), debug and release | `scripts/check-session.sh` (in the gate, existed before) | passes |
+| every `lint("CODE", "default", ...)` call names a runtime lint with the registry default; every runtime lint has a call or is one of the two generated ones; no module prints one of the fourteen messages past the hook | `crates/mint-core/src/lints.rs` | passes |
+| release and debug forms of each module differ in the hook lines only | `crates/mint-core/src/runtime_assets.rs` | passes |
+
+- Ten mutations were each caught: four of `Explain.lint` (level ignored, default ignored, code not printed, `deny` hands nothing back), two of `Replication` (replica write not raised, wrong code), two of `Net` (violation not raised, wrong code), and, on a rebuilt `mint`, `Object` not raising use after destroy and `Mint` not raising a slow start phase (both caught by `check-r9-lints.sh`). Run by hand; not kept as a script.
+- Not exercised at any level other than as written: `MINT2105`, `MINT2110`, `MINT2111`, `MINT2112`. They use the same call; their plain messages are covered by the tests that existed before.
+- Lune only. Unverified until the Studio sitting: that `[CODE] message` appears in Studio's Output at `warn`, that a `deny` error surfaces there with the code, and that `getfenv().warn` is the engine's `warn` inside a ModuleScript (if it is not, the line goes to `print`).
+
+
+## R9 M5 Studio probes and the one sitting
+- [x] M5.1 Probe place `examples/explain` and the probe script, S65 to S72: server only, no attribute, `RESULT` lines and one `PROBE SUMMARY`, every FAIL with a reason, at most eight lines of evidence.
+- [x] M5.2 The probe runs in Lune against a stand-in DataModel (`tests/runtime/explain_studio_harness.luau`) in debug and release, with three controls; `scripts/check-r9-studio.sh` is in the gate and also builds the two place files and analyzes the probe with both solvers.
+- [x] M5.3 Recipe in `docs/STUDIO_TODO.md` ("Round 9 Studio sitting: UNRUN"): fish, `rojo build` to `.rbxlx`, no live sync; expected output; the table of what is assumed about Studio.
+- [x] M5.4 Full gate.
+
+### R9 M5 note
+
+**Nothing here was run in Studio.** The sitting is written and unrun; `docs/STUDIO_TODO.md` has the steps, the expected Output for each build and the form to fill in.
+
+**What exists.**
+
+- `examples/explain`: six small server classes, a Rojo project and `studio/ExplainProbe.server.luau`. One place, two builds (debug, release), started with Run. `mint.config` sets two runtime lints away from their defaults (`use-after-destroy = warn`, `double-destroy-pooled = deny`) so that the sitting also shows a level from the file reaching a debug build.
+- Probes S65 to S72 (numbering continues after S64). The table is in `docs/STUDIO_TODO.md`. S65 output readable and build identity; S66 facts in the shared `_G`; S67 known error; S68 unknown error with the "no hints" note; S69 nothing swallowed and nothing repeated; S70 frame-handler cost idle against loaded; S71 a lint at `warn`; S72 a lint at `deny`.
+- The probe reads the Output through `LogService.MessageOut`. Around each action it prints a marker and waits for the marker to come back, so it does not depend on how late the Output delivers. If the first marker does not come back within 3 s it stops waiting for the rest: S65 fails with the reason and the probes that need the Output report SKIP.
+- `tests/runtime/explain_studio_harness.luau` builds a DataModel from the Rojo project file, loads the built modules under their full names (`ServerScriptService.ServerCode.ProbeTicker`), runs the generated server bootstrap and the real probe script, and fires `Heartbeat` and `MessageOut`.
+
+**Results in Lune** (`bash scripts/check-r9-studio.sh`, exit 0):
+
+| Run | Debug build | Release build |
+|---|---|---|
+| the probe as it is | 8 PASS | 8 PASS |
+| control: `MessageOut` never fires | S65 FAIL `no-MessageOut-within-3s`; S67, S68, S69, S71 SKIP; S66, S70, S72 PASS | S65 FAIL; S67, S68, S69, S71, S72 SKIP; S66, S70 PASS |
+| control: the Output loses every scheduler report | S67, S68 FAIL `missing-...`; S69 FAIL `nil-error-swallowed,custom-error-swallowed` | the same three FAIL |
+| control: every module has its own `_G` | S66 FAIL `no-shared-_G`; S67 FAIL `missing-where,missing-causes,missing-cause-target,unexpected-no-hints`; S68 FAIL `missing-where`; S69 PASS (the message is still printed) | 8 PASS (a release build does not use `_G`) |
+
+- S70 in Lune on the build machine, 2000 objects, 120 frames each: debug 187 to 235 ns per object per frame, release 68 to 90 ns, over the runs made while writing the probe (other jobs were running on the machine). This agrees with the M3 figures (186 and 63 ns). It says nothing about Studio.
+- The script also checks: `mint check` on the place reports exactly one error, the nil read on `ProbeTicker.mint:11` that the probe raises on purpose; both builds report no diagnostic; `rojo build` writes a place file that contains the probe, and the release file contains no `Explain` module and no facts line; the probe passes `luau-lsp analyze` with both solvers; the two line numbers in the probe are the lines in the source; the probe does not call `GetAttribute`.
+
+**Found while writing the harness.** One run in six failed with "cyclic require" of `Mint`: `fs.readFile` yields in Lune, so the bootstrap script asked for a module that the probe script was still loading. The harness now waits for a module that is loading, as the engine does. 25 runs of the control that had failed then passed. This was a fault of the harness, not of Mint.
+
+**Where this departs from the plan, and why.**
+
+- No lockstep: the probes are server only, because every code path they test runs on the server and a client would add a second machine state to the sitting without testing more of Round 9. The Round 3 protocol is not used.
+- "Idle against loaded" is measured inside one Heartbeat (the time between the handlers of two marker classes, with 0 and with 2000 objects between them), not as frame time. Frame time in Studio is dominated by the renderer and would hide a difference of 0.2 ms.
+- Only `MINT2001` is exercised in Studio. `MINT2002` to `MINT2006` and twelve of the fourteen runtime lints stay Lune-only; the table "Not covered" in `docs/STUDIO_TODO.md` says so. Adding them would need Systems that fail to start and a client, in a sitting that was asked to be short.
+- The harness stands in for Studio in exactly the points the sitting is meant to verify (shared `_G`, chunk names, `MessageOut`). A green harness therefore proves that the probe is consistent with Mint as built, and that the probe notices when those points do not hold; it does not prove that they hold.
+
+## R9 M6 Wrap-up
+- [x] M6.1 One full gate (`scripts/check-all.sh`) exits 0 on the committed tree; the panic allowlist is unchanged. Twice: on `ac9dcd3` and on `c599d28`.
+- [x] M6.2 "Round 9 Deferred / simplified" below is complete; the plan's own section points to it.
+- [x] M6.3 CI green on `c599d28`, the last commit of pull request 12 that changes code (all four jobs). The commit after it holds this record, one sentence in `docs/LANGUAGE.md` and one in `README.md`; its CI result is on the pull request and is not written here.
+- [x] M6.4 Resume point "Round 9 closed; Studio sitting unrun by owner". The pull request is not merged.
+
+### R9 M6 note
+
+**The gate.** `scripts/check-all.sh` on commit `ac9dcd3` (the M5 commit, the last one that changes anything but documents), in a separate worktree with its own target directory: exit 0, "All enabled checks passed". Cargo tests in that run: 752 passed, 0 failed, 9 ignored (the 9 need the real luau-lsp or Rojo; the gate runs them in separate steps, which passed). All 20 Zed checks passed. `check-r9-errors`, `check-r9-entry`, `check-r9-lints` and `check-r9-studio` are part of it. This one run is the gate for M2.6, M3.5, M4.4 and M5.4.
+
+**Gates before it, all on this branch:**
+
+| Commit | Milestone | Result | Cause |
+|---|---|---|---|
+| `fbbcc6e`, then `31c1696` | M1 | passed in two parts: the run on `fbbcc6e` stopped at the snapshot check; after the snapshot was rewritten (`31c1696`) the rest of the script ran to the end | the snapshot held the hashes from before M1.2 |
+| `cdf6e12` | M2 | exit 1, last step | `check-r8-arena.sh`: the facts statement indexed `_G`, which the arena stand-in does not provide. Fixed in M3 |
+| `ba324d1` | M3 | exit 1 | `check-pool.sh`: a fixture loader did not know `Explain`. Fixed in `e554141` |
+| `dd3a639` | M4 | exit 1, before the scripts | Zed document check: counts in `docs/ZED.md` stale after four new `.mint` files. Fixed in `ac9dcd3` |
+| `ac9dcd3` | M2 to M5 | exit 0 | |
+| `c599d28` | M6 (the two test fixes below) | exit 0 | |
+
+Between the last two, every script of the gate was run on the working tree by hand (51 scripts and the Lune test runner, all exit 0 except the snapshot check, which was then rewritten for the new example).
+
+**Panic allowlist.** `data/panic-allowlist.json` is unchanged against `main`: 105 invariant sites, 8 assertions. One invariant moved inside `body/replication.rs` (the fix of the panic described in the M4 note); the count per file is the same.
+
+**CI.** All four jobs passed on `ac9dcd3` (Rust on Linux and on Windows, catalog and extension, Zed extension).
+
+**CI failed on the next commit, `ba22d1a`, which changes documents only.** Two Rust jobs failed, each in a test that fails now and then. Neither test is from this round, and the fault is in the test both times.
+
+| Job | Test | What happened | Cause | Fix |
+|---|---|---|---|---|
+| Rust (ubuntu-latest) | `lsp_session::files_outside_a_project_and_files_that_are_not_mint`, line 506 | the server's log did not yet hold "not inside a Mint project" | The test reads the server's stderr right after an answer on stdout. Two threads read the two pipes and nothing orders them. Known since Round 8 (its Deferred list) and seen once in M3 of this round | `Client::log_with(text)` in `crates/mint-cli/tests/support/mod.rs` waits up to five seconds for the line. The six places that expect a line in the log use it (four in `lsp_session.rs`, two in `lsp_trace.rs`). Assertions that a line is absent are unchanged |
+| Rust (windows-latest) | `vertical_slice::dynamic_tag_calls_require_header_and_respect_shadowing` and `embedded_component_plugin_validates_tags_and_inherited_constructors` | each test saw the other's `Test.mint`: one got an error it did not expect, the other missed the error it expected | `temp()` named a directory by process id and clock. The tests of the file run in parallel in one process, and the Windows clock repeats within 100 ns (the directory name in the log ends in `00`). First time seen | A counter in the name. The same in the unit tests of `crates/mint-core/src/plugins/mod.rs`, which had the same helper |
+
+Controls, run here:
+
+- Log: with a 300 ms delay put into the thread that reads stderr, the old way of reading (no wait) fails three tests of `lsp_session` and `log_with` passes all 17 tests of the two files. Without the delay and under load the old test binary failed 1 run in 60 and the new one 0 in 58, which by itself shows little.
+- Directory: with the clock replaced by 0, the 61 tests of `vertical_slice` pass with the counter and 46 fail without it.
+
+No product code changed: four test files and one `#[cfg(test)]` module.
+
+After the fix (`c599d28`): CI passed in all four jobs, and `scripts/check-all.sh` exits 0 with the same counts as on `ac9dcd3` (752 cargo tests passed, 0 failed, 9 ignored; 20 Zed checks; S70 in Lune 220 ns per object per frame in debug and 80 ns in release). One green CI run does not show that a test which failed now and then is fixed; the controls above are the evidence.
+
+**Checked by hand in M6, no test added.**
+
+- Source map and the facts lines. In `tests/fixtures/r9-errors`, `mint map` gives `src/Faulty.mint:83:5` for line 83 of the generated `Faulty.luau` in a debug build and in a release build, so the facts lines (which come after every line of user code) move nothing. The facts lines themselves map to line 1 of the class, like the generated lines around them.
+- The `deny` column of the runtime-lints table in `docs/LANGUAGE.md` was read against `runtime/Mint.luau` and `runtime/Replication.luau` for the four lints no test runs at `deny` (`MINT2105`, `MINT2110`, `MINT2111`, `MINT2112`). The table agrees with the source and now says that these four rows are read, not tested.
+
+**Not merged.** Pull request 12 stays open for the owner, who runs the gate and the Studio sitting first.
+
+## R9 M7 The owner's gate and Studio sitting (documents only)
+- [x] M7.1 The owner's results recorded in `docs/STUDIO_TODO.md` ("Round 9 Studio sitting") and here: S65 to S72 PASS in the debug file and in the release file; the pasted Output quoted as seen.
+- [x] M7.2 The M0.5 questions the sitting asked are marked answered (1, 3, 7; 2 for one text; 6 for the scheduler). What it did not ask stays "not seen in Studio".
+- [x] M7.3 The last three lines of the paste explained from the code; table, documents and behaviour compared (they agree); what the paste shows that is worth changing is under Deferred. No code changed.
+- [x] M7.4 Backlog "After Round 9, not started" added. Nothing of it is started.
+- [x] M7.5 Checks: `python3 scripts/zed_check.py` in the build sandbox: 16 checks pass, the `docs` check among them; 4 did not run there (see the note). **No full gate was run, because only documents changed.** CI on the pushed head and the merge (merge commit, two parents; the rev in `zed/extension.toml` an ancestor of `origin/main`) are in the pull request and in the agent's report, not here.
+
+### R9 M7 note
+
+**What the owner reported.** For the head `4cf37bb` on the owner's machine: install exit 0, clippy exit 0, `scripts/check-all.sh` exit 0. Then the sitting: Studio 0.748.0.7481526 (64bit), run through Vinegar on Linux, server only, Run (F8), no clients. Earlier handoffs name Windows and Studio 0.745.0.7451137; this is what the owner stated now. Recorded on 2026-11-28 by the clock of the build sandbox; the owner gave no date for the sitting.
+
+| Probe | Debug file | Release file |
+|---|---|---|
+| S65 | PASS `explain_module=true output_readable=true` | PASS `explain_module=false output_readable=true` |
+| S66 | PASS `modules=6 key=ServerScriptService.ServerCode.ProbeTicker` | PASS, no facts in a release build |
+| S67 | PASS `lines=1 kind=MessageWarning` | PASS `lines=1 kind=MessageWarning` |
+| S68 | PASS `lines=8 kind=MessageWarning` | PASS `lines=7 kind=MessageWarning` |
+| S69 | PASS `nil_message=1 custom_message=1 handlers_running=true` | the same |
+| S70 | PASS `objects=2000 idle_us=2.1 loaded_us=420.7 per_object_ns=209 samples=120/120` | PASS `objects=2000 idle_us=2.4 loaded_us=161.2 per_object_ns=79 samples=120/120` |
+| S71 | PASS `reads=70/70 printed=1 kind=MessageWarning` | PASS `reads=70/70 printed=0 kind=none` |
+| S72 | PASS, raised at the caller with `[MINT2101]` | PASS, silent in a release build |
+| Totals | `PASS=8` of 8 | `PASS=8` of 8 |
+
+The Output of the debug place, as pasted (the owner: all of it in orange, indentation kept):
+
+```
+  03:17:52.769  [MINT2001] Mint scheduler: a Heartbeat handler of ProbeTicker raised an error
+  where: src/ProbeTicker.mint:11, in ProbeTicker.Heartbeat
+  error: ServerScriptService.ServerCode.ProbeTicker:11: attempt to index nil with 'ticks'
+  possible causes (Mint cannot tell which applies; check each):
+    - field `target` is declared `ProbeTicker?` and is read on line 11; `ticks` is a member of that class
+  traceback:
+    ServerScriptService.ServerCode.ProbeTicker:11 function __on_Heartbeat_0
+    ReplicatedStorage.SharedContent.Mint.Scheduler:83 function dispatch
+    ReplicatedStorage.SharedContent.Mint.Scheduler:166  -  Server - Explain:350
+  03:17:56.317  [MINT2001] Mint scheduler: a Heartbeat handler of ProbeTicker raised an error
+  where: src/ProbeTicker.mint:14, in ProbeTicker.Heartbeat
+  error: ServerScriptService.ServerCode.ProbeTicker:14: probe failure 4711, raised on purpose
+  hints: none; Mint has no hints for this error
+  traceback:
+    ServerScriptService.ServerCode.ProbeTicker:14 function __on_Heartbeat_0
+    ReplicatedStorage.SharedContent.Mint.Scheduler:83 function dispatch
+    ReplicatedStorage.SharedContent.Mint.Scheduler:166  -  Server - Explain:350
+  03:18:01.250  [MINT2102] use after Destroy
+Mint instance created
+ServerScriptService.ExplainProbe:419
+```
+
+The owner reads the first two reports as clear, and did not know what the last three lines are.
+
+**The M0.5 questions after the sitting.**
+
+| # | Question | Status |
+|---|---|---|
+| 1 | chunk name in front of an error, and `debug.info(1, "s")` | answered: the DataModel path of the module (`ServerScriptService.ServerCode.ProbeTicker`); the facts recorded under `debug.info(1, "s")` were found under it (S66) and the error message starts with it (paste) |
+| 2 | are the VM's texts the ones from Lune | answered for one text, `attempt to index nil with 'ticks'`; the other texts of M0.1 are not seen in Studio |
+| 3 | how a `warn` of several lines looks | answered: one Output entry (S67 `lines=1`), drawn in orange as one block, indentation kept; the time is in front of the first line only; a report of nine lines was not cut |
+| 4 | errors Mint does not catch | not seen in Studio |
+| 5 | an error Mint catches and raises again | not seen in Studio |
+| 6 | release: scheduler line unchanged; a remote handler error prints nothing | scheduler answered by the probe (S67, S68 PASS in release: one plain warning, no code); the release Output was not pasted. The remote half is not seen in Studio |
+| 7 | debug overhead when nothing fails | answered as asked: 209 ns per object per frame in debug, 79 ns in release, idle 2.1 and 2.4 us per frame. One run each, one machine. In Lune the last gate gave 220 and 80 |
+| 8 | texts of errors the engine itself raises | not seen in Studio |
+
+Still **not seen in Studio**, because the sitting did not ask: errors Mint does not catch; errors Mint catches and raises again; the texts of errors the engine itself raises; `MINT2002` to `MINT2004`; anything on a client (`MINT2005`, `MINT2006` and the replication lints); every runtime lint other than `MINT2101` and `MINT2102`; `MINT2101` at any level but `deny` and `MINT2102` at any level but `warn`. `typeStrict` and the facts were not tried on a real game: the owner has none yet.
+
+**The last three lines of the paste, from the code.** They are one warning with three lines, printed by one call.
+
+| Line in the paste | Where it comes from |
+|---|---|
+| `[MINT2102] use after Destroy` | `runtime/Object.luau` line 110 calls `lint("MINT2102", "deny", "use after Destroy\n" .. trace)` at the first read or write of a field of a destroyed, unpooled object of a debug class. In a debug build `lint` is `Explain.lint` (`runtime/Explain.luau` line 364), which puts `[MINT2102] ` in front |
+| `Mint instance created` | the first line of `trace`. `trace` is the object's `__creationTrace` (`Object.luau` line 103). A debug build sets it in the generated constructor: `(self :: any).__creationTrace = debug.traceback("Mint instance created", 2)` (`crates/mint-core/src/codegen.rs` line 3495). The text is the heading given to `debug.traceback` |
+| `ServerScriptService.ExplainProbe:419` | the one frame of that traceback: the code that called `new`. Line 419 of `examples/explain/studio/ExplainProbe.server.luau` is `local enemy = ProbeEnemy.new()`, the object S71 destroys and then reads on lines 425 and 428 |
+
+So the entry says: an object was used after `Destroy`; it is the object created at `ExplainProbe:419`. It does not say where the object was used.
+
+**Is `MINT2102` meant to be a warning in a debug build? Not by default; here, yes.** The default level of `MINT2102` is `deny` (`data/lints.json`; the second argument of the call above), and at `deny` `Explain.lint` returns the text and `Object.luau` line 111 raises it as an error at the reading line. That is the "error" of row R2 in the M0.3 table, which describes the behaviour before Round 9 and is the default now. `examples/explain/mint.config` sets `lint.use-after-destroy = warn` on purpose, "so that the sitting shows a level from this file reaching a debug build" (its comment). At `warn`, `Explain.lint` (lines 368 to 370) prints the text with `warn` and returns nil; `Object.luau` then lets the read through and marks the object as told, so the second read prints nothing.
+
+**Do S71 and the table agree? Yes.** S71 expects, in debug, both reads to return the value and the text to be printed once; the owner got `reads=70/70 printed=1 kind=MessageWarning`. `docs/LANGUAGE.md` ("Runtime lints") gives `deny` as the default of `MINT2102`, says `warn` lets the read through and reports a destroyed object once, and `mint explain MINT2102` shows the three-line shape as its example. Table, documents and behaviour say the same. There is no mismatch to list. What the paste does show is listed under Deferred: the default (`deny`) was not seen in Studio; at `warn` the entry does not name the place of use; and the entry does not explain itself to someone who has not read the catalog, which is what happened here.
+
+**Other things read from the paste.**
+
+- `-  Server - Explain:350` after the last frame of each report is not written by Mint. Line 350 of `runtime/Explain.luau` is the call that prints a report (`print(text)` in `Explain.caught`, where `print` is the `warn` it was given). It reads as Studio naming the script and line that called `warn`. A reading, not checked.
+- The traceback in Studio has a third frame, `Scheduler:166` with no function name. Line 166 of `runtime/Scheduler.luau` is the function connected to the RunService event. The Lune sample in `docs/LANGUAGE.md` has two frames.
+- S68 counted `lines=8` in debug and `lines=7` in release; S67 counted 1 in both. `lines` is the number of Output entries the probe received between two of its markers. The checks passed and S69 found each message once. What the other entries were is not known: the result line does not list them and the paste does not show them.
+
+**Checks.** `python3 scripts/zed_check.py` in the build sandbox: "16 Zed checks passed; 4 did NOT run". The `docs` check is one of the 16. The four that did not run are `generated` (needs the parser generator) and `compiler`, `sitting-trace`, `sitting-state` (need the `mint` binary): the sandbox was set up anew after M6 and has no Rust toolchain, and none of the four reads a document. The CI job "Zed extension" builds `mint`, installs the generator and runs all 20 on the pushed head. No full gate and no cargo test was run, because only documents changed (`docs/PROGRESS.md`, `docs/STUDIO_TODO.md`, `docs/LANGUAGE.md`, `docs/MINT_ROUND9_PLAN.md`, `README.md`, `examples/explain/README.md`). The last full gate is the owner's, on `4cf37bb`.
+
+### After Round 9, not started (backlog)
+
+Recorded at the owner's request when Round 9 closed. Nothing of it exists and nothing was started.
+
+- **(a) Audit the three other sites with the invariant text of the replica-write panic.** M4 fixed a panic in `check_replica_writes` on a body that is not Luau. The same text, `resolved body already parsed`, is in `crates/mint-core/src/body/reactive.rs` line 151 and in `body/replication.rs` line 254 (`explicit_marks_for_roots`) and line 361 (`collect`). `collect_for_root` (line 375) also still has it, for its remaining caller in `codegen.rs`; the M4 fix gave the check a twin that returns nothing instead. The M4 note says these are reached only after the body has been parsed; that was read, and none was tested with a body that does not parse.
+- **(b) Release prints nothing for two kinds of error.** An error in a `@remote` handler (counted in `Net.stats()`, recorded design, D067) and an error in a `Net.Violation` listener (dropped in both modes), M0.2. Decide later whether that stays.
+- **(c) The two intermittent tests fixed in M6 rest on simulated controls only** (a delayed log reader, a clock stuck at 0). If `lsp_session` or `vertical_slice` fails again in that way, investigate; do not rerun and move on.
+- **(d) Round 8 leftovers.** Z17 way 2 with `zed-sitting.py hints off` has not been run again in Zed. The memory of `mint lsp` and of luau-lsp has not been measured.
+- **(e) `mint lsp` on a project of 1,000 classes is not live** (the Round 6 numbers).
+- **(f) A live `rojo serve` recipe may now be possible.** Studio runs through Vinegar on the same Linux machine as the build, so a sitting could sync instead of building place files. Not verified, not written, not part of pull request 12.
+
+## Round 9 Deferred / simplified
+
+- **M0 had no full gate of its own.** M0 changed documents and added one fixture directory that nothing referenced yet; `python3 scripts/zed_check.py` was run (20 checks pass after `update-docs`, because the new `.mint` file changes the corpus counts in `docs/ZED.md`). The first full gate of the round is the one at the end of M1.
+- **The examples are not made strict (M1).** Under `typeStrict = true`, `examples/arena` reports 8 type errors in `src/PlayerPositions.mint` and `src/ClientEffect.mint` (listed in the M1 note). They are real strict-mode findings in example code. Fixing them changes example sources that the snapshot manifest, the arena goldens and the Studio probes are built on, which is outside this round; the examples keep `typeStrict` off, and the key is documented as opt-in.
+- **`MINT1216` is lexical (M1).** It does not follow calls and does not look at field initializers or aliases; a read in a method that only runs after readiness is reported. Certainty `possible` says so. A flow-sensitive version would need the call graph of the client code, which Mint does not build.
+- **Row 3 of the nil table stays uncaught statically (M1).** A `has` field used after `Destroy` has a non-optional type by design; no lint was added because Mint cannot know from declarations when `Destroy` has run. The debug runtime check (R2) remains the only report.
+- **Three of the gates failed, so M2 and M3 did not each have a green gate of their own.** The gate on the M2 commit (`cdf6e12`) failed in `check-r8-arena.sh` (the facts statement indexed a `_G` that the arena stand-in does not have). The gate on the M3 commit (`ba324d1`) failed in `check-pool.sh` (a fixture loader did not know the new `Explain` module). The first gate on the M4 commit (`dd3a639`) failed in the Zed document check (the counts in `docs/ZED.md` were stale after four new `.mint` files). Each cause was fixed in the next commit and is described in the note of that milestone. M2.6, M3.5 and the M4 boxes were ticked by the first gate that passed, which ran on a later commit. The plan asked for one gate per milestone; what was delivered is one green gate over M2 to M5 together.
+- **Not every error is explained (M3).** A report appears only where Mint already caught the error: scheduler handlers, start phases, System startup and shutdown, `@remote` handlers, `@bind` views. `_init`, field initializers, `_ready`, signal handlers, service events, timers, `_destroy` and cleanup tasks are not caught and print what the engine prints. Wrapping them would change when and in which thread an error surfaces, which M0.2 measured and the plan did not ask for. `docs/LANGUAGE.md` lists both sets.
+- **Possible causes come from a fixed set of facts (M2).** Optional fields, `cast`, `getById`, `FindFirst...`, replicated System fields, fields without an initial value, pooled classes, optional or untyped parameters. A nil that comes from anywhere else gets "no hints". Two causes from the first draft were removed because no test could make them occur (M2 note).
+- **Four runtime lints are tested only as written (M4).** `MINT2105`, `MINT2110`, `MINT2111` and `MINT2112` use the same call as the ten that are tested at every level; no test sets a level for them. Reaching them needs a client that reads before readiness, a System that never finishes starting, a shutdown that times out and a missing folder under a real `WaitForChild`.
+- **Runtime lint levels reach generated code by rewriting text (M4, D164).** Two reports are written by the code generator and rewritten afterwards per level. The match is exact (`then warn("<message><identifier>")`); the alternative, passing the levels through the generator, touches about a dozen call sites and was not done.
+- **The mutation controls of M4 were run by hand.** Ten mutations of the runtime were each caught by a test; they are listed in the M4 note and are not kept as a script, so nothing reruns them.
+- **A compiler panic older than this round was fixed, and its three sibling sites were not audited (M4).** The mutation test found a panic in the replica-write check on a body that is not Luau. That call site now reports the syntax error. The same invariant text exists in three other functions that are called after the body has been parsed; they were left as they are.
+- **The Studio sitting covers a part of the round (M5).** The owner ran it after M6 and all eight probes passed in both files (R9 M7). In Studio: `MINT2001`, `MINT2101` at `deny`, `MINT2102` at `warn`, facts in `_G`, the cost of a frame handler, all on a server. Not seen in Studio: `MINT2002` to `MINT2006`, the other twelve runtime lints, the other levels of the two that ran, anything on a client. Every statement about those in Studio is still unverified.
+- **Three of the eight Studio questions of M0.5 are not asked in the sitting, and two only in part (M5).** M0.5 said each would become a probe or a paste-back line. Questions 1, 3 and 7 did, and 2 and 6 in part (one message text; the scheduler but not the remote handler). Questions 4, 5 and 8 (errors Mint does not catch, errors Mint raises again, the engine's own texts) did not: they are about what the engine prints for errors that Round 9 does not touch, and each needs its own way to break the place. `docs/STUDIO_TODO.md` has the table.
+- **All timings are from Lune on the build sandbox (M2, M3, M5).** 2 CPUs, other jobs running. They are given to compare debug with release on one machine, not as figures for a game. The one Studio figure is S70 of the owner's sitting (209 ns in debug, 79 ns in release, one run each).
+- **A test that failed now and then is fixed, but only by reasoning and two controls.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once in M3 and once in CI in M6; a second pair of tests failed once on Windows in M6. Both causes and fixes are in the R9 M6 note. Neither failure could be made to happen on demand without changing the test, so "fixed" rests on the controls described there, not on a failure rate measured before and after. The Windows fix was never run on Windows except by CI.
+- **`MINT2102` at `warn` does not say where the object was used (found in the sitting, R9 M7).** Evidence: the owner's paste shows `[MINT2102] use after Destroy`, `Mint instance created`, `ServerScriptService.ExplainProbe:419`. Line 419 is where the object was created; the reads are on lines 425 and 428 and appear nowhere. At `deny` the error is raised at the reading line (`error(raised, 3)` in `runtime/Object.luau`), so the place of use is in the error; at `warn` only the creation traceback is printed. The text also does not say that the lines after the first are a creation traceback: the owner could not tell what they were. Table, documents and behaviour agree with each other (R9 M7 note), so this is a gap in the message, not a mismatch. Not changed: no code in this pull request.
+- **`MINT2102` at its default, `deny`, was not seen in Studio.** The example lowers it to `warn`. The raise at `deny` was seen in Studio for `MINT2101` only (S72).
+- **S68 counted 8 Output entries in debug and 7 in release, and the other entries are unknown (R9 M7).** S67 counted 1. The probe passed and each message was found once. The probe does not print what else arrived in that window, so this cannot be answered from the result.
+- **The release Output of the sitting was not pasted.** The release results rest on the probe's own result lines.
+- **`typeStrict`, `MINT1216` and the possible causes were not tried on a real game.** The owner has none yet. They were tried on the examples and fixtures only.
+
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
 **Resume point:** Round 8 closed. The owner ran the Round 8 sitting (Z11 to Z18) on Zed 1.30.2; all eight items passed, Z17 way 2 in part: one of its two starts is unexplained ("R8 M8" below). The follow-up to that sitting is under "R8 M7"; "R8 M8" corrects its record with documents only, in a pull request of its own after pull request 10. Pull request 10 is merged into `main` with a merge commit (never a squash or rebase: `zed/extension.toml` names the grammar by commit); if you read this on `main`, that merge has happened. Anything new starts from `main` on a new branch with a new pull request. Round 9 is in the backlog below ("Round 9, not started") and must not be started without the owner. What was left out is under "Round 8 Deferred / simplified".
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
+
 
 ## R8 M0 Spike
 - [x] M0.1 luau-lsp 1.70.1: the raw `initialize` answer; what it offers for completion, signature help, inlay hints; the settings that control hints.

@@ -278,6 +278,8 @@ function Mint.setStartupTrace(enabled: boolean)
     startupTrace = enabled
 end
 
+-- Runtime lints: see the note above the same line in `Object.luau`.
+local lint: (code: string, default: string, message: string) -> string? = function(_code, default, message) if default == "deny" then return message end; warn(message); return nil end -- [mint:lint-hook]
 local function trace(message: string)
     if startupTrace then print("[mint startup] " .. message) end
 end
@@ -296,8 +298,23 @@ function Mint.waitForRoot(service: Instance, name: string, timeout: number): boo
         trace("found " .. name)
         return true
     end
-    warn("Mint bootstrap: " .. name .. " did not appear within " .. tostring(timeout) .. "s; requires through it will fail")
+    local raised = lint("MINT2112", "warn", "Mint bootstrap: " .. name .. " did not appear within " .. tostring(timeout) .. "s; requires through it will fail")
+    if raised then error(raised, 0) end
     return false
+end
+
+-- Reports an error this module caught: true when a report was printed. This
+-- line is the release form and reports nothing; a debug build replaces it by
+-- a require of `Mint/Explain` (Round 9 M3, D163).
+local caught: (print: (string) -> (), code: string, what: string, message: any, traceback: string?) -> boolean = function() return false end -- [mint:explain-hook]
+
+-- Startup and shutdown callbacks run under `xpcall` so a report can carry the
+-- traceback of the raise. `raisedAt` is read right after the `xpcall` that set
+-- it returns, with no yield between.
+local raisedAt = ""
+local function capture(message: any): any
+    raisedAt = debug.traceback(nil, 2)
+    return message
 end
 
 -- System startup layers come from the compiler's dependency graph. Every
@@ -313,10 +330,10 @@ function Mint.runSystemLayers(layers: {{SystemStartupHandler}}, warnSeconds: num
             pending += 1
             running[entry.name] = true
             task.spawn(function()
-                local ok, message = (pcall :: any)(entry.run)
+                local ok, message = (xpcall :: any)(entry.run, capture)
                 running[entry.name] = nil
                 pending -= 1
-                if not ok then
+                if not ok and not caught(warn, "MINT2003", "Mint System startup: " .. entry.name .. " raised an error", message, raisedAt) then
                     warn("Mint System startup " .. entry.name .. ": " .. tostring(message))
                 end
             end)
@@ -328,7 +345,8 @@ function Mint.runSystemLayers(layers: {{SystemStartupHandler}}, warnSeconds: num
                 local names: {string} = {}
                 for name in running do table.insert(names, name) end
                 table.sort(names)
-                warn("Mint System startup still running: " .. table.concat(names, ", "))
+                local raised = lint("MINT2110", "warn", "Mint System startup still running: " .. table.concat(names, ", "))
+                if raised then error(raised, 0) end
                 warned = true
             end
             task.wait()
@@ -343,7 +361,8 @@ function Mint.runSystemShutdown(layers: {{SystemStartupHandler}}, timeout: numbe
     local deadline = time() + (timeout or 25)
     for index = #layers, 1, -1 do
         if time() >= deadline then
-            warn("Mint System shutdown timed out before all layers started")
+            local raised = lint("MINT2111", "warn", "Mint System shutdown timed out before all layers started")
+            if raised then error(raised, 0) end
             return false
         end
         local pending = 0
@@ -352,10 +371,10 @@ function Mint.runSystemShutdown(layers: {{SystemStartupHandler}}, timeout: numbe
             pending += 1
             running[entry.name] = true
             task.spawn(function()
-                local ok, message = (pcall :: any)(entry.run)
+                local ok, message = (xpcall :: any)(entry.run, capture)
                 running[entry.name] = nil
                 pending -= 1
-                if not ok then
+                if not ok and not caught(warn, "MINT2004", "Mint System shutdown: " .. entry.name .. " raised an error", message, raisedAt) then
                     warn("Mint System shutdown " .. entry.name .. ": " .. tostring(message))
                 end
             end)
@@ -365,7 +384,8 @@ function Mint.runSystemShutdown(layers: {{SystemStartupHandler}}, timeout: numbe
                 local names: {string} = {}
                 for name in running do table.insert(names, name) end
                 table.sort(names)
-                warn("Mint System shutdown timed out waiting for: " .. table.concat(names, ", "))
+                local raised = lint("MINT2111", "warn", "Mint System shutdown timed out waiting for: " .. table.concat(names, ", "))
+                if raised then error(raised, 0) end
                 return false
             end
             task.wait()
@@ -414,7 +434,7 @@ function Mint.runPhases(warnSeconds: number, systemLayers: {{SystemStartupHandle
             running[entry.name] = true
             trace(phase .. " handler start " .. entry.name)
             task.spawn(function()
-                local ok, message = (pcall :: any)(entry.run)
+                local ok, message = (xpcall :: any)(entry.run, capture)
                 pending -= 1
                 running[entry.name] = nil
                 if ok then
@@ -422,7 +442,9 @@ function Mint.runPhases(warnSeconds: number, systemLayers: {{SystemStartupHandle
                 else
                     failed = true
                     trace(phase .. " handler ERROR " .. entry.name .. ": " .. tostring(message))
-                    warn("Mint " .. phase .. " handler " .. entry.name .. ": " .. tostring(message))
+                    if not caught(warn, "MINT2002", "Mint " .. phase .. " handler " .. entry.name .. " raised an error", message, raisedAt) then
+                        warn("Mint " .. phase .. " handler " .. entry.name .. ": " .. tostring(message))
+                    end
                 end
             end)
         end
@@ -435,12 +457,13 @@ function Mint.runPhases(warnSeconds: number, systemLayers: {{SystemStartupHandle
                     if running[entry.name] then table.insert(names, entry.name) end
                 end
                 table.sort(names)
-                warn(string.format(
+                local raised = lint("MINT2109", "warn", string.format(
                     "Mint startup phase %s is still running after %.2fs (waiting on: %s)",
                     phase,
                     os.clock() - start,
                     table.concat(names, ", ")
                 ))
+                if raised then error(raised, 0) end
                 warned = true
             end
             task.wait()

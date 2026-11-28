@@ -35,4 +35,6 @@ function Child.cast(obj: any): Child?
     return nil
 end
 type ChildClass = { new: (start: number) -> Child, is: (obj: any) -> boolean, cast: (obj: any) -> Child?, Destroy: (self: Child) -> (), HasTag: (self: Child, tag: string) -> boolean, _init: (self: Child, start: number) -> (), Twice: (x: number) -> number, Move: (self: Child, amount: number) -> number, Health: (self: Child) -> number, AddDefault: (self: Child, value: number?) -> () }
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Child",file="src/Child.mint",side="shared",lines=13,parent="Base",fields={bonus=""},methods={{"Move","5","7"},{"Health","8","10"},{"AddDefault","11","13"}}} end end
 return Child :: ChildClass

@@ -29,6 +29,9 @@ cargo test -j2 -p mint-cli --test zed_snippets -- --ignored
 # stand-in (`lsp_body`).
 cargo test -j2 -p mint-cli --test lsp_body_real -- --ignored
 cargo test -j2 -p mint-cli --test lsp_hints_real -- --ignored
+# `typeStrict = true` through `mint check` and `mint lsp` with the real luau-lsp
+# (Round 9 M1). CI runs the argument handover against the stand-in.
+cargo test -j2 -p mint-cli --test type_strict_real -- --ignored
 after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 [[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }
 bash scripts/check-slice.sh
@@ -36,6 +39,10 @@ bash scripts/check-snapshot.sh
 bash scripts/check-rojo-probe.sh
 bash scripts/check-rojo-project.sh
 bash scripts/check-lifecycle.sh
+# Round 9 M2: runtime explain reports on built code in Lune; release carries none of it.
+bash scripts/check-r9-errors.sh
+bash scripts/check-r9-entry.sh
+bash scripts/check-r9-lints.sh
 bash scripts/check-signals.sh
 bash scripts/check-scheduler.sh
 bash scripts/check-r3-static-scheduler.sh
@@ -79,6 +86,7 @@ bash scripts/check-r6-measure.sh
 bash scripts/check-r7-narrowing.sh
 bash scripts/check-r8-arena.sh
 bash scripts/check-r9-arena-probe.sh
+bash scripts/check-r9-studio.sh
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
 # The probe's synchronisation, including the negative control that proves a fixed

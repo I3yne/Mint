@@ -26,4 +26,6 @@ function Final.cast(obj: any): Final?
     return nil
 end
 type FinalClass = { new: () -> Final, is: (obj: any) -> boolean, cast: (obj: any) -> Final?, Destroy: (self: Final) -> (), HasTag: (self: Final, tag: string) -> boolean }
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Final",file="src/Final.mint",side="server",lines=6,parent=nil,fields={},methods={{"Shutdown","3","6"}}} end end
 return Final :: FinalClass

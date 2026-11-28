@@ -59,13 +59,15 @@ impl Level {
     }
 }
 
-/// When a lint can be reported. `runtime` is reserved for a later round.
+/// When a lint can be reported. A `runtime` lint is detected by the runtime
+/// while the game runs; the build writes its level into the debug output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Stage {
     Save,
     Compile,
     PostCompile,
+    Runtime,
 }
 
 impl Stage {
@@ -74,6 +76,7 @@ impl Stage {
             Stage::Save => "save",
             Stage::Compile => "compile",
             Stage::PostCompile => "post-compile",
+            Stage::Runtime => "runtime",
         }
     }
 }
@@ -262,6 +265,104 @@ impl Settings {
     }
 }
 
+/// The body of the Luau table a debug build writes into `Mint/Explain`: the
+/// level of every runtime lint under `settings`, in code order.
+pub fn runtime_levels(settings: &Settings) -> String {
+    lints()
+        .iter()
+        .filter(|lint| lint.stage == Stage::Runtime)
+        .map(|lint| format!("{} = \"{}\"", lint.code, settings.level(lint).0.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Two runtime lints are detected by generated code, not by a runtime module:
+/// a second `Destroy` on a pooled object (`MINT2101`) and a reactive field
+/// written from its own `Changed` handler (`MINT2103`). The code generator
+/// writes the statement that reports each as a plain `warn`; this gives that
+/// statement the level `settings` asks for, in the text of one debug class
+/// module. `allow` removes the statement, `warn` adds the code to the message,
+/// `deny` and `forbid` turn it into an `error`. No line is added or removed.
+pub fn apply_generated_levels(
+    output: &str,
+    offsets: &[usize],
+    settings: &Settings,
+) -> (String, Vec<usize>) {
+    let level = |code: &str| find(code).map_or(Level::Warn, |lint| settings.level(lint).0);
+    let (output, offsets) = rewrite_call(
+        output,
+        offsets,
+        " then warn(\"double Destroy on pooled ",
+        "MINT2101",
+        level("MINT2101"),
+        2,
+    );
+    rewrite_call(
+        &output,
+        &offsets,
+        " then warn(\"Mint: suppressed reentrant ",
+        "MINT2103",
+        level("MINT2103"),
+        1,
+    )
+}
+
+/// Rewrite every `<lead>NAME")` of `text`, where `lead` ends in the start of a
+/// string literal and NAME is an identifier. `offsets` has the source offset
+/// of each byte of `text`; the rewritten bytes take the offset of the first
+/// byte they replace.
+fn rewrite_call(
+    text: &str,
+    offsets: &[usize],
+    lead: &str,
+    code: &str,
+    level: Level,
+    depth: u8,
+) -> (String, Vec<usize>) {
+    const KEEP: &str = " then ";
+    let message = lead.split_once('"').map_or("", |(_, message)| message);
+    let mut out = String::with_capacity(text.len() + 64);
+    let mut mapped = Vec::with_capacity(offsets.len() + 64);
+    let offset_at = |byte: usize| offsets.get(byte).or(offsets.last()).copied().unwrap_or(0);
+    let mut from = 0;
+    while let Some(found) = text[from..].find(lead) {
+        let at = from + found;
+        let name_start = at + lead.len();
+        let name = text[name_start..]
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+            .count();
+        let end = name_start + name + 2;
+        if name == 0 || !text[name_start + name..].starts_with("\")") {
+            out.push_str(&text[from..name_start]);
+            mapped.extend((from..name_start).map(offset_at));
+            from = name_start;
+            continue;
+        }
+        out.push_str(&text[from..at]);
+        mapped.extend((from..at).map(offset_at));
+        let name = &text[name_start..name_start + name];
+        let call = match level {
+            Level::Allow => String::new(),
+            Level::Warn => format!("warn(\"[{code}] {message}{name}\")"),
+            Level::Deny | Level::Forbid => {
+                format!("error(\"[{code}] {message}{name}\", {depth})")
+            }
+        };
+        let replacement = format!("{KEEP}{call}");
+        mapped.extend(std::iter::repeat_n(offset_at(at), replacement.len()));
+        out.push_str(&replacement);
+        from = end;
+    }
+    out.push_str(&text[from..]);
+    if !offsets.is_empty() {
+        mapped.extend((from..text.len()).map(offset_at));
+    } else {
+        mapped.clear();
+    }
+    (out, mapped)
+}
+
 /// Every name a `lint.` key or an inline `allow` may use.
 fn targets() -> impl Iterator<Item = &'static str> {
     categories()
@@ -384,6 +485,19 @@ pub fn directives(
         let (code, category) = if categories().contains_key(target) {
             (None, Some(target.to_owned()))
         } else if let Some(lint) = find(target) {
+            if lint.stage == Stage::Runtime {
+                // Reported while the game runs: there is no source line that
+                // a comment could cover.
+                fail(
+                    "MINT0005",
+                    format!(
+                        "`{}` is a runtime lint; an inline `mint:allow` cannot apply to it",
+                        lint.name
+                    ),
+                    format!("set `lint.{} = allow` in mint.config", lint.name),
+                );
+                continue;
+            }
             (Some(lint.code.clone()), None)
         } else {
             let (code, message, fix) = unknown("lint or lint category", target, targets());
@@ -618,9 +732,11 @@ mod tests {
         let relaxed = settings(&[("lints", "relaxed")]);
         let strict = settings(&[("lints", "strict")]);
         for lint in lints() {
+            // A preset never changes a lint Mint is only fairly sure about,
+            // which is every runtime lint: those keep their own default.
             let expected = match certainty(lint) {
                 Certainty::Definite => (Level::Warn, Level::Deny),
-                Certainty::Probable => (Level::Warn, Level::Warn),
+                Certainty::Probable => (lint.default, lint.default),
                 Certainty::Possible => (Level::Allow, Level::Warn),
             };
             assert_eq!(
@@ -809,5 +925,210 @@ end
                 assert!(allow.code.is_some() != allow.category.is_some());
             }
         }
+    }
+
+    fn runtime_lints() -> Vec<&'static Lint> {
+        lints()
+            .iter()
+            .filter(|lint| lint.stage == Stage::Runtime)
+            .collect()
+    }
+
+    #[test]
+    fn the_runtime_levels_table_lists_every_runtime_lint_at_its_effective_level() {
+        let default = runtime_levels(&Settings::default());
+        for lint in runtime_lints() {
+            assert!(
+                default.contains(&format!("{} = \"{}\"", lint.code, lint.default.as_str())),
+                "{}",
+                lint.code
+            );
+        }
+        assert_eq!(default.matches(" = ").count(), runtime_lints().len());
+        assert!(!default.contains("MINT1214"));
+        // One lint by name, a category, and `forbid` on a category that a
+        // more specific line may not lower.
+        let table = runtime_levels(&settings(&[
+            ("lint.use-after-destroy", "warn"),
+            ("lint.network", "allow"),
+            ("lint.remote-violation", "deny"),
+        ]));
+        assert!(table.contains("MINT2102 = \"warn\""));
+        assert!(table.contains("MINT2104 = \"allow\""));
+        assert!(table.contains("MINT2113 = \"deny\""));
+        let forbidden = settings(&[
+            ("lint.lifecycle", "forbid"),
+            ("lint.slow-startup-phase", "allow"),
+        ]);
+        assert!(runtime_levels(&forbidden).contains("MINT2109 = \"forbid\""));
+        assert_eq!(forbidden.forbid_conflicts().len(), 1);
+        // A preset leaves the runtime lints where they are.
+        for preset in ["relaxed", "strict"] {
+            assert_eq!(runtime_levels(&settings(&[("lints", preset)])), default);
+        }
+    }
+
+    /// Every `lint("CODE", "default", ...)` call in a runtime module names a
+    /// runtime lint and repeats its default from the registry (the default is
+    /// what a release build and a test that loads the module as it is use),
+    /// and every runtime lint has a call or is one of the two that generated
+    /// code reports.
+    #[test]
+    fn runtime_modules_name_registered_lints_with_their_defaults() {
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, module) in [
+            ("Object", include_str!("../../../runtime/Object.luau")),
+            (
+                "Replication",
+                include_str!("../../../runtime/Replication.luau"),
+            ),
+            ("Mint", include_str!("../../../runtime/Mint.luau")),
+            ("Net", include_str!("../../../runtime/Net.luau")),
+        ] {
+            let flat: String = module
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .replace("lint( \"MINT", "lint(\"MINT");
+            let mut rest = flat.as_str();
+            let mut calls = 0;
+            while let Some(at) = rest.find("lint(\"MINT") {
+                let quote = at + rest[at..].find('"').unwrap();
+                let code = &rest[quote + 1..quote + 9];
+                let after = &rest[quote + 10..];
+                let default = after
+                    .trim_start_matches([',', ' '])
+                    .trim_start_matches('"')
+                    .split('"')
+                    .next()
+                    .unwrap();
+                let lint = find(code).unwrap_or_else(|| panic!("{name}: {code} is not a lint"));
+                assert_eq!(lint.stage, Stage::Runtime, "{name}: {code}");
+                assert_eq!(lint.default.as_str(), default, "{name}: {code}");
+                seen.insert(code.to_owned());
+                calls += 1;
+                rest = &rest[quote + 9..];
+            }
+            assert!(calls > 0, "{name}");
+            // Nothing prints one of these messages past the hook.
+            for text in [
+                "use after Destroy",
+                "unknown replication",
+                "before onReady",
+                "read-only",
+                "desync: ",
+                "still running",
+                "timed out",
+                "did not appear",
+                "never arrived",
+                "[mint net] %s from",
+            ] {
+                for line in module.lines().filter(|line| line.contains(text)) {
+                    let line = line.trim_start();
+                    assert!(
+                        !line.starts_with("warn(") && !line.starts_with("error("),
+                        "{name}: {line}"
+                    );
+                }
+            }
+        }
+        seen.extend(["MINT2101".to_owned(), "MINT2103".to_owned()]);
+        let registered: std::collections::BTreeSet<String> = runtime_lints()
+            .iter()
+            .map(|lint| lint.code.clone())
+            .collect();
+        assert_eq!(seen, registered);
+    }
+
+    #[test]
+    fn generated_reports_take_the_level_of_their_lint() {
+        let pooled = "    if rawget(self, \"__destroyed\") then\n        if Bullet.__debug then warn(\"double Destroy on pooled Bullet\") end\n        return\n    end\n";
+        let reactive = "self.hp = 1; if self.hp ~= old then if rawget(self :: any, \"__reactive_hp\") then warn(\"Mint: suppressed reentrant HpChanged\") else self.HpChanged:Fire(self.hp, old) end end end\n";
+        let text = format!("{pooled}{reactive}{reactive}");
+        let offsets: Vec<usize> = (0..text.len()).collect();
+        let run =
+            |lines: &[(&str, &str)]| apply_generated_levels(&text, &offsets, &settings(lines));
+
+        let (warned, map) = run(&[]);
+        assert!(warned.contains(
+            "if Bullet.__debug then warn(\"[MINT2101] double Destroy on pooled Bullet\") end\n"
+        ));
+        assert_eq!(
+            warned
+                .matches("then warn(\"[MINT2103] Mint: suppressed reentrant HpChanged\") else self.HpChanged:Fire")
+                .count(),
+            2
+        );
+        assert_eq!(map.len(), warned.len());
+
+        let (allowed, map) = run(&[
+            ("lint.double-destroy-pooled", "allow"),
+            ("lint.MINT2103", "allow"),
+        ]);
+        assert!(allowed.contains("if Bullet.__debug then  end\n"));
+        assert!(allowed.contains("\"__reactive_hp\") then  else self.HpChanged:Fire"));
+        assert!(!allowed.contains("warn(") && !allowed.contains("MINT21"));
+        assert_eq!(map.len(), allowed.len());
+
+        for level in ["deny", "forbid"] {
+            let (denied, map) = run(&[("lint.memory", level), ("lint.lifecycle", level)]);
+            assert!(denied.contains(
+                "if Bullet.__debug then error(\"[MINT2101] double Destroy on pooled Bullet\", 2) end\n"
+            ));
+            assert_eq!(
+                denied
+                    .matches(
+                        "then error(\"[MINT2103] Mint: suppressed reentrant HpChanged\", 1) else"
+                    )
+                    .count(),
+                2
+            );
+            assert!(!denied.contains("warn("));
+            assert_eq!(map.len(), denied.len());
+        }
+
+        // No line is added or removed, the text around a report is kept byte
+        // for byte, and every byte that was not rewritten keeps its offset.
+        for output in [&warned, &allowed] {
+            assert_eq!(output.lines().count(), text.lines().count());
+        }
+        let tail = "self.HpChanged:Fire(self.hp, old) end end end\n";
+        let (at_old, at_new) = (text.rfind(tail).unwrap(), warned.rfind(tail).unwrap());
+        let (_, map) = run(&[]);
+        assert_eq!(map[at_new], offsets[at_old]);
+        assert_eq!(map[0], 0);
+
+        // Text that only looks like a report is left alone: a message that is
+        // not followed by a name and the end of the call.
+        let other = "if x then warn(\"double Destroy on pooled \" .. name) end\nif y then warn(\"Mint: suppressed reentrant \") end\n";
+        let offsets: Vec<usize> = (0..other.len()).collect();
+        let (same, map) =
+            apply_generated_levels(other, &offsets, &settings(&[("lint.memory", "deny")]));
+        assert_eq!(same, other);
+        assert_eq!(map, offsets);
+    }
+
+    #[test]
+    fn an_inline_allow_cannot_name_a_runtime_lint() {
+        let (allows, errors) = read(
+            "class A\nvar a = 1 -- mint:allow(use-after-destroy, \"the owner is gone\")\nend\n",
+            &[],
+        );
+        assert!(allows.is_empty());
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].code, "MINT0005");
+        assert!(
+            errors[0]
+                .message
+                .contains("`use-after-destroy` is a runtime lint")
+        );
+        assert!(errors[0].obeys_honesty_rule());
+        // A category that has runtime lints may still be named: the comment
+        // covers the compile-time lints of the category on that line.
+        let (allows, errors) = read(
+            "class A\nvar a = 1 -- mint:allow(network, \"checked by hand\")\nend\n",
+            &[],
+        );
+        assert!(errors.is_empty() && allows.len() == 1);
     }
 }

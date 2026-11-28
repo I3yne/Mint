@@ -276,6 +276,41 @@ fn while_mint_reports_an_error_the_last_findings_do_not_point_at_moved_lines() {
     assert_eq!(stage.client.shutdown(), 0);
 }
 
+/// `typeStrict = true` (D161): `luau-lsp lsp` is started with a base
+/// `.luaurc` that says strict, written next to the sourcemap.
+#[test]
+fn type_strict_starts_luau_lsp_with_a_base_luaurc() {
+    let base_of = |stage: &Stage| {
+        let sent = fake_log(&stage.log);
+        let lsp: Vec<&Value> = sent
+            .iter()
+            .filter(|entry| entry["argv"][0] == "lsp")
+            .collect();
+        assert_eq!(lsp.len(), 1, "one luau-lsp process: {sent:#?}");
+        let argv: Vec<String> = lsp[0]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|argument| argument.as_str().unwrap().to_owned())
+            .collect();
+        argv.iter()
+            .position(|argument| argument == "--base-luaurc")
+            .map(|at| std::path::PathBuf::from(&argv[at + 1]))
+    };
+    let mut on = stage_with("luau-strict", "typeStrict = true\n", &[], json!({}), HERO);
+    let base = base_of(&on).expect("--base-luaurc and a path");
+    assert_eq!(base, on.project.0.join(".mint/lsp/strict.luaurc"));
+    let parsed: Value =
+        serde_json::from_str(&std::fs::read_to_string(&base).expect("the file exists")).unwrap();
+    assert_eq!(parsed, json!({"languageMode": "strict"}));
+    assert_eq!(on.client.shutdown(), 0);
+    // Negative control: without the key there is no such argument and no file.
+    let mut off = stage("luau-not-strict", HERO);
+    assert_eq!(base_of(&off), None);
+    assert!(!off.project.0.join(".mint/lsp/strict.luaurc").exists());
+    assert_eq!(off.client.shutdown(), 0);
+}
+
 #[test]
 fn flags_and_settings_from_mint_config_reach_luau_lsp() {
     let mut stage = stage_with(

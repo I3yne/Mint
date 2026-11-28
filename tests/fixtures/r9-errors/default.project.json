@@ -1,0 +1,9 @@
+{
+  "name": "MintMappingTest",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": { "SharedContent": { "$path": "out/shared" } },
+    "ServerScriptService": { "ServerCode": { "$path": "out/server" } },
+    "StarterPlayer": { "StarterPlayerScripts": { "ClientCode": { "$path": "out/client" } } }
+  }
+}

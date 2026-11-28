@@ -9,7 +9,7 @@ end
 Pooled.__pool = __mint_Pool.new(1)
 function Pooled.Destroy(self: any)
     if rawget(self, "__destroyed") then
-        if Pooled.__debug then warn("double Destroy on pooled Pooled") end
+        if Pooled.__debug then warn("[MINT2101] double Destroy on pooled Pooled") end
         return
     end
     local __thread = rawget(self, "__mintReadyThread")
@@ -68,4 +68,6 @@ function Pooled.cast(obj: any): Pooled?
     return nil
 end
 type PooledClass = { new: () -> Pooled, is: (obj: any) -> boolean, cast: (obj: any) -> Pooled?, Destroy: (self: Pooled) -> (), HasTag: (self: Pooled, tag: string) -> boolean, _destroy: (self: Pooled) -> (), Add: (self: Pooled, item: string, count: number?) -> number }
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Pooled",file="src/Pooled.mint",side="shared",lines=7,parent=nil,fields={inventory=""},methods={{"_destroy","5","7"}}} end end
 return Pooled :: PooledClass

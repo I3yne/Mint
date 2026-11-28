@@ -7,7 +7,7 @@ function __component.__phase_0()
     print("inner phase")
 end
 function __component.Hit(self: any)
-    do local __mint_old = self.hp; self.hp -= 1; if self.hp ~= __mint_old then if rawget(self :: any, "__reactive_hp") then warn("Mint: suppressed reentrant HpChanged") else self.HpChanged:Fire(self.hp, __mint_old) end end end
+    do local __mint_old = self.hp; self.hp -= 1; if self.hp ~= __mint_old then if rawget(self :: any, "__reactive_hp") then warn("[MINT2103] Mint: suppressed reentrant HpChanged") else self.HpChanged:Fire(self.hp, __mint_old) end end end
 end
 function __component.Explode(self: any)
     error("component traceback probe")
@@ -39,4 +39,6 @@ __component.__methods = { Hit = __component.Hit, Explode = __component.Explode, 
 __component.__init = __component._init
 __component.__ready = __component._ready
 __component.__destroy = __component._destroy
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Inner",file="src/Inner.mint",side="shared",lines=26,parent=nil,fields={hp=""},methods={{"PreStartup","6","8"},{"Hit","9","11"},{"Explode","12","14"},{"Heartbeat","15","17","a","dt",""},{"_init","18","20"},{"_ready","21","23"},{"_destroy","24","26"}}} end end
 return __component

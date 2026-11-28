@@ -30,6 +30,8 @@ end
 
 Roblox Studio verification was performed in Rounds 1–3: Round 1 S01–S24 (S25 remains unverified), replication probes S26–S38, and the recorded Round 2/3 probe sessions; exact passes, failures and limitations are listed in [STUDIO_TODO.md](docs/STUDIO_TODO.md). Round 4 owner data: Windows Studio 0.745.0.7451137, debug with two clients then release with one. S57, S52, S54 and S54-SHUTDOWN passed. Initial S51 (`replicas=1 views=3`), S58I (`views=1`) and S58 (`views=41`) failed due to all-bound-view counting; task A fixed the counts, but those probes were not rerun. Release S58 reported idle 5.016 ms, loaded 5.079 ms (ratio 1.013), server 805 frames / 5.10 ms average / 155.94 ops/s / 6237 estimated bytes/s / 159.59 flush µs/s, client apply 495 µs/s. This was a short, one-machine run of 40 synthetic enemies, not a performance budget. Human play showed Lobby→Playing→Lost within seconds (bounded no-shot loss by design); a quick restart was rate-limited as configured. Remaining Round 4 Studio recipe is optional and UNRUN by owner decision.
 
+Round 9 owner data: Studio 0.748.0.7481526 through Vinegar on Linux, server only, Run mode. The probes S65 to S72 of [examples/explain](examples/explain) passed in a debug build and in a release build: the `MINT2001` report of a frame handler, `MINT2101` at `deny`, `MINT2102` at `warn`, and the cost of a frame handler (209 ns per object per frame in debug, 79 ns in release, one run each). The other run-time reports and runtime lints of Round 9, and everything on a client, are verified in Lune only.
+
 Everything else in Round 3 and Round 4 is verified headlessly only, including arena match logic and S61–S64; these checks do not establish Studio, live-network or human-play behavior. Never verified in Studio: server kick; a Shutdown handler longer than `shutdownTimeout`; `Destroying` on disconnect; LocalScript cleanup on destroy; S25, S49 or S50; same-player rejoin (Studio creates a new Player for each added client). A reported late joiner seeing only its own player objects remains unresolved; the headless test does not confirm that observation.
 
 ## Install
@@ -90,7 +92,9 @@ mint explain <code>
 mint --version
 ```
 
-`mint check` builds first and then analyzes the output, mapping diagnostics back to the `.mint` line and column. `mint map` resolves a runtime traceback from generated Luau back to source, and `mint explain MINT0311` prints the long form of any diagnostic code. `mint schema` is the editor interface; `--stdin --tolerant` let an editor ask about a buffer that is still being typed (see the extension README).
+`mint check` builds first and then analyzes the output, mapping diagnostics back to the `.mint` line and column. `mint map` resolves a runtime traceback from generated Luau back to source, and `mint explain MINT0311` prints the long form of any diagnostic code. `mint schema` is the editor interface; `--stdin --tolerant` let an editor ask about a buffer that is still being typed (see the extension README). `mint lints` lists every lint with its level in the project; lints of stage `runtime` are conditions the Mint runtime detects while the game runs (an object used after `Destroy`, a client write to replicated state, a start phase that does not finish), and their level from `mint.config` is applied in debug builds: `allow` is silent, `warn` prints `[MINT21xx] message`, `deny` raises it. See "Runtime lints" in [docs/LANGUAGE.md](docs/LANGUAGE.md).
+
+In a debug build, an error raised in a callback that Mint runs (a frame handler, a start phase, a System's startup or shutdown, a `@remote` handler, a bound view) is printed as a report with a `MINT2xxx` code, the `.mint` line, the VM's message and the possible causes Mint can see in that method; see "Errors at run time" in [docs/LANGUAGE.md](docs/LANGUAGE.md). A release build prints the plain message as before.
 
 ## Editor support
 
@@ -122,7 +126,7 @@ Four keys deserve a decision rather than a default. All are documented in [LANGU
 | `clientWaitForChild` | `false` | Makes client requires use `:WaitForChild` chains. Off is the Studio-verified default because the analyzer cannot resolve those chains statically (D008). Turn it on when replication safety matters more. |
 | `registry` | `eager` | `eager` requires all classes at startup; `lazy` requires on first `__index`. |
 
-`mode`, `defaultSide`, `bootstrap`, `tagsStrict`, `tags`, `startupWarnSeconds`, `analyzer`, `definitions`, `plugins` and `allowFakeVendor` are covered in the language reference.
+`mode`, `defaultSide`, `bootstrap`, `tagsStrict`, `tags`, `startupWarnSeconds`, `analyzer`, `definitions`, `typeStrict`, `plugins` and `allowFakeVendor` are covered in the language reference.
 
 ## Pinned tool versions
 
@@ -151,6 +155,8 @@ Four keys deserve a decision rather than a default. All are documented in [LANGU
 | [STUDIO_TODO.md](docs/STUDIO_TODO.md) | Studio/VS Code verification queue and its results |
 
 Runnable projects: [examples/basic](examples/basic), [examples/combat](examples/combat) and [examples/shop](examples/shop), which is a two-class networked game built on `@remote`.
+
+[examples/explain](examples/explain) is not a game. It is the Studio probe place for the run-time reports of debug builds; one of its classes fails on purpose, so `mint check` reports one error there.
 
 ## Repository layout
 

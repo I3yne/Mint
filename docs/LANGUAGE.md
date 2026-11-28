@@ -354,7 +354,8 @@ write form *is* a compile error (`MINT1207`), so the silent cases are only the o
 no scan can reach.
 
 On a client, `Enemy` is the generated facade and its surface is the replica type:
-`Enemy.onEach(fn)`, `Enemy.getAll()`, `Enemy.getById(id)`, `Enemy.count()`, the
+`Enemy.onEach(fn)`, `Enemy.getAll()`, `Enemy.getById(id)` (an `EnemyReplica?`: there
+may be no replica with that id, and strict mode reports an unchecked use), `Enemy.count()`, the
 `Enemy.Added`/`Enemy.Removed` signals, and on each replica `Id`, the replicated fields
 (read-only), one `<Field>Changed(new, old)` per field, and `Destroyed`. There is no
 `Enemy.new()` and no server method: those are `MINT1010`. A replica's fields are set
@@ -415,7 +416,8 @@ join snapshot completes. `onReady` calls a late subscriber immediately. All fiel
 signals and readiness methods exist at require time. Before readiness, literal and
 shared enum defaults are available; other initializers yield `nil` even when their
 field is typed non-nil. Wait for `onReady` before relying on a value. Debug warns
-once per field for an early read. Initial Create does not fire `Changed`; subsequent
+once per field for an early read, and the compiler warns where it can see one
+(`MINT1216`, see "Nil safety"). Initial Create does not fire `Changed`; subsequent
 changes fire `(new, old)` in wire order. Singleton IDs occupy the reserved range
 `2^32 + classKey`; instances use IDs below that range. IR version 3 carries
 `singleton` and `singletonId` and matches the runtime spec version.
@@ -431,6 +433,142 @@ Neither the server nor another client sees the local write. No `getAll`, `new` o
 trusted and table values are sent in full. Debug and release paths are tested in
 Lune; actual Studio network timing remains a Studio verification.
 
+## Nil safety
+
+Mint has no type checker of its own (D123). `mint check` and the editor run luau-lsp on the generated Luau and map what it finds back to `.mint` lines. How much it finds depends on the mode of each file:
+
+- A file whose first line is `--!strict` is checked in strict mode; `--!nonstrict` and `--!nocheck` are passed through the same way.
+- A file without a mode comment is checked in **nonstrict** mode, where an unannotated local is `any` and most nil mistakes are not reported.
+- `typeStrict = true` in `mint.config` checks every file without a mode comment in strict mode. Mint only forwards the setting (a base `.luaurc` given to luau-lsp); it changes what is reported and nothing that is generated. Default `false`. `mint init` projects already have a strict `out/.luaurc`.
+
+What is reported, measured with luau-lsp 1.70.1 (old solver, and the new one with `analyzerFlags = LuauSolverV2=true`):
+
+| Nil source | Nonstrict | Strict | Report |
+|---|---|---|---|
+| `Enemy.cast(v)` used unchecked | no | yes | `Value of type 'Enemy?' could be nil` |
+| Optional field (`var target: Part? = nil`) used unchecked | old solver only | yes | `Value of type 'Part?' could be nil` |
+| Client: `Enemy.getById(id)` used unchecked | no | yes | `Value of type 'EnemyReplica?' could be nil` |
+| `part:FindFirstChild("x")` used unchecked | no | yes | `Value of type 'Instance?' could be nil` |
+| `workspace:FindFirstChild("x")` used unchecked | no | new solver only | the old solver types it `any` |
+| Optional signal parameter used unchecked; `Fire(nil)` for a non-optional parameter | old solver only | yes | `Value of type 'Part?' could be nil`; `Expected this to be 'number', but got 'nil'` |
+| Client: replicated System field read before the System is ready | Mint: `MINT1216` | Mint: `MINT1216` | luau-lsp reports nothing; see below |
+| `has` field used after `Destroy` | no | no | nothing static; a debug build reports `use after Destroy` when it happens |
+
+What strict mode cannot do: it does not make a declared non-optional type optional (the last two rows), and it reports nothing about a value of type `any`, which includes everything that comes from a parameter without a type.
+
+**`MINT1216`, `replicated-read-before-ready`.** On a client, a `@replicated var` of a System whose initial value is not a literal or a member of a shared enum is `nil` until the System is ready, although its type does not say so (see "Replicated Systems"). Mint warns where client or shared code reads such a field outside these forms:
+
+```luau
+ScoreBoard.onReady(function()
+    print(ScoreBoard.startedAt)          -- inside an onReady callback
+end)
+if ScoreBoard.isReady() then ... end     -- inside the then block
+if not ScoreBoard.isReady() then return end
+print(ScoreBoard.startedAt)              -- after an early return (or break, continue)
+while not ScoreBoard.isReady() do task.wait() end
+print(ScoreBoard.startedAt)              -- after a loop that waits (also repeat ... until)
+```
+
+The rule looks at the text of one body. It does not follow calls: a read in a method that only runs after readiness is reported too, which is why the warning says "possible", lists both possibilities and offers no fix. Not looked at: field initializers, and reads through an alias such as `local board = ScoreBoard`. A field with an optional type, or with a literal or shared enum default, is never reported. Level and inline allow work as for every lint ([LINTS.md](LINTS.md)).
+
+## Errors at run time (debug builds)
+
+Some nil values are only found when the game runs. In a debug build, when a callback that Mint runs raises an error and Mint catches it, Mint prints a report in place of the plain message:
+
+```
+[MINT2001] Mint scheduler: a Heartbeat handler of Ticker raised an error
+  where: src/Ticker.mint:7, in Ticker.Heartbeat
+  error: out/shared/Ticker:7: attempt to index nil with 'ticks'
+  possible causes (Mint cannot tell which applies; check each):
+    - field `target` is declared `Ticker?` and is read on line 7; `ticks` is a member of that class
+  traceback:
+    out/shared/Ticker:7 function __on_Heartbeat_0
+    out/shared/Mint/Scheduler:83 function dispatch
+```
+
+(From a Lune run of `tests/fixtures/r9-entry`. In Studio the text before the line number is the path of the module in the DataModel, for example `ServerScriptService.ServerCode.ProbeTicker:11`, and the whole report is one orange entry in Output with its indentation kept. This was seen in the owner's Round 9 sitting for `MINT2001`, a frame handler on a server; `docs/STUDIO_TODO.md` quotes the Output. The reports `MINT2002` to `MINT2006` have not been seen in Studio.)
+
+- `where` is the `.mint` file, line and method. Generated Luau keeps the line numbers of the source.
+- `error` is the message of the Luau VM, unchanged and printed once.
+- `possible causes` are facts about that method which the compiler recorded: an optional field read there, `<Class>.cast(...)` or `<Class>.getById(...)` called there, a `FindFirst...` call, a replicated System field that is nil before readiness, a field without an initial value, a field of a pooled class, a parameter that is optional, untyped or `any`. Mint does not know which one applies, or whether any does, and it gives no fix. When the message is one Mint has no pattern for (an `error("...")` of the game's own, for example), or the method has nothing recorded, the report says `hints: none; Mint has no hints for this error`.
+- `traceback` is the stack at the raise.
+
+Where it applies:
+
+| Code | Callback | What Mint does after catching the error |
+|---|---|---|
+| `MINT2001` | a handler of a scheduled engine event (`on Heartbeat` and the like), in a class or a System | the other objects and handlers still run; the handler runs again on the next event, so the report repeats |
+| `MINT2002` | `on PreStartup`, `on Startup`, `on PostStartup` | the other handlers and the later phases still run |
+| `MINT2003` | the startup of a System | the other Systems of the layer and the later layers still start, also the ones that depend on it |
+| `MINT2004` | the shutdown of a System | the other Systems still shut down |
+| `MINT2005` | a `@remote` handler | the call ends; a request returns nil; `Net.stats()` counts it |
+| `MINT2006` | the constructor or `Destroy` of a `@bind` view | that replica has no view; other replicas are not affected |
+
+`mint explain MINT2001` prints the entry of a code.
+
+Where it does not apply. Mint does not catch these, so the engine prints them as it always has, and no report appears:
+
+- `_init`, field initializers and `_ready`;
+- handlers of signals (`on Enemy.Died`), of service events and of timers;
+- `_destroy` and cleanup tasks;
+- a `Changed` handler of a reactive field, the attach of a `@component`, and the cleanup of a System: Mint catches these to restore its own state and raises the error again unchanged;
+- any function called from code that Mint does not start, such as a Script of the game that calls a class method.
+
+A release build has none of this: no `Mint/Explain` module, no recorded facts, and the same one-line messages as before (`Mint scheduler: <message>`, `Mint Startup handler <name>: <message>`, and so on; a `@remote` handler that raises prints nothing in release). An error is never swallowed in either mode: if building the report fails, Mint prints the plain message.
+
+Cost in a debug build, measured in Lune (`scripts/bench-explain.sh`): about 15 KB for `Mint/Explain` once per project and a few hundred bytes per class; nothing per call of a method; a frame handler is called under `xpcall` instead of `pcall`. The report itself is built only when an error is caught. The figures are in `docs/PROGRESS.md` ("R9 M2 note", "R9 M3 note"). In Studio, one run on the owner's machine with 2000 objects: 209 ns per object per frame in a debug build, 79 ns in a release build ("R9 M7 note").
+
+## Runtime lints
+
+Some mistakes in how a program uses Mint can only be seen while the game runs: an object used after `Destroy`, a client that writes replicated state, a start phase that never finishes. The Mint runtime detects fourteen such conditions. Each is a lint of stage `runtime`: it has a code, a name, a category and a level, and `mint lints` lists it with the others.
+
+```
+lint.use-after-destroy = warn      -- one lint, by name or by code (lint.MINT2102)
+lint.network = deny                -- a whole category, compile-time and runtime lints alike
+```
+
+The level is written into a **debug** build when it is built, and the runtime acts on it when the condition occurs:
+
+| Level | In a debug build |
+|---|---|
+| `allow` | nothing is printed |
+| `warn` | one line in the Output: the code, then the message, for example `[MINT2101] double Destroy on pooled Bullet` |
+| `deny` | the same text is raised as an error, in the code Mint was running when it saw the condition (the table below says where that is) |
+| `forbid` | as `deny`; and a `lint.<name>` line that lowers it is a build error (`MINT0007`) |
+
+A **release** build does not read the levels. It behaves as it did before these conditions had codes, which the last column gives.
+
+| Code | Name | Default | What happened | With `deny`, the error is raised | Release build |
+|---|---|---|---|---|---|
+| `MINT2101` | `double-destroy-pooled` | warn | `Destroy` on a pooled object that is already destroyed | in the caller of the second `Destroy` | silent; the second call does nothing |
+| `MINT2102` | `use-after-destroy` | deny | a field of an unpooled object read or written after `Destroy` | at the line that reads or writes | no check; the fields stay readable and writable |
+| `MINT2103` | `reentrant-changed` | warn | a `Changed` handler of a reactive field writes that field; the value is stored and the nested signal is not fired | at the write inside the handler. The handler stops there; it runs in the thread of its signal, so the first writer goes on | silent; the nested signal is not fired |
+| `MINT2104` | `replication-desync` | warn | the server audit finds a `@replicated` field that changed without an instrumented write | out of the audit pass; the rest of that pass is skipped | no audit |
+| `MINT2105` | `early-replicated-read` | warn | a client reads a `@replicated` System field before the System is ready | in the code that read the field | no check |
+| `MINT2106` | `replica-write` | deny | a client assigns a field of a replica or a `@replicated` System field | at the assignment | no check; the local copy changes until the next update |
+| `MINT2107` | `unknown-replication-class` | warn | a client receives an object of a class it has no description for | while the batch is applied; the rest of the batch is not applied | the object is skipped silently |
+| `MINT2108` | `unknown-replication-op` | warn | a replication batch has an operation code this build does not know | while the batch is read; the batch is dropped either way | the rest of the batch is dropped silently |
+| `MINT2109` | `slow-startup-phase` | warn | a start phase runs longer than `startupWarnSeconds` | out of the start sequence: the bootstrap script stops and the later phases do not run | prints the message, without the code |
+| `MINT2110` | `slow-system-startup` | warn | Systems of one layer are still starting after `startupWarnSeconds` | out of the start sequence, as above | prints the message, without the code |
+| `MINT2111` | `system-shutdown-timeout` | warn | System shutdown did not finish within its time limit | out of the shutdown, which has given up at that point anyway | prints the message, without the code |
+| `MINT2112` | `bootstrap-root-missing` | warn | a folder the bootstrap waits for did not appear | out of `Mint.waitForRoot`: the bootstrap script stops | prints the message, without the code |
+| `MINT2113` | `remote-violation` | warn | a remote call was rejected (rate limit, invalid arguments) | in the handler of that call, after the `Net.Violation` listeners ran; the call is rejected either way | prints nothing; `Net.Violation` fires |
+| `MINT2114` | `remote-never-arrived` | warn | a client handler waited for its remote and it never appeared | in the thread that waited; nothing else changes | the handler is not connected; prints nothing |
+
+For `MINT2105`, `MINT2110`, `MINT2111` and `MINT2112` the `deny` column is read from the runtime source. No test sets a level for these four; the other ten are tested at every level.
+
+What the levels do not do:
+
+- `deny` does not fail a build. The condition does not exist until the game runs.
+- With `allow` and `warn`, the two checks that exist only to report (`MINT2102`, `MINT2106`) let the read or write through, so the program behaves as in a release build. `warn` reports a destroyed object once, not at every use.
+- An inline `-- mint:allow(...)` cannot name a runtime lint (`MINT0005`): there is no source line for it to cover. Set the level in `mint.config`.
+- The presets `relaxed` and `strict` do not change a runtime lint.
+- The two messages the generated client bootstrap prints while it waits for `ReplicatedStorage` have no level: they are printed before any Mint module can be loaded.
+
+The message after the code is the text Mint printed before Round 9. `mint explain MINT2104` gives the possible causes of a code; Mint does not know which applies, so it gives no fix.
+
+Verified in Lune: `MINT2101`, `MINT2102`, `MINT2103` and `MINT2109` at every level on code built by `mint`; `MINT2104`, `MINT2106`, `MINT2107`, `MINT2108` and `MINT2113` at every level, and `MINT2114` at `allow` and `warn`, against the runtime module with stand-in services. `MINT2105`, `MINT2110`, `MINT2111` and `MINT2112` go through the same call and are tested only for the message they print as written. Seen in Studio (the owner's Round 9 sitting, a server in Run mode): `MINT2101` at `deny`, raised at the caller, and `MINT2102` at `warn`, one orange entry for two reads. No other runtime lint and no other level has been seen in Studio.
+
 ## Configuration and diagnostics
 
-`mint.config` uses `key = value`, comma-separated lists and `--` comments. Paths (`src`, `out`, `project`, `cache`), mode, default side, registry behavior, bootstrap, tag policy, analyzer, definitions and plugins are configured there; `mint init` writes defaults. `clientWaitForChild`, `useReadModifier` and `nativeScheduler` are opt-in. **Leave `useReadModifier = false`:** it emits Luau's `read` property modifier, which Studio's analyzer rejects with `read keyword is illegal here` (only luau-lsp's new solver accepts it). `clientWaitForChild = false` is the Studio-verified default; turning it on makes client requires use `:WaitForChild` chains. `nativeScheduler = true` emits `--!native` on the generated Scheduler module only (D051): Studio measured ~17–26% faster release dispatch and ~13% in debug, but it is off by default because the gain is modest, shrinks at 50k instances, and native code costs extra compile time per platform. Turn it on when profiling shows scheduler dispatch is hot. Warnings normally do not fail; use `--deny-warnings` to make them errors. See [ERRORS.md](ERRORS.md) and `mint explain CODE` for fixes. See [DECISIONS.md](DECISIONS.md) for supported limits and upstream vendor warnings.
+`mint.config` uses `key = value`, comma-separated lists and `--` comments. Paths (`src`, `out`, `project`, `cache`), mode, default side, registry behavior, bootstrap, tag policy, analyzer, definitions, `typeStrict` (see "Nil safety") and plugins are configured there; `mint init` writes defaults. `clientWaitForChild`, `useReadModifier` and `nativeScheduler` are opt-in. **Leave `useReadModifier = false`:** it emits Luau's `read` property modifier, which Studio's analyzer rejects with `read keyword is illegal here` (only luau-lsp's new solver accepts it). `clientWaitForChild = false` is the Studio-verified default; turning it on makes client requires use `:WaitForChild` chains. `nativeScheduler = true` emits `--!native` on the generated Scheduler module only (D051): Studio measured ~17–26% faster release dispatch and ~13% in debug, but it is off by default because the gain is modest, shrinks at 50k instances, and native code costs extra compile time per platform. Turn it on when profiling shows scheduler dispatch is hot. Warnings normally do not fail; use `--deny-warnings` to make them errors. See [ERRORS.md](ERRORS.md) and `mint explain CODE` for fixes. See [DECISIONS.md](DECISIONS.md) for supported limits and upstream vendor warnings.

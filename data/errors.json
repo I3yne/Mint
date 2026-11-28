@@ -42,7 +42,7 @@
   {
     "code": "MINT0005",
     "title": "Unknown lint, lint category, level or preset",
-    "explanation": "A `lint.<name> = <level>` line in mint.config, a `lints = <preset>` line, or an inline `-- mint:allow(<name>, \"reason\")` comment names something Mint does not know. An unknown name is an error rather than ignored, so that a misspelled setting cannot silently leave a check on or off.",
+    "explanation": "A `lint.<name> = <level>` line in mint.config, a `lints = <preset>` line, or an inline `-- mint:allow(<name>, \"reason\")` comment names something Mint does not know. An unknown name is an error rather than ignored, so that a misspelled setting cannot silently leave a check on or off. An inline comment that names a runtime lint is the same error: a runtime lint is reported while the game runs, so there is no source line for the comment to cover; its level is set in mint.config.",
     "certainty": "definite",
     "reason": "Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.",
     "applicability": "maybe_incorrect",
@@ -864,6 +864,19 @@
     "example": "@replicated(rate = 20, chunk = 5)"
   },
   {
+    "code": "MINT1216",
+    "title": "Replicated System field may be read before the System is ready",
+    "explanation": "Nil-safety Warning: client code reads a field of a replicated System outside the forms Mint recognises as waiting for readiness. Until the System is ready on that client, the field is nil there: its initial value is not a literal or a member of a shared enum, so Mint cannot copy it into the client facade. The declared type does not allow nil, so luau-lsp reports nothing.",
+    "certainty": "possible",
+    "reason": "Mint knows from the declaration that the field is nil on a client before readiness. It does not follow calls, so it cannot tell whether this line runs before or after readiness.",
+    "applicability": "none",
+    "causes": [
+      "this line can run before the System is ready on the client; the field is then nil, and the first use of the value fails or carries the nil on",
+      "this line runs only after readiness, for example in a method called from an onReady callback; the field then has its value and nothing is wrong"
+    ],
+    "example": "-- server\n@replicated var startedAt: number = os.time()\n\n-- client\non Startup()\n    print(ScoreBoard.startedAt + 1)"
+  },
+  {
     "code": "MINT1301",
     "title": "Component is a reserved base name",
     "explanation": "Component is reserved as the compile-time composition base and cannot be a project className.",
@@ -1107,6 +1120,293 @@
     "applicability": "maybe_incorrect",
     "fix": "Use @bind with one replicated class on an unpooled client Object; _init takes no parameters and target is reserved.",
     "example": "@client\n@bind(Enemy)\nclassName EnemyView"
+  },
+  {
+    "code": "MINT2001",
+    "title": "A frame handler raised an error",
+    "explanation": "Run time, debug builds only. A handler that the Mint scheduler runs on an engine event (`on Heartbeat`, `on RenderStepped` and the other scheduled events) raised an error. Mint caught it: the other objects and handlers of that event still ran, and the handler runs again on the next event, so the report repeats for as long as the error does. The report gives the `.mint` line, the message of the Luau VM unchanged, the possible causes Mint can see in that method, and the traceback of the raise. A release build has no report: it prints one-line messages that start with `Mint scheduler:` and carry the VM's message.",
+    "certainty": "probable",
+    "reason": "The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method",
+      "the handler ran on an object in a state the code does not expect, for example after another handler cleared a field",
+      "the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it"
+    ],
+    "example": "[MINT2001] Mint scheduler: a Heartbeat handler of Ticker raised an error\n  where: src/Ticker.mint:7, in Ticker.Heartbeat\n  error: out/shared/Ticker:7: attempt to index nil with 'ticks'\n  possible causes (Mint cannot tell which applies; check each):\n    - field `target` is declared `Ticker?` and is read on line 7; `ticks` is a member of that class\n  traceback:\n    out/shared/Ticker:7 function __on_Heartbeat_0\n    out/shared/Mint/Scheduler:83 function dispatch"
+  },
+  {
+    "code": "MINT2002",
+    "title": "A start phase handler raised an error",
+    "explanation": "Run time, debug builds only. An `on PreStartup`, `on Startup` or `on PostStartup` handler raised an error. Mint caught it: the other handlers of the phase still ran, the later phases ran, and startup completed. Whatever the handler would have done after the failing line did not happen. A release build has no report: it prints `Mint <phase> handler <name>: <message>`.",
+    "certainty": "probable",
+    "reason": "The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method",
+      "the handler reads something that another class or System sets in a later phase, or in its own handler of the same phase",
+      "the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it"
+    ],
+    "example": "[MINT2002] Mint Startup handler Starter raised an error\n  where: src/Starter.mint:5, in Starter.Count\n  error: out/shared/Starter:5: attempt to get length of a nil value\n  possible causes (Mint cannot tell which applies; check each):\n    - parameter `items` of `Count` is declared `{number}?`\n  traceback:\n    out/shared/Starter:5 function Count\n    out/shared/Starter:9 function __on_Startup_0"
+  },
+  {
+    "code": "MINT2003",
+    "title": "The startup of a System raised an error",
+    "explanation": "Run time, debug builds only. The startup callback of a System raised an error. Mint caught it: the other Systems of the same dependency layer still ran, and the layers after it started, including Systems that depend on the one that failed. A release build has no report: it prints `Mint System startup <System>: <message>`.",
+    "certainty": "probable",
+    "reason": "The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method",
+      "the System reads a field of another System it does not declare a dependency on, so that System has not started yet",
+      "the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it"
+    ],
+    "example": "[MINT2003] Mint System startup: Waves raised an error\n  (then the same lines as in MINT2001: where, error, possible causes or `hints: none`, traceback)"
+  },
+  {
+    "code": "MINT2004",
+    "title": "The shutdown of a System raised an error",
+    "explanation": "Run time, debug builds only. The shutdown callback of a System raised an error. Mint caught it: the other Systems of the layer still shut down, and the layers after it followed. A release build has no report: it prints `Mint System shutdown <System>: <message>`.",
+    "certainty": "probable",
+    "reason": "The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method",
+      "the System uses something that is already gone when the server closes, for example an Instance the engine destroyed first",
+      "the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it"
+    ],
+    "example": "[MINT2004] Mint System shutdown: Waves raised an error\n  (then the same lines as in MINT2001: where, error, possible causes or `hints: none`, traceback)"
+  },
+  {
+    "code": "MINT2005",
+    "title": "A remote handler raised an error",
+    "explanation": "Run time, debug builds only. The handler of a `@remote` function raised an error, on the server or on a client. Mint caught it: the call ended there, a request returns nil to its caller, the error is counted in `Net.stats()`, and the next call runs the handler again. The arguments had already passed the generated validation, so their types are the declared ones. A release build prints nothing for a handler that raised (decision D067); the count in `Net.stats()` is the release signal.",
+    "certainty": "probable",
+    "reason": "The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method",
+      "an argument is valid for its declared type and still not what the handler assumes, for example an id of an object that no longer exists",
+      "the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it"
+    ],
+    "example": "[MINT2005] [mint net] the handler of Shop.Buy raised an error\n  (then the same lines as in MINT2001: where, error, possible causes or `hints: none`, traceback)"
+  },
+  {
+    "code": "MINT2006",
+    "title": "A bound view raised an error in its constructor or in Destroy",
+    "explanation": "Run time, debug builds only. A view class bound to a replicated class with `@bind` raised an error while Mint created its view for a replica, or while Mint destroyed the view after the replica was removed. Mint caught it. After a failed constructor there is no view for that replica; after a failed Destroy the view is dropped anyway and whatever its Destroy had not yet cleaned up stays. Other replicas are not affected. A release build has no report: it prints `Mint binding constructor failed: <message>` or `Mint binding destroy failed: <message>`.",
+    "certainty": "probable",
+    "reason": "The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method",
+      "the view reads a replicated field of its replica that has no value yet on this client",
+      "the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it"
+    ],
+    "example": "[MINT2006] Mint binding: the constructor of a EnemyView raised an error\n  (then the same lines as in MINT2001: where, error, possible causes or `hints: none`, traceback)"
+  },
+  {
+    "code": "MINT2101",
+    "title": "Destroy called twice on a pooled object",
+    "explanation": "Run time. `Destroy` was called on an object of a `pooled` class that was already destroyed. The second call does nothing. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build is silent and the second call does nothing.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "two owners both destroy the object, for example a System and the object's own timer",
+      "a reference was kept after the first `Destroy`, and the pool may already have handed the object out again to someone else"
+    ],
+    "example": "[MINT2101] double Destroy on pooled Bullet"
+  },
+  {
+    "code": "MINT2102",
+    "title": "Object used after Destroy",
+    "explanation": "Run time. A field of an object was read or written after its `Destroy`, on a class that is not pooled. The message carries the traceback of where the object was created. With `allow` or `warn` a read gives the value the object had when it was destroyed and a write is kept on the dead object, as in a release build; `warn` reports each object once. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `deny`. A release build has no check: the fields of a destroyed object stay readable and writable.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a reference to the object is still held somewhere after its owner destroyed it, for example in a table or in a closure of a connection",
+      "a callback that was already scheduled (a timer, a deferred signal) ran after the object was destroyed"
+    ],
+    "example": "[MINT2102] use after Destroy\nMint instance created\n<traceback of Enemy.new>"
+  },
+  {
+    "code": "MINT2103",
+    "title": "Reactive field written from its own Changed handler",
+    "explanation": "Run time. While the `Changed` handler of a reactive field was running, the same field was written again. The value is stored; the nested `Changed` signal is not fired, so that the handler does not call itself without end. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error at the write inside the handler; the handler stops there, and because a handler runs in the thread of its signal, the first writer goes on. The default is `warn`. A release build suppresses the nested signal silently.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "the handler clamps or corrects the value it was told about by assigning the field again",
+      "the handler calls a method that writes the field as a side effect"
+    ],
+    "example": "[MINT2103] Mint: suppressed reentrant HpChanged"
+  },
+  {
+    "code": "MINT2104",
+    "title": "Replicated field changed without instrumentation",
+    "explanation": "Run time. The server-side audit found that a `@replicated` field has a value that differs from the last one sent, and no instrumented write marked it as changed. Clients did not receive the change. The audit then adopts the value, so each class and field is reported once. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build does not run the audit.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "the field was written through an alias (`local e = enemy; e.hp = 0` in plain Luau that Mint does not compile) or with `rawset`",
+      "a table held in the field was changed in place; Mint sees assignments to the field, not changes inside its value"
+    ],
+    "example": "[MINT2104] desync: Enemy.hp changed without instrumentation (write via alias or another class?)"
+  },
+  {
+    "code": "MINT2105",
+    "title": "Replicated System field read before the System is ready",
+    "explanation": "Run time. On a client, a `@replicated` field of a System was read before the first snapshot of that System arrived. The read returns the declared literal default, or nil when the field has none. Reported once per field. This is the run-time twin of the compile-time lint `MINT1216`. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build does not check.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "the read is in `on Startup` or in other code that runs before the server's snapshot arrives",
+      "the read is in a handler that can fire before readiness, for example an input handler"
+    ],
+    "example": "[MINT2105] Mint: reading replicated singleton ScoreBoard.startedAt before onReady"
+  },
+  {
+    "code": "MINT2106",
+    "title": "Client wrote a replicated field",
+    "explanation": "Run time. Client code assigned a field of a replica, or a `@replicated` field of a System facade. Replicated state is owned by the server: the assignment does not reach it, and the next update from the server overwrites it. With `allow` or `warn` the assignment changes the local copy, as in a release build. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `deny`. A release build has no check: the assignment changes the local copy until the server's next update.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "the code was meant to run on the server and runs on the client",
+      "the field holds view state that belongs in the client's own class, not in the replicated one"
+    ],
+    "example": "[MINT2106] replica fields are read-only (server authoritative): cannot assign hp on Enemy #12"
+  },
+  {
+    "code": "MINT2107",
+    "title": "Unknown replication class on the client",
+    "explanation": "Run time. A client received the creation of a replicated object whose class key it does not know, and skipped the object. Reported once per class key, with the classes the client does know. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build skips the object silently.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "the client's modules are from an older build than the server's",
+      "the replicated class is not required on the client, so its facade never registered"
+    ],
+    "example": "[MINT2107] Mint: unknown replication class key 7; skipping it. Known classes: Enemy(3), Bullet(4)"
+  },
+  {
+    "code": "MINT2108",
+    "title": "Unknown replication operation",
+    "explanation": "Run time. A replication batch contained an operation code that this build does not know. The length of an unknown operation cannot be known, so the rest of the batch is dropped. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build drops the rest of the batch silently.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "the client and the server run different builds of the replication runtime",
+      "the batch was not produced by Mint's replication, for example another script fired the same RemoteEvent"
+    ],
+    "example": "[MINT2108] Mint: unknown replication op 42"
+  },
+  {
+    "code": "MINT2109",
+    "title": "Start phase still running",
+    "explanation": "Run time. A start phase (`PreStartup`, `Startup`, `PostStartup`) has been running for longer than `startupWarnSeconds`. The message names the handlers that have not returned. Startup keeps waiting; the next phase starts only when they return. Reported once per phase. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build prints the same message; the level applies to debug builds only.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a handler waits for something that never arrives, for example `WaitForChild` without a timeout on an Instance that does not exist",
+      "a handler does long work on purpose (loading data); the phase is then slow, not stuck"
+    ],
+    "example": "[MINT2109] Mint startup phase Startup is still running after 10.00s (waiting on: DataSystem, Waves)"
+  },
+  {
+    "code": "MINT2110",
+    "title": "System startup still running",
+    "explanation": "Run time. The Systems of one dependency layer have been starting for longer than `startupWarnSeconds`. The message names the ones that have not returned; the Systems that depend on them wait. Reported once per layer. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build prints the same message; the level applies to debug builds only.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a System's startup waits for something that never arrives",
+      "a System's startup does long work on purpose"
+    ],
+    "example": "[MINT2110] Mint System startup still running: DataSystem"
+  },
+  {
+    "code": "MINT2111",
+    "title": "System shutdown timed out",
+    "explanation": "Run time. The shutdown of the Systems did not finish within the time limit (25 seconds unless the bootstrap passes another one). Mint stops waiting: the Systems named in the message were still shutting down, and the layers after them did not start to shut down. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build prints the same message; the level applies to debug builds only.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a System's shutdown yields for longer than the engine allows a closing server, for example a data store call that retries",
+      "a System's shutdown waits for something that is already gone"
+    ],
+    "example": "[MINT2111] Mint System shutdown timed out waiting for: DataSystem"
+  },
+  {
+    "code": "MINT2112",
+    "title": "Bootstrap folder did not appear",
+    "explanation": "Run time. `Mint.waitForRoot` waited for a folder of generated modules and it did not appear within the time limit. Requires through that folder fail afterwards. (The generated client bootstrap prints two messages of its own about `ReplicatedStorage` before any module can be loaded; those have no level.) In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build prints the same message; the level applies to debug builds only.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "the Rojo project file does not map the output folder to the place the bootstrap expects",
+      "the place was published or synced without the generated folder"
+    ],
+    "example": "[MINT2112] Mint bootstrap: SharedContent did not appear within 5s; requires through it will fail"
+  },
+  {
+    "code": "MINT2113",
+    "title": "Remote call rejected",
+    "explanation": "Run time. A call of a `@remote` was rejected before it reached the handler: the caller is over the rate limit, or the arguments fail the generated validation. Listeners of `Net.Violation` run in every build and at every level. The message is throttled per player and remote. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build prints nothing; `Net.Violation` still fires.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "a client sends more calls than the remote's `rate` allows, for example one per frame",
+      "the client and the server were built from different sources, so the argument shapes differ",
+      "a modified client sends arguments the game's own code never would"
+    ],
+    "example": "[MINT2113] [mint net] Shop.Buy from Player1: rate limit"
+  },
+  {
+    "code": "MINT2114",
+    "title": "Remote never arrived on the client",
+    "explanation": "Run time. A client class has a handler for a server-to-client `@remote`, and the RemoteEvent did not appear within the remote's timeout. The handler is not connected, so messages of that remote are lost on this client. In a debug build the level of the lint decides: `allow` prints nothing, `warn` prints the message, `deny` and `forbid` raise it as an error where Mint detected it. The default is `warn`. A release build does not connect the handler and prints nothing.",
+    "certainty": "probable",
+    "reason": "The condition is real: the runtime observed it. Why it happened is not known to Mint.",
+    "applicability": "none",
+    "stage": "runtime",
+    "causes": [
+      "the server never created the remote, because the class that declares it is not loaded on the server",
+      "the server created it later than the client's timeout"
+    ],
+    "example": "[MINT2114] [mint net] Hud.Show never arrived; handler not connected"
   },
   {
     "code": "MINT9001",

@@ -486,6 +486,44 @@ fn mutated_projects_never_panic() {
 
 /// Properties 2-4 over every real project: output re-parses, line counts and
 /// source maps stay inside the source, and a second build is a no-op.
+/// The reproducer of round 38 of the property above, as it was when the
+/// project list gained `r9-lints` in Round 9 and the fixed seed picked other
+/// mutations: a method header repeated inside a client class that reads a
+/// `@replicated` System. The search for writes to the replica parsed the body
+/// before anything had checked that it is Luau, and panicked.
+#[test]
+fn a_broken_body_in_a_class_that_reads_a_replicated_system_is_an_error_not_a_panic() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/r9-early-read");
+    let dir = scratch(&fixture);
+    let hud = dir.0.join("src/Hud.mint");
+    let source = fs::read_to_string(&hud).unwrap();
+    assert_eq!(source.matches("func Refresh()\n").count(), 1);
+    fs::write(
+        &hud,
+        source.replace("func Refresh()\n", "func Refresh()\nfunc Refresh()\n"),
+    )
+    .unwrap();
+    let outcome = match build(&dir.0) {
+        Ok(outcome) => outcome,
+        Err(payload) => panic!("the build panicked: {}", panic_text(payload)),
+    };
+    let Err(errors) = outcome else {
+        panic!("the build must fail");
+    };
+    let errors = errors.0;
+    assert!(
+        errors.iter().any(|error| error.file.ends_with("Hud.mint")),
+        "{:?}",
+        errors
+            .iter()
+            .map(|error| (&error.file, error.code))
+            .collect::<Vec<_>>()
+    );
+    // Negative control: the fixture as it is builds.
+    let clean = scratch(&fixture);
+    assert!(matches!(build(&clean.0), Ok(Ok(_))));
+}
+
 #[test]
 fn real_projects_reparse_keep_lines_and_rebuild_idempotently() {
     for project in projects() {

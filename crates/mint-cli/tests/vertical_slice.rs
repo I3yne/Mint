@@ -2,6 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 /// Read a text file with line endings normalised to LF.
@@ -40,16 +41,25 @@ fn expected_at(path: &Path, line: usize, column: usize) -> String {
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/slice")
 }
+/// Number of the next directory `temp` hands out in this process.
+static NEXT_TEMP: AtomicUsize = AtomicUsize::new(0);
+/// A fresh project directory for one test.
+///
+/// The tests of this file run in parallel in one process. The clock alone
+/// does not tell two of them apart: on Windows it advances in steps of 100 ns
+/// or more, and two tests that asked within one step got the same directory
+/// and overwrote each other's `Test.mint`. The counter does.
 fn temp() -> PathBuf {
     let p = mint_core::paths::canonical(&std::env::temp_dir())
         .unwrap()
         .join(format!(
-            "mint-test-{}-{}",
+            "mint-test-{}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .as_nanos(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
         ));
     fs::create_dir_all(p.join("src")).unwrap();
     fs::copy(

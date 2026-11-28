@@ -250,7 +250,7 @@ fn the_trace_can_go_to_stderr() {
     client.open(&typed, TYPED);
     client.settle();
     assert_eq!(client.shutdown(), 0);
-    let log = client.log();
+    let log = client.log_with("didOpen ");
     assert!(log.contains("mint lsp trace: "), "{log}");
     assert!(log.contains("didOpen "), "{log}");
 }
@@ -275,11 +275,8 @@ fn a_trace_file_that_cannot_be_opened_does_not_stop_the_server() {
         client.shown(&typed)
     );
     assert_eq!(client.shutdown(), 0);
-    assert!(
-        client.log().contains("cannot open the trace file"),
-        "{}",
-        client.log()
-    );
+    let log = client.log_with("cannot open the trace file");
+    assert!(log.contains("cannot open the trace file"), "{log}");
 }
 
 /// The line the server logs to the editor when it starts (`window/logMessage`).

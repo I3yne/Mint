@@ -25,4 +25,6 @@ function Defaults.cast(obj: any): Defaults?
     return nil
 end
 type DefaultsClass = { new: () -> Defaults, is: (obj: any) -> boolean, cast: (obj: any) -> Defaults?, Destroy: (self: Defaults) -> (), HasTag: (self: Defaults, tag: string) -> boolean, Set: (self: Defaults, value: boolean?) -> () }
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Defaults",file="src/Defaults.mint",side="shared",lines=6,parent=nil,fields={enabled=""},methods={{"Set","4","6"}}} end end
 return Defaults :: DefaultsClass

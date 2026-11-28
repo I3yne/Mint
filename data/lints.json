@@ -1,13 +1,13 @@
 {
   "categories": {
     "type": "Mint-only checks around types. Luau type checking itself is done by luau-lsp when `mint check` runs (D123); its findings are reported as `Luau.*` and are not lints.",
-    "memory": "Leaks and lifetime mistakes. No lint yet.",
+    "memory": "Leaks and lifetime mistakes.",
     "syntax": "Constructs that parse but are likely not what was meant. No lint yet.",
     "lifecycle": "Construction, readiness and teardown order.",
     "network": "Remotes and replication.",
     "performance": "Code on hot paths.",
     "compat": "Behaviour that differs between Roblox and Lune.",
-    "project": "Project layout and configuration. No lint yet."
+    "project": "Project layout and configuration."
   },
   "lints": [
     {
@@ -73,6 +73,126 @@
       "stage": "compile",
       "default": "warn",
       "rationale": "A per-class snapshot chunk size is accepted but has no effect; the project-wide setting applies."
+    },
+    {
+      "code": "MINT1216",
+      "name": "replicated-read-before-ready",
+      "category": "type",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "A replicated System field whose initial value is not a literal is nil on a client until the System is ready, although its type does not say so."
+    },
+    {
+      "code": "MINT2101",
+      "name": "double-destroy-pooled",
+      "category": "memory",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "`Destroy` was called on a pooled object that is already destroyed and back in its pool."
+    },
+    {
+      "code": "MINT2102",
+      "name": "use-after-destroy",
+      "category": "memory",
+      "stage": "runtime",
+      "default": "deny",
+      "rationale": "A field of an object was read or written after `Destroy`."
+    },
+    {
+      "code": "MINT2103",
+      "name": "reentrant-changed",
+      "category": "lifecycle",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "A `Changed` handler of a reactive field wrote the same field again; the nested notification was suppressed."
+    },
+    {
+      "code": "MINT2104",
+      "name": "replication-desync",
+      "category": "network",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "A replicated field changed on the server without the write that Mint instruments, so clients were not told."
+    },
+    {
+      "code": "MINT2105",
+      "name": "early-replicated-read",
+      "category": "network",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "Client code read a replicated System field before the System was ready; the value is the declared literal default, or nil."
+    },
+    {
+      "code": "MINT2106",
+      "name": "replica-write",
+      "category": "network",
+      "stage": "runtime",
+      "default": "deny",
+      "rationale": "Client code assigned a replicated field of a replica or of a replicated System; replicated state is changed on the server."
+    },
+    {
+      "code": "MINT2107",
+      "name": "unknown-replication-class",
+      "category": "network",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "A client received a replicated object of a class it has no description for and skipped it."
+    },
+    {
+      "code": "MINT2108",
+      "name": "unknown-replication-op",
+      "category": "network",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "A replication batch contained an operation code this build does not know; the rest of the batch was dropped."
+    },
+    {
+      "code": "MINT2109",
+      "name": "slow-startup-phase",
+      "category": "lifecycle",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "A start phase has run longer than `startupWarnSeconds`; the handlers still running are named."
+    },
+    {
+      "code": "MINT2110",
+      "name": "slow-system-startup",
+      "category": "lifecycle",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "Systems of one dependency layer are still starting after `startupWarnSeconds`."
+    },
+    {
+      "code": "MINT2111",
+      "name": "system-shutdown-timeout",
+      "category": "lifecycle",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "System shutdown did not finish within its time limit; the Systems still shutting down are named."
+    },
+    {
+      "code": "MINT2112",
+      "name": "bootstrap-root-missing",
+      "category": "project",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "A folder the bootstrap needs did not appear in time; requires through it will fail."
+    },
+    {
+      "code": "MINT2113",
+      "name": "remote-violation",
+      "category": "network",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "A remote call was rejected: over the rate limit, or with arguments that fail validation."
+    },
+    {
+      "code": "MINT2114",
+      "name": "remote-never-arrived",
+      "category": "network",
+      "stage": "runtime",
+      "default": "warn",
+      "rationale": "A client handler waited for its remote and it never appeared; the handler is not connected."
     }
   ]
 }

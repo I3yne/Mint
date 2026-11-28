@@ -858,16 +858,21 @@ pub(crate) fn annotation_args(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Tests run in parallel in one process and the clock can repeat (see
+    /// `temp` in `crates/mint-cli/tests/vertical_slice.rs`); the counter
+    /// keeps their directories apart.
+    static NEXT_TEMP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     fn temp() -> PathBuf {
         let path = crate::paths::canonical(&std::env::temp_dir())
             .unwrap()
             .join(format!(
-                "mint-plugin-test-{}-{}",
+                "mint-plugin-test-{}-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
-                    .as_nanos()
+                    .as_nanos(),
+                NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
         std::fs::create_dir_all(path.join("plugins")).unwrap();
         path

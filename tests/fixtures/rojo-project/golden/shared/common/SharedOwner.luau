@@ -22,4 +22,6 @@ function SharedOwner.cast(obj: any): SharedOwner?
     return nil
 end
 type SharedOwnerClass = { new: () -> SharedOwner, is: (obj: any) -> boolean, cast: (obj: any) -> SharedOwner?, Destroy: (self: SharedOwner) -> (), HasTag: (self: SharedOwner, tag: string) -> boolean }
+-- [mint:explain]
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="SharedOwner",file="src/common/SharedOwner.mint",side="shared",lines=3,parent=nil,fields={card=""},methods={}} end end
 return SharedOwner :: SharedOwnerClass

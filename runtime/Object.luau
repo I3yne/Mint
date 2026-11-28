@@ -1,6 +1,18 @@
 --!strict
 -- Base behavior copied into generated class method tables.
 export type Object = { Destroy: (self: any) -> (), HasTag: (self: any, tag: string) -> boolean }
+-- A runtime lint (Round 9 M4): a condition the runtime detects while the game
+-- runs, with a code and a level from `mint.config`. A debug build binds the
+-- line below to the `lint` function of its debug-only engine module, which
+-- looks the level up: for `allow` it does nothing, for `warn` it prints
+-- `[CODE] message`, and for `deny` and `forbid` it returns that text, which
+-- the caller raises. The caller raises, not the engine, so that the error has
+-- the position and the traceback it had before the lint had a level.
+-- As written here (a release build, and tests that load this file as it is),
+-- the message is printed or raised exactly as before Round 9. (The line in
+-- this module only raises: its one lint has the default `deny`, and `warn` is
+-- not a global of standard Luau.)
+local lint: (code: string, default: string, message: string) -> string? = function(_code, _default, message) return message end -- [mint:lint-hook]
 local Object = { __name = "Object", __mint = true }
 Object.__index = Object
 function Object._init(_self: any) end
@@ -89,13 +101,28 @@ function Object.Destroy(self: any)
     self.__destroying = nil
     if type(class) == "table" and rawget(class, "__debug") and not rawget(class, "__pool") then
         local trace = rawget(self, "__creationTrace") or "creation traceback unavailable"
+        -- The fields move to `kept`, so that a read or a write that the lint
+        -- lets through (`allow`, `warn`) sees what a release build would.
+        local kept: any = table.clone(self)
+        local told = false
+        local function used()
+            if told then return end
+            local raised = lint("MINT2102", "deny", "use after Destroy\n" .. trace)
+            if raised then error(raised, 3) end
+            -- Reached only when the level is `allow` or `warn`: once per object.
+            told = true
+        end
         table.clear(self)
         setmetatable(self, {
             __index = function(_, key)
                 if key == "Destroy" then return function() end end
-                error("use after Destroy\n" .. trace, 2)
+                used()
+                return kept[key]
             end,
-            __newindex = function() error("use after Destroy\n" .. trace, 2) end,
+            __newindex = function(_, key, value)
+                used()
+                kept[key] = value
+            end,
         })
     end
 end
