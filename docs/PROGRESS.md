@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 closed; Studio sitting unrun by owner. Pull request 12 (branch `arena/f14139ee-mint-extension`) is open and must not be merged by the agent: the owner runs `scripts/check-all.sh` on their machine and the sitting in `docs/STUDIO_TODO.md` ("Round 9 Studio sitting: UNRUN", two place files, about a minute each) first. One full gate passed on `ac9dcd3` and stands for M2 to M6; three earlier gates failed and are listed in the R9 M6 note. What was not done is under "Round 9 Deferred / simplified".
+**Resume point:** Round 9 wrap-up (M6), one step left. CI on `ba22d1a` (documents only) failed in two tests that fail now and then; both faults are in the tests and are fixed in the commit after it (see the R9 M6 note). Next step: run `scripts/check-all.sh` on that commit and wait for CI on pull request 12; when both are green, tick M6.1 and M6.3, record the numbers in the R9 M6 note and set this line to "Round 9 closed; Studio sitting unrun by owner". Pull request 12 (branch `arena/f14139ee-mint-extension`) must not be merged by the agent.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -324,7 +324,7 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 | Release size | the hook line and the `xpcall` capture add 3,551 bytes over `Scheduler`, `Mint`, `Net` and `Binding` together |
 | Per caught error | report with 3 possible causes 13.3 us, with no hints 7.3 us (as in M2) |
 
-**Seen once, not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once (line 506, the log did not yet contain "not inside a Mint project") in a workspace test run, and passed in the 7 runs after it (1 alone three times, the whole file six times). The test is from Round 7 and nothing in this round touches the server. Logged under Deferred.
+**Seen once, not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once (line 506, the log did not yet contain "not inside a Mint project") in a workspace test run, and passed in the 7 runs after it (1 alone three times, the whole file six times). The test is from Round 7 and nothing in this round touches the server. Explained and fixed in M6 (see the R9 M6 note).
 
 ## R9 M4 Runtime lints in the registry
 - [x] M4.1 Registry: the fourteen M0.3 diagnostics as lints of stage `runtime` (`MINT2101` to `MINT2114`) in `data/lints.json` and `data/errors.json`; `Stage::Runtime`; `mint lints`, `mint explain`, `docs/ERRORS.md`, `docs/LINTS.md`.
@@ -426,10 +426,10 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 - The harness stands in for Studio in exactly the points the sitting is meant to verify (shared `_G`, chunk names, `MessageOut`). A green harness therefore proves that the probe is consistent with Mint as built, and that the probe notices when those points do not hold; it does not prove that they hold.
 
 ## R9 M6 Wrap-up
-- [x] M6.1 One full gate (`scripts/check-all.sh`) exits 0 on the committed tree; the panic allowlist is unchanged.
+- [ ] M6.1 One full gate (`scripts/check-all.sh`) exits 0 on the committed tree; the panic allowlist is unchanged.
 - [x] M6.2 "Round 9 Deferred / simplified" below is complete; the plan's own section points to it.
-- [x] M6.3 CI green on the head of pull request 12.
-- [x] M6.4 Resume point "Round 9 closed; Studio sitting unrun by owner". The pull request is not merged.
+- [ ] M6.3 CI green on the head of pull request 12.
+- [ ] M6.4 Resume point "Round 9 closed; Studio sitting unrun by owner". The pull request is not merged.
 
 ### R9 M6 note
 
@@ -449,7 +449,21 @@ Between the last two, every script of the gate was run on the working tree by ha
 
 **Panic allowlist.** `data/panic-allowlist.json` is unchanged against `main`: 105 invariant sites, 8 assertions. One invariant moved inside `body/replication.rs` (the fix of the panic described in the M4 note); the count per file is the same.
 
-**CI.** All four jobs passed on `ac9dcd3` (Rust on Linux and on Windows, catalog and extension, Zed extension). The commits after it change documents only.
+**CI.** All four jobs passed on `ac9dcd3` (Rust on Linux and on Windows, catalog and extension, Zed extension).
+
+**CI failed on the next commit, `ba22d1a`, which changes documents only.** Two Rust jobs failed, each in a test that fails now and then. Neither test is from this round, and the fault is in the test both times.
+
+| Job | Test | What happened | Cause | Fix |
+|---|---|---|---|---|
+| Rust (ubuntu-latest) | `lsp_session::files_outside_a_project_and_files_that_are_not_mint`, line 506 | the server's log did not yet hold "not inside a Mint project" | The test reads the server's stderr right after an answer on stdout. Two threads read the two pipes and nothing orders them. Known since Round 8 (its Deferred list) and seen once in M3 of this round | `Client::log_with(text)` in `crates/mint-cli/tests/support/mod.rs` waits up to five seconds for the line. The six places that expect a line in the log use it (four in `lsp_session.rs`, two in `lsp_trace.rs`). Assertions that a line is absent are unchanged |
+| Rust (windows-latest) | `vertical_slice::dynamic_tag_calls_require_header_and_respect_shadowing` and `embedded_component_plugin_validates_tags_and_inherited_constructors` | each test saw the other's `Test.mint`: one got an error it did not expect, the other missed the error it expected | `temp()` named a directory by process id and clock. The tests of the file run in parallel in one process, and the Windows clock repeats within 100 ns (the directory name in the log ends in `00`). First time seen | A counter in the name. The same in the unit tests of `crates/mint-core/src/plugins/mod.rs`, which had the same helper |
+
+Controls, run here:
+
+- Log: with a 300 ms delay put into the thread that reads stderr, the old way of reading (no wait) fails three tests of `lsp_session` and `log_with` passes all 17 tests of the two files. Without the delay and under load the old test binary failed 1 run in 60 and the new one 0 in 58, which by itself shows little.
+- Directory: with the clock replaced by 0, the 61 tests of `vertical_slice` pass with the counter and 46 fail without it.
+
+No product code changed: four test files and one `#[cfg(test)]` module.
 
 **Not merged.** Pull request 12 stays open for the owner, who runs the gate and the Studio sitting first.
 
@@ -469,7 +483,7 @@ Between the last two, every script of the gate was run on the working tree by ha
 - **The Studio sitting covers a part of the round, and none of it has been run (M5).** In Studio: `MINT2001`, the two lints `MINT2101` and `MINT2102`, facts in `_G`, the cost of a frame handler. Not in Studio: `MINT2002` to `MINT2006`, the other twelve runtime lints, anything on a client. The assumptions the sitting is meant to check are in `docs/STUDIO_TODO.md`; until the owner runs it, every statement about Studio in this round is unverified.
 - **Four of the eight Studio questions of M0.5 are not asked in the sitting (M5).** M0.5 said each would become a probe or a paste-back line. Questions 1, 3 and 7 did, and 2 and 6 in part (one message text; the scheduler but not the remote handler). Questions 4, 5 and 8 (errors Mint does not catch, errors Mint raises again, the engine's own texts) did not: they are about what the engine prints for errors that Round 9 does not touch, and each needs its own way to break the place. `docs/STUDIO_TODO.md` has the table.
 - **All timings are from Lune on the build sandbox (M2, M3, M5).** 2 CPUs, other jobs running. They are given to compare debug with release on one machine, not as figures for a game.
-- **A Round 7 LSP test failed once and was not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once in eight runs during M3 (the log line "not inside a Mint project" had not arrived when the test looked). Not caused by this round as far as can be told: nothing here touches `mint lsp`. Not fixed, because the cause was not found; a rerun passes.
+- **A test that failed now and then is fixed, but only by reasoning and two controls.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once in M3 and once in CI in M6; a second pair of tests failed once on Windows in M6. Both causes and fixes are in the R9 M6 note. Neither failure could be made to happen on demand without changing the test, so "fixed" rests on the controls described there, not on a failure rate measured before and after. The Windows fix was never run on Windows except by CI.
 
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
