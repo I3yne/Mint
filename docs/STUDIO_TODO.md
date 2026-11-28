@@ -1,8 +1,12 @@
 # Studio verification queue
 
-## Round 9 Studio sitting: UNRUN
+## Round 9 Studio sitting: run by the owner, S65 to S72 PASS in debug and in release
 
-Nothing in Round 9 has been run in Studio. Everything below was checked only in Lune, against a stand-in DataModel (`bash scripts/check-r9-studio.sh`). The sitting is two runs of one server-only place, about a minute each. It needs no player, no attribute and no live sync.
+The owner ran both files and reported the results below ("Results"). Studio 0.748.0.7481526 (64bit), run through Vinegar on Linux; server only, Run (F8), no clients. Recorded on 2026-11-28 (the clock of the build sandbox; the owner gave no date for the sitting).
+
+What the sitting did not ask stays **not seen in Studio**: errors Mint does not catch, errors Mint catches and raises again, the texts of errors the engine itself raises, and anything on a client (`MINT2005`, `MINT2006` and the replication lints). `MINT2002` to `MINT2004` and the runtime lints other than `MINT2101` and `MINT2102` were not in it either.
+
+The recipe as the owner followed it is kept below. It was written before the run, checked only in Lune against a stand-in DataModel (`bash scripts/check-r9-studio.sh`). The sitting is two runs of one server-only place, about a minute each. It needs no player, no attribute and no live sync.
 
 **Build, on the Linux machine** (fish, repository root, the installed `mint` and `rojo` on `PATH`):
 
@@ -13,7 +17,7 @@ mint build examples/explain --mode release
 rojo build examples/explain/studio.project.json -o explain-release.rbxlx
 ```
 
-Copy `explain-debug.rbxlx` and `explain-release.rbxlx` to the Windows machine.
+Copy `explain-debug.rbxlx` and `explain-release.rbxlx` to the Windows machine. (Written for the earlier setup. For this sitting the owner ran Studio through Vinegar on the Linux machine, so nothing was copied.)
 
 **In Studio, once per file:**
 
@@ -23,6 +27,8 @@ Copy `explain-debug.rbxlx` and `explain-release.rbxlx` to the Windows machine.
 4. Copy the Output from `EXPLAIN PROBE build=` to `PROBE done`. Press Stop.
 
 **Expected, debug file:** `EXPLAIN PROBE build=debug debug=true`, eight `RESULT S..: PASS` lines, `TOTALS: PASS=8`. Above them, in orange: one report that starts `[MINT2001] Mint scheduler: a Heartbeat handler of ProbeTicker raised an error` and has the lines `where: src/ProbeTicker.mint:11, in ProbeTicker.Heartbeat`, `error: ServerScriptService.ServerCode.ProbeTicker:11: attempt to index nil with 'ticks'`, `possible causes (...)` with one cause about the field `target`, and `traceback:`; a second report for line 14 with `hints: none; Mint has no hints for this error`; and one line `[MINT2102] use after Destroy` followed by a creation traceback. No red error.
+
+The `[MINT2102]` entry has three lines, and all three are one warning (`docs/PROGRESS.md`, "R9 M7 note", says where each comes from in the code): the lint text; `Mint instance created`, the heading of the traceback a debug build takes when an object is created; and the place where the object was created, here `ServerScriptService.ExplainProbe:419`, the line `local enemy = ProbeEnemy.new()` of the probe. It is orange and not an error because this example sets `lint.use-after-destroy = warn` in its `mint.config`; the default of the lint is `deny`, which raises an error.
 
 **Expected, release file:** `EXPLAIN PROBE build=release debug=false`, `TOTALS: PASS=8`. In orange, two plain lines: `Mint scheduler: ServerScriptService.ServerCode.ProbeTicker:11: attempt to index nil with 'ticks'` and the same for line 14 with `probe failure 4711, raised on purpose`. No `[MINT....]` code, no `where:`, no `possible causes` anywhere. No red error.
 
@@ -43,38 +49,81 @@ S70 has no threshold. Compare `per_object_ns` of the two files on the same machi
 
 **What the probes test that Lune could not, and what a failure would mean:**
 
-| Assumption about Studio | Probe | If it is wrong |
-|---|---|---|
-| `_G` is one table for all scripts and modules of the server | S66 `reason=no-shared-_G` | a debug report has no `where:` line and no causes (S67 fails with `missing-where,missing-causes`); the error message itself is still printed |
-| `debug.info(1, "s")` in a ModuleScript, the position in an error message and `GetFullName()` are the same text | S66 `reason=key-mismatch` (prints three of the names it found) | as above |
-| the VM's message is `attempt to index nil with 'ticks'` | S67 `missing-message` | the pattern in `Mint/Explain` needs the Studio wording |
-| a server Script receives its own prints and warnings through `LogService.MessageOut` in Run mode | S65 `reason=no-MessageOut-within-3s` | S67, S68, S69 and S71 report SKIP; compare the Output with the expected text above by eye |
-| `getfenv().warn` inside `Mint/Explain` is the engine's `warn` | S71 prints `kind=MessageWarning`; `kind=MessageOutput` means the fallback to `print` was taken | runtime-lint lines are white instead of orange; nothing is lost |
-| handlers of the same rank run in name order inside one Heartbeat | S70 `PARTIAL reason=handler-order` | only the measurement is affected |
+| Assumption about Studio | Probe | If it is wrong | In the owner's sitting |
+|---|---|---|---|
+| `_G` is one table for all scripts and modules of the server | S66 `reason=no-shared-_G` | a debug report has no `where:` line and no causes (S67 fails with `missing-where,missing-causes`); the error message itself is still printed | held: S66 PASS, `modules=6` |
+| `debug.info(1, "s")` in a ModuleScript, the position in an error message and `GetFullName()` are the same text | S66 `reason=key-mismatch` (prints three of the names it found) | as above | held: S66 `key=ServerScriptService.ServerCode.ProbeTicker`, and the pasted error line starts with the same text |
+| the VM's message is `attempt to index nil with 'ticks'` | S67 `missing-message` | the pattern in `Mint/Explain` needs the Studio wording | held, for this one text (pasted) |
+| a server Script receives its own prints and warnings through `LogService.MessageOut` in Run mode | S65 `reason=no-MessageOut-within-3s` | S67, S68, S69 and S71 report SKIP; compare the Output with the expected text above by eye | held: S65 `output_readable=true`, both files |
+| `getfenv().warn` inside `Mint/Explain` is the engine's `warn` | S71 prints `kind=MessageWarning`; `kind=MessageOutput` means the fallback to `print` was taken | runtime-lint lines are white instead of orange; nothing is lost | held: S71 `kind=MessageWarning`; the entry was orange |
+| handlers of the same rank run in name order inside one Heartbeat | S70 `PARTIAL reason=handler-order` | only the measurement is affected | held: S70 PASS in both files, no `handler-order` |
 
 **The eight questions of the M0 spike (`docs/PROGRESS.md`, "M0.5") and where each went:**
 
-| # | Question | In this sitting |
-|---|---|---|
-| 1 | chunk name in front of an error, and `debug.info(1, "s")` | S66, S67 |
-| 2 | are the VM's message texts the ones from Lune | S67, for one text (`attempt to index nil with '<key>'`); the others are not asked |
-| 3 | how a `warn` of several lines looks in Output | paste-back: S67 prints `lines=1` when the report arrived as one entry; the pasted Output shows whether the indentation is kept and whether anything is cut |
-| 4 | errors Mint does not catch (`_ready`, signal handlers, timers): are any lost | not asked; open |
-| 5 | an error Mint catches and raises again: what Output shows | not asked; open |
-| 6 | release: the scheduler line unchanged; a remote handler error prints nothing | S67 and S68 for the scheduler; the remote half needs a client and is not asked |
-| 7 | debug overhead when nothing fails, idle against loaded | S70, both files |
-| 8 | texts of errors the engine itself raises | not asked; open. The pasted Output of S67 is the only engine text collected |
+| # | Question | In this sitting | Answer from the owner's run |
+|---|---|---|---|
+| 1 | chunk name in front of an error, and `debug.info(1, "s")` | S66, S67 | The chunk name is the module's path in the DataModel, `ServerScriptService.ServerCode.ProbeTicker`. The facts were found under that name (S66) and the error message carries the same one (paste). Answered |
+| 2 | are the VM's message texts the ones from Lune | S67, for one text (`attempt to index nil with '<key>'`); the others are not asked | `attempt to index nil with 'ticks'` is the Lune wording. Answered for this one text; the other texts of the M0.1 table are not seen in Studio |
+| 3 | how a `warn` of several lines looks in Output | paste-back: S67 prints `lines=1` when the report arrived as one entry; the pasted Output shows whether the indentation is kept and whether anything is cut | One `warn` of several lines is one Output entry (S67 `lines=1`), drawn in orange as one block, indentation kept (the owner's statement). The time stands in front of the first line only. Nothing was cut in a report of nine lines. Answered |
+| 4 | errors Mint does not catch (`_ready`, signal handlers, timers): are any lost | not asked; open | not seen in Studio |
+| 5 | an error Mint catches and raises again: what Output shows | not asked; open | not seen in Studio |
+| 6 | release: the scheduler line unchanged; a remote handler error prints nothing | S67 and S68 for the scheduler; the remote half needs a client and is not asked | Scheduler: S67 and S68 PASS in the release file, each one plain warning with no code, no `where:` and no causes. The release Output itself was not pasted. The remote half: not seen in Studio |
+| 7 | debug overhead when nothing fails, idle against loaded | S70, both files | debug `idle_us=2.1 loaded_us=420.7 per_object_ns=209`; release `idle_us=2.4 loaded_us=161.2 per_object_ns=79`; 2000 objects, 120 of 120 samples each. One run each on one machine |
+| 8 | texts of errors the engine itself raises | not asked; open. The pasted Output of S67 is the only engine text collected | not seen in Studio |
 
-Not covered by this sitting, and unrun: `MINT2002` to `MINT2006` (start phases, System startup and shutdown, `@remote` handlers, `@bind` views), the runtime lints other than `MINT2101` and `MINT2102`, and anything on a client. They pass in Lune (`scripts/check-r9-entry.sh`, `scripts/check-r9-lints.sh`, `tests/runtime`).
+Not covered by this sitting, and not seen in Studio: `MINT2002` to `MINT2006` (start phases, System startup and shutdown, `@remote` handlers, `@bind` views), the runtime lints other than `MINT2101` and `MINT2102`, and anything on a client. They pass in Lune (`scripts/check-r9-entry.sh`, `scripts/check-r9-lints.sh`, `tests/runtime`).
 
 **Paste back:** the Studio version; for each file the Output from `EXPLAIN PROBE build=` to `PROBE done`; any red line; if a probe fails, the whole Output of that run.
 
-**Results (not run):**
-- Studio version:
-- Debug file, summary block:
-- Release file, summary block:
-- S70 `per_object_ns`, debug / release:
-- Errors / notes:
+**Results (owner, Studio 0.748.0.7481526 64bit through Vinegar on Linux; server only, Run (F8), no clients):**
+
+On the owner's machine, before the sitting, for the head `4cf37bb`: install exit 0, clippy exit 0, `scripts/check-all.sh` exit 0.
+
+| Probe | `explain-debug.rbxlx` (`build=debug debug=true checks=8`) | `explain-release.rbxlx` (`build=release debug=false checks=8`) |
+|---|---|---|
+| S65 | PASS `explain_module=true output_readable=true` | PASS `explain_module=false output_readable=true` |
+| S66 | PASS `modules=6 key=ServerScriptService.ServerCode.ProbeTicker` | PASS, no facts in a release build |
+| S67 | PASS `lines=1 kind=MessageWarning` | PASS `lines=1 kind=MessageWarning` |
+| S68 | PASS `lines=8 kind=MessageWarning` | PASS `lines=7 kind=MessageWarning` |
+| S69 | PASS `nil_message=1 custom_message=1 handlers_running=true` | PASS `nil_message=1 custom_message=1 handlers_running=true` |
+| S70 | PASS `objects=2000 idle_us=2.1 loaded_us=420.7 per_object_ns=209 samples=120/120` | PASS `objects=2000 idle_us=2.4 loaded_us=161.2 per_object_ns=79 samples=120/120` |
+| S71 | PASS `reads=70/70 printed=1 kind=MessageWarning` | PASS `reads=70/70 printed=0 kind=none` |
+| S72 | PASS, raised at the caller with `[MINT2101]` | PASS, silent in a release build |
+| Totals | `PASS=8` | `PASS=8` |
+
+What the debug place printed in Output, as the owner pasted it. The owner's words: all of it drawn in orange, indentation kept.
+
+```
+  03:17:52.769  [MINT2001] Mint scheduler: a Heartbeat handler of ProbeTicker raised an error
+  where: src/ProbeTicker.mint:11, in ProbeTicker.Heartbeat
+  error: ServerScriptService.ServerCode.ProbeTicker:11: attempt to index nil with 'ticks'
+  possible causes (Mint cannot tell which applies; check each):
+    - field `target` is declared `ProbeTicker?` and is read on line 11; `ticks` is a member of that class
+  traceback:
+    ServerScriptService.ServerCode.ProbeTicker:11 function __on_Heartbeat_0
+    ReplicatedStorage.SharedContent.Mint.Scheduler:83 function dispatch
+    ReplicatedStorage.SharedContent.Mint.Scheduler:166  -  Server - Explain:350
+  03:17:56.317  [MINT2001] Mint scheduler: a Heartbeat handler of ProbeTicker raised an error
+  where: src/ProbeTicker.mint:14, in ProbeTicker.Heartbeat
+  error: ServerScriptService.ServerCode.ProbeTicker:14: probe failure 4711, raised on purpose
+  hints: none; Mint has no hints for this error
+  traceback:
+    ServerScriptService.ServerCode.ProbeTicker:14 function __on_Heartbeat_0
+    ReplicatedStorage.SharedContent.Mint.Scheduler:83 function dispatch
+    ReplicatedStorage.SharedContent.Mint.Scheduler:166  -  Server - Explain:350
+  03:18:01.250  [MINT2102] use after Destroy
+Mint instance created
+ServerScriptService.ExplainProbe:419
+```
+
+- The owner reads the first two reports as clear.
+- The owner did not know what the last three lines are. They are one `[MINT2102]` warning of three lines; see the paragraph under "Expected, debug file" above and the "R9 M7 note" in `docs/PROGRESS.md`.
+- `-  Server - Explain:350` at the end of each report is not text Mint writes. Line 350 of `runtime/Explain.luau` is the call that prints the report, so this reads as Studio naming the script and line that called `warn`. That is a reading of the paste, not something checked.
+- The traceback has a third frame, `Scheduler:166`, which the Lune sample in `docs/LANGUAGE.md` does not show. Line 166 of `runtime/Scheduler.luau` is the function Mint connects to the RunService event.
+- `lines=` is the number of Output entries between two markers of the probe. S68 counted 8 entries in debug and 7 in release where S67 counted 1. The checks passed on them and S69 found each message exactly once, so the report was not repeated; what the other entries were is not in the result line and not in the paste. Not explained.
+- The release Output was not pasted. The release column rests on the probe's result lines.
+- S70: 209 ns per object per frame in debug against 79 ns in release. In Lune on the build sandbox the last gate gave 220 and 80. One run each; no threshold was set.
+- Not tried: `typeStrict` and the facts on a real game. The owner has none yet.
 
 ## Round 4 Studio recipe — optional and UNRUN (owner decision)
 

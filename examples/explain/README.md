@@ -37,4 +37,6 @@ Open a file in Studio, show the Output window, press **Run** (F8), wait for
 analyzes the probe with both solvers and runs it in Lune against a stand-in
 DataModel (`tests/runtime/explain_studio_harness.luau`), with three controls
 (the Output cannot be read; the Output loses the report; every module has its
-own `_G`). That run is not a Studio run: nothing here has been run in Studio.
+own `_G`). That run is not a Studio run. The owner ran both files in Studio
+afterwards and all eight probes passed in each; the results and the Output are
+in `docs/STUDIO_TODO.md`, "Round 9 Studio sitting".

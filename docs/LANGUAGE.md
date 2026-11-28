@@ -486,7 +486,7 @@ Some nil values are only found when the game runs. In a debug build, when a call
     out/shared/Mint/Scheduler:83 function dispatch
 ```
 
-(From a Lune run of `tests/fixtures/r9-entry`. In Studio the text before the line number is the path of the module in the DataModel.)
+(From a Lune run of `tests/fixtures/r9-entry`. In Studio the text before the line number is the path of the module in the DataModel, for example `ServerScriptService.ServerCode.ProbeTicker:11`, and the whole report is one orange entry in Output with its indentation kept. This was seen in the owner's Round 9 sitting for `MINT2001`, a frame handler on a server; `docs/STUDIO_TODO.md` quotes the Output. The reports `MINT2002` to `MINT2006` have not been seen in Studio.)
 
 - `where` is the `.mint` file, line and method. Generated Luau keeps the line numbers of the source.
 - `error` is the message of the Luau VM, unchanged and printed once.
@@ -516,7 +516,7 @@ Where it does not apply. Mint does not catch these, so the engine prints them as
 
 A release build has none of this: no `Mint/Explain` module, no recorded facts, and the same one-line messages as before (`Mint scheduler: <message>`, `Mint Startup handler <name>: <message>`, and so on; a `@remote` handler that raises prints nothing in release). An error is never swallowed in either mode: if building the report fails, Mint prints the plain message.
 
-Cost in a debug build, measured in Lune (`scripts/bench-explain.sh`): about 15 KB for `Mint/Explain` once per project and a few hundred bytes per class; nothing per call of a method; a frame handler is called under `xpcall` instead of `pcall`. The report itself is built only when an error is caught. The figures are in `docs/PROGRESS.md` ("R9 M2 note", "R9 M3 note").
+Cost in a debug build, measured in Lune (`scripts/bench-explain.sh`): about 15 KB for `Mint/Explain` once per project and a few hundred bytes per class; nothing per call of a method; a frame handler is called under `xpcall` instead of `pcall`. The report itself is built only when an error is caught. The figures are in `docs/PROGRESS.md` ("R9 M2 note", "R9 M3 note"). In Studio, one run on the owner's machine with 2000 objects: 209 ns per object per frame in a debug build, 79 ns in a release build ("R9 M7 note").
 
 ## Runtime lints
 
@@ -567,7 +567,7 @@ What the levels do not do:
 
 The message after the code is the text Mint printed before Round 9. `mint explain MINT2104` gives the possible causes of a code; Mint does not know which applies, so it gives no fix.
 
-Verified so far in Lune only: `MINT2101`, `MINT2102`, `MINT2103` and `MINT2109` at every level on code built by `mint`; `MINT2104`, `MINT2106`, `MINT2107`, `MINT2108` and `MINT2113` at every level, and `MINT2114` at `allow` and `warn`, against the runtime module with stand-in services. `MINT2105`, `MINT2110`, `MINT2111` and `MINT2112` go through the same call and are tested only for the message they print as written. Nothing here has run in Studio yet.
+Verified in Lune: `MINT2101`, `MINT2102`, `MINT2103` and `MINT2109` at every level on code built by `mint`; `MINT2104`, `MINT2106`, `MINT2107`, `MINT2108` and `MINT2113` at every level, and `MINT2114` at `allow` and `warn`, against the runtime module with stand-in services. `MINT2105`, `MINT2110`, `MINT2111` and `MINT2112` go through the same call and are tested only for the message they print as written. Seen in Studio (the owner's Round 9 sitting, a server in Run mode): `MINT2101` at `deny`, raised at the caller, and `MINT2102` at `warn`, one orange entry for two reads. No other runtime lint and no other level has been seen in Studio.
 
 ## Configuration and diagnostics
 

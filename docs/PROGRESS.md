@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 closed; Studio sitting unrun by owner. Pull request 12 (branch `arena/f14139ee-mint-extension`) is open and must not be merged by the agent: the owner runs `scripts/check-all.sh` on their machine and the sitting in `docs/STUDIO_TODO.md` ("Round 9 Studio sitting: UNRUN", two place files, about a minute each) first. The gate passed on `ac9dcd3` and again on `c599d28`, the last commit that changes code; three earlier gates and one CI run failed, and the R9 M6 note says why. What was not done is under "Round 9 Deferred / simplified".
+**Resume point:** Round 9 closed. The owner ran the gate on their machine (exit 0) and the Studio sitting (S65 to S72 PASS in debug and in release; "R9 M7" below). Pull request 12 (branch `arena/f14139ee-mint-extension`) is merged into `main` with a merge commit after the commit that holds this line; the hash is in the pull request, not here. Nothing is in progress. Anything new starts from `main` on a new branch with a new pull request; candidates are under "After Round 9, not started (backlog)" and "Round 9 Deferred / simplified".
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -160,6 +160,8 @@ Why the rows that are not caught are not caught:
 Candidates for M1, from this table: (1) one switch that puts every Mint file in strict mode without editing each file; (2) row 4a, give the facade a type so luau-lsp does the work; (3) row 4b, the one nil source that only Mint's declarations show.
 
 #### M0.5 Questions only Studio can answer (each becomes a probe or a paste-back line in M5)
+
+(After the owner's sitting: questions 1, 3 and 7 are answered, 2 for one text and 6 for the scheduler; 4, 5 and 8 are not seen in Studio. See "R9 M7 note".)
 
 1. Which chunk name does Studio put in front of an error message, and does `debug.info(1, "s")` inside a module return the same string? The lookup from an error to a class depends on the two being equal (they are in Lune).
 2. Are the message texts of Studio's Luau the ones in the M0.1 table? The patterns are built from Lune's VM.
@@ -475,6 +477,104 @@ After the fix (`c599d28`): CI passed in all four jobs, and `scripts/check-all.sh
 
 **Not merged.** Pull request 12 stays open for the owner, who runs the gate and the Studio sitting first.
 
+## R9 M7 The owner's gate and Studio sitting (documents only)
+- [x] M7.1 The owner's results recorded in `docs/STUDIO_TODO.md` ("Round 9 Studio sitting") and here: S65 to S72 PASS in the debug file and in the release file; the pasted Output quoted as seen.
+- [x] M7.2 The M0.5 questions the sitting asked are marked answered (1, 3, 7; 2 for one text; 6 for the scheduler). What it did not ask stays "not seen in Studio".
+- [x] M7.3 The last three lines of the paste explained from the code; table, documents and behaviour compared (they agree); what the paste shows that is worth changing is under Deferred. No code changed.
+- [x] M7.4 Backlog "After Round 9, not started" added. Nothing of it is started.
+- [x] M7.5 Checks: `python3 scripts/zed_check.py` in the build sandbox: 16 checks pass, the `docs` check among them; 4 did not run there (see the note). **No full gate was run, because only documents changed.** CI on the pushed head and the merge (merge commit, two parents; the rev in `zed/extension.toml` an ancestor of `origin/main`) are in the pull request and in the agent's report, not here.
+
+### R9 M7 note
+
+**What the owner reported.** For the head `4cf37bb` on the owner's machine: install exit 0, clippy exit 0, `scripts/check-all.sh` exit 0. Then the sitting: Studio 0.748.0.7481526 (64bit), run through Vinegar on Linux, server only, Run (F8), no clients. Earlier handoffs name Windows and Studio 0.745.0.7451137; this is what the owner stated now. Recorded on 2026-11-28 by the clock of the build sandbox; the owner gave no date for the sitting.
+
+| Probe | Debug file | Release file |
+|---|---|---|
+| S65 | PASS `explain_module=true output_readable=true` | PASS `explain_module=false output_readable=true` |
+| S66 | PASS `modules=6 key=ServerScriptService.ServerCode.ProbeTicker` | PASS, no facts in a release build |
+| S67 | PASS `lines=1 kind=MessageWarning` | PASS `lines=1 kind=MessageWarning` |
+| S68 | PASS `lines=8 kind=MessageWarning` | PASS `lines=7 kind=MessageWarning` |
+| S69 | PASS `nil_message=1 custom_message=1 handlers_running=true` | the same |
+| S70 | PASS `objects=2000 idle_us=2.1 loaded_us=420.7 per_object_ns=209 samples=120/120` | PASS `objects=2000 idle_us=2.4 loaded_us=161.2 per_object_ns=79 samples=120/120` |
+| S71 | PASS `reads=70/70 printed=1 kind=MessageWarning` | PASS `reads=70/70 printed=0 kind=none` |
+| S72 | PASS, raised at the caller with `[MINT2101]` | PASS, silent in a release build |
+| Totals | `PASS=8` of 8 | `PASS=8` of 8 |
+
+The Output of the debug place, as pasted (the owner: all of it in orange, indentation kept):
+
+```
+  03:17:52.769  [MINT2001] Mint scheduler: a Heartbeat handler of ProbeTicker raised an error
+  where: src/ProbeTicker.mint:11, in ProbeTicker.Heartbeat
+  error: ServerScriptService.ServerCode.ProbeTicker:11: attempt to index nil with 'ticks'
+  possible causes (Mint cannot tell which applies; check each):
+    - field `target` is declared `ProbeTicker?` and is read on line 11; `ticks` is a member of that class
+  traceback:
+    ServerScriptService.ServerCode.ProbeTicker:11 function __on_Heartbeat_0
+    ReplicatedStorage.SharedContent.Mint.Scheduler:83 function dispatch
+    ReplicatedStorage.SharedContent.Mint.Scheduler:166  -  Server - Explain:350
+  03:17:56.317  [MINT2001] Mint scheduler: a Heartbeat handler of ProbeTicker raised an error
+  where: src/ProbeTicker.mint:14, in ProbeTicker.Heartbeat
+  error: ServerScriptService.ServerCode.ProbeTicker:14: probe failure 4711, raised on purpose
+  hints: none; Mint has no hints for this error
+  traceback:
+    ServerScriptService.ServerCode.ProbeTicker:14 function __on_Heartbeat_0
+    ReplicatedStorage.SharedContent.Mint.Scheduler:83 function dispatch
+    ReplicatedStorage.SharedContent.Mint.Scheduler:166  -  Server - Explain:350
+  03:18:01.250  [MINT2102] use after Destroy
+Mint instance created
+ServerScriptService.ExplainProbe:419
+```
+
+The owner reads the first two reports as clear, and did not know what the last three lines are.
+
+**The M0.5 questions after the sitting.**
+
+| # | Question | Status |
+|---|---|---|
+| 1 | chunk name in front of an error, and `debug.info(1, "s")` | answered: the DataModel path of the module (`ServerScriptService.ServerCode.ProbeTicker`); the facts recorded under `debug.info(1, "s")` were found under it (S66) and the error message starts with it (paste) |
+| 2 | are the VM's texts the ones from Lune | answered for one text, `attempt to index nil with 'ticks'`; the other texts of M0.1 are not seen in Studio |
+| 3 | how a `warn` of several lines looks | answered: one Output entry (S67 `lines=1`), drawn in orange as one block, indentation kept; the time is in front of the first line only; a report of nine lines was not cut |
+| 4 | errors Mint does not catch | not seen in Studio |
+| 5 | an error Mint catches and raises again | not seen in Studio |
+| 6 | release: scheduler line unchanged; a remote handler error prints nothing | scheduler answered by the probe (S67, S68 PASS in release: one plain warning, no code); the release Output was not pasted. The remote half is not seen in Studio |
+| 7 | debug overhead when nothing fails | answered as asked: 209 ns per object per frame in debug, 79 ns in release, idle 2.1 and 2.4 us per frame. One run each, one machine. In Lune the last gate gave 220 and 80 |
+| 8 | texts of errors the engine itself raises | not seen in Studio |
+
+Still **not seen in Studio**, because the sitting did not ask: errors Mint does not catch; errors Mint catches and raises again; the texts of errors the engine itself raises; `MINT2002` to `MINT2004`; anything on a client (`MINT2005`, `MINT2006` and the replication lints); every runtime lint other than `MINT2101` and `MINT2102`; `MINT2101` at any level but `deny` and `MINT2102` at any level but `warn`. `typeStrict` and the facts were not tried on a real game: the owner has none yet.
+
+**The last three lines of the paste, from the code.** They are one warning with three lines, printed by one call.
+
+| Line in the paste | Where it comes from |
+|---|---|
+| `[MINT2102] use after Destroy` | `runtime/Object.luau` line 110 calls `lint("MINT2102", "deny", "use after Destroy\n" .. trace)` at the first read or write of a field of a destroyed, unpooled object of a debug class. In a debug build `lint` is `Explain.lint` (`runtime/Explain.luau` line 364), which puts `[MINT2102] ` in front |
+| `Mint instance created` | the first line of `trace`. `trace` is the object's `__creationTrace` (`Object.luau` line 103). A debug build sets it in the generated constructor: `(self :: any).__creationTrace = debug.traceback("Mint instance created", 2)` (`crates/mint-core/src/codegen.rs` line 3495). The text is the heading given to `debug.traceback` |
+| `ServerScriptService.ExplainProbe:419` | the one frame of that traceback: the code that called `new`. Line 419 of `examples/explain/studio/ExplainProbe.server.luau` is `local enemy = ProbeEnemy.new()`, the object S71 destroys and then reads on lines 425 and 428 |
+
+So the entry says: an object was used after `Destroy`; it is the object created at `ExplainProbe:419`. It does not say where the object was used.
+
+**Is `MINT2102` meant to be a warning in a debug build? Not by default; here, yes.** The default level of `MINT2102` is `deny` (`data/lints.json`; the second argument of the call above), and at `deny` `Explain.lint` returns the text and `Object.luau` line 111 raises it as an error at the reading line. That is the "error" of row R2 in the M0.3 table, which describes the behaviour before Round 9 and is the default now. `examples/explain/mint.config` sets `lint.use-after-destroy = warn` on purpose, "so that the sitting shows a level from this file reaching a debug build" (its comment). At `warn`, `Explain.lint` (lines 368 to 370) prints the text with `warn` and returns nil; `Object.luau` then lets the read through and marks the object as told, so the second read prints nothing.
+
+**Do S71 and the table agree? Yes.** S71 expects, in debug, both reads to return the value and the text to be printed once; the owner got `reads=70/70 printed=1 kind=MessageWarning`. `docs/LANGUAGE.md` ("Runtime lints") gives `deny` as the default of `MINT2102`, says `warn` lets the read through and reports a destroyed object once, and `mint explain MINT2102` shows the three-line shape as its example. Table, documents and behaviour say the same. There is no mismatch to list. What the paste does show is listed under Deferred: the default (`deny`) was not seen in Studio; at `warn` the entry does not name the place of use; and the entry does not explain itself to someone who has not read the catalog, which is what happened here.
+
+**Other things read from the paste.**
+
+- `-  Server - Explain:350` after the last frame of each report is not written by Mint. Line 350 of `runtime/Explain.luau` is the call that prints a report (`print(text)` in `Explain.caught`, where `print` is the `warn` it was given). It reads as Studio naming the script and line that called `warn`. A reading, not checked.
+- The traceback in Studio has a third frame, `Scheduler:166` with no function name. Line 166 of `runtime/Scheduler.luau` is the function connected to the RunService event. The Lune sample in `docs/LANGUAGE.md` has two frames.
+- S68 counted `lines=8` in debug and `lines=7` in release; S67 counted 1 in both. `lines` is the number of Output entries the probe received between two of its markers. The checks passed and S69 found each message once. What the other entries were is not known: the result line does not list them and the paste does not show them.
+
+**Checks.** `python3 scripts/zed_check.py` in the build sandbox: "16 Zed checks passed; 4 did NOT run". The `docs` check is one of the 16. The four that did not run are `generated` (needs the parser generator) and `compiler`, `sitting-trace`, `sitting-state` (need the `mint` binary): the sandbox was set up anew after M6 and has no Rust toolchain, and none of the four reads a document. The CI job "Zed extension" builds `mint`, installs the generator and runs all 20 on the pushed head. No full gate and no cargo test was run, because only documents changed (`docs/PROGRESS.md`, `docs/STUDIO_TODO.md`, `docs/LANGUAGE.md`, `docs/MINT_ROUND9_PLAN.md`, `README.md`, `examples/explain/README.md`). The last full gate is the owner's, on `4cf37bb`.
+
+### After Round 9, not started (backlog)
+
+Recorded at the owner's request when Round 9 closed. Nothing of it exists and nothing was started.
+
+- **(a) Audit the three other sites with the invariant text of the replica-write panic.** M4 fixed a panic in `check_replica_writes` on a body that is not Luau. The same text, `resolved body already parsed`, is in `crates/mint-core/src/body/reactive.rs` line 151 and in `body/replication.rs` line 254 (`explicit_marks_for_roots`) and line 361 (`collect`). `collect_for_root` (line 375) also still has it, for its remaining caller in `codegen.rs`; the M4 fix gave the check a twin that returns nothing instead. The M4 note says these are reached only after the body has been parsed; that was read, and none was tested with a body that does not parse.
+- **(b) Release prints nothing for two kinds of error.** An error in a `@remote` handler (counted in `Net.stats()`, recorded design, D067) and an error in a `Net.Violation` listener (dropped in both modes), M0.2. Decide later whether that stays.
+- **(c) The two intermittent tests fixed in M6 rest on simulated controls only** (a delayed log reader, a clock stuck at 0). If `lsp_session` or `vertical_slice` fails again in that way, investigate; do not rerun and move on.
+- **(d) Round 8 leftovers.** Z17 way 2 with `zed-sitting.py hints off` has not been run again in Zed. The memory of `mint lsp` and of luau-lsp has not been measured.
+- **(e) `mint lsp` on a project of 1,000 classes is not live** (the Round 6 numbers).
+- **(f) A live `rojo serve` recipe may now be possible.** Studio runs through Vinegar on the same Linux machine as the build, so a sitting could sync instead of building place files. Not verified, not written, not part of pull request 12.
+
 ## Round 9 Deferred / simplified
 
 - **M0 had no full gate of its own.** M0 changed documents and added one fixture directory that nothing referenced yet; `python3 scripts/zed_check.py` was run (20 checks pass after `update-docs`, because the new `.mint` file changes the corpus counts in `docs/ZED.md`). The first full gate of the round is the one at the end of M1.
@@ -488,10 +588,15 @@ After the fix (`c599d28`): CI passed in all four jobs, and `scripts/check-all.sh
 - **Runtime lint levels reach generated code by rewriting text (M4, D164).** Two reports are written by the code generator and rewritten afterwards per level. The match is exact (`then warn("<message><identifier>")`); the alternative, passing the levels through the generator, touches about a dozen call sites and was not done.
 - **The mutation controls of M4 were run by hand.** Ten mutations of the runtime were each caught by a test; they are listed in the M4 note and are not kept as a script, so nothing reruns them.
 - **A compiler panic older than this round was fixed, and its three sibling sites were not audited (M4).** The mutation test found a panic in the replica-write check on a body that is not Luau. That call site now reports the syntax error. The same invariant text exists in three other functions that are called after the body has been parsed; they were left as they are.
-- **The Studio sitting covers a part of the round, and none of it has been run (M5).** In Studio: `MINT2001`, the two lints `MINT2101` and `MINT2102`, facts in `_G`, the cost of a frame handler. Not in Studio: `MINT2002` to `MINT2006`, the other twelve runtime lints, anything on a client. The assumptions the sitting is meant to check are in `docs/STUDIO_TODO.md`; until the owner runs it, every statement about Studio in this round is unverified.
+- **The Studio sitting covers a part of the round (M5).** The owner ran it after M6 and all eight probes passed in both files (R9 M7). In Studio: `MINT2001`, `MINT2101` at `deny`, `MINT2102` at `warn`, facts in `_G`, the cost of a frame handler, all on a server. Not seen in Studio: `MINT2002` to `MINT2006`, the other twelve runtime lints, the other levels of the two that ran, anything on a client. Every statement about those in Studio is still unverified.
 - **Three of the eight Studio questions of M0.5 are not asked in the sitting, and two only in part (M5).** M0.5 said each would become a probe or a paste-back line. Questions 1, 3 and 7 did, and 2 and 6 in part (one message text; the scheduler but not the remote handler). Questions 4, 5 and 8 (errors Mint does not catch, errors Mint raises again, the engine's own texts) did not: they are about what the engine prints for errors that Round 9 does not touch, and each needs its own way to break the place. `docs/STUDIO_TODO.md` has the table.
-- **All timings are from Lune on the build sandbox (M2, M3, M5).** 2 CPUs, other jobs running. They are given to compare debug with release on one machine, not as figures for a game.
+- **All timings are from Lune on the build sandbox (M2, M3, M5).** 2 CPUs, other jobs running. They are given to compare debug with release on one machine, not as figures for a game. The one Studio figure is S70 of the owner's sitting (209 ns in debug, 79 ns in release, one run each).
 - **A test that failed now and then is fixed, but only by reasoning and two controls.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once in M3 and once in CI in M6; a second pair of tests failed once on Windows in M6. Both causes and fixes are in the R9 M6 note. Neither failure could be made to happen on demand without changing the test, so "fixed" rests on the controls described there, not on a failure rate measured before and after. The Windows fix was never run on Windows except by CI.
+- **`MINT2102` at `warn` does not say where the object was used (found in the sitting, R9 M7).** Evidence: the owner's paste shows `[MINT2102] use after Destroy`, `Mint instance created`, `ServerScriptService.ExplainProbe:419`. Line 419 is where the object was created; the reads are on lines 425 and 428 and appear nowhere. At `deny` the error is raised at the reading line (`error(raised, 3)` in `runtime/Object.luau`), so the place of use is in the error; at `warn` only the creation traceback is printed. The text also does not say that the lines after the first are a creation traceback: the owner could not tell what they were. Table, documents and behaviour agree with each other (R9 M7 note), so this is a gap in the message, not a mismatch. Not changed: no code in this pull request.
+- **`MINT2102` at its default, `deny`, was not seen in Studio.** The example lowers it to `warn`. The raise at `deny` was seen in Studio for `MINT2101` only (S72).
+- **S68 counted 8 Output entries in debug and 7 in release, and the other entries are unknown (R9 M7).** S67 counted 1. The probe passed and each message was found once. The probe does not print what else arrived in that window, so this cannot be answered from the result.
+- **The release Output of the sitting was not pasted.** The release results rest on the probe's own result lines.
+- **`typeStrict`, `MINT1216` and the possible causes were not tried on a real game.** The owner has none yet. They were tried on the examples and fixtures only.
 
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
