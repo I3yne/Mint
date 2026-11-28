@@ -1,3 +1,39 @@
+# Round 9 — honest runtime errors, nil safety, runtime lints
+
+**Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
+**Resume point:** Round 9 in progress. Next step: **M0.1** (the first unticked box below). Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+
+Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
+
+## R9 M0 Spike
+- [ ] M0.1 Messages from the real Luau VM in Lune for the nil and wrong-type mistakes, and how the traceback maps to `.mint` lines.
+- [ ] M0.2 Error entry points in generated code and the runtime: which catch, what they print, what S55 and Round 4 prove.
+- [ ] M0.3 Every runtime warning or error Mint emits today: text, place, debug and release behaviour.
+- [ ] M0.4 Static nil safety: strictness of generated Luau, `--!strict` pass-through, luau-lsp 1.70.1 on six nil sources, mapped to `.mint`.
+- [ ] M0.5 The questions only Studio can answer. Spike note complete.
+
+## R9 M1 Static nil safety
+- [ ] (sub-checklist written when M0 is done)
+
+## R9 M2 Runtime explain engine (debug builds only)
+- [ ] (sub-checklist written when M1 is done)
+
+## R9 M3 Hook and render at Mint-managed entry points
+- [ ] (sub-checklist written when M2 is done)
+
+## R9 M4 Runtime lints in the registry
+- [ ] (sub-checklist written when M3 is done)
+
+## R9 M5 Studio probes and the one sitting
+- [ ] (sub-checklist written when M4 is done)
+
+## R9 M6 Wrap-up
+- [ ] (sub-checklist written when M5 is done)
+
+## Round 9 Deferred / simplified
+
+(nothing yet)
+
 # Round 8 — snippets, completion and inlay hints (Zed and `mint lsp`)
 
 **Branch:** `arena/bdb32ce1-mint-extension` (new for this round; branched from `main` @ `40d08c1`, which is the remote tip; its parent `370e5b8` is the Round 7.1 merge commit with parents `0ae931b` and `d4ebfed`).
