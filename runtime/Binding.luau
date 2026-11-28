@@ -5,6 +5,22 @@ local registrations: {any} = {}
 local started = false
 local Binding = {}
 
+-- Reports an error this module caught: true when a report was printed. This
+-- line is the release form and reports nothing; a debug build replaces it by
+-- a require of `Mint/Explain` (Round 9 M3, D163).
+local caught: (print: (string) -> (), code: string, what: string, message: any, traceback: string?) -> boolean = function() return false end -- [mint:explain-hook]
+
+local raisedAt = ""
+local function capture(message: any): any
+    raisedAt = debug.traceback(nil, 2)
+    return message
+end
+local function destroyView(view: any, className: string)
+    local ok, message = (xpcall :: any)(function() view:Destroy() end, capture)
+    if ok or caught(warn, "MINT2006", "Mint binding: Destroy of a " .. className .. " raised an error", message, raisedAt) then return end
+    warn("Mint binding destroy failed: " .. tostring(message))
+end
+
 local function activate(registration: any)
     if registration.connection then return end
     registration.connection = registration.replicaClass.onEach(function(replica: any)
@@ -17,20 +33,20 @@ local function activate(registration: any)
             registration.entries[replica] = nil
             if entry.connection then entry.connection:Disconnect(); entry.connection = nil end
             if entry.view then
-                local ok, message = pcall(function() entry.view:Destroy() end)
-                if not ok then warn("Mint binding destroy failed: " .. tostring(message)) end
+                destroyView(entry.view, registration.className)
                 entry.view = nil
             end
         end)
-        local ok, view = pcall(registration.viewClass.new, replica)
+        local ok, view = (xpcall :: any)(registration.viewClass.new, capture, replica)
         if not ok then
             registration.entries[replica] = nil
             if entry.connection then entry.connection:Disconnect(); entry.connection = nil end
-            warn("Mint binding constructor failed: " .. tostring(view))
+            if not caught(warn, "MINT2006", "Mint binding: the constructor of a " .. registration.className .. " raised an error", view, raisedAt) then
+                warn("Mint binding constructor failed: " .. tostring(view))
+            end
         elseif entry.removed then
             -- A yielding constructor can finish after its replica is removed.
-            local destroyed, message = pcall(function() view:Destroy() end)
-            if not destroyed then warn("Mint binding destroy failed: " .. tostring(message)) end
+            destroyView(view, registration.className)
         else
             entry.view = view
         end

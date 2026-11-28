@@ -67,8 +67,8 @@ fn registration(root: &Path, module: &str) -> String {
     assert!(last.starts_with("return "), "{module}: {last}");
     assert_eq!(marker, "-- [mint:explain]", "{module}");
     assert!(
-        call.starts_with("do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, \"s\")] = {class=")
-            && call.ends_with("} end"),
+        call.starts_with("do local g: any = _G; if type(g) == \"table\" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, \"s\")] = {class=")
+            && call.ends_with("} end end"),
         "{module}: {call}"
     );
     call.to_owned()
@@ -143,6 +143,7 @@ fn a_release_build_has_no_explain_module_and_no_registration() {
     assert!(!root.join("out/shared/Mint/Explain.luau").exists());
     let mut pending = vec![root.join("out")];
     let mut seen = 0;
+    let mut hooks = 0;
     while let Some(dir) = pending.pop() {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -151,13 +152,39 @@ fn a_release_build_has_no_explain_module_and_no_registration() {
             } else if path.extension().is_some_and(|e| e == "luau") {
                 seen += 1;
                 let text = fs::read_to_string(&path).unwrap();
-                for word in ["mint:explain", "__mintFacts", "Explain", "possible causes"] {
+                // No facts, no require of the engine, no report text.
+                for word in [
+                    "[mint:explain]",
+                    "__mintFacts",
+                    "Parent.Explain",
+                    "/Explain\"",
+                    "possible causes",
+                ] {
                     assert!(!text.contains(word), "{}: {word}", path.display());
+                }
+                // A runtime module keeps its hook line as written: a function
+                // that reports nothing (R9 M3).
+                for line in text
+                    .lines()
+                    .filter(|line| line.contains("[mint:explain-hook]"))
+                {
+                    hooks += 1;
+                    assert!(
+                        line.starts_with("local caught: ")
+                            && line
+                                .ends_with("= function() return false end -- [mint:explain-hook]"),
+                        "{}: {line}",
+                        path.display()
+                    );
                 }
             }
         }
     }
     assert!(seen > 4, "the release build wrote modules: {seen}");
+    assert!(
+        hooks >= 2,
+        "the release build has runtime modules with the hook line: {hooks}"
+    );
 }
 
 #[test]

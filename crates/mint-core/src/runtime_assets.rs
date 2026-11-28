@@ -40,7 +40,31 @@ fn error(name: &str) -> Diagnostics {
 }
 /// Resolve transitive dependencies; paths are relative to out/shared/Mint.
 pub fn collect(names: &[&str], lune: bool) -> Result<Vec<(String, Vec<u8>)>> {
-    collect_with(names, lune, false)
+    collect_with(names, lune, false, false)
+}
+
+/// The end of the one line in a runtime module that a debug build rewrites so
+/// the module reports the errors it catches through `Mint/Explain` (D163).
+pub const EXPLAIN_HOOK: &str = "-- [mint:explain-hook]";
+
+/// Replace the hook line of `content` by a require of `Explain`. A module
+/// without the line is returned unchanged.
+fn hook_explain(content: &str, lune: bool) -> String {
+    let require = if lune {
+        "require(\"./Explain\")"
+    } else {
+        "require(script.Parent.Explain)"
+    };
+    let mut out = String::with_capacity(content.len());
+    for line in content.split_inclusive('\n') {
+        let text = line.trim_end_matches(['\r', '\n']);
+        if text.starts_with("local caught") && text.ends_with(EXPLAIN_HOOK) {
+            out.push_str(&format!("local caught = {require}.caught {EXPLAIN_HOOK}\n"));
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 /// As [collect], but optionally marks the emitted `Scheduler` module `--!native`.
@@ -50,10 +74,16 @@ pub fn collect(names: &[&str], lune: bool) -> Result<Vec<(String, Vec<u8>)>> {
 /// before the existing directive, leaving the source bytes otherwise untouched.
 /// Off by default (D051): Studio measured ~17-26% (release) / ~13% (debug) on
 /// S04's dispatch benchmark, and native code costs more to compile per platform.
+///
+/// `explain` is true in a debug build: every module that has the hook line
+/// ([EXPLAIN_HOOK]) gets it replaced by a require of `Explain`, which must then
+/// be among `names`. In a release build the line stays as written and reports
+/// nothing.
 pub fn collect_with(
     names: &[&str],
     lune: bool,
     native_scheduler: bool,
+    explain: bool,
 ) -> Result<Vec<(String, Vec<u8>)>> {
     let manifest: serde_json::Value =
         serde_json::from_str(MANIFEST).map_err(|_| error("manifest"))?;
@@ -113,6 +143,9 @@ pub fn collect_with(
             // not exist yet, so `Signal.new()` is a nil call at the first facade.
             content = content.replace("require(script.Parent.Signal)", "require(\"./Signal\")");
         }
+        if explain && name != "Explain" {
+            content = hook_explain(&content, lune);
+        }
         if native_scheduler && name == "Scheduler" && !content.contains("--!native") {
             // The module starts with a bundle comment then `--!strict`. Native has
             // to be the first directive, so put it immediately before `--!strict`.
@@ -138,6 +171,52 @@ pub fn collect_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_debug_build_turns_the_hook_line_into_a_require_and_release_keeps_it() {
+        let hooked = ["Scheduler", "Mint", "Net", "Binding"];
+        for lune in [false, true] {
+            let release: BTreeMap<_, _> = collect_with(&hooked, lune, false, false)
+                .unwrap()
+                .into_iter()
+                .collect();
+            let mut names = hooked.to_vec();
+            names.push("Explain");
+            let debug: BTreeMap<_, _> = collect_with(&names, lune, false, true)
+                .unwrap()
+                .into_iter()
+                .collect();
+            let require = if lune {
+                "local caught = require(\"./Explain\").caught -- [mint:explain-hook]\n"
+            } else {
+                "local caught = require(script.Parent.Explain).caught -- [mint:explain-hook]\n"
+            };
+            for name in hooked {
+                let file = format!("{name}.luau");
+                let release = String::from_utf8(release[&file].clone()).unwrap();
+                let debug = String::from_utf8(debug[&file].clone()).unwrap();
+                // Release: the line as written, which reports nothing, and no
+                // require of the engine.
+                assert_eq!(release.matches(EXPLAIN_HOOK).count(), 1, "{name}");
+                assert!(
+                    release.contains("= function() return false end -- [mint:explain-hook]\n"),
+                    "{name}"
+                );
+                assert!(!release.contains("Explain\")") && !release.contains("Parent.Explain"));
+                // Debug: that one line differs, nothing else.
+                assert_eq!(debug.matches(require).count(), 1, "{name}");
+                let differing: Vec<_> = release
+                    .lines()
+                    .zip(debug.lines())
+                    .filter(|(a, b)| a != b)
+                    .collect();
+                assert_eq!(differing.len(), 1, "{name}: {differing:?}");
+                assert_eq!(release.lines().count(), debug.lines().count(), "{name}");
+            }
+            // The engine itself has no hook line.
+            let engine = String::from_utf8(debug["Explain.luau"].clone()).unwrap();
+            assert!(!engine.contains(EXPLAIN_HOOK));
+        }
+    }
     #[test]
     fn dependency_closure_is_minimal_and_preserves_vendors() {
         assert!(collect(&[], false).unwrap().is_empty());

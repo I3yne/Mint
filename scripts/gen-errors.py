@@ -23,7 +23,13 @@ for entry in entries:
     if certainty not in ('definite', 'probable', 'possible') or not entry.get('reason'):
         problems.append(f"{entry['code']}: needs certainty and reason")
         continue
-    lines.extend([f"## {entry['code']} — {entry['title']}", '', entry['explanation'], '', f"**Certainty:** {certainty}. {entry['reason']}", ''])
+    stage = entry.get('stage', '')
+    if stage not in ('', 'runtime'):
+        problems.append(f"{entry['code']}: unknown stage {stage}")
+    lines.extend([f"## {entry['code']} — {entry['title']}", '', entry['explanation'], ''])
+    if stage == 'runtime':
+        lines.extend(['**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.', ''])
+    lines.extend([f"**Certainty:** {certainty}. {entry['reason']}", ''])
     if certainty == 'definite':
         if not entry.get('fix') or entry.get('causes'):
             problems.append(f"{entry['code']}: a definite code has a fix and no causes")
@@ -50,7 +56,9 @@ lines.extend([
     'their code, line and column against expected values. It fails if any catalog',
     'entry is not exercised; see that test for the fixtures.',
     '',
-    f'{len(entries)} catalog codes are subject to this check.',
+    f"{sum(1 for entry in entries if entry.get('stage') != 'runtime')} catalog codes are subject to this check."
+    f" The {sum(1 for entry in entries if entry.get('stage') == 'runtime')} run-time codes are tested in Lune instead"
+    ' (`tests/runtime/entry_points.test.luau`, `tests/runtime/net.test.luau`, `tests/fixtures/r9-entry`).',
     '',
 ])
 expected = '\n'.join(lines)
@@ -59,7 +67,7 @@ codes = [entry['code'] for entry in entries]
 if len(codes) != len(set(codes)):
     raise SystemExit('duplicate diagnostic catalog codes')
 used = set()
-for path in list((root / 'crates/mint-core/src').rglob('*.rs')) + list((root / 'crates/mint-cli/src').rglob('*.rs')):
+for path in list((root / 'crates/mint-core/src').rglob('*.rs')) + list((root / 'crates/mint-cli/src').rglob('*.rs')) + list((root / 'runtime').rglob('*.luau')):
     used.update(re.findall(r'"(MINT[0-9]{4})"', path.read_text()))
 missing = used - set(codes)
 if missing:

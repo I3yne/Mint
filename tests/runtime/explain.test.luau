@@ -224,15 +224,17 @@ do
     local lines = string.split(report, "\n")
     equal(lines[1], "[MINT2001] error in a scheduled handler: Hud (Heartbeat)", "header")
     check(string.find(lines[2], "^  where: src/Hud%.mint:%d+, in Hud%.Show$") ~= nil, "place: " .. lines[2])
-    equal(lines[3], "  error: attempt to index nil with 'Name'", "the VM's text")
+    equal(lines[3], "  error: " .. message, "the VM's message, whole and unchanged")
+    local _, times = string.gsub(report, "attempt to index nil with 'Name'", "")
+    equal(times, 1, "the message is printed once")
     equal(lines[4], "  possible causes (Mint cannot tell which applies; check each):", "causes are labelled possible")
-    equal(lines[7], "  original message: " .. message, "the original message is intact")
-    equal(lines[8], "  traceback:", "traceback header")
-    equal(lines[9], "    frame one", "traceback frame")
-    equal(lines[10], "    frame two", "traceback frame")
+    equal(lines[7], "  traceback:", "traceback header")
+    equal(lines[8], "    frame one", "traceback frame")
+    equal(lines[9], "    frame two", "traceback frame")
+    equal(#lines, 9, "nothing after the traceback")
     local unknown = Explain.render("MINT2001", "what", messages["custom error"], nil)
-    check(string.find(unknown, "\n  hints: none; Mint has no hints for this error\n", 1, true) ~= nil, "the unknown message says there are no hints")
-    check(string.find(unknown, "  original message: " .. messages["custom error"], 1, true) ~= nil, "the unknown message is intact")
+    check(string.find(unknown .. "\n", "\n  hints: none; Mint has no hints for this error\n", 1, true) ~= nil, "the unknown message says there are no hints")
+    check(string.find(unknown, "\n  error: " .. messages["custom error"] .. "\n", 1, true) ~= nil, "the unknown message is intact")
     check(string.find(unknown, "possible causes", 1, true) == nil, "no causes for an unknown message")
 end
 
@@ -254,11 +256,20 @@ end
 print("explain: a failure inside the report does not hide the error")
 do
     local report = Explain.report("MINT2001", "what", messages["index nil"], nil)
-    check(type(report) == "string" and string.find(report :: string, "original message: " .. messages["index nil"], 1, true) ~= nil, "a report was made")
+    check(type(report) == "string" and string.find(report :: string, "\n  error: " .. messages["index nil"] .. "\n", 1, true) ~= nil, "a report was made")
     -- Break the renderer: a traceback that is not a string makes gmatch throw.
     local broken: any = { 1 }
     check(not pcall(Explain.render, "MINT2001", "what", messages["index nil"], broken), "the renderer does fail on this input")
     equal(Explain.report("MINT2001", "what", messages["index nil"], broken), nil, "a broken report is nil, not an error")
+    -- `caught` is what a runtime module calls. It prints with the printer it is
+    -- given and says whether it printed.
+    local printed = {}
+    local function printer(text: string) table.insert(printed, text) end
+    equal(Explain.caught(printer, "MINT2001", "what", messages["index nil"], nil), true, "caught reports")
+    equal(#printed, 1, "one print per error")
+    equal(printed[1], report, "what is printed is the report")
+    equal(Explain.caught(printer, "MINT2001", "what", messages["index nil"], broken), false, "a broken report prints nothing and says so")
+    equal(#printed, 1, "nothing was printed for the broken report")
 end
 
 print("explain: a lint level is the configured one or the default")

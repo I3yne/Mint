@@ -471,6 +471,53 @@ print(ScoreBoard.startedAt)              -- after a loop that waits (also repeat
 
 The rule looks at the text of one body. It does not follow calls: a read in a method that only runs after readiness is reported too, which is why the warning says "possible", lists both possibilities and offers no fix. Not looked at: field initializers, and reads through an alias such as `local board = ScoreBoard`. A field with an optional type, or with a literal or shared enum default, is never reported. Level and inline allow work as for every lint ([LINTS.md](LINTS.md)).
 
+## Errors at run time (debug builds)
+
+Some nil values are only found when the game runs. In a debug build, when a callback that Mint runs raises an error and Mint catches it, Mint prints a report in place of the plain message:
+
+```
+[MINT2001] Mint scheduler: a Heartbeat handler of Ticker raised an error
+  where: src/Ticker.mint:7, in Ticker.Heartbeat
+  error: out/shared/Ticker:7: attempt to index nil with 'ticks'
+  possible causes (Mint cannot tell which applies; check each):
+    - field `target` is declared `Ticker?` and is read on line 7; `ticks` is a member of that class
+  traceback:
+    out/shared/Ticker:7 function __on_Heartbeat_0
+    out/shared/Mint/Scheduler:83 function dispatch
+```
+
+(From a Lune run of `tests/fixtures/r9-entry`. In Studio the text before the line number is the path of the module in the DataModel.)
+
+- `where` is the `.mint` file, line and method. Generated Luau keeps the line numbers of the source.
+- `error` is the message of the Luau VM, unchanged and printed once.
+- `possible causes` are facts about that method which the compiler recorded: an optional field read there, `<Class>.cast(...)` or `<Class>.getById(...)` called there, a `FindFirst...` call, a replicated System field that is nil before readiness, a field without an initial value, a field of a pooled class, a parameter that is optional, untyped or `any`. Mint does not know which one applies, or whether any does, and it gives no fix. When the message is one Mint has no pattern for (an `error("...")` of the game's own, for example), or the method has nothing recorded, the report says `hints: none; Mint has no hints for this error`.
+- `traceback` is the stack at the raise.
+
+Where it applies:
+
+| Code | Callback | What Mint does after catching the error |
+|---|---|---|
+| `MINT2001` | a handler of a scheduled engine event (`on Heartbeat` and the like), in a class or a System | the other objects and handlers still run; the handler runs again on the next event, so the report repeats |
+| `MINT2002` | `on PreStartup`, `on Startup`, `on PostStartup` | the other handlers and the later phases still run |
+| `MINT2003` | the startup of a System | the other Systems of the layer and the later layers still start, also the ones that depend on it |
+| `MINT2004` | the shutdown of a System | the other Systems still shut down |
+| `MINT2005` | a `@remote` handler | the call ends; a request returns nil; `Net.stats()` counts it |
+| `MINT2006` | the constructor or `Destroy` of a `@bind` view | that replica has no view; other replicas are not affected |
+
+`mint explain MINT2001` prints the entry of a code.
+
+Where it does not apply. Mint does not catch these, so the engine prints them as it always has, and no report appears:
+
+- `_init`, field initializers and `_ready`;
+- handlers of signals (`on Enemy.Died`), of service events and of timers;
+- `_destroy` and cleanup tasks;
+- a `Changed` handler of a reactive field, the attach of a `@component`, and the cleanup of a System: Mint catches these to restore its own state and raises the error again unchanged;
+- any function called from code that Mint does not start, such as a Script of the game that calls a class method.
+
+A release build has none of this: no `Mint/Explain` module, no recorded facts, and the same one-line messages as before (`Mint scheduler: <message>`, `Mint Startup handler <name>: <message>`, and so on; a `@remote` handler that raises prints nothing in release). An error is never swallowed in either mode: if building the report fails, Mint prints the plain message.
+
+Cost in a debug build, measured in Lune (`scripts/bench-explain.sh`): about 15 KB for `Mint/Explain` once per project and a few hundred bytes per class; nothing per call of a method; a frame handler is called under `xpcall` instead of `pcall`. The report itself is built only when an error is caught. The figures are in `docs/PROGRESS.md` ("R9 M2 note", "R9 M3 note").
+
 ## Configuration and diagnostics
 
 `mint.config` uses `key = value`, comma-separated lists and `--` comments. Paths (`src`, `out`, `project`, `cache`), mode, default side, registry behavior, bootstrap, tag policy, analyzer, definitions, `typeStrict` (see "Nil safety") and plugins are configured there; `mint init` writes defaults. `clientWaitForChild`, `useReadModifier` and `nativeScheduler` are opt-in. **Leave `useReadModifier = false`:** it emits Luau's `read` property modifier, which Studio's analyzer rejects with `read keyword is illegal here` (only luau-lsp's new solver accepts it). `clientWaitForChild = false` is the Studio-verified default; turning it on makes client requires use `:WaitForChild` chains. `nativeScheduler = true` emits `--!native` on the generated Scheduler module only (D051): Studio measured ~17–26% faster release dispatch and ~13% in debug, but it is off by default because the gain is modest, shrinks at 50k instances, and native code costs extra compile time per platform. Turn it on when profiling shows scheduler dispatch is hot. Warnings normally do not fail; use `--deny-warnings` to make them errors. See [ERRORS.md](ERRORS.md) and `mint explain CODE` for fixes. See [DECISIONS.md](DECISIONS.md) for supported limits and upstream vendor warnings.

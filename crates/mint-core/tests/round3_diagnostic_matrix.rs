@@ -1255,8 +1255,13 @@ fn catalog_codes_have_exercised_location_fixtures() {
     lint_setting_diagnostic_locations();
     let catalog: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../../../data/errors.json")).unwrap();
+    // A runtime code (Round 9) is printed by a runtime module while the game
+    // runs; it has no source position for the compiler to get right. Those
+    // are tested in Lune (`tests/runtime/entry_points.test.luau`,
+    // `tests/fixtures/r9-entry`).
     let expected: BTreeSet<&str> = catalog
         .iter()
+        .filter(|entry| entry["stage"].as_str() != Some("runtime"))
         .map(|entry| entry["code"].as_str().unwrap())
         .collect();
     EXERCISED.with(|seen| {

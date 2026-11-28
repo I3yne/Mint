@@ -300,6 +300,20 @@ function Mint.waitForRoot(service: Instance, name: string, timeout: number): boo
     return false
 end
 
+-- Reports an error this module caught: true when a report was printed. This
+-- line is the release form and reports nothing; a debug build replaces it by
+-- a require of `Mint/Explain` (Round 9 M3, D163).
+local caught: (print: (string) -> (), code: string, what: string, message: any, traceback: string?) -> boolean = function() return false end -- [mint:explain-hook]
+
+-- Startup and shutdown callbacks run under `xpcall` so a report can carry the
+-- traceback of the raise. `raisedAt` is read right after the `xpcall` that set
+-- it returns, with no yield between.
+local raisedAt = ""
+local function capture(message: any): any
+    raisedAt = debug.traceback(nil, 2)
+    return message
+end
+
 -- System startup layers come from the compiler's dependency graph. Every
 -- member of a layer may yield; all are started before waiting, and the next
 -- layer must not start until every callback in this layer has completed.
@@ -313,10 +327,10 @@ function Mint.runSystemLayers(layers: {{SystemStartupHandler}}, warnSeconds: num
             pending += 1
             running[entry.name] = true
             task.spawn(function()
-                local ok, message = (pcall :: any)(entry.run)
+                local ok, message = (xpcall :: any)(entry.run, capture)
                 running[entry.name] = nil
                 pending -= 1
-                if not ok then
+                if not ok and not caught(warn, "MINT2003", "Mint System startup: " .. entry.name .. " raised an error", message, raisedAt) then
                     warn("Mint System startup " .. entry.name .. ": " .. tostring(message))
                 end
             end)
@@ -352,10 +366,10 @@ function Mint.runSystemShutdown(layers: {{SystemStartupHandler}}, timeout: numbe
             pending += 1
             running[entry.name] = true
             task.spawn(function()
-                local ok, message = (pcall :: any)(entry.run)
+                local ok, message = (xpcall :: any)(entry.run, capture)
                 running[entry.name] = nil
                 pending -= 1
-                if not ok then
+                if not ok and not caught(warn, "MINT2004", "Mint System shutdown: " .. entry.name .. " raised an error", message, raisedAt) then
                     warn("Mint System shutdown " .. entry.name .. ": " .. tostring(message))
                 end
             end)
@@ -414,7 +428,7 @@ function Mint.runPhases(warnSeconds: number, systemLayers: {{SystemStartupHandle
             running[entry.name] = true
             trace(phase .. " handler start " .. entry.name)
             task.spawn(function()
-                local ok, message = (pcall :: any)(entry.run)
+                local ok, message = (xpcall :: any)(entry.run, capture)
                 pending -= 1
                 running[entry.name] = nil
                 if ok then
@@ -422,7 +436,9 @@ function Mint.runPhases(warnSeconds: number, systemLayers: {{SystemStartupHandle
                 else
                     failed = true
                     trace(phase .. " handler ERROR " .. entry.name .. ": " .. tostring(message))
-                    warn("Mint " .. phase .. " handler " .. entry.name .. ": " .. tostring(message))
+                    if not caught(warn, "MINT2002", "Mint " .. phase .. " handler " .. entry.name .. " raised an error", message, raisedAt) then
+                        warn("Mint " .. phase .. " handler " .. entry.name .. ": " .. tostring(message))
+                    end
                 end
             end)
         end

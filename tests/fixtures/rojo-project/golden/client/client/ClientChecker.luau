@@ -26,5 +26,5 @@ function ClientChecker.cast(obj: any): ClientChecker?
 end
 type ClientCheckerClass = { new: () -> ClientChecker, is: (obj: any) -> boolean, cast: (obj: any) -> ClientChecker?, Destroy: (self: ClientChecker) -> (), HasTag: (self: ClientChecker, tag: string) -> boolean, Check: (self: ClientChecker, value: any) -> boolean }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="ClientChecker",file="src/client/ClientChecker.mint",side="client",lines=6,parent=nil,fields={},methods={{"Check","4","6","a","value","any"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="ClientChecker",file="src/client/ClientChecker.mint",side="client",lines=6,parent=nil,fields={},methods={{"Check","4","6","a","value","any"}}} end end
 return ClientChecker :: ClientCheckerClass

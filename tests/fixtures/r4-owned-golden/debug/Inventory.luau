@@ -27,5 +27,5 @@ function Inventory.cast(obj: any): Inventory?
 end
 type InventoryClass = { new: () -> Inventory, is: (obj: any) -> boolean, cast: (obj: any) -> Inventory?, Destroy: (self: Inventory) -> (), HasTag: (self: Inventory, tag: string) -> boolean, Add: (self: Inventory, item: string, count: number?) -> number, _destroy: (self: Inventory) -> () }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Inventory",file="src/Inventory.mint",side="shared",lines=7,parent=nil,fields={},methods={{"Add","2","4"},{"_destroy","5","7"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Inventory",file="src/Inventory.mint",side="shared",lines=7,parent=nil,fields={},methods={{"Add","2","4"},{"_destroy","5","7"}}} end end
 return Inventory :: InventoryClass

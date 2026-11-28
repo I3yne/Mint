@@ -167,6 +167,11 @@ local function validateCall(spec: Spec, args: { any }, expected: number): boolea
     return spec.validate(args)
 end
 
+-- Reports an error this module caught: true when a report was printed. This
+-- line is the release form and reports nothing; a debug build replaces it by
+-- a require of `Mint/Explain` (Round 9 M3, D163).
+local caught: (print: (string) -> (), code: string, what: string, message: any, traceback: string?) -> boolean = function() return false end -- [mint:explain-hook]
+
 -- A handler that throws is contained (the `pcall` in the wrapper) and, in debug,
 -- reported with a traceback. `pcall` alone loses the stack, so the traceback is
 -- captured inside it with `xpcall` at the call site and handed here -- a
@@ -184,6 +189,7 @@ local function handlerError(spec: Spec, entry: Stats, trace: any, stack: string?
         if stack and #stack > 0 then
             detail = detail .. "\n" .. stack
         end
+        if caught(warn, "MINT2005", "[mint net] the handler of " .. spec.name .. " raised an error", trace, stack) then return end
         warn(string.format("[mint net] %s handler error: %s", spec.name, detail))
     end
 end

@@ -27,5 +27,5 @@ function ClientTypeOnly.cast(obj: any): ClientTypeOnly?
 end
 type ClientTypeOnlyClass = { new: () -> ClientTypeOnly, is: (obj: any) -> boolean, cast: (obj: any) -> ClientTypeOnly?, Destroy: (self: ClientTypeOnly) -> (), HasTag: (self: ClientTypeOnly, tag: string) -> boolean, Get: (self: ClientTypeOnly, card: ScoreCard) -> number }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="ClientTypeOnly",file="src/client/ClientTypeOnly.mint",side="client",lines=7,parent=nil,fields={},methods={{"Get","4","7"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="ClientTypeOnly",file="src/client/ClientTypeOnly.mint",side="client",lines=7,parent=nil,fields={},methods={{"Get","4","7"}}} end end
 return ClientTypeOnly :: ClientTypeOnlyClass

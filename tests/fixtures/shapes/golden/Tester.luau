@@ -25,5 +25,5 @@ function Tester.cast(obj: any): Tester?
 end
 type TesterClass = { new: () -> Tester, is: (obj: any) -> boolean, cast: (obj: any) -> Tester?, Destroy: (self: Tester) -> (), HasTag: (self: Tester, tag: string) -> boolean, Check: (self: Tester, value: any) -> boolean }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Tester",file="src/Tester.mint",side="shared",lines=5,parent=nil,fields={},methods={{"Check","3","5","a","value","any"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Tester",file="src/Tester.mint",side="shared",lines=5,parent=nil,fields={},methods={{"Check","3","5","a","value","any"}}} end end
 return Tester :: TesterClass

@@ -40,5 +40,5 @@ end
 __mint_Binding.register(View, Enemy, "View")
 type ViewClass = { new: (__mint_target: Enemy) -> View, is: (obj: any) -> boolean, cast: (obj: any) -> View?, Destroy: (self: View) -> (), HasTag: (self: View, tag: string) -> boolean, _init: (self: View) -> (), _destroy: (self: View) -> () }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="View",file="src/View.mint",side="client",lines=12,parent=nil,fields={target=""},methods={{"_init","4","6"},{"target.HpChanged","7","9","a","new","","a","old",""},{"_destroy","10","12"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="View",file="src/View.mint",side="client",lines=12,parent=nil,fields={target=""},methods={{"_init","4","6"},{"target.HpChanged","7","9","a","new","","a","old",""},{"_destroy","10","12"}}} end end
 return View :: ViewClass

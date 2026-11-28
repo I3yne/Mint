@@ -39,8 +39,29 @@ local function runBatch(batch: Batch, ...: any)
     end
 end
 
+-- Reports an error this module caught: true when a report was printed. This
+-- line is the release form and reports nothing; a debug build replaces it by
+-- a require of `Mint/Explain` (Round 9 M3, D163).
+local caught: (print: (string) -> (), code: string, what: string, message: any, traceback: string?) -> boolean = function() return false end -- [mint:explain-hook]
+
 local function report(message: any)
     warn("Mint scheduler: " .. tostring(message))
+end
+
+-- Debug batches run under `xpcall` so the traceback is the one of the raise;
+-- `pcall` returns after the stack is gone. `raisedAt` is read right after the
+-- `xpcall` that set it returns.
+local raisedAt = ""
+local function capture(message: any): any
+    raisedAt = debug.traceback(nil, 2)
+    return message
+end
+
+-- A handler of a debug batch raised `message`.
+local function fault(batch: Batch, message: any)
+    local what = "Mint scheduler: a " .. batch.event .. " handler of " .. batch.name .. " raised an error"
+    if caught(warn, "MINT2001", what, message, raisedAt) then return end
+    report(tostring(message) .. "\n" .. raisedAt)
 end
 
 local function dispatch(state: State, ...: any)
@@ -48,16 +69,19 @@ local function dispatch(state: State, ...: any)
         local staticHandler = batch.staticHandler
         local instances = batch.instances
         if staticHandler then
-            local ok, message = (pcall :: any)(staticHandler, ...)
-            if not ok then
-                report(if batch.debug then debug.traceback(tostring(message), 2) else tostring(message))
+            if batch.debug then
+                local ok, message = (xpcall :: any)(staticHandler, capture, ...)
+                if not ok then fault(batch, message) end
+            else
+                local ok, message = (pcall :: any)(staticHandler, ...)
+                if not ok then report(tostring(message)) end
             end
         elseif instances and batch.debug then
             local i = 1
             while i <= #instances do
                 local object = instances[i]
-                local ok, message = (pcall :: any)(batch.handler, object, ...)
-                if not ok then report(debug.traceback(tostring(message), 2)) end
+                local ok, message = (xpcall :: any)(batch.handler, capture, object, ...)
+                if not ok then fault(batch, message) end
                 if instances[i] == object then i += 1 end
             end
         elseif instances then

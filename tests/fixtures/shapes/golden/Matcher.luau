@@ -34,5 +34,5 @@ function Matcher.cast(obj: any): Matcher?
 end
 type MatcherClass = { new: () -> Matcher, is: (obj: any) -> boolean, cast: (obj: any) -> Matcher?, Destroy: (self: Matcher) -> (), HasTag: (self: Matcher, tag: string) -> boolean, Value: (self: Matcher) -> number }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Matcher",file="src/Matcher.mint",side="shared",lines=14,parent=nil,fields={state=""},methods={{"Value","5","14"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Matcher",file="src/Matcher.mint",side="shared",lines=14,parent=nil,fields={state=""},methods={{"Value","5","14"}}} end end
 return Matcher :: MatcherClass

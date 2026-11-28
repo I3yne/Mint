@@ -15,5 +15,5 @@ __component.__scheduled = { }
 __component.__methods = { }
 __component.__destroy = __component._destroy
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Marker",file="src/Marker.mint",side="shared",lines=5,parent=nil,fields={},methods={{"_destroy","3","5"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Marker",file="src/Marker.mint",side="shared",lines=5,parent=nil,fields={},methods={{"_destroy","3","5"}}} end end
 return __component

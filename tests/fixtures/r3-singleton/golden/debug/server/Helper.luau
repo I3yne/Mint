@@ -8,5 +8,5 @@ end
 
 export type Helper = { Run: () -> () }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Helper",file="src/Helper.mint",side="server",lines=7,parent=nil,fields={},methods={{"Run","5","7"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Helper",file="src/Helper.mint",side="server",lines=7,parent=nil,fields={},methods={{"Run","5","7"}}} end end
 return Helper :: Helper

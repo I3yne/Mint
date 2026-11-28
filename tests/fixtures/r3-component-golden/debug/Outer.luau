@@ -34,5 +34,5 @@ __component.__init = __component._init
 __component.__ready = __component._ready
 __component.__destroy = __component._destroy
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Outer",file="src/Outer.mint",side="shared",lines=22,parent=nil,fields={},methods={{"PreStartup","5","7"},{"Read","8","10"},{"Heartbeat","11","13","a","dt",""},{"_init","14","16"},{"_ready","17","19"},{"_destroy","20","22"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Outer",file="src/Outer.mint",side="shared",lines=22,parent=nil,fields={},methods={{"PreStartup","5","7"},{"Read","8","10"},{"Heartbeat","11","13","a","dt",""},{"_init","14","16"},{"_ready","17","19"},{"_destroy","20","22"}}} end end
 return __component

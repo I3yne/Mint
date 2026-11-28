@@ -482,7 +482,12 @@ local function makeEnv(world, inst)
             return now
         end,
     }, { __index = os })
+    -- `_G` in Roblox is one table shared by the scripts of one peer (the
+    -- server, or one client). Debug class modules record their facts in it
+    -- (R9 M2).
+    world.shared = world.shared or {}
     local env = {
+        _G = world.shared,
         script = inst,
         game = world.game,
         task = task,

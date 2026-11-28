@@ -25,6 +25,10 @@ for file in "$tmp"/loaded/out/shared/*.luau; do
   diff <(sed '/^-- \[mint:explain\]$/,+1d' "$file") "$tmp/idle/out/shared/$(basename "$file")" >/dev/null || { echo "unexpected difference in $file" >&2; exit 1; }
 done
 cp "$ROOT/bench/explain.luau" "$tmp/explain.luau"
+# The scheduler as it is and as it was on the base branch (R9 M3 changed how a
+# debug batch calls a handler).
+cp "$ROOT/runtime/Scheduler.luau" "$tmp/scheduler-after.luau"
+git -C "$ROOT" show "${MINT_BENCH_BASE:-origin/main}:runtime/Scheduler.luau" >"$tmp/scheduler-before.luau" 2>/dev/null || rm -f "$tmp/scheduler-before.luau"
 (cd "$tmp" && lune run explain.luau)
 # The same sizes for a project with replication, systems and components.
 if [[ "${1:-}" == "--arena" ]]; then

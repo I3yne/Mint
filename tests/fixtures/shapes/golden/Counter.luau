@@ -32,5 +32,5 @@ function Counter.cast(obj: any): Counter?
 end
 type CounterClass = { new: () -> Counter, is: (obj: any) -> boolean, cast: (obj: any) -> Counter?, Destroy: (self: Counter) -> (), HasTag: (self: Counter, tag: string) -> boolean, Increment: (self: Counter) -> (), Get: (self: Counter) -> number }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Counter",file="src/Counter.mint",side="shared",lines=12,parent=nil,fields={count=""},methods={{"Increment","4","6"},{"Bump","7","9"},{"Get","10","12"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Counter",file="src/Counter.mint",side="shared",lines=12,parent=nil,fields={count=""},methods={{"Increment","4","6"},{"Bump","7","9"},{"Get","10","12"}}} end end
 return Counter :: CounterClass

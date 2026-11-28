@@ -28,5 +28,5 @@ function AliasUser.cast(obj: any): AliasUser?
 end
 type AliasUserClass = { new: () -> AliasUser, is: (obj: any) -> boolean, cast: (obj: any) -> AliasUser?, Destroy: (self: AliasUser) -> (), HasTag: (self: AliasUser, tag: string) -> boolean, Identity: (self: AliasUser, value: ScoreCard) -> number }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="AliasUser",file="src/client/AliasUser.mint",side="client",lines=8,parent=nil,fields={card=""},methods={{"Identity","6","8"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="AliasUser",file="src/client/AliasUser.mint",side="client",lines=8,parent=nil,fields={card=""},methods={{"Identity","6","8"}}} end end
 return AliasUser :: AliasUserClass

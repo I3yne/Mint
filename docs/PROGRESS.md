@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M2.6** (docs are written; run the full gate for M2 on the committed tree, then tick M2.6 and write the M3 sub-checklist). Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. Next step: **M3.5** (docs and numbers are written; run the full gate on the committed tree; it also stands for M2.6, whose first gate failed in `check-r8-arena.sh`, see the R9 M3 note. Then tick M2.6 and M3.5 and write the M4 sub-checklist). Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -228,24 +228,25 @@ The fact behind it is tested at run time in `tests/runtime/replication.test.luau
 
 **What exists.** `runtime/Explain.luau` (debug builds only) and `crates/mint-core/src/explain_facts.rs`.
 
-- A debug class module ends with one extra statement (after the last source line, so no `.mint` line moves): it stores a table of facts in `_G.__mintFacts` under its own chunk name (`debug.info(1, "s")`, the text the VM puts in front of an error raised in that module). No `require` is added to a class.
+- A debug class module ends with one extra statement (after the last source line, so no `.mint` line moves): it stores a table of facts in `_G.__mintFacts` under its own chunk name (`debug.info(1, "s")`, the text the VM puts in front of an error raised in that module). No `require` is added to a class. Where `_G` is not a table the statement does nothing (added after the first M2 gate, see below).
 - A fact is something in a method that can produce nil or an unchecked value, with its line. The compiler finds facts in the Luau it generated, where names are already resolved. Kinds: `<Class>.cast(...)` called; `<Class>.getById(...)` called on a replica facade; a replicated System field read that is nil on a client until ready (the M1.3 set); a `FindFirst...` method called (the type definitions declare `Instance?`); a field read whose type is optional, or `any`, or that has no initial value and no assignment in `_init`; any field read in a pooled class (the pool clears the object on Destroy); a parameter with an optional type; a parameter with no type or `any`.
 - `Explain.causes(message)` takes the VM message, finds the class by chunk and the method by line, classifies the text with patterns built from the M0.1 table (`nil`, wrong type, missing method, or unknown), and returns sentences made only from that method's facts: nearest line first, a source whose class declares the indexed key first, at most six. A wrong-type message is explained only by untyped parameters and `any` fields.
 - An unknown text, a class without facts, or a line in generated code gives an empty list, and the report says `hints: none; Mint has no hints for this error`.
 - `Explain.render` builds the report; `Explain.report` is the same under `pcall` and returns nil when rendering fails. The module prints nothing: the caller owns the output (M3).
 
-A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 (code and entry-point text are placeholders until M3):
+A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 (code and entry-point text are placeholders here; M3 gives the real ones):
 
 ```
 [MINT0000] sample entry point
   where: src/Causes.mint:37, in Causes.Several
-  error: attempt to index nil with 'partner'
+  error: /tmp/r9/m2/errs/out/shared/Causes:37: attempt to index nil with 'partner'
   possible causes (Mint cannot tell which applies; check each):
     - `Causes.cast(...)` on line 35 returns nil when its argument is not an instance of Causes; `partner` is a member of that class
     - parameter `value` of `Several` is declared `any`, so a caller can pass nil
     - parameter `amount` of `Several` is declared `number?`
-  original message: /tmp/r9/m2/errs/out/shared/Causes:37: attempt to index nil with 'partner'
 ```
+
+(The layout is the one after M3: the VM's message once, on the `error:` line. The M2 commit printed the text there and the whole message again on an `original message:` line.)
 
 **Removed because they could not be grounded.**
 
@@ -277,11 +278,53 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 "Idle" is the same debug build with the two added lines removed from each class.
 
 ## R9 M3 Hook and render at Mint-managed entry points
-- [ ] M3.1 `Explain.caught(print, code, what, message, traceback)`; one hook line marked `-- [mint:explain]` in `Scheduler`, `Mint`, `Net`, `Binding`. A debug build turns the line into a require of `Mint/Explain`; a release build keeps the inert line. The report prints the VM message once, whole.
-- [ ] M3.2 The catch sites of M0.2 call it: scheduler handlers (debug batches, with the traceback of the raise), start phases, System startup, System shutdown, remote handlers, binding views. Release prints what it printed before.
-- [ ] M3.3 Codes `MINT2001` to `MINT2006` in `data/errors.json` (stage `runtime`), `docs/ERRORS.md`, `mint explain`.
-- [ ] M3.4 Lune tests: one per entry-point kind; a renderer that fails does not hide the error; release text unchanged; nothing swallowed; one run through built output.
+- [x] M3.1 `Explain.caught(print, code, what, message, traceback)`; one hook line marked `-- [mint:explain]` in `Scheduler`, `Mint`, `Net`, `Binding`. A debug build turns the line into a require of `Mint/Explain`; a release build keeps the inert line. The report prints the VM message once, whole.
+- [x] M3.2 The catch sites of M0.2 call it: scheduler handlers (debug batches, with the traceback of the raise), start phases, System startup, System shutdown, remote handlers, binding views. Release prints what it printed before.
+- [x] M3.3 Codes `MINT2001` to `MINT2006` in `data/errors.json` (stage `runtime`), `docs/ERRORS.md`, `mint explain`.
+- [x] M3.4 Lune tests: one per entry-point kind; a renderer that fails does not hide the error; release text unchanged; nothing swallowed; one run through built output.
 - [ ] M3.5 Docs (which errors are covered and which are not); numbers (frame-handler cost in debug before and after); goldens and snapshot; full gate.
+
+### R9 M3 note
+
+**What exists.** A callback that Mint runs and catches is reported through `Mint/Explain` in a debug build (decision D163; user text in `docs/LANGUAGE.md`, "Errors at run time").
+
+| Code | Catch site | Release prints (unchanged) |
+|---|---|---|
+| `MINT2001` | `Scheduler.dispatch`, debug batches: class handlers and static (System) handlers | `Mint scheduler: <message>`; `Mint scheduler: instance skipped in <Class>: <message>` |
+| `MINT2002` | `Mint.runPhases` | `Mint <phase> handler <name>: <message>` |
+| `MINT2003` | `Mint.runSystemLayers` | `Mint System startup <name>: <message>` |
+| `MINT2004` | `Mint.runSystemShutdown` | `Mint System shutdown <name>: <message>` |
+| `MINT2005` | `Net`: request on the server, event on the server, event on the client | nothing (D067); `Net.stats()` counts it |
+| `MINT2006` | `Binding`: view constructor, view `Destroy` | `Mint binding constructor failed: <message>`; `Mint binding destroy failed: <message>` |
+
+- Each of the four modules has one hook line. In release it is `local caught: (...) -> boolean = function() return false end -- [mint:explain-hook]`; a debug build writes `local caught = require(script.Parent.Explain).caught -- [mint:explain-hook]` there. No other line of the module differs between the modes (unit test in `runtime_assets.rs`, both targets).
+- A catch site calls `caught(warn, code, what, message, traceback)`; on false it prints the text of the right-hand column. `Explain.caught` returns false when building the report fails.
+- The report prints the VM's message once, on the `error:` line. The M2 layout printed it twice.
+- Debug batches of the scheduler, the start phases, System startup and shutdown and binding views now call the callback under `xpcall`, so the traceback is the one of the raise. Before, the scheduler's debug traceback was the stack of `dispatch`, and the phases and Systems had none.
+- Not hooked, and documented as such: `_init`, field initializers, `_ready`, signal handlers, service events, timers, `_destroy`, pool; and the three places that catch to restore state and raise again (`ComponentService.attach`, reactive `Changed` handlers, System cleanup wrappers).
+
+**Found by the M2 gate and fixed here.** The full gate on the M2 commit (`cdf6e12`) failed in its last step, `scripts/check-r8-arena.sh`: the Studio stand-in (`tests/runtime/arena_studio_harness.luau`) gives modules no `_G`, and the statement that records the facts indexed it (`attempt to index nil with '__mintFacts'`, 6 errors, the probe never finished). Everything before that step passed (742 tests, 0 failed, 9 ignored). Two changes: the statement now does nothing where `_G` is not a table, so recording facts cannot stop a class from loading, and `Explain` keeps working without `_G`; and the stand-in gives each peer its own `_G`, as Roblox does. `tests/fixtures/r9-entry/run.luau` loads a debug class and the engine in an environment without `_G`. Whether `_G` is shared between the ModuleScripts of one peer in Studio is assumed from the documentation and is a probe of the sitting.
+
+**Tests.**
+
+- `tests/runtime/entry_points.test.luau` (in `tests/runtime/run.luau`): seven kinds of callback (class frame handler, System frame handler, Startup handler, System startup, System shutdown, view constructor, view Destroy), each three times: debug wiring (the whole report is compared line by line: header, `.mint` place, message whole and once, cause, traceback whose first frame is the raise), release wiring (the text equals the text printed before Round 9), and a report that fails (the plain text is printed, once). Each also checks that the callbacks after the failing one still ran. Plus an unknown error (`hints: none`) and error values that are not strings.
+- `tests/runtime/net.test.luau`: four tests for the three `Net` sites, a failing report, and release.
+- `tests/fixtures/r9-entry` with `scripts/check-r9-entry.sh` (in the gate): two classes built by `mint`, the runtime modules the build wrote, loaded with the requires they were written with. Debug: a frame handler and a Startup handler raise and the two reports are compared line by line (40 checks). Release: the old lines (16 checks). A direct call outside any handler raises to its caller and Mint prints nothing. The Roblox build of both modes passes both solvers for `Scheduler`, `Mint` and `Explain`.
+- Nine mutations of the runtime were each caught by `entry_points.test.luau` (error swallowed; traceback of `dispatch` instead of the raise; report not printed; printed twice; wrong code; failure hidden when the report fails; message printed twice; `Explain.caught` raising; release text changed). They were run by hand and are not kept as a script.
+- `catalog.rs`: the `MINT2xxx` codes in the catalog are exactly the ones the four modules print.
+- Passed only in Lune. Unverified until the Studio sitting: the report in Studio's Output, the Studio traceback format inside the report, and `require(script.Parent.Explain)` in a live place.
+
+**Numbers** (`scripts/bench-explain.sh --arena`, Lune 0.10.5, sandbox; not a Studio prediction).
+
+| What | Value |
+|---|---|
+| Frame handler in a debug build, per object per frame, 1000 objects, no error | before 160 ns, after 186 ns (two alternating runs each: 159.8, 161.8 and 186.4, 185.1). The difference is `xpcall` in place of `pcall` |
+| Frame handler in a release build | unchanged code; 63 ns |
+| Debug size | `Mint/Explain.luau` 15,668 bytes; `examples/arena` debug 277,536 bytes in total, release 249,701; facts 9,546 bytes over 26 classes |
+| Release size | the hook line and the `xpcall` capture add 3,551 bytes over `Scheduler`, `Mint`, `Net` and `Binding` together |
+| Per caught error | report with 3 possible causes 13.3 us, with no hints 7.3 us (as in M2) |
+
+**Seen once, not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once (line 506, the log did not yet contain "not inside a Mint project") in a workspace test run, and passed in the 7 runs after it (1 alone three times, the whole file six times). The test is from Round 7 and nothing in this round touches the server. Logged under Deferred.
 
 ## R9 M4 Runtime lints in the registry
 - [ ] (sub-checklist written when M3 is done)
@@ -305,6 +348,8 @@ A report, from `tests/fixtures/r9-errors` built in debug and run in Lune 0.10.5 
 **Resume point:** Round 8 closed. The owner ran the Round 8 sitting (Z11 to Z18) on Zed 1.30.2; all eight items passed, Z17 way 2 in part: one of its two starts is unexplained ("R8 M8" below). The follow-up to that sitting is under "R8 M7"; "R8 M8" corrects its record with documents only, in a pull request of its own after pull request 10. Pull request 10 is merged into `main` with a merge commit (never a squash or rebase: `zed/extension.toml` names the grammar by commit); if you read this on `main`, that merge has happened. Anything new starts from `main` on a new branch with a new pull request. Round 9 is in the backlog below ("Round 9, not started") and must not be started without the owner. What was left out is under "Round 8 Deferred / simplified".
 
 Plan: `docs/MINT_ROUND8_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched.
+- **A Round 7 LSP test failed once and was not explained.** `lsp_session::files_outside_a_project_and_files_that_are_not_mint` failed once in eight runs during M3 (the log line "not inside a Mint project" had not arrived when the test looked). Not caused by this round as far as can be told: nothing here touches `mint lsp`. Not fixed, because the cause was not found; a rerun passes.
+
 
 ## R8 M0 Spike
 - [x] M0.1 luau-lsp 1.70.1: the raw `initialize` answer; what it offers for completion, signature help, inlay hints; the settings that control hints.

@@ -30,5 +30,5 @@ function Shapes.cast(obj: any): Shapes?
 end
 type ShapesClass = { new: () -> Shapes, is: (obj: any) -> boolean, cast: (obj: any) -> Shapes?, Destroy: (self: Shapes) -> (), HasTag: (self: Shapes, tag: string) -> boolean }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Shapes",file="src/Shapes.mint",side="shared",lines=10,parent=nil,fields={axes="",origin="",part="",position="",rgb="",size="",tint="",transform=""},methods={}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Shapes",file="src/Shapes.mint",side="shared",lines=10,parent=nil,fields={axes="",origin="",part="",position="",rgb="",size="",tint="",transform=""},methods={}} end end
 return Shapes :: ShapesClass

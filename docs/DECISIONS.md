@@ -2016,3 +2016,21 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 **Reason.** A cause must be something Mint knows, or it is a guess: the facts are declarations and calls the compiler saw, and the report labels them possible. `_G` instead of a `require` because a class module must not gain a dependency: generated modules are loaded by test harnesses with their own `require`, and a registration call would also need the engine loaded before the first class. Strings only because a mixed array literal is a type error in strict mode, and because the table then costs one allocation per method at load and is decoded on the error path. The facts are found in the generated Luau, not in the `.mint` text, because names are resolved there (`self.hp`, `System.field`) and line numbers are the same.
 
 **How to flip.** `crates/mint-core/src/explain_facts.rs` (`table`, `splice`); the call in `crates/mint-core/src/build/emit_classes.rs` (`explain`); `runtime/Explain.luau` (`all`). To register through a `require` instead, change `splice` and add the require to the artifact key.
+
+## D163: A caught run-time error is reported through one hook line per runtime module (Round 9)
+
+**Question.** `Scheduler`, `Mint`, `Net` and `Binding` catch errors of user callbacks and print them. In a debug build they are to print a report from `Mint/Explain` (D162). How do they reach it without a release build paying for it or carrying it, and what happens to the message that was printed before?
+
+**Choice.**
+
+1. Each of the four modules has one line, marked `-- [mint:explain-hook]`, that defines `caught` as a function returning false. A debug build replaces that line by `local caught = require(script.Parent.Explain).caught`; nothing else in the module differs between the modes. A catch site calls `caught(warn, code, what, message, traceback)` and, when it returns false, prints exactly what it printed before Round 9.
+2. `Explain.caught` builds the report under `pcall` and prints it with the function it is given. If the report fails it prints nothing and returns false, so the module prints the plain message. `Explain` itself never prints: it has no `warn`, which does not exist on every platform the runtime is analyzed for.
+3. The report prints the VM's message once, whole, on its `error:` line. An earlier layout printed the text and then the "original message" again; a duplicated message was a reported bug before (BUG J, the remote handler warning), so there is one line.
+4. Debug batches of the scheduler, start phases, System startup and shutdown, and binding views run the callback under `xpcall`, so the traceback in the report is the one of the raise. They used `pcall`, after which the stack is gone; the scheduler's debug traceback was the stack of its own dispatch. Release batches of the scheduler are unchanged (one `pcall` per class, D023).
+5. The codes are `MINT2001` to `MINT2006`, one per kind of callback, in `data/errors.json` with `"stage": "runtime"`. They are `probable`: the error is real, the cause is not known, so they list causes and never a fix (D124).
+6. Callbacks Mint does not catch today stay uncaught (`_init`, `_ready`, signal handlers, timers, `_destroy`), and the places that catch only to restore state and raise again are left alone. Catching more would change what the engine does with those errors.
+
+**Reason.** A text replacement of one line keeps one source for each runtime module and makes "release is unchanged" checkable: the release form is in the file, and a test compares the two outputs line by line. The fallback keeps the rule that an error is never hidden by the code that explains it.
+
+**How to flip.** `hook_explain` and `EXPLAIN_HOOK` in `crates/mint-core/src/runtime_assets.rs`; `Explain.caught` in `runtime/Explain.luau`; the `caught(...)` calls in `runtime/Scheduler.luau`, `Mint.luau`, `Net.luau`, `Binding.luau`. To go back to `pcall` in debug batches, change `dispatch` in `runtime/Scheduler.luau` (the report then has no useful traceback).
+

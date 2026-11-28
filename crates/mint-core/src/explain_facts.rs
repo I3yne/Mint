@@ -397,7 +397,9 @@ pub fn table(ctx: &Context, output: &str) -> Option<String> {
 /// front of an error raised in this module. The class module requires
 /// nothing for it: `Mint/Explain` reads the table when an error is being
 /// reported, and a module that is loaded by a test harness with its own
-/// `require` still loads.
+/// `require` still loads. Where there is no `_G` table (a sandbox that does
+/// not provide one), the statement does nothing: recording facts must never
+/// stop a class from loading.
 pub fn splice(output: &str, table: &str) -> String {
     let body = output.strip_suffix('\n').unwrap_or(output);
     let start = body.rfind('\n').map(|at| at + 1).unwrap_or(0);
@@ -407,7 +409,7 @@ pub fn splice(output: &str, table: &str) -> String {
     // `do ... end`: a statement that starts with `(` could be read as a call
     // of whatever ends the line before it.
     format!(
-        "{}{MARKER}\ndo local g: any = _G; local facts = g.__mintFacts or {{}}; g.__mintFacts = facts; facts[debug.info(1, \"s\")] = {table} end\n{}",
+        "{}{MARKER}\ndo local g: any = _G; if type(g) == \"table\" then local facts = g.__mintFacts or {{}}; g.__mintFacts = facts; facts[debug.info(1, \"s\")] = {table} end end\n{}",
         &output[..start],
         &output[start..]
     )
@@ -453,7 +455,7 @@ mod tests {
         let out = splice("a\nreturn A :: AClass\n", "{}");
         assert_eq!(
             out,
-            "a\n-- [mint:explain]\ndo local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, \"s\")] = {} end\nreturn A :: AClass\n"
+            "a\n-- [mint:explain]\ndo local g: any = _G; if type(g) == \"table\" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, \"s\")] = {} end end\nreturn A :: AClass\n"
         );
         assert_eq!(splice("a\n}\n", "{}"), "a\n}\n");
     }

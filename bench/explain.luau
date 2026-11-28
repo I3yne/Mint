@@ -76,4 +76,41 @@ local noCauses = median(function(n: number)
     end
 end, 20000)
 print(string.format("error path, per caught error: traceback and concatenation (before) %.2f us; report with 3 possible causes %.2f us; report with no hints %.2f us", before / 1000, threeCauses / 1000, noCauses / 1000))
-print(#Explain.causes(message), sink > 0)
+assert(#Explain.causes(message) == 3 and sink > 0)
+
+-- 4. Frame handlers (R9 M3). A debug batch ran each handler under `pcall`;
+-- it now runs it under `xpcall`, so a report has the traceback of the raise.
+-- "before" is `runtime/Scheduler.luau` of the base branch, if the script
+-- found it. 1000 objects, one handler each per frame, no errors.
+local function scheduler(path: string): (any, (number) -> ())
+    local listener: any
+    local services = { get = function() return { Heartbeat = { Connect = function(_: any, fn: any)
+        listener = fn
+        return { Disconnect = function() end }
+    end } } end }
+    local body = assert(luau.load(fs.readFile(path), { debugName = path }))
+    setfenv(body, setmetatable({
+        script = { Parent = { Services = "Services" } },
+        require = function() return services end,
+    }, { __index = getfenv() }) :: any)
+    return body(), function(dt: number) listener(dt) end
+end
+local function frames(path: string, debugBatch: boolean): number
+    local Scheduler, frame = scheduler(path)
+    local class = { Tick = function(self: any, dt: number) self.elapsed += dt end }
+    local batch = Scheduler.register("Heartbeat", 1, class, "Tick", debugBatch, "Mob")
+    for _ = 1, 1000 do Scheduler.add(batch, { elapsed = 0 }) end
+    return median(function(n: number)
+        for _ = 1, n do frame(0.016) end
+    end, 2000) / 1000
+end
+local after = frames("scheduler-after.luau", true)
+local release = frames("scheduler-after.luau", false)
+if fs.isFile("scheduler-before.luau") then
+    local before1 = frames("scheduler-before.luau", true)
+    local after2 = frames("scheduler-after.luau", true)
+    local before2 = frames("scheduler-before.luau", true)
+    print(string.format("frame handler in a debug build, per object per frame: before %.1f ns, after %.1f ns, before again %.1f ns, after again %.1f ns (release batch, unchanged: %.1f ns)", before1, after, before2, after2, release))
+else
+    print(string.format("frame handler in a debug build, per object per frame: %.1f ns (release batch: %.1f ns); no base branch to compare with", after, release))
+end

@@ -80,6 +80,28 @@ mod tests {
     }
 
     #[test]
+    fn a_runtime_code_says_when_it_appears_and_gives_causes_and_no_fix() {
+        for entry in catalog::entries().iter().filter(|entry| entry.is_runtime()) {
+            let text = text(&entry.code).unwrap();
+            assert!(text.contains("\n\nRun time, debug builds only. "), "{text}");
+            assert!(text.contains("A release build"), "{text}");
+            assert!(text.contains("Certainty: probable\n  "), "{text}");
+            assert!(
+                text.contains(
+                    "Possible causes (Mint cannot tell which applies; check each):\n  - "
+                ),
+                "{text}"
+            );
+            assert!(!text.contains("Fix:"), "{text}");
+        }
+        assert!(
+            text("MINT2001")
+                .unwrap()
+                .contains("[MINT2001] Mint scheduler: ")
+        );
+    }
+
+    #[test]
     fn every_catalog_code_explains() {
         for entry in catalog::entries() {
             let text = text(&entry.code).unwrap();

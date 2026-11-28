@@ -300,6 +300,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             &modules,
             ctx.target_kind == super::BuildTarget::Lune,
             ctx.config.native_scheduler,
+            explain,
         )? {
             ctx.outputs
                 .push((ctx.out.join("shared/Mint").join(name), contents));

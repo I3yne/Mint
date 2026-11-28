@@ -68,6 +68,10 @@ pub struct Entry {
     /// Why the code has this certainty.
     pub reason: String,
     pub applicability: Applicability,
+    /// `"runtime"` for a code that the runtime prints in the game's output
+    /// (Round 9); empty for a code the compiler reports.
+    #[serde(default)]
+    pub stage: String,
     /// The fix, present exactly when `certainty` is `Definite`.
     #[serde(default)]
     pub fix: String,
@@ -89,6 +93,13 @@ fn table() -> &'static (Vec<Entry>, BTreeMap<String, usize>) {
             .collect();
         (entries, index)
     })
+}
+
+impl Entry {
+    /// True for a code the runtime prints while the game runs, in a debug build.
+    pub fn is_runtime(&self) -> bool {
+        self.stage == "runtime"
+    }
 }
 
 /// Every entry, in catalog order.
@@ -243,13 +254,73 @@ mod tests {
             codes(Certainty::Probable),
             [
                 "MINT0102", "MINT0202", "MINT0211", "MINT0301", "MINT0320", "MINT0420", "MINT0702",
-                "MINT0711", "MINT0731", "MINT1304", "MINT1313", "MINT1315",
+                "MINT0711", "MINT0731", "MINT1304", "MINT1313", "MINT1315", "MINT2001", "MINT2002",
+                "MINT2003", "MINT2004", "MINT2005", "MINT2006",
             ]
         );
         assert_eq!(
             codes(Certainty::Possible),
             ["MINT0410", "MINT0603", "MINT1214", "MINT1216"]
         );
+    }
+
+    /// A runtime code is printed by a runtime module, not by the compiler.
+    /// Each one in the catalog is in a runtime module, each one in a runtime
+    /// module is in the catalog, and none is reported by Rust code.
+    #[test]
+    fn runtime_codes_are_the_ones_the_runtime_modules_print() {
+        let modules = [
+            include_str!("../../../runtime/Scheduler.luau"),
+            include_str!("../../../runtime/Mint.luau"),
+            include_str!("../../../runtime/Net.luau"),
+            include_str!("../../../runtime/Binding.luau"),
+        ];
+        let mut printed = std::collections::BTreeSet::new();
+        for module in modules {
+            let mut rest = module;
+            while let Some(at) = rest.find("\"MINT") {
+                let code = &rest[at + 1..at + 9];
+                assert!(code[4..].bytes().all(|b| b.is_ascii_digit()), "{code}");
+                printed.insert(code.to_owned());
+                rest = &rest[at + 9..];
+            }
+        }
+        let catalog: std::collections::BTreeSet<String> = entries()
+            .iter()
+            .filter(|entry| entry.is_runtime())
+            .map(|entry| entry.code.clone())
+            .collect();
+        assert_eq!(printed, catalog);
+        assert!(!catalog.is_empty());
+        for entry in entries() {
+            assert_eq!(
+                entry.is_runtime(),
+                entry.code.starts_with("MINT2"),
+                "{}: the MINT2xxx range is the runtime's",
+                entry.code
+            );
+            assert!(
+                entry.stage.is_empty() || entry.is_runtime(),
+                "{}: unknown stage {}",
+                entry.code,
+                entry.stage
+            );
+            if entry.is_runtime() {
+                assert_ne!(entry.certainty, Certainty::Definite, "{}", entry.code);
+                assert!(
+                    entry
+                        .explanation
+                        .starts_with("Run time, debug builds only. "),
+                    "{}",
+                    entry.code
+                );
+                assert!(
+                    entry.explanation.contains("A release build"),
+                    "{}",
+                    entry.code
+                );
+            }
+        }
     }
 
     #[test]

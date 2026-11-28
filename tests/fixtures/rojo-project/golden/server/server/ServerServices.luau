@@ -31,5 +31,5 @@ function ServerServices.cast(obj: any): ServerServices?
 end
 type ServerServicesClass = { new: () -> ServerServices, is: (obj: any) -> boolean, cast: (obj: any) -> ServerServices?, Destroy: (self: ServerServices) -> (), HasTag: (self: ServerServices, tag: string) -> boolean, IsRunning: (self: ServerServices) -> boolean, OpenStore: (self: ServerServices) -> () }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="ServerServices",file="src/server/ServerServices.mint",side="server",lines=11,parent=nil,fields={},methods={{"IsRunning","5","7"},{"OpenStore","8","11"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="ServerServices",file="src/server/ServerServices.mint",side="server",lines=11,parent=nil,fields={},methods={{"IsRunning","5","7"},{"OpenStore","8","11"}}} end end
 return ServerServices :: ServerServicesClass

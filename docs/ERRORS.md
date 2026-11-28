@@ -1423,6 +1423,132 @@ A binding view has an invalid target, side, host, constructor, pool, or reserved
 className EnemyView
 ```
 
+## MINT2001 — A frame handler raised an error
+
+Run time, debug builds only. A handler that the Mint scheduler runs on an engine event (`on Heartbeat`, `on RenderStepped` and the other scheduled events) raised an error. Mint caught it: the other objects and handlers of that event still ran, and the handler runs again on the next event, so the report repeats for as long as the error does. The report gives the `.mint` line, the message of the Luau VM unchanged, the possible causes Mint can see in that method, and the traceback of the raise. A release build has no report: it prints one-line messages that start with `Mint scheduler:` and carry the VM's message.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method
+- the handler ran on an object in a state the code does not expect, for example after another handler cleared a field
+- the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it
+
+```
+[MINT2001] Mint scheduler: a Heartbeat handler of Ticker raised an error
+  where: src/Ticker.mint:7, in Ticker.Heartbeat
+  error: out/shared/Ticker:7: attempt to index nil with 'ticks'
+  possible causes (Mint cannot tell which applies; check each):
+    - field `target` is declared `Ticker?` and is read on line 7; `ticks` is a member of that class
+  traceback:
+    out/shared/Ticker:7 function __on_Heartbeat_0
+    out/shared/Mint/Scheduler:83 function dispatch
+```
+
+## MINT2002 — A start phase handler raised an error
+
+Run time, debug builds only. An `on PreStartup`, `on Startup` or `on PostStartup` handler raised an error. Mint caught it: the other handlers of the phase still ran, the later phases ran, and startup completed. Whatever the handler would have done after the failing line did not happen. A release build has no report: it prints `Mint <phase> handler <name>: <message>`.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method
+- the handler reads something that another class or System sets in a later phase, or in its own handler of the same phase
+- the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it
+
+```
+[MINT2002] Mint Startup handler Starter raised an error
+  where: src/Starter.mint:5, in Starter.Count
+  error: out/shared/Starter:5: attempt to get length of a nil value
+  possible causes (Mint cannot tell which applies; check each):
+    - parameter `items` of `Count` is declared `{number}?`
+  traceback:
+    out/shared/Starter:5 function Count
+    out/shared/Starter:9 function __on_Startup_0
+```
+
+## MINT2003 — The startup of a System raised an error
+
+Run time, debug builds only. The startup callback of a System raised an error. Mint caught it: the other Systems of the same dependency layer still ran, and the layers after it started, including Systems that depend on the one that failed. A release build has no report: it prints `Mint System startup <System>: <message>`.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method
+- the System reads a field of another System it does not declare a dependency on, so that System has not started yet
+- the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it
+
+```
+[MINT2003] Mint System startup: Waves raised an error
+  (then the same lines as in MINT2001: where, error, possible causes or `hints: none`, traceback)
+```
+
+## MINT2004 — The shutdown of a System raised an error
+
+Run time, debug builds only. The shutdown callback of a System raised an error. Mint caught it: the other Systems of the layer still shut down, and the layers after it followed. A release build has no report: it prints `Mint System shutdown <System>: <message>`.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method
+- the System uses something that is already gone when the server closes, for example an Instance the engine destroyed first
+- the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it
+
+```
+[MINT2004] Mint System shutdown: Waves raised an error
+  (then the same lines as in MINT2001: where, error, possible causes or `hints: none`, traceback)
+```
+
+## MINT2005 — A remote handler raised an error
+
+Run time, debug builds only. The handler of a `@remote` function raised an error, on the server or on a client. Mint caught it: the call ended there, a request returns nil to its caller, the error is counted in `Net.stats()`, and the next call runs the handler again. The arguments had already passed the generated validation, so their types are the declared ones. A release build prints nothing for a handler that raised (decision D067); the count in `Net.stats()` is the release signal.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method
+- an argument is valid for its declared type and still not what the handler assumes, for example an id of an object that no longer exists
+- the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it
+
+```
+[MINT2005] [mint net] the handler of Shop.Buy raised an error
+  (then the same lines as in MINT2001: where, error, possible causes or `hints: none`, traceback)
+```
+
+## MINT2006 — A bound view raised an error in its constructor or in Destroy
+
+Run time, debug builds only. A view class bound to a replicated class with `@bind` raised an error while Mint created its view for a replica, or while Mint destroyed the view after the replica was removed. Mint caught it. After a failed constructor there is no view for that replica; after a failed Destroy the view is dropped anyway and whatever its Destroy had not yet cleaned up stays. Other replicas are not affected. A release build has no report: it prints `Mint binding constructor failed: <message>` or `Mint binding destroy failed: <message>`.
+
+**Stage:** run time. The runtime prints this code in the output of the running game, in a debug build. The compiler never reports it.
+
+**Certainty:** probable. The error is real: the Luau VM raised it and Mint caught it. Mint does not know its cause. The report lists what the method contains that can produce nil or an unchecked value, and the cause may be none of them.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- a value the code reads is nil at that moment: an optional field, a lookup that found nothing, a parameter the caller left out; the report lists the ones Mint can see in the method
+- the view reads a replicated field of its replica that has no value yet on this client
+- the error was raised on purpose with `error` or `assert`; the message is then the author's own and the report says Mint has no hints for it
+
+```
+[MINT2006] Mint binding: the constructor of a EnemyView raised an error
+  (then the same lines as in MINT2001: where, error, possible causes or `hints: none`, traceback)
+```
+
 ## MINT9001 — Runtime or vendor unavailable
 
 A required runtime module or owner-supplied vendor library is missing.
@@ -1441,4 +1567,4 @@ The `round3_diagnostic_matrix` test runs real diagnostic fixtures and checks
 their code, line and column against expected values. It fails if any catalog
 entry is not exercised; see that test for the fixtures.
 
-107 catalog codes are subject to this check.
+107 catalog codes are subject to this check. The 6 run-time codes are tested in Lune instead (`tests/runtime/entry_points.test.luau`, `tests/runtime/net.test.luau`, `tests/fixtures/r9-entry`).

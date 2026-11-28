@@ -36,5 +36,5 @@ function Knight.cast(obj: any): Knight?
 end
 type KnightClass = { new: () -> Knight, is: (obj: any) -> boolean, cast: (obj: any) -> Knight?, Destroy: (self: Knight) -> (), HasTag: (self: Knight, tag: string) -> boolean, Add: (self: Knight, item: string, count: number?) -> number, _destroy: (self: Knight) -> () }
 -- [mint:explain]
-do local g: any = _G; local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Knight",file="src/Knight.mint",side="shared",lines=7,parent="Hero",fields={extra=""},methods={{"_destroy","4","7"}}} end
+do local g: any = _G; if type(g) == "table" then local facts = g.__mintFacts or {}; g.__mintFacts = facts; facts[debug.info(1, "s")] = {class="Knight",file="src/Knight.mint",side="shared",lines=7,parent="Hero",fields={extra=""},methods={{"_destroy","4","7"}}} end end
 return Knight :: KnightClass

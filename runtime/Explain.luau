@@ -35,8 +35,12 @@ export type Facts = {
 -- Every debug class module puts its facts into `_G.__mintFacts`, under its
 -- own chunk name (the text the VM puts in front of an error raised there).
 -- The table is read here only when an error is being reported.
+-- Where there is no `_G` table the classes recorded nothing; `own` then holds
+-- only what `Explain.register` was given.
+local own: { [string]: Facts } = {}
 local function all(): { [string]: Facts }
     local shared: any = _G
+    if type(shared) ~= "table" then return own end
     local facts = shared.__mintFacts
     if facts == nil then
         facts = {}
@@ -292,16 +296,15 @@ function Explain.where(message: any): string?
     return `{facts.file}:{line}, in class {facts.class}`
 end
 
---- The whole report: header with a code, the `.mint` place, the error text,
---- the possible causes or the note that there are none, the original message
---- unchanged, and the traceback when the caller has one.
+--- The whole report: header with a code, the `.mint` place, the VM's message
+--- whole and unchanged (once), the possible causes or the note that there are
+--- none, and the traceback when the caller has one.
 function Explain.render(code: string, what: string, message: any, traceback: string?): string
     local original = tostring(message)
-    local _, _, text = Explain.parse(message)
     local lines = { `[{code}] {what}` }
     local place = Explain.where(message)
     if place ~= nil then table.insert(lines, `  where: {place}`) end
-    table.insert(lines, `  error: {text}`)
+    table.insert(lines, `  error: {original}`)
     local causes = Explain.causes(message)
     if #causes > 0 then
         table.insert(lines, "  possible causes (Mint cannot tell which applies; check each):")
@@ -311,7 +314,6 @@ function Explain.render(code: string, what: string, message: any, traceback: str
     else
         table.insert(lines, "  hints: none; Mint has no hints for this error")
     end
-    table.insert(lines, `  original message: {original}`)
     if traceback ~= nil and traceback ~= "" then
         table.insert(lines, "  traceback:")
         for frame in string.gmatch(traceback, "[^\n]+") do
@@ -331,7 +333,18 @@ function Explain.report(code: string, what: string, message: any, traceback: str
     return text
 end
 
---- The level of runtime lint `code` in this build: the one the project
+--- For a runtime module that caught an error: print the report with the
+-- caller's `print` (a runtime module passes `warn`) and return true, or return
+-- false when there is no report. On false the caller prints what it printed
+-- before Mint had reports, so the error is shown either way.
+function Explain.caught(print: (string) -> (), code: string, what: string, message: any, traceback: string?): boolean
+    local text = Explain.report(code, what, message, traceback)
+    if text == nil then return false end
+    print(text)
+    return true
+end
+
+-- The level of runtime lint `code` in this build: the one the project
 --- configured, or `default`.
 function Explain.level(code: string, default: string): string
     return LEVELS[code] or default

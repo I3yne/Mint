@@ -64,7 +64,7 @@ local faulty = Faulty.new()
 for _, name in faults do
     local message, traceback = fail(faulty, name)
     local report = Explain.render("MINT0000", "test entry point", message, traceback)
-    check(string.find(report, "original message: " .. tostring(message), 1, true) ~= nil, name .. ": the original message is in the report, unchanged")
+    check(string.find(report, "\n  error: " .. tostring(message) .. "\n", 1, true) ~= nil, name .. ": the original message is in the report, unchanged")
     check(string.find(report, "  traceback:\n", 1, true) ~= nil, name .. ": the traceback is in the report")
     check(string.find(report, "[^\x20-\x7e\n]") == nil, name .. ": the report is plain ASCII")
     local chunk, line = Explain.parse(message)
@@ -173,7 +173,7 @@ do
     check(#Explain.causes(message) == 0, "Unknown: a message Mint does not know gets no causes")
     local report = Explain.render("MINT0000", "test entry point", message, nil)
     check(string.find(report, "hints: none; Mint has no hints for this error", 1, true) ~= nil, "Unknown: the report says there are no hints")
-    check(string.find(report, "original message: " .. message, 1, true) ~= nil, "Unknown: original intact")
+    check(string.find(report, "\n  error: " .. message .. "\n", 1, true) ~= nil, "Unknown: original intact")
     -- A write to an optional field is not a read of it.
     message = fail(causesObject, "WrittenOnly")
     check(#Explain.causes(message) == 0, "WrittenOnly: an assignment to a field is not a nil source")
