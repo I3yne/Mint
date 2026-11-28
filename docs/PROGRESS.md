@@ -1,7 +1,7 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M0.5**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. Next step: **M0 gate**, then M1.1. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
@@ -10,7 +10,7 @@ Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per mil
 - [x] M0.2 Error entry points in generated code and the runtime: which catch, what they print, what S55 and Round 4 prove.
 - [x] M0.3 Every runtime warning or error Mint emits today: text, place, debug and release behaviour.
 - [x] M0.4 Static nil safety: strictness of generated Luau, `--!strict` pass-through, luau-lsp 1.70.1 on six nil sources, mapped to `.mint`.
-- [ ] M0.5 The questions only Studio can answer. Spike note complete.
+- [x] M0.5 The questions only Studio can answer. Spike note complete.
 
 ### R9 M0 spike note
 
@@ -158,6 +158,17 @@ Why the rows that are not caught are not caught:
 - **Row 5b.** With the old solver a child lookup on `workspace` or on a service is `any`, with or without `--no-strict-dm-types`; on a value typed `Part` or `Instance` it is `Instance?` and is caught.
 
 Candidates for M1, from this table: (1) one switch that puts every Mint file in strict mode without editing each file; (2) row 4a, give the facade a type so luau-lsp does the work; (3) row 4b, the one nil source that only Mint's declarations show.
+
+#### M0.5 Questions only Studio can answer (each becomes a probe or a paste-back line in M5)
+
+1. Which chunk name does Studio put in front of an error message, and does `debug.info(1, "s")` inside a module return the same string? The lookup from an error to a class depends on the two being equal (they are in Lune).
+2. Are the message texts of Studio's Luau the ones in the M0.1 table? The patterns are built from Lune's VM.
+3. How does one `warn` with several lines look in Output: one entry or several, is the indentation kept, is a long entry cut?
+4. Errors Mint does not catch (`_ready` in `task.spawn`, a signal handler on a SignalPlus thread, a timer callback): does Output show each with its stack, or is any of them lost?
+5. An error Mint catches and raises again with `error(value, 0)` (tag-bound component constructor, reactive handler): what does Output show, and is the line still there?
+6. Release: a remote handler error prints nothing (the recorded design); the scheduler prints `Mint scheduler: <message>` unchanged. Confirm both.
+7. Debug overhead when nothing fails, idle against loaded, on the same machine.
+8. The texts of errors the engine itself raises (a missing member of an Instance, a wrong property type, and so on): none is in the pattern table; the sitting collects them.
 
 ## R9 M1 Static nil safety
 - [ ] (sub-checklist written when M0 is done)
