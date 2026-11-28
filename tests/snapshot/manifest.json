@@ -41,7 +41,7 @@
      "shared/ArenaRemoteRemotes.luau": "7be208a4b8d8d68fec66f83d5d13f2dcd87edd419612e0c1aa0c8a26799615ce",
      "shared/Classes.luau": "87f8ae7d07088ed8c0ddf2eaf08d20b4fcd414a46205ad63e1dbc6f29ee66eee",
      "shared/Damageable.luau": "7ea37fde7dbb581bf7e03fa59366e3fbca59251aa9a0ca91749cc959168f4fd3",
-     "shared/EnemyReplica.luau": "2a35c773914df9ba2c2e4583bb70c107434e6fc5321fda593626709c0af6942c",
+     "shared/EnemyReplica.luau": "b216506051814909da4fe069ddee93308638feaf4a711f7154cd29a22ba019ed",
      "shared/MatchPhase.luau": "5ff519aff4b85ba6b4ccb91d192b61ae3af6921135e735d49bca915615f9032b",
      "shared/Mint/Binding.luau": "295fe73fb429ab429ff6e486cea538a13b42a33f01e0e443284ad3f68b661ed3",
      "shared/Mint/Maid.luau": "8e718e6cf4e667c591129d2db660b6a98dd1b2f3b784ca9fdd793f80feddc508",
@@ -59,10 +59,10 @@
      "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
      "shared/Mint/vendor/Trove.luau": "6037d12780509f4d7b6119c437b29918f230c2b90344247d591c58179ecef4b1",
      "shared/MintBuildInfo.luau": "3a96d9172cf30bdb90a0b196bc0cb29ee63e619fdfa1d926b36a3a44d6caae5c",
-     "shared/PlayerStateReplica.luau": "3740b545889df0aaf4b8ef67614d997cecdc49c474dd58517bfaa752d72105b8",
+     "shared/PlayerStateReplica.luau": "dae210396fda5d96eb2bbda4b9cb8f5b23bc9d20716fa6384c5f2edcbffa05ea",
      "shared/ProbeContract.luau": "aec7087ef96a88377d20336154855dc67774e483e2f6f1f13dc344ae1ffaeee3",
-     "shared/ProbeFastReplica.luau": "1fa4d02671f6d45e23b79aaebd630e5adb0a0be0cb3d580770c3403bca0e0453",
-     "shared/ProbeSlowReplica.luau": "afc64180e546f963f6d0153bd16cf1bd2bd3c400029b33eb3a2a7d2a498b6f56",
+     "shared/ProbeFastReplica.luau": "77438f6c62c0511a1f45df2170b9b6abd74cf5bb553ba1e7f7da36ac0c8f8f19",
+     "shared/ProbeSlowReplica.luau": "2a22f9387e4c92e7138c07c9766329774b41e17c7d6a6794a4911067103631c1",
      "shared/ScoreSystemReplica.luau": "62cce6305501277a4736df3c11e7ae3b1e4ba3eb0ee24cc004a43cdea8f86771",
      "shared/Shot.luau": "0b8916aa16cc125a7961d05b0dedd9a257407e5b37b27c37c8cdb3b7cfb79a6c"
     },
@@ -108,7 +108,7 @@
      "shared/ArenaRemoteRemotes.luau": "7be208a4b8d8d68fec66f83d5d13f2dcd87edd419612e0c1aa0c8a26799615ce",
      "shared/Classes.luau": "87f8ae7d07088ed8c0ddf2eaf08d20b4fcd414a46205ad63e1dbc6f29ee66eee",
      "shared/Damageable.luau": "7ea37fde7dbb581bf7e03fa59366e3fbca59251aa9a0ca91749cc959168f4fd3",
-     "shared/EnemyReplica.luau": "2a35c773914df9ba2c2e4583bb70c107434e6fc5321fda593626709c0af6942c",
+     "shared/EnemyReplica.luau": "b216506051814909da4fe069ddee93308638feaf4a711f7154cd29a22ba019ed",
      "shared/MatchPhase.luau": "5ff519aff4b85ba6b4ccb91d192b61ae3af6921135e735d49bca915615f9032b",
      "shared/Mint/Binding.luau": "295fe73fb429ab429ff6e486cea538a13b42a33f01e0e443284ad3f68b661ed3",
      "shared/Mint/Maid.luau": "8e718e6cf4e667c591129d2db660b6a98dd1b2f3b784ca9fdd793f80feddc508",
@@ -126,10 +126,10 @@
      "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
      "shared/Mint/vendor/Trove.luau": "6037d12780509f4d7b6119c437b29918f230c2b90344247d591c58179ecef4b1",
      "shared/MintBuildInfo.luau": "e6c4692606f8982416f1fd04485d18a07c294ee4d074eb578a4c8dc3ea7d2b4a",
-     "shared/PlayerStateReplica.luau": "3740b545889df0aaf4b8ef67614d997cecdc49c474dd58517bfaa752d72105b8",
+     "shared/PlayerStateReplica.luau": "dae210396fda5d96eb2bbda4b9cb8f5b23bc9d20716fa6384c5f2edcbffa05ea",
      "shared/ProbeContract.luau": "aec7087ef96a88377d20336154855dc67774e483e2f6f1f13dc344ae1ffaeee3",
-     "shared/ProbeFastReplica.luau": "1fa4d02671f6d45e23b79aaebd630e5adb0a0be0cb3d580770c3403bca0e0453",
-     "shared/ProbeSlowReplica.luau": "afc64180e546f963f6d0153bd16cf1bd2bd3c400029b33eb3a2a7d2a498b6f56",
+     "shared/ProbeFastReplica.luau": "77438f6c62c0511a1f45df2170b9b6abd74cf5bb553ba1e7f7da36ac0c8f8f19",
+     "shared/ProbeSlowReplica.luau": "2a22f9387e4c92e7138c07c9766329774b41e17c7d6a6794a4911067103631c1",
      "shared/ScoreSystemReplica.luau": "3dd9bb027d4f4546219caa27574dcf66190bff852d6adbdea909441eb61727e4",
      "shared/Shot.luau": "0b8916aa16cc125a7961d05b0dedd9a257407e5b37b27c37c8cdb3b7cfb79a6c"
     },
@@ -209,8 +209,8 @@
      "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
      "shared/Mint/vendor/Trove.luau": "6037d12780509f4d7b6119c437b29918f230c2b90344247d591c58179ecef4b1",
      "shared/MintBuildInfo.luau": "3a96d9172cf30bdb90a0b196bc0cb29ee63e619fdfa1d926b36a3a44d6caae5c",
-     "shared/server/EnemyReplica.luau": "6e2344b6832f524ad4cc88ceb78741e4103aa45960eea7ad38808dd987990d15",
-     "shared/server/StudioProbeReplica.luau": "67ee6f8e175d6316670229bc313096b2aa72e7cc1c1ff01dbc0876cb3552441c",
+     "shared/server/EnemyReplica.luau": "8edc9205e6bbde592286b68faa1722272370fa76fcc898b3fc920f7abd55b3a6",
+     "shared/server/StudioProbeReplica.luau": "b8b3282192cb76ec52d1dc0cf7db1e6fb678f222c7973fb440c144e9f1c95e22",
      "shared/shared/CombatState.luau": "147ae60369be360327319fe0c1032775a54203b570ffe74971e4994c2220830a",
      "shared/shared/Combatant.luau": "5013270f76c0363a3ba691340cd2bfae2c9fe4a7e251138a8ea3a8cc8b7e1a84",
      "shared/shared/DamageRecord.luau": "2e03f1456ce5341a3c56cb7129897ada995d4a07f116f684a3bbee98f7f59113"
@@ -247,8 +247,8 @@
      "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
      "shared/Mint/vendor/Trove.luau": "6037d12780509f4d7b6119c437b29918f230c2b90344247d591c58179ecef4b1",
      "shared/MintBuildInfo.luau": "e6c4692606f8982416f1fd04485d18a07c294ee4d074eb578a4c8dc3ea7d2b4a",
-     "shared/server/EnemyReplica.luau": "6e2344b6832f524ad4cc88ceb78741e4103aa45960eea7ad38808dd987990d15",
-     "shared/server/StudioProbeReplica.luau": "67ee6f8e175d6316670229bc313096b2aa72e7cc1c1ff01dbc0876cb3552441c",
+     "shared/server/EnemyReplica.luau": "8edc9205e6bbde592286b68faa1722272370fa76fcc898b3fc920f7abd55b3a6",
+     "shared/server/StudioProbeReplica.luau": "b8b3282192cb76ec52d1dc0cf7db1e6fb678f222c7973fb440c144e9f1c95e22",
      "shared/shared/CombatState.luau": "147ae60369be360327319fe0c1032775a54203b570ffe74971e4994c2220830a",
      "shared/shared/Combatant.luau": "ebc4ec1b05761f1f1d6764cd4480a5fdf5354727e7d7ae7d8bc823024df3a6a5",
      "shared/shared/DamageRecord.luau": "2e03f1456ce5341a3c56cb7129897ada995d4a07f116f684a3bbee98f7f59113"
@@ -265,7 +265,7 @@
      "server/MeasureObject.luau": "94d37b6364d2d7f799fbdc724669dd677d489f52612745e16d75367ad89bd750",
      "server/MintBootstrap.server.luau": "98ad0c71715650dadb795472747f98edc2aec6f0b1d9bbad07da9fbcd3b671bf",
      "shared/Classes.luau": "903a24e71990486f6d8205dfe46db15e1693067280b65108e2bfe11812789d8b",
-     "shared/MeasureObjectReplica.luau": "e2c8f4eb1159b845d532cc993d97b06444e098d411a068340bf5993fe85019aa",
+     "shared/MeasureObjectReplica.luau": "a128d0ed6be0ec72a8f8c717be5ff748a28b43eba602aace7532b88fe43eff23",
      "shared/Mint/Mint.luau": "37186e2523159b627a0431441a71af4b22ca483e26382f8c9518d894b2aab9d0",
      "shared/Mint/Object.luau": "9b170ddc20c69f0c81ead83a92a2a18f9e27471b6a9f3d0971075ac0cef37839",
      "shared/Mint/Replication.luau": "02283b00ced3c9ee28d61d1ff0c18935a597c3d8a1f109d12bf4397e82da4b2e",
@@ -285,7 +285,7 @@
      "server/MeasureObject.luau": "dbf1fb48719f8dd07e6a6ea9d22396e0bf24f6502d827a04105c531fe867e045",
      "server/MintBootstrap.server.luau": "e2d7c4421e567a138ba93ce512f218b0eb14803931de27e7e935d36a12152122",
      "shared/Classes.luau": "903a24e71990486f6d8205dfe46db15e1693067280b65108e2bfe11812789d8b",
-     "shared/MeasureObjectReplica.luau": "e2c8f4eb1159b845d532cc993d97b06444e098d411a068340bf5993fe85019aa",
+     "shared/MeasureObjectReplica.luau": "a128d0ed6be0ec72a8f8c717be5ff748a28b43eba602aace7532b88fe43eff23",
      "shared/Mint/Mint.luau": "37186e2523159b627a0431441a71af4b22ca483e26382f8c9518d894b2aab9d0",
      "shared/Mint/Object.luau": "9b170ddc20c69f0c81ead83a92a2a18f9e27471b6a9f3d0971075ac0cef37839",
      "shared/Mint/Replication.luau": "02283b00ced3c9ee28d61d1ff0c18935a597c3d8a1f109d12bf4397e82da4b2e",
@@ -880,6 +880,84 @@
      "shared/MintBuildInfo.luau": "e6c4692606f8982416f1fd04485d18a07c294ee4d074eb578a4c8dc3ea7d2b4a",
      "shared/SharedSystem.luau": "81c08d3c58cfb10119aa821e5ee493ea04bb5239cf063997d86f6563b96f5ba4",
      "shared/State.luau": "2418860399e76df2abd7d010d8c3f4a2c7b47b8be102b54e56fdb70ab33137b2"
+    },
+    "status": "ok"
+   }
+  },
+  "tests/fixtures/r9-early-read": {
+   "debug": {
+    "files": {
+     "client/Classes.luau": "c899f0e041fdb1e008b98e4977fea0a56b29537dc4505d5b7f094856bbbe70a3",
+     "client/Hud.luau": "7c26741c4d9792e93e27dda39393bf7300d38ff158446d14ff165bf820024ecb",
+     "client/MintLifecycle.luau": "253886248fe8c60131809390080e8ab6bf83513740cdd4c7bf0196c7066dc62a",
+     "client/MintSchedule.luau": "748f688b7e983ecd19d08a3b84eddb38e1eb6cb2e3d82864e76937ac53e59250",
+     "server/Classes.luau": "aebfe0b13bdd48b8442e0e8c425a09f7ebf1de9a2d29164b2293375597064174",
+     "server/Judge.luau": "0093248d2e503eab6e541239bdd86256ddf7d0aa50ad1c320be718ed81549c2b",
+     "server/MintLifecycle.luau": "ef3f07b2c2b3786830a21e8d241a30b6d900335d1b6004621170a6a5a813fbe8",
+     "server/MintSchedule.luau": "623a5ce785f8aef5bf336dcbf807b8641d566e0d6245501d77dc57cec6a002e8",
+     "server/ScoreBoard.luau": "a5954044eb607ad72da1b0bb7b3a145b2712ffbd25a4a20307592c649bc8af4a",
+     "shared/Classes.luau": "57b1d001a3ee080e4aaaba0b934294d1debe170beb613d15ae72e4c8285621db",
+     "shared/Mint/Mint.luau": "37186e2523159b627a0431441a71af4b22ca483e26382f8c9518d894b2aab9d0",
+     "shared/Mint/MintSchedule.luau": "f0c7cd2d2afe92fe773346bac44d4e7d7d16b6fa064c843663841cddbe0af66c",
+     "shared/Mint/Object.luau": "9b170ddc20c69f0c81ead83a92a2a18f9e27471b6a9f3d0971075ac0cef37839",
+     "shared/Mint/Replication.luau": "02283b00ced3c9ee28d61d1ff0c18935a597c3d8a1f109d12bf4397e82da4b2e",
+     "shared/Mint/Services.luau": "ab01612de1d7cd8d1775f951006789ff37898543971141eb0fe2200abceb1e3d",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "3a96d9172cf30bdb90a0b196bc0cb29ee63e619fdfa1d926b36a3a44d6caae5c",
+     "shared/Phase.luau": "5517b1cd20201036958c3069f1187a80fdcfe03152c096636aafc4e7ea3bbf77",
+     "shared/ScoreBoardReplica.luau": "e745a6d09c686bc7dde06c9f2112ee0ce48cf96588add31c06baa408065cfde4",
+     "shared/Summary.luau": "f117cacf8e656ec2b560ac329af54e696723a15ae609c8f6a99ba8ce1326933a"
+    },
+    "status": "ok"
+   },
+   "release": {
+    "files": {
+     "client/Classes.luau": "c899f0e041fdb1e008b98e4977fea0a56b29537dc4505d5b7f094856bbbe70a3",
+     "client/Hud.luau": "7c26741c4d9792e93e27dda39393bf7300d38ff158446d14ff165bf820024ecb",
+     "client/MintLifecycle.luau": "b5b7ab6666efc3d5b9923a647dd4024911f9d1b00f6e7c1fa203c44412a9568e",
+     "client/MintSchedule.luau": "748f688b7e983ecd19d08a3b84eddb38e1eb6cb2e3d82864e76937ac53e59250",
+     "server/Classes.luau": "aebfe0b13bdd48b8442e0e8c425a09f7ebf1de9a2d29164b2293375597064174",
+     "server/Judge.luau": "67baaeda0e10939366eb4d05c8524e79aa734a8a2bd3def873eb5a6f7aa9a0a0",
+     "server/MintLifecycle.luau": "bbe394229f128374ddb3cd9509d0e8377288af060514607ec2547fd9e3f874d0",
+     "server/MintSchedule.luau": "623a5ce785f8aef5bf336dcbf807b8641d566e0d6245501d77dc57cec6a002e8",
+     "server/ScoreBoard.luau": "759f65d6a503593b1d205b0eb573fae233708a854878d04c2f2fc9dcd31533fb",
+     "shared/Classes.luau": "57b1d001a3ee080e4aaaba0b934294d1debe170beb613d15ae72e4c8285621db",
+     "shared/Mint/Mint.luau": "37186e2523159b627a0431441a71af4b22ca483e26382f8c9518d894b2aab9d0",
+     "shared/Mint/MintSchedule.luau": "f0c7cd2d2afe92fe773346bac44d4e7d7d16b6fa064c843663841cddbe0af66c",
+     "shared/Mint/Object.luau": "9b170ddc20c69f0c81ead83a92a2a18f9e27471b6a9f3d0971075ac0cef37839",
+     "shared/Mint/Replication.luau": "02283b00ced3c9ee28d61d1ff0c18935a597c3d8a1f109d12bf4397e82da4b2e",
+     "shared/Mint/Services.luau": "ab01612de1d7cd8d1775f951006789ff37898543971141eb0fe2200abceb1e3d",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "e6c4692606f8982416f1fd04485d18a07c294ee4d074eb578a4c8dc3ea7d2b4a",
+     "shared/Phase.luau": "5517b1cd20201036958c3069f1187a80fdcfe03152c096636aafc4e7ea3bbf77",
+     "shared/ScoreBoardReplica.luau": "af36eaf4739a0fd1280b7d7fafc73cf38b1ae77b0519ac1aa8946a53aa12fc32",
+     "shared/Summary.luau": "2213b06bd1dba7f003109471d7f842b9b9de2fed07bbe8a847c33850052244a3"
+    },
+    "status": "ok"
+   }
+  },
+  "tests/fixtures/r9-errors": {
+   "debug": {
+    "files": {
+     "client/Classes.luau": "f7187659a1d4f19d0dab8228cd72df5c8f6166f02ecedb87fa45023a5f3e0b6a",
+     "server/Classes.luau": "f7187659a1d4f19d0dab8228cd72df5c8f6166f02ecedb87fa45023a5f3e0b6a",
+     "shared/Classes.luau": "81524da83a110706235792998c94f08130a56c8bfa4587fe5f9ddb08da2b5b1d",
+     "shared/Faulty.luau": "8d3d5308ccc768b5525285bb0f78cc4b15cece32261d2bd98aec507c7d34864c",
+     "shared/Mint/Object.luau": "9b170ddc20c69f0c81ead83a92a2a18f9e27471b6a9f3d0971075ac0cef37839"
+    },
+    "status": "ok"
+   },
+   "release": {
+    "files": {
+     "client/Classes.luau": "f7187659a1d4f19d0dab8228cd72df5c8f6166f02ecedb87fa45023a5f3e0b6a",
+     "server/Classes.luau": "f7187659a1d4f19d0dab8228cd72df5c8f6166f02ecedb87fa45023a5f3e0b6a",
+     "shared/Classes.luau": "81524da83a110706235792998c94f08130a56c8bfa4587fe5f9ddb08da2b5b1d",
+     "shared/Faulty.luau": "e968a650de4dbbaa646967185e2758413da2b0bcf176d47bf39e2b3006a2af64",
+     "shared/Mint/Object.luau": "9b170ddc20c69f0c81ead83a92a2a18f9e27471b6a9f3d0971075ac0cef37839"
     },
     "status": "ok"
    }
@@ -1606,6 +1684,30 @@
   },
   "tests/fixtures/r3-system-golden/src/Ticker.mint": {
    "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"Ticker\",\n  \"file\": \"tests/fixtures/r3-system-golden/src/Ticker.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"Ticker\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [],\n  \"signals\": [],\n  \"ons\": [\n    {\n      \"target\": \"Heartbeat\",\n      \"params\": [\n        {\n          \"name\": \"deltaTime\",\n          \"type\": \"number\",\n          \"default\": null\n        }\n      ],\n      \"order\": {\n        \"before\": [],\n        \"after\": [],\n        \"priority\": null\n      },\n      \"line\": 3\n    }\n  ],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "tests/fixtures/r9-early-read/src/Hud.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"Hud\",\n  \"file\": \"tests/fixtures/r9-early-read/src/Hud.mint\",\n  \"side\": \"client\",\n  \"explicitSide\": true,\n  \"parent\": \"System\",\n  \"className\": \"Hud\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"shown\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [\n    {\n      \"name\": \"Refresh\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 13\n    },\n    {\n      \"name\": \"Count\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"number\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 19\n    },\n    {\n      \"name\": \"Wait\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"number\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 22\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [\n    {\n      \"target\": \"Startup\",\n      \"params\": [],\n      \"order\": {\n        \"before\": [],\n        \"after\": [],\n        \"priority\": null\n      },\n      \"line\": 5\n    }\n  ],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "tests/fixtures/r9-early-read/src/Judge.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"Judge\",\n  \"file\": \"tests/fixtures/r9-early-read/src/Judge.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"Judge\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [\n    {\n      \"name\": \"Elapsed\",\n      \"kind\": \"static\",\n      \"params\": [],\n      \"returns\": \"number\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 3\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "tests/fixtures/r9-early-read/src/Phase.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"Phase\",\n  \"file\": \"tests/fixtures/r9-early-read/src/Phase.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"Phase\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "tests/fixtures/r9-early-read/src/ScoreBoard.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ScoreBoard\",\n  \"file\": \"tests/fixtures/r9-early-read/src/ScoreBoard.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"System\",\n  \"className\": \"ScoreBoard\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"round\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [\n        \"replicated\"\n      ],\n      \"annotationArgs\": {\n        \"replicated\": \"\"\n      },\n      \"line\": 4,\n      \"inferredType\": \"number\"\n    },\n    {\n      \"name\": \"phase\",\n      \"type\": \"Phase\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [\n        \"replicated\"\n      ],\n      \"annotationArgs\": {\n        \"replicated\": \"\"\n      },\n      \"line\": 5\n    },\n    {\n      \"name\": \"leader\",\n      \"type\": \"string?\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [\n        \"replicated\"\n      ],\n      \"annotationArgs\": {\n        \"replicated\": \"\"\n      },\n      \"line\": 6\n    },\n    {\n      \"name\": \"startedAt\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [\n        \"replicated\"\n      ],\n      \"annotationArgs\": {\n        \"replicated\": \"\"\n      },\n      \"line\": 7\n    },\n    {\n      \"name\": \"names\",\n      \"type\": \"{ string }\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [\n        \"replicated\"\n      ],\n      \"annotationArgs\": {\n        \"replicated\": \"\"\n      },\n      \"line\": 8\n    }\n  ],\n  \"methods\": [\n    {\n      \"name\": \"Add\",\n      \"kind\": \"public\",\n      \"params\": [\n        {\n          \"name\": \"name\",\n          \"type\": \"string\",\n          \"default\": null\n        }\n      ],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 9\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "tests/fixtures/r9-early-read/src/Summary.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"Summary\",\n  \"file\": \"tests/fixtures/r9-early-read/src/Summary.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"Summary\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [\n    {\n      \"name\": \"Describe\",\n      \"kind\": \"static\",\n      \"params\": [],\n      \"returns\": \"string\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 2\n    },\n    {\n      \"name\": \"Safe\",\n      \"kind\": \"static\",\n      \"params\": [],\n      \"returns\": \"string\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 5\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "tests/fixtures/r9-errors/src/Faulty.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"Faulty\",\n  \"file\": \"tests/fixtures/r9-errors/src/Faulty.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"Faulty\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"target\",\n      \"type\": \"any\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 2\n    },\n    {\n      \"name\": \"count\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 3,\n      \"inferredType\": \"number\"\n    },\n    {\n      \"name\": \"label\",\n      \"type\": \"string\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4,\n      \"inferredType\": \"string\"\n    },\n    {\n      \"name\": \"items\",\n      \"type\": \"{[string]: any}\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 5\n    }\n  ],\n  \"methods\": [\n    {\n      \"name\": \"IndexNil\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 7\n    },\n    {\n      \"name\": \"IndexNilField\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 10\n    },\n    {\n      \"name\": \"CallNil\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 13\n    },\n    {\n      \"name\": \"CallNilField\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 16\n    },\n    {\n      \"name\": \"CallNilMethod\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 19\n    },\n    {\n      \"name\": \"ArithNil\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 22\n    },\n    {\n      \"name\": \"ArithNilField\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 25\n    },\n    {\n      \"name\": \"CompareNil\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 28\n    },\n    {\n      \"name\": \"CompareNilField\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 31\n    },\n    {\n      \"name\": \"ConcatNil\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 34\n    },\n    {\n      \"name\": \"LengthNil\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 37\n    },\n    {\n      \"name\": \"WrongTypeMath\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 40\n    },\n    {\n      \"name\": \"WrongTypeString\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 43\n    },\n    {\n      \"name\": \"WrongTypeInsert\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 46\n    },\n    {\n      \"name\": \"MissingArg\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 49\n    },\n    {\n      \"name\": \"IndexNumber\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 52\n    },\n    {\n      \"name\": \"IndexString\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 55\n    },\n    {\n      \"name\": \"CallNumber\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 58\n    },\n    {\n      \"name\": \"CallTable\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 61\n    },\n    {\n      \"name\": \"ArithString\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 64\n    },\n    {\n      \"name\": \"ArithTable\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 67\n    },\n    {\n      \"name\": \"CompareMixed\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 70\n    },\n    {\n      \"name\": \"AssignIndexNil\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 73\n    },\n    {\n      \"name\": \"NilKey\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 76\n    },\n    {\n      \"name\": \"MissingKeyRead\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 79\n    },\n    {\n      \"name\": \"UserError\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 82\n    },\n    {\n      \"name\": \"UserErrorTable\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 85\n    },\n    {\n      \"name\": \"AssertFail\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 88\n    },\n    {\n      \"name\": \"AssertFailNoMessage\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 91\n    },\n    {\n      \"name\": \"IterNil\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 94\n    },\n    {\n      \"name\": \"IpairsNil\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 97\n    },\n    {\n      \"name\": \"MethodOnNil\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 100\n    },\n    {\n      \"name\": \"Nested\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 103\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
    "status": "ok"
   },
   "tests/fixtures/rojo-project/src/client/AliasUser.mint": {
