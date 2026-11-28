@@ -154,6 +154,8 @@ Four keys deserve a decision rather than a default. All are documented in [LANGU
 
 Runnable projects: [examples/basic](examples/basic), [examples/combat](examples/combat) and [examples/shop](examples/shop), which is a two-class networked game built on `@remote`.
 
+[examples/explain](examples/explain) is not a game. It is the Studio probe place for the run-time reports of debug builds; one of its classes fails on purpose, so `mint check` reports one error there.
+
 ## Repository layout
 
 ```

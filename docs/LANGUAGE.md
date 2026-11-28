@@ -555,6 +555,8 @@ A **release** build does not read the levels. It behaves as it did before these 
 | `MINT2113` | `remote-violation` | warn | a remote call was rejected (rate limit, invalid arguments) | in the handler of that call, after the `Net.Violation` listeners ran; the call is rejected either way | prints nothing; `Net.Violation` fires |
 | `MINT2114` | `remote-never-arrived` | warn | a client handler waited for its remote and it never appeared | in the thread that waited; nothing else changes | the handler is not connected; prints nothing |
 
+For `MINT2105`, `MINT2110`, `MINT2111` and `MINT2112` the `deny` column is read from the runtime source. No test sets a level for these four; the other ten are tested at every level.
+
 What the levels do not do:
 
 - `deny` does not fail a build. The condition does not exist until the game runs.
