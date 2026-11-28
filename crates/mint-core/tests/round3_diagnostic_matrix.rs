@@ -1125,7 +1125,39 @@ fn narrowing_and_external_write_warning_locations() {
         "@server\n@replicated(rate = 10)\nclassName RateOnly\n@replicated var value: number = 1\n",
     )
     .unwrap();
+    // MINT1216: a client reads a replicated System field whose initial value
+    // is not a literal, outside any readiness guard.
+    fs::write(
+        root.join("src").join("Clock.mint"),
+        "@server\nextends System\nclassName Clock\n@replicated var started: number = os.time()\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src").join("Face.mint"),
+        "@client\nclassName Face\nstatic func Show()\n    print(1, Clock.started)\nend\n",
+    )
+    .unwrap();
     let report = build_report(&root, BuildTarget::Roblox).unwrap();
+    let early = report
+        .warnings
+        .iter()
+        .find(|d| d.code == "MINT1216")
+        .unwrap_or_else(|| panic!("MINT1216: {:?}", report.warnings));
+    assert_diagnostic!(
+        (
+            early.code,
+            early.file.as_str(),
+            early.span.line,
+            early.span.column
+        ),
+        (
+            "MINT1216",
+            root.join("src").join("Face.mint").to_str().unwrap(),
+            4,
+            14
+        )
+    );
+    assert_eq!(early.severity, mint_core::diagnostics::Severity::Warning);
     let chunk_warnings: Vec<_> = report
         .warnings
         .iter()

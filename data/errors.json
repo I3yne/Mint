@@ -864,6 +864,19 @@
     "example": "@replicated(rate = 20, chunk = 5)"
   },
   {
+    "code": "MINT1216",
+    "title": "Replicated System field may be read before the System is ready",
+    "explanation": "Nil-safety Warning: client code reads a field of a replicated System outside the forms Mint recognises as waiting for readiness. Until the System is ready on that client, the field is nil there: its initial value is not a literal or a member of a shared enum, so Mint cannot copy it into the client facade. The declared type does not allow nil, so luau-lsp reports nothing.",
+    "certainty": "possible",
+    "reason": "Mint knows from the declaration that the field is nil on a client before readiness. It does not follow calls, so it cannot tell whether this line runs before or after readiness.",
+    "applicability": "none",
+    "causes": [
+      "this line can run before the System is ready on the client; the field is then nil, and the first use of the value fails or carries the nil on",
+      "this line runs only after readiness, for example in a method called from an onReady callback; the field then has its value and nothing is wrong"
+    ],
+    "example": "-- server\n@replicated var total: number = Compute()\n\n-- client\non Startup()\n    print(ScoreBoard.total + 1)"
+  },
+  {
     "code": "MINT1301",
     "title": "Component is a reserved base name",
     "explanation": "Component is reserved as the compile-time composition base and cannot be a project className.",

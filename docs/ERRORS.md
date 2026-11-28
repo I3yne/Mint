@@ -1096,6 +1096,28 @@ The per-class chunk option is stored in replication IR but is not enforced by th
 @replicated(rate = 20, chunk = 5)
 ```
 
+## MINT1216 — Replicated System field may be read before the System is ready
+
+Nil-safety Warning: client code reads a field of a replicated System outside the forms Mint recognises as waiting for readiness. Until the System is ready on that client, the field is nil there: its initial value is not a literal or a member of a shared enum, so Mint cannot copy it into the client facade. The declared type does not allow nil, so luau-lsp reports nothing.
+
+**Certainty:** possible. Mint knows from the declaration that the field is nil on a client before readiness. It does not follow calls, so it cannot tell whether this line runs before or after readiness.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- this line can run before the System is ready on the client; the field is then nil, and the first use of the value fails or carries the nil on
+- this line runs only after readiness, for example in a method called from an onReady callback; the field then has its value and nothing is wrong
+
+**Lint:** `replicated-read-before-ready` (category `type`, default `warn`). Its level can be changed; see `docs/LINTS.md`.
+
+```
+-- server
+@replicated var total: number = Compute()
+
+-- client
+on Startup()
+    print(ScoreBoard.total + 1)
+```
+
 ## MINT1301 — Component is a reserved base name
 
 Component is reserved as the compile-time composition base and cannot be a project className.
@@ -1419,4 +1441,4 @@ The `round3_diagnostic_matrix` test runs real diagnostic fixtures and checks
 their code, line and column against expected values. It fails if any catalog
 entry is not exercised; see that test for the fixtures.
 
-106 catalog codes are subject to this check.
+107 catalog codes are subject to this check.

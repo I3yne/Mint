@@ -1,6 +1,7 @@
 //! Lint levels end to end (Round 5 M5): one project that triggers seven of the
-//! eight lints, built under different `mint.config` lint settings and inline
-//! directives. Each case states the exact list of what is reported.
+//! compile-time lints, built under different `mint.config` lint settings and
+//! inline directives. Each case states the exact list of what is reported.
+//! `MINT1216` has its own fixture and file (`early_read.rs`).
 use mint_core::{
     build::{BuildTarget, build_report},
     diagnostics::{Diagnostic, Severity},

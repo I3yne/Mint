@@ -5,15 +5,20 @@
 //! nothing (it creates the output directory components when `write` is set).
 //!
 //! `replicated_writes` runs between the two halves of the replication IR
-//! stage: the external-write scan. Reads: `inputs`, `parsed`, `replicated`.
-//! Writes: `warnings`.
+//! stage: the external-write scan, and in the same pass the scan for reads of
+//! a replicated System field before readiness. Reads: `inputs`, `parsed`,
+//! `replicated`. Writes: `warnings`.
 //!
 //! `project` runs after the IR stages: tags-strict, parent resolution and
 //! plugin component init validation. Reads: `inputs`, `parsed`, `index`,
 //! `config`, `plugins`, `src`. Writes: `parents`, `warnings`.
 use super::{BuildContext, io_error};
 use crate::diagnostics::{Diagnostic, Diagnostics, Result, Span};
-use std::{fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 /// Reject overlapping cache/source/output directories and symbolic links in
 /// the output path before anything is discovered or written.
@@ -75,14 +80,96 @@ pub(crate) fn paths(ctx: &BuildContext) -> Result<()> {
     Ok(())
 }
 
+/// Every enum of the project with the names of its members.
+pub(crate) fn enum_members(ctx: &BuildContext) -> Result<Vec<(String, Vec<String>)>> {
+    ctx.parsed
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| candidate.header.kind == crate::parser::FileKind::Enum)
+        .map(|(i, _)| {
+            crate::data_file::parse(&ctx.inputs[i].0, &ctx.inputs[i].1).map(|data| {
+                (
+                    data.name,
+                    data.members.into_iter().map(|member| member.name).collect(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// The replicated System fields that read as `nil` on a client before the
+/// System is ready although their declared type does not allow `nil`: by
+/// System name, each field with its type.
+///
+/// Before readiness the client facade holds only the defaults Mint can copy
+/// into it, which are literals and members of shared enums
+/// (`codegen::constant_initializer`, the same test `emit_project` uses to
+/// write them). Every other initial value exists only on the server until the
+/// first Create arrives.
+fn late_fields(ctx: &BuildContext) -> Result<BTreeMap<String, BTreeMap<String, String>>> {
+    let mut late = BTreeMap::<String, BTreeMap<String, String>>::new();
+    if !ctx
+        .replicated
+        .replicated_classes
+        .iter()
+        .any(|c| c.singleton)
+    {
+        return Ok(late);
+    }
+    let enums = enum_members(ctx)?;
+    for replicated in ctx
+        .replicated
+        .replicated_classes
+        .iter()
+        .filter(|c| c.singleton)
+    {
+        let Some(declaring) = ctx.parsed.iter().find(|candidate| {
+            let schema = &candidate.header.schema;
+            schema.is_system()
+                && schema.class_name.as_deref().unwrap_or(&schema.name) == replicated.qualified_name
+        }) else {
+            continue;
+        };
+        for field in &replicated.fields {
+            let ty = field.type_name.trim();
+            // `T?` already says the value may be nil; `any` and `unknown`
+            // promise nothing.
+            if ty.ends_with('?') || matches!(ty, "any" | "unknown" | "nil") {
+                continue;
+            }
+            let copied = declaring
+                .fields
+                .iter()
+                .find(|declared| declared.name == field.name)
+                .and_then(|declared| declared.initializer.as_deref())
+                .is_some_and(|value| crate::codegen::constant_initializer(value, &enums));
+            if !copied {
+                late.entry(replicated.qualified_name.clone())
+                    .or_default()
+                    .insert(field.name.clone(), ty.to_owned());
+            }
+        }
+    }
+    Ok(late)
+}
+
 /// External writes to replicated fields. A write through another object
 /// cannot trigger that object's generated replication marker: diagnose typed
 /// receivers (`MINT1206`) and warn for unknown ones (`MINT1214`).
+///
+/// The same pass over the bodies warns for a read of a replicated System
+/// field that can be `nil` on a client before readiness (`MINT1216`).
 pub(crate) fn replicated_writes(ctx: &mut BuildContext) -> Result<()> {
     // Every offending write is reported, not only the first.
     let mut errors = Diagnostics::default();
+    let late = late_fields(ctx)?;
+    let late_names = late.keys().map(String::as_str).collect::<BTreeSet<_>>();
     for (id, class) in ctx.parsed.iter().enumerate() {
         let (path, source) = &ctx.inputs[id];
+        // On the server the name is the System itself, which has its values
+        // from the start. Shared code also runs on clients.
+        let reads_a_facade =
+            !late.is_empty() && class.header.schema.side != crate::config::Side::Server;
         for function in &class.functions {
             let body = &source[function.body.clone()];
             let lowered =
@@ -93,6 +180,39 @@ pub(crate) fn replicated_writes(ctx: &mut BuildContext) -> Result<()> {
                         continue;
                     }
                 };
+            if reads_a_facade {
+                for read in crate::body::spike::facade_field_reads(
+                    &lowered.text,
+                    &function.params,
+                    &late_names,
+                ) {
+                    let Some(ty) = late
+                        .get(&read.receiver)
+                        .and_then(|fields| fields.get(&read.field))
+                    else {
+                        continue;
+                    };
+                    if read.guarded {
+                        continue;
+                    }
+                    let at = function.body.start + lowered.original_offset(read.offset);
+                    let name = format!("{}.{}", read.receiver, read.field);
+                    ctx.warnings.push(
+                        Diagnostic::error(
+                            "MINT1216",
+                            path,
+                            source,
+                            Span::new(source, at, at + name.len()),
+                            format!(
+                                "'{name}' is nil on a client until {} is ready, although its type is '{ty}'",
+                                read.receiver
+                            ),
+                            "",
+                        )
+                        .warning(),
+                    );
+                }
+            }
             for (offset, receiver, field, ty) in
                 crate::body::spike::external_field_writes(&lowered.text, &function.params)
             {

@@ -549,20 +549,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                             && candidate.header.schema.is_system()
                     })
                     .invariant("singleton source class");
-                let enums = ctx
-                    .parsed
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, candidate)| candidate.header.kind == crate::parser::FileKind::Enum)
-                    .map(|(i, _)| {
-                        crate::data_file::parse(&ctx.inputs[i].0, &ctx.inputs[i].1).map(|data| {
-                            (
-                                data.name,
-                                data.members.into_iter().map(|member| member.name).collect(),
-                            )
-                        })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+                let enums = crate::build::validate::enum_members(ctx)?;
                 let defaults = source_class
                     .fields
                     .iter()

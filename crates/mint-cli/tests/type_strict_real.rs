@@ -84,6 +84,36 @@ fn project_with(tag: &str, extra: &str, files: &[(&str, &str)]) -> (TempProject,
 
 /// The `file:line:column` of every luau-lsp type error `mint check` printed.
 fn check(root: &Path, rojo: &Path) -> (Option<i32>, Vec<String>) {
+    let (code, list) = diagnostics(root, rojo);
+    let mut found: Vec<String> = list
+        .iter()
+        .filter(|diagnostic| {
+            // The vendored SignalPlus has known type errors that `mint check`
+            // lowers to warnings (D018, D021); they are not the subject here.
+            diagnostic["code"] == "Luau.TypeError" && diagnostic["severity"] == "error"
+        })
+        .map(place)
+        .collect();
+    found.sort();
+    (code, found)
+}
+
+/// `File.mint:line:column message` of one diagnostic.
+fn place(diagnostic: &serde_json::Value) -> String {
+    format!(
+        "{}:{}:{} {}",
+        Path::new(diagnostic["file"].as_str().unwrap_or(""))
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        diagnostic["line"],
+        diagnostic["column"],
+        diagnostic["message"].as_str().unwrap_or("")
+    )
+}
+
+/// Everything `mint check` reported, with its exit code.
+fn diagnostics(root: &Path, rojo: &Path) -> (Option<i32>, Vec<serde_json::Value>) {
     let mut path = vec![rojo.parent().expect("a folder").to_owned()];
     path.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
@@ -105,28 +135,7 @@ fn check(root: &Path, rojo: &Path) -> (Option<i32>, Vec<String>) {
         .as_array()
         .or_else(|| document.as_array())
         .unwrap_or_else(|| panic!("a list of diagnostics: {document}"));
-    let mut found: Vec<String> = list
-        .iter()
-        .filter(|diagnostic| {
-            // The vendored SignalPlus has known type errors that `mint check`
-            // lowers to warnings (D018, D021); they are not the subject here.
-            diagnostic["code"] == "Luau.TypeError" && diagnostic["severity"] == "error"
-        })
-        .map(|diagnostic| {
-            format!(
-                "{}:{}:{} {}",
-                Path::new(diagnostic["file"].as_str().unwrap_or(""))
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                diagnostic["line"],
-                diagnostic["column"],
-                diagnostic["message"].as_str().unwrap_or("")
-            )
-        })
-        .collect();
-    found.sort();
-    (output.status.code(), found)
+    (output.status.code(), list.clone())
 }
 
 #[test]
@@ -211,4 +220,61 @@ fn a_replica_looked_up_by_id_is_optional_on_a_client() {
         vec!["Viewer.mint:6:12 Value of type 'MobReplica?' could be nil".to_owned()],
         "the checked use in `Safe` is not reported"
     );
+}
+
+/// Row 4b of the M0.4 table, on the fixture of `MINT1216`: under strict mode
+/// luau-lsp reports nothing for a replicated System field read before
+/// readiness (the facade types it non-optional), and Mint reports the three
+/// unguarded reads.
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo"]
+fn luau_lsp_is_silent_on_an_early_read_and_the_mint_lint_is_not() {
+    let fixture = repository().join("tests/fixtures/r9-early-read");
+    let sources = std::fs::read_dir(fixture.join("src"))
+        .expect("the fixture")
+        .map(|entry| {
+            let entry = entry.unwrap();
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                std::fs::read_to_string(entry.path()).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let files = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let (project, rojo) = project_with(
+        "strict-real-early",
+        "plugins = replication\ntypeStrict = true\n",
+        &files,
+    );
+    let (code, list) = diagnostics(&project.0, &rojo);
+    let luau = list
+        .iter()
+        .filter(|d| d["code"] == "Luau.TypeError" && d["severity"] == "error")
+        .map(place)
+        .collect::<Vec<_>>();
+    assert_eq!(luau, Vec::<String>::new());
+    let mut mint = list
+        .iter()
+        .filter(|d| d["code"] == "MINT1216")
+        .map(|d| {
+            assert_eq!(d["severity"], "warning");
+            assert_eq!(d["certainty"], "possible");
+            assert!(d["fix"].is_null(), "{d}");
+            place(d)
+        })
+        .collect::<Vec<_>>();
+    mint.sort();
+    assert_eq!(
+        mint,
+        [
+            "Hud.mint:20:13 'ScoreBoard.names' is nil on a client until ScoreBoard is ready, although its type is '{ string }'",
+            "Hud.mint:8:11 'ScoreBoard.startedAt' is nil on a client until ScoreBoard is ready, although its type is 'number'",
+            "Summary.mint:3:35 'ScoreBoard.startedAt' is nil on a client until ScoreBoard is ready, although its type is 'number'",
+        ]
+    );
+    // Warnings only: the check passes.
+    assert_eq!(code, Some(0));
 }

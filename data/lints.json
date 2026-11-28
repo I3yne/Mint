@@ -73,6 +73,14 @@
       "stage": "compile",
       "default": "warn",
       "rationale": "A per-class snapshot chunk size is accepted but has no effect; the project-wide setting applies."
+    },
+    {
+      "code": "MINT1216",
+      "name": "replicated-read-before-ready",
+      "category": "type",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "A replicated System field whose initial value is not a literal is nil on a client until the System is ready, although its type does not say so."
     }
   ]
 }

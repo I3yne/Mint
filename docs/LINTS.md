@@ -60,6 +60,7 @@ Presets follow how sure Mint is (see `docs/ERRORS.md`):
 | `MINT1101` | `remote-default-limit` | network | compile | warn | warn | deny | definite |
 | `MINT1214` | `possible-external-replicated-write` | network | compile | warn | allow | warn | possible |
 | `MINT1215` | `class-snapshot-chunk-ignored` | network | compile | warn | warn | deny | definite |
+| `MINT1216` | `replicated-read-before-ready` | type | compile | warn | allow | warn | possible |
 
 ## Why each lint exists
 
@@ -71,6 +72,7 @@ Presets follow how sure Mint is (see `docs/ERRORS.md`):
 - `remote-default-limit` (`MINT1101`): A string or array parameter of a remote is bounded only by the project-wide default, which hides how much a client is allowed to send.
 - `possible-external-replicated-write` (`MINT1214`): A write to a replicated field from outside its class is not sent to clients, so server and client state drift apart silently.
 - `class-snapshot-chunk-ignored` (`MINT1215`): A per-class snapshot chunk size is accepted but has no effect; the project-wide setting applies.
+- `replicated-read-before-ready` (`MINT1216`): A replicated System field whose initial value is not a literal is nil on a client until the System is ready, although its type does not say so.
 
 ## Categories
 
