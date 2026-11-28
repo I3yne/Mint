@@ -183,12 +183,20 @@ impl Body {
         }
     }
 
+    /// Kill the process, then close its input: in that order. A luau-lsp
+    /// that reads the end of its input without a `shutdown` before it ends
+    /// through `std::terminate`, prints `terminate called without an active
+    /// exception` and aborts (its message thread is never joined:
+    /// `src/main.cpp` and `LanguageServer.cpp` of 1.70.1; seen in a run).
+    /// With the pipe closed first there was a moment in which it could do
+    /// that before the kill arrived. That moment was not hit in 65 restarts
+    /// here; the order removes it.
     fn kill(&mut self) {
-        self.writer = None;
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.writer = None;
     }
 
     /// Stop for good. Nothing of value is lost with this process, so it is

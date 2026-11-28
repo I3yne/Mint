@@ -229,6 +229,15 @@ impl Stage {
 
     fn finish(mut self) {
         assert_eq!(self.client.shutdown(), 0, "{}", self.client.log());
+        // Neither luau-lsp was left to read the end of its input without a
+        // `shutdown`: the real one prints `terminate called without an
+        // active exception` then. The second process is killed (D156).
+        let closed: Vec<Value> = fake_log(&self.log)
+            .into_iter()
+            .chain(fake_log(&self.completion_log))
+            .filter(|entry| !entry["end"].is_null())
+            .collect();
+        assert!(closed.is_empty(), "{closed:#?}");
         drop(self.project);
     }
 }

@@ -54,7 +54,9 @@
 //! one `mint lsp` starts for completion in function bodies) records its
 //! messages in `<file>.completion` instead, so that a test can tell what
 //! each of the two was given. `FAKE_LUAU_ENCODING=utf-16` makes it decline
-//! utf-8 positions, as an older luau-lsp would.
+//! utf-8 positions, as an older luau-lsp would. When the input ends and no
+//! `shutdown` came first, the log gets a line `{"end": ...}`: the real
+//! luau-lsp prints `terminate called without an active exception` there.
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -661,5 +663,11 @@ fn main() {
             }
             None => {}
         }
+    }
+    // The input ended. The real luau-lsp ends through `std::terminate` here
+    // when no `shutdown` came first, and prints `terminate called without an
+    // active exception`; a test can see that it would have.
+    if !shut_down {
+        log(&json!({"end": "the input closed without a shutdown"}));
     }
 }

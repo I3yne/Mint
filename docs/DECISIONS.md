@@ -1972,3 +1972,23 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 **Reason.** The editor's log is the one place a person can read without the trace working. One line per start is no noise. The cause on the owner's machine could not be established without a Zed; this line is what names it at the next sitting.
 
 **How to flip.** The `"initialized"` arm in `crates/mint-cli/src/lsp/server.rs`; `trace::state` in `trace.rs`.
+
+## D159: `zed-sitting.py expect` works on a private copy (Round 8 follow-up)
+
+**Question.** `expect` adds broken files and switches the analyzer off for some steps. It did so in the sitting project, which Zed may have open, and an interrupted run left some of it behind. How is the project kept as it was?
+
+**Choice.** `expect` builds its own project in the temporary folder, the way `prepare` builds the sitting project, runs every step there, and removes it at the end (also on Ctrl-C, on a wait that exceeds its limit, and when the terminal is closed). It takes the sitting directory only to print its state afterwards. Every wait has a limit and says what it waited for.
+
+**Reason.** Restoring with `try`/`finally` covers an interrupt and not a kill, and a restore still changes files under an open editor twice. A copy the editor never opens needs no restore. The expected answers do not depend on the directory.
+
+**How to flip.** `expect` and `make_project` in `scripts/zed-sitting.py`; the limits are `SETTLE_LIMIT` and `REQUEST_LIMIT` (environment `MINT_SITTING_SETTLE_LIMIT`, `MINT_SITTING_REQUEST_LIMIT`).
+
+## D160: luau-lsp is killed before its pipe is closed (Round 8 follow-up)
+
+**Question.** The owner's Zed log had `terminate called without an active exception` from luau-lsp. luau-lsp prints it and aborts when its input ends without a `shutdown`. Mint kills luau-lsp without a `shutdown` in several places (a changed program or flag, a start that takes too long, the second process, D156). Does that produce the line?
+
+**Choice.** `kill()` in `luau.rs` and `body.rs` kills the process, waits for it, and closes the pipe last. It used to close the pipe first. Nothing else is changed: the places that kill still do not ask first, and Mint does not handle being killed itself.
+
+**Reason.** With the pipe closed first, luau-lsp could read the end of its input before the kill arrived. That was not seen in 65 restarts, so it is a window closed, not a bug reproduced. The line appears for certain when `mint lsp` itself is killed (measured); stopping the children then needs a signal handler or a parent-death signal, which the standard library does not have (D135). A `shutdown` exchange before each kill would add a wait of up to 300 ms to every restart and to every stop of the second process (D156).
+
+**How to flip.** `kill` in `crates/mint-cli/src/lsp/luau.rs` and `crates/mint-cli/src/lsp/body.rs`.

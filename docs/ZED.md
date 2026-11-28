@@ -2,7 +2,7 @@
 
 The Zed extension in [`zed/`](../zed) gives `.mint` files syntax highlighting, an outline, bracket matching, indentation and snippets, and connects Zed to the Mint language server (`mint lsp`) for diagnostics, hover and go-to-definition.
 
-**Status: run in Zed 1.29.3 on Linux.** The owner installed it as a dev extension and went through the [sitting](#the-sitting-z01-to-z10) at the end of this page (Arch-based Linux, `mint` 0.1.0, luau-lsp 1.70.1). Nine of the ten items passed as written. The tenth (Z09) found a server bug; the Round 7.1 fix covered part of it, and the owner's second sitting found the rest (close the last Mint tab, break the project, open the tab again). That is fixed in Round 7.2, and the owner's third sitting (reported 2026-11-27) saw Z09 pass in all four steps. Not seen in Zed: the server's own trace, which produced no file on the owner's machine. Not run: any other Zed version, macOS, Windows. What was checked without Zed is under [What has been checked](#what-has-been-checked-and-how).
+**Status: run in Zed 1.29.3 and 1.30.2 on Linux.** The owner installed it as a dev extension and went through the [sitting](#the-sitting-z01-to-z10) at the end of this page (Arch-based Linux, `mint` 0.1.0, luau-lsp 1.70.1). Nine of the ten items passed as written. The tenth (Z09) found a server bug; the Round 7.1 fix covered part of it, and the owner's second sitting found the rest (close the last Mint tab, break the project, open the tab again). That is fixed in Round 7.2, and the owner's third sitting (reported 2026-11-27) saw Z09 pass in all four steps. The Round 8 items (Z11 to Z18: snippets, completion, signature help, inlay hints, the trace) were run by the owner on Zed 1.30.2 and passed, one of them with a remark ([results](#round-8-results)); the server's own trace, which gave no file on 1.29.3, was written there. Not run: any other Zed version, macOS, Windows. What was checked without Zed is under [What has been checked](#what-has-been-checked-and-how).
 
 **The command name.** Zed's terminal command is `zed` on most systems. Some Linux packages (Arch, CachyOS) install it as `zeditor`. This page writes `zed`; type the name your system has.
 
@@ -100,7 +100,7 @@ Zed does not show signature help by itself. Press `ctrl-i` inside the brackets o
 }
 ```
 
-`"show_signature_help_after_edits": true` shows it after a bracket pair is inserted or a completion is accepted. Zed does not ask for signature help while the completion menu is open. What the server answers is in [LSP.md](LSP.md#signature-help). Not seen in Zed yet.
+`"show_signature_help_after_edits": true` shows it after a bracket pair is inserted or a completion is accepted. Zed does not ask for signature help while the completion menu is open. What the server answers is in [LSP.md](LSP.md#signature-help). Seen in Zed 1.30.2 (item Z16).
 
 ## Snippets
 
@@ -132,7 +132,7 @@ The remote, replication and `bind` snippets need `plugins = replication` in `min
 
 The snippets are static text. Zed scopes a snippet file to a language and to nothing smaller, so every snippet is offered everywhere in a `.mint` file: `match` is offered outside a function, `class` inside one. The table says where each belongs. Zed's snippet format has no file-name variable (a snippet that uses one is dropped), so the class name is a placeholder to type over; the file must be named after it.
 
-Each snippet is tested without Zed (`crates/mint-cli/tests/zed_snippets.rs`): it must parse by the rules of Zed's snippet parser, and its text, with the default placeholder values, must compile in the place it is meant for. The same expansions pass `mint check` with luau-lsp 1.70.1; that test runs in the local gate (`scripts/check-all.sh`), not in CI, which has no luau-lsp. Three snippets of the legacy VS Code extension did not compile as written (`struct`, `match`, `system`) and are corrected here. Not seen in Zed yet: that the entries appear and expand with the right indentation ([Z11](#the-round-8-sitting-z11-onward)).
+Each snippet is tested without Zed (`crates/mint-cli/tests/zed_snippets.rs`): it must parse by the rules of Zed's snippet parser, and its text, with the default placeholder values, must compile in the place it is meant for. The same expansions pass `mint check` with luau-lsp 1.70.1; that test runs in the local gate (`scripts/check-all.sh`), not in CI, which has no luau-lsp. Three snippets of the legacy VS Code extension did not compile as written (`struct`, `match`, `system`) and are corrected here. Seen in Zed 1.30.2: the entries appear and expand ([Z11](#the-round-8-sitting-z11-onward) passed in the owner's sitting).
 
 ## Logs
 
@@ -146,7 +146,7 @@ Each snippet is tested without Zed (`crates/mint-cli/tests/zed_snippets.rs`): it
   cat /tmp/mint-lsp-trace.log                  # the path `trace on` printed
   python3 scripts/zed-sitting.py trace off
   ```
-  The first line of the file says `trace started by initializationOptions.trace`. For any other project, add `"trace": "/tmp/mint-lsp-trace.log"` to `lsp.mint-lsp.initialization_options` yourself. `zed-sitting.py prepare` replaces the sitting project and keeps a trace that was on (it prints `trace: on, as before` or `trace: off`). Every server start adds a line `trace started by`; more than one of them in a recording means Zed started the server again in between (it stops a server that no open tab uses when its settings change).
+  The first line of the file says `trace started by initializationOptions.trace`. For any other project, add `"trace": "/tmp/mint-lsp-trace.log"` to `lsp.mint-lsp.initialization_options` yourself. `zed-sitting.py prepare` replaces the sitting project and keeps a trace that was on (it prints `trace: on, as before` or `trace: off`). Every server start adds a line `trace started by`; more than one of them in a recording means Zed started the server again in between. It does that by itself when the server's `initialization_options` change ([How Zed combines the settings](#how-zed-combines-the-settings)).
 - **When no trace file appears.** The server says in Zed's own log what it was given. Run `dev: open language server logs`, choose `mint-lsp` and the view `Server Logs`. The first line from the server is
 
   ```
@@ -160,9 +160,20 @@ Each snippet is tested without Zed (`crates/mint-cli/tests/zed_snippets.rs`): it
   | `Trace: not started: cannot open the trace file ...` | The option arrived; the file could not be opened. The line ends with the system's reason. | Fix the path. |
   | `Trace: written to ...` | The trace is written to the file named there. | Read that file. |
 
-  A second way needs no Zed setting: quit Zed and start it from a terminal with the variable set, `env MINT_LSP_TRACE=/tmp/mint-lsp-trace.log zeditor ~/mint-zed-sitting`. A language server gets the environment of the Zed that starts it; this was read in Zed's source and has not been tried. The same log window has a view `RPC Messages` with the messages between Zed and the server. It records from the moment the view is first opened, so open it before the steps to be recorded. The server's log lines are kept from the server's start (the last 2,000).
-- **The trace has not been seen in Zed.** On the owner's machine (Zed 1.29.3, CachyOS, reported 2026-11-27) `zed-sitting.py trace on` was followed by no `/tmp/mint-lsp-trace.log` and no other trace or log file. **The cause is not established.** It could not be looked for here, because no Zed runs here. By Zed's source (v1.29.3) the project's `.zed/settings.json` does reach the server: the extension asks for `lsp.mint-lsp` at the worktree, Zed answers from the settings of that worktree, and those include the project's file once the worktree is trusted (settings of a worktree that is not trusted are held back until it is). Two things were found and changed in Round 8: `prepare` used to delete the settings that `trace on` had written (running `prepare` after `trace on` gave exactly this result; whether that is what happened is not known), and the server used to say nothing when the option did not arrive or the file could not be opened. The start line above is there so that the next sitting names the cause (item Z18). Without Zed the switch works: the `sitting-trace` check starts `mint lsp` with the settings `trace on` writes, reads the file and the start line, and runs `prepare` after `trace on`.
+  A second way needs no Zed setting: quit Zed and start it from a terminal with the variable set, `env MINT_LSP_TRACE=/tmp/mint-lsp-trace.log zeditor ~/mint-zed-sitting`. A language server gets the environment of the Zed that starts it; this was read in Zed's source and has not been tried in Zed. The same log window has a view `RPC Messages` with the messages between Zed and the server. It records from the moment the view is first opened, so open it before the steps to be recorded. The server's log lines are kept from the server's start (the last 2,000).
+- **The trace in Zed.** Seen on Zed 1.30.2 (the owner's Round 8 sitting, item Z18): `trace on`, then Zed, gave `/tmp/mint-lsp-trace.log`, and the start line above was in `Server Logs`. On Zed 1.29.3 (reported 2026-11-27) the same command was followed by no file. **Why not is not established**, and it was not looked for again: one cause was found and removed in Round 8 (`prepare` used to delete the settings `trace on` had written, so `prepare` after `trace on` gave exactly that result; whether that is what happened is not known), and the start line was added so that a missing file names its reason.
+- **Two lines from luau-lsp in Zed's log.** What luau-lsp logs to Mint is passed on to Zed with the prefix `luau-lsp:`, and luau-lsp's error output is Mint's own.
+  - `No documentation file given. Documentation will not be provided` appears once at every start of the luau-lsp that checks types (41 lines for 41 starts in a run here). It means luau-lsp was started without `--docs`, and it is: Mint passes the definitions file and the flags, no documentation file (`DocumentationParser.cpp` lines 19 to 25 of luau-lsp 1.70.1). The effect on hover and completion: a name from the Roblox API shows its type and no description. Asked here, hover on `Magnitude` answered `number` and hover on `print` answered `function print(number): ()`, nothing more. Documentation comments in the project's own Luau are not affected (`Hover.cpp` lines 352 to 362 fall back to them). Passing a documentation file is [deferred](PROGRESS.md#round-8-deferred--simplified).
+  - `terminate called without an active exception` is luau-lsp ending through an abort. It does that whenever its input closes and no `shutdown` request came first: the reading loop ends, `main` returns, and the server object is destroyed with a thread that was never joined (`main.cpp` lines 151 to 162, `LanguageServer.cpp` lines 35 and 616 to 671). Run here: input closed, exit by signal 6 with that line; killed, no line; `shutdown` and `exit`, exit 0 and no line. **When it happens with Mint:** every time `mint lsp` itself is killed (tried with `SIGTERM` and `SIGKILL`: one line from each of the two luau-lsp processes, and both were gone afterwards). Not when Zed stops `mint lsp` in order (`shutdown`, `exit`) and not when Zed closes its input: no line in either run. Mint's own way of stopping luau-lsp (a changed `analyzer` or flag in `mint.config`, a start that takes too long, the second process at shutdown) is a kill without `shutdown`; until this fix it closed the pipe a moment before the kill, which left room for the line. That room was not hit in 65 restarts here (25 idle, 40 under load), so it is not shown to be what the owner saw; the order is now kill first. What is left: Zed kills a server process outright in some cases (`crates/lsp/src/lsp.rs` of v1.30.2: `kill_on_drop` at line 548, and the kill at lines 1264 to 1265 that ends every shutdown, which reaches a `mint lsp` that is still alive when it did not answer `shutdown` within 5 seconds), and then the line appears. It is harmless: luau-lsp is gone either way, and nothing in the project is touched. On a system that records core dumps (`coredumpctl`), each such end leaves an entry for `luau-lsp`.
 - When `mint` is not found, Zed 1.29.3 shows no pop-up. The message is in the language server list (the server icon at the bottom of the window, entry "Language server mint-lsp"), as text with a button.
+
+### How Zed combines the settings
+
+Read in Zed's source at tag v1.30.2 (commit `610ea4b8de1c`); paths are in that repository. Seen in Zed 1.30.2: a server that received `{"inlayHints":false,"trace":"/tmp/mint-lsp-trace.log"}`, one key from each file, in the owner's Round 8 sitting.
+
+- **Key by key.** `lsp.mint-lsp.initialization_options` in Zed's own settings file and in the project's `.zed/settings.json` are merged, not replaced: a key that is in one file only stays, and for a key in both the project's value wins. Settings are merged in the order defaults, user, project (`crates/settings_content/src/merge_from.rs` lines 3 to 13; the per-directory step is `crates/settings/src/settings_store.rs` lines 1465 to 1500). The map of servers is merged per server id (`merge_from.rs` lines 89 to 103, `crates/settings_content/src/project.rs` lines 22 and 272 to 294), and two JSON objects are merged key by key, recursively (`merge_from.rs` lines 159 to 174). What the extension returns is merged with the settings the same way (`crates/project/src/lsp_store.rs` lines 662 to 683, `crates/util/src/util.rs` lines 476 to 491); for Mint both are the same object.
+- **No restart by hand.** When a settings file is saved and the merged `initialization_options` of a running server are different from the ones it was started with, Zed starts a new server with the new options and stops the old one (`crates/project/src/manifest_tree/server_tree.rs` lines 430 to 450, comment "Only compare settings that require server restart"; `lsp_store.rs` line 6414 `on_settings_changed`, lines 6599 to 6601). A settings file takes effect when it is **saved**; text typed into the settings tab and not saved changes nothing. `editor: restart language server` also reads the settings as they are at that moment (`lsp_store.rs` lines 13265 to 13312).
+- So each start line in `Server Logs` shows the settings as Zed had them when that process started. Two start lines with different options are a start before a settings change and Zed's own new start after it.
 
 ### Inlay hints
 
@@ -182,12 +193,13 @@ Then a `local` in a function body shows its type (`local left: number = ...`) an
 
 Zed asks for hints 700 ms after an edit (`edit_debounce_ms`). By then the server has usually checked the new text. When it has not, or while the file does not compile, the server answers with no hints and tells Zed to ask again once it has.
 
-To turn hints off for Mint while they stay on for other languages, set `"inlay_hints": { "enabled": false }` under `"Mint"` as above, or `"inlayHints": false` in the server's `initialization_options`. Not seen in Zed yet; item Z17 of the Round 8 sitting looks at it.
+To turn hints off for Mint while they stay on for other languages, set `"inlay_hints": { "enabled": false }` under `"Mint"` as above, or `"inlayHints": false` in the server's `initialization_options` (for the sitting project: `python3 scripts/zed-sitting.py hints off`). Seen in Zed 1.30.2 (item Z17): the hints, a new hint after an edit, the toggle, and no hints from a server that was given `"inlayHints": false`.
 
 ## Limits
 
 - **Inlay hints are off in Zed by default**, and they are shown in function bodies and top-level `local` statements only ([Inlay hints](#inlay-hints)).
-- **Completion inside a function needs luau-lsp, Rojo, a built `out/`, and a project that compiles apart from the line being typed.** Then members after `.` and `:`, locals, parameters and globals come from luau-lsp ([LSP.md](LSP.md#inside-function-bodies)). Without one of them the menu holds Mint's own names only (the class's members, the project's classes). The first menu in a project takes about two seconds: a second luau-lsp process starts then. Types (`var a: `) are not completed. Not seen in Zed yet.
+- **Completion inside a function needs luau-lsp, Rojo, a built `out/`, and a project that compiles apart from the line being typed.** Then members after `.` and `:`, locals, parameters and globals come from luau-lsp ([LSP.md](LSP.md#inside-function-bodies)). Without one of them the menu holds Mint's own names only (the class's members, the project's classes). The first menu in a project takes about two seconds: a second luau-lsp process starts then. Types (`var a: `) are not completed. Seen in Zed 1.30.2 (items Z12 to Z15). After `extends ` and `use ` Zed 1.30.2 does not open the menu by itself; press `ctrl-space`. Inside a function Zed adds its own fuzzy matches to the list (typing `He` showed `Heal` and also `where`, `shared`, `while`).
+- **Hover shows types, not descriptions, for the Roblox API.** luau-lsp is started without a documentation file ([Logs](#logs)).
 - **Hover and go-to-definition need luau-lsp and an up-to-date `out/`.** Run `mint build` after adding a file. Hover answers for names inside function bodies and for a parameter's name on the `func` line (not for a parameter with a default value, the function's name, or a type on that line); go-to-definition on a type name in the `func` line works. Hover on a keyword (`if`, `end`, `return`, ...) answers nothing.
 - **Errors in declarations: the first one in a file.** Every function reports its own errors, so two unknown names in two functions of one file show as two errors. An error in the declarations (a misspelled keyword such as `clName`, a duplicate member) is reported alone until it is fixed, because no function can be checked without the class's member list.
 - **Type errors are shown for open tabs, and are paused while the project does not compile.** A file whose text has not changed since the project last compiled keeps its type errors, also when its tab was closed and opened again in between. Any other open file shows one information entry on line 1, `type checking is paused: ...`, instead. A single click in the project panel opens a preview tab, which the next click replaces; the replaced file is then closed and its type errors leave the diagnostics list until it is opened again. See [LSP.md](LSP.md#while-the-project-does-not-compile).
@@ -251,6 +263,7 @@ These checks run without Zed. `python3 scripts/zed_check.py` (in the local gate 
 | `setup-hints` | without pip, `scripts/setup-zed-tools.sh` stops and names the package to install; without the Python binding, this script stops and names the setup script (so does the gate, which runs it); `local-grammar` and `remote-grammar` work without either | pass |
 | `sitting-mint` | `zed-sitting.py mint off` and `mint on` (Z07) never lose or overwrite the program: run twice, with no record, with nothing on `PATH`, with a leftover `mint.off` | pass |
 | `sitting-trace` | `zed-sitting.py trace on` writes the project's Zed settings with the server id of `extension.toml` and the option key the server reads; `mint lsp` started with those options writes its trace and logs the options and the trace file at start; `prepare` after `trace on` keeps the settings; `trace off` removes the file; a settings file the script did not write is left alone | pass |
+| `sitting-state` | `zed-sitting.py trace on`, `hints off` and `prepare` keep each other's option in the settings file; `add`, `analyzer off` and `status` name what is left switched off and the command that undoes it; `expect` started with a server that never falls silent gives up at its limit and says what it waited for; that run and an `expect` interrupted with Ctrl-C leave every file of the sitting project as it was and remove their private copy | pass |
 | `docs` | this table has a row for every check, and the result lines with counts are the ones the checks print | pass |
 
 The result lines of the ten checks from `corpus` to `indents` are written by `python3 scripts/zed_check.py update-docs`, not by hand; the `docs` check fails when one differs from what the check prints.
@@ -258,7 +271,7 @@ The result lines of the ten checks from `corpus` to `indents` are written by `py
 What these checks cannot show:
 
 - **The highlight, outline and indentation results follow Zed's rules as read from Zed's source** (commit `a3ce8d5e`), re-implemented in `scripts/zed_check.py`. In Zed 1.29.3 the highlighting of three files and the outline of one were as these checks predict (Z01, Z02). Indentation while typing is exercised by no check and was not part of the sitting: unverified.
-- **A grammar of ABI version 14 is accepted by Zed 1.29.3** (the dev extension installed and highlighted). Other Zed versions: not verified.
+- **A grammar of ABI version 14 is accepted by Zed 1.29.3 and 1.30.2** (the dev extension installed and highlighted). Other Zed versions: not verified.
 - **Capture names** are all names Zed's documentation lists. One theme was looked at in the sitting; whether every theme colours each name was not checked.
 
 The Rust part:
@@ -268,7 +281,7 @@ The Rust part:
 | 16 unit tests of `zed/` (command, missing-program message, settings mapping) | here, on the host target; in CI |
 | the same logic compiled into `crates/mint-cli/tests/zed_extension.rs`: its option keys equal the keys the server reads; the command it builds starts the real `mint lsp`, which answers `initialize` | here and in CI, on Linux and Windows |
 | `cargo build --release --target wasm32-wasip2` in `zed/` | **CI only** (job "Zed extension"; it passed there). It cannot run in the sandbox this was written in: no `wasm32-wasip2` target, and crates.io is unreachable there |
-| loading the built extension in Zed | Zed 1.29.3 on Linux, as a dev extension (the owner's sitting). Zed's packaging tool for the registry: **not run** |
+| loading the built extension in Zed | Zed 1.29.3 and 1.30.2 on Linux, as a dev extension (the owner's sittings). Zed's packaging tool for the registry: **not run** |
 
 ## Publishing to the Zed registry (not done)
 
@@ -302,7 +315,7 @@ zed --foreground ~/mint-zed-sitting 2>&1 | tee ~/mint-zed.log
 
 (`zeditor` instead of `zed` where the command has that name.)
 
-`prepare` copies `examples/combat` to `~/mint-zed-sitting`, points it at your `luau-lsp`, builds it, and puts three extra files in `~/mint-zed-sitting/sitting/`. The last command keeps that terminal busy; use a second terminal for the commands below, started with `cd ~/Mint-Extension`.
+`prepare` copies `examples/combat` to `~/mint-zed-sitting`, points it at your `luau-lsp`, builds it, and puts the extra files in `~/mint-zed-sitting/sitting/`. `expect` takes two to three minutes and works on a private copy of the project, so it changes nothing in `~/mint-zed-sitting`; it prints its steps to the terminal while the answers go to the file. Every command that changes the project ends with its state (the analyzer, the files in `src/shared`, the trace), and `python3 scripts/zed-sitting.py status` prints it at any time. The last command keeps that terminal busy; use a second terminal for the commands below, started with `cd ~/Mint-Extension`.
 
 In Zed: `zed: install dev extension`, choose `~/Mint-Extension/zed`.
 
@@ -463,11 +476,11 @@ Hover: the second sitting reports it passing in three places; the third names th
 3. Z09 step 3: it is shown again after "remove both, close the tab, add both, open the tab".
 4. Z09 step 4, as the control: the `type checking is paused` entry, and no type error, in a Zed started on the broken project.
 
-Not verified in any Zed: the server's trace (`zed-sitting.py trace on` produced no file on the owner's machine), and with it the order of the messages Zed sends in Z09 step 3 (read from Zed's source, never recorded); whether Zed applies `initialization_options` from a project's `.zed/settings.json`; a broken file deleted while its tab is open; two unknown names in one file; the `type checking is paused` entry in Z10; indentation while typing; themes other than the one used; Zed versions other than 1.29.3; macOS and Windows.
+Not verified in any Zed: the order of the messages Zed sends in Z09 step 3 (read from Zed's source; no trace of that step was recorded); a broken file deleted while its tab is open; two unknown names in one file; the `type checking is paused` entry in Z10; indentation while typing; themes other than the one used; Zed versions other than 1.29.3 (and 1.30.2 for the Round 8 items below); macOS and Windows. Seen since, on Zed 1.30.2: the server's trace, and that Zed applies `initialization_options` from a project's `.zed/settings.json` (item Z18).
 
 ## The Round 8 sitting (Z11 onward)
 
-Items added in Round 8: snippets, completion, signature help, inlay hints, and one item that finds out why the trace gave no file. **None of these items has been run in Zed.** The "expected" lines for Z12 to Z17 are what `mint lsp` answered here without an editor (`zed-sitting.py expect`, the part headed `Round 8`); how Zed shows them was read in Zed's source and settings, not seen.
+Items added in Round 8: snippets, completion, signature help, inlay hints, and one item that finds out why the trace gave no file. **The owner ran them on Zed 1.30.2** (Arch-based Linux, CachyOS; `mint` 0.1.0; luau-lsp 1.70.1); what was seen is under [Round 8 results](#round-8-results). The "expected" lines for Z12 to Z17 are what `mint lsp` answered here without an editor (`zed-sitting.py expect`, the part headed `Round 8`).
 
 ### Round 8 setup
 
@@ -484,7 +497,7 @@ python3 scripts/zed-sitting.py trace on
 zeditor --foreground ~/mint-zed-sitting 2>&1 | tee ~/mint-zed.log
 ```
 
-`expect` comes before `add Round8`, because it puts the sitting files in and takes them out again. `add Round8` copies `Trainee.mint`, `Mentor.mint` and `Stamina.mint` into `src/shared` and builds. The last command keeps that terminal busy; use a second terminal, started with `cd ~/Mint-Extension`, for the commands below.
+`expect` takes two to three minutes; its steps are printed to the terminal while the answers go to the file. It works on a private copy of the project and changes nothing in `~/mint-zed-sitting`, so it can run at any point, also while Zed has the project open, and it can be interrupted. If the server it starts does not fall silent within 90 seconds after a step, it stops with a message that names the step and the last messages it got. `add Round8` copies `Trainee.mint`, `Mentor.mint` and `Stamina.mint` into `src/shared` and builds. The last command keeps that terminal busy; use a second terminal, started with `cd ~/Mint-Extension`, for the commands below.
 
 In Zed: rebuild the dev extension (`zed: install dev extension` and choose `~/Mint-Extension/zed` again, or the "Rebuild" button on the extensions page). New files in `zed/` take effect only after that.
 
@@ -511,9 +524,9 @@ Z12 to Z17 use `src/shared/Trainee.mint`:
 
 Do not save the file during the items. Each item starts from the text above: undo your typing after each one (the dot on the tab goes away when the buffer equals the file).
 
-Three things about Zed that the items rely on, all read and none seen:
+Three things about Zed that the items rely on, read in its source; the first was seen in Zed 1.30.2:
 
-- Zed opens the completion menu by itself after a letter and after `@`, `.` and `:`. After a space it may not; then run `editor: show completions` (`ctrl-space`).
+- Zed opens the completion menu by itself after a letter and after `@`, `.` and `:`. After a space it does not (Z13 in Zed 1.30.2); run `editor: show completions` (`ctrl-space`).
 - Zed filters the server's list by the letters typed and adds the snippets. The server's list for a position is in `~/mint-zed-expect.txt`.
 - When the server offers nothing, Zed shows no menu, or only snippets. Its own word list is used only when a server fails or is too slow (`completions.words` is `fallback`).
 
@@ -573,7 +586,11 @@ Expected, and nothing else in the file:
 Then put the cursor at the end of line 10, press Enter, type `local twice = far * 2`. Expected: within about a second, `: number` appears after `twice`, and the three other hints stay.
 Then off, in two ways:
 1. `editor: toggle inlay hints` again. Expected: all hints go.
-2. Undo the typing. In the second terminal: `python3 scripts/zed-sitting.py trace off`. In Zed's own settings (`zed: open settings file`) add `{"lsp": {"mint-lsp": {"initialization_options": {"inlayHints": false}}}}`, run `editor: restart language server` in `Trainee.mint`, then `editor: toggle inlay hints` until Zed has them on. Expected: no hints, and the first server line in `dev: open language server logs` (view `Server Logs`) shows `initializationOptions: {"inlayHints":false}`. Remove the setting afterwards.
+2. Undo the typing. With hints on in Zed, in the second terminal: `python3 scripts/zed-sitting.py hints off`. It adds `"inlayHints": false` to the project's `.zed/settings.json`, next to the trace, and prints the options the server should now get. Nothing else is needed: Zed starts a new server by itself when that file changes ([How Zed combines the settings](#how-zed-combines-the-settings)). Expected within a few seconds: the hints go, and `dev: open language server logs` (view `Server Logs`) has a new start line with `initializationOptions: {"trace":"/tmp/mint-lsp-trace.log","inlayHints":false}`. If no new start line comes, run `editor: restart language server` in `Trainee.mint` and say so. Afterwards: `python3 scripts/zed-sitting.py hints on`.
+
+   To set it by hand instead, in Zed's own settings (`zed: open settings file`): add `"inlayHints": false` inside `lsp.mint-lsp.initialization_options` and **save the file**. Zed merges that object with the project's key by key, so the trace stays on. Do not restart the server before the file is saved; a start before the save has the old options.
+
+   The first version of this step said to run `trace off`, edit Zed's settings and restart. In the owner's sitting that gave one start with `{"trace":...}` only, where the hints stayed, and a later start with both keys, where they went. The server did what its options said both times. The second start is Zed's source at work: both keys, one from each file, merged. For the first start the source leaves one reading, that the settings Zed had applied at that moment did not hold `inlayHints` yet; whether the file was not saved yet or the key was in another place then is not known, because where the setting was put was not recorded.
 
 Paste back: the three lines as Zed draws them, whether the hint for `twice` came, and for each "off" way whether the hints went. For way 2 also the server's start line.
 
@@ -587,13 +604,15 @@ cat ~/mint-zed-sitting/.zed/settings.json
 In Zed: `dev: open language server logs`, choose `mint-lsp`, view `Server Logs`; copy the first line that starts with `mint lsp`.
 Expected: the file's first line says `trace started by initializationOptions.trace`, and the log line reads `mint lsp 0.1.0 started, pid <n>. initializationOptions: {"trace":"/tmp/mint-lsp-trace.log"}. Trace: written to /tmp/mint-lsp-trace.log (initializationOptions.trace).`
 If there is no file, the log line says which of the cases in [Logs](#logs) it is. Then try the second way and say whether it gives a file: quit Zed, `python3 scripts/zed-sitting.py trace off`, `env MINT_LSP_TRACE=/tmp/mint-lsp-trace.log zeditor ~/mint-zed-sitting`, open `Trainee.mint`, `head -3 /tmp/mint-lsp-trace.log`.
-Paste back: the output of the two commands, the log line, and the result of the second way if you tried it. Do this item before way 2 of Z17, which switches the trace off.
+Paste back: the output of the two commands, the log line, and the result of the second way if you tried it.
 
 ### After the Round 8 items
 
 ```fish
+python3 scripts/zed-sitting.py hints on
 python3 scripts/zed-sitting.py trace off
 python3 scripts/zed-sitting.py remove Round8
+python3 scripts/zed-sitting.py status          # no NOTE line: nothing is left switched off
 python3 scripts/zed_check.py remote-grammar
 ```
 
@@ -614,13 +633,25 @@ Attach `~/mint-zed.log`, `~/mint-zed-expect.txt` and `/tmp/mint-lsp-trace.log` i
 
 ### Round 8 results
 
+One sitting by the owner on **Zed 1.30.2**, Arch-based Linux (CachyOS, kernel 7.3.5-2-cachyos), `mint` 0.1.0 at `37e0d0f`, luau-lsp 1.70.1, dev extension rebuilt, terminal command `zeditor`. The sittings above (Z01 to Z10) were on Zed 1.29.3.
+
 | Item | Status |
 |---|---|
-| Z11 Snippets appear and expand | not run in Zed |
-| Z12 Completion after `@` | not run in Zed |
-| Z13 Class name after `extends`, component after `use` | not run in Zed |
-| Z14 Members in a function body | not run in Zed |
-| Z15 A half-typed line; another file broken | not run in Zed |
-| Z16 Signature help | not run in Zed |
-| Z17 Inlay hints on and off | not run in Zed |
-| Z18 The trace, or the reason it is missing | not run in Zed |
+| Z11 Snippets appear and expand | verified on Zed 1.30.2, Linux |
+| Z12 Completion after `@` | verified on Zed 1.30.2, Linux: `client`, `server` |
+| Z13 Class name after `extends`, component after `use` | verified on Zed 1.30.2, Linux: `Component`, `Mentor`, `System` after `extends `; `Stamina` after `use `. The menu does not open by itself after the space; `ctrl-space` opens it |
+| Z14 Members in a function body | verified on Zed 1.30.2, Linux: 17 members of `Vector3`; typing `He` shows `Heal` and also Zed's fuzzy matches (`where`, `shared`, `while`) |
+| Z15 A half-typed line; another file broken | verified on Zed 1.30.2, Linux: `Magnitude` after `if where.`; no members while `BrokenOne.mint` is in the project, and they are back after it is removed |
+| Z16 Signature help | verified on Zed 1.30.2, Linux: `function self:Heal(self: Trainee, amount: number): ()` |
+| Z17 Inlay hints on and off | verified on Zed 1.30.2, Linux: the hints, the toggle, and no hints from a server that was given `"inlayHints": false`. The way 2 step as first written gave a start without the key before the one with it; the step was rewritten (see the item). The rewritten step (`hints off`, Zed's own new start) has **not been run in Zed** |
+| Z18 The trace, or the reason it is missing | verified on Zed 1.30.2, Linux: the trace file was written and the start line was in `Server Logs`. The second way (`MINT_LSP_TRACE` in Zed's environment) was not tried |
+
+Not reported from this sitting: the memory of the two luau-lsp processes and the time to the first completion menu.
+
+**What the owner's first attempt ran into, checked against the script.** The owner's `expect` was interrupted while it waited (`session.settle`, line 579 of the script at `37e0d0f`); a trace then showed `BrokenOne.mint` and `BrokenTwo.mint` in the project, deleted 1.6 seconds later, and Zed's log showed `/nonexistent/luau-lsp`.
+
+- *Did the interrupted run leave them behind?* **Refuted for an interrupt at line 579.** That line is the wait after the `clName` typo is undone (Z03). Before it the script had only deleted sitting files from `src/shared` and built; the first file it copies in comes after that line, the broken files at line 620 and the analyzer at line 640.
+- *Did `expect` put them there?* **Confirmed as what `expect` did to the sitting project in every run.** It worked in `~/mint-zed-sitting` itself: Z09 copied `BrokenOne.mint` and `BrokenTwo.mint` into `src/shared` three times and deleted them again some seconds later each time (lines 337 to 356), and Z08 wrote `analyzer = /nonexistent/luau-lsp` into `mint.config` for about ten seconds. A Zed that had the project open during any `expect` run saw exactly that: the two files there and soon deleted, and the missing analyzer. Only the analyzer was put back when a run was interrupted with Ctrl-C; an interrupt during Z09, or during Z04 to Z10 for `TypeMismatch.mint`, left the files, until the next `expect` or `prepare` removed them. Which run the owner's Zed saw cannot be told from the script.
+- *Why did it wait?* **Not established.** `settle` returned only after 5 seconds with no message from the server and had no upper limit, so a server that keeps sending would hold it for ever. It is as possible that it was not stuck: with the output sent to a file, `expect` printed nothing for over two minutes, and nearly all of that time is spent in `settle`; line 579 is reached about 10 to 15 seconds after the start. Three full runs here (one with the script as it was, two with the new one) took 2 min 18 s or 2 min 19 s and none waited.
+
+What was changed: `expect` works on a private copy that is removed afterwards (also after Ctrl-C and when the terminal is closed) and never touches the sitting project; a wait has a limit (90 s for silence, 60 s for an answer) and its message names the step, the last message sent and the last ones received; the steps are printed to the terminal while they run; `prepare`, `add`, `remove`, `analyzer`, `trace`, `hints` and `expect` end with the state of the project, with a `NOTE` line for a broken file or a missing analyzer and the command that undoes it. The `sitting-state` check runs an `expect` that is interrupted and one whose server never falls silent, and compares every file of the project before and after.

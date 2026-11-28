@@ -5,7 +5,7 @@ mod support;
 
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use support::{Client, TempProject, build, fake_log, fake_luau_lsp};
+use support::{Client, TempProject, build, fake_log, fake_luau_lsp, uri};
 
 const HERO: &str = "className Hero\n\nvar label: string\nvar hp: number = 100\nsignal Died(reason: string)\n\nfunc Damage(amount: number)\n    local note = \"é\"; local left = hp - amount\n    hp = left\nend\n";
 
@@ -361,6 +361,74 @@ fn flags_and_settings_from_mint_config_reach_luau_lsp() {
     let end = fake_log(&stage.log);
     assert!(end.iter().any(|message| message["method"] == "shutdown"));
     assert!(end.iter().any(|message| message["method"] == "exit"));
+}
+
+/// The owner saw `terminate called without an active exception` in Zed's
+/// log. That line is luau-lsp's when its input ends and no `shutdown` came
+/// first. A changed flag makes Mint start luau-lsp again; the old process is
+/// killed without being asked, so it must never be left to read the end of
+/// its input. The stand-in writes a line to its log when it reads it.
+///
+/// What this catches: a stop that closes the pipe and does not kill (tried:
+/// 12 of 13 starts wrote the line). What it does not catch: the pipe being
+/// closed a moment before the kill, which is the order `kill()` had; the
+/// stand-in is dead before it can write.
+#[test]
+fn a_restarted_luau_lsp_is_not_left_to_read_the_end_of_its_input() {
+    let mut stage = stage_with(
+        "luau-restart-order",
+        "analyzerFlags = LuauSolverV2=true\n",
+        &[],
+        json!({}),
+        HERO,
+    );
+    let config = stage.project.0.join("mint.config");
+    let original = std::fs::read_to_string(&config).unwrap();
+    let rounds = 12;
+    for round in 0..rounds {
+        let text = original.replace(
+            "LuauSolverV2=true",
+            &format!(
+                "LuauSolverV2=true, LuauTypeInferRecursionLimit={}",
+                300 + round
+            ),
+        );
+        std::fs::write(&config, text).unwrap();
+        stage.client.notify(
+            "workspace/didChangeWatchedFiles",
+            json!({"changes": [{"uri": uri(&config), "type": 2}]}),
+        );
+        // The check runs, and luau-lsp is started with the new flag.
+        let wanted = format!("--flag:LuauTypeInferRecursionLimit={}", 300 + round);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            stage.client.settle();
+            let started = fake_log(&stage.log).iter().any(|entry| {
+                entry["argv"][0] == "lsp"
+                    && entry["argv"]
+                        .as_array()
+                        .is_some_and(|argv| argv.iter().any(|argument| argument == wanted.as_str()))
+            });
+            if started {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "luau-lsp was not started with {wanted}: {:#?}",
+                fake_log(&stage.log)
+            );
+        }
+    }
+    assert_eq!(stage.client.shutdown(), 0);
+    let log = fake_log(&stage.log);
+    let started = log.iter().filter(|entry| entry["argv"][0] == "lsp").count();
+    assert_eq!(started, rounds + 1, "one start per flag change: {log:#?}");
+    let closed: Vec<&Value> = log.iter().filter(|entry| !entry["end"].is_null()).collect();
+    assert!(
+        closed.is_empty(),
+        "luau-lsp saw the end of its input without a shutdown {} times in {started} starts",
+        closed.len()
+    );
 }
 
 #[test]
