@@ -1,16 +1,71 @@
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
-**Resume point:** Round 9 in progress. Next step: **M0.1** (the first unticked box below). Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
+**Resume point:** Round 9 in progress. Next step: **M0.2**. Do not merge the pull request of this round: stop after CI is green; the owner runs the gate first.
 
 Plan: `docs/MINT_ROUND9_PLAN.md`. One full gate (`scripts/check-all.sh`) per milestone. `Cargo.lock` is not touched. No Roblox or Luau error text is written from memory: Luau texts come from the real VM in Lune, Roblox-specific ones are marked unverified until the Studio sitting.
 
 ## R9 M0 Spike
-- [ ] M0.1 Messages from the real Luau VM in Lune for the nil and wrong-type mistakes, and how the traceback maps to `.mint` lines.
+- [x] M0.1 Messages from the real Luau VM in Lune for the nil and wrong-type mistakes, and how the traceback maps to `.mint` lines.
 - [ ] M0.2 Error entry points in generated code and the runtime: which catch, what they print, what S55 and Round 4 prove.
 - [ ] M0.3 Every runtime warning or error Mint emits today: text, place, debug and release behaviour.
 - [ ] M0.4 Static nil safety: strictness of generated Luau, `--!strict` pass-through, luau-lsp 1.70.1 on six nil sources, mapped to `.mint`.
 - [ ] M0.5 The questions only Studio can answer. Spike note complete.
+
+### R9 M0 spike note
+
+Everything in this note was run or read in this sandbox on 2026-11-25. Tools here: luau-lsp 1.70.1, Lune 0.10.5 (`_VERSION` prints `Lune 0.10.5+709`; the plan names 0.11.1, the sandbox has the older fallback), Rojo from `tools/`. Nothing in this note was seen in Studio unless a line says which sitting recorded it.
+
+#### M0.1 Messages from the real Luau VM (Lune)
+
+How it was produced: a Mint class with one method per mistake (now `tests/fixtures/r9-errors/src/Faulty.mint`), built with `mint build --target lune --mode debug`, each method called under `xpcall` with `debug.traceback(nil, 2)` in the handler. The second column is the text after the position prefix, copied from the VM output.
+
+| Mistake (Mint source) | Message from the VM, after `<chunk>:<line>: ` |
+|---|---|
+| `target.Name`, `target` is nil | `attempt to index nil with 'Name'` |
+| `items.missing.Name` (missing key, then index) | `attempt to index nil with 'Name'` |
+| `target.Name = 1`, `target` is nil | `attempt to index nil with 'Name'` |
+| `target:GetChildren()`, `target` is nil | `attempt to index nil with 'GetChildren'` |
+| `s[1]`, `s` is nil | `attempt to index nil with number` |
+| `target()` or `items.missing()` | `attempt to call a nil value` |
+| `items:Missing()` | `attempt to call missing method 'Missing' of table` |
+| `target + 1` | `attempt to perform arithmetic (add) on nil and number` |
+| `count + items.missing` | `attempt to perform arithmetic (add) on number and nil` |
+| `-nil` | `attempt to perform arithmetic (unm) on nil` |
+| `target < 1` | `attempt to compare nil < number` |
+| `count < items.missing` | `attempt to compare number < nil` |
+| `label .. target` | `attempt to concatenate string with nil` |
+| `#target` | `attempt to get length of a nil value` |
+| `for _, v in target do` | `attempt to iterate over a nil value` |
+| `ipairs(target)` | `invalid argument #1 to 'ipairs' (table expected, got nil)` |
+| `table.insert(target, 1)` | `invalid argument #1 to 'insert' (table expected, got nil)` |
+| `math.max(1, nil)` | `invalid argument #2 to 'max' (number expected, got nil)` |
+| `for i = 1, nil do` | `invalid 'for' limit (number expected, got nil)` |
+| `items[target] = 1`, key is nil | `table index is nil` |
+| `math.floor(label)`, a string | `invalid argument #1 to 'floor' (number expected, got string)` |
+| `string.rep(items, 2)`, a table | `invalid argument #1 to 'rep' (string expected, got table)` |
+| `math.floor()` | `missing argument #1 to 'floor' (number expected)` |
+| `count.Name`, a number | `attempt to index number with 'Name'` |
+| `count()` | `attempt to call a number value` |
+| `items()` | `attempt to call a table value` |
+| `label + 1`, a string | `attempt to perform arithmetic (add) on string and number` |
+| `count < label` | `attempt to compare number < string` |
+| `error("custom failure")` | `custom failure` |
+| `assert(target, "target must be set")` | `target must be set` |
+| `assert(target)` | `assertion failed!` |
+| `error({ code = 7 })` | no text: the error value is the table itself, with no position |
+| `items.missing` read alone | no error: a missing key reads as nil; the error comes later, where the nil is used |
+
+What else the VM showed:
+
+- **Position prefix.** Every string error raised at level 1 arrives as `<chunk>:<line>: <text>`. In Lune the chunk name is the file path without the extension (`/tmp/r9/m01/out/shared/Faulty:8: attempt to index nil with 'Name'`). `error(text, 0)` has no prefix; `error(text, 2)` carries the caller's line; an error value that is not a string has no prefix at all.
+- **`debug.info(1, "s")` inside a module returns the same chunk name the prefix uses** (checked: `/tmp/r9/m01/probe2` in both). A module can therefore record its own chunk name without knowing how the host names chunks.
+- **Mapping to `.mint`.** Generated Luau keeps line numbers: line 8 of `Faulty.luau` is line 8 of `Faulty.mint` (`mint map out/shared/Faulty.luau:8` prints `src/Faulty.mint:8:1`). Lines past the end of the source are generated code; the map gives each of them a declaration line (`mint map out/shared/Faulty.luau:110` prints `src/Faulty.mint:1:1`).
+- **Traceback.** `debug.traceback(nil, 2)` taken inside the `xpcall` handler lists the throw site first, one frame per line, `<chunk>:<line> function <name>`: for a method that calls another, `Faulty:8 function IndexNil` then `Faulty:104 function Nested`. A traceback taken after `pcall` has returned describes the catching function only; the stack of the throw is gone.
+- **A re-raise keeps the text.** `error(message, 0)` after a `pcall` passes the first message through unchanged; `error(message)` puts a second prefix in front.
+- **Lune adds its own text in one place.** An error that crosses `coroutine.resume` in Lune comes back as `runtime error: <message>` followed by `stack traceback:`. This wrapper is Lune's, not Luau's.
+
+Unverified (Roblox only, not written from memory, to be collected in the sitting): the chunk name Studio uses in the prefix (the Round 3 record of S31 shows `ServerScriptService.ServerCode.server.Shop:15: boom`, a dotted DataModel path, and S12 and S55 record that the line numbers match the `.mint` lines); every message the engine itself raises (a missing member of an Instance, a wrong property type, a call across the client and server boundary, a destroyed Instance, an infinite yield warning); whether Studio's Luau prints the same texts as the table above (same VM family, but the version differs).
 
 ## R9 M1 Static nil safety
 - [ ] (sub-checklist written when M0 is done)
