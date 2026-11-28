@@ -146,7 +146,7 @@ Each snippet is tested without Zed (`crates/mint-cli/tests/zed_snippets.rs`): it
   cat /tmp/mint-lsp-trace.log                  # the path `trace on` printed
   python3 scripts/zed-sitting.py trace off
   ```
-  The first line of the file says `trace started by initializationOptions.trace`. For any other project, add `"trace": "/tmp/mint-lsp-trace.log"` to `lsp.mint-lsp.initialization_options` yourself. `zed-sitting.py prepare` replaces the sitting project and keeps a trace that was on (it prints `trace: on, as before` or `trace: off`). Every server start adds a line `trace started by`; more than one of them in a recording means Zed started the server again in between. It does that by itself when the server's `initialization_options` change ([How Zed combines the settings](#how-zed-combines-the-settings)).
+  The first line of the file says `trace started by initializationOptions.trace`. For any other project, add `"trace": "/tmp/mint-lsp-trace.log"` to `lsp.mint-lsp.initialization_options` yourself. `zed-sitting.py prepare` replaces the sitting project and keeps a trace that was on (it prints `trace: on, as before` or `trace: off`). Every server start adds a line `trace started by`; more than one of them in a recording means the server was started again in between. `trace on` deletes the trace file, so that each recording starts empty: run it once, before the steps, and not again in the middle of them. By Zed's source Zed starts the server again by itself when its `initialization_options` change ([How Zed combines the settings](#how-zed-combines-the-settings)); that was read, not seen.
 - **When no trace file appears.** The server says in Zed's own log what it was given. Run `dev: open language server logs`, choose `mint-lsp` and the view `Server Logs`. The first line from the server is
 
   ```
@@ -169,11 +169,11 @@ Each snippet is tested without Zed (`crates/mint-cli/tests/zed_snippets.rs`): it
 
 ### How Zed combines the settings
 
-Read in Zed's source at tag v1.30.2 (commit `610ea4b8de1c`); paths are in that repository. Seen in Zed 1.30.2: a server that received `{"inlayHints":false,"trace":"/tmp/mint-lsp-trace.log"}`, one key from each file, in the owner's Round 8 sitting.
+Read in Zed's source at tag v1.30.2 (commit `610ea4b8de1c`); paths are in that repository. **Read, not seen in Zed.** The owner's Round 8 sitting had a server that received `{"inlayHints":false,"trace":"/tmp/mint-lsp-trace.log"}`, but which file held `inlayHints` was not recorded, so that start does not show the merge of two files. It also had a start that this reading does not explain ([Z17](#round-8-results)).
 
 - **Key by key.** `lsp.mint-lsp.initialization_options` in Zed's own settings file and in the project's `.zed/settings.json` are merged, not replaced: a key that is in one file only stays, and for a key in both the project's value wins. Settings are merged in the order defaults, user, project (`crates/settings_content/src/merge_from.rs` lines 3 to 13; the per-directory step is `crates/settings/src/settings_store.rs` lines 1465 to 1500). The map of servers is merged per server id (`merge_from.rs` lines 89 to 103, `crates/settings_content/src/project.rs` lines 22 and 272 to 294), and two JSON objects are merged key by key, recursively (`merge_from.rs` lines 159 to 174). What the extension returns is merged with the settings the same way (`crates/project/src/lsp_store.rs` lines 662 to 683, `crates/util/src/util.rs` lines 476 to 491); for Mint both are the same object.
 - **No restart by hand.** When a settings file is saved and the merged `initialization_options` of a running server are different from the ones it was started with, Zed starts a new server with the new options and stops the old one (`crates/project/src/manifest_tree/server_tree.rs` lines 430 to 450, comment "Only compare settings that require server restart"; `lsp_store.rs` line 6414 `on_settings_changed`, lines 6599 to 6601). A settings file takes effect when it is **saved**; text typed into the settings tab and not saved changes nothing. `editor: restart language server` also reads the settings as they are at that moment (`lsp_store.rs` lines 13265 to 13312).
-- So each start line in `Server Logs` shows the settings as Zed had them when that process started. Two start lines with different options are a start before a settings change and Zed's own new start after it.
+- By this reading each start line in `Server Logs` shows the settings as Zed had applied them when that process started, and two start lines with different options are a start before a settings change and a start after it.
 
 ### Inlay hints
 
@@ -586,13 +586,31 @@ Expected, and nothing else in the file:
 Then put the cursor at the end of line 10, press Enter, type `local twice = far * 2`. Expected: within about a second, `: number` appears after `twice`, and the three other hints stay.
 Then off, in two ways:
 1. `editor: toggle inlay hints` again. Expected: all hints go.
-2. Undo the typing. With hints on in Zed, in the second terminal: `python3 scripts/zed-sitting.py hints off`. It adds `"inlayHints": false` to the project's `.zed/settings.json`, next to the trace, and prints the options the server should now get. Nothing else is needed: Zed starts a new server by itself when that file changes ([How Zed combines the settings](#how-zed-combines-the-settings)). Expected within a few seconds: the hints go, and `dev: open language server logs` (view `Server Logs`) has a new start line with `initializationOptions: {"trace":"/tmp/mint-lsp-trace.log","inlayHints":false}`. If no new start line comes, run `editor: restart language server` in `Trainee.mint` and say so. Afterwards: `python3 scripts/zed-sitting.py hints on`.
+2. By the server's option. The setting goes in **one place: the project's file `~/mint-zed-sitting/.zed/settings.json`**, where the trace already is. Do not put it into Zed's own settings file as well.
+   1. Undo the typing. Have hints on in Zed. Do not run `trace off` and do not run `trace on` again (it deletes the trace file).
+   2. In the second terminal: `python3 scripts/zed-sitting.py hints off`. It adds `"inlayHints": false` to that file next to the trace, **saves it**, and prints the file and the options the server should now get. Check it: `cat ~/mint-zed-sitting/.zed/settings.json` shows both keys. (If you edit the file in Zed by hand instead, save it before the next step.)
+   3. Only after the file is saved: in `Trainee.mint` run `editor: restart language server`.
+   4. `dev: open language server logs`, choose `mint-lsp`, view `Server Logs`; copy **every** line that starts with `mint lsp` from step 2 on, with its pid.
 
-   To set it by hand instead, in Zed's own settings (`zed: open settings file`): add `"inlayHints": false` inside `lsp.mint-lsp.initialization_options` and **save the file**. Zed merges that object with the project's key by key, so the trace stays on. Do not restart the server before the file is saved; a start before the save has the old options.
+   Expected: the newest start line reads `initializationOptions: {"trace":"/tmp/mint-lsp-trace.log","inlayHints":false}`, and `Trainee.mint` shows no hints. By Zed's source Zed may already have started a new server by itself when the file was saved; then there are two new start lines, both with the key. Say how many there were and what each one's options were.
+   Afterwards: `python3 scripts/zed-sitting.py hints on`, then `editor: restart language server` again; the hints come back.
 
-   The first version of this step said to run `trace off`, edit Zed's settings and restart. In the owner's sitting that gave one start with `{"trace":...}` only, where the hints stayed, and a later start with both keys, where they went. The server did what its options said both times. The second start is Zed's source at work: both keys, one from each file, merged. For the first start the source leaves one reading, that the settings Zed had applied at that moment did not hold `inlayHints` yet; whether the file was not saved yet or the key was in another place then is not known, because where the setting was put was not recorded.
+   **What the first version of this step gave, and what is not known about it.** It said: run `trace off`, add the setting in Zed's own settings, restart the language server. The owner's sitting gave two starts, and the only record of them is their lines in Zed's log:
 
-Paste back: the three lines as Zed draws them, whether the hint for `twice` came, and for each "off" way whether the hints went. For way 2 also the server's start line.
+   | Start | Options the server got | Hints |
+   |---|---|---|
+   | pid 253332 | `{"trace":...}`, no `inlayHints` | stayed |
+   | pid 253471 | `{"inlayHints":false,"trace":...}` | gone |
+
+   The server did what its options said both times. **Why the first start had no `inlayHints` is unexplained.** Not known: in which file the setting was (Zed's own settings or the project's `.zed/settings.json`), whether that file was saved before the restart, and whether `trace off` was run. The owner removed the setting afterwards and says the JSON was valid. The trace file is no evidence for these two starts: it holds two later starts only (pid 253687 and pid 253900, both made in Z18, both with `{"trace":...}`).
+
+   What the code does say:
+   - *The script, as the owner ran it (`37e0d0f`).* `trace off` deleted the project's `.zed/settings.json` as a whole, or, when the file's text was not exactly what `trace on` had written, stopped with "left alone" and changed nothing (lines 787 to 799). `trace on` wrote the whole file with the `trace` key only, under the same condition, and deleted the trace file (lines 801 to 803). Neither wrote or removed `inlayHints`. So the script cannot have made one start lack that key and the next have it. That pid 253471 still had `trace` means one of: `trace off` was not run before it; it was run and refused; `trace on` was run again; the key was also in Zed's own settings. Which one is not known.
+   - *Zed's source (v1.30.2).* A start gets the settings Zed has applied at that moment, and a settings file is applied when it is saved ([How Zed combines the settings](#how-zed-combines-the-settings)). By that reading the settings did not hold `inlayHints` when pid 253332 started. The source does not say why they did not, and without the three unknowns above nothing here can. Whether pid 253471 was started by Zed itself or by a restart is not known either.
+
+   This is why the step now names one place, has the script save the file, puts the restart after the save, and asks for every start line. The step as written here has **not been run in Zed**.
+
+Paste back: the three lines as Zed draws them, whether the hint for `twice` came, and for each "off" way whether the hints went. For way 2 also every start line of the server with its pid, and the output of the `cat`.
 
 **Z18 Why the trace gave no file.** The setup ran `trace on` before Zed started. After `Trainee.mint` has been open for a few seconds, in the second terminal:
 
@@ -643,10 +661,10 @@ One sitting by the owner on **Zed 1.30.2**, Arch-based Linux (CachyOS, kernel 7.
 | Z14 Members in a function body | verified on Zed 1.30.2, Linux: 17 members of `Vector3`; typing `He` shows `Heal` and also Zed's fuzzy matches (`where`, `shared`, `while`) |
 | Z15 A half-typed line; another file broken | verified on Zed 1.30.2, Linux: `Magnitude` after `if where.`; no members while `BrokenOne.mint` is in the project, and they are back after it is removed |
 | Z16 Signature help | verified on Zed 1.30.2, Linux: `function self:Heal(self: Trainee, amount: number): ()` |
-| Z17 Inlay hints on and off | verified on Zed 1.30.2, Linux: the hints, the toggle, and no hints from a server that was given `"inlayHints": false`. The way 2 step as first written gave a start without the key before the one with it; the step was rewritten (see the item). The rewritten step (`hints off`, Zed's own new start) has **not been run in Zed** |
+| Z17 Inlay hints on and off | verified on Zed 1.30.2, Linux: the hints, a new hint after an edit, the toggle (way 1), and no hints from a server that was given `"inlayHints": false`. Way 2 **partial**: a first start (pid 253332) got `{"trace":...}` without the key and the hints stayed; a later start (pid 253471) got `{"inlayHints":false,"trace":...}` and the hints were gone. The cause of the first start is **unexplained** (see the item); the record is Zed's log lines, not the trace file. The step as rewritten has **not been run in Zed** |
 | Z18 The trace, or the reason it is missing | verified on Zed 1.30.2, Linux: the trace file was written and the start line was in `Server Logs`. The second way (`MINT_LSP_TRACE` in Zed's environment) was not tried |
 
-Not reported from this sitting: the memory of the two luau-lsp processes and the time to the first completion menu.
+**Not measured** in this sitting: the memory of the two luau-lsp processes (`ps` rss) and the time to the first completion menu. The owner's impression, which is an impression and not a measurement: completion stayed fast and the machine felt normal.
 
 **What the owner's first attempt ran into, checked against the script.** The owner's `expect` was interrupted while it waited (`session.settle`, line 579 of the script at `37e0d0f`); a trace then showed `BrokenOne.mint` and `BrokenTwo.mint` in the project, deleted 1.6 seconds later, and Zed's log showed `/nonexistent/luau-lsp`.
 
