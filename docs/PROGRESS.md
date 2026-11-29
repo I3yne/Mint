@@ -1,7 +1,7 @@
 # Round 10 — fixes found while writing the docs
 
 **Branch:** `arena/e5520c7a-mint-extension` (new for this round; branched from `main` @ `c81a689`, the remote tip and the merge commit of pull request 13, parents `a29ecd5` and `93624b1`).
-**Resume point:** Round 10 in progress. M0 and M1 done (check-examples for the combat comment runs with the M2 tests). Next step: M2.1 (decision on known vendored diagnostics, then check.rs).
+**Resume point:** Round 10 in progress. M0, M1, M2 done (check-examples passed after the M1.4 comment change: exit 0). Next step: M3.1 (decision on `out/.luaurc`: recreate only what `mint init` owns, or a clear message; then test plus control).
 
 Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) at the end. `vendor/` and `docs/STUDIO_TODO.md` are not touched. Do not merge.
 
@@ -19,10 +19,10 @@ Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` sec
 - [x] M1.5 Site pages and `site/data` texts that quote them; generators and checks pass; Thai pages re-translated or left stale, page by page.
 
 ## R10 M2 `mint check --deny-warnings` on a fresh project
-- [ ] M2.1 Decision from the code (recorded in `docs/DECISIONS.md`).
-- [ ] M2.2 Implementation in `crates/mint-cli/src/check.rs`.
-- [ ] M2.3 Fixture (fresh project exits 0) and negative control (a real warning in user code still fails).
-- [ ] M2.4 Documents: catalog and `docs/ERRORS.md` if touched, site pages and generated reference, README, Thai pages.
+- [x] M2.1 Decision from the code (recorded in `docs/DECISIONS.md`).
+- [x] M2.2 Implementation in `crates/mint-cli/src/check.rs`.
+- [x] M2.3 Fixture (fresh project exits 0) and negative control (a real warning in user code still fails).
+- [x] M2.4 Documents: catalog and `docs/ERRORS.md` if touched, site pages and generated reference, README, Thai pages.
 
 ## R10 M3 `out/.luaurc`
 - [ ] M3.1 Decision from M0.3 and the records.
@@ -85,6 +85,16 @@ So the file is not cosmetic: it is the switch that makes a `mint init` project s
 - **M1.4 `examples/combat/src/server/Enemy.mint`.** The comment now says that `table.insert` on a replicated field is marked by the compiler and that the `replicate(loot)` after it is redundant. Proof, release build: `do __rmark(self, 3) end; table.insert(self.loot, item)` followed by a second `do __rmark(self, 3) end`. The code is unchanged and the comment kept its three lines, so no line moved; no snapshot contains the old text (searched the tree).
 - **M1.5 Site.** `site/data/runtime-api.json` (TableUtil text; `reference/runtime/tableutil` regenerated), `guide/timers`, `concepts/replication`. Thai: `th/guide/timers` and `th/concepts/replication` were **re-translated in the changed sentence and re-stamped** (no page shows the "may be out of date" banner). `examples/combat` on the site already described the redundant call correctly and is unchanged.
 - Checks: `site_gen.py --check` 28 pages current; `site_snippets.py --check` ok; `site_i18n.py --check` 43 unreviewed, 0 stale; `site_check.py --sources` ok; self-test subset "README example" 2 of 2.
+
+### R10 M2 note (`mint check --deny-warnings` on a fresh project; D176)
+
+- **Decision D176, variant (b):** the known type errors of the unmodified vendored Trove and SignalPlus are not diagnostics of the project. `mint check` takes them out, prints one `note:` line per library, and adds `known_vendor` to the JSON document (key absent when there is none; `schema_version` stays 2). Neither the exit code nor `--deny-warnings` sees them. A type error at another line of a vendored file is still an error.
+- **Changed:** `crates/mint-cli/src/check.rs` only (`KNOWN_VENDOR`, `take_known_vendor`, `known_vendor_notes`, `json_document`, the loop of `run`). `vendor/` untouched.
+- **Measured on a fresh `mint init` project:** `mint check` and `mint check --deny-warnings` → exit 0, stdout `Mint check passed.`, stderr one line `note: 15 known type errors in the unmodified vendored SignalPlus (…) are not reported; see decisions D018 and D021`. Before: exit 1 with the flag.
+- **Tests.** Unit: `known_vendored_findings_are_counted_and_everything_else_stays`. Stand-in analyzer, in CI: `check_maps_analyzer_diagnostics_and_emits_json` (rewritten part: it asserted two warnings, the vendored one among them; that was the old behaviour). Real tools: new `crates/mint-cli/tests/check_fresh_real.rs`, two tests, added to `scripts/check-all.sh`. **Negative controls:** a `yield-in-init` lint and an unused local in the author's file each give exactly 1 warning and exit 1 with the flag; with `check.rs` reverted, both tests of the file fail (exit 1 instead of 0; 16 diagnostics instead of 1).
+- **Other places that read the old output:** `scripts/check-r9-studio.sh` line 48 no longer filters the old sentence (no warning at all is allowed now); `scripts/site_firstrun.py`: a `firstrun-output` block after a skipped command is not compared (it was compared with the output of the command before it, which would have failed on a machine without luau-lsp).
+- **Documents:** `docs/ARCHITECTURE.md`, `docs/GETTING_STARTED.md`; site: `start/first-project` (the output block now shows both lines and is replayed), `start/troubleshooting`, `start/layout`, `guide/lints`, `project/limits`, `site/data/reference.json` → `reference/cli`. Thai: the five pages were re-translated in the changed sentences and re-stamped; none is stale.
+- `cargo test -p mint-cli`: all suites pass; `cargo fmt --check` and `cargo clippy --all-targets` clean.
 
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
