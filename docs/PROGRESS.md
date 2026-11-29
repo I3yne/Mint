@@ -1,7 +1,7 @@
 # Round 10 — fixes found while writing the docs
 
 **Branch:** `arena/e5520c7a-mint-extension` (new for this round; branched from `main` @ `c81a689`, the remote tip and the merge commit of pull request 13, parents `a29ecd5` and `93624b1`).
-**Resume point:** Round 10 in progress. M0 done (spike note below). Next step: M1.1 (README example compiles as shown and is compiled by `scripts/site_snippets.py`).
+**Resume point:** Round 10 in progress. M0 and M1.1 done. Next step: M1.2 (docs/LANGUAGE.md: built-ins sentence from builtins.rs; config keys missing there).
 
 Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) at the end. `vendor/` and `docs/STUDIO_TODO.md` are not touched. Do not merge.
 
@@ -12,7 +12,7 @@ Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` sec
 - [x] M0.4 Every place that quotes the items; generated files and their `--check` commands.
 
 ## R10 M1 Documentation and comments (no behaviour change)
-- [ ] M1.1 `README.md` first example compiles as shown; checked by `site_snippets.py`; a mutation in the self-test.
+- [x] M1.1 `README.md` first example compiles as shown; checked by `site_snippets.py`; a mutation in the self-test.
 - [ ] M1.2 `docs/LANGUAGE.md`: built-ins sentence from `builtins.rs`; missing config keys from the config reader.
 - [ ] M1.3 `docs/REPLICATION_R2.md`: ready handshake from `onReady`/`sendReady`; the Studio paragraph from the records.
 - [ ] M1.4 `examples/combat/src/server/Enemy.mint` comment; snapshots if they change.
