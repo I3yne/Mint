@@ -10,7 +10,7 @@ editLink: false
 
 Table helpers: clone, merge, freeze, deep clone, deep freeze.
 
-**Not reachable by name from a `.mint` file in this version.** `docs/LANGUAGE.md` says Mint imports `TableUtil` when it is referenced; a build of a file that names it reports `MINT0320` (unknown name). The module exists and the compiler ships it, so it is listed here; use `table.clone` and `table.freeze` directly until this is settled.
+**Not reachable by name from a `.mint` file in this version.** A build of a file that names it reports `MINT0320` (unknown name): the compiler imports `Timer`, `Spring`, `TweenHelper` and the modules of enabled plugins, and nothing else. The module exists in the runtime, so it is listed here; use Luau's `table.clone` and `table.freeze` directly.
 
 Source: `runtime/TableUtil.luau`. Reachable by name from a `.mint` file: **no** (a probe build).
 

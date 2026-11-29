@@ -103,6 +103,31 @@ fn write_changed(root: &Path, path: &Path, bytes: &[u8]) -> Result<bool> {
     fs::write(path, bytes).map_err(|e| error(path, e))?;
     Ok(true)
 }
+/// The `.luaurc` of the output directory: every file under it without a mode
+/// comment of its own is checked in strict mode. `mint init` writes these
+/// bytes, and a build of a `typeStrict = true` project writes them again when
+/// the file is missing (D177).
+pub const STRICT_OUT_LUAURC: &str = "{\"languageMode\":\"strict\"}\n";
+
+/// Writes `<out>/.luaurc` when nothing is there, and says whether it did.
+///
+/// The file belongs to the project, not to the build: it is not in the
+/// manifest, so no build removes it, and one that exists is never read,
+/// compared or overwritten, whatever it says.
+pub fn ensure_strict_luaurc(root: &Path, out: &Path) -> Result<Option<PathBuf>> {
+    let path = out.join(".luaurc");
+    safe(root, &path)?;
+    match fs::symlink_metadata(&path) {
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(error(&path, e)),
+    }
+    fs::create_dir_all(out).map_err(|e| error(out, e))?;
+    safe(root, &path)?;
+    fs::write(&path, STRICT_OUT_LUAURC).map_err(|e| error(&path, e))?;
+    Ok(Some(path))
+}
+
 /// Apply a fully validated set of files, remove only stale paths recorded in
 /// the previous manifest, and update the manifest last. With `write` unset
 /// the files are validated and nothing on disk changes.

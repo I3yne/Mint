@@ -6,10 +6,9 @@ Mint is a source-to-source compiler for Roblox. You write `.mint` files — Luau
 
 Mint is not a type checker. It emits Luau and `mint check` runs `luau-lsp` over the result, so your types are checked by the same analyzer Roblox uses, on the generated code that actually runs.
 
-```mint
+```mint check
 --!strict
-className Player
-extends Actor
+className Hero
 
 var Health: number = 100
 signal Damaged(amount: number)
@@ -21,10 +20,12 @@ end
 
 on Heartbeat(dt)
     if Health <= 0 then
-        Destroy()
+        self:Destroy()
     end
 end
 ```
+
+This is a whole file, `src/Hero.mint`, and it compiles as shown: the gate builds it with the real compiler (`scripts/site_snippets.py`, which reads the word `check` on the fence).
 
 ## Verification status
 
@@ -89,7 +90,7 @@ mint build .           # compiles src/ -> out/
 rojo serve             # sync default.project.json into Studio
 ```
 
-`mint build . --watch` rebuilds while you edit, and `--mode release` selects release behavior (debug is the default and is better for reading lifecycle and scheduler diagnostics). `mint init` also copies Roblox definitions and an `out/.luaurc`, so a new project analyzes without a Mint checkout.
+`mint build . --watch` rebuilds while you edit, and `--mode release` selects release behavior (debug is the default and is better for reading lifecycle and scheduler diagnostics). `mint init` also copies Roblox definitions and an `out/.luaurc`, so a new project analyzes without a Mint checkout. A new project's `mint.config` says `typeStrict = true`; for such a project a build writes `out/.luaurc` again when it is missing (after `rm -rf out`, for example) and never changes one that exists.
 
 The interesting part of `mint.config` is where sources and output live and which side is the default:
 

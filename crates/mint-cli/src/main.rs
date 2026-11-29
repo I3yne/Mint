@@ -96,6 +96,16 @@ fn format_diagnostics_with(
     output
 }
 
+/// The line a build prints when it had to write `<out>/.luaurc` (D177).
+fn strict_luaurc_note(report: &build::BuildReport) -> Option<String> {
+    report.strict_luaurc.as_ref().map(|path| {
+        format!(
+            "note: wrote {} (strict mode for luau-lsp); it was missing and mint.config says typeStrict = true",
+            mint_core::paths::display_path(path)
+        )
+    })
+}
+
 fn build_once(
     root: &Path,
     target: build::BuildTarget,
@@ -109,6 +119,9 @@ fn build_once(
         "Compiled {} class(es); reused {} cached class(es); wrote {} file(s).",
         report.compiled, report.reused, report.written
     );
+    if let Some(note) = strict_luaurc_note(&report) {
+        eprintln!("{note}");
+    }
     if verbose {
         for (side, layers) in &report.system_startup {
             println!("System startup ({side}):");

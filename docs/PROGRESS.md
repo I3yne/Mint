@@ -1,3 +1,157 @@
+# Round 10 — fixes found while writing the docs
+
+**Branch:** `arena/e5520c7a-mint-extension` (new for this round; branched from `main` @ `c81a689`, the remote tip and the merge commit of pull request 13, parents `a29ecd5` and `93624b1`).
+**Resume point:** Round 10 is closed. The owner verified pull request 14 on the owner's machine ('R10 owner verification' below) and asked for the merge: branch `arena/e5520c7a-mint-extension` is merged into `main` with a merge commit after the commit that holds this line; the hash is in the pull request, not here. **Merged with CI unrun** (GitHub starts no job for this account; billing). Nothing is in progress. Anything new starts from `main` on a new branch with a new pull request. Not started: 'After Round 10, not started (backlog)' below.
+
+Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) at the end. `vendor/` and `docs/STUDIO_TODO.md` are not touched. Do not merge.
+
+## R10 M0 Spike
+- [x] M0.1 Reproduce each of the six items; exact outputs recorded.
+- [x] M0.2 Code read for each item (`builtins.rs`, `Replication.luau`, `body/replication.rs`, `check.rs` with D017/D018/D021, `scaffold.rs`, `build/`).
+- [x] M0.3 What `out/.luaurc` changes: fresh project with and without; each example with a strict one added.
+- [x] M0.4 Every place that quotes the items; generated files and their `--check` commands.
+
+## R10 M1 Documentation and comments (no behaviour change)
+- [x] M1.1 `README.md` first example compiles as shown; checked by `site_snippets.py`; a mutation in the self-test.
+- [x] M1.2 `docs/LANGUAGE.md`: built-ins sentence from `builtins.rs`; missing config keys from the config reader.
+- [x] M1.3 `docs/REPLICATION_R2.md`: ready handshake from `onReady`/`sendReady`; the Studio paragraph from the records.
+- [x] M1.4 `examples/combat/src/server/Enemy.mint` comment; snapshots if they change.
+- [x] M1.5 Site pages and `site/data` texts that quote them; generators and checks pass; Thai pages re-translated or left stale, page by page.
+
+## R10 M2 `mint check --deny-warnings` on a fresh project
+- [x] M2.1 Decision from the code (recorded in `docs/DECISIONS.md`).
+- [x] M2.2 Implementation in `crates/mint-cli/src/check.rs`.
+- [x] M2.3 Fixture (fresh project exits 0) and negative control (a real warning in user code still fails).
+- [x] M2.4 Documents: catalog and `docs/ERRORS.md` if touched, site pages and generated reference, README, Thai pages.
+
+## R10 M3 `out/.luaurc`
+- [x] M3.1 Decision from M0.3 and the records.
+- [x] M3.2 Implementation (both targets, `--watch`).
+- [x] M3.3 Test and negative controls.
+- [x] M3.4 Documents: `docs/LANGUAGE.md`, README, `start/layout`, `start/first-project`, `site_firstrun.py`, Thai pages.
+
+## R10 M4 Wrap-up
+- [x] M4.1 Decisions, Deferred list, review list regenerated.
+- [x] M4.2 Full gate green; pushed; new pull request; CI green or the local gate as stand-in. Do not merge.
+
+### R10 M0 spike note
+
+Environment: the sandbox was reset; tools rebuilt with `scripts/setup-tools.sh` (Rust 1.99.1, luau-lsp 1.70.1, Lune 0.11.1, Rojo 7.7.0 instead of the pinned 7.7.1).
+
+**M0.1 Reproductions** (compiler of this tree, each in a fresh `mint init` project):
+
+| # | Command | Output |
+|---|---|---|
+| 1 | the README example as `src/Player.mint`, `mint build` | `error[MINT0111]: class name 'Player' collides with a Luau or Roblox global` at 2:11; exit 1. (The docs-site round had reported the two errors behind it: `extends Actor` and the bare `Destroy()`.) |
+| 2 | a method with `return TableUtil.clone(items)` | `error[MINT0320]: unknown name 'TableUtil'` |
+| 5 | `mint check` | exit 0, `warning: 15 warnings reported`, all in `out/shared/Mint/vendor/SignalPlus.luau` (lines 69, 73, 97, 107 twice, 174, 185, 237, 284, 288, 306, 309, 323, 326, 335) |
+| 5 | `mint check --deny-warnings` | exit 1. `mint build --deny-warnings`: exit 0 |
+| 6 | `rm out/.luaurc; mint build` | `out/` has `client`, `server`, `shared` and no `.luaurc` |
+
+**M0.2 Code read.**
+- `crates/mint-core/src/builtins.rs`: `NAMES = ["Timer", "Spring", "TweenHelper"]` plus the modules of enabled plugins are the names imported when referenced. `TableUtil` is a reserved runtime module name (`plugins/mod.rs`, `build/emit_classes.rs` `PLUGIN_RUNTIME`) and is embedded (`runtime_assets.rs`), but nothing imports it into a class.
+- `runtime/Replication.luau`: `onReady(player)` returns at once when `players[player]` exists (one snapshot per tracked player; the entry is removed on `PlayerRemoving`). There is no counter and no time window on the server. `Replication.sendReady()` (client) fires the remote `READY_ATTEMPTS = 10` times, `READY_INTERVAL = 3` seconds apart, whether or not the snapshot arrived.
+- `crates/mint-core/src/body/replication.rs`: `MUTATORS` = `table.insert`, `table.remove`, `table.clear`, `table.sort`, `table.move`; `mutating_call` marks the replicated field that is their first argument. So `table.insert(loot, item)` in `Enemy.mint` is marked by the compiler and the `replicate(loot)` after it is redundant.
+- `crates/mint-cli/src/check.rs` `run`: an analyzer `TypeError` at an exact known line of `out/shared/Mint/vendor/Trove.luau` (489; D017) or `SignalPlus.luau` (14 lines; D018, D021) gets severity `warning`, loses its fix, gets applicability `none` and the text "upstream ... type error (unchanged vendor source)". The exit rule already ignores them (`other_errors != 0 || known_vendor_errors == 0`); `--deny-warnings` counts every diagnostic of severity `warning`, these included. D017 and D018 have no heading of their own in `docs/DECISIONS.md` (they are named inside D021 and in the code); D021 is the text.
+- `crates/mint-cli/src/scaffold.rs`: `mint init` writes `out/.luaurc` (`{"languageMode":"strict"}`) and a `.gitignore` that keeps it. `crates/mint-core/src/build/persist.rs` and `storage.rs`: a build writes its outputs and removes only paths of the previous manifest; nothing writes `.luaurc`.
+
+**M0.3 What `out/.luaurc` changes** (`mint check`, exit code and summary line):
+
+| Project | Without `out/.luaurc` | With a strict `out/.luaurc` |
+|---|---|---|
+| fresh `mint init` | exit 0, 5 warnings (SignalPlus 69, 73, 97, 107, 107) | exit 0, 15 warnings |
+| `examples/basic` (has a strict `.luaurc` at its root) | exit 0, 15 warnings | exit 0, 15 warnings |
+| `examples/combat` | exit 0, 5 warnings | exit 0, 15 warnings |
+| `examples/shop` | exit 0, 5 warnings | exit 0, 15 warnings |
+| `examples/arena` | exit 0, 6 warnings | **exit 1, 8 errors** and 16 warnings |
+| `examples/explain` | exit 1, 1 error (deliberate), 5 warnings | exit 1, 1 error, 15 warnings |
+
+So the file is not cosmetic: it is the switch that makes a `mint init` project strict, and writing it into every project on every build would turn strict mode on for projects that never asked, which D161 decided against ("the default stays `false` because turning it on reports new errors in existing code (`examples/arena` has 8)"). M3 therefore cannot be "always recreate".
+
+**M0.4 Places that quote the items.**
+- Item 1: `README.md` only (the site does not show that example).
+- Item 2: `docs/LANGUAGE.md` line 213; `site/data/runtime-api.json` (`TableUtil.text`, generated into `site/pages/reference/runtime/tableutil.md`); `site/pages/guide/timers.md` line 120; `site/pages/project/limits.md` line 51.
+- Item 3: `docs/REPLICATION_R2.md` lines 22 to 28 and 35; `site/pages/project/limits.md` (already correct).
+- Item 4: `examples/combat/src/server/Enemy.mint` lines 59 to 61; the site excerpts lines 11 to 34 of that file, so the excerpt does not move as long as the comment keeps its line count or the lines above it do not change.
+- Item 5: `site/pages/guide/lints.md` lines 15 and 75, `site/pages/project/limits.md` line 48, `site/pages/start/layout.md` line 65, `site/pages/start/first-project.md` lines 144 to 147, `site/pages/start/troubleshooting.md` line 21; `scripts/check-r9-studio.sh` line 48 (filters the vendored text out; still right when the text is absent).
+- Item 6: `site/pages/start/layout.md`, `site/pages/start/first-project.md`, `docs/LANGUAGE.md` line 442, `README.md` line 92.
+- Generated files and their checks: `python3 scripts/site_gen.py --check`, `python3 scripts/site_snippets.py --check`, `python3 scripts/site_firstrun.py`, `python3 scripts/site_i18n.py --check`, `python3 scripts/gen-errors.py --check`, `MINT_BLESS=1 cargo test -p mint-cli lints_document` (for `docs/LINTS.md`).
+
+### R10 M1 note (documents and comments; no file under `crates/` or `runtime/` changed)
+
+- **M1.1 `README.md`.** The example is now `className Hero` without a parent, with `self:Destroy()`; it builds without a warning. Its fence is ```` ```mint check ````, and `scripts/site_snippets.py` compiles the code blocks of `README.md` by the rules of the site's pages (`EXTRA` in that script): 71 `check` blocks instead of 70. Self-test: two mutations (the bare `Destroy()` again; the fence without its mode), both fail with `README.md:9`. `extends Actor` is gone because a parent needs a second file and the example is one file.
+- **M1.2 `docs/LANGUAGE.md`.** Built-ins from `builtins.rs`: `Timer`, `Spring`, `TweenHelper` and plugin modules are the only importable names; `TableUtil` is not (`MINT0320`). Config keys that the document did not name: three, not six as the docs-site round said (`defaultSide`, `registryName`, `allowFakeVendor`), each from `crates/mint-core/src/config.rs`.
+- **M1.3 `docs/REPLICATION_R2.md`.** The security statement now says what `onReady` does (idempotent, no counter, no window; not rate-limited by the server) and who keeps the interval (`sendReady`, client code). **Found while reading:** section 5 and the site's `concepts/replication` said the client repeats "until the first batch arrives"; `sendReady` sends all ten whether or not anything arrived. Both corrected. The "no Mint output has ever run in Roblox" paragraph is replaced by what `docs/STUDIO_TODO.md` records (session A of 2026-11-04, the Round 3 sitting of 2026-11-16, and what was never run).
+- **M1.4 `examples/combat/src/server/Enemy.mint`.** The comment now says that `table.insert` on a replicated field is marked by the compiler and that the `replicate(loot)` after it is redundant. Proof, release build: `do __rmark(self, 3) end; table.insert(self.loot, item)` followed by a second `do __rmark(self, 3) end`. The code is unchanged and the comment kept its three lines, so no line moved; no snapshot contains the old text (searched the tree).
+- **M1.5 Site.** `site/data/runtime-api.json` (TableUtil text; `reference/runtime/tableutil` regenerated), `guide/timers`, `concepts/replication`. Thai: `th/guide/timers` and `th/concepts/replication` were **re-translated in the changed sentence and re-stamped** (no page shows the "may be out of date" banner). `examples/combat` on the site already described the redundant call correctly and is unchanged.
+- Checks: `site_gen.py --check` 28 pages current; `site_snippets.py --check` ok; `site_i18n.py --check` 43 unreviewed, 0 stale; `site_check.py --sources` ok; self-test subset "README example" 2 of 2.
+
+### R10 M2 note (`mint check --deny-warnings` on a fresh project; D176)
+
+- **Decision D176, variant (b):** the known type errors of the unmodified vendored Trove and SignalPlus are not diagnostics of the project. `mint check` takes them out, prints one `note:` line per library, and adds `known_vendor` to the JSON document (key absent when there is none; `schema_version` stays 2). Neither the exit code nor `--deny-warnings` sees them. A type error at another line of a vendored file is still an error.
+- **Changed:** `crates/mint-cli/src/check.rs` only (`KNOWN_VENDOR`, `take_known_vendor`, `known_vendor_notes`, `json_document`, the loop of `run`). `vendor/` untouched.
+- **Measured on a fresh `mint init` project:** `mint check` and `mint check --deny-warnings` → exit 0, stdout `Mint check passed.`, stderr one line `note: 15 known type errors in the unmodified vendored SignalPlus (…) are not reported; see decisions D018 and D021`. Before: exit 1 with the flag.
+- **Tests.** Unit: `known_vendored_findings_are_counted_and_everything_else_stays`. Stand-in analyzer, in CI: `check_maps_analyzer_diagnostics_and_emits_json` (rewritten part: it asserted two warnings, the vendored one among them; that was the old behaviour). Real tools: new `crates/mint-cli/tests/check_fresh_real.rs`, two tests, added to `scripts/check-all.sh`. **Negative controls:** a `yield-in-init` lint and an unused local in the author's file each give exactly 1 warning and exit 1 with the flag; with `check.rs` reverted, both tests of the file fail (exit 1 instead of 0; 16 diagnostics instead of 1).
+- **Other places that read the old output:** `scripts/check-r9-studio.sh` line 48 no longer filters the old sentence (no warning at all is allowed now); `scripts/site_firstrun.py`: a `firstrun-output` block after a skipped command is not compared (it was compared with the output of the command before it, which would have failed on a machine without luau-lsp).
+- **Documents:** `docs/ARCHITECTURE.md`, `docs/GETTING_STARTED.md`; site: `start/first-project` (the output block now shows both lines and is replayed), `start/troubleshooting`, `start/layout`, `guide/lints`, `project/limits`, `site/data/reference.json` → `reference/cli`. Thai: the five pages were re-translated in the changed sentences and re-stamped; none is stale.
+- `cargo test -p mint-cli`: all suites pass; `cargo fmt --check` and `cargo clippy --all-targets` clean.
+
+### R10 M3 note (`out/.luaurc`; D177)
+
+- **Decision D177:** not "always recreate" (M0.3: it would switch strict mode on for projects that never asked; `examples/arena` 0 → 8 errors; D161). `mint.config` decides: a build of a `typeStrict = true` project writes `<out>/.luaurc` when no file is there, never touches one that exists, and writes none for any other project. `mint init` now writes `typeStrict = true` into the new project's `mint.config`, so a project of `mint init` is recognised by what it says, not by guessing. Measured before choosing: with the key and without the file, `mint check` reports the same 15 as with the file; without both, 5.
+- **Changed:** `crates/mint-core/src/storage.rs` (`STRICT_OUT_LUAURC`, `ensure_strict_luaurc`), `build/persist.rs` (the call, write runs only), `build/mod.rs` (`strict_luaurc` in the context and the report); `crates/mint-cli/src/main.rs` (the `note:` line), `check.rs` (prints the same note), `scaffold.rs` (`typeStrict = true`; the bytes come from the one constant). The file is outside the manifest: no build removes it.
+- **What a user sees:** `rm -rf out; mint build` → `note: wrote <root>/out/.luaurc (strict mode for luau-lsp); it was missing and mint.config says typeStrict = true` on standard error; the count in "wrote N file(s)" includes it; the list of generated files and "Built N file(s)" do not.
+- **Tests.** mint-core `build::persist::tests` (3 new). `crates/mint-cli/tests/strict_luaurc.rs` (4, real `mint init` and `mint build`, run in CI): the file alone deleted, the whole `out/` deleted, `--target lune`, `--watch`. **Negative controls:** three hand-written `out/.luaurc` (other JSON, empty, not JSON) stay byte for byte; a project of `mint init` set to `typeStrict = false` and a project without the key get no file; the same project with the key gets it. `check_fresh_real.rs` (real luau-lsp): after `rm -rf out`, `mint check --deny-warnings` prints the same JSON as before; key off and no file → 5 instead of 15. **With the call in `persist.rs` disabled:** 1 mint-core test and 3 of the 4 CLI tests fail.
+- **Documents:** D177 (amends D161 in one sentence); `docs/LANGUAGE.md`, `docs/ARCHITECTURE.md`, `README.md`; site `start/first-project` (the table of files), `start/layout` ("writes once and a build does not write again" is gone), `start/troubleshooting` (new entry for projects of an earlier `mint init`), `guide/lints`, `site/data/reference.json` → `reference/cli`, `reference/config`. Thai: `th/start/first-project`, `th/start/layout`, `th/start/troubleshooting`, `th/guide/lints` re-translated in the changed sentences and re-stamped; none stale.
+- **Limit (in D177):** a project created by an earlier `mint init` has `typeStrict = false`; it behaves as before until its owner changes the line.
+- `cargo test --workspace`: 743 passed, 0 failed; `cargo fmt --check`, `cargo clippy --workspace --all-targets` clean; `site_gen.py --check`, `site_i18n.py --check`, `site_check.py --sources`, `site_firstrun.py` pass.
+
+### R10 M4 note (wrap-up and the gate)
+
+- **Full gate:** `bash scripts/check-all.sh` on `d58fbf2` → **exit 0**, "All enabled checks passed." (29 minutes). cargo: 763 passed, 0 failed, 12 ignored (the ignored ones with real tools are run by the gate itself, `check_fresh_real` among them). Site: 71 pages per locale, 11209 internal links; snippets 71 check, 5 fragment, 2 error, 16 excerpt; self-test 57 mutations; Thai 43 unreviewed, 0 stale; first-run 5 commands, 4 comparisons, none skipped.
+- **Three gate runs failed before that one; each was a real finding:**
+  1. `scripts/check-panic-allowlist.py`: a `debug_assert!` added to `scaffold.rs` in M3 is not in `data/panic-allowlist.json`. Removed; the CLI test covers what it asserted.
+  2. `scripts/zed_check.py`: the Tree-sitter binding was missing after the environment reset (`bash scripts/setup-zed-tools.sh`; nothing in the repository changed).
+  3. `scripts/check-snapshot.sh`: `examples/combat` `server/server/Enemy.luau`, debug and release. **Correction to the M1 note above:** it said no snapshot contains the old comment. `tests/snapshot/manifest.json` holds hashes, so the text search could not find it. Comments are copied into generated Luau; the diff of the two builds is the three comment lines and nothing else, in both modes. Manifest regenerated with `scripts/mint-snapshot.py write`: exactly those two hashes changed, so M2 and M3 changed no generated file of the 30 snapshot projects.
+- **CI:** not run by GitHub (the account's billing block); the local gate stands in. Pull request #14 stays a draft and is not merged.
+- **Deferred / simplified:** `docs/MINT_ROUND10_PLAN.md`, last section but one.
+
+### R10 owner verification (the owner's machine, pull request 14, head `109de6e`)
+
+Reported by the owner; the agent did not see the machine or the logs, apart from the lines quoted.
+
+- `cargo install --locked`: exit 0. Clippy with `-D clippy::unwrap_used -D clippy::expect_used`: exit 0. `scripts/check-all.sh`: **exit 0**.
+- `scripts/check-site.sh`, run on its own **before** `check-all.sh`: **exit 1**, "site firstrun: 1 problem(s)", with the 15 warnings of the vendored SignalPlus printed in the old format. Run again **after** `check-all.sh`: **exit 0** ("site check: ok", "site selftest: 57 mutations, each one made its check fail", "check-site: ok").
+  - **Cause: a stale compiler, not a fault of the code.** The first run's log says "compiler target/debug/mint". The owner had only run `cargo install`, which puts the new binary elsewhere, so `target/debug/mint` was still the Round 9 build; `check-all.sh` rebuilt it, and the second run used the new one.
+  - **The code agrees with that reading**, with one detail worth knowing. `find_mint` in `scripts/site_lib.py` takes, in this order, `MINT`, `$CARGO_TARGET_DIR/debug/mint`, `target/debug/mint`, and only then `mint` on the `PATH`; `scripts/check-env.sh` sets `CARGO_TARGET_DIR` to `target` when it is unset. `scripts/check-site.sh` builds nothing (its header says it needs a built `mint`). So an old binary in the build directory wins over a freshly installed one on the `PATH`, silently. The old binary printed what Round 9 printed, and the first-run page now shows the Round 10 output: the check did what it is for. Backlog item (b) below.
+- A fresh `mint init` project (created by accident, see the next point; moved to `/tmp/mint-init-test`): `mint.config` has `typeStrict = true`; `mint build` passed; `mint check --deny-warnings` exit 0 with the note "15 known type errors in the unmodified vendored SignalPlus ... are not reported"; after `rm out/.luaurc`, `mint build` wrote `out/.luaurc` again with the note "it was missing and mint.config says typeStrict = true". **M2 (D176) and M3 (D177) behave on the owner's machine as recorded here.**
+- **Found by the owner, not fixed:** `mint init --help` creates a project in a directory named `--help`. From the code (`main.rs`, the `init` arm): the first argument after `init` is taken as the path, whatever it is; a second argument gives the usage. Backlog item (a).
+- `Cargo.lock` is modified locally on the owner's machine and was not committed, as agreed earlier.
+
+Owner's statements and decisions of the same message:
+- The copyright holder's name is **I3nyx**, as in `LICENSE` (D178). URLs keep the account that `git remote` reports.
+- "There is no personal data in the repository." This is the owner's statement; the owner did not send a scan output. The agent's scan of the files of this commit is in the next paragraph.
+- The repository is still private; GitHub Pages is not set up; the variable `MINT_PAGES` is not set. `docs/SITE_TODO.md` is unchanged in that respect.
+
+Privacy scan by the agent (read-only, `rg --hidden`, without `vendor/`, `target/`, `site/node_modules/`, `.git/`; lines / files):
+- `/home/`: 20 / 9. All are example paths (`/home/me`, `/home/u`) in `zed/src/logic.rs`, `crates/mint-cli/src/lsp/text.rs`, `crates/mint-core/src/paths.rs`, `docs/LSP.md`, `docs/ZED.md`, `site/pages/guide/editor.md` and its Thai page, or the sandbox's `/home/user` in `docs/feasibility-report.md` and `docs/DECISIONS.md`. No path of the owner's machine.
+- E-mail addresses: 2 / 2. `zed/extension.toml` (`authors`: the account's GitHub no-reply address, which contains the account's numeric id) and `tree-sitter-mint/LICENSE` (the copyright line of tree-sitter-luau's author, a third party; the notice must stay).
+- `token`: 2449 / 75 (lexer and parser vocabulary, `tree-sitter-mint/src/parser.c` alone 1546; `id-token: write` in `.github/workflows/site.yml`). `secret`: 81 / 26 (a field named `secret` in tests and examples, "never replicate secrets" in documents, `secretlint` in `extension/package-lock.json`, Roblox API names). `api key`: 1 / 1 and `password`: 12 / 2 (Roblox API names in `spikes/roblox/API-Dump.json` and `spikes/analyze/globalTypes.d.luau`).
+- Nothing shaped like a credential (GitHub, AWS, Slack or `sk-` tokens, private-key blocks), and no `token`/`secret`/`password`/`api key` assigned a string literal outside JSON and lock files.
+- **Outside what a file scan can see:** 13 commits on `main` (the owner's own, from `7cbee5f` "Initial commit" to `a29ecd5` "Add document site plan") carry a personal Gmail address as author and committer; all other commits use the GitHub no-reply address or the agent's. Commit metadata becomes public with the repository. Not changed; rewriting history is the owner's decision. Backlog item (d).
+
+Checks for this step: documents only (`docs/PROGRESS.md`, `docs/DECISIONS.md`, `docs/SITE_TODO.md`), so **no full gate was run**. The sandbox had been reset and has no `mint` binary; nothing was rebuilt. `python3 scripts/zed_check.py`: exit 0, 16 checks passed, its `docs` check among them, 4 did not run (`compiler`, `sitting-trace`, `sitting-state`: no `mint` binary; `generated`: no tree-sitter generator). `python3 scripts/site_i18n.py --check` (43 unreviewed, 0 stale), `python3 scripts/site_check.py --sources` (142 files, ok) and `python3 scripts/gen-errors.py --check`: exit 0. The site checks that need the compiler (`site_gen.py`, `site_snippets.py`, `site_firstrun.py`, the build and the self-test) were not run; no file they read changed. The last full gate is the one above, on `d58fbf2`, and the owner's on `109de6e`.
+
+### After Round 10, not started (backlog)
+
+Nothing below is started. Each item starts from `main` on a new branch with a new pull request.
+
+- (a) **`mint init` reads flags.** `mint init --help` creates a project named `--help`. `init` must refuse an argument that starts with `-`, or explain itself, and a path that really starts with `-` needs a way in (`--`, or `./--help`). Belongs with the missing `--help` of every command.
+- (b) **`scripts/check-site.sh` and a stale compiler.** Either it builds `target/debug/mint` itself, or it warns (or fails) when the binary it found is older than the sources of `crates/`, and says which binary it uses when a newer `mint` is on the `PATH`.
+- (c) **Deferred, Round 10** (`docs/MINT_ROUND10_PLAN.md`, "Deferred / simplified"): a project of an earlier `mint init` (`typeStrict = false`) gets no `out/.luaurc` back and no hint; the line of each vendored finding is no longer printed and `mint lsp` was not changed; `TableUtil` is not importable from `.mint`; no `--help`; `--watch` missing in the usage text; `allowFakeVendor` read by no code; `mint doctor` exits 2 with Rojo 7.7.0.
+- (c) **Deferred, docs site** ('Docs site Deferred / simplified' below, `docs/SITE_TODO.md`): the deployment has never run (Pages not set up, `MINT_PAGES` not set, repository private); CI has never executed the job "Docs site" or `site.yml` (billing); **nobody has looked at a page in a browser**; **no Thai speaker has read a Thai page** (43 unreviewed), and `reference/language` is not translated; the **generated pages were not read through** after generation (`reference/errors`, `reference/lints`, `reference/keywords`, most of `reference/runtime/*`); Thai search in a browser is untried; snippets are compiled, not type-checked; the examples of the error catalog are compiled by nothing; the last step of the first-run page (Studio) has never been run.
+- (d) **Before the repository becomes public:** decide about the 13 commits with a personal e-mail address in their metadata (above), and whether `authors` in `zed/extension.toml` should name the account or the copyright holder (D178, Limit).
+
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
 **Branch:** `arena/7338da24-mint-extension` (new for this round; branched from `main` @ `a29ecd5` "Add document site plan", the remote tip. The last merge on `main` is its parent `8f37c5e`, the merge commit of pull request 12, parents `395d9f2` and `9b81388`).

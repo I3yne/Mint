@@ -57,5 +57,5 @@ Every Thai page was written by the agent and carries the notice "machine-assiste
 
 ## 6. Optional
 
-- [ ] The two spellings of the owner's name: URLs use `I3yne`, `LICENSE` and `README.md` say `I3nyx`. The site copies each from its source.
+- [x] The two spellings of the owner's name: URLs use `I3yne`, `LICENSE` and `README.md` say `I3nyx`. The site copies each from its source. **Decided by the owner (D178):** the copyright holder is I3nyx; URLs keep the account `git remote` reports; nothing is changed.
 - [ ] `README.md` links to the site with the address above; correct it if the address differs.

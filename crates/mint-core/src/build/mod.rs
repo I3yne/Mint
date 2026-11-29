@@ -89,6 +89,10 @@ pub struct BuildReport {
     pub reused: usize,
     pub written: usize,
     pub system_startup: BTreeMap<String, Vec<Vec<String>>>,
+    /// `<out>/.luaurc`, when this build had to write it (D177): the project
+    /// says `typeStrict = true` and the file was missing. It is counted in
+    /// `written` and is not one of `files`.
+    pub strict_luaurc: Option<PathBuf>,
 }
 
 /// Read one `.mint` source the way the build does: normalised line endings,
@@ -265,6 +269,8 @@ pub(crate) struct BuildContext {
     pub output_paths: Vec<PathBuf>,
     // `persist` outputs.
     pub written: usize,
+    /// `<out>/.luaurc`, when this run wrote it (D177).
+    pub strict_luaurc: Option<PathBuf>,
     /// Wall time of each stage that ran, in order.
     pub stages: Vec<(&'static str, std::time::Duration)>,
 }
@@ -340,6 +346,7 @@ impl BuildContext {
             system_startup: BTreeMap::new(),
             output_paths: Vec::new(),
             written: 0,
+            strict_luaurc: None,
             stages: Vec::new(),
         })
     }
@@ -352,6 +359,7 @@ impl BuildContext {
             reused: self.reused_count,
             written: self.written,
             system_startup: self.system_startup,
+            strict_luaurc: self.strict_luaurc,
         }
     }
 

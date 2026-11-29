@@ -41,13 +41,132 @@ pub fn mint_diagnostic(d: &Diagnostic) -> Value {
     value
 }
 
-/// The whole JSON document for a list of diagnostics.
-pub fn json_document(diagnostics: &[Value]) -> String {
-    serde_json::to_string(&json!({
+/// The JSON document of `mint check`. `known_vendor` is present only when the
+/// analyzer reported known findings in an unmodified vendored file (D176).
+fn json_document(diagnostics: &[Value], known: &[KnownFindings]) -> String {
+    let mut document = json!({
         "schema_version": JSON_SCHEMA_VERSION,
         "diagnostics": diagnostics,
-    }))
-    .invariant("diagnostics serialize")
+    });
+    if !known.is_empty() {
+        document["known_vendor"] = json!(
+            known
+                .iter()
+                .map(|found| json!({
+                    "library": found.library,
+                    "file": found.file,
+                    "count": found.places.len(),
+                    "decisions": found.decisions,
+                }))
+                .collect::<Vec<_>>()
+        );
+    }
+    serde_json::to_string(&document).invariant("diagnostics serialize")
+}
+
+/// A type error that luau-lsp reports in a library Mint ships unmodified
+/// (`vendor/` is never edited), at a line recorded by a decision. The author
+/// of a project cannot change the file, so such a finding is not a diagnostic
+/// of the project: `mint check` counts it, says so in one line, and neither
+/// the exit code nor `--deny-warnings` sees it (D176). Any other finding in
+/// the same file is still an error.
+struct KnownVendor {
+    library: &'static str,
+    /// Below the output directory.
+    file: &'static str,
+    lines: &'static [u64],
+    decisions: &'static str,
+}
+
+const KNOWN_VENDOR: [KnownVendor; 2] = [
+    KnownVendor {
+        library: "Trove",
+        file: "shared/Mint/vendor/Trove.luau",
+        lines: &[489],
+        decisions: "D017",
+    },
+    KnownVendor {
+        library: "SignalPlus",
+        file: "shared/Mint/vendor/SignalPlus.luau",
+        lines: &[
+            69, 73, 97, 107, 174, 185, 237, 284, 288, 306, 309, 323, 326, 335,
+        ],
+        decisions: "D018 and D021",
+    },
+];
+
+/// The known findings of one vendored library in one run.
+#[derive(Debug, PartialEq)]
+struct KnownFindings {
+    library: &'static str,
+    decisions: &'static str,
+    /// As the analyzer named it.
+    file: String,
+    /// Distinct (line, column) places; luau-lsp repeats a finding.
+    places: std::collections::BTreeSet<(u64, u64)>,
+}
+
+/// The entry of `KNOWN_VENDOR` that this analyzer diagnostic is, if any.
+fn known_vendor(d: &Value, out: &Path) -> Option<&'static KnownVendor> {
+    if d["code"] != "Luau.TypeError" {
+        return None;
+    }
+    let file = Path::new(d["file"].as_str()?);
+    let line = d["line"].as_u64()?;
+    KNOWN_VENDOR
+        .iter()
+        .find(|known| file == out.join(known.file) && known.lines.contains(&line))
+}
+
+/// Takes the known vendored findings out of `diagnostics` and returns them
+/// grouped by library, in the order of `KNOWN_VENDOR`.
+fn take_known_vendor(diagnostics: &mut Vec<Value>, out: &Path) -> Vec<KnownFindings> {
+    let mut found: Vec<KnownFindings> = Vec::new();
+    diagnostics.retain(|d| {
+        let Some(known) = known_vendor(d, out) else {
+            return true;
+        };
+        let place = (
+            d["line"].as_u64().unwrap_or(0),
+            d["column"].as_u64().unwrap_or(0),
+        );
+        match found.iter_mut().find(|f| f.library == known.library) {
+            Some(entry) => {
+                entry.places.insert(place);
+            }
+            None => found.push(KnownFindings {
+                library: known.library,
+                decisions: known.decisions,
+                file: d["file"].as_str().unwrap_or("").to_owned(),
+                places: [place].into(),
+            }),
+        }
+        false
+    });
+    found.sort_by_key(|f| {
+        KNOWN_VENDOR
+            .iter()
+            .position(|known| known.library == f.library)
+    });
+    found
+}
+
+/// One line per vendored library with known findings.
+fn known_vendor_notes(known: &[KnownFindings]) -> String {
+    let mut out = String::new();
+    for found in known {
+        let count = found.places.len();
+        out.push_str(&format!(
+            "note: {count} known type error{} in the unmodified vendored {} ({}) {} not reported; see decision{} {}\n",
+            if count == 1 { "" } else { "s" },
+            found.library,
+            found.file,
+            if count == 1 { "is" } else { "are" },
+            if found.decisions.contains(" and ") { "s" } else { "" },
+            found.decisions,
+        ));
+    }
+    out
 }
 
 /// `analyzerFlags` from mint.config as luau-lsp arguments. Mint only forwards
@@ -287,13 +406,20 @@ pub fn human(diagnostics: &[Value], color: bool) -> String {
 }
 
 fn render(diagnostics: &[Value], json_format: bool) {
+    render_with(diagnostics, &[], json_format);
+}
+
+fn render_with(diagnostics: &[Value], known: &[KnownFindings], json_format: bool) {
     if json_format {
-        println!("{}", json_document(diagnostics));
-    } else if diagnostics.is_empty() {
+        println!("{}", json_document(diagnostics, known));
+        return;
+    }
+    if diagnostics.is_empty() {
         println!("Mint check passed.");
     } else {
         eprint!("{}", human(diagnostics, crate::color()));
     }
+    eprint!("{}", known_vendor_notes(known));
 }
 
 /// The base configuration luau-lsp gets under `typeStrict = true`. luau-lsp
@@ -336,6 +462,9 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
             return Err(String::new());
         }
     };
+    if let Some(note) = crate::strict_luaurc_note(&report) {
+        eprintln!("{note}");
+    }
     let mut diagnostics: Vec<_> = report.warnings.iter().map(mint_diagnostic).collect();
     let (config, _) = mint_core::config::Config::load(&root).map_err(|e| e.to_string())?;
     let rojo = Command::new("rojo")
@@ -402,77 +531,25 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
     let out = root.join(&config.out);
     let cache = root.join(&config.cache);
     let mut parsed = 0;
-    let mut known_vendor_errors = 0;
-    let mut other_errors = 0;
+    let mut analyzer_diagnostics = Vec::new();
     for stream in [&result.stdout, &result.stderr] {
         for line in String::from_utf8_lossy(stream).lines() {
-            if let Some(mut d) = parse_analyzer(line, &root, &out, &cache, !result.status.success())
-            {
-                let vendor_path = out.join("shared/Mint/vendor/Trove.luau");
-                if d["file"]
-                    .as_str()
-                    .is_some_and(|f| Path::new(f) == vendor_path)
-                    && d["line"] == 489
-                    && d["code"] == "Luau.TypeError"
-                {
-                    d["severity"] = json!("warning");
-                    if let Some(fields) = d.as_object_mut() {
-                        // Unchanged vendor source: there is nothing for the
-                        // author to fix.
-                        fields.remove("fix");
-                    }
-                    d["applicability"] = json!("none");
-                    d["message"] = json!(
-                        "upstream Trove Once type error (unchanged vendor source); see decision D017"
-                    );
-                    known_vendor_errors += 1;
-                }
-                let signal_path = out.join("shared/Mint/vendor/SignalPlus.luau");
-                if d["file"]
-                    .as_str()
-                    .is_some_and(|f| Path::new(f) == signal_path)
-                    && d["line"].as_u64().is_some_and(|line| {
-                        matches!(
-                            line,
-                            69 | 73
-                                | 97
-                                | 107
-                                | 174
-                                | 185
-                                | 237
-                                | 284
-                                | 288
-                                | 306
-                                | 309
-                                | 323
-                                | 326
-                                | 335
-                        )
-                    })
-                    && d["code"] == "Luau.TypeError"
-                {
-                    d["severity"] = json!("warning");
-                    if let Some(fields) = d.as_object_mut() {
-                        // Unchanged vendor source: there is nothing for the
-                        // author to fix.
-                        fields.remove("fix");
-                    }
-                    d["applicability"] = json!("none");
-                    d["message"] = json!(
-                        "upstream SignalPlus type error (unchanged vendor source); see decisions D018 and D021"
-                    );
-                    known_vendor_errors += 1;
-                }
-                if d["severity"] == "error" {
-                    other_errors += 1;
-                }
-                diagnostics.push(d);
+            if let Some(d) = parse_analyzer(line, &root, &out, &cache, !result.status.success()) {
+                analyzer_diagnostics.push(d);
                 parsed += 1;
             }
         }
     }
+    // Known findings of the unmodified vendored libraries are not the
+    // project's: they are counted and named in one line (D176).
+    let known = take_known_vendor(&mut analyzer_diagnostics, &out);
+    let other_errors = analyzer_diagnostics
+        .iter()
+        .filter(|d| d["severity"] == "error")
+        .count();
+    diagnostics.extend(analyzer_diagnostics);
     drop_duplicates(&mut diagnostics);
-    render(&diagnostics, json_format);
+    render_with(&diagnostics, &known, json_format);
     if deny_warnings
         && diagnostics
             .iter()
@@ -488,7 +565,7 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
                 String::from_utf8_lossy(&result.stderr)
             ));
         }
-        if other_errors != 0 || known_vendor_errors == 0 {
+        if other_errors != 0 || known.is_empty() {
             return Err(String::new());
         }
     }
@@ -561,10 +638,92 @@ mod tests {
 
     #[test]
     fn an_unrecognised_message_gets_no_fix_rather_than_a_guess() {
-        // The vendor warnings are rewritten to a sentence this cannot parse, and
-        // that is fine: the generic line is honest, a fabricated hint is not.
-        assert!(luau_fix("Luau.TypeError", "upstream SignalPlus type error (unchanged vendor source); see decisions D018 and D021").is_none());
+        // A sentence this cannot parse gets the generic line, which is honest;
+        // a fabricated hint is not.
+        assert!(luau_fix("Luau.TypeError", "a message with no pattern Mint knows").is_none());
         assert!(luau_fix("Luau.LocalUnused", "Variable 'x' is never used").is_none());
+    }
+
+    fn finding(file: &Path, line: u64, column: u64, code: &str, severity: &str) -> Value {
+        json!({
+            "file": file.to_string_lossy(), "line": line, "column": column,
+            "code": code, "severity": severity, "message": "m",
+        })
+    }
+
+    /// D176: the known findings of an unmodified vendored file leave the
+    /// diagnostics; everything else stays, also in the same file.
+    #[test]
+    fn known_vendored_findings_are_counted_and_everything_else_stays() {
+        let out = Path::new("/project/out");
+        let signal = out.join("shared/Mint/vendor/SignalPlus.luau");
+        let trove = out.join("shared/Mint/vendor/Trove.luau");
+        let user = out.join("shared/Hero.luau");
+        let mut diagnostics = vec![
+            finding(&signal, 69, 3, "Luau.TypeError", "error"),
+            // luau-lsp repeats a finding: one place, counted once.
+            finding(&signal, 69, 3, "Luau.TypeError", "error"),
+            finding(&signal, 107, 5, "Luau.TypeError", "error"),
+            finding(&signal, 107, 9, "Luau.TypeError", "error"),
+            finding(&trove, 489, 1, "Luau.TypeError", "error"),
+            // Negative controls: none of these is a known finding.
+            finding(&signal, 70, 3, "Luau.TypeError", "error"),
+            finding(&signal, 69, 3, "Luau.LocalUnused", "warning"),
+            finding(&user, 69, 3, "Luau.TypeError", "error"),
+            finding(
+                Path::new("/elsewhere/out/shared/Mint/vendor/SignalPlus.luau"),
+                69,
+                3,
+                "Luau.TypeError",
+                "error",
+            ),
+        ];
+        let known = take_known_vendor(&mut diagnostics, out);
+        assert_eq!(
+            known
+                .iter()
+                .map(|f| (f.library, f.places.len()))
+                .collect::<Vec<_>>(),
+            [("Trove", 1), ("SignalPlus", 3)]
+        );
+        assert_eq!(diagnostics.len(), 4, "{diagnostics:?}");
+        assert_eq!(
+            diagnostics
+                .iter()
+                .filter(|d| d["severity"] == "error")
+                .count(),
+            3
+        );
+        assert!(diagnostics.iter().any(|d| d["line"] == 70));
+
+        let notes = known_vendor_notes(&known);
+        assert_eq!(notes.lines().count(), 2, "{notes}");
+        assert!(
+            notes.contains("note: 1 known type error in the unmodified vendored Trove ("),
+            "{notes}"
+        );
+        assert!(
+            notes.contains(") is not reported; see decision D017\n"),
+            "{notes}"
+        );
+        assert!(
+            notes.contains("note: 3 known type errors in the unmodified vendored SignalPlus ("),
+            "{notes}"
+        );
+        assert!(
+            notes.contains(") are not reported; see decisions D018 and D021\n"),
+            "{notes}"
+        );
+
+        // The JSON document names them apart from the diagnostics, and has no
+        // such key when there is none.
+        let document: Value = serde_json::from_str(&json_document(&diagnostics, &known)).unwrap();
+        assert_eq!(document["diagnostics"].as_array().unwrap().len(), 4);
+        assert_eq!(document["known_vendor"][1]["library"], "SignalPlus");
+        assert_eq!(document["known_vendor"][1]["count"], 3);
+        let plain: Value = serde_json::from_str(&json_document(&diagnostics, &[])).unwrap();
+        assert!(plain.get("known_vendor").is_none());
+        assert!(known_vendor_notes(&[]).is_empty());
     }
 
     #[test]

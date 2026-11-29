@@ -18,7 +18,7 @@ my-game/
 ```
 
 - **`src/`** can have any sub-directories. Where a file lies does not decide its side; `@server` and `@client` in the file do. The sub-directories are kept in the output: `src/enemies/Slime.mint` with `@server` becomes `out/server/enemies/Slime.luau`.
-- **`out/`** is rebuilt from `src/`. Anything you change there is lost at the next build. `mint init` puts it into `.gitignore`, except `out/.luaurc`, which `mint init` writes once and a build does not write again.
+- **`out/`** is rebuilt from `src/`. Anything you change there is lost at the next build. `mint init` puts it into `.gitignore`, except `out/.luaurc`. That file is yours: a build never changes one that exists. When it is missing and `mint.config` says `typeStrict = true`, as the config of a new project does, a build writes it again and says so in a `note:` line.
 - **`.mint/`** is a cache. Deleting it costs one full build.
 
 All of these names can be changed in [`mint.config`](../reference/config).
@@ -62,7 +62,8 @@ The two are different outputs in the same `out/` directory. Whatever you built l
 
 ```sh
 mint check                    # build, then luau-lsp on the result
-mint build --deny-warnings    # for CI: a Mint warning fails the build
+mint check --deny-warnings    # for CI: a warning in your code fails
+mint build --deny-warnings    # the same for Mint's warnings, without luau-lsp
 mint lints                    # which lints are on, and at which level
 ```
 

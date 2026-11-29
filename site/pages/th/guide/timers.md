@@ -1,6 +1,6 @@
 ---
 translationOf: guide/timers.md
-sourceHash: 4feb93ad1a2fdf39
+sourceHash: 639706a383245407
 reviewed: false
 ---
 
@@ -123,7 +123,7 @@ return Bomb :: BombClass
 
 - **ยกเลิกสิ่งที่คุณเริ่ม** ตัวจับเวลาไม่ได้ผูกกับอ็อบเจกต์ เว้นแต่คุณจะมอบการยกเลิกของมันให้ `maid`
 - **ทันทีหลังกด Play ใน Studio ตัวจับเวลาจะช้า** Studio หน่วงเฟรมในวินาทีแรก ๆ ของเซสชัน ตัวจับเวลาทุกตัวได้รับผลกระทบ รวมถึง `task.delay`
-- **เรียกชื่อ `TableUtil` ในไฟล์ `.mint` ไม่ได้** ในเวอร์ชันนี้ แม้ว่าเอกสารเก่าของโปรเจกต์จะบอกว่าได้ ดู[หน้าอ้างอิงของมัน](../reference/runtime/tableutil)
+- **เรียกชื่อ `TableUtil` ในไฟล์ `.mint` ไม่ได้** ในเวอร์ชันนี้: ในบรรดาตัวช่วยของ runtime มีเพียง `Timer`, `Spring` และ `TweenHelper` ที่ถูก import ตามชื่อ ดู[หน้าอ้างอิงของมัน](../reference/runtime/tableutil)
 
 ## ตรวจสอบแล้ว {#verified}
 

@@ -32,6 +32,8 @@ cargo test -j2 -p mint-cli --test lsp_hints_real -- --ignored
 # `typeStrict = true` through `mint check` and `mint lsp` with the real luau-lsp
 # (Round 9 M1). CI runs the argument handover against the stand-in.
 cargo test -j2 -p mint-cli --test type_strict_real -- --ignored
+# Round 10: a project of the real `mint init` under the real luau-lsp (D176, D177).
+cargo test -j2 -p mint-cli --test check_fresh_real -- --ignored
 after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 [[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }
 bash scripts/check-slice.sh

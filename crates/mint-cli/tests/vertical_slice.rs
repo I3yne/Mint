@@ -690,25 +690,60 @@ fn check_maps_analyzer_diagnostics_and_emits_json() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let diagnostics: serde_json::Value = check_diagnostics(&output.stdout);
-    assert_eq!(diagnostics.as_array().unwrap().len(), 2);
-    assert!(
-        diagnostics
-            .as_array()
+    // D176: the known finding of the unmodified vendored file is not a
+    // diagnostic of the project; it is counted apart. The author's own
+    // warning stays.
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diagnostics = &document["diagnostics"];
+    assert_eq!(diagnostics.as_array().unwrap().len(), 1, "{document}");
+    assert_eq!(diagnostics[0]["code"], "Luau.LocalUnused");
+    assert_eq!(diagnostics[0]["severity"], "warning");
+    assert_eq!(document["known_vendor"][0]["library"], "SignalPlus");
+    assert_eq!(document["known_vendor"][0]["count"], 1);
+    let deny = |format: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mint"))
+            .arg("check")
+            .arg(&root)
+            .args(format)
+            .arg("--deny-warnings")
+            .env("PATH", &bin)
+            .env("NO_COLOR", "1")
+            .output()
             .unwrap()
-            .iter()
-            .all(|diagnostic| diagnostic["severity"] == "warning")
-    );
-    let denied = Command::new(env!("CARGO_BIN_EXE_mint"))
-        .arg("check")
-        .arg(&root)
-        .args(["--message-format", "json", "--deny-warnings"])
-        .env("PATH", &bin)
-        .output()
-        .unwrap();
+    };
+    // Negative control: the warning in the author's file still fails.
+    let denied = deny(&["--message-format", "json"]);
     assert_eq!(denied.status.code(), Some(1));
     let diagnostics: serde_json::Value = check_diagnostics(&denied.stdout);
-    assert_eq!(diagnostics.as_array().unwrap().len(), 2);
+    assert_eq!(diagnostics.as_array().unwrap().len(), 1);
+    // The vendored finding alone: nothing to deny, and one line says so.
+    fs::write(&analyzer, "#!/bin/sh\nprintf '%s\n' \"$PWD/out/shared/Mint/vendor/SignalPlus.luau:97.10-97.15: TypeError: known upstream error\"\nexit 1\n").unwrap();
+    let denied = deny(&[]);
+    let stderr = String::from_utf8_lossy(&denied.stderr);
+    assert_eq!(denied.status.code(), Some(0), "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&denied.stdout),
+        "Mint check passed.\n"
+    );
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(
+        stderr.starts_with("note: 1 known type error in the unmodified vendored SignalPlus (")
+            && stderr
+                .trim_end()
+                .ends_with("is not reported; see decisions D018 and D021"),
+        "{stderr}"
+    );
+    // Negative control: the same message one line further is not known, so
+    // it is an error of the vendored file and the check fails.
+    fs::write(&analyzer, "#!/bin/sh\nprintf '%s\n' \"$PWD/out/shared/Mint/vendor/SignalPlus.luau:98.10-98.15: TypeError: a new upstream error\"\nexit 1\n").unwrap();
+    let unknown = deny(&["--message-format", "json"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    let document: serde_json::Value = serde_json::from_slice(&unknown.stdout).unwrap();
+    assert_eq!(
+        document["diagnostics"][0]["severity"], "error",
+        "{document}"
+    );
+    assert!(document.get("known_vendor").is_none(), "{document}");
     fs::write(root.join("src/Hello.mint"), "className 123\n").unwrap();
     let output = run();
     assert!(!output.status.success());

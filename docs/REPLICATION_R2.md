@@ -19,21 +19,41 @@ Everything here was re-run at HEAD: `scripts/check-all.sh` exits 0 — 244 Rust 
 fmt, clippy at `-D warnings`, both examples under `mint check`, Rojo, both luau-lsp
 solver flags and the Lune scenario, in debug and release.
 
-**What that does not cover:** no Mint output has ever run in Roblox or Roblox Studio.
-Every runtime assertion above runs in Lune against faked `RunService`, `Players` and
-`RemoteEvent`s. The §7 diagnostic table is covered by error fixtures (each code has one
-that asserts both the code and the span), but the *engine* behaviour — replication
-ordering of the RemoteEvent itself, `WaitForChild` at startup, and whether a debug write
-raises at the caller's line inside Studio rather than only in the harness — is S39–S41
-and is the owner's.
+The two paragraphs above are the state when this document was first written (Round
+2); the counts are of that time and are not kept current here.
+
+**What that does not cover, and what has happened since.** Every runtime assertion
+above runs in Lune against faked `RunService`, `Players` and `RemoteEvent`s. The §7
+diagnostic table is covered by error fixtures (each code has one that asserts both the
+code and the span). The *engine* behaviour (replication ordering of the RemoteEvent
+itself, `WaitForChild` at startup, and whether a debug write raises at the caller's line
+inside Studio rather than only in the harness) can only be seen in Roblox Studio, and
+that is the owner's. When this was first written no Mint output had run in Studio. That
+is no longer so, and the record is `docs/STUDIO_TODO.md`:
+
+- Session A of the S39 to S48 pack (2026-11-04, two clients, debug) passed none of its
+  planned sections and found four bugs that the headless tests had missed; each was
+  fixed and got a headless test with a negative control. The pack was not recorded as
+  re-run in full afterwards.
+- The Round 3 sitting (2026-11-16) ran the replication of `examples/arena` in Studio
+  with two clients in a debug build and one client in a release build: replicated
+  Systems and bound views in step (S51), view clean-up (S52), late join (S53), two
+  class rates (S56), a load of 40 objects (S58) and the registry after clean-up (S60).
+- Never run in Studio: the same player leaving and joining again, a server that kicks a
+  player, the replication measurement (S49), more than two clients.
 
 ## Security statement
 
 **Every replicated field is visible to every client. Never replicate secrets.**
 
 The server never accepts state from a client. The only client-to-server message is the
-`Ready` handshake, which carries no payload, is rate-limited, and is idempotent. A
-client that never sends `Ready` receives nothing.
+`Ready` handshake. The server reads nothing from it (the listener takes the player and
+ignores every argument) and it is idempotent: `onReady` in `runtime/Replication.luau`
+returns at once for a player it already tracks, so a player gets one snapshot however
+often the message arrives. It is **not rate-limited by the server**: there is no counter
+and no time window. The interval between repeats (3 s, 10 sends) is kept by the client's
+own code, `Replication.sendReady`, which a hostile client need not run. A client that
+never sends `Ready` receives nothing.
 
 ## 1. Declaring a replicated field
 
@@ -131,8 +151,9 @@ which is the one case where a message can exceed the configured ceiling.
 ## 5. Joining
 
 1. The client sends `Ready` after `Mint.started`, so gameplay code can connect to
-   `Added` first. It resends every 3 s (at most 10 times) until the first batch
-   arrives, because the server listener may not exist yet on the first call.
+   `Added` first. It sends `Ready` 10 times, 3 s apart, because the server listener
+   may not exist yet on the first call. The sends do not stop when the first batch
+   arrives; the server ignores every `Ready` after the first from a tracked player.
 2. The server records the ids of objects that are alive **and already flushed** into
    a pending list, then sends them as CREATE ops read from *current* values, in chunks
    of `replicationSnapshotChunk` objects, one chunk per heartbeat, ending with

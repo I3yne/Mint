@@ -45,7 +45,7 @@ These will not be built, by decision.
 ## Limits of the tools
 
 - **No `--help`.** A wrong command line prints the usage of that command; the [CLI reference](../reference/cli) has all of them.
-- **`mint check --deny-warnings` fails on a new project**, because of 15 known warnings in a vendored library.
+- **The known type errors of the vendored libraries are a list of lines.** `mint check` leaves out what luau-lsp 1.70.1 reports in the shipped Trove and SignalPlus at those lines, and says how many in a `note:` line. Another version of luau-lsp may report other lines, and those are errors.
 - **`mint build --watch` is not verified on Windows.**
 - **The language server** has no rename, no references, no formatting, no code actions and no completion of types. Type errors pause while the project has a Mint error.
 - **`TableUtil` cannot be named in a `.mint` file**, although the module ships.

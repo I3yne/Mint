@@ -31,7 +31,7 @@ mint --version
 mint init [path]
 ```
 
-Creates a project in `path` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. It stops without writing when one of those files already exists.
+Creates a project in `path` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists.
 
 ## mint doctor {#doctor}
 
@@ -47,7 +47,7 @@ Checks what a build and a check of this project need: the source directory, the 
 mint check [project-directory] [--message-format human|json] [--deny-warnings]
 ```
 
-Builds the project, then runs luau-lsp on the generated Luau and reports what it finds at the `.mint` line and column. Needs luau-lsp and Rojo (Rojo provides the sourcemap).
+Builds the project, then runs luau-lsp on the generated Luau and reports what it finds at the `.mint` line and column. Needs luau-lsp and Rojo (Rojo provides the sourcemap). Known type errors of the unmodified vendored libraries (Trove, SignalPlus) are not diagnostics: one `note:` line says how many there are, and the JSON document lists them under `known_vendor`.
 
 | Flag | Meaning |
 |---|---|

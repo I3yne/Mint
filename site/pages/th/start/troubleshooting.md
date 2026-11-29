@@ -1,6 +1,6 @@
 ---
 translationOf: start/troubleshooting.md
-sourceHash: 60ba379c7d593475
+sourceHash: 1887d901430be31e
 reviewed: false
 ---
 
@@ -24,7 +24,9 @@ reviewed: false
 
 **`mint check` รัน luau-lsp หรือ Rojo ไม่ได้** ให้วางทั้งสองตัวไว้ใน `PATH` หรือระบุตัววิเคราะห์ใน `analyzer` ของ `mint.config` ส่วน `mint build` ไม่ต้องใช้ทั้งสองตัว
 
-**`mint check` พิมพ์คำเตือน 15 รายการในโปรเจกต์ใหม่** คำเตือนเหล่านี้อยู่ใน `out/shared/Mint/vendor/SignalPlus.luau` ซึ่งเป็นไลบรารี signal ที่ Mint นำมาใช้โดยไม่แก้ไข และแต่ละรายการเขียนว่า `upstream SignalPlus type error (unchanged vendor source)` เป็นสิ่งที่ทราบอยู่แล้ว และไม่เกี่ยวกับโค้ดของคุณ
+**`mint check` พิมพ์บรรทัด `note:` เกี่ยวกับ SignalPlus** บรรทัดนี้นับข้อผิดพลาดด้าน type ที่ luau-lsp พบใน `out/shared/Mint/vendor/SignalPlus.luau` ซึ่งเป็นไลบรารี signal ที่ Mint นำมาใช้โดยไม่แก้ไข ที่บรรทัดซึ่งโปรเจกต์บันทึกไว้แล้ว (15 รายการในโปรเจกต์ใหม่) ข้อผิดพลาดเหล่านี้ไม่เกี่ยวกับโค้ดของคุณ ไม่ถูกนับเป็นคำเตือนหรือข้อผิดพลาด และ `--deny-warnings` ผ่าน ส่วนข้อผิดพลาดด้าน type ที่บรรทัดอื่นของไฟล์นั้นจะถูกรายงานเป็นข้อผิดพลาด
+
+**`out/.luaurc` หายไป และการ build ไม่สร้างให้ใหม่** การ build เขียนไฟล์นี้เฉพาะในโปรเจกต์ที่ `mint.config` ระบุ `typeStrict = true` โปรเจกต์ที่สร้างด้วย `mint init` เวอร์ชันก่อนหน้ามี `typeStrict = false`: ให้แก้บรรทัดนั้น แล้วการ build ครั้งถัดไปจะเขียนไฟล์ให้
 
 **เชลล์ fish** ไฟล์ `tools/env.sh` ของ repository เป็นไฟล์ของ Bash อย่า `source` ไฟล์นี้ใน fish ให้ใช้ `fish_add_path` กับไดเรกทอรีที่มี `mint` สคริปต์ของ repository ให้รันแบบ `bash scripts/<name>.sh` และรหัสจบการทำงานใน fish คือ `$status`
 
