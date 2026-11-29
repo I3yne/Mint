@@ -1,7 +1,7 @@
 # Round 10 — fixes found while writing the docs
 
 **Branch:** `arena/e5520c7a-mint-extension` (new for this round; branched from `main` @ `c81a689`, the remote tip and the merge commit of pull request 13, parents `a29ecd5` and `93624b1`).
-**Resume point:** Round 10 is complete: M0 to M4 done; full gate exit 0 on `d58fbf2`. Nothing is left for the agent. Pull request #14 (draft) waits for the owner; it must not be merged by the agent. If CI starts working, check its result on the head of `arena/e5520c7a-mint-extension`.
+**Resume point:** Round 10 is closed. The owner verified pull request 14 on the owner's machine ('R10 owner verification' below) and asked for the merge: branch `arena/e5520c7a-mint-extension` is merged into `main` with a merge commit after the commit that holds this line; the hash is in the pull request, not here. **Merged with CI unrun** (GitHub starts no job for this account; billing). Nothing is in progress. Anything new starts from `main` on a new branch with a new pull request. Not started: 'After Round 10, not started (backlog)' below.
 
 Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) at the end. `vendor/` and `docs/STUDIO_TODO.md` are not touched. Do not merge.
 
@@ -115,6 +115,42 @@ So the file is not cosmetic: it is the switch that makes a `mint init` project s
   3. `scripts/check-snapshot.sh`: `examples/combat` `server/server/Enemy.luau`, debug and release. **Correction to the M1 note above:** it said no snapshot contains the old comment. `tests/snapshot/manifest.json` holds hashes, so the text search could not find it. Comments are copied into generated Luau; the diff of the two builds is the three comment lines and nothing else, in both modes. Manifest regenerated with `scripts/mint-snapshot.py write`: exactly those two hashes changed, so M2 and M3 changed no generated file of the 30 snapshot projects.
 - **CI:** not run by GitHub (the account's billing block); the local gate stands in. Pull request #14 stays a draft and is not merged.
 - **Deferred / simplified:** `docs/MINT_ROUND10_PLAN.md`, last section but one.
+
+### R10 owner verification (the owner's machine, pull request 14, head `109de6e`)
+
+Reported by the owner; the agent did not see the machine or the logs, apart from the lines quoted.
+
+- `cargo install --locked`: exit 0. Clippy with `-D clippy::unwrap_used -D clippy::expect_used`: exit 0. `scripts/check-all.sh`: **exit 0**.
+- `scripts/check-site.sh`, run on its own **before** `check-all.sh`: **exit 1**, "site firstrun: 1 problem(s)", with the 15 warnings of the vendored SignalPlus printed in the old format. Run again **after** `check-all.sh`: **exit 0** ("site check: ok", "site selftest: 57 mutations, each one made its check fail", "check-site: ok").
+  - **Cause: a stale compiler, not a fault of the code.** The first run's log says "compiler target/debug/mint". The owner had only run `cargo install`, which puts the new binary elsewhere, so `target/debug/mint` was still the Round 9 build; `check-all.sh` rebuilt it, and the second run used the new one.
+  - **The code agrees with that reading**, with one detail worth knowing. `find_mint` in `scripts/site_lib.py` takes, in this order, `MINT`, `$CARGO_TARGET_DIR/debug/mint`, `target/debug/mint`, and only then `mint` on the `PATH`; `scripts/check-env.sh` sets `CARGO_TARGET_DIR` to `target` when it is unset. `scripts/check-site.sh` builds nothing (its header says it needs a built `mint`). So an old binary in the build directory wins over a freshly installed one on the `PATH`, silently. The old binary printed what Round 9 printed, and the first-run page now shows the Round 10 output: the check did what it is for. Backlog item (b) below.
+- A fresh `mint init` project (created by accident, see the next point; moved to `/tmp/mint-init-test`): `mint.config` has `typeStrict = true`; `mint build` passed; `mint check --deny-warnings` exit 0 with the note "15 known type errors in the unmodified vendored SignalPlus ... are not reported"; after `rm out/.luaurc`, `mint build` wrote `out/.luaurc` again with the note "it was missing and mint.config says typeStrict = true". **M2 (D176) and M3 (D177) behave on the owner's machine as recorded here.**
+- **Found by the owner, not fixed:** `mint init --help` creates a project in a directory named `--help`. From the code (`main.rs`, the `init` arm): the first argument after `init` is taken as the path, whatever it is; a second argument gives the usage. Backlog item (a).
+- `Cargo.lock` is modified locally on the owner's machine and was not committed, as agreed earlier.
+
+Owner's statements and decisions of the same message:
+- The copyright holder's name is **I3nyx**, as in `LICENSE` (D178). URLs keep the account that `git remote` reports.
+- "There is no personal data in the repository." This is the owner's statement; the owner did not send a scan output. The agent's scan of the files of this commit is in the next paragraph.
+- The repository is still private; GitHub Pages is not set up; the variable `MINT_PAGES` is not set. `docs/SITE_TODO.md` is unchanged in that respect.
+
+Privacy scan by the agent (read-only, `rg --hidden`, without `vendor/`, `target/`, `site/node_modules/`, `.git/`; lines / files):
+- `/home/`: 20 / 9. All are example paths (`/home/me`, `/home/u`) in `zed/src/logic.rs`, `crates/mint-cli/src/lsp/text.rs`, `crates/mint-core/src/paths.rs`, `docs/LSP.md`, `docs/ZED.md`, `site/pages/guide/editor.md` and its Thai page, or the sandbox's `/home/user` in `docs/feasibility-report.md` and `docs/DECISIONS.md`. No path of the owner's machine.
+- E-mail addresses: 2 / 2. `zed/extension.toml` (`authors`: the account's GitHub no-reply address, which contains the account's numeric id) and `tree-sitter-mint/LICENSE` (the copyright line of tree-sitter-luau's author, a third party; the notice must stay).
+- `token`: 2449 / 75 (lexer and parser vocabulary, `tree-sitter-mint/src/parser.c` alone 1546; `id-token: write` in `.github/workflows/site.yml`). `secret`: 81 / 26 (a field named `secret` in tests and examples, "never replicate secrets" in documents, `secretlint` in `extension/package-lock.json`, Roblox API names). `api key`: 1 / 1 and `password`: 12 / 2 (Roblox API names in `spikes/roblox/API-Dump.json` and `spikes/analyze/globalTypes.d.luau`).
+- Nothing shaped like a credential (GitHub, AWS, Slack or `sk-` tokens, private-key blocks), and no `token`/`secret`/`password`/`api key` assigned a string literal outside JSON and lock files.
+- **Outside what a file scan can see:** 13 commits on `main` (the owner's own, from `7cbee5f` "Initial commit" to `a29ecd5` "Add document site plan") carry a personal Gmail address as author and committer; all other commits use the GitHub no-reply address or the agent's. Commit metadata becomes public with the repository. Not changed; rewriting history is the owner's decision. Backlog item (d).
+
+Checks for this step: documents only (`docs/PROGRESS.md`, `docs/DECISIONS.md`, `docs/SITE_TODO.md`), so **no full gate was run**. The sandbox had been reset and has no `mint` binary; nothing was rebuilt. `python3 scripts/zed_check.py`: exit 0, 16 checks passed, its `docs` check among them, 4 did not run (`compiler`, `sitting-trace`, `sitting-state`: no `mint` binary; `generated`: no tree-sitter generator). `python3 scripts/site_i18n.py --check` (43 unreviewed, 0 stale), `python3 scripts/site_check.py --sources` (142 files, ok) and `python3 scripts/gen-errors.py --check`: exit 0. The site checks that need the compiler (`site_gen.py`, `site_snippets.py`, `site_firstrun.py`, the build and the self-test) were not run; no file they read changed. The last full gate is the one above, on `d58fbf2`, and the owner's on `109de6e`.
+
+### After Round 10, not started (backlog)
+
+Nothing below is started. Each item starts from `main` on a new branch with a new pull request.
+
+- (a) **`mint init` reads flags.** `mint init --help` creates a project named `--help`. `init` must refuse an argument that starts with `-`, or explain itself, and a path that really starts with `-` needs a way in (`--`, or `./--help`). Belongs with the missing `--help` of every command.
+- (b) **`scripts/check-site.sh` and a stale compiler.** Either it builds `target/debug/mint` itself, or it warns (or fails) when the binary it found is older than the sources of `crates/`, and says which binary it uses when a newer `mint` is on the `PATH`.
+- (c) **Deferred, Round 10** (`docs/MINT_ROUND10_PLAN.md`, "Deferred / simplified"): a project of an earlier `mint init` (`typeStrict = false`) gets no `out/.luaurc` back and no hint; the line of each vendored finding is no longer printed and `mint lsp` was not changed; `TableUtil` is not importable from `.mint`; no `--help`; `--watch` missing in the usage text; `allowFakeVendor` read by no code; `mint doctor` exits 2 with Rojo 7.7.0.
+- (c) **Deferred, docs site** ('Docs site Deferred / simplified' below, `docs/SITE_TODO.md`): the deployment has never run (Pages not set up, `MINT_PAGES` not set, repository private); CI has never executed the job "Docs site" or `site.yml` (billing); **nobody has looked at a page in a browser**; **no Thai speaker has read a Thai page** (43 unreviewed), and `reference/language` is not translated; the **generated pages were not read through** after generation (`reference/errors`, `reference/lints`, `reference/keywords`, most of `reference/runtime/*`); Thai search in a browser is untried; snippets are compiled, not type-checked; the examples of the error catalog are compiled by nothing; the last step of the first-run page (Studio) has never been run.
+- (d) **Before the repository becomes public:** decide about the 13 commits with a personal e-mail address in their metadata (above), and whether `authors` in `zed/extension.toml` should name the account or the copyright holder (D178, Limit).
 
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
