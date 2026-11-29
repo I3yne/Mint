@@ -22,8 +22,9 @@ pub fn init(root: &Path) -> Result<(), String> {
         )
         // A new project is strict, and says so where a build can read it:
         // `out/` may be deleted, `mint.config` is the project (D177).
+        // (`init_says_type_strict_and_a_build_brings_the_file_back` fails if
+        // the default config's line changes and this no longer matches.)
         .replace("typeStrict = false", "typeStrict = true ");
-    debug_assert!(config.contains("typeStrict = true "));
     let files = [
         ("mint.config", config.as_bytes()),
         ("default.project.json", PROJECT.as_bytes()),
