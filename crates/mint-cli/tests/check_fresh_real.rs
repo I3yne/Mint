@@ -157,3 +157,37 @@ fn a_real_warning_in_user_code_still_fails_deny_warnings() {
         assert_eq!(value["known_vendor"][0]["count"], 15, "{tag}: {value}");
     }
 }
+
+/// M3 (D177): the file is gone, `mint check` builds first, so it is back and
+/// the check reports what it reported before: 15 known findings, which is the
+/// strict count (without the file and without `typeStrict` it is 5).
+#[test]
+#[ignore = "needs luau-lsp and rojo"]
+fn check_reports_the_same_after_out_luaurc_was_deleted() {
+    let project = fresh("fresh-luaurc");
+    let (code, before) = document(&project.0, &[]);
+    assert_eq!(code, Some(0), "{before}");
+    assert_eq!(before["known_vendor"][0]["count"], 15, "{before}");
+    std::fs::remove_dir_all(project.0.join("out")).unwrap();
+    let (code, after) = document(&project.0, &["--deny-warnings"]);
+    assert_eq!(code, Some(0), "{after}");
+    assert_eq!(after, before);
+    assert_eq!(
+        std::fs::read_to_string(project.0.join("out/.luaurc")).unwrap(),
+        "{\"languageMode\":\"strict\"}\n"
+    );
+
+    // Negative control: this is what the file and the key are for. With
+    // strict mode switched off and no file, luau-lsp finds less.
+    let config = std::fs::read_to_string(project.0.join("mint.config")).unwrap();
+    std::fs::write(
+        project.0.join("mint.config"),
+        config.replace("typeStrict = true", "typeStrict = false"),
+    )
+    .unwrap();
+    std::fs::remove_file(project.0.join("out/.luaurc")).unwrap();
+    let (code, loose) = document(&project.0, &[]);
+    assert_eq!(code, Some(0), "{loose}");
+    assert_eq!(loose["known_vendor"][0]["count"], 5, "{loose}");
+    assert!(!project.0.join("out/.luaurc").exists());
+}

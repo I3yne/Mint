@@ -462,6 +462,9 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
             return Err(String::new());
         }
     };
+    if let Some(note) = crate::strict_luaurc_note(&report) {
+        eprintln!("{note}");
+    }
     let mut diagnostics: Vec<_> = report.warnings.iter().map(mint_diagnostic).collect();
     let (config, _) = mint_core::config::Config::load(&root).map_err(|e| e.to_string())?;
     let rojo = Command::new("rojo")

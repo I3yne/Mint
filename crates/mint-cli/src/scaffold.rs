@@ -19,12 +19,19 @@ pub fn init(root: &Path) -> Result<(), String> {
         .replace(
             "definitions = spikes/analyze/globalTypes.d.luau",
             "definitions = definitions/globalTypes.d.luau",
-        );
+        )
+        // A new project is strict, and says so where a build can read it:
+        // `out/` may be deleted, `mint.config` is the project (D177).
+        .replace("typeStrict = false", "typeStrict = true ");
+    debug_assert!(config.contains("typeStrict = true "));
     let files = [
         ("mint.config", config.as_bytes()),
         ("default.project.json", PROJECT.as_bytes()),
         ("src/Hello.mint", SAMPLE.as_bytes()),
-        ("out/.luaurc", b"{\"languageMode\":\"strict\"}\n".as_slice()),
+        (
+            "out/.luaurc",
+            mint_core::storage::STRICT_OUT_LUAURC.as_bytes(),
+        ),
         (
             ".gitignore",
             b"/.mint/\n/out/*\n!/out/.luaurc\n*.rbxl\n*.rbxlx\n".as_slice(),

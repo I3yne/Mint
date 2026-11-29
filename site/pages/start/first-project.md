@@ -15,10 +15,10 @@ cd my-game
 
 | File | What it is |
 |---|---|
-| `mint.config` | the project's settings, every key at its default |
+| `mint.config` | the project's settings: every key at its default, except `analyzer`, `definitions` and `typeStrict = true` |
 | `default.project.json` | the Rojo project: where each output directory goes in the game |
 | `src/Hello.mint` | a first class |
-| `out/.luaurc` | makes luau-lsp check the output in strict mode |
+| `out/.luaurc` | makes luau-lsp check the output in strict mode; a build writes it again when it is missing |
 | `definitions/globalTypes.d.luau` | Roblox's type definitions, for luau-lsp |
 | `.gitignore` | ignores the output and the cache |
 

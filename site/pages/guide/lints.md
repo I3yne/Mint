@@ -12,9 +12,9 @@ Three independent switches decide how much is checked:
 | Type checking | `typeStrict = true` | luau-lsp checks every file in strict mode, also files without `--!strict` |
 | Sides | `defaultSide = none` | every class must say `@server`, `@client` or `@shared` |
 
-A reasonable path: start a prototype with the defaults; switch on `typeStrict` when the first type mistake costs you an evening; use `lints = strict` and `mint check --deny-warnings` when you set up CI (`mint build --deny-warnings` where luau-lsp and Rojo are not installed; it sees Mint's warnings only).
+A project of `mint init` starts with `typeStrict = true`; the default of the key, for a project set up by hand, is `false`. A reasonable path: start a prototype with what `mint init` gives you; if the project has `typeStrict = false`, switch it on when the first type mistake costs you an evening; use `lints = strict` and `mint check --deny-warnings` when you set up CI (`mint build --deny-warnings` where luau-lsp and Rojo are not installed; it sees Mint's warnings only).
 
-`typeStrict` changes what is reported and nothing that is generated. It has not been tried on a full game.
+`typeStrict` changes what is reported and no generated code. The one file it makes a build write is `out/.luaurc`, the strict setting for tools that read `out/` directly, and only when that file is missing. It has not been tried on a full game.
 
 ## Levels
 

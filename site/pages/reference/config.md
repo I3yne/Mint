@@ -44,7 +44,7 @@ Lint levels are also set here, with `lint.<name> = <level>` lines; see [Lints](.
 |---|---|---|
 | `analyzer` {#analyzer} | `tools/luau-lsp` | The luau-lsp program `mint check` and `mint lsp` run: a name on `PATH` or a path relative to the project. |
 | `analyzerFlags` {#analyzerFlags} | *(empty)* | Luau flags passed on to `luau-lsp analyze`, comma-separated, for example `LuauSolverV2=true` for the new type solver. |
-| `typeStrict` {#typeStrict} | `false` | With `true`, luau-lsp checks every file that has no mode comment of its own in strict mode. It changes what is reported and nothing that is generated. |
+| `typeStrict` {#typeStrict} | `false` | With `true`, luau-lsp checks every file that has no mode comment of its own in strict mode. It changes what is reported and no generated code. A build of such a project writes `out/.luaurc` (strict) when that file is missing, and never changes one that exists. `mint init` writes `true` into a new project. |
 | `definitions` {#definitions} | `spikes/analyze/globalTypes.d.luau` | The Roblox type definitions file given to luau-lsp. `mint init` copies one into the project. |
 | `plugins` {#plugins} | *(empty)* | The plugins this project uses, comma-separated. See [Plugins](./plugins). |
 | `allowFakeVendor` {#allowFakeVendor} | `false` | Accepted by the parser. No code of this version of the compiler reads it. |

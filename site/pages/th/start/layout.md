@@ -1,6 +1,6 @@
 ---
 translationOf: start/layout.md
-sourceHash: bbf90231bda7247d
+sourceHash: 9d2118bc92de67e9
 reviewed: false
 ---
 
@@ -24,7 +24,7 @@ my-game/
 ```
 
 - **`src/`** จะมีไดเรกทอรีย่อยอย่างไรก็ได้ ตำแหน่งของไฟล์ไม่ได้กำหนดฝั่ง สิ่งที่กำหนดคือ `@server` และ `@client` ในไฟล์ ไดเรกทอรีย่อยจะคงอยู่ในผลลัพธ์: `src/enemies/Slime.mint` ที่มี `@server` จะกลายเป็น `out/server/enemies/Slime.luau`
-- **`out/`** ถูกสร้างใหม่จาก `src/` สิ่งที่คุณแก้ในนี้จะหายไปเมื่อ build ครั้งถัดไป `mint init` ใส่ไดเรกทอรีนี้ไว้ใน `.gitignore` ให้แล้ว ยกเว้น `out/.luaurc` ซึ่ง `mint init` เขียนครั้งเดียว และการ build ไม่เขียนซ้ำ
+- **`out/`** ถูกสร้างใหม่จาก `src/` สิ่งที่คุณแก้ในนี้จะหายไปเมื่อ build ครั้งถัดไป `mint init` ใส่ไดเรกทอรีนี้ไว้ใน `.gitignore` ให้แล้ว ยกเว้น `out/.luaurc` ไฟล์นั้นเป็นของคุณ: การ build ไม่เปลี่ยนไฟล์ที่มีอยู่แล้ว เมื่อไฟล์หายไปและ `mint.config` ระบุ `typeStrict = true` อย่างที่ config ของโปรเจกต์ใหม่ระบุไว้ การ build จะเขียนให้ใหม่และแจ้งในบรรทัด `note:`
 - **`.mint/`** เป็นแคช ถ้าลบทิ้ง ผลเสียมีเพียงต้อง build เต็มใหม่หนึ่งครั้ง
 
 ชื่อทั้งหมดนี้เปลี่ยนได้ใน [`mint.config`](../reference/config)

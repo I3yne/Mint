@@ -18,7 +18,7 @@ my-game/
 ```
 
 - **`src/`** can have any sub-directories. Where a file lies does not decide its side; `@server` and `@client` in the file do. The sub-directories are kept in the output: `src/enemies/Slime.mint` with `@server` becomes `out/server/enemies/Slime.luau`.
-- **`out/`** is rebuilt from `src/`. Anything you change there is lost at the next build. `mint init` puts it into `.gitignore`, except `out/.luaurc`, which `mint init` writes once and a build does not write again.
+- **`out/`** is rebuilt from `src/`. Anything you change there is lost at the next build. `mint init` puts it into `.gitignore`, except `out/.luaurc`. That file is yours: a build never changes one that exists. When it is missing and `mint.config` says `typeStrict = true`, as the config of a new project does, a build writes it again and says so in a `note:` line.
 - **`.mint/`** is a cache. Deleting it costs one full build.
 
 All of these names can be changed in [`mint.config`](../reference/config).

@@ -1,6 +1,6 @@
 ---
 translationOf: start/first-project.md
-sourceHash: 5f7329069a349ff9
+sourceHash: 668b33ef3780b7d3
 reviewed: false
 ---
 
@@ -21,10 +21,10 @@ cd my-game
 
 | ไฟล์ | คืออะไร |
 |---|---|
-| `mint.config` | การตั้งค่าของโปรเจกต์ ทุกคีย์เป็นค่าเริ่มต้น |
+| `mint.config` | การตั้งค่าของโปรเจกต์: ทุกคีย์เป็นค่าเริ่มต้น ยกเว้น `analyzer`, `definitions` และ `typeStrict = true` |
 | `default.project.json` | โปรเจกต์ของ Rojo: ไดเรกทอรีผลลัพธ์แต่ละอันไปอยู่ตรงไหนในเกม |
 | `src/Hello.mint` | class แรก |
-| `out/.luaurc` | ทำให้ luau-lsp ตรวจผลลัพธ์ในโหมด strict |
+| `out/.luaurc` | ทำให้ luau-lsp ตรวจผลลัพธ์ในโหมด strict ถ้าไฟล์นี้หายไป การ build จะเขียนให้ใหม่ |
 | `definitions/globalTypes.d.luau` | นิยาม type ของ Roblox สำหรับ luau-lsp |
 | `.gitignore` | ไม่ให้ git ติดตามผลลัพธ์และแคช |
 

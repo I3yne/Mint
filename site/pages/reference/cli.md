@@ -31,7 +31,7 @@ mint --version
 mint init [path]
 ```
 
-Creates a project in `path` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. It stops without writing when one of those files already exists.
+Creates a project in `path` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists.
 
 ## mint doctor {#doctor}
 

@@ -20,6 +20,8 @@ Problems that actually happened while Mint was built and used, and what fixed th
 
 **`mint check` prints a `note:` line about SignalPlus.** The line counts the type errors luau-lsp finds in `out/shared/Mint/vendor/SignalPlus.luau`, the signal library Mint ships unchanged, at lines the project has on record (15 in a new project). They are not about your code, they are not counted as warnings or errors, and `--deny-warnings` passes. A type error at any other line of that file is reported as an error.
 
+**`out/.luaurc` is gone and a build does not bring it back.** A build writes it only for a project whose `mint.config` says `typeStrict = true`. A project created by an earlier version of `mint init` has `typeStrict = false`: change the line, and the next build writes the file.
+
 **The fish shell.** The repository's `tools/env.sh` is a Bash file; do not `source` it in fish. Use `fish_add_path` for the directory that holds `mint`. Scripts of the repository are run as `bash scripts/<name>.sh`, and the exit status in fish is `$status`.
 
 ## After updating Mint

@@ -439,7 +439,7 @@ Mint has no type checker of its own (D123). `mint check` and the editor run luau
 
 - A file whose first line is `--!strict` is checked in strict mode; `--!nonstrict` and `--!nocheck` are passed through the same way.
 - A file without a mode comment is checked in **nonstrict** mode, where an unannotated local is `any` and most nil mistakes are not reported.
-- `typeStrict = true` in `mint.config` checks every file without a mode comment in strict mode. Mint only forwards the setting (a base `.luaurc` given to luau-lsp); it changes what is reported and nothing that is generated. Default `false`. `mint init` projects already have a strict `out/.luaurc`.
+- `typeStrict = true` in `mint.config` checks every file without a mode comment in strict mode. Mint only forwards the setting (a base `.luaurc` given to luau-lsp); it changes what is reported and no generated code. Default `false`; `mint init` writes `typeStrict = true` and a strict `out/.luaurc` into a new project. For a `typeStrict = true` project a build writes `out/.luaurc` again when it is missing and prints a `note:` line; it never reads or changes one that exists, and a project without the key gets none (D177).
 
 What is reported, measured with luau-lsp 1.70.1 (old solver, and the new one with `analyzerFlags = LuauSolverV2=true`):
 

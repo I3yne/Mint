@@ -90,7 +90,7 @@ mint build .           # compiles src/ -> out/
 rojo serve             # sync default.project.json into Studio
 ```
 
-`mint build . --watch` rebuilds while you edit, and `--mode release` selects release behavior (debug is the default and is better for reading lifecycle and scheduler diagnostics). `mint init` also copies Roblox definitions and an `out/.luaurc`, so a new project analyzes without a Mint checkout.
+`mint build . --watch` rebuilds while you edit, and `--mode release` selects release behavior (debug is the default and is better for reading lifecycle and scheduler diagnostics). `mint init` also copies Roblox definitions and an `out/.luaurc`, so a new project analyzes without a Mint checkout. A new project's `mint.config` says `typeStrict = true`; for such a project a build writes `out/.luaurc` again when it is missing (after `rm -rf out`, for example) and never changes one that exists.
 
 The interesting part of `mint.config` is where sources and output live and which side is the default:
 
