@@ -1,3 +1,39 @@
+# Round 10 — fixes found while writing the docs
+
+**Branch:** `arena/e5520c7a-mint-extension` (new for this round; branched from `main` @ `c81a689`, the remote tip and the merge commit of pull request 13, parents `a29ecd5` and `93624b1`).
+**Resume point:** Round 10 started. Plan written. Next step: M0.1 (reproduce the six items with the compiler of this tree; the tools are being rebuilt after an environment reset).
+
+Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) at the end. `vendor/` and `docs/STUDIO_TODO.md` are not touched. Do not merge.
+
+## R10 M0 Spike
+- [ ] M0.1 Reproduce each of the six items; exact outputs recorded.
+- [ ] M0.2 Code read for each item (`builtins.rs`, `Replication.luau`, `body/replication.rs`, `check.rs` with D017/D018/D021, `scaffold.rs`, `build/`).
+- [ ] M0.3 What `out/.luaurc` changes: fresh project with and without; each example with a strict one added.
+- [ ] M0.4 Every place that quotes the items; generated files and their `--check` commands.
+
+## R10 M1 Documentation and comments (no behaviour change)
+- [ ] M1.1 `README.md` first example compiles as shown; checked by `site_snippets.py`; a mutation in the self-test.
+- [ ] M1.2 `docs/LANGUAGE.md`: built-ins sentence from `builtins.rs`; missing config keys from the config reader.
+- [ ] M1.3 `docs/REPLICATION_R2.md`: ready handshake from `onReady`/`sendReady`; the Studio paragraph from the records.
+- [ ] M1.4 `examples/combat/src/server/Enemy.mint` comment; snapshots if they change.
+- [ ] M1.5 Site pages and `site/data` texts that quote them; generators and checks pass; Thai pages re-translated or left stale, page by page.
+
+## R10 M2 `mint check --deny-warnings` on a fresh project
+- [ ] M2.1 Decision from the code (recorded in `docs/DECISIONS.md`).
+- [ ] M2.2 Implementation in `crates/mint-cli/src/check.rs`.
+- [ ] M2.3 Fixture (fresh project exits 0) and negative control (a real warning in user code still fails).
+- [ ] M2.4 Documents: catalog and `docs/ERRORS.md` if touched, site pages and generated reference, README, Thai pages.
+
+## R10 M3 `out/.luaurc`
+- [ ] M3.1 Decision from M0.3 and the records.
+- [ ] M3.2 Implementation (both targets, `--watch`).
+- [ ] M3.3 Test and negative controls.
+- [ ] M3.4 Documents: `docs/LANGUAGE.md`, README, `start/layout`, `start/first-project`, `site_firstrun.py`, Thai pages.
+
+## R10 M4 Wrap-up
+- [ ] M4.1 Decisions, Deferred list, review list regenerated.
+- [ ] M4.2 Full gate green; pushed; new pull request; CI green or the local gate as stand-in. Do not merge.
+
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
 **Branch:** `arena/7338da24-mint-extension` (new for this round; branched from `main` @ `a29ecd5` "Add document site plan", the remote tip. The last merge on `main` is its parent `8f37c5e`, the merge commit of pull request 12, parents `395d9f2` and `9b81388`).
