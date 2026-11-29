@@ -1,15 +1,15 @@
 # Round 10 — fixes found while writing the docs
 
 **Branch:** `arena/e5520c7a-mint-extension` (new for this round; branched from `main` @ `c81a689`, the remote tip and the merge commit of pull request 13, parents `a29ecd5` and `93624b1`).
-**Resume point:** Round 10 started. Plan written. Next step: M0.1 (reproduce the six items with the compiler of this tree; the tools are being rebuilt after an environment reset).
+**Resume point:** Round 10 in progress. M0 done (spike note below). Next step: M1.1 (README example compiles as shown and is compiled by `scripts/site_snippets.py`).
 
 Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) at the end. `vendor/` and `docs/STUDIO_TODO.md` are not touched. Do not merge.
 
 ## R10 M0 Spike
-- [ ] M0.1 Reproduce each of the six items; exact outputs recorded.
-- [ ] M0.2 Code read for each item (`builtins.rs`, `Replication.luau`, `body/replication.rs`, `check.rs` with D017/D018/D021, `scaffold.rs`, `build/`).
-- [ ] M0.3 What `out/.luaurc` changes: fresh project with and without; each example with a strict one added.
-- [ ] M0.4 Every place that quotes the items; generated files and their `--check` commands.
+- [x] M0.1 Reproduce each of the six items; exact outputs recorded.
+- [x] M0.2 Code read for each item (`builtins.rs`, `Replication.luau`, `body/replication.rs`, `check.rs` with D017/D018/D021, `scaffold.rs`, `build/`).
+- [x] M0.3 What `out/.luaurc` changes: fresh project with and without; each example with a strict one added.
+- [x] M0.4 Every place that quotes the items; generated files and their `--check` commands.
 
 ## R10 M1 Documentation and comments (no behaviour change)
 - [ ] M1.1 `README.md` first example compiles as shown; checked by `site_snippets.py`; a mutation in the self-test.
@@ -33,6 +33,49 @@ Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` sec
 ## R10 M4 Wrap-up
 - [ ] M4.1 Decisions, Deferred list, review list regenerated.
 - [ ] M4.2 Full gate green; pushed; new pull request; CI green or the local gate as stand-in. Do not merge.
+
+### R10 M0 spike note
+
+Environment: the sandbox was reset; tools rebuilt with `scripts/setup-tools.sh` (Rust 1.99.1, luau-lsp 1.70.1, Lune 0.11.1, Rojo 7.7.0 instead of the pinned 7.7.1).
+
+**M0.1 Reproductions** (compiler of this tree, each in a fresh `mint init` project):
+
+| # | Command | Output |
+|---|---|---|
+| 1 | the README example as `src/Player.mint`, `mint build` | `error[MINT0111]: class name 'Player' collides with a Luau or Roblox global` at 2:11; exit 1. (The docs-site round had reported the two errors behind it: `extends Actor` and the bare `Destroy()`.) |
+| 2 | a method with `return TableUtil.clone(items)` | `error[MINT0320]: unknown name 'TableUtil'` |
+| 5 | `mint check` | exit 0, `warning: 15 warnings reported`, all in `out/shared/Mint/vendor/SignalPlus.luau` (lines 69, 73, 97, 107 twice, 174, 185, 237, 284, 288, 306, 309, 323, 326, 335) |
+| 5 | `mint check --deny-warnings` | exit 1. `mint build --deny-warnings`: exit 0 |
+| 6 | `rm out/.luaurc; mint build` | `out/` has `client`, `server`, `shared` and no `.luaurc` |
+
+**M0.2 Code read.**
+- `crates/mint-core/src/builtins.rs`: `NAMES = ["Timer", "Spring", "TweenHelper"]` plus the modules of enabled plugins are the names imported when referenced. `TableUtil` is a reserved runtime module name (`plugins/mod.rs`, `build/emit_classes.rs` `PLUGIN_RUNTIME`) and is embedded (`runtime_assets.rs`), but nothing imports it into a class.
+- `runtime/Replication.luau`: `onReady(player)` returns at once when `players[player]` exists (one snapshot per tracked player; the entry is removed on `PlayerRemoving`). There is no counter and no time window on the server. `Replication.sendReady()` (client) fires the remote `READY_ATTEMPTS = 10` times, `READY_INTERVAL = 3` seconds apart, whether or not the snapshot arrived.
+- `crates/mint-core/src/body/replication.rs`: `MUTATORS` = `table.insert`, `table.remove`, `table.clear`, `table.sort`, `table.move`; `mutating_call` marks the replicated field that is their first argument. So `table.insert(loot, item)` in `Enemy.mint` is marked by the compiler and the `replicate(loot)` after it is redundant.
+- `crates/mint-cli/src/check.rs` `run`: an analyzer `TypeError` at an exact known line of `out/shared/Mint/vendor/Trove.luau` (489; D017) or `SignalPlus.luau` (14 lines; D018, D021) gets severity `warning`, loses its fix, gets applicability `none` and the text "upstream ... type error (unchanged vendor source)". The exit rule already ignores them (`other_errors != 0 || known_vendor_errors == 0`); `--deny-warnings` counts every diagnostic of severity `warning`, these included. D017 and D018 have no heading of their own in `docs/DECISIONS.md` (they are named inside D021 and in the code); D021 is the text.
+- `crates/mint-cli/src/scaffold.rs`: `mint init` writes `out/.luaurc` (`{"languageMode":"strict"}`) and a `.gitignore` that keeps it. `crates/mint-core/src/build/persist.rs` and `storage.rs`: a build writes its outputs and removes only paths of the previous manifest; nothing writes `.luaurc`.
+
+**M0.3 What `out/.luaurc` changes** (`mint check`, exit code and summary line):
+
+| Project | Without `out/.luaurc` | With a strict `out/.luaurc` |
+|---|---|---|
+| fresh `mint init` | exit 0, 5 warnings (SignalPlus 69, 73, 97, 107, 107) | exit 0, 15 warnings |
+| `examples/basic` (has a strict `.luaurc` at its root) | exit 0, 15 warnings | exit 0, 15 warnings |
+| `examples/combat` | exit 0, 5 warnings | exit 0, 15 warnings |
+| `examples/shop` | exit 0, 5 warnings | exit 0, 15 warnings |
+| `examples/arena` | exit 0, 6 warnings | **exit 1, 8 errors** and 16 warnings |
+| `examples/explain` | exit 1, 1 error (deliberate), 5 warnings | exit 1, 1 error, 15 warnings |
+
+So the file is not cosmetic: it is the switch that makes a `mint init` project strict, and writing it into every project on every build would turn strict mode on for projects that never asked, which D161 decided against ("the default stays `false` because turning it on reports new errors in existing code (`examples/arena` has 8)"). M3 therefore cannot be "always recreate".
+
+**M0.4 Places that quote the items.**
+- Item 1: `README.md` only (the site does not show that example).
+- Item 2: `docs/LANGUAGE.md` line 213; `site/data/runtime-api.json` (`TableUtil.text`, generated into `site/pages/reference/runtime/tableutil.md`); `site/pages/guide/timers.md` line 120; `site/pages/project/limits.md` line 51.
+- Item 3: `docs/REPLICATION_R2.md` lines 22 to 28 and 35; `site/pages/project/limits.md` (already correct).
+- Item 4: `examples/combat/src/server/Enemy.mint` lines 59 to 61; the site excerpts lines 11 to 34 of that file, so the excerpt does not move as long as the comment keeps its line count or the lines above it do not change.
+- Item 5: `site/pages/guide/lints.md` lines 15 and 75, `site/pages/project/limits.md` line 48, `site/pages/start/layout.md` line 65, `site/pages/start/first-project.md` lines 144 to 147, `site/pages/start/troubleshooting.md` line 21; `scripts/check-r9-studio.sh` line 48 (filters the vendored text out; still right when the text is absent).
+- Item 6: `site/pages/start/layout.md`, `site/pages/start/first-project.md`, `docs/LANGUAGE.md` line 442, `README.md` line 92.
+- Generated files and their checks: `python3 scripts/site_gen.py --check`, `python3 scripts/site_snippets.py --check`, `python3 scripts/site_firstrun.py`, `python3 scripts/site_i18n.py --check`, `python3 scripts/gen-errors.py --check`, `MINT_BLESS=1 cargo test -p mint-cli lints_document` (for `docs/LINTS.md`).
 
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
