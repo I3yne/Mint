@@ -1,7 +1,7 @@
 # Round 10 — fixes found while writing the docs
 
 **Branch:** `arena/e5520c7a-mint-extension` (new for this round; branched from `main` @ `c81a689`, the remote tip and the merge commit of pull request 13, parents `a29ecd5` and `93624b1`).
-**Resume point:** Round 10 in progress. M0 to M3 and M4.1 done. Next step: M4.2: one full `bash scripts/check-all.sh` (started; log in /tmp/r10/gate.log, lost on a reset: rerun it), record the result here, push. Do not merge.
+**Resume point:** Round 10 is complete: M0 to M4 done; full gate exit 0 on `d58fbf2`. Nothing is left for the agent. Pull request #14 (draft) waits for the owner; it must not be merged by the agent. If CI starts working, check its result on the head of `arena/e5520c7a-mint-extension`.
 
 Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) at the end. `vendor/` and `docs/STUDIO_TODO.md` are not touched. Do not merge.
 
@@ -32,7 +32,7 @@ Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` sec
 
 ## R10 M4 Wrap-up
 - [x] M4.1 Decisions, Deferred list, review list regenerated.
-- [ ] M4.2 Full gate green; pushed; new pull request; CI green or the local gate as stand-in. Do not merge.
+- [x] M4.2 Full gate green; pushed; new pull request; CI green or the local gate as stand-in. Do not merge.
 
 ### R10 M0 spike note
 
@@ -105,6 +105,16 @@ So the file is not cosmetic: it is the switch that makes a `mint init` project s
 - **Documents:** D177 (amends D161 in one sentence); `docs/LANGUAGE.md`, `docs/ARCHITECTURE.md`, `README.md`; site `start/first-project` (the table of files), `start/layout` ("writes once and a build does not write again" is gone), `start/troubleshooting` (new entry for projects of an earlier `mint init`), `guide/lints`, `site/data/reference.json` → `reference/cli`, `reference/config`. Thai: `th/start/first-project`, `th/start/layout`, `th/start/troubleshooting`, `th/guide/lints` re-translated in the changed sentences and re-stamped; none stale.
 - **Limit (in D177):** a project created by an earlier `mint init` has `typeStrict = false`; it behaves as before until its owner changes the line.
 - `cargo test --workspace`: 743 passed, 0 failed; `cargo fmt --check`, `cargo clippy --workspace --all-targets` clean; `site_gen.py --check`, `site_i18n.py --check`, `site_check.py --sources`, `site_firstrun.py` pass.
+
+### R10 M4 note (wrap-up and the gate)
+
+- **Full gate:** `bash scripts/check-all.sh` on `d58fbf2` → **exit 0**, "All enabled checks passed." (29 minutes). cargo: 763 passed, 0 failed, 12 ignored (the ignored ones with real tools are run by the gate itself, `check_fresh_real` among them). Site: 71 pages per locale, 11209 internal links; snippets 71 check, 5 fragment, 2 error, 16 excerpt; self-test 57 mutations; Thai 43 unreviewed, 0 stale; first-run 5 commands, 4 comparisons, none skipped.
+- **Three gate runs failed before that one; each was a real finding:**
+  1. `scripts/check-panic-allowlist.py`: a `debug_assert!` added to `scaffold.rs` in M3 is not in `data/panic-allowlist.json`. Removed; the CLI test covers what it asserted.
+  2. `scripts/zed_check.py`: the Tree-sitter binding was missing after the environment reset (`bash scripts/setup-zed-tools.sh`; nothing in the repository changed).
+  3. `scripts/check-snapshot.sh`: `examples/combat` `server/server/Enemy.luau`, debug and release. **Correction to the M1 note above:** it said no snapshot contains the old comment. `tests/snapshot/manifest.json` holds hashes, so the text search could not find it. Comments are copied into generated Luau; the diff of the two builds is the three comment lines and nothing else, in both modes. Manifest regenerated with `scripts/mint-snapshot.py write`: exactly those two hashes changed, so M2 and M3 changed no generated file of the 30 snapshot projects.
+- **CI:** not run by GitHub (the account's billing block); the local gate stands in. Pull request #14 stays a draft and is not merged.
+- **Deferred / simplified:** `docs/MINT_ROUND10_PLAN.md`, last section but one.
 
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
