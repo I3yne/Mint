@@ -1,3 +1,311 @@
+# Docs site round — VitePress on GitHub Pages, English and Thai
+
+**Branch:** `arena/7338da24-mint-extension` (new for this round; branched from `main` @ `a29ecd5` "Add document site plan", the remote tip. The last merge on `main` is its parent `8f37c5e`, the merge commit of pull request 12, parents `395d9f2` and `9b81388`).
+**Resume point:** Docs site round closed. The owner asked for the merge: pull request 13 (branch `arena/7338da24-mint-extension`) is merged into `main` with a merge commit after the commit that holds this line; the hash is in the pull request, not here. **Merged with CI unrun:** GitHub started no job for this account (billing; see 'DS M7 and M8 note'), so the workflows, including the job "Docs site" and `site.yml`, have still never been executed by GitHub; the full gate was green on `6d98d8c` in the sandbox. Deployment is unrun by the owner (`docs/SITE_TODO.md`). Nothing is in progress. Anything new starts from `main` on a new branch with a new pull request. Not done: 'Docs site Deferred / simplified'.
+
+Plan: `docs/MINT_DOCS_SITE_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. One full gate (`scripts/check-all.sh`) per milestone where code or generators changed. `Cargo.lock` is not touched. No compiler or runtime behaviour changes in this round: a bug or contradiction found while writing goes under "Docs site Deferred / simplified". No fact about VitePress, GitHub Pages, Mint or Roblox is written from memory: each comes from VitePress's documentation as fetched from its repository, from this repository, or from the compiler's output, and the note of each milestone says which.
+
+## DS M0 Spike
+- [x] M0.1 Toolchain: VitePress and Node versions, trivial site builds; deployment guide read (`base`, workflow shape, permissions, Pages source); owner and repository name from `git remote`.
+- [x] M0.2 Inventory of `docs/`: every file classified; contradictions and stale statements listed; DECISIONS.md published or linked.
+- [x] M0.3 `.mint` highlighting: the TextMate grammar of the legacy VS Code extension in VitePress's highlighter.
+- [x] M0.4 Source table: the machine-readable source of every reference page, and the test for what has none.
+- [x] M0.5 Snippet harness design, proved on three real snippets; how generated Luau gets into a page.
+- [x] M0.6 GitHub Pages facts: can Pages serve this repository as it is; what the owner must click.
+- [x] M0.7 i18n: `locales`, what a locale may override, switcher, search strings, Thai labels, fonts, one snippet for both locales; hello site in both languages. Spike note written; decisions recorded in DECISIONS.md.
+
+### DS M0 spike note
+
+Everything in this note was run or read in this sandbox on 2026-11-29. Sources used, and nothing else: the npm registry (`npm view`), the VitePress repository at tag `v1.6.4` (commit `1fc537b78cda287fa23c1129a815ad9455fd8106`, its own documentation under `docs/en`), the installed packages' files, the `github/docs` repository at commit `6dd875c27b0a1262bb71679e979059c80ff8de72` (GitHub's documentation source), the GitHub API for this repository, and this repository.
+
+#### M0.1 Toolchain
+
+| Item | Value | Where it comes from |
+|---|---|---|
+| Node in the sandbox | `v22.22.3`, npm `10.9.8` | `node --version`, `npm --version` |
+| VitePress | `1.6.4` | npm `latest` on 2026-11-29 (`next` is `2.0.0-alpha.21`, an alpha, not chosen) |
+| VitePress needs | Node 18 or higher | `docs/en/guide/getting-started.md` at the tag |
+| Installed with it | vue `3.5.46`, vite `5.4.21`, shiki `2.5.0`, minisearch `7.2.0` | `node_modules/*/package.json` (vite's `engines`: `^18.0.0 || >=20.0.0`) |
+| Size | 75 packages in `node_modules`, 96 MB | `ls`, `du` |
+| Trivial two-locale site | builds: "build complete in 3.56s", 6 HTML files | `npx vitepress build docs` |
+
+`npx vitepress --version` does not return in this sandbox (it ran into a 600 s limit); the version is read from the package file instead. Building is not affected.
+
+Owner and repository: `git remote -v` prints `https://github.com/I3yne/Mint-Extension.git`, and the GitHub API reports `full_name` `I3yne/Mint-Extension`, owner type `User`. **The remote spells the owner `I3yne`.** `LICENSE` ("Copyright (c) 2026 I3nyx") and `README.md` ("Personal project by I3nyx") spell the author `I3nyx`. The site uses `I3yne` wherever a URL is built and leaves the author's name in the licence as it is.
+
+Deployment, from `docs/en/guide/deploy.md` at the tag:
+- A site served under a sub-path needs `base`. For `https://<username>.github.io/<repo>/` it is `'/<repo>/'`; here `base: '/Mint-Extension/'`, and the site would be at `https://i3yne.github.io/Mint-Extension/` (the shape the guide gives; not seen live, deployment is the owner's step).
+- The guide's workflow: triggers `push` to `main` and `workflow_dispatch`; `permissions: contents: read, pages: write, id-token: write`; `concurrency: group: pages, cancel-in-progress: false`; a build job (checkout, setup-node with npm cache, configure-pages, `npm ci`, the build, upload-pages-artifact with the `dist` path) and a deploy job (`needs: build`, environment `github-pages` with `url: ${{ steps.deployment.outputs.page_url }}`, deploy-pages). `fetch-depth: 0` is needed only when `lastUpdated` is on (M1 turns it on).
+- The owner's step in the guide: repository settings, "Pages", "Build and deployment > Source" = "GitHub Actions".
+- The guide names the actions by major tag (`@v4`, `@v3`). Decision 5 pins by commit. Latest releases read from the GitHub API today: `actions/checkout` v7.0.1 `3d3c42e5aac5ba805825da76410c181273ba90b1`, `actions/setup-node` v7.1.0 `949feb2413d6458794dcd2491c4babbbce0c15c1`, `actions/configure-pages` v6.0.0 `45bfe0192ca1faeb007ade9deae92b16b8254a0d`, `actions/upload-pages-artifact` v5.0.0 `fc324d3547104276b827a68afc52ff2a11cc49c9`, `actions/deploy-pages` v5.0.1 `368f82528645a54fb793d4d04e342629a3f51346`, `actions/upload-artifact` v7.0.2 `cf430e030ddbb5b0abf93d22962f4752f3646cd9`. The existing `ci.yml` uses `actions/checkout@v7` and `actions/setup-node@v7` by tag; this round pins the new jobs and leaves the old ones as they are (logged under Deferred).
+
+#### M0.2 Inventory of `docs/`
+
+| File | Class | Use on the site |
+|---|---|---|
+| `LANGUAGE.md` | source for reader pages | language reference, guides (rewritten, every snippet through the harness) |
+| `GETTING_STARTED.md` | source for reader pages | get started (rewritten; it is written for a checkout, the site is for a user) |
+| `LSP.md`, `ZED.md` | source for reader pages | editor setup, LSP options; the sitting records (Z01 and so on) stay internal |
+| `REPLICATION.md`, `REPLICATION_R2.md` | source for reader pages | remotes, replicated fields, the replication concept page |
+| `ARCHITECTURE.md` | source for reader pages | "how Mint compiles", diagnostics |
+| `WINDOWS.md` | source for reader pages | troubleshooting, install notes |
+| `README.md`, `THIRD_PARTY_NOTICES.md`, `LICENSE` (root) | source for reader pages | home, licence page |
+| `ERRORS.md` | generated (`scripts/gen-errors.py` from `data/errors.json`) | the site's catalog is generated from the same JSON |
+| `LINTS.md` | generated (`MINT_BLESS=1 cargo test -p mint-cli lints_document` from `data/lints.json`) | same |
+| `PANIC_ALLOWLIST.md` | generated | internal only |
+| `DECISIONS.md` | internal only | **not copied.** The limits page restates selected decisions in plain words and links to the file on GitHub |
+| `PROGRESS.md`, `PROGRESS_ARCHIVE.md`, `STUDIO_TODO.md` | internal only | the source of every number and Studio fact; linked on GitHub from the verification page |
+| `MINT_*_PLAN.md` (14 files), `REPLICATION_NEXT.md`, `feasibility-report.md`, `parser-gaps.md`, `roblox-runservice-events.md` | internal only | not published |
+
+Links "on GitHub" work for a reader only while the repository is public (M0.6).
+
+Contradictions and stale statements found (code and tool output on one side, a document on the other). None is fixed in this round except where a milestone of the plan edits the same file; all are under Deferred:
+1. `README.md` "Command line" lists eight forms and leaves out `mint lints` and `mint lsp`; both exist (`crates/mint-cli/src/main.rs`, the usage line of `mint --help`).
+2. The usage text of `mint build` (`[--target roblox|lune] [--mode debug|release] [--deny-warnings] [--verbose]`) does not name `--watch`, which the code accepts (`main.rs` line 181) and `README.md` documents; `README.md` in turn does not name `--verbose`.
+3. `docs/GETTING_STARTED.md` says the full gate takes "about 13 minutes"; the gates of Rounds 8 and 9 took about 35 minutes in the sandbox.
+4. `docs/GETTING_STARTED.md` "Verification status" ends with Round 4 (Windows, Studio 0.745.0.7451137); the Round 9 sitting (Studio 0.748.0.7481526 through Vinegar on Linux) is only in `README.md`, `STUDIO_TODO.md` and `PROGRESS.md`.
+5. `docs/MINT_IMPLEMENTATION_PLAN.md` section 0.4 names Node 20.20.2 and Python 3.13; the sandbox has Node 22.22.3 and Python 3.11.2 (a historical plan; nothing depends on it).
+6. `mint doctor` exits 2 in this sandbox with "rojo expected 7.7.1, found Rojo 7.7.0": the sandbox has the fallback Rojo. Not a contradiction in the documents, but the get-started test (M4) cannot require `mint doctor` to pass here.
+7. The owner name has two spellings (M0.1).
+8. `docs/LANGUAGE.md` does not mention six keys the config parser accepts (`mode`, `defaultSide`, `registry`, `registryName`, `definitions`, `allowFakeVendor`) by name in backticks; `README.md` covers four of them. The generated `mint.config` page (M2) lists all 35 lines of `data/default.config` and is checked against the parser's 34 keys plus `lints`.
+9. Code fences for Mint code are tagged `luau` in `docs/LANGUAGE.md` and `mint` in `README.md`. The site uses `mint`.
+
+#### M0.3 Highlighting `.mint`
+
+The TextMate grammar is `extension/syntaxes/mint.tmLanguage.json` (`scopeName` `source.mint`, 6.6 KB, generated by `scripts/gen-extension-grammar.py` from `data/keywords.json` and checked by its `--check` in the gate). It includes `source.luau`.
+
+Result: **usable as it is.** VitePress 1.6.4 takes extra grammars in `markdown.languages` (type `LanguageInput[]` in `node_modules/vitepress/dist/node/index.d.ts`). Registered alone it fails with Shiki's error "Missing languages `luau`, required by `mint`"; registered after Shiki's bundled Luau grammar (`import luau from 'shiki/langs/luau.mjs'`, then `languages: [...luau, { ...grammar, name: 'mint', embeddedLangs: ['luau'] }]`) it builds. In the built HTML of a nine-line class, 21 non-blank tokens: none without a scope; `signal`, `var`, `func` get `keyword.control.mint`, types `support.type.luau`, numbers `constant.numeric.luau`, the method call `entity.name.function.luau`; four distinct colours in each of the light and dark themes. The site reads the grammar file from `extension/` at build time, so there is one grammar and no copy. No fallback was needed. No extra dependency: Shiki comes with VitePress.
+
+#### M0.4 Sources of the generated pages
+
+| Reference page | Machine-readable source today | Kept honest by |
+|---|---|---|
+| Error catalog | `data/errors.json` (127 entries: code, title, explanation, certainty, reason, applicability, fix, example) | generator `--check` |
+| Lints | `data/lints.json` (categories and lints); the same as `mint lints --message-format json` | generator `--check` |
+| Keywords and annotations | `data/keywords.json` (headers, declarations, body, order, annotations, reservedPluginAnnotations, luau) | generator `--check` |
+| CLI | the real program: the usage line of `mint --help` and the usage text each command prints for a wrong argument; exit codes are constants in `crates/mint-cli/src/main.rs` (1 diagnostics, 2 usage, 3 internal error). There is no per-command `--help` | generator `--check` runs the built `mint`; a test compares the exit codes with the source |
+| `mint.config` | `data/default.config` (35 lines with their comments), the parser's key list in `crates/mint-core/src/config.rs` | generator `--check`; both lists must agree |
+| Plugin config keys | `plugins/*/plugin.config` (two bundled plugins) and the plugin loader | generator `--check` |
+| LSP `initializationOptions` | `Options` and `from_json` in `crates/mint-cli/src/lsp/server.rs` (eight keys with defaults and doc comments) | generator `--check` reads the source |
+| `mint schema` | the real output of `mint schema` on a file of `examples/` (`schemaVersion` 1) | generator `--check` runs the built `mint` |
+| Runtime API | the modules in `runtime/` and `plugins/*/` (15 and 2 files). They have explanatory comments but no doc comments per function | no structured source: the page text for each symbol is hand-written in `site/data/runtime-api.json`; the generator reads the exports from the Luau source and fails in both directions (an export without an entry, an entry without an export) |
+| Verification table | none today; `data/verification.json` is written in M6 from the repository's records | schema test |
+| Language syntax, guides, concepts | none | hand-written; every `mint` block goes through the snippet harness |
+
+#### M0.5 Snippet harness
+
+`scripts/site_snippets.py` (written in this step; `scripts/site_lib.py` holds the shared Markdown parsing). Every `mint` and `luau` block of an English page must carry a mode on its fence; a block without one fails:
+
+| Fence | Meaning |
+|---|---|
+| `mint check` | a complete file; `mint build` of a project made by the real `mint init` must succeed with no warning (or exactly the warning named by `warn=`) |
+| `mint fragment`, `mint fragment=body` | members, or statements; wrapped in a class (and a `func`) and built |
+| `mint error=MINT0102` | must fail with exactly that code |
+| `mint no-check reason="..."` | not compiled; the reason is required |
+| `mint file=<path> lines=a-b` | an excerpt; must equal those lines of the real file |
+| `luau generated=<id>` | the Luau the compiler wrote for snippet `<id>`; `--write` fills it, `--check` compares it |
+| `luau generated-file=<example>:<path under out/>` | a file of a built example project |
+| `luau file=<path>`, `luau hand` | an excerpt of a real file; hand-written Luau shown for comparison |
+| `text diagnostic=<id>` | what `mint build` printed for snippet `<id>` |
+
+Generated Luau is never typed: the harness writes it into the page from the compiler's output (`--write`), the page is committed, and the gate (`--check`) rebuilds and compares. This is "produced by the real compiler", at generation time rather than inside the VitePress build, so that the Pages workflow needs only Node (D168). VitePress ignores the extra words on a fence: they do not appear in the built HTML (checked). Release mode is the default for shown output (shorter, no debug lines); `mode=debug` selects the other.
+
+Proved on a page with three real snippets and their derived blocks (a `Counter` class with its generated Luau, a body fragment, an `error=MINT0102` snippet with its diagnostic, an excerpt of `examples/basic/src/common/Score.mint` and of its built output): `--check` exit 0 with "1 check, 1 fragment, 1 error, 1 excerpt, 2 generated, 1 diagnostic, 0 hand, 1 no-check". Four mutations, each exit 1: a syntax error in the class ("does not build"), the error snippet made valid ("expected MINT0102 but the snippet builds"), one changed character in a generated block ("the block differs from its source"), a removed reason ("no-check needs reason").
+
+Not done by the harness: `mint check` (luau-lsp) on each snippet. It takes 2.5 s per project here; snippets are proved to compile, not to pass the type checker, and the pages say so (Deferred).
+
+#### M0.6 GitHub Pages facts
+
+- This repository today: `visibility: private` (GitHub API, `repos/I3yne/Mint-Extension`), `has_pages: false`, owner type `User`. The owner's plan cannot be read with the sandbox's token (`plan: null`; the Pages endpoint answers 403 "Resource not accessible by integration").
+- GitHub's documentation source (`data/reusables/gated-features/pages.md`): "GitHub Pages is available in public repositories with GitHub Free and GitHub Free for organizations, and in public and private repositories with GitHub Pro, GitHub Team, GitHub Enterprise Cloud, and GitHub Enterprise Server."
+- Same source (`data/reusables/pages/private_pages_are_public_warning.md`): "GitHub Pages sites are publicly available on the internet, even if the repository for the site is private (if your plan or organization allows it)."
+- So: as a private repository on a Free account, Pages cannot serve it. The owner either makes the repository public or uses a paid plan; in both cases the site itself is public. Which applies is the owner's to check (`docs/SITE_TODO.md`, M8).
+- Clicks: Settings, Pages, "Build and deployment", Source: "GitHub Actions" (VitePress's guide and GitHub's "Configuring a publishing source" page name the same setting).
+
+#### M0.7 i18n
+
+From `docs/en/guide/i18n.md`, `docs/en/reference/default-theme-search.md` and `docs/en/guide/markdown.md` at the tag, and proved on the hello site:
+- `locales: { root: { label: 'English', lang: 'en' }, th: { label: 'ภาษาไทย', lang: 'th', ... } }`, the Thai pages in a `th/` directory. Built pages: `<html lang="en" dir="ltr">` and `<html lang="th" dir="ltr">`.
+- A locale may override `lang`, `dir`, `title`, `titleTemplate`, `description`, `head` (merged) and `themeConfig` (merged shallowly, so each locale carries its whole nav and sidebar; shared parts stay at the top level).
+- The switcher is the default theme's own: with more than one locale it appears in the navbar (the built English page links to `/Mint-Extension/th/`, the Thai page back). With English as `root` there is nothing to redirect; the guide says VitePress does not redirect `/` when every locale has its own directory.
+- Search: `themeConfig.search.provider: 'local'`; the strings per locale are under `search.options.locales.<locale>.translations`. The build writes one index per locale (`@localSearchIndexroot`, `@localSearchIndexth`).
+- **Thai search needs one setting.** With the default tokenizer a Thai sentence is one token (Thai has no spaces between words): a query for a word inside a sentence finds nothing. `search.options.miniSearch.options.tokenize` with `Intl.Segmenter('th', { granularity: 'word' })` for runs of Thai characters fixes it: the same index then answers `ตาราง` and `จำลอง`. VitePress serializes the function into the page for the browser (`_vp-fn_`). Tested in Node 22 against the built index with MiniSearch; in a browser it relies on `Intl.Segmenter`, which was not run in a browser here (Deferred, with the fallback: without it Thai search matches whole phrases only).
+- Labels of the default theme (`outline.label`, `docFooter.prev`, `docFooter.next`, `lastUpdated.text`, `darkModeSwitchLabel`, `sidebarMenuLabel`, `returnToTopLabel`, `langMenuLabel`, the search strings, the 404 texts): VitePress 1.6.4 has no Thai among its own documentation's locales (`en`, `es`, `fa`, `ko`, `pt`, `ru`, `zh`) and no locale package is part of it. Decision: about twenty labels written by hand in the config, no dependency (D169).
+- Fonts: the default theme's `--vp-font-family-base` is `"Inter", ui-sans-serif, system-ui, sans-serif, ...`; the Inter files it ships are subsets for Latin, Greek, Cyrillic and Vietnamese, served from the site itself (no external request: the built pages name no `http` URL in `src` or `href`). Inter has no Thai glyphs, so Thai text falls to `ui-sans-serif, system-ui`, the reader's system font. No font is added. How it looks on a given machine was not seen (no browser here).
+- One snippet, both locales: a `<<< @/snippets/file.mint` import works from either locale. The site does not use it for page code: the Thai page repeats the block and a check compares it with the English page (Decision 3), and `scripts/site_i18n.py` copies code blocks from the English page so they are never retyped.
+- A Thai page that is a note plus `<!--@include: @/reference/errors.md-->` builds, shows the English page's content with its heading anchors (`id="MINT0102"`) and its own Thai title, and the included page's front matter does not leak. This is how generated reference pages and not-yet-translated pages appear in the Thai locale.
+- A path outside the source directory in `<<<` builds too, but is not used (the harness's `file=` mode does the same job and is checked in the gate).
+
+#### Owner steps found in M0 (unrun)
+
+1. Check the repository's visibility and plan: Pages needs a public repository, or a paid plan for a private one. The site is public either way.
+2. Settings, Pages, Source: "GitHub Actions".
+3. After the first deployment, open `https://i3yne.github.io/Mint-Extension/` and its `/th/` half; try the search in Thai in a browser.
+
+## DS M1 Skeleton, theme, CI
+- [x] M1.1 `site/` project: `package.json` and lockfile with exact versions, config with `base`, nav and sidebar for the site map from one file, local search, edit links, last updated, 404, favicon, theme overrides.
+- [x] M1.2 `.mint` highlighting from the extension's grammar; a home page and one page per section so the map is real.
+- [x] M1.3 Locales: root English and `th`, labels, search strings and tokenizer, banners from front matter, `scripts/site_i18n.py` (stubs for pages without a Thai version, code-block sync, the locale checks).
+- [x] M1.4 `scripts/site_check.py` (built HTML: `lang`, viewport, no external URL, links) and `scripts/check-site.sh`; decide gate or CI only.
+- [x] M1.5 Workflows: a site job on pull requests (artifact, no deploy), deploy on push to `main`; actions pinned by commit.
+- [x] M1.6 `site/README.md`, `docs/GETTING_STARTED.md`; both locales build; push; CI.
+
+### DS M1 note
+
+- `site/`: `package.json` with `vitepress` `1.6.4` exactly (`.npmrc` `save-exact=true`), `package-lock.json` (125 packages), pages under `site/pages`, config `site/.vitepress/config.mts` (`base: '/Mint-Extension/'`, `cleanUrls`, `lastUpdated`, local search, edit links to `site/pages/:path` on `main`, a 404 text per locale, `favicon.svg`), theme = default theme plus `custom.css` (brand colour, code font size, Thai line height) and `TranslationBanner.vue`.
+- The site map is `site/nav.json`, written once in English; Thai labels come from `site/glossary.json` (`navLabels`), and a label without a Thai text stops the build.
+- `.mint` highlighting reads `extension/syntaxes/mint.tmLanguage.json` at build time. The home page's class is highlighted (110 keyword-coloured spans counted in the built Thai home page, which includes the same code).
+- Locales: `scripts/site_i18n.py` keeps `site/pages/th` a file-for-file mirror. A page without a translation is a generated stub (front matter `translationOf`, `generated: untranslated` or `reference`, and an include of the English page). The theme draws the banner from `transformPageData`: built `th/start/index.html` carries `data-banner="untranslated"` and a link to `/Mint-Extension/start/`; the English page's switcher leads to `/Mint-Extension/th/start/`. `sourceHash` is a SHA-256 of the English page without the bodies of its code blocks (first 16 hex digits), computed by `site/.vitepress/source-hash.mjs` in the build and by `site_i18n.py` in the check; `--check` compares the two on every page.
+- `scripts/site_check.py`: source checks S1 to S4 and built-HTML checks B1 to B7 (listed at the top of the file). The M6 checks (leftover markers, overclaims, sizes) are already in it; their mutations come in M6.
+- **Gate or CI only: both.** `scripts/check-site.sh` took 7 s here at this size (build 4 s); it is in `scripts/check-all.sh`, and the new CI job "Docs site" runs the same script and uploads `site/.vitepress/dist` as the artifact `docs-site`.
+- Deployment: `.github/workflows/site.yml`, reviewed against VitePress's guide line by line (triggers, the three permissions, concurrency group `pages` without cancelling, build job with checkout, setup-node, configure-pages, `npm ci`, build, upload-pages-artifact; deploy job with the `github-pages` environment and deploy-pages). Three deliberate differences are named in its header: the `site/` paths, actions pinned by commit, and a guard `vars.MINT_PAGES == 'enabled'` so that a push to `main` before Pages is switched on skips instead of failing. **Deployment itself is unrun: it needs the owner's Pages setting.**
+- `site/README.md` and a "Documentation site" section in `docs/GETTING_STARTED.md` document the commands.
+
+## DS M2 Generated reference
+- [x] M2.1 `scripts/site_gen.py` with `--check`: error catalog, lints, keywords and annotations.
+- [x] M2.2 CLI (real usage texts, exit codes), `mint.config` keys, plugin config keys, LSP `initializationOptions`, `mint schema`.
+- [x] M2.3 Runtime API: one page per module from the Luau sources plus `site/data/runtime-api.json`, coverage in both directions.
+- [x] M2.4 Reference pages in the nav of both locales (Thai labels from the glossary); `scripts/site_selftest.py` with one mutation per generator; full gate.
+
+### DS M2 note
+
+Written 2026-11-29. `scripts/site_gen.py` writes 26 pages (9 reference pages, 17 runtime API pages) and `--check` compares them with what the sources say now; it takes 7 s, most of it the probe builds described below.
+
+| Page | Read from the code or data | Hand-written text (must match in both directions) |
+|---|---|---|
+| `reference/errors` | `data/errors.json` (127 codes), `data/lints.json` | none |
+| `reference/lints` | `data/lints.json` (23 lints, categories), certainty from `data/errors.json` | none |
+| `reference/keywords` | `data/keywords.json` | a title and one sentence per group (`site/data/reference.json`) |
+| `reference/cli` | the usage line of the built `mint`, the usage text of each command (`mint <cmd> --no-such-flag extra`), flags accepted in `main.rs` but absent from the usage text, the three exit codes from `main.rs` | one text per command and per flag |
+| `reference/config` | `data/default.config` (35 keys) compared with the parser's keys in `config.rs` | one text per key |
+| `reference/plugins` | the key list and the built-in names in `plugins/mod.rs`, the two `plugin.config` files | one text per key and per built-in |
+| `reference/lsp` | `Options`, its defaults and `from_json` in `lsp/server.rs` (8 options; the doc comments are the descriptions) | an addition per option |
+| `reference/schema` | real output of `mint schema` on `examples/basic/src/server/ScoreManager.mint`, and the keys seen on every `.mint` file of `examples/` | one text per key |
+| `reference/runtime/*` | exports and signatures of `runtime/*.luau` and `plugins/*/*.luau` (132 exports in 17 modules), `runtime/manifest.json`, one probe build per module | `site/data/runtime-api.json`: summary per module, a text per documented export, the rest listed as `internal` |
+
+Findings while writing the generators (all go to the final report):
+
+1. **`TableUtil` cannot be named in a `.mint` file.** `docs/LANGUAGE.md` says Mint imports `TableUtil` when referenced; a build of a file that names it reports `MINT0320`. The compiler's list of names it imports is `Timer`, `Spring`, `TweenHelper` (`builtins.rs`), plus the modules of the enabled plugins, plus `Mint` and `Object`. The runtime index page has a "By name" column that is not written by hand: the generator builds a probe file per module in a project made by `mint init` and records the result; `byName` in the JSON must agree. `Services`, `Replication`, `Pool`, `Signal`, `Binding`, `Scheduler`, `Explain`, `Maid` and `TableUtil` are "no".
+2. `mint build` accepts `--watch`, and its usage text does not name it. The CLI page lists it with that remark (found by comparing the flags in `main.rs` with the usage text).
+3. `allowFakeVendor` is parsed and no code reads it (`grep` finds it only in `config.rs`). The config page says so.
+4. There is no `--help`: `mint --help` prints the usage line and exits with 2. The page says so.
+5. The examples of the error catalog are not compiled by anything; the page says so (Deferred: an `error=` check per catalog example).
+6. Doc comments of `Options` refer to decision numbers and file names; the generator strips `(Dnnn)` and ``(`file.rs`)``.
+
+The snippet harness skips pages with `generatedBy` in the front matter: their content is proved by `site_gen.py --check`.
+
+`scripts/site_selftest.py` copies what the checks read to a temporary directory and applies one mutation at a time; each must make its check exit with 1 and name the problem. 19 mutations of the generators ran and all failed their check (36 s): a title in `errors.json`; a default level in `lints.json`; a keyword added; a keyword group without text; an exit code in `main.rs`; text for a command that does not exist; a flag without text; a key only in `default.config`; a config key without text; a new plugin key in the loader; an LSP option renamed; an LSP default changed; a schema key without text; a runtime export added; one removed; a signature changed; `byName` contradicted; a new runtime module; a generated page edited by hand. The cases for the locale, the sources, the snippets and the built HTML are written and run from M6 on, when the pages they mutate exist.
+
+**State of the tree after this commit:** `site/nav.json` already holds the whole site map (58 entries), and the generated pages link to guide and concept pages. Until M3 to M5 add those pages, `site_check.py --sources` reports S4 and the VitePress build stops at dead links. `site_gen.py --check` and `site_snippets.py --check` pass. This is the planned order, not a regression; `check-site.sh` is green again when the last linked page exists (M5).
+
+Page names fixed by the nav (so that links can be written now): `start/{index,first-project,layout,studio,troubleshooting}`, `guide/{index,classes,systems,components,signals,tags,pooling,timers,input,remotes,replicated-fields,views,debugging,lints,editor,from-luau,from-gdscript}`, `concepts/{index,compilation,lifecycle,replication,security,performance,glossary}`, `reference/{index,language,keywords,runtime/,cli,config,plugins,lints,errors,lsp,schema}`, `examples/{index,basic,shop,combat,arena,explain,replication-measure}`, `project/{index,verification,limits,decisions,contributing,license}`.
+
+## DS M3 Language and concept pages
+- [x] M3.1 `reference/language`: every construct with a checked snippet; generated Luau for the main ones.
+- [x] M3.2 Concept pages: `compilation`, `lifecycle`, `replication`, `security`, `performance` (numbers with their records).
+- [x] M3.3 `concepts/glossary`.
+
+## DS M4 Guides
+- [x] M4.1 Get started pages and `scripts/site_firstrun.py` (the guide's own commands and files build in a temporary project).
+- [x] M4.2 Feature guides: classes, systems, components, signals, tags, pooling, timers, input, remotes, replicated fields, views.
+- [x] M4.3 `guide/debugging` and `guide/lints`.
+- [x] M4.4 `guide/editor`.
+- [x] M4.5 `guide/from-luau`, `guide/from-gdscript`.
+- [x] M4.6 `start/troubleshooting`.
+
+## DS M5 Examples
+- [x] M5.1 One walkthrough per example project, excerpts read from the real files, generated Luau from the build.
+
+## DS M6 Verification status, limits, quality
+- [x] M6.1 `data/verification.json`, generated page, README table, schema check.
+- [x] M6.2 `project/limits`, `project/decisions`, `project/contributing`, `project/license`.
+- [x] M6.3 Quality checks in the gate, one mutation per check (`site_selftest.py` complete).
+
+## DS M7 Thai translation
+- [x] M7.1 Locale wiring complete (404, labels, banners).
+- [x] M7.2 Translations by group: home and get started; concepts; guides; examples; project and troubleshooting.
+- [x] M7.3 `docs/SITE_THAI_REVIEW.md` (generated review aid).
+
+## DS M8 Wrap-up
+- [x] M8.1 D172 and later decisions logged; `docs/SITE_TODO.md`; README link; Deferred list.
+- [ ] M8.2 Full gate green; CI green on the pushed head; final report. Do not merge. **Half done:** the full gate is green (below); CI has not run and cannot until the owner's GitHub billing is fixed, so the box stays open. Merged at the owner's request in that state.
+
+### DS M3 to M6 note (pages)
+
+**Written.** 44 English pages exist now, and every page that `site/nav.json` names. Hand-written: `reference/language` (32 compiled snippets, 5 generated-Luau blocks), 7 concept pages, 5 get-started pages, 17 guides, 7 example pages, 5 project pages. Generated: the 26 reference pages of M2 and `project/verification` (from `data/verification.json`, 16 features, 6 Studio sittings). The README has the short verification table between two marker lines; `site_gen.py --check` fails when it is edited.
+
+**Checks at this point** (`59802a9` plus the commits of this note): `site_gen.py --check` 27 pages current; `site_snippets.py --check` 44 pages: 70 check, 5 fragment, 2 error, 16 excerpt, 22 generated, 1 diagnostic, 2 hand, 1 no-check; `site_firstrun.py` 5 commands, 1 file written, 4 comparisons; `site_check.py --sources` ok (142 Markdown files); VitePress build 13 s; `site_check.py --built` ok: 71 English and 71 Thai pages, 11,206 internal links, 1,904 anchors, largest page 276 KB, whole site 15,286 KB. The site build is green again (it was red from M2 until the linked pages existed).
+
+**The first-run test** (`scripts/site_firstrun.py`): the commands of `start/first-project.md` are run in a temporary directory with the compiler under test; the file the guide shows as written by `mint init` must equal the real one; the output and the file list shown must equal what the commands print and write. Blocks that need Rojo or luau-lsp are skipped and reported when the tool is not on `PATH` (the CI job "Docs site" has neither). Four mutation cases in `site_selftest.py`.
+
+**A bug in a check, found by the new pages and fixed.** `site_check.py --built` reported 76 dead anchors that exist: a link `../reference/errors#MINT0601` gave the key `guide/../reference/errors.html`, which the table of ids does not have. The path is normalised now. The error was on the safe side (a false failure, not a missed one).
+
+**Claims I wrote from memory and that the compiler or the records refuted** (each corrected before the commit; listed because the same mistakes are likely in older documents):
+1. A bare `Destroy()` in a method does not compile (`MINT0320 unknown name 'Destroy'`); `self:Destroy()` does. `README.md` shows the bare form in its first example, and names its parent class `Actor`, which is a Roblox global and is refused as a class name (`MINT0111`). The README example does not compile as shown.
+2. A host cannot handle a component's signal with `on Died()` (`MINT0101 unknown on target`); it connects in `_ready`.
+3. `Input.bind`'s third argument is `touchButton`, not "fire even when the interface used the input"; there is no `Input.isDown`. `on Input.X` on the server is `MINT0902`, not `MINT0710`.
+4. `use-after-destroy` (`MINT2102`) covers classes that are **not** pooled; for a pooled class only `double-destroy-pooled` exists.
+5. `table.insert` and `table.remove` on a replicated field, and in-place index and member writes, are marked by the compiler; `replicate(field)` is for changes it cannot see. The comment in `examples/combat/src/server/Enemy.mint` (lines 59 to 61) says the opposite and is stale.
+6. Two classes that call each other's remotes are a cycle (`MINT0601`).
+7. `mint check --deny-warnings` exits 1 on a fresh `mint init` project (the 15 vendored SignalPlus warnings); `mint build --deny-warnings` exits 0.
+8. D068: the metatable check is a sender-side help, not a server-side defence. D106 is about deferring Studio sessions, not a rule about records.
+
+**Verified by a probe, as the pages say:** `.luau` files under `src/` are copied to `out/` byte for byte; `type` aliases, `require` of a plain module and string interpolation work at the top of or inside a `.mint` file; `READY_INTERVAL = 3`, `READY_ATTEMPTS = 10` in `runtime/Replication.luau`.
+
+**Not done here:** M6.3 is ticked only when the full `site_selftest.py` runs; three of its cases need a translated Thai page, which M7 brings.
+
+### DS M7 and M8 note (Thai, wrap-up)
+
+**Thai locale.** 71 Thai pages: 43 translated by the agent (`reviewed: false`, banner "machine-assisted translation, not yet reviewed"), 26 generated reference pages kept in English (D167), `th/project/verification` generated with Thai labels around the English notes (D175), and one page not translated: `reference/language` (4,229 words; it shows the English text with the "not translated" notice). No Thai speaker has read any page. `docs/SITE_THAI_REVIEW.md` is the review list (`python3 scripts/site_i18n.py --review`).
+
+**Rules added while translating, each with a mutation in the self-test.**
+1. A Thai heading gets another id than the English one, so every `page#anchor` link from another page died in the Thai locale (found by the built-HTML link check on the first translated guide). `site_i18n.py --write` now appends `{#english-id}` to each Thai heading; `--check` compares order, level and anchor; built check B8 compares the ids of the built Thai and English pages.
+2. The numbers of the prose of a Thai page must equal those of its English page (plan M7.5). All 43 pages passed when the rule was added.
+3. The verification page is not translated by hand. Its notes quote records; both language versions are generated from `data/verification.json`.
+4. The overclaim rule (S3) also reads Thai: it refused `รับประกัน` in the Thai limits page (the English "version guarantees" is in a list of things Mint does not have); reworded.
+
+**Corrections to English pages found while translating or checking claims** (each against a measurement or a source, not memory):
+- `project/limits`: "no quota on a client's ready handshake" was imprecise. `runtime/Replication.luau`: the server ignores a repeated ready message (one snapshot per player); the 3 s interval and 10 attempts are client code. `docs/REPLICATION_R2.md` line 35 says "rate-limited" and is stale.
+- `project/license`: "a vendored library is only written when the project uses it" was wrong for SignalPlus, which a one-class project gets; Trove appears when a class needs a `maid`.
+- `start/layout`: the output table said "the two vendored libraries"; and `out/.luaurc` is written by `mint init`, kept by the project's `.gitignore`, and not written again by `mint build` (measured: deleted it, built, it did not come back).
+- `examples/combat`: a typo.
+
+**Claims checked and found right** (this session): the `data/verification.json` notes for the sittings `studio-1`, `replication-1`, `round-3`, `round-4` against the status lines of `docs/STUDIO_TODO.md` (S01 to S25, S26 to S38, S51 to S60, the S58 figures 146.94 ops/s and 5877 bytes/s, the Windows data of Round 4); `mint build --verbose` prints the System layers; the `MINT2001` sample equals the catalog's; the inline `mint:allow` coverage rule (`crates/mint-core/src/lints.rs`); the language-server list (`docs/LSP.md`); the limits of Systems, components and views against the titles of the error catalog; "a build with an error writes nothing" (sha256 of `out/` before and after); D048, D049, D050, D083, D090, D094, D100, D150 against `project/decisions`.
+
+**CI.** GitHub starts no job for this repository: every job of the pull request ends after about two seconds with the annotation "The job was not started because recent account payments have failed or your spending limit needs to be increased". That is the owner's account, not the workflows, and nothing in the repository can change it. So **the CI job "Docs site" and `site.yml` have never been executed by GitHub.** What was done instead: (a) both workflow files parse as YAML and every step has `uses` or `run` (PyYAML in a scratch environment); (b) `scripts/check-site.sh`, the one command of the job, was run in a fresh `git clone` of the branch with `PATH=/usr/local/bin:/usr/bin:/bin` (no Rojo, no luau-lsp, no Lune, no cargo; only Node, Python and a built `mint`): exit 0, 55 mutations, two first-run blocks skipped and reported as designed. Not simulated: `actions/setup-node`'s cache, `rustup toolchain install`, the artifact upload, anything in `site.yml`.
+
+**Self-test.** 55 cases, all fail their check as intended (full run, in the fresh clone and in the working tree).
+
+**Full gate of the round.** `scripts/check-all.sh` on `6d98d8c` (the tree equal to that commit), in the sandbox (Rust 1.99.1, luau-lsp 1.70.1, Lune 0.11.1, Rojo 7.7.0 instead of the pinned 7.7.1): exit 0, "All enabled checks passed."; 752 cargo tests, 0 failed; the site part: build 14 s, 71 pages per locale, 55 mutations. The owner has not run the gate on this branch.
+
+## Docs site Deferred / simplified
+
+Owner steps (none run): `docs/SITE_TODO.md`.
+
+Not done, or done in a smaller way than the plan says:
+1. **CI green on the pushed head (M8.2): not reached.** See the note above. M8.2 stays unticked for that half.
+2. **Deployment: unrun.** Pages is not enabled; the repository is private on a user account.
+3. **Thai: `reference/language` is not translated.** Every other prose page is, unreviewed.
+4. **Nobody has looked at a rendered page**, in any browser, light or dark, desktop or phone. The checks read HTML.
+5. **Thai search in a browser** (`Intl.Segmenter`) is untried; in Node it works.
+6. **Snippets are compiled, not type-checked**, except where a block says so. A luau-lsp run per snippet would add minutes.
+7. **The examples of the error catalog are not compiled** by anything.
+8. **The last step of the first-run page** (open the place file in Studio) has never been run.
+9. **Not checked against sources:** the generated pages `reference/errors`, `reference/lints`, `reference/keywords` and most `reference/runtime/*` pages were not read through after generation (their content is the catalogs'); the timing figures quoted in `examples/explain`; the "Verified" sections of `examples/{arena,shop,combat,replication-measure}` beyond the files they excerpt; `guide/from-gdscript` (no Godot source was consulted: it compares from general knowledge of GDScript and may be wrong about Godot); the sitting `replication-2a`, whose record is thin.
+10. **The older jobs of `ci.yml`** name actions by tag; only the new jobs pin by commit.
+
+Found and not fixed (outside this round's scope; no compiler or runtime change was allowed):
+- `README.md`: the first example does not compile as shown (bare `Destroy()` is `MINT0320`; a class named `Actor` is `MINT0111`). It omits `mint lints`, `mint lsp` and `--verbose`.
+- `docs/LANGUAGE.md` says `TableUtil` can be named in a `.mint` file; the compiler refuses it (`MINT0320`). Six config keys are missing there.
+- `docs/REPLICATION_R2.md`: line 35 (ready "rate-limited"), and the claim that no Mint output has run in Roblox.
+- `examples/combat/src/server/Enemy.mint` lines 59 to 61: the comment says a table needs `replicate(field)`; the compiler marks those writes itself.
+- `mint build`'s usage text omits `--watch`. There is no `--help`. `allowFakeVendor` is read by no code.
+- `mint check --deny-warnings` exits 1 on a fresh project (15 warnings of vendored SignalPlus); `mint build --deny-warnings` exits 0.
+- `mint build` does not write `out/.luaurc` again when it is missing; only `mint init` writes it.
+- `mint doctor` exits 2 where Rojo is 7.7.0 instead of 7.7.1.
+- `docs/GETTING_STARTED.md`: the gate time and the verification status are older than this round.
+- Two spellings of the owner: `I3yne` in URLs, `I3nyx` in `LICENSE` and `README.md`.
+
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).

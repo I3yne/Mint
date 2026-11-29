@@ -2052,3 +2052,83 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 **Reason.** Applying the level at build time means the runtime needs no configuration file and a release build carries nothing. Keeping the release form in the source file makes "release is unchanged" a property a test can check line by line. Rewriting two generated statements after the fact was chosen over passing the lint settings through the code generator: the generator takes a `debug` flag in a dozen places and the rewrite is one function with its own tests. Its cost is that it matches text; it matches only `then warn("<message><identifier>")` with the exact message, which user code would have to spell out letter for letter to be affected.
 
 **How to flip.** `runtime_levels` and `apply_generated_levels` in `crates/mint-core/src/lints.rs`; `LINT_HOOK`, `LINT_LEVELS` and `hook_explain` in `crates/mint-core/src/runtime_assets.rs`; the call and the cache key (`runtimeLints`) in `crates/mint-core/src/build/emit_classes.rs`; `Explain.lint` in `runtime/Explain.luau`; the `lint(...)` calls in `runtime/Object.luau`, `Replication.luau`, `Mint.luau`, `Net.luau`. To pass the levels through the generator instead, give `RuntimeOptions` the two levels and remove `apply_generated_levels`.
+
+## D165: The documentation site lives in `site/`; `docs/` stays internal (docs site round)
+
+**Question.** Where does the public documentation live, and what of `docs/` is published?
+**Choice.** A VitePress project in `site/` (`package.json` and `package-lock.json` committed, pages under `site/pages`). `docs/` stays the internal record (plans, PROGRESS, DECISIONS, round files) and is never a VitePress source directory. Reader pages are written in `site/pages`; pages that come from code are generated into `site/pages` by scripts in `scripts/`. `DECISIONS.md` is linked on GitHub, not copied.
+**Reason.** Internal plans must not be published by accident; a separate directory makes that structural.
+**How to flip.** Point `srcDir` elsewhere; nothing else depends on the location.
+
+## D166: Site pages with a machine-readable source are generated and checked in the gate (docs site round)
+
+**Question.** How do reference pages stay in step with the code?
+**Choice.** `scripts/site_gen.py` writes them (error catalog, lints, keywords, CLI, `mint.config`, plugin keys, LSP options, `mint schema`, runtime API, verification table) and `--check` fails when a committed page differs. Hand-written pages carry snippets that `scripts/site_snippets.py` compiles.
+**Reason.** The same rule as `scripts/gen-errors.py`: drift is a failing check, not a review task.
+**How to flip.** Not intended.
+
+## D167: English is the root locale and the source; Thai is a translation that is marked unreviewed (docs site round)
+
+**Question.** How do two languages stay honest?
+**Choice.** English at the root, Thai under `th/`, VitePress's own `locales`. Code, identifiers, commands, file names, error codes and message texts are never translated; a Thai page has the same fenced code blocks as its English page (a check compares them). Generated reference pages stay English in both locales and appear in the Thai tree as a generated stub: a Thai title, a Thai note and an include of the English page. A prose page without a Thai version appears the same way with a "not translated" notice. Every Thai page has front matter `translationOf`, `sourceHash` and `reviewed`; the banners (unreviewed, may be out of date, not translated, reference kept in English) are drawn by the theme from the front matter and from a hash of the English file computed at build time, never written by hand. `site/glossary.json` says for each term whether it is kept in English, transliterated or translated, and holds every Thai navigation label. The check reports missing, stale and unreviewed pages and fails on: different code blocks, a Thai page without `translationOf`, a kept-English term replaced by a listed Thai rendering, a broken link in either locale.
+**Reason.** The Thai text is written by the agent and has not been read by a Thai-speaking human; the site must say so on every such page, and Thai must never carry code that was not tested.
+**How to flip.** The owner sets `reviewed: true` page by page (`docs/SITE_TODO.md`).
+
+## D168: Generated Luau in a page is written by the harness and committed, not produced inside the VitePress build (docs site round)
+
+**Question.** The plan says generated Luau is "produced by the real compiler at build time". Inside `vitepress build`, or before it?
+**Choice.** Before it: `scripts/site_snippets.py --write` runs `mint build` and writes the output into the page; the gate and the CI site job run `--check`, which rebuilds and compares. The Pages deployment workflow then needs Node only.
+**Reason.** Running the compiler inside the VitePress build would put a Rust build (minutes) into the deployment and make the deployed site depend on an unchecked step. Committed and checked output is the pattern Decision 2 already uses.
+**How to flip.** Add a markdown-it plugin that calls `mint`; the fence meta already names what to build.
+
+## D169: Search is VitePress's local search; no analytics, external fonts or scripts; Thai labels by hand (docs site round)
+
+**Question.** Search, tracking, fonts, and the Thai labels of the default theme.
+**Choice.** `search.provider: 'local'` only, with a tokenizer that splits Thai text with `Intl.Segmenter`. No analytics, no external font, no external script: the built pages are checked to name no `http` URL in `src` or in a stylesheet or script `href`. The default theme's labels are translated by hand in the config (about twenty strings); no locale package.
+**Reason.** A site that calls no third party needs no consent and cannot leak; twenty strings do not justify a dependency. Without the tokenizer a Thai query matches whole phrases only (measured in M0.7).
+**How to flip.** `search.provider` is one line.
+
+## D170: One dependency, pinned exactly; the new workflow jobs pin actions by commit (docs site round)
+
+**Question.** Which dependencies, and how are they pinned?
+**Choice.** `vitepress` `1.6.4` exactly (`save-exact`), lockfile committed, `npm ci` everywhere. Shiki, Vite, Vue and MiniSearch come with it. Diagrams are text or hand-written SVG; no diagram plugin. The `.mint` grammar is read from `extension/syntaxes/mint.tmLanguage.json`. Every action in the site jobs is named by commit SHA with the tag in a comment. The older jobs of `ci.yml` keep their tags (not this round's files to change beyond adding a job).
+**Reason.** Few moving parts; a build that can be repeated.
+**How to flip.** Edit `site/package.json` and run `npm install`.
+
+## D171: English pages link relatively, so an included page links inside its own locale (docs site round)
+
+**Question.** A Thai stub includes the English page. Where do that page's links lead?
+**Choice.** Internal links in pages are relative (`./classes`, `../reference/errors`), never root-absolute. The Thai tree mirrors the English tree file for file, so the same relative link leads to the Thai counterpart. `scripts/site_check.py` fails on a root-absolute internal link in a page.
+**Reason.** Otherwise a reader of the Thai site would be thrown into the English site by every link of an untranslated or reference page.
+**How to flip.** Not intended.
+
+## D172: The site is part of the gate and of CI; deployment waits for a repository variable (docs site round)
+
+**Question.** Where do the site's checks run, and what does a push to `main` do before the owner has switched GitHub Pages on?
+**Choice.** `scripts/check-site.sh` is the one entry: generators current, snippets compiled, the first-run page replayed, locale rules, source rules, `npm ci`, `vitepress build`, the built-HTML rules, and the mutation self-test. `scripts/check-all.sh` calls it and the CI job "Docs site" runs the same script after `cargo build -p mint-cli`. The deployment workflow (`.github/workflows/site.yml`) only builds and publishes, and both of its jobs have `if: vars.MINT_PAGES == 'enabled'`.
+**Reason.** One script means the gate and CI cannot disagree. Without the variable, a push to `main` in a repository that has no Pages would fail the deployment on every push; with it the jobs are skipped until the owner has done the steps of `docs/SITE_TODO.md`.
+**What followed from it.** From M2 until the last page of the site map existed, the site build was red on purpose (VitePress fails on a dead link, and `site/nav.json` named pages that were not written yet). It is green from M6 on.
+**How to flip.** Remove the `if:` lines to deploy unconditionally.
+
+## D173: Hand-written reference texts live in `site/data/*.json` and are checked both ways (docs site round)
+
+**Question.** A generated reference page needs sentences that no source file has (what a flag is for, what a runtime function does). Where do they live, and what keeps them from going stale?
+**Choice.** In `site/data/reference.json` and `site/data/runtime-api.json`. `scripts/site_gen.py` fails when the code has an item without a text (a new flag, config key, plugin key, LSP option, schema key, runtime export) and when a text names an item the code no longer has. Whether a runtime module can be named in a `.mint` file (`byName`) is not taken from a list: the generator builds a probe project per module with the real compiler and compares. The snippet harness skips pages with `generatedBy`; their code comes from the catalogs. `--only <generator>` exists for the self-test.
+**Reason.** The probe build found that `TableUtil` cannot be named although `docs/LANGUAGE.md` says so; a list would have repeated the document.
+**How to flip.** Not intended.
+
+## D174: The first-run page is executed, and the verification table has one source (docs site round)
+
+**Question.** How does "Your first project" stay true, and where does "what is verified" live?
+**Choice.** `scripts/site_firstrun.py` runs the commands of `site/pages/start/first-project.md` in an empty directory, writes the files exactly as the page shows them, and compares the output, the file list of `out/` and the last line of `mint check` with the page (fences `sh firstrun`, `mint firstrun=`, `text firstrun-output`, `text firstrun-tree=`, `text firstrun-tail`). A block that needs Rojo or luau-lsp is skipped, and reported, when the tool is missing. `data/verification.json` (features, levels `tests`/`lune`/`studio` with a state and a note, Studio sittings, never-verified lists) is the source of `site/pages/project/verification.md`, of its Thai counterpart, and of the table in `README.md` between two marker lines; `scripts/site_gen.py` validates its schema (a Studio state of `yes` or `partly` must name a recorded sitting).
+**Reason.** A first-run guide that nobody replays is the first page to rot, and a verification table typed in two places disagrees with itself.
+**Limit.** The last step of the page, opening the place file in Studio, cannot be run by the gate, and the page says so.
+**How to flip.** Not intended.
+
+## D175: A Thai page keeps the anchors and the numbers of its English page; the verification page is generated in both languages (docs site round)
+
+**Question.** A Thai heading gets another id than its English counterpart, so `page#anchor` links from other pages die in the Thai locale. And how are "numbers, dates and Studio versions identical in both languages" (plan M7.5) kept?
+**Choice.** `scripts/site_i18n.py --write` appends `{#anchor}` with the English id to every heading of a translated page, and `--check` fails when the headings do not line up or a heading lacks the anchor. `scripts/site_check.py --built` compares the heading ids of every built Thai page with its English page (rule B8), which also proves that the script's slug function equals VitePress's. `--check` fails when the numbers in the prose of a Thai page differ from those of the English page. The verification page is written by `scripts/site_gen.py` in both languages (`generated: labels`): Thai headings, column titles and state words around the notes of `data/verification.json`, which stay English word for word.
+**Reason.** The notes quote records; translating them by hand would create a second text that can drift from the record, on the page where that matters most.
+**Limit.** The number rule compares digits only; "fifteen" against "15" is not seen.
+**How to flip.** Translate the notes by adding Thai fields to `data/verification.json` and a rule that both are present.

@@ -29,3 +29,6 @@ __pycache__/
 /zed/target/
 /zed/Cargo.lock
 /zed/.cargo/
+
+# Docs site: VitePress cache (the built site is under site/.vitepress/dist, covered by **/dist/).
+/site/.vitepress/cache/

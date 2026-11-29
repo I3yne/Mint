@@ -1,0 +1,390 @@
+{
+  "schemaVersion": 1,
+  "note": "How the Thai pages render technical terms (D167). policy `keep`: the English word is written as it is, as Thai developers do; `avoid` lists Thai renderings that must not replace it. `transliterate` and `translate`: `thai` is the one rendering to use; `avoid` lists other spellings. scripts/site_i18n.py --check fails when an `avoid` string appears in the prose of a Thai page or in a navigation label. When unsure, keep the English term: no Thai word is invented for a Mint feature. `navLabels` holds the Thai text of every navigation label and of the titles of generated reference pages.",
+  "terms": [
+    {
+      "term": "class",
+      "policy": "keep",
+      "avoid": [
+        "คลาส"
+      ]
+    },
+    {
+      "term": "System",
+      "policy": "keep",
+      "avoid": [
+        "ซิสเต็ม"
+      ]
+    },
+    {
+      "term": "signal",
+      "policy": "keep",
+      "avoid": [
+        "ซิกแนล",
+        "สัญญาณ"
+      ]
+    },
+    {
+      "term": "component",
+      "policy": "keep",
+      "avoid": [
+        "คอมโพเนนต์",
+        "คอมโพเนนท์"
+      ]
+    },
+    {
+      "term": "tag",
+      "policy": "keep",
+      "avoid": [
+        "แท็ก"
+      ]
+    },
+    {
+      "term": "pool",
+      "policy": "keep",
+      "avoid": [
+        "พูล"
+      ]
+    },
+    {
+      "term": "remote",
+      "policy": "keep",
+      "avoid": [
+        "รีโมต",
+        "รีโมท"
+      ]
+    },
+    {
+      "term": "replicated field",
+      "policy": "keep",
+      "avoid": [
+        "ฟิลด์ที่ทำซ้ำ"
+      ]
+    },
+    {
+      "term": "field",
+      "policy": "keep",
+      "avoid": [
+        "ฟิลด์"
+      ]
+    },
+    {
+      "term": "method",
+      "policy": "keep",
+      "avoid": [
+        "เมธอด",
+        "เมทอด"
+      ]
+    },
+    {
+      "term": "server",
+      "policy": "keep",
+      "avoid": [
+        "เซิร์ฟเวอร์",
+        "เซิฟเวอร์"
+      ]
+    },
+    {
+      "term": "client",
+      "policy": "keep",
+      "avoid": [
+        "ไคลเอนต์",
+        "ไคลเอ็นต์",
+        "ไคลเอนท์"
+      ]
+    },
+    {
+      "term": "runtime",
+      "policy": "keep",
+      "avoid": [
+        "รันไทม์"
+      ]
+    },
+    {
+      "term": "lint",
+      "policy": "keep",
+      "avoid": [
+        "ลินต์",
+        "ลินท์"
+      ]
+    },
+    {
+      "term": "plugin",
+      "policy": "keep",
+      "avoid": [
+        "ปลั๊กอิน"
+      ]
+    },
+    {
+      "term": "type",
+      "policy": "keep",
+      "avoid": [
+        "ไทป์"
+      ]
+    },
+    {
+      "term": "handler",
+      "policy": "keep",
+      "avoid": [
+        "แฮนด์เลอร์"
+      ]
+    },
+    {
+      "term": "callback",
+      "policy": "keep",
+      "avoid": [
+        "คอลแบ็ก",
+        "คอลแบ็ค"
+      ]
+    },
+    {
+      "term": "lifecycle",
+      "policy": "keep",
+      "avoid": [
+        "ไลฟ์ไซเคิล",
+        "วงจรชีวิต"
+      ]
+    },
+    {
+      "term": "source map",
+      "policy": "keep",
+      "avoid": [
+        "ซอร์สแมป"
+      ]
+    },
+    {
+      "term": "debug",
+      "policy": "keep",
+      "avoid": [
+        "ดีบัก",
+        "ดีบั๊ก"
+      ]
+    },
+    {
+      "term": "release",
+      "policy": "keep",
+      "avoid": [
+        "รีลีส"
+      ]
+    },
+    {
+      "term": "build",
+      "policy": "keep",
+      "avoid": [
+        "บิลด์"
+      ]
+    },
+    {
+      "term": "view",
+      "policy": "keep",
+      "avoid": []
+    },
+    {
+      "term": "snippet",
+      "policy": "keep",
+      "avoid": [
+        "สนิปเพ็ต"
+      ]
+    },
+    {
+      "term": "compile",
+      "policy": "transliterate",
+      "thai": "คอมไพล์",
+      "avoid": [
+        "คอมไพล์เลอร์",
+        "แปลโปรแกรม"
+      ]
+    },
+    {
+      "term": "compiler",
+      "policy": "transliterate",
+      "thai": "คอมไพเลอร์",
+      "avoid": [
+        "ตัวแปลโปรแกรม"
+      ]
+    },
+    {
+      "term": "project",
+      "policy": "transliterate",
+      "thai": "โปรเจกต์",
+      "avoid": [
+        "โปรเจ็กต์",
+        "โปรเจค",
+        "โปรเจ็ค"
+      ]
+    },
+    {
+      "term": "object",
+      "policy": "transliterate",
+      "thai": "อ็อบเจกต์",
+      "avoid": [
+        "ออบเจ็กต์",
+        "อ็อบเจ็กต์",
+        "ออบเจกต์",
+        "อ็อบเจ็ค"
+      ]
+    },
+    {
+      "term": "function",
+      "policy": "transliterate",
+      "thai": "ฟังก์ชัน",
+      "avoid": [
+        "ฟังก์ชั่น"
+      ]
+    },
+    {
+      "term": "version",
+      "policy": "transliterate",
+      "thai": "เวอร์ชัน",
+      "avoid": [
+        "เวอร์ชั่น"
+      ]
+    },
+    {
+      "term": "code",
+      "policy": "transliterate",
+      "thai": "โค้ด",
+      "avoid": [
+        "โค๊ด"
+      ]
+    },
+    {
+      "term": "file",
+      "policy": "transliterate",
+      "thai": "ไฟล์",
+      "avoid": [
+        "แฟ้มข้อมูล"
+      ]
+    },
+    {
+      "term": "event",
+      "policy": "transliterate",
+      "thai": "อีเวนต์",
+      "avoid": [
+        "อีเวนท์",
+        "อีเว้นท์",
+        "อีเว้นต์"
+      ]
+    },
+    {
+      "term": "error",
+      "policy": "translate",
+      "thai": "ข้อผิดพลาด",
+      "avoid": [
+        "เออร์เรอร์",
+        "แอร์เรอร์"
+      ]
+    },
+    {
+      "term": "warning",
+      "policy": "translate",
+      "thai": "คำเตือน",
+      "avoid": [
+        "วอร์นิง"
+      ]
+    },
+    {
+      "term": "command",
+      "policy": "translate",
+      "thai": "คำสั่ง",
+      "avoid": [
+        "คอมมานด์"
+      ]
+    },
+    {
+      "term": "install",
+      "policy": "translate",
+      "thai": "ติดตั้ง",
+      "avoid": [
+        "อินสตอล"
+      ]
+    },
+    {
+      "term": "example",
+      "policy": "translate",
+      "thai": "ตัวอย่าง",
+      "avoid": []
+    },
+    {
+      "term": "guide",
+      "policy": "translate",
+      "thai": "คู่มือ",
+      "avoid": []
+    },
+    {
+      "term": "reference",
+      "policy": "translate",
+      "thai": "ข้อมูลอ้างอิง",
+      "avoid": []
+    },
+    {
+      "term": "verified",
+      "policy": "translate",
+      "thai": "ตรวจสอบแล้ว",
+      "avoid": []
+    },
+    {
+      "term": "generated Luau",
+      "policy": "translate",
+      "thai": "Luau ที่สร้างขึ้น",
+      "avoid": []
+    }
+  ],
+  "navLabels": {
+    "Get started": "เริ่มต้นใช้งาน",
+    "Guides": "คู่มือ",
+    "Concepts": "แนวคิด",
+    "Reference": "ข้อมูลอ้างอิง",
+    "Examples": "ตัวอย่าง",
+    "Project": "โปรเจกต์",
+    "Overview": "ภาพรวม",
+    "Install": "ติดตั้ง",
+    "Your first project": "โปรเจกต์แรกของคุณ",
+    "Project layout and builds": "โครงสร้างโปรเจกต์และการ build",
+    "Into Roblox Studio": "นำเข้า Roblox Studio",
+    "Troubleshooting": "แก้ปัญหา",
+    "Classes": "การเขียน class",
+    "Systems": "System",
+    "Components and composition": "Component และการประกอบ",
+    "Signals and events": "signal และ event",
+    "Tags": "tag",
+    "Pooling": "การใช้ pool",
+    "Timers, tweens, springs": "Timer, tween และ spring",
+    "Input": "Input",
+    "Remotes": "remote",
+    "Replicated fields": "field ที่ replicate",
+    "Client views": "view ฝั่ง client",
+    "Debugging": "การ debug",
+    "Strictness and lints": "ความเข้มงวดและ lint",
+    "Editor setup": "ตั้งค่า editor",
+    "Coming from Luau": "สำหรับคนที่มาจาก Luau",
+    "Coming from GDScript": "สำหรับคนที่มาจาก GDScript",
+    "How Mint compiles": "Mint คอมไพล์อย่างไร",
+    "Lifecycle and ordering": "lifecycle และลำดับการทำงาน",
+    "The replication model": "โมเดลของ replication",
+    "Replication and security": "replication กับความปลอดภัย",
+    "Performance notes": "บันทึกด้านประสิทธิภาพ",
+    "Glossary": "อภิธานศัพท์",
+    "Language": "ภาษา",
+    "Keywords and annotations": "คำสงวนและ annotation",
+    "Runtime API": "Runtime API",
+    "Command line": "บรรทัดคำสั่ง",
+    "mint.config": "mint.config",
+    "Plugins": "plugin",
+    "Lints": "lint",
+    "Error catalog": "รายการข้อผิดพลาด",
+    "Language server options": "ตัวเลือกของ language server",
+    "mint schema": "mint schema",
+    "basic": "basic",
+    "shop": "shop",
+    "combat": "combat",
+    "arena": "arena",
+    "explain": "explain",
+    "replication-measure": "replication-measure",
+    "Verification status": "สถานะการตรวจสอบ",
+    "Limits and non-goals": "ข้อจำกัดและสิ่งที่ไม่ทำ",
+    "Design decisions": "การตัดสินใจด้านการออกแบบ",
+    "Contributing": "การมีส่วนร่วม",
+    "License and notices": "สัญญาอนุญาตและประกาศ"
+  }
+}

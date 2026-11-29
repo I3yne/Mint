@@ -73,3 +73,11 @@ The VS Code extension pins its runtime and development dependencies in
 `extension/package-lock.json`. `npm ci` reproduces that set exactly. The only
 non-dev dependencies bundled into the VSIX are the extension's own compiled
 sources.
+
+The documentation site (`site/`) has one direct dependency,
+[VitePress](https://github.com/vuejs/vitepress) 1.6.4 (MIT), pinned exactly in
+`site/package.json`; `site/package-lock.json` pins the 173 packages it brings
+(by the `license` field of the lock file: 167 MIT, 2 ISC, 2 BSD-3-Clause,
+1 BSD-2-Clause, 1 CC0-1.0). None of their code is committed. The built site
+contains VitePress's client code and its bundled copy of Vue; it loads no
+external font, script or analytics (D169).

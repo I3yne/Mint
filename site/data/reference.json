@@ -1,0 +1,169 @@
+{
+  "note": "Hand-written text that scripts/site_gen.py merges with facts read from the code. The generator fails when an entry here names something that does not exist, or when something exists without an entry. Sources of the statements: README.md, docs/LANGUAGE.md, docs/LSP.md, docs/REPLICATION_R2.md, data/default.config and the code named on each page.",
+  "keywordGroups": {
+    "headers": {
+      "title": "Header words",
+      "text": "At the top of a file, one per line, before the first member. They describe the class as a whole: its name and parent, its tags, pooling, the Roblox services it uses, the components it uses and the interfaces it implements."
+    },
+    "declarations": {
+      "title": "Declaration words",
+      "text": "At the beginning of a top-level line they start a member (a field, a method, a signal, a handler), a modifier of one, or a data file (an enum, a struct, an interface)."
+    },
+    "body": {
+      "title": "Words inside a method",
+      "text": "Additions to Luau inside function bodies: the `is` test, `match` with `case`, and the `replicate(field)` statement."
+    },
+    "order": {
+      "title": "Ordering words",
+      "text": "After the parameters of an `on` handler of a frame event, they order this class's handlers relative to another class's."
+    },
+    "annotations": {
+      "title": "Annotations",
+      "text": "Written with `@` on their own line or before a declaration. `@server` and `@client` give a class its side; `@ready` marks a field that is initialized in the ready phase."
+    },
+    "reservedPluginAnnotations": {
+      "title": "Annotations of the built-in plugins",
+      "text": "Reserved names: they work only when the plugin that owns them is listed in `plugins` in `mint.config`, and no plugin of your own may define them."
+    },
+    "luau": {
+      "title": "Luau keywords",
+      "text": "Luau's own keywords, listed here because the highlighters need them. Mint does not change their meaning."
+    }
+  },
+  "cli": {
+    "commands": {
+      "init": "Creates a project in `path` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. It stops without writing when one of those files already exists.",
+      "doctor": "Checks what a build and a check of this project need: the source directory, the Rojo project file, the definitions file, and the versions of luau-lsp and Rojo. It exits with 2 when something is missing or a tool has another version than the one Mint is pinned to.",
+      "check": "Builds the project, then runs luau-lsp on the generated Luau and reports what it finds at the `.mint` line and column. Needs luau-lsp and Rojo (Rojo provides the sourcemap).",
+      "build": "Compiles `src/` to `out/`. A build reports every independent error in one run, ordered by file and line, and writes nothing if there is any error.",
+      "schema": "Prints what the compiler knows about one file as JSON. See [mint schema](./schema).",
+      "map": "Takes a position in a generated file, as a traceback prints it, and prints the `.mint` file, line and column it came from.",
+      "lints": "Lists every lint with its level in this project and the setting that decided it. See [Lints](./lints).",
+      "explain": "Prints the catalog entry of a diagnostic code: what it means, how certain Mint is, and the fix or the possible causes. See the [error catalog](./errors).",
+      "lsp": "Starts the language server on standard input and output. Editors start it; see [Language server options](./lsp).",
+      "--version": "Prints the name and version."
+    },
+    "flags": {
+      "check": {
+        "--message-format": "`human` (the default) or `json`, for editors and scripts.",
+        "--deny-warnings": "Warnings make the command fail."
+      },
+      "build": {
+        "--target": "`roblox` (the default) or `lune`, which writes output that runs headlessly in Lune.",
+        "--mode": "`debug` or `release`; overrides `mode` in `mint.config` for this build.",
+        "--deny-warnings": "Warnings make the build fail.",
+        "--verbose": "Also prints the start-up layers of the project's Systems, per side.",
+        "--watch": "Keeps running and rebuilds when a source file changes."
+      },
+      "schema": {
+        "--stdin": "Reads the source text from standard input; the path still names the file.",
+        "--tolerant": "Answers for text that does not parse completely, as an editor has while you type."
+      },
+      "lints": {
+        "--message-format": "`human` (the default) or `json`."
+      },
+      "lsp": {
+        "--stdio": "Accepted for editors that always pass it; standard input and output are used either way."
+      }
+    }
+  },
+  "config": {
+    "src": "The directory of your `.mint` and `.luau` sources.",
+    "out": "The directory `mint build` writes. Its sub-directories `shared`, `server` and `client` are what Rojo syncs.",
+    "project": "The Rojo project file. Mint reads it to learn where each output side is placed in the game ([`MINT0602`](./errors#MINT0602) when it cannot).",
+    "cache": "The directory for Mint's cache and its `manifest.json`.",
+    "mode": "The build mode when `--mode` is not given. A debug build carries the checks and reports described in [Debugging](../guide/debugging); a release build carries none of them.",
+    "defaultSide": "The side of a class that has no `@server` or `@client`. With `none`, every class must say its side ([`MINT0905`](./errors#MINT0905)).",
+    "registry": "`eager` requires every class when the game starts; `lazy` requires a class the first time the registry is indexed with its name.",
+    "registryName": "The name of the generated registry module, one per side (`out/<side>/Classes.luau` by default).",
+    "bootstrap": "Whether Mint writes the scripts that start everything (`MintBootstrap.server.luau`, `MintBootstrap.client.luau`). With `false` you call the generated loader modules yourself; see [Lifecycle and ordering](../concepts/lifecycle).",
+    "clientWaitForChild": "Makes the `require` paths of client code use `:WaitForChild` chains. Off is the default that was run in Studio; with it on, the analyzer cannot resolve those paths statically.",
+    "useReadModifier": "Emits Luau's `read` property modifier on generated types. Leave it off: Roblox Studio's analyzer rejects it (`read keyword is illegal here`); only luau-lsp's new solver accepts it.",
+    "tagsStrict": "With `true`, a tag named in a `tags` or `tracked tags` header must be in the `tags` list below ([`MINT0731`](./errors#MINT0731)).",
+    "nativeScheduler": "Puts `--!native` on the generated Scheduler module only. See [Performance notes](../concepts/performance) for what was measured.",
+    "tags": "The project's known tag names, comma-separated. Used with `tagsStrict`.",
+    "startupWarnSeconds": "How long a start phase, or the start-up of one layer of Systems, may take before the runtime warns ([`MINT2109`](./errors#MINT2109), [`MINT2110`](./errors#MINT2110)).",
+    "shutdownTimeout": "The total time, in seconds, that the shutdown of all Systems may take on the server.",
+    "analyzer": "The luau-lsp program `mint check` and `mint lsp` run: a name on `PATH` or a path relative to the project.",
+    "analyzerFlags": "Luau flags passed on to `luau-lsp analyze`, comma-separated, for example `LuauSolverV2=true` for the new type solver.",
+    "typeStrict": "With `true`, luau-lsp checks every file that has no mode comment of its own in strict mode. It changes what is reported and nothing that is generated.",
+    "definitions": "The Roblox type definitions file given to luau-lsp. `mint init` copies one into the project.",
+    "plugins": "The plugins this project uses, comma-separated. See [Plugins](./plugins).",
+    "allowFakeVendor": "Accepted by the parser. No code of this version of the compiler reads it.",
+    "remoteBackend": "How `@remote` calls travel. `remoteevent` is the only backend; `buffer` is accepted and reports that it is not implemented.",
+    "remoteFolder": "The name of the folder in `ReplicatedStorage` that holds the remote instances.",
+    "remoteRate": "The rate limit of each remote, per player: this many calls per `remoteWindow`.",
+    "remoteWindow": "The length of the rate-limit window, in seconds.",
+    "remoteMaxString": "The longest string a remote parameter may carry when the parameter sets no bound of its own.",
+    "remoteMaxArray": "The longest array a remote parameter may carry when the parameter sets no bound of its own.",
+    "remoteTimeout": "How long, in seconds, a request waits for its answer before it returns `nil`.",
+    "replicationRate": "How often replicated fields are sent, in Hz. A class can override it with `@replicated(rate = n)`.",
+    "replicationSnapshotChunk": "How many objects one message of the join snapshot carries.",
+    "replicationMaxBatchValues": "A batch with more values than this is split into several messages.",
+    "replicationAudit": "Debug builds only: the seconds between passes that look for replicated fields changed without an instrumented write. `0` switches the audit off.",
+    "replicationReport": "Debug builds only: the seconds between replication traffic reports. `0` switches them off.",
+    "lints": "The lint preset: `relaxed`, `default` or `strict`. See [Lints](./lints)."
+  },
+  "plugins": {
+    "builtin": {
+      "input": "The client module `Input`: named actions bound to keys, buttons and touch buttons, with a signal per action. See the [Input guide](../guide/input).",
+      "component": "The annotation `@component(\"Tag\")` and the module `ComponentService`: an object is created for every Roblox instance that carries a CollectionService tag and destroyed when the tag or the instance goes away. See [Components and composition](../guide/components).",
+      "replication": "The annotations `@remote`, `@replicated` and `@bind`, and the module `Net`. See [Remotes](../guide/remotes), [Replicated fields](../guide/replicated-fields) and [Client views](../guide/views)."
+    },
+    "keys": {
+      "name": "Required. Must equal the directory name and be a valid identifier.",
+      "annotations": "Annotations the plugin defines, as `name:field`, `name:func` or `name:class`, comma-separated. The names of Mint's own annotations (`ready`, `server`, `client`, `remote`, `replicated`, `bind`) are refused.",
+      "provides": "Luau modules the plugin adds to the output, as `Name:shared|server|client:path`, with the path relative to the plugin directory.",
+      "adds.field": "Fields added to every annotated class, as `name:Type`.",
+      "hook.init": "A template file whose result is inserted into the constructor of an annotated class.",
+      "hook.ready": "A template file whose result is inserted into the ready phase of an annotated class.",
+      "hook.destroy": "A template file whose result is inserted into the destruction of an annotated class.",
+      "hook.epilogue": "A template file whose result is appended to the generated module of an annotated class.",
+      "templates": "Further template files of the plugin.",
+      "requires": "Other plugins this one needs."
+    },
+    "note": "The descriptor format is small and has changed between rounds of the project. Only the two descriptors above are covered by the tests of the gate; a plugin of your own is on its own. A plugin file may not exceed one megabyte."
+  },
+  "lsp": {
+    "options": {
+      "debounceMs": "`0` checks at once. Values above 10000 are read as 10000.",
+      "onChange": "The only value with an effect is `\"all\"`. Without it those lints appear after a save.",
+      "buildOnSave": "",
+      "luauLsp": "With `false`, the server reports Mint's own diagnostics only.",
+      "bodyCompletion": "",
+      "inlayHints": "With `false`, the capability is not announced.",
+      "rojo": "A name on `PATH` or a path.",
+      "trace": "Lines are appended to the file; with `stderr` each line starts with `mint lsp trace:`."
+    },
+    "note": "How to hand these options to a particular editor is in [Editor setup](../guide/editor)."
+  },
+  "schema": {
+    "sample": "examples/basic/src/server/ScoreManager.mint",
+    "keys": {
+      "schemaVersion": "The version of this format.",
+      "name": "The name the file is known by: its `className`, or the file name.",
+      "file": "The path as it was given.",
+      "side": "`shared`, `server` or `client`.",
+      "explicitSide": "Whether the file says its side with `@server` or `@client`, rather than taking the project's default.",
+      "parent": "The parent class; `Object` when the file has no `extends`.",
+      "className": "The declared class name.",
+      "tags": "The static tags of the `tags` header.",
+      "dynamicTags": "Whether the file has `dynamic tags`.",
+      "trackedTags": "The tags of the `tracked tags` header.",
+      "annotations": "Annotations on the class header.",
+      "annotationArgs": "The arguments of those annotations.",
+      "fields": "One entry per `var`: name, declared type, modifiers, annotations and line.",
+      "methods": "One entry per `func`: name, kind (`public`, `private`, `static` and so on), parameters with their types and defaults, return type, annotations and line.",
+      "signals": "One entry per `signal`.",
+      "ons": "One entry per `on` handler.",
+      "usesMaid": "Whether the file mentions `maid`."
+    },
+    "optionalKeys": {
+      "fileKind": "Present for a data file; `interface` for an interface file.",
+      "components": "The components named by `use`, with their positions.",
+      "implements": "The interfaces named by `implements`, with their positions.",
+      "ownedFields": "The `has` fields, with the methods they delegate.",
+      "requirements": "In a component: the `requires var` and `requires func` lines, what the host must provide."
+    }
+  }
+}

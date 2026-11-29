@@ -88,6 +88,9 @@ bash scripts/check-r8-arena.sh
 bash scripts/check-r9-arena-probe.sh
 bash scripts/check-r9-studio.sh
 if [[ -f extension/package.json ]]; then (cd extension && npm ci --ignore-scripts && npm test && npm run package); fi
+# The documentation site (site/): generators, snippets, locale rules, build,
+# built-HTML checks. About a minute; needs npm, which the extension step needs too.
+bash scripts/check-site.sh
 if [[ -f scripts/check-examples.sh ]]; then bash scripts/check-examples.sh; fi
 # The probe's synchronisation, including the negative control that proves a fixed
 # wait cannot pass the slow-client scenario. Cheap (Lune, fake clock) and the only

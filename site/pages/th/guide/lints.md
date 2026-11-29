@@ -1,0 +1,85 @@
+---
+translationOf: guide/lints.md
+sourceHash: b37917af3c05033d
+reviewed: false
+---
+
+# ความเข้มงวดและ lint
+
+Mint มีสิ่งที่ตรวจพบสองชนิด **ข้อผิดพลาด**คือกฎของภาษา และปิดไม่ได้ **lint** คือการตรวจที่โปรเจกต์ของคุณเลือกระดับได้ หน้านี้ว่าด้วยการเลือก
+
+## เริ่มแบบเข้มงวดหรือเริ่มแบบผ่อนคลาย {#start-strict-or-start-relaxed}
+
+สวิตช์สามตัวที่ไม่ขึ้นต่อกันกำหนดว่าจะตรวจมากแค่ไหน:
+
+| สวิตช์ | ใน `mint.config` | เปลี่ยนอะไร |
+|---|---|---|
+| ชุดค่าของ lint (preset) | `lints = relaxed`, `default` หรือ `strict` | ระดับของ lint ทุกตัว |
+| การตรวจ type | `typeStrict = true` | luau-lsp ตรวจทุกไฟล์ในโหมด strict รวมถึงไฟล์ที่ไม่มี `--!strict` |
+| ฝั่ง | `defaultSide = none` | ทุก class ต้องระบุ `@server`, `@client` หรือ `@shared` |
+
+เส้นทางที่สมเหตุสมผล: เริ่มต้นแบบต้นแบบด้วยค่าเริ่มต้น เปิด `typeStrict` เมื่อความผิดพลาดด้าน type ครั้งแรกทำให้คุณเสียเวลาไปทั้งค่ำ และใช้ `lints = strict` กับ `mint build --deny-warnings` เมื่อคุณตั้งค่า CI
+
+`typeStrict` เปลี่ยนสิ่งที่ถูกรายงาน และไม่เปลี่ยนสิ่งที่ถูกสร้าง ยังไม่เคยลองกับเกมเต็มรูปแบบ
+
+## ระดับ {#levels}
+
+| ระดับ | ผล |
+|---|---|
+| `allow` | ไม่รายงาน |
+| `warn` | รายงาน และการ build สำเร็จ |
+| `deny` | เป็นข้อผิดพลาด การ build ล้มเหลวและไม่เขียนอะไร |
+| `forbid` | เหมือน `deny` และไม่มีการตั้งค่าที่เจาะจงกว่ามาลดระดับได้ |
+
+## การตั้งระดับ {#setting-levels}
+
+```text
+lints = strict                -- a preset
+lint.network = deny           -- a whole category
+lint.yield-in-init = allow    -- one lint, by name or by code
+```
+
+บรรทัดที่เจาะจงกว่าชนะ: preset แล้วหมวด แล้ว lint `mint lints` พิมพ์ lint ทุกตัวพร้อมระดับในโปรเจกต์นี้ และบรรทัดที่เป็นตัวกำหนด
+
+preset เป็นไปตามความมั่นใจของ Mint `strict` ทำให้ lint ที่ Mint แน่ใจกลายเป็นข้อผิดพลาด ส่วน lint ที่อาจเป็นการเตือนผิดจะไม่ถูก preset ใดทำให้เป็นข้อผิดพลาด `relaxed` ปิด lint ที่อาจเตือนผิด
+
+## อนุญาตเฉพาะจุด {#allowing-one-place}
+
+```mint check id=allow
+--!strict
+className Loader
+service ReplicatedStorage
+
+var Model: Instance = nil :: any
+
+-- mint:allow(yield-in-init, "the model must exist before the object does")
+func _init()
+    Model = ReplicatedStorage:WaitForChild("Model")
+end
+```
+
+เหตุผลในเครื่องหมายคำพูดเป็นสิ่งที่ต้องมี คอมเมนต์ท้ายบรรทัดครอบคลุมบรรทัดนั้น ถ้าอยู่ในบรรทัดของตัวเองจะครอบคลุมบรรทัดถัดไป และครอบคลุมทั้งฟังก์ชันเมื่อบรรทัดนั้นเป็นจุดเริ่มของฟังก์ชัน
+
+## lint ฝั่ง runtime {#runtime-lints}
+
+lint บางตัวคอมไพเลอร์ตัดสินไม่ได้ runtime เป็นผู้ตรวจพบขณะเกมทำงาน ใน debug build สำหรับ lint เหล่านั้น ระดับมีความหมายดังนี้:
+
+| ระดับ | ใน debug build |
+|---|---|
+| `allow` | ไม่พิมพ์อะไร |
+| `warn` | หนึ่งบรรทัดในหน้าต่าง Output: `[MINT21xx] message` |
+| `deny` | ข้อความเดียวกันถูกโยนเป็นข้อผิดพลาด ณ จุดที่ Mint ตรวจพบ |
+
+release build ไม่อ่านระดับเหล่านี้ `mint:allow` แบบ inline ระบุ lint ฝั่ง runtime ไม่ได้ เพราะไม่มีบรรทัดของซอร์สให้มันครอบคลุม
+
+[ข้อมูลอ้างอิงของ lint](../reference/lints) มีรายการ lint ทุกตัวพร้อมหมวด ค่าเริ่มต้น และระดับความแน่นอน
+
+## สิ่งที่ต้องระวัง {#watch-for}
+
+- **lint ที่เป็น `allow` ไม่ได้แปลว่าปัญหาหายไป** ควรใช้รูปแบบ inline ที่มีเหตุผล มากกว่าการปิด lint ทั้งโปรเจกต์
+- **คำเตือนของ luau-lsp ไม่ใช่ lint ของ Mint** มันมีชื่อแบบ `Luau.*` และควบคุมด้วยวิธีของ luau-lsp เอง กับ `--!strict` / `--!nonstrict` ในบรรทัดที่ 1
+- **`mint check --deny-warnings` ล้มเหลวในโปรเจกต์ใหม่** มันจบด้วยรหัส 1 เพราะคำเตือน 15 รายการที่ทราบอยู่แล้วในไลบรารี signal ที่นำมาใช้ (วัดกับโปรเจกต์ `mint init` ใหม่) และเวอร์ชันนี้ไม่มีสวิตช์สำหรับละเว้นคำเตือนเหล่านั้น สำหรับ CI คำสั่ง `mint build --deny-warnings` ตรวจ lint ของ Mint เอง และผ่านในโปรเจกต์ใหม่ ให้รัน `mint check` โดยไม่มี flag นี้ควบคู่กัน แล้วอ่านข้อผิดพลาดของมัน
+
+## ตรวจสอบแล้ว {#verified}
+
+ระดับ preset และคอมเมนต์แบบ inline ถูกครอบคลุมด้วยการทดสอบของชุดตรวจ ในบรรดา lint ฝั่ง runtime มีสองตัวที่เคยเห็นใน Roblox Studio (`use-after-destroy` ที่ระดับ `warn` และ `double-destroy-pooled` ที่ระดับ `deny`) ตัวอื่นเคยรันเฉพาะใน Lune ดู[สถานะการตรวจสอบ](../project/verification#lints)

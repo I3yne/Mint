@@ -1,0 +1,72 @@
+# Deploys the documentation site (site/) to GitHub Pages.
+#
+# Shape, permissions and concurrency follow VitePress's deployment guide
+# (docs/en/guide/deploy.md at tag v1.6.4, "GitHub Pages"); see docs/PROGRESS.md,
+# "DS M0 spike note". Differences from the guide, each on purpose:
+#   - the project is in site/, so npm runs there and the artifact is
+#     site/.vitepress/dist;
+#   - actions are named by commit, with the tag in a comment (D170);
+#   - both jobs run only when the repository variable MINT_PAGES is `enabled`.
+#     Until the owner has switched Pages on (docs/SITE_TODO.md), a push to main
+#     skips them instead of failing.
+#
+# The checks of the site (generators, snippets, locale, links) run in ci.yml,
+# job "Docs site", on every pull request and on main. This workflow only builds
+# and publishes; it needs Node and nothing else.
+name: Deploy docs site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a running deployment is not cancelled.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    if: ${{ vars.MINT_PAGES == 'enabled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Full history: the site shows each page's last change (lastUpdated).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Install dependencies
+        working-directory: site
+        run: npm ci
+      - name: Build with VitePress
+        working-directory: site
+        run: npm run build
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site/.vitepress/dist
+
+  deploy:
+    name: Deploy
+    if: ${{ vars.MINT_PAGES == 'enabled' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
