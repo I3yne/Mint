@@ -1,7 +1,7 @@
 # Round 10 — fixes found while writing the docs
 
 **Branch:** `arena/e5520c7a-mint-extension` (new for this round; branched from `main` @ `c81a689`, the remote tip and the merge commit of pull request 13, parents `a29ecd5` and `93624b1`).
-**Resume point:** Round 10 in progress. M0 and M1.1 done. Next step: M1.2 (docs/LANGUAGE.md: built-ins sentence from builtins.rs; config keys missing there).
+**Resume point:** Round 10 in progress. M0 and M1 done (check-examples for the combat comment runs with the M2 tests). Next step: M2.1 (decision on known vendored diagnostics, then check.rs).
 
 Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) at the end. `vendor/` and `docs/STUDIO_TODO.md` are not touched. Do not merge.
 
@@ -13,10 +13,10 @@ Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` sec
 
 ## R10 M1 Documentation and comments (no behaviour change)
 - [x] M1.1 `README.md` first example compiles as shown; checked by `site_snippets.py`; a mutation in the self-test.
-- [ ] M1.2 `docs/LANGUAGE.md`: built-ins sentence from `builtins.rs`; missing config keys from the config reader.
-- [ ] M1.3 `docs/REPLICATION_R2.md`: ready handshake from `onReady`/`sendReady`; the Studio paragraph from the records.
-- [ ] M1.4 `examples/combat/src/server/Enemy.mint` comment; snapshots if they change.
-- [ ] M1.5 Site pages and `site/data` texts that quote them; generators and checks pass; Thai pages re-translated or left stale, page by page.
+- [x] M1.2 `docs/LANGUAGE.md`: built-ins sentence from `builtins.rs`; missing config keys from the config reader.
+- [x] M1.3 `docs/REPLICATION_R2.md`: ready handshake from `onReady`/`sendReady`; the Studio paragraph from the records.
+- [x] M1.4 `examples/combat/src/server/Enemy.mint` comment; snapshots if they change.
+- [x] M1.5 Site pages and `site/data` texts that quote them; generators and checks pass; Thai pages re-translated or left stale, page by page.
 
 ## R10 M2 `mint check --deny-warnings` on a fresh project
 - [ ] M2.1 Decision from the code (recorded in `docs/DECISIONS.md`).
@@ -76,6 +76,15 @@ So the file is not cosmetic: it is the switch that makes a `mint init` project s
 - Item 5: `site/pages/guide/lints.md` lines 15 and 75, `site/pages/project/limits.md` line 48, `site/pages/start/layout.md` line 65, `site/pages/start/first-project.md` lines 144 to 147, `site/pages/start/troubleshooting.md` line 21; `scripts/check-r9-studio.sh` line 48 (filters the vendored text out; still right when the text is absent).
 - Item 6: `site/pages/start/layout.md`, `site/pages/start/first-project.md`, `docs/LANGUAGE.md` line 442, `README.md` line 92.
 - Generated files and their checks: `python3 scripts/site_gen.py --check`, `python3 scripts/site_snippets.py --check`, `python3 scripts/site_firstrun.py`, `python3 scripts/site_i18n.py --check`, `python3 scripts/gen-errors.py --check`, `MINT_BLESS=1 cargo test -p mint-cli lints_document` (for `docs/LINTS.md`).
+
+### R10 M1 note (documents and comments; no file under `crates/` or `runtime/` changed)
+
+- **M1.1 `README.md`.** The example is now `className Hero` without a parent, with `self:Destroy()`; it builds without a warning. Its fence is ```` ```mint check ````, and `scripts/site_snippets.py` compiles the code blocks of `README.md` by the rules of the site's pages (`EXTRA` in that script): 71 `check` blocks instead of 70. Self-test: two mutations (the bare `Destroy()` again; the fence without its mode), both fail with `README.md:9`. `extends Actor` is gone because a parent needs a second file and the example is one file.
+- **M1.2 `docs/LANGUAGE.md`.** Built-ins from `builtins.rs`: `Timer`, `Spring`, `TweenHelper` and plugin modules are the only importable names; `TableUtil` is not (`MINT0320`). Config keys that the document did not name: three, not six as the docs-site round said (`defaultSide`, `registryName`, `allowFakeVendor`), each from `crates/mint-core/src/config.rs`.
+- **M1.3 `docs/REPLICATION_R2.md`.** The security statement now says what `onReady` does (idempotent, no counter, no window; not rate-limited by the server) and who keeps the interval (`sendReady`, client code). **Found while reading:** section 5 and the site's `concepts/replication` said the client repeats "until the first batch arrives"; `sendReady` sends all ten whether or not anything arrived. Both corrected. The "no Mint output has ever run in Roblox" paragraph is replaced by what `docs/STUDIO_TODO.md` records (session A of 2026-11-04, the Round 3 sitting of 2026-11-16, and what was never run).
+- **M1.4 `examples/combat/src/server/Enemy.mint`.** The comment now says that `table.insert` on a replicated field is marked by the compiler and that the `replicate(loot)` after it is redundant. Proof, release build: `do __rmark(self, 3) end; table.insert(self.loot, item)` followed by a second `do __rmark(self, 3) end`. The code is unchanged and the comment kept its three lines, so no line moved; no snapshot contains the old text (searched the tree).
+- **M1.5 Site.** `site/data/runtime-api.json` (TableUtil text; `reference/runtime/tableutil` regenerated), `guide/timers`, `concepts/replication`. Thai: `th/guide/timers` and `th/concepts/replication` were **re-translated in the changed sentence and re-stamped** (no page shows the "may be out of date" banner). `examples/combat` on the site already described the redundant call correctly and is unchanged.
+- Checks: `site_gen.py --check` 28 pages current; `site_snippets.py --check` ok; `site_i18n.py --check` 43 unreviewed, 0 stale; `site_check.py --sources` ok; self-test subset "README example" 2 of 2.
 
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
