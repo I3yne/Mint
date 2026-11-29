@@ -28,7 +28,7 @@ Without `mint`, highlighting, outline, brackets and indentation still work. With
 The extension is not in Zed's extension registry. Install it from a clone of this repository.
 
 ```fish
-cd ~/Mint-Extension            # your clone
+cd ~/Mint            # your clone
 git pull
 cargo install --path crates/mint-cli --locked
 python3 scripts/zed_check.py local-grammar
@@ -36,7 +36,7 @@ python3 scripts/zed_check.py local-grammar
 
 Then in Zed: open the command palette, run `zed: install dev extension`, and choose the `zed` directory of the clone.
 
-What the last command above is for: `zed/extension.toml` tells Zed to fetch the grammar from `https://github.com/I3yne/Mint-Extension`. That repository is private, so the fetch works only if the `git` that Zed runs can log in to GitHub over HTTPS. `local-grammar` changes that one line to point at your clone (`file://...`), which needs no login. It is a local change: undo it with `python3 scripts/zed_check.py remote-grammar` before you commit anything. The checks refuse a committed `file://` address.
+What the last command above is for: `zed/extension.toml` tells Zed to fetch the grammar from `https://github.com/I3yne/Mint`. That repository is private, so the fetch works only if the `git` that Zed runs can log in to GitHub over HTTPS. `local-grammar` changes that one line to point at your clone (`file://...`), which needs no login. It is a local change: undo it with `python3 scripts/zed_check.py remote-grammar` before you commit anything. The checks refuse a committed `file://` address.
 
 Zed then does three things, and each can fail on its own:
 
@@ -304,7 +304,7 @@ The file `~/mint-zed-expect.txt` made in the setup holds what `mint lsp` reports
 ### Setup
 
 ```fish
-cd ~/Mint-Extension            # your clone
+cd ~/Mint            # your clone
 git pull
 cargo install --path crates/mint-cli --locked
 python3 scripts/zed_check.py local-grammar
@@ -315,9 +315,9 @@ zed --foreground ~/mint-zed-sitting 2>&1 | tee ~/mint-zed.log
 
 (`zeditor` instead of `zed` where the command has that name.)
 
-`prepare` copies `examples/combat` to `~/mint-zed-sitting`, points it at your `luau-lsp`, builds it, and puts the extra files in `~/mint-zed-sitting/sitting/`. `expect` takes two to three minutes and works on a private copy of the project, so it changes nothing in `~/mint-zed-sitting`; it prints its steps to the terminal while the answers go to the file. Every command that changes the project ends with its state (the analyzer, the files in `src/shared`, the trace), and `python3 scripts/zed-sitting.py status` prints it at any time. The last command keeps that terminal busy; use a second terminal for the commands below, started with `cd ~/Mint-Extension`.
+`prepare` copies `examples/combat` to `~/mint-zed-sitting`, points it at your `luau-lsp`, builds it, and puts the extra files in `~/mint-zed-sitting/sitting/`. `expect` takes two to three minutes and works on a private copy of the project, so it changes nothing in `~/mint-zed-sitting`; it prints its steps to the terminal while the answers go to the file. Every command that changes the project ends with its state (the analyzer, the files in `src/shared`, the trace), and `python3 scripts/zed-sitting.py status` prints it at any time. The last command keeps that terminal busy; use a second terminal for the commands below, started with `cd ~/Mint`.
 
-In Zed: `zed: install dev extension`, choose `~/Mint-Extension/zed`.
+In Zed: `zed: install dev extension`, choose `~/Mint/zed`.
 
 ### Items
 
@@ -485,7 +485,7 @@ Items added in Round 8: snippets, completion, signature help, inlay hints, and o
 ### Round 8 setup
 
 ```fish
-cd ~/Mint-Extension            # your clone
+cd ~/Mint            # your clone
 git pull
 cargo install --path crates/mint-cli --locked
 python3 scripts/zed_check.py local-grammar
@@ -497,9 +497,9 @@ python3 scripts/zed-sitting.py trace on
 zeditor --foreground ~/mint-zed-sitting 2>&1 | tee ~/mint-zed.log
 ```
 
-`expect` takes two to three minutes; its steps are printed to the terminal while the answers go to the file. It works on a private copy of the project and changes nothing in `~/mint-zed-sitting`, so it can run at any point, also while Zed has the project open, and it can be interrupted. If the server it starts does not fall silent within 90 seconds after a step, it stops with a message that names the step and the last messages it got. `add Round8` copies `Trainee.mint`, `Mentor.mint` and `Stamina.mint` into `src/shared` and builds. The last command keeps that terminal busy; use a second terminal, started with `cd ~/Mint-Extension`, for the commands below.
+`expect` takes two to three minutes; its steps are printed to the terminal while the answers go to the file. It works on a private copy of the project and changes nothing in `~/mint-zed-sitting`, so it can run at any point, also while Zed has the project open, and it can be interrupted. If the server it starts does not fall silent within 90 seconds after a step, it stops with a message that names the step and the last messages it got. `add Round8` copies `Trainee.mint`, `Mentor.mint` and `Stamina.mint` into `src/shared` and builds. The last command keeps that terminal busy; use a second terminal, started with `cd ~/Mint`, for the commands below.
 
-In Zed: rebuild the dev extension (`zed: install dev extension` and choose `~/Mint-Extension/zed` again, or the "Rebuild" button on the extensions page). New files in `zed/` take effect only after that.
+In Zed: rebuild the dev extension (`zed: install dev extension` and choose `~/Mint/zed` again, or the "Rebuild" button on the extensions page). New files in `zed/` take effect only after that.
 
 Z12 to Z17 use `src/shared/Trainee.mint`:
 

@@ -31,7 +31,7 @@ Without luau-lsp, Mint's own diagnostics, the outline and go-to-definition acros
 The extension is not in Zed's extension registry. It is installed from a clone of the repository, and Zed compiles it, so you also need Rust installed with rustup.
 
 ```sh
-cd Mint-Extension
+cd Mint
 cargo install --path crates/mint-cli --locked
 python3 scripts/zed_check.py local-grammar
 ```

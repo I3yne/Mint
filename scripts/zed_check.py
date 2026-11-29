@@ -825,7 +825,7 @@ CONFIG_KEYS = {"name", "grammar", "path_suffixes", "first_line_pattern", "modeli
                "autoclose_before", "code_fence_block_name", "collapsed_placeholder", "rewrap_prefixes",
                "scope_opt_in_language_servers", "prettier_parser_name", "hidden", "debuggers"}
 BRACKET_KEYS = {"start", "end", "close", "newline", "not_in", "surround"}
-REPOSITORY_URL = "https://github.com/I3yne/Mint-Extension"
+REPOSITORY_URL = "https://github.com/I3yne/Mint"
 # Lines after which the next line is indented, and lines after which it is not.
 INDENT_AFTER = ["func Open()", "private func Reset()", "static func Count(): number", "override func Tick(dt: number)",
                 "on Heartbeat(dt: number) after Physics", "enum DoorState", "struct DamageRecord", "interface Damageable",

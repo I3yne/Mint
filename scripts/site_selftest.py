@@ -255,10 +255,10 @@ def cases() -> list[tuple[str, str, str, object]]:
         edit(first_html(root, "index.html"), "</head>", '<script src="https://cdn.example.com/a.js"></script></head>')
 
     def built_link(root):
-        edit(first_html(root, "index.html"), "</body>", '<a href="/Mint-Extension/no-such-page">x</a></body>')
+        edit(first_html(root, "index.html"), "</body>", '<a href="/Mint/no-such-page">x</a></body>')
 
     def built_anchor(root):
-        edit(first_html(root, "index.html"), "</body>", '<a href="/Mint-Extension/reference/cli#no-such-anchor">x</a></body>')
+        edit(first_html(root, "index.html"), "</body>", '<a href="/Mint/reference/cli#no-such-anchor">x</a></body>')
 
     def built_thai_missing(root):
         shutil.rmtree(first_html(root, "th/guide"))

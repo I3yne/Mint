@@ -37,7 +37,7 @@ Mint มี language server คือ `mint lsp` ซึ่งใช้ได้�
 extension นี้ไม่ได้อยู่ในทะเบียน extension ของ Zed ต้องติดตั้งจาก repository ที่ clone มา และ Zed เป็นผู้คอมไพล์ คุณจึงต้องมี Rust ที่ติดตั้งด้วย rustup ด้วย
 
 ```sh
-cd Mint-Extension
+cd Mint
 cargo install --path crates/mint-cli --locked
 python3 scripts/zed_check.py local-grammar
 ```

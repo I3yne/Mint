@@ -41,7 +41,7 @@ from urllib.parse import unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from site_lib import PAGES, ROOT, SITE, load_json, parse_blocks  # noqa: E402
 
-BASE = "/Mint-Extension/"
+BASE = "/Mint/"
 MAX_PAGE_BYTES = 1_500_000
 MARKERS = re.compile(r"\b(TODO|TBD|FIXME|XXX)\b|coming soon|lorem ipsum", re.I)
 OVERCLAIMS = [

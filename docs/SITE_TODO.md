@@ -21,7 +21,7 @@ Until then **the CI job "Docs site" has never run on GitHub**. What stands in fo
 - [ ] Settings > Pages > Build and deployment > Source: **GitHub Actions**.
 - [ ] Settings > Secrets and variables > Actions > Variables: add `MINT_PAGES` with the value `enabled`.
 - [ ] Merge the pull request, or run the workflow "Deploy docs site" by hand (Actions > Deploy docs site > Run workflow).
-- [ ] Open `https://i3yne.github.io/Mint-Extension/` and `https://i3yne.github.io/Mint-Extension/th/`.
+- [ ] Open `https://i3yne.github.io/Mint/` and `https://i3yne.github.io/Mint/th/`.
 
 In fish, with `gh`:
 

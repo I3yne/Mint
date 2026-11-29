@@ -13,9 +13,9 @@ const repo = resolve(site, '..')
 const pages = resolve(site, 'pages')
 const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
 
-// Owner and repository as `git remote -v` prints them (I3yne/Mint-Extension).
-const repository = 'https://github.com/I3yne/Mint-Extension'
-const base = '/Mint-Extension/'
+// Owner and repository as `git remote -v` prints them (I3yne/Mint).
+const repository = 'https://github.com/I3yne/Mint'
+const base = '/Mint/'
 
 // One grammar: the TextMate grammar of the VS Code extension, generated from
 // data/keywords.json and checked by scripts/gen-extension-grammar.py.

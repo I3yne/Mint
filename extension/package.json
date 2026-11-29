@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/I3yne/Mint-Extension"
+    "url": "https://github.com/I3yne/Mint"
   },
   "engines": {
     "vscode": "^1.95.0",

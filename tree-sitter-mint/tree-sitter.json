@@ -14,7 +14,7 @@
     "license": "MIT",
     "description": "Mint grammar for tree-sitter (Luau plus class declarations)",
     "links": {
-      "repository": "https://github.com/I3yne/Mint-Extension"
+      "repository": "https://github.com/I3yne/Mint"
     }
   }
 }

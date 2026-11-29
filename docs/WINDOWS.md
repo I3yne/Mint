@@ -7,7 +7,7 @@ are **not** verified on Windows. From a Git checkout, install a supported Rust t
 with [rustup](https://rustup.rs/), then install the CLI:
 
 ```powershell
-cd C:\path\to\Mint-Extension
+cd C:\path\to\Mint
 cargo install --path crates/mint-cli --locked
 mint --version
 mint doctor examples/combat

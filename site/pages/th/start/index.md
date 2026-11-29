@@ -30,8 +30,8 @@ Mint เป็นโปรแกรมบรรทัดคำสั่งตั
 2. ดาวน์โหลด repository แล้วติดตั้งโปรแกรม:
 
 ```sh
-git clone https://github.com/I3yne/Mint-Extension
-cd Mint-Extension
+git clone https://github.com/I3yne/Mint
+cd Mint
 cargo install --path crates/mint-cli --locked
 mint --version
 ```

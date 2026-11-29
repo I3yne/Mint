@@ -24,8 +24,8 @@ There are no prebuilt binaries and no installer. You build `mint` from the sourc
 2. Get the repository and install the program:
 
 ```sh
-git clone https://github.com/I3yne/Mint-Extension
-cd Mint-Extension
+git clone https://github.com/I3yne/Mint
+cd Mint
 cargo install --path crates/mint-cli --locked
 mint --version
 ```
