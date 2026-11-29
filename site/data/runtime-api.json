@@ -1,0 +1,283 @@
+{
+  "note": "Hand-written descriptions of the runtime modules. scripts/site_gen.py reads the exports and signatures from the Luau sources and fails when a module or an export has no entry here, when an entry names something that does not exist, and when `byName` differs from what a probe build shows. `symbols` are documented one by one; `internal` are listed with their signatures only.",
+  "modules": {
+    "Timer": {
+      "byName": true,
+      "summary": "Timers that share one Heartbeat connection.",
+      "text": "Mint imports `Timer` when a `.mint` file names it. A timer fires on the first frame at or after its delay, never before it; deadlines are measured with `os.clock`, so a slow frame delays a callback and never makes it early. A repeating callback runs at most once per frame. Both functions return a handle with `Cancel()` and `Destroy()`.",
+      "symbols": {
+        "after": "Calls `callback` once, `seconds` from now. Returns a handle; `handle:Cancel()` stops it.",
+        "every": "Calls `callback` every `seconds`, until the handle is cancelled."
+      },
+      "internal": [
+        "setTrace"
+      ]
+    },
+    "Spring": {
+      "byName": true,
+      "summary": "A damped spring for numbers, `Vector2` and `Vector3`.",
+      "text": "Mint imports `Spring` when a `.mint` file names it. A spring has `Position`, `Target`, `Velocity`, `Stiffness` and `Damping`; set `Target` and call `spring:Step(dt)` every frame, which returns the new position. Long frames are integrated in smaller steps.",
+      "symbols": {
+        "new": "A spring at rest at `initial`. `stiffness` must be positive and `damping` not negative; other values are an error.",
+        "critical": "A spring with the damping that reaches the target without overshoot: `2 * math.sqrt(stiffness)`."
+      },
+      "internal": []
+    },
+    "TweenHelper": {
+      "byName": true,
+      "summary": "One function that creates and plays a tween.",
+      "text": "Mint imports `TweenHelper` when a `.mint` file names it.",
+      "symbols": {
+        "play": "Creates a tween with `TweenService`, plays it and returns it. With a `maid`, the tween is cancelled when the maid is cleaned, for instance when the object is destroyed."
+      },
+      "internal": []
+    },
+    "TableUtil": {
+      "byName": false,
+      "summary": "Table helpers: clone, merge, freeze, deep clone, deep freeze.",
+      "text": "**Not reachable by name from a `.mint` file in this version.** `docs/LANGUAGE.md` says Mint imports `TableUtil` when it is referenced; a build of a file that names it reports `MINT0320` (unknown name). The module exists and the compiler ships it, so it is listed here; use `table.clone` and `table.freeze` directly until this is settled.",
+      "symbols": {
+        "clone": "A shallow copy (`table.clone`).",
+        "merge": "A shallow copy of `left` with the keys of `right` written over it.",
+        "freeze": "`table.freeze` on the table; returns it.",
+        "deepFreeze": "Freezes the table and every table reachable from it, keys included. Safe on cycles.",
+        "deepClone": "Copies the table and every table reachable from it. Cycles and shared tables keep their shape."
+      },
+      "internal": []
+    },
+    "Object": {
+      "byName": true,
+      "summary": "The root class: every Mint class without `extends` extends `Object`.",
+      "text": "You do not call this module; you call these on your objects. `Class.is` and `Class.cast` are generated for every class with the same meaning.",
+      "symbols": {
+        "Destroy": "Destroys the object: runs `_destroy`, disconnects its handlers and cleans its maid. Call it on every object you create; a second call does nothing.",
+        "HasTag": "Whether the object has the tag (`self:HasTag(\"Burning\")`).",
+        "AddTag": "Adds a tag. The class needs the `dynamic tags` header ([`MINT0730`](../errors#MINT0730)).",
+        "RemoveTag": "Removes a tag. The class needs the `dynamic tags` header.",
+        "is": "Whether `value` is an object of this class or of a class that extends it. In a method body, `value is Class` is the same test.",
+        "cast": "`value` when it is an object of this class, otherwise `nil`."
+      },
+      "internal": [
+        "__index",
+        "_init",
+        "_ready",
+        "_destroy",
+        "__methods"
+      ]
+    },
+    "Mint": {
+      "byName": true,
+      "summary": "The start-up sequence, tracked tags and the leak report.",
+      "text": "Mint imports the module when a `.mint` file names `Mint`. Besides the functions below, the table has the field `Mint.started` (a boolean) and the signal `Mint.Started`, which fires once when start-up has finished.",
+      "symbols": {
+        "getTagged": "The live objects that carry a tag named in a `tracked tags` header.",
+        "onStarted": "Calls `callback` when start-up has finished, or at once (in a new thread) when it already has.",
+        "waitForRoot": "Waits at most `timeout` seconds for a child called `name` of `service`; returns whether it appeared. For your own scripts that need a bounded wait.",
+        "leakReport": "Debug builds: the objects that were created and never destroyed, each with its class and the traceback of its creation. See [Debugging](../../guide/debugging)."
+      },
+      "internal": [
+        "trackObject",
+        "setLeakReporter",
+        "addLeakReporter",
+        "class",
+        "implement",
+        "use",
+        "componentFields",
+        "componentSignals",
+        "componentInit",
+        "componentReady",
+        "componentDestroy",
+        "componentSchedule",
+        "componentJoin",
+        "componentPhases",
+        "componentDestroyAll",
+        "configure",
+        "registerPhase",
+        "shutdownHandler",
+        "setStartupTrace",
+        "runSystemLayers",
+        "runSystemShutdown",
+        "setSystemLayers",
+        "runPhases"
+      ]
+    },
+    "Signal": {
+      "byName": false,
+      "summary": "The signal type behind `signal` declarations.",
+      "text": "A thin wrapper around the vendored SignalPlus library (see [Third-party notices](../../project/license)). You do not name this module: declare `signal Changed(value: number)` and use `Changed:Fire(value)` and `object.Changed:Connect(callback)`.",
+      "empty": "The module returns `{ new = new }` in one expression: `Signal.new()` makes a signal. It exports the type `Signal`.",
+      "symbols": {},
+      "internal": []
+    },
+    "Maid": {
+      "byName": false,
+      "summary": "The cleanup container behind `maid`.",
+      "text": "The vendored Trove library under another name (see [Third-party notices](../../project/license)). You do not name this module: inside a class, `maid` is available when the file mentions it, and `maid:Add(task)` registers something to clean when the object is destroyed.",
+      "empty": "The module returns the vendored table unchanged and exports the type `Maid`.",
+      "symbols": {},
+      "internal": []
+    },
+    "Pool": {
+      "byName": false,
+      "summary": "The free list behind the `pooled` header.",
+      "text": "Used by the generated code of a class with `pooled`. An empty pool still makes a new table: the number is how many to create ahead, not a limit.",
+      "symbols": {},
+      "internal": [
+        "new"
+      ]
+    },
+    "Services": {
+      "byName": false,
+      "summary": "One place where the runtime asks for Roblox services, so that tests can supply stand-ins.",
+      "text": "The runtime modules call `Services.get(\"RunService\")` instead of `game:GetService`. The headless tests of the project use `set` and `reset`.",
+      "symbols": {},
+      "internal": [
+        "get",
+        "set",
+        "reset"
+      ]
+    },
+    "Scheduler": {
+      "byName": false,
+      "summary": "Runs `on Heartbeat`, `on RenderStepped` and the other frame handlers in batches, in the configured order.",
+      "text": "See [Lifecycle and ordering](../../concepts/lifecycle) for what it does.",
+      "symbols": {},
+      "internal": [
+        "leakReport",
+        "configure",
+        "register",
+        "registerStatic",
+        "remove",
+        "removeAll",
+        "add"
+      ]
+    },
+    "Explain": {
+      "byName": false,
+      "summary": "Debug builds only: turns a runtime error into a report with the `.mint` line and the possible causes, and applies the levels of runtime lints.",
+      "text": "A release build does not contain this module. See [Debugging](../../guide/debugging).",
+      "symbols": {},
+      "internal": [
+        "register",
+        "parse",
+        "classify",
+        "causes",
+        "where",
+        "render",
+        "report",
+        "caught",
+        "level",
+        "lint",
+        "setLevel",
+        "reset"
+      ]
+    },
+    "Replication": {
+      "byName": false,
+      "summary": "Replicated fields: sends changed values from the server and applies them on clients.",
+      "text": "Needs the `replication` plugin. The generated code and the bootstrap drive it; a `.mint` file cannot name it. The functions below are the ones the project's own probes and measurements call, from Luau, to look at what happened. See [Replicated fields](../../guide/replicated-fields).",
+      "symbols": {
+        "stats": "Counters of this side: objects, batches, operations, values, dropped messages, audits, desyncs and, on the server, players tracked and still syncing.",
+        "report": "The traffic report of the current measurement window, as a table.",
+        "resetReport": "Starts a new measurement window. Live objects and traffic are not touched.",
+        "issues": "The last few problems this side logged, newest last, as strings.",
+        "flush": "Sends what is pending now instead of at the next scheduled time. For tests and administration."
+      },
+      "internal": [
+        "mark",
+        "describe",
+        "signals",
+        "changed",
+        "register",
+        "registerSingleton",
+        "unregister",
+        "step",
+        "takeFlushWindow",
+        "start",
+        "apply",
+        "sendReady",
+        "getById",
+        "idOf",
+        "singleton",
+        "getAll",
+        "count",
+        "onEach",
+        "added",
+        "removed",
+        "reset",
+        "setDebug",
+        "isDebug",
+        "setFolderName",
+        "audit"
+      ]
+    },
+    "Binding": {
+      "byName": false,
+      "summary": "Client views: creates an object of a `@bind` class for every replica and destroys it when the replica goes.",
+      "text": "Needs the `replication` plugin. See [Client views](../../guide/views).",
+      "symbols": {},
+      "internal": [
+        "register",
+        "start",
+        "liveViews",
+        "leakReport"
+      ]
+    },
+    "Net": {
+      "byName": true,
+      "plugin": "replication",
+      "summary": "The transport of `@remote` functions: remote instances, validation, rate limits, error isolation.",
+      "text": "You call remotes through the generated facade (`Shop.Buy(...)`), not through this module. What is yours to use is the violation signal and the two reports.",
+      "symbols": {
+        "Violation": "A signal: `Net.Violation:Connect(function(player, remote, reason) end)`. Fires on the server when a call is rejected (rate limit, invalid arguments). Mint never kicks or bans; the game decides.",
+        "stats": "Per remote: `calls`, `rejected`, `errors`.",
+        "dump": "A sorted text report of every registered remote with its rate, timeout and counters, to paste into a bug report."
+      },
+      "internal": [
+        "setDebug",
+        "isDebug",
+        "setFolderName",
+        "declare",
+        "handle",
+        "fireServer",
+        "invokeServer",
+        "fireClient",
+        "fireAllClients",
+        "fireAllExcept",
+        "reset"
+      ]
+    },
+    "Input": {
+      "byName": true,
+      "plugin": "input",
+      "side": "client",
+      "summary": "Named input actions on the client.",
+      "text": "Bind an action to keys, mouse buttons or gamepad buttons, then handle it with `on Input.Attack(pressed: boolean)`. The signal fires `true` once per press and `false` once per press that ends; binding by itself fires nothing. See the [Input guide](../../guide/input).",
+      "symbols": {
+        "bind": "Binds the action `name` to a list of `Enum.KeyCode` or `Enum.UserInputType` values; with `touchButton`, a touch button is created too.",
+        "rebind": "Replaces the inputs of an action. If the action is pressed, one release is fired first.",
+        "unbind": "Removes an action. If it is pressed, one release is fired first.",
+        "getBindings": "The inputs an action is bound to.",
+        "touchButton": "The touch button of an action, if it has one.",
+        "keyLabel": "A short text for a key, for button hints.",
+        "clear": "Removes every action."
+      },
+      "internal": [
+        "setTrace"
+      ]
+    },
+    "ComponentService": {
+      "byName": true,
+      "plugin": "component",
+      "summary": "Creates an object for every Roblox instance that carries a tag, for classes with `@component(\"Tag\")`.",
+      "text": "See [Components and composition](../../guide/components).",
+      "symbols": {
+        "get": "The object of `class` that belongs to `instance`, or `nil`."
+      },
+      "internal": [
+        "register",
+        "stop"
+      ]
+    }
+  }
+}

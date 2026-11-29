@@ -46,7 +46,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from site_lib import PAGES, ROOT, Block, english_pages, find_mint, parse_blocks, rel, replace_block_body, run  # noqa: E402
+from site_lib import PAGES, ROOT, Block, english_pages, find_mint, parse_blocks, rel, replace_block_body, run, split_front_matter  # noqa: E402
 
 MINT_MODES = ("check", "fragment", "error", "no-check", "file")
 LUAU_MODES = ("generated", "generated-file", "file", "hand")
@@ -368,7 +368,9 @@ def main() -> int:
     elif args.root:
         paths = sorted(Path(args.root).resolve().rglob("*.md"))
     else:
-        paths = english_pages()
+        # Generated pages are proved by `site_gen.py --check` (they equal what the
+        # sources say); their code blocks carry no mode.
+        paths = [path for path in english_pages() if "generatedBy" not in split_front_matter(path.read_text(encoding="utf-8"))[0]]
     mint = find_mint()
     base = Path(tempfile.mkdtemp(prefix="mint-site-snippets-"))
     pages = []
@@ -400,7 +402,7 @@ def main() -> int:
     summary = ", ".join(f"{totals.get(name, 0)} {name}" for name in order)
     for problem in problems:
         print(problem, file=sys.stderr)
-    where = Path(os.path.relpath(Path(args.root).resolve(), ROOT)).as_posix() if args.root else rel(PAGES) or "site/pages"
+    where = Path(os.path.relpath(Path(args.root).resolve(), ROOT)).as_posix() if args.root else "site/pages"
     print(f"site snippets: {len(pages)} pages in {where}; {summary}; compiler {os.path.relpath(mint, ROOT)}")
     if args.write and rewritten:
         print(f"site snippets: rewrote blocks in {rewritten} page(s)")

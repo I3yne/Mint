@@ -1,7 +1,7 @@
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
 **Branch:** `arena/7338da24-mint-extension` (new for this round; branched from `main` @ `a29ecd5` "Add document site plan", the remote tip. The last merge on `main` is its parent `8f37c5e`, the merge commit of pull request 12, parents `395d9f2` and `9b81388`).
-**Resume point:** Docs site round in progress. M0 and M1 done. Next step: M2.1 (write `scripts/site_gen.py` with `--check`: error catalog from `data/errors.json`, lints from `data/lints.json`, keywords from `data/keywords.json`, into `site/pages/reference/`).
+**Resume point:** Docs site round in progress. M0, M1 and M2.1 to M2.3 done (M2.4: nav and self-test done, full gate still to run once the linked pages exist). Next step: M3.1 (write `site/pages/reference/language.md` from `docs/LANGUAGE.md` and the real compiler, every block with a harness mode). The build of the site is red until M5 because the nav and the generated pages link to pages that M3 to M5 write: see the M2 note.
 
 Plan: `docs/MINT_DOCS_SITE_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. One full gate (`scripts/check-all.sh`) per milestone where code or generators changed. `Cargo.lock` is not touched. No compiler or runtime behaviour changes in this round: a bug or contradiction found while writing goes under "Docs site Deferred / simplified". No fact about VitePress, GitHub Pages, Mint or Roblox is written from memory: each comes from VitePress's documentation as fetched from its repository, from this repository, or from the compiler's output, and the note of each milestone says which.
 
@@ -162,10 +162,73 @@ From `docs/en/guide/i18n.md`, `docs/en/reference/default-theme-search.md` and `d
 - `site/README.md` and a "Documentation site" section in `docs/GETTING_STARTED.md` document the commands.
 
 ## DS M2 Generated reference
-- [ ] M2.1 `scripts/site_gen.py` with `--check`: error catalog, lints, keywords and annotations.
-- [ ] M2.2 CLI (real usage texts, exit codes), `mint.config` keys, plugin config keys, LSP `initializationOptions`, `mint schema`.
-- [ ] M2.3 Runtime API: one page per module from the Luau sources plus `site/data/runtime-api.json`, coverage in both directions.
+- [x] M2.1 `scripts/site_gen.py` with `--check`: error catalog, lints, keywords and annotations.
+- [x] M2.2 CLI (real usage texts, exit codes), `mint.config` keys, plugin config keys, LSP `initializationOptions`, `mint schema`.
+- [x] M2.3 Runtime API: one page per module from the Luau sources plus `site/data/runtime-api.json`, coverage in both directions.
 - [ ] M2.4 Reference pages in the nav of both locales (Thai labels from the glossary); `scripts/site_selftest.py` with one mutation per generator; full gate.
+
+### DS M2 note
+
+Written 2026-11-29. `scripts/site_gen.py` writes 26 pages (9 reference pages, 17 runtime API pages) and `--check` compares them with what the sources say now; it takes 7 s, most of it the probe builds described below.
+
+| Page | Read from the code or data | Hand-written text (must match in both directions) |
+|---|---|---|
+| `reference/errors` | `data/errors.json` (127 codes), `data/lints.json` | none |
+| `reference/lints` | `data/lints.json` (23 lints, categories), certainty from `data/errors.json` | none |
+| `reference/keywords` | `data/keywords.json` | a title and one sentence per group (`site/data/reference.json`) |
+| `reference/cli` | the usage line of the built `mint`, the usage text of each command (`mint <cmd> --no-such-flag extra`), flags accepted in `main.rs` but absent from the usage text, the three exit codes from `main.rs` | one text per command and per flag |
+| `reference/config` | `data/default.config` (35 keys) compared with the parser's keys in `config.rs` | one text per key |
+| `reference/plugins` | the key list and the built-in names in `plugins/mod.rs`, the two `plugin.config` files | one text per key and per built-in |
+| `reference/lsp` | `Options`, its defaults and `from_json` in `lsp/server.rs` (8 options; the doc comments are the descriptions) | an addition per option |
+| `reference/schema` | real output of `mint schema` on `examples/basic/src/server/ScoreManager.mint`, and the keys seen on every `.mint` file of `examples/` | one text per key |
+| `reference/runtime/*` | exports and signatures of `runtime/*.luau` and `plugins/*/*.luau` (132 exports in 17 modules), `runtime/manifest.json`, one probe build per module | `site/data/runtime-api.json`: summary per module, a text per documented export, the rest listed as `internal` |
+
+Findings while writing the generators (all go to the final report):
+
+1. **`TableUtil` cannot be named in a `.mint` file.** `docs/LANGUAGE.md` says Mint imports `TableUtil` when referenced; a build of a file that names it reports `MINT0320`. The compiler's list of names it imports is `Timer`, `Spring`, `TweenHelper` (`builtins.rs`), plus the modules of the enabled plugins, plus `Mint` and `Object`. The runtime index page has a "By name" column that is not written by hand: the generator builds a probe file per module in a project made by `mint init` and records the result; `byName` in the JSON must agree. `Services`, `Replication`, `Pool`, `Signal`, `Binding`, `Scheduler`, `Explain`, `Maid` and `TableUtil` are "no".
+2. `mint build` accepts `--watch`, and its usage text does not name it. The CLI page lists it with that remark (found by comparing the flags in `main.rs` with the usage text).
+3. `allowFakeVendor` is parsed and no code reads it (`grep` finds it only in `config.rs`). The config page says so.
+4. There is no `--help`: `mint --help` prints the usage line and exits with 2. The page says so.
+5. The examples of the error catalog are not compiled by anything; the page says so (Deferred: an `error=` check per catalog example).
+6. Doc comments of `Options` refer to decision numbers and file names; the generator strips `(Dnnn)` and ``(`file.rs`)``.
+
+The snippet harness skips pages with `generatedBy` in the front matter: their content is proved by `site_gen.py --check`.
+
+`scripts/site_selftest.py` copies what the checks read to a temporary directory and applies one mutation at a time; each must make its check exit with 1 and name the problem. 19 mutations of the generators ran and all failed their check (36 s): a title in `errors.json`; a default level in `lints.json`; a keyword added; a keyword group without text; an exit code in `main.rs`; text for a command that does not exist; a flag without text; a key only in `default.config`; a config key without text; a new plugin key in the loader; an LSP option renamed; an LSP default changed; a schema key without text; a runtime export added; one removed; a signature changed; `byName` contradicted; a new runtime module; a generated page edited by hand. The cases for the locale, the sources, the snippets and the built HTML are written and run from M6 on, when the pages they mutate exist.
+
+**State of the tree after this commit:** `site/nav.json` already holds the whole site map (58 entries), and the generated pages link to guide and concept pages. Until M3 to M5 add those pages, `site_check.py --sources` reports S4 and the VitePress build stops at dead links. `site_gen.py --check` and `site_snippets.py --check` pass. This is the planned order, not a regression; `check-site.sh` is green again when the last linked page exists (M5).
+
+Page names fixed by the nav (so that links can be written now): `start/{index,first-project,layout,studio,troubleshooting}`, `guide/{index,classes,systems,components,signals,tags,pooling,timers,input,remotes,replicated-fields,views,debugging,lints,editor,from-luau,from-gdscript}`, `concepts/{index,compilation,lifecycle,replication,security,performance,glossary}`, `reference/{index,language,keywords,runtime/,cli,config,plugins,lints,errors,lsp,schema}`, `examples/{index,basic,shop,combat,arena,explain,replication-measure}`, `project/{index,verification,limits,decisions,contributing,license}`.
+
+## DS M3 Language and concept pages
+- [ ] M3.1 `reference/language`: every construct with a checked snippet; generated Luau for the main ones.
+- [ ] M3.2 Concept pages: `compilation`, `lifecycle`, `replication`, `security`, `performance` (numbers with their records).
+- [ ] M3.3 `concepts/glossary`.
+
+## DS M4 Guides
+- [ ] M4.1 Get started pages and `scripts/site_firstrun.py` (the guide's own commands and files build in a temporary project).
+- [ ] M4.2 Feature guides: classes, systems, components, signals, tags, pooling, timers, input, remotes, replicated fields, views.
+- [ ] M4.3 `guide/debugging` and `guide/lints`.
+- [ ] M4.4 `guide/editor`.
+- [ ] M4.5 `guide/from-luau`, `guide/from-gdscript`.
+- [ ] M4.6 `start/troubleshooting`.
+
+## DS M5 Examples
+- [ ] M5.1 One walkthrough per example project, excerpts read from the real files, generated Luau from the build.
+
+## DS M6 Verification status, limits, quality
+- [ ] M6.1 `data/verification.json`, generated page, README table, schema check.
+- [ ] M6.2 `project/limits`, `project/decisions`, `project/contributing`, `project/license`.
+- [ ] M6.3 Quality checks in the gate, one mutation per check (`site_selftest.py` complete).
+
+## DS M7 Thai translation
+- [ ] M7.1 Locale wiring complete (404, labels, banners).
+- [ ] M7.2 Translations by group: home and get started; concepts; guides; examples; project and troubleshooting.
+- [ ] M7.3 `docs/SITE_THAI_REVIEW.md` (generated review aid).
+
+## DS M8 Wrap-up
+- [ ] M8.1 D172 and later decisions logged; `docs/SITE_TODO.md`; README link; Deferred list.
+- [ ] M8.2 Full gate green; CI green on the pushed head; final report. Do not merge.
 
 # Round 9 — honest runtime errors, nil safety, runtime lints
 

@@ -1,18 +1,278 @@
 {
   "nav": [
-    { "text": "Get started", "link": "/start/" },
-    { "text": "Guides", "link": "/guide/" },
-    { "text": "Concepts", "link": "/concepts/" },
-    { "text": "Reference", "link": "/reference/" },
-    { "text": "Examples", "link": "/examples/" },
-    { "text": "Project", "link": "/project/" }
+    {
+      "text": "Get started",
+      "link": "/start/"
+    },
+    {
+      "text": "Guides",
+      "link": "/guide/"
+    },
+    {
+      "text": "Concepts",
+      "link": "/concepts/"
+    },
+    {
+      "text": "Reference",
+      "link": "/reference/"
+    },
+    {
+      "text": "Examples",
+      "link": "/examples/"
+    },
+    {
+      "text": "Project",
+      "link": "/project/"
+    }
   ],
   "sidebar": [
-    { "text": "Get started", "items": [{ "text": "Overview", "link": "/start/" }] },
-    { "text": "Guides", "items": [{ "text": "Overview", "link": "/guide/" }] },
-    { "text": "Concepts", "items": [{ "text": "Overview", "link": "/concepts/" }] },
-    { "text": "Reference", "items": [{ "text": "Overview", "link": "/reference/" }] },
-    { "text": "Examples", "items": [{ "text": "Overview", "link": "/examples/" }] },
-    { "text": "Project", "items": [{ "text": "Overview", "link": "/project/" }] }
+    {
+      "text": "Get started",
+      "collapsed": false,
+      "items": [
+        {
+          "text": "Install",
+          "link": "/start/"
+        },
+        {
+          "text": "Your first project",
+          "link": "/start/first-project"
+        },
+        {
+          "text": "Project layout and builds",
+          "link": "/start/layout"
+        },
+        {
+          "text": "Into Roblox Studio",
+          "link": "/start/studio"
+        },
+        {
+          "text": "Troubleshooting",
+          "link": "/start/troubleshooting"
+        }
+      ]
+    },
+    {
+      "text": "Guides",
+      "collapsed": true,
+      "items": [
+        {
+          "text": "Overview",
+          "link": "/guide/"
+        },
+        {
+          "text": "Classes",
+          "link": "/guide/classes"
+        },
+        {
+          "text": "Systems",
+          "link": "/guide/systems"
+        },
+        {
+          "text": "Components and composition",
+          "link": "/guide/components"
+        },
+        {
+          "text": "Signals and events",
+          "link": "/guide/signals"
+        },
+        {
+          "text": "Tags",
+          "link": "/guide/tags"
+        },
+        {
+          "text": "Pooling",
+          "link": "/guide/pooling"
+        },
+        {
+          "text": "Timers, tweens, springs",
+          "link": "/guide/timers"
+        },
+        {
+          "text": "Input",
+          "link": "/guide/input"
+        },
+        {
+          "text": "Remotes",
+          "link": "/guide/remotes"
+        },
+        {
+          "text": "Replicated fields",
+          "link": "/guide/replicated-fields"
+        },
+        {
+          "text": "Client views",
+          "link": "/guide/views"
+        },
+        {
+          "text": "Debugging",
+          "link": "/guide/debugging"
+        },
+        {
+          "text": "Strictness and lints",
+          "link": "/guide/lints"
+        },
+        {
+          "text": "Editor setup",
+          "link": "/guide/editor"
+        },
+        {
+          "text": "Coming from Luau",
+          "link": "/guide/from-luau"
+        },
+        {
+          "text": "Coming from GDScript",
+          "link": "/guide/from-gdscript"
+        }
+      ]
+    },
+    {
+      "text": "Concepts",
+      "collapsed": true,
+      "items": [
+        {
+          "text": "Overview",
+          "link": "/concepts/"
+        },
+        {
+          "text": "How Mint compiles",
+          "link": "/concepts/compilation"
+        },
+        {
+          "text": "Lifecycle and ordering",
+          "link": "/concepts/lifecycle"
+        },
+        {
+          "text": "The replication model",
+          "link": "/concepts/replication"
+        },
+        {
+          "text": "Replication and security",
+          "link": "/concepts/security"
+        },
+        {
+          "text": "Performance notes",
+          "link": "/concepts/performance"
+        },
+        {
+          "text": "Glossary",
+          "link": "/concepts/glossary"
+        }
+      ]
+    },
+    {
+      "text": "Reference",
+      "collapsed": true,
+      "items": [
+        {
+          "text": "Overview",
+          "link": "/reference/"
+        },
+        {
+          "text": "Language",
+          "link": "/reference/language"
+        },
+        {
+          "text": "Keywords and annotations",
+          "link": "/reference/keywords"
+        },
+        {
+          "text": "Runtime API",
+          "link": "/reference/runtime/"
+        },
+        {
+          "text": "Command line",
+          "link": "/reference/cli"
+        },
+        {
+          "text": "mint.config",
+          "link": "/reference/config"
+        },
+        {
+          "text": "Plugins",
+          "link": "/reference/plugins"
+        },
+        {
+          "text": "Lints",
+          "link": "/reference/lints"
+        },
+        {
+          "text": "Error catalog",
+          "link": "/reference/errors"
+        },
+        {
+          "text": "Language server options",
+          "link": "/reference/lsp"
+        },
+        {
+          "text": "mint schema",
+          "link": "/reference/schema"
+        }
+      ]
+    },
+    {
+      "text": "Examples",
+      "collapsed": true,
+      "items": [
+        {
+          "text": "Overview",
+          "link": "/examples/"
+        },
+        {
+          "text": "basic",
+          "link": "/examples/basic"
+        },
+        {
+          "text": "shop",
+          "link": "/examples/shop"
+        },
+        {
+          "text": "combat",
+          "link": "/examples/combat"
+        },
+        {
+          "text": "arena",
+          "link": "/examples/arena"
+        },
+        {
+          "text": "explain",
+          "link": "/examples/explain"
+        },
+        {
+          "text": "replication-measure",
+          "link": "/examples/replication-measure"
+        }
+      ]
+    },
+    {
+      "text": "Project",
+      "collapsed": true,
+      "items": [
+        {
+          "text": "Overview",
+          "link": "/project/"
+        },
+        {
+          "text": "Verification status",
+          "link": "/project/verification"
+        },
+        {
+          "text": "Limits and non-goals",
+          "link": "/project/limits"
+        },
+        {
+          "text": "Design decisions",
+          "link": "/project/decisions"
+        },
+        {
+          "text": "Contributing",
+          "link": "/project/contributing"
+        },
+        {
+          "text": "License and notices",
+          "link": "/project/license"
+        }
+      ]
+    }
   ]
 }
