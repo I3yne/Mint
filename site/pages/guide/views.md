@@ -110,7 +110,7 @@ return SlimeView :: SlimeViewClass
 
 ## Watch for
 
-- **A view cannot be pooled** and has no constructor parameters.
+- **A view is a plain root class.** It cannot be pooled, cannot have a parent or use components, and its `_init` takes no parameters.
 - **`_init` runs when the replica arrives**, with the fields it had at that moment. For a player who joins late that is the current state, not the history.
 - **An error in a view's `_init` or `_destroy`** is caught: the other views are still created and removed. A debug build reports it as [`MINT2006`](../reference/errors#MINT2006).
 - **One view class per replicated class** is the tested case.

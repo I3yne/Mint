@@ -1,0 +1,435 @@
+{
+  "schemaVersion": 1,
+  "intro": "What has been checked, by what, and what has not. This page is generated from `data/verification.json`, which is filled only from results recorded in the repository's documents. Mint is a personal project; read this page before you rely on a feature.",
+  "studioSittings": {
+    "studio-1": {
+      "studio": "0.745.0.7451137",
+      "system": "Windows 10 22H2 and WSL",
+      "date": "2026-11-06",
+      "record": "docs/STUDIO_TODO.md, \"Studio round 1\": items S01 to S24 passed, S25 open"
+    },
+    "replication-1": {
+      "studio": "0.745.0.7451137",
+      "system": "Windows, native tools, up to two players",
+      "date": "2026-11-12",
+      "record": "docs/STUDIO_TODO.md, \"Replication round 1\": items S26 to S38, 13 of 13 passed after eight bugs were fixed"
+    },
+    "replication-2a": {
+      "studio": "0.745.0.7451137",
+      "system": "Windows, two clients and a server",
+      "date": "2026-11-04",
+      "record": "docs/STUDIO_TODO.md, \"Replication round 2 session A\": the first run passed nothing; four bugs were fixed; afterwards the record holds only the owner's report that item S41 passed"
+    },
+    "round-3": {
+      "studio": "not stated in the record",
+      "system": "Linux, Studio through Vinegar; two clients in debug, one in release",
+      "date": "2026-11-16",
+      "record": "docs/STUDIO_TODO.md, \"Round 3 owner results\": items S51, S52, S53, S54 to S58 and S60, with the arena example"
+    },
+    "round-4": {
+      "studio": "0.745.0.7451137",
+      "system": "Windows; two clients in debug, one in release",
+      "date": "not stated in the record",
+      "record": "docs/STUDIO_TODO.md, \"Round 4 Studio data actually obtained\": four items passed; three failed on a counting error in the probe, which was fixed and not run again"
+    },
+    "round-9": {
+      "studio": "0.748.0.7481526",
+      "system": "Linux, Studio through Vinegar; server only, no clients",
+      "date": "2026-11-28",
+      "record": "docs/STUDIO_TODO.md, \"Round 9 Studio sitting\": items S65 to S72 passed in a debug build and in a release build"
+    }
+  },
+  "features": [
+    {
+      "id": "classes",
+      "feature": "Classes: fields, methods, construction, inheritance",
+      "tests": {
+        "state": "yes",
+        "note": "Compiler tests, golden outputs, and both luau-lsp solvers on the generated code."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "The examples and fixtures run headlessly."
+      },
+      "studio": {
+        "state": "yes",
+        "note": "The combat example ran in debug and release (S24). A deliberate error in a method showed the `.mint` line in Studio's traceback, on both sides (S12). Studio's own analyzer accepted the generated modules in strict mode (S02).",
+        "sittings": [
+          "studio-1"
+        ]
+      },
+      "neverVerified": [
+        "`if local` at run time (S25, open)",
+        "`typeStrict = true` on a real game"
+      ],
+      "record": "docs/STUDIO_TODO.md S02, S12, S24, S25"
+    },
+    {
+      "id": "systems",
+      "feature": "Systems: singletons, start-up order, shutdown",
+      "tests": {
+        "state": "yes",
+        "note": "Dependency layers, cycles and the side rules."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "Concurrent start-up of a layer, the slow-start warning, shutdown order and the shutdown time budget."
+      },
+      "studio": {
+        "state": "partly",
+        "note": "A System that yields in `_ready` with a dependent System waiting for it, and the shutdown order of the two on Stop (S54, S54-SHUTDOWN), in two sittings. A further probe of System lifecycle is recorded as partially unverified.",
+        "sittings": [
+          "round-3",
+          "round-4"
+        ]
+      },
+      "neverVerified": [
+        "a shutdown handler that runs longer than `shutdownTimeout`",
+        "the total shutdown time of a real server",
+        "the slow-start warnings `MINT2109` and `MINT2110` in Studio"
+      ],
+      "record": "docs/STUDIO_TODO.md S54; docs/PROGRESS.md, Round 9 notes"
+    },
+    {
+      "id": "components",
+      "feature": "Components, owned objects, interfaces; objects for tagged instances",
+      "tests": {
+        "state": "yes",
+        "note": "Composition rules, requirement checks, delegation and interface signatures."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "Hosts with components, owned objects and their destruction order."
+      },
+      "studio": {
+        "state": "yes",
+        "note": "A host with a component, an owned object with a delegated method, an interface test and the traceback line inside a component (S55). The `component` plugin with tagged instances: present before start-up, added later, and removed while `_init` yields (S22).",
+        "sittings": [
+          "studio-1",
+          "round-3"
+        ]
+      },
+      "neverVerified": [],
+      "record": "docs/STUDIO_TODO.md S22, S55"
+    },
+    {
+      "id": "signals",
+      "feature": "Signals, reactive fields, frame handlers and the scheduler",
+      "tests": {
+        "state": "yes",
+        "note": "Handler generation, ordering rules and reactive writes."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "The scheduler: one connection per event, ordering, errors contained per object."
+      },
+      "studio": {
+        "state": "yes",
+        "note": "The vendored signal library unchanged in Studio (S11, S17). Scheduler ordering and cost at 1,000 to 50,000 objects (S04). All seven frame events and their sides (S03). The ready phase with a yielding `_ready` (S08).",
+        "sittings": [
+          "studio-1"
+        ]
+      },
+      "neverVerified": [
+        "the lint `reentrant-changed` (`MINT2103`) in Studio"
+      ],
+      "record": "docs/STUDIO_TODO.md S03, S04, S08, S11, S17; docs/DECISIONS.md D023"
+    },
+    {
+      "id": "tags",
+      "feature": "Tags: static, dynamic, tracked",
+      "tests": {
+        "state": "yes",
+        "note": "Header rules and the strict tag list."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "Tracked sets and removal on destruction."
+      },
+      "studio": {
+        "state": "yes",
+        "note": "Static, dynamic and tracked tags behaved as specified (S18).",
+        "sittings": [
+          "studio-1"
+        ]
+      },
+      "neverVerified": [],
+      "record": "docs/STUDIO_TODO.md S18"
+    },
+    {
+      "id": "pooling",
+      "feature": "Pooling",
+      "tests": {
+        "state": "yes",
+        "note": "Constructor and destructor generation for pooled classes."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "Reuse, pre-creation, field reset."
+      },
+      "studio": {
+        "state": "yes",
+        "note": "Reuse, pre-creation, clean-up and the destroy warnings (S20). A second `Destroy` on a pooled object with the lint at `deny`, in debug and release (Round 9).",
+        "sittings": [
+          "studio-1",
+          "round-9"
+        ]
+      },
+      "neverVerified": [
+        "memory behaviour over a long session: the ten-minute check (S48) was a manual item, and the churn item S59 had its verdict corrected headlessly only"
+      ],
+      "record": "docs/STUDIO_TODO.md S20, S48, S59, Round 9 sitting"
+    },
+    {
+      "id": "timers",
+      "feature": "Timers, tweens, springs",
+      "tests": {
+        "state": "yes",
+        "note": "The names resolve and the generated requires are right."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "Timer ordering and cancellation, spring stepping."
+      },
+      "studio": {
+        "state": "yes",
+        "note": "`Timer.after(0.5, ...)` fired between 0.503 and 0.549 s in a settled session and never early; springs and tweens passed (S19). In the first seconds after Play, Studio itself delays every timer.",
+        "sittings": [
+          "studio-1"
+        ]
+      },
+      "neverVerified": [],
+      "record": "docs/STUDIO_TODO.md S19; docs/DECISIONS.md D049"
+    },
+    {
+      "id": "input",
+      "feature": "Input plugin",
+      "tests": {
+        "state": "yes",
+        "note": "Handler generation and the client-only rule."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "A stand-in for the engine's action service: presses and releases come in pairs."
+      },
+      "studio": {
+        "state": "yes",
+        "note": "Desktop, gamepad and the mobile emulator; presses equalled releases everywhere after one bug was fixed (S21).",
+        "sittings": [
+          "studio-1"
+        ]
+      },
+      "neverVerified": [
+        "a real phone or tablet"
+      ],
+      "record": "docs/STUDIO_TODO.md S21; docs/DECISIONS.md D050"
+    },
+    {
+      "id": "remotes",
+      "feature": "Remotes",
+      "tests": {
+        "state": "yes",
+        "note": "Declaration rules, facades, parameter types and bounds."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "A simulated network: validation, hostile payloads, rate limit, timeouts, both build modes."
+      },
+      "studio": {
+        "state": "yes",
+        "note": "Generated remotes load (S26); client-to-server event (S27); request and answer, three runs (S28); server-to-client to one, all and all-but-one with two players (S29); validation, rate limit and the violation signal (S30); a handler error stays on the server (S31); an unreliable remote (S37).",
+        "sittings": [
+          "replication-1"
+        ]
+      },
+      "neverVerified": [
+        "a server that kicks a player",
+        "the error report `MINT2005` and the lints `MINT2113`, `MINT2114` in Studio after Round 9 changed how they are printed",
+        "behaviour under real network loss or latency"
+      ],
+      "record": "docs/STUDIO_TODO.md S26 to S38"
+    },
+    {
+      "id": "replication",
+      "feature": "Replicated fields and replicated Systems",
+      "tests": {
+        "state": "yes",
+        "note": "Write instrumentation, field rules, the client facade."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "A simulated server with several clients: wire format, batching, late join, destruction, the audit, full arena matches."
+      },
+      "studio": {
+        "state": "partly",
+        "note": "With the arena probes: replicated System state and views in step (S51), late join (S53), two class rates, 20 Hz and 5 Hz (S56), the post-clean-up registry (S60), with two clients in debug and one in release. One release run measured 40 enemies at about 147 operations and an estimated 5,877 bytes per second (S58). Earlier, session A found four bugs that the headless tests had missed. In the later Windows sitting three items failed on a probe counting error that was fixed and not run again, and late-join visibility was left unresolved there.",
+        "sittings": [
+          "replication-2a",
+          "round-3",
+          "round-4"
+        ]
+      },
+      "neverVerified": [
+        "the same player leaving and joining again",
+        "a server that kicks a player",
+        "timeouts of the ready handshake",
+        "the replication measurement (S49, never run)",
+        "the replication lints `MINT2104` to `MINT2108` in Studio",
+        "more than two clients",
+        "a comparison with `--!native`"
+      ],
+      "record": "docs/STUDIO_TODO.md S39 to S60, \"R2 known gaps\"; docs/REPLICATION_R2.md"
+    },
+    {
+      "id": "views",
+      "feature": "Client views (`@bind`)",
+      "tests": {
+        "state": "yes",
+        "note": "Binding rules and the generated registration."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "Views created for existing and new replicas, and destroyed with them; an error in one view does not stop the others."
+      },
+      "studio": {
+        "state": "yes",
+        "note": "Bound views in step with their replicas (S51) and view clean-up (S52), with the arena.",
+        "sittings": [
+          "round-3",
+          "round-4"
+        ]
+      },
+      "neverVerified": [
+        "the error report `MINT2006` in Studio",
+        "client `Destroying` clean-up"
+      ],
+      "record": "docs/STUDIO_TODO.md S51, S52"
+    },
+    {
+      "id": "debugging",
+      "feature": "Debug builds: error reports, source maps, `mint map`",
+      "tests": {
+        "state": "yes",
+        "note": "Source maps for every generated line; the report texts; `mint explain` for every code."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "One test per kind of entry point; a report that fails to render does not hide the error."
+      },
+      "studio": {
+        "state": "partly",
+        "note": "`MINT2001` for an indexed nil and for an `error` call, the release build's short messages, and the debug cost (209 ns against 79 ns per handler call, 2000 objects, one run), server only (Round 9). `mint map` on a real traceback and on a generated facade (S12, S33). `mint check` blames the `.mint` line (S32).",
+        "sittings": [
+          "studio-1",
+          "replication-1",
+          "round-9"
+        ]
+      },
+      "neverVerified": [
+        "`MINT2002` to `MINT2006` in Studio",
+        "any report on a client",
+        "an error Mint does not catch",
+        "the performance margin of a debug build in a real game"
+      ],
+      "record": "docs/STUDIO_TODO.md S12, S32, S33, Round 9 sitting"
+    },
+    {
+      "id": "lints",
+      "feature": "Lints and levels",
+      "tests": {
+        "state": "yes",
+        "note": "Presets, categories, inline comments, `forbid`, `mint lints`."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "Every runtime lint at every level, on built output."
+      },
+      "studio": {
+        "state": "partly",
+        "note": "Two of the fourteen runtime lints: `use-after-destroy` at `warn` and `double-destroy-pooled` at `deny` (Round 9).",
+        "sittings": [
+          "round-9"
+        ]
+      },
+      "neverVerified": [
+        "the other twelve runtime lints in Studio"
+      ],
+      "record": "docs/STUDIO_TODO.md Round 9 sitting; docs/LINTS.md"
+    },
+    {
+      "id": "editor",
+      "feature": "Language server and editor extensions",
+      "tests": {
+        "state": "yes",
+        "note": "Protocol tests against the real `mint lsp`, some with the real luau-lsp; the Tree-sitter grammar against every `.mint` file of the repository; every Zed snippet compiled."
+      },
+      "lune": {
+        "state": "not applicable",
+        "note": "Not a runtime feature."
+      },
+      "studio": {
+        "state": "not applicable",
+        "note": "Not a Studio feature. In Zed, the owner went through items Z01 to Z10 on Zed 1.29.3 and Z11 to Z18 on Zed 1.30.2, on Linux; the legacy VS Code extension was tried on VS Code 1.144.1 on Windows and WSL (S14, S23, S34)."
+      },
+      "neverVerified": [
+        "Zed on macOS or Windows, and other Zed versions",
+        "any LSP client other than Zed",
+        "memory and start-up time of the language server",
+        "a few Zed items recorded as partial or not seen: see docs/ZED.md"
+      ],
+      "record": "docs/ZED.md, \"The sitting\" and \"Round 8 results\"; docs/STUDIO_TODO.md S14, S23, S34"
+    },
+    {
+      "id": "project",
+      "feature": "Project build: Rojo mapping, bootstrap scripts, registry",
+      "tests": {
+        "state": "yes",
+        "note": "Rojo project reading, require paths, incremental builds."
+      },
+      "lune": {
+        "state": "yes",
+        "note": "Built projects load and start in Lune with a stand-in DataModel."
+      },
+      "studio": {
+        "state": "yes",
+        "note": "Shared modules reach the client (S06); bootstrap scripts and start-up phases (S07); no stray Instances from `out/.luaurc` (S09); the lazy registry (S15); the debug bootstrap and `bootstrap = false` (S36).",
+        "sittings": [
+          "studio-1",
+          "replication-1"
+        ]
+      },
+      "neverVerified": [
+        "`clientWaitForChild = true` beyond what S06 covered",
+        "`mint build --watch` on Windows",
+        "the native Windows build as its own item (S50, deferred)"
+      ],
+      "record": "docs/STUDIO_TODO.md S06, S07, S09, S15, S36, S50; docs/WINDOWS.md"
+    },
+    {
+      "id": "performance",
+      "feature": "Performance",
+      "tests": {
+        "state": "not applicable",
+        "note": "Tests do not measure speed."
+      },
+      "lune": {
+        "state": "partly",
+        "note": "Benchmarks in Lune exist. A decision of the project says they must not be used to predict Studio."
+      },
+      "studio": {
+        "state": "partly",
+        "note": "Scheduler cost and constructor styles measured once on one machine (S04, S05); the debug cost of a frame handler measured once (Round 9). Each is one run.",
+        "sittings": [
+          "studio-1",
+          "round-9"
+        ]
+      },
+      "neverVerified": [
+        "any figure on a second machine or a live server",
+        "a margin between Mint and hand-written Luau in a real game",
+        "`nativeScheduler` in a real game"
+      ],
+      "record": "docs/DECISIONS.md D023; docs/STUDIO_TODO.md S04, S05, Round 9 sitting"
+    }
+  ]
+}

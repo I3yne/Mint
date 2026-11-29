@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import os
 import re
 import sys
 from pathlib import Path
@@ -133,7 +134,8 @@ class Checker:
             base = dist / path[len(BASE):]
         else:
             base = (page.parent / path)
-        base = Path(str(base))
+        # Normalised, so that `guide/../reference/errors.html` is the key the id table has.
+        base = Path(os.path.normpath(str(base)))
         candidates = [base, Path(str(base) + ".html"), base / "index.html"]
         for candidate in candidates:
             if candidate.is_file():

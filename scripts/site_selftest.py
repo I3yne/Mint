@@ -66,6 +66,7 @@ I18N = "i18n"
 SOURCES = "sources"
 BUILT = "built"
 SNIPPETS = "snippets"
+FIRSTRUN = "firstrun"
 
 
 def first_html(root: Path, relative: str) -> Path:
@@ -242,7 +243,25 @@ def cases() -> list[tuple[str, str, str, object]]:
     def built_size(root):
         append(first_html(root, "index.html"), "<!--" + "x" * 1_600_000 + "-->")
 
+    guide = "site/pages/start/first-project.md"
+
+    def firstrun_command(root):
+        edit(root / guide, "mint build\n", "mint build --no-such-flag\n")
+
+    def firstrun_template(root):
+        edit(root / guide, 'var message := "Hello, Mint!"', 'var message := "Hello, guide!"')
+
+    def firstrun_output(root):
+        edit(root / guide, "Built 13 file(s).", "Built 14 file(s).")
+
+    def firstrun_tree(root):
+        edit(root / guide, "out/server/Greeter.luau\n", "")
+
     return [
+        ("firstrun: a command of the guide fails", FIRSTRUN, "exited with", firstrun_command),
+        ("firstrun: the guide shows a file that `mint init` does not write", FIRSTRUN, "src/Hello.mint", firstrun_template),
+        ("firstrun: the output shown is not what the command prints", FIRSTRUN, "differs from what the command printed", firstrun_output),
+        ("firstrun: the file list shown is not what the build wrote", FIRSTRUN, "out", firstrun_tree),
         ("gen errors: a title changes in data/errors.json", GEN, "stale: site/pages/reference/errors.md", errors_title),
         ("gen lints: a default level changes in data/lints.json", GEN, "stale: site/pages/reference/lints.md", lints_default),
         ("gen keywords: a keyword is added", GEN, "stale: site/pages/reference/keywords.md", keywords_new),
@@ -298,6 +317,7 @@ COMMANDS = {
     SOURCES: ["scripts/site_check.py", "--sources"],
     SNIPPETS: ["scripts/site_snippets.py", "--check"],
     BUILT: ["scripts/site_check.py", "--built"],
+    FIRSTRUN: ["scripts/site_firstrun.py"],
 }
 # Which generators a `gen` case has to run (the whole set takes several seconds).
 ONLY = [("errors", "errors,lints"), ("lints", "errors,lints"), ("keywords", "keywords"), ("cli", "cli"), ("config", "config"),

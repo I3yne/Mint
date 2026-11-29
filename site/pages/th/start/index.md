@@ -1,5 +1,5 @@
 ---
-title: "Get started"
+title: "Install"
 translationOf: start/index.md
 generated: untranslated
 editLink: false

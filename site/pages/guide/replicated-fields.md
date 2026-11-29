@@ -148,7 +148,7 @@ Each write to a replicated field became a write plus a mark that the field chang
 ## Watch for
 
 - **Write through the object itself.** The compiler marks writes it can see: `Hp -= 1` or `self.Hp = 1` in the class. A write from another file (`slime.Hp = 1`) is a build error. A write through an alias inside the class is not seen.
-- **Tables need `replicate(field)`.** `table.insert(Loot, item)` changes the table, not the field. Call `replicate(Loot)` after it.
+- **Tables are sent whole, and some changes to them need `replicate(field)`.** The compiler marks an in-place write it can see in the class: `Loot[1] = item`, `Position.x = 4`, `table.insert(Loot, item)`, `table.remove(Loot)`. A table cannot be compared, so it is sent after every such write. A change it cannot see, such as another function that receives the table and changes it, needs `replicate(Loot)` afterwards.
 - **Everything marked goes to every client.** There is no per-player filtering. Do not replicate what a player must not know.
 - **At most 32 replicated fields per class.**
 - **Allowed types** are the same as for remotes, without Instances.

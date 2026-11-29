@@ -112,7 +112,7 @@ func Damage(amount: number)
 end
 ```
 
-The file's own comments explain the three kinds of write: a compared assignment, a write through `self`, and `replicate(loot)` after a change the compiler cannot see.
+The file's own comments explain the kinds of write: a compared assignment, a write through `self`, and further down `replicate(loot)` after `table.insert`. In the current compiler `table.insert` on a replicated field is marked by itself, so that `replicate(loot)` is a second mark and harmless; the call is needed for changes the compiler cannot see.
 
 ## The client side
 

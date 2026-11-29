@@ -1,7 +1,7 @@
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
 **Branch:** `arena/7338da24-mint-extension` (new for this round; branched from `main` @ `a29ecd5` "Add document site plan", the remote tip. The last merge on `main` is its parent `8f37c5e`, the merge commit of pull request 12, parents `395d9f2` and `9b81388`).
-**Resume point:** Docs site round in progress. M0, M1 and M2.1 to M2.3 done (M2.4: nav and self-test done, full gate still to run once the linked pages exist). Next step: M3.1 (write `site/pages/reference/language.md` from `docs/LANGUAGE.md` and the real compiler, every block with a harness mode). The build of the site is red until M5 because the nav and the generated pages link to pages that M3 to M5 write: see the M2 note.
+**Resume point:** Docs site round in progress. M0 to M5 done; M6.1 and M6.2 done; M2.4 and M6.3 wait for the full self-test and the full gate. Next step: M7.1 (Thai locale wiring: check 404, labels, banners), then M7.2 translations by group, starting with home and get started. The site builds and all site checks pass except the three self-test cases that need a translated Thai page.
 
 Plan: `docs/MINT_DOCS_SITE_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. One full gate (`scripts/check-all.sh`) per milestone where code or generators changed. `Cargo.lock` is not touched. No compiler or runtime behaviour changes in this round: a bug or contradiction found while writing goes under "Docs site Deferred / simplified". No fact about VitePress, GitHub Pages, Mint or Roblox is written from memory: each comes from VitePress's documentation as fetched from its repository, from this repository, or from the compiler's output, and the note of each milestone says which.
 
@@ -201,24 +201,24 @@ The snippet harness skips pages with `generatedBy` in the front matter: their co
 Page names fixed by the nav (so that links can be written now): `start/{index,first-project,layout,studio,troubleshooting}`, `guide/{index,classes,systems,components,signals,tags,pooling,timers,input,remotes,replicated-fields,views,debugging,lints,editor,from-luau,from-gdscript}`, `concepts/{index,compilation,lifecycle,replication,security,performance,glossary}`, `reference/{index,language,keywords,runtime/,cli,config,plugins,lints,errors,lsp,schema}`, `examples/{index,basic,shop,combat,arena,explain,replication-measure}`, `project/{index,verification,limits,decisions,contributing,license}`.
 
 ## DS M3 Language and concept pages
-- [ ] M3.1 `reference/language`: every construct with a checked snippet; generated Luau for the main ones.
-- [ ] M3.2 Concept pages: `compilation`, `lifecycle`, `replication`, `security`, `performance` (numbers with their records).
-- [ ] M3.3 `concepts/glossary`.
+- [x] M3.1 `reference/language`: every construct with a checked snippet; generated Luau for the main ones.
+- [x] M3.2 Concept pages: `compilation`, `lifecycle`, `replication`, `security`, `performance` (numbers with their records).
+- [x] M3.3 `concepts/glossary`.
 
 ## DS M4 Guides
-- [ ] M4.1 Get started pages and `scripts/site_firstrun.py` (the guide's own commands and files build in a temporary project).
-- [ ] M4.2 Feature guides: classes, systems, components, signals, tags, pooling, timers, input, remotes, replicated fields, views.
-- [ ] M4.3 `guide/debugging` and `guide/lints`.
-- [ ] M4.4 `guide/editor`.
-- [ ] M4.5 `guide/from-luau`, `guide/from-gdscript`.
-- [ ] M4.6 `start/troubleshooting`.
+- [x] M4.1 Get started pages and `scripts/site_firstrun.py` (the guide's own commands and files build in a temporary project).
+- [x] M4.2 Feature guides: classes, systems, components, signals, tags, pooling, timers, input, remotes, replicated fields, views.
+- [x] M4.3 `guide/debugging` and `guide/lints`.
+- [x] M4.4 `guide/editor`.
+- [x] M4.5 `guide/from-luau`, `guide/from-gdscript`.
+- [x] M4.6 `start/troubleshooting`.
 
 ## DS M5 Examples
-- [ ] M5.1 One walkthrough per example project, excerpts read from the real files, generated Luau from the build.
+- [x] M5.1 One walkthrough per example project, excerpts read from the real files, generated Luau from the build.
 
 ## DS M6 Verification status, limits, quality
-- [ ] M6.1 `data/verification.json`, generated page, README table, schema check.
-- [ ] M6.2 `project/limits`, `project/decisions`, `project/contributing`, `project/license`.
+- [x] M6.1 `data/verification.json`, generated page, README table, schema check.
+- [x] M6.2 `project/limits`, `project/decisions`, `project/contributing`, `project/license`.
 - [ ] M6.3 Quality checks in the gate, one mutation per check (`site_selftest.py` complete).
 
 ## DS M7 Thai translation
@@ -229,6 +229,30 @@ Page names fixed by the nav (so that links can be written now): `start/{index,fi
 ## DS M8 Wrap-up
 - [ ] M8.1 D172 and later decisions logged; `docs/SITE_TODO.md`; README link; Deferred list.
 - [ ] M8.2 Full gate green; CI green on the pushed head; final report. Do not merge.
+
+### DS M3 to M6 note (pages)
+
+**Written.** 44 English pages exist now, and every page that `site/nav.json` names. Hand-written: `reference/language` (32 compiled snippets, 5 generated-Luau blocks), 7 concept pages, 5 get-started pages, 17 guides, 7 example pages, 5 project pages. Generated: the 26 reference pages of M2 and `project/verification` (from `data/verification.json`, 16 features, 6 Studio sittings). The README has the short verification table between two marker lines; `site_gen.py --check` fails when it is edited.
+
+**Checks at this point** (`59802a9` plus the commits of this note): `site_gen.py --check` 27 pages current; `site_snippets.py --check` 44 pages: 70 check, 5 fragment, 2 error, 16 excerpt, 22 generated, 1 diagnostic, 2 hand, 1 no-check; `site_firstrun.py` 5 commands, 1 file written, 4 comparisons; `site_check.py --sources` ok (142 Markdown files); VitePress build 13 s; `site_check.py --built` ok: 71 English and 71 Thai pages, 11,206 internal links, 1,904 anchors, largest page 276 KB, whole site 15,286 KB. The site build is green again (it was red from M2 until the linked pages existed).
+
+**The first-run test** (`scripts/site_firstrun.py`): the commands of `start/first-project.md` are run in a temporary directory with the compiler under test; the file the guide shows as written by `mint init` must equal the real one; the output and the file list shown must equal what the commands print and write. Blocks that need Rojo or luau-lsp are skipped and reported when the tool is not on `PATH` (the CI job "Docs site" has neither). Four mutation cases in `site_selftest.py`.
+
+**A bug in a check, found by the new pages and fixed.** `site_check.py --built` reported 76 dead anchors that exist: a link `../reference/errors#MINT0601` gave the key `guide/../reference/errors.html`, which the table of ids does not have. The path is normalised now. The error was on the safe side (a false failure, not a missed one).
+
+**Claims I wrote from memory and that the compiler or the records refuted** (each corrected before the commit; listed because the same mistakes are likely in older documents):
+1. A bare `Destroy()` in a method does not compile (`MINT0320 unknown name 'Destroy'`); `self:Destroy()` does. `README.md` shows the bare form in its first example, and names its parent class `Actor`, which is a Roblox global and is refused as a class name (`MINT0111`). The README example does not compile as shown.
+2. A host cannot handle a component's signal with `on Died()` (`MINT0101 unknown on target`); it connects in `_ready`.
+3. `Input.bind`'s third argument is `touchButton`, not "fire even when the interface used the input"; there is no `Input.isDown`. `on Input.X` on the server is `MINT0902`, not `MINT0710`.
+4. `use-after-destroy` (`MINT2102`) covers classes that are **not** pooled; for a pooled class only `double-destroy-pooled` exists.
+5. `table.insert` and `table.remove` on a replicated field, and in-place index and member writes, are marked by the compiler; `replicate(field)` is for changes it cannot see. The comment in `examples/combat/src/server/Enemy.mint` (lines 59 to 61) says the opposite and is stale.
+6. Two classes that call each other's remotes are a cycle (`MINT0601`).
+7. `mint check --deny-warnings` exits 1 on a fresh `mint init` project (the 15 vendored SignalPlus warnings); `mint build --deny-warnings` exits 0.
+8. D068: the metatable check is a sender-side help, not a server-side defence. D106 is about deferring Studio sessions, not a rule about records.
+
+**Verified by a probe, as the pages say:** `.luau` files under `src/` are copied to `out/` byte for byte; `type` aliases, `require` of a plain module and string interpolation work at the top of or inside a `.mint` file; `READY_INTERVAL = 3`, `READY_ATTEMPTS = 10` in `runtime/Replication.luau`.
+
+**Not done here:** M6.3 is ticked only when the full `site_selftest.py` runs; three of its cases need a translated Thai page, which M7 brings.
 
 # Round 9 — honest runtime errors, nil safety, runtime lints
 

@@ -54,4 +54,4 @@ end
 
 ## What is verified
 
-Validation, rate limiting and error isolation are covered by headless tests in Lune. In Roblox Studio the project's owner ran them between a real server and client: rejected payloads, the rate limit, the violation signal, and handler errors that stay on the server. That sitting found a real hole, a struct argument that was accepted with extra fields, which was fixed. No security review by anyone else has taken place, and nothing was tested against an exploit tool. See the [verification status](../project/verification).
+Validation, rate limiting and error isolation are covered by headless tests in Lune. In Roblox Studio the project's owner ran them between a real server and client: rejected payloads, the rate limit, the violation signal, and handler errors that stay on the server. Writing the steps for that sitting found a real hole, a struct argument that was accepted with extra fields, which was fixed before the run. No security review by anyone else has taken place, and nothing was tested against an exploit tool. See the [verification status](../project/verification).
