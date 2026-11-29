@@ -8,7 +8,7 @@ reviewed: false
 
 โปรเจกต์ Mint มีอะไรบ้าง การ build เขียนอะไรออกมา และวิธี build ใหม่โดยไม่ต้องคอยสั่งเอง
 
-## ไดเรกทอรีของโปรเจกต์
+## ไดเรกทอรีของโปรเจกต์ {#the-project-directory}
 
 ```text
 my-game/
@@ -29,7 +29,7 @@ my-game/
 
 ชื่อทั้งหมดนี้เปลี่ยนได้ใน [`mint.config`](../reference/config)
 
-## การ build เขียนอะไรออกมา
+## การ build เขียนอะไรออกมา {#what-a-build-writes}
 
 | ใน `out/` | คืออะไร |
 |---|---|
@@ -42,7 +42,7 @@ my-game/
 
 การ build ที่พบข้อผิดพลาดจะไม่เขียนอะไรเลย `out/` จะยังเป็นผลของการ build ครั้งล่าสุดที่สำเร็จ
 
-## การ build ใหม่
+## การ build ใหม่ {#rebuilding}
 
 ```sh
 mint build            # once
@@ -53,7 +53,7 @@ mint build --watch    # stay running, rebuild when a file under src/ changes
 
 `--watch` เคยใช้บน Linux แล้ว บน Windows ยังไม่ได้รับการตรวจสอบ ถ้าดูเหมือนว่าการเปลี่ยนแปลงถูกมองข้ามบน Windows ให้หยุดแล้วรัน `mint build`
 
-## debug และ release
+## debug และ release {#debug-and-release}
 
 ```sh
 mint build --mode debug
@@ -64,7 +64,7 @@ mint build --mode release
 
 ทั้งสองแบบเป็นผลลัพธ์คนละชุดในไดเรกทอรี `out/` เดียวกัน Rojo จะซิงก์สิ่งที่คุณ build ล่าสุด ถ้า Studio ดูเหมือนรันผิดโหมด ให้ build อีกครั้งแล้วดู `out/shared/MintBuildInfo.luau`
 
-## การตรวจ
+## การตรวจ {#checking}
 
 ```sh
 mint check                    # build, then luau-lsp on the result
@@ -74,6 +74,6 @@ mint lints                    # which lints are on, and at which level
 
 ดู[ความเข้มงวดและ lint](../guide/lints)
 
-## ระบบควบคุมเวอร์ชัน
+## ระบบควบคุมเวอร์ชัน {#version-control}
 
 ให้ commit `mint.config`, `default.project.json`, `src/` และ `definitions/` ไม่ต้อง commit `out/` หรือ `.mint/` ไฟล์ `.gitignore` ของโปรเจกต์ใหม่ระบุไว้ให้แล้ว ใครก็ตามที่ clone โปรเจกต์ไปให้รัน `mint build`

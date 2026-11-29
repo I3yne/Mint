@@ -185,6 +185,16 @@ def cases() -> list[tuple[str, str, str, object]]:
         text = path.read_text(encoding="utf-8")
         path.write_text(re.sub(r"sourceHash: [0-9a-f]{16}", "sourceHash: 0000000000000000", text, count=1), encoding="utf-8")
 
+    def thai_anchor(root):
+        path = translated(root)
+        text = path.read_text(encoding="utf-8")
+        changed = re.sub(r"^(## .*?) \{#[^}]+\}$", r"\1", text, count=1, flags=re.M)
+        assert changed != text, "self-test: the translated page has no heading with an anchor"
+        path.write_text(changed, encoding="utf-8")
+
+    def thai_heading(root):
+        append(translated(root), "\n## หัวข้อที่ต้นฉบับไม่มี\n\nข้อความ\n")
+
     def thai_of_generated(root):
         path = root / "site/pages/th/reference/cli.md"
         path.write_text("---\ntitle: บรรทัดคำสั่ง\ntranslationOf: reference/cli.md\nsourceHash: 0000000000000000\nreviewed: false\n---\n\n# บรรทัดคำสั่ง\n", encoding="utf-8")
@@ -240,6 +250,13 @@ def cases() -> list[tuple[str, str, str, object]]:
     def built_thai_missing(root):
         shutil.rmtree(first_html(root, "th/guide"))
 
+    def built_heading(root):
+        path = first_html(root, "th/start/first-project.html")
+        text = path.read_text(encoding="utf-8")
+        changed = re.sub(r'(<h2\s[^>]*\bid=")[^"]*(")', r"\1another-anchor\2", text, count=1)
+        assert changed != text, "self-test: no h2 with an id in the built Thai page"
+        path.write_text(changed, encoding="utf-8")
+
     def built_size(root):
         append(first_html(root, "index.html"), "<!--" + "x" * 1_600_000 + "-->")
 
@@ -293,6 +310,8 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("i18n: translationOf names another page", I18N, "translationOf", thai_source),
         ("i18n: a term the glossary says to avoid", I18N, "เซิร์ฟเวอร์", thai_term),
         ("i18n: a translation of a generated page", I18N, "th/reference/cli.md", thai_of_generated),
+        ("i18n: a Thai heading without the English anchor", I18N, "does not carry the anchor", thai_anchor),
+        ("i18n: a Thai page with a heading the English page lacks", I18N, "headings do not line up", thai_heading),
         ("sources S1: a root-absolute link", SOURCES, "S1", absolute_link),
         ("sources S2: a leftover marker", SOURCES, "S2", leftover),
         ("sources S3: an overclaim", SOURCES, "S3", overclaim),
@@ -308,6 +327,7 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("built B5: a dead anchor", BUILT, "B5", built_anchor),
         ("built B6: a section without Thai pages", BUILT, "B6", built_thai_missing),
         ("built B7: a page above the size limit", BUILT, "B7", built_size),
+        ("built B8: a Thai heading with another anchor than the English one", BUILT, "B8", built_heading),
     ]
 
 
@@ -378,7 +398,7 @@ def main() -> int:
         def run(check: str, name: str = "") -> subprocess.CompletedProcess:
             command = [sys.executable, *COMMANDS[check]]
             if check == GEN and name:
-                only = next((value for key, value in ONLY if key in name), None)
+                only = next((value for key, value in ONLY if name.startswith(f"gen {key}:") or (key == "gen:" and name.startswith("gen:"))), None)
                 if only:
                     command += ["--only", only]
             return subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)

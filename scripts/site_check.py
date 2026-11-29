@@ -24,7 +24,9 @@ Built HTML (`site/.vitepress/dist`):
   B6 every English page has a Thai counterpart, and every Thai page shows one of
      the generated banners or is a reviewed translation;
   B7 sizes: page count per locale, the largest page, the total size are
-     reported; a page above the limit fails.
+     reported; a page above the limit fails;
+  B8 a Thai page has the same heading anchors, in the same order, as its
+     English page (`site_i18n.py --write` adds them to a translated page).
 """
 from __future__ import annotations
 
@@ -202,6 +204,24 @@ class Checker:
             # A reviewed, current translation shows no banner; the locale check knows which pages those are.
             if not banners and not self.reviewed(name):
                 self.fail(f"B6 {name}: no translation banner, and the page is not a reviewed translation")
+        # B8: a Thai page has the heading anchors of its English page, in the same
+        # order, so `page#anchor` means the same place in both languages.
+        heading = re.compile(r"<h([2-6])\s[^>]*\bid=\"([^\"]*)\"")
+        compared = 0
+        for path in thai:
+            name = path.relative_to(dist).as_posix()
+            source = dist / name[len("th/"):]
+            if not source.is_file():
+                continue
+            compared += 1
+            wanted = heading.findall(texts[source])
+            have = heading.findall(texts[path])
+            if wanted != have:
+                at = next((index for index, pair in enumerate(zip(wanted, have)) if pair[0] != pair[1]), min(len(wanted), len(have)))
+                left = wanted[at][1] if at < len(wanted) else "(none)"
+                right = have[at][1] if at < len(have) else "(none)"
+                self.fail(f"B8 {name}: heading {at + 1} has the anchor `{html.unescape(right)}`, the English page has `{html.unescape(left)}`; run `python3 scripts/site_i18n.py --write`")
+        self.notes.append(f"built: heading anchors of {compared} Thai pages equal those of their English pages")
         sizes = sorted(((path.stat().st_size, path.relative_to(dist).as_posix()) for path in files), reverse=True)
         for size, name in sizes:
             if size > MAX_PAGE_BYTES:

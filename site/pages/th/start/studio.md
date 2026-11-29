@@ -8,7 +8,7 @@ reviewed: false
 
 Mint เขียนไฟล์ ส่วน [Rojo](https://rojo.space) เป็นตัวเปลี่ยนไฟล์ให้เป็น Instance ใน Studio หน้านี้ว่าด้วยขั้นตอนสุดท้ายนั้น
 
-## อะไรไปอยู่ที่ไหน
+## อะไรไปอยู่ที่ไหน {#where-things-go}
 
 `mint init` เขียนโปรเจกต์ของ Rojo ไว้ในไฟล์ `default.project.json` ดังนี้:
 
@@ -32,7 +32,7 @@ Mint เขียนไฟล์ ส่วน [Rojo](https://rojo.space) เป�
 
 Mint อ่านไฟล์นี้เพื่อเขียนพาธของ `require` ให้ถูกต้อง ทั้งสองจึงต้องตรงกัน ถ้าคุณย้ายโฟลเดอร์ในโปรเจกต์ของ Rojo ให้ build ใหม่
 
-## สองวิธีในการนำเข้า
+## สองวิธีในการนำเข้า {#two-ways-to-get-there}
 
 **ซิงก์สด** สำหรับงานประจำวัน ใช้เทอร์มินัลสองหน้าต่าง:
 
@@ -53,13 +53,13 @@ mint build
 rojo build default.project.json -o my-game.rbxlx
 ```
 
-## เพิ่ม Mint เข้าไปใน place ที่มีอยู่แล้ว
+## เพิ่ม Mint เข้าไปใน place ที่มีอยู่แล้ว {#adding-mint-to-an-existing-place}
 
 เก็บ place ของคุณไว้ตามเดิม แล้วให้ Rojo จัดการเฉพาะสามโฟลเดอร์ของ Mint ไฟล์โปรเจกต์ด้านบนไม่แตะส่วนอื่นเลย สคริปต์ที่คุณมีอยู่สามารถ `require` โมดูลที่สร้างขึ้นได้เหมือน ModuleScript ทั่วไป เช่น `require(game.ReplicatedStorage.MintShared.Hello)`
 
 มีเรื่องหนึ่งที่ควรรู้: อ็อบเจกต์ที่ถูกสร้างจากโค้ดที่ Mint ไม่ได้เป็นผู้เริ่ม ก็ยังเป็นอ็อบเจกต์ของ Mint แต่ข้อผิดพลาดในโค้ดแบบนั้นเอนจินจะเป็นผู้พิมพ์เอง รายงานของ [debug build](../guide/debugging) ครอบคลุมเฉพาะโค้ดที่ scheduler และ bootstrap ของ Mint เป็นผู้เรียก
 
-## สิ่งที่มักทำให้แปลกใจใน Studio
+## สิ่งที่มักทำให้แปลกใจใน Studio {#things-that-surprise-people-in-studio}
 
 ทั้งหมดนี้มาจากการทดลองใน Studio ของโปรเจกต์เอง
 
@@ -69,6 +69,6 @@ rojo build default.project.json -o my-game.rbxlx
 - **Rojo ไม่เก็บ attribute ที่คุณตั้งใน Studio บน Script ที่ซิงก์อยู่** หลังเชื่อมต่อใหม่ attribute จะหายไป
 - **เมื่อใช้ Vinegar บน Linux** Studio มีหน่วยความจำให้ใช้น้อยกว่า ให้เพิ่ม client ทดสอบทีละเครื่อง
 
-## อะไรที่เคยรันใน Studio
+## อะไรที่เคยรันใน Studio {#what-was-run-in-studio}
 
 บางส่วนของ Mint เจ้าของโปรเจกต์เคยรันใน Roblox Studio และจดบันทึกไว้ และบางส่วนยังไม่เคย [สถานะการตรวจสอบ](../project/verification) มีรายการทั้งหมด ไม่มีที่ใดในเว็บไซต์นี้บอกว่า "ใช้ได้ใน Studio" โดยไม่มีบันทึกแบบนั้นรองรับ

@@ -16,7 +16,9 @@ English (`site/pages`) is the source. `site/pages/th` mirrors it file for file:
     python3 scripts/site_i18n.py --review     # write docs/SITE_THAI_REVIEW.md (the owner's review list)
 
 `--check` FAILS on: a Thai page without `translationOf` (or one that names a
-page that does not exist), code blocks that differ from the English page, a
+page that does not exist), code blocks that differ from the English page, headings
+that do not line up with the English page or lack its anchors (`--write` adds
+`{#anchor}` to each Thai heading), a
 term the glossary keeps in English that was replaced by a listed Thai
 rendering, a missing Thai navigation label, a stale stub. It REPORTS, without
 failing: untranslated pages, pages whose English source changed (stale), and
@@ -104,6 +106,74 @@ def stub_for(english: Path, glossary: dict) -> str:
 def is_stub(text: str) -> bool:
     data, _ = split_front_matter(text)
     return data.get("generated") in ("reference", "untranslated")
+
+
+HEADING = re.compile(r"^(#{2,6})\s+(.*?)\s*$")
+EXPLICIT_ID = re.compile(r"\s*\{#([^}\s]+)\}\s*$")
+SLUG_SPECIAL = re.compile(r"[\s~`!@#$%^&*()\-_+=\[\]{}|\\;:\"'\u201c\u201d\u2018\u2019<>,.?/]+")
+
+
+def slugify(title: str) -> str:
+    """The id VitePress gives a heading (the `slugify` of @mdit-vue/shared)."""
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", title)
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    text = re.sub(r"[\u0000-\u001f]", "", text)
+    text = SLUG_SPECIAL.sub("-", text)
+    text = re.sub(r"-{2,}", "-", text).strip("-")
+    if re.match(r"^\d", text):
+        text = "_" + text
+    return text.lower()
+
+
+def headings_of(text: str) -> list[tuple[int, int, str, str | None]]:
+    """(line index, level, title, explicit id) of every heading below level 1, outside code blocks."""
+    lines = text.split("\n")
+    inside = set()
+    for block in parse_blocks(lines):
+        inside.update(range(block.start, block.end + 1))
+    found = []
+    for index, line in enumerate(lines):
+        if index in inside:
+            continue
+        match = HEADING.match(line)
+        if not match:
+            continue
+        title = match[2]
+        explicit = EXPLICIT_ID.search(title)
+        if explicit:
+            title = title[: explicit.start()]
+        found.append((index, len(match[1]), title, explicit[1] if explicit else None))
+    return found
+
+
+def heading_ids(text: str) -> list[tuple[int, str]]:
+    """(level, id) per heading, with the `-1`, `-2` suffixes VitePress adds to repeats."""
+    seen: dict[str, int] = {}
+    ids = []
+    for _, level, title, explicit in headings_of(text):
+        base = explicit or slugify(re.sub(r"[`*]|\[([^\]]*)\]\([^)]*\)", lambda m: m[1] or "", title))
+        count = seen.get(base, 0)
+        seen[base] = count + 1
+        ids.append((level, base if count == 0 else f"{base}-{count}"))
+    return ids
+
+
+def sync_anchors(english_text: str, thai_text: str) -> tuple[str, str | None]:
+    """Give every Thai heading the id of its English counterpart.
+
+    A link `page#anchor` is the same in both locales, and the language switch
+    keeps the reader's place. Returns the new Thai text, or a problem.
+    """
+    wanted = heading_ids(english_text)
+    have = headings_of(thai_text)
+    if [level for level, _ in wanted] != [level for _, level, _, _ in have]:
+        return thai_text, f"{len(have)} headings against {len(wanted)} in the English page, or their levels differ"
+    lines = thai_text.split("\n")
+    for (index, level, title, _), (_, anchor) in zip(have, wanted):
+        lines[index] = f"{'#' * level} {title.rstrip()} {{#{anchor}}}"
+    return "\n".join(lines), None
 
 
 def strip_code(text: str) -> str:
@@ -246,6 +316,15 @@ class Locale:
             else:
                 detail = "the number or the fence lines of the blocks differ" if not same_shape else "run `python3 scripts/site_i18n.py --write` to copy them from the English page"
                 self.fail(f"{where}: the code blocks differ from site/pages/{name} ({len(thai_blocks)} against {len(english_blocks)} blocks; {detail})")
+        anchored, problem = sync_anchors(english_text, text)
+        if problem:
+            self.fail(f"{where}: the headings do not line up with site/pages/{name} ({problem}); the anchors of a page are the same in both languages")
+        elif anchored != text:
+            if write:
+                text = anchored
+                target.write_text(text, encoding="utf-8")
+            else:
+                self.fail(f"{where}: a heading does not carry the anchor of its English counterpart; run `python3 scripts/site_i18n.py --write`")
         self.check_terms(where, strip_code(text))
         self.translated.append(name)
         if data.get("sourceHash") and data["sourceHash"] != source_hash(english_text):
