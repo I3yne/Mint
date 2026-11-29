@@ -1,7 +1,7 @@
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
 **Branch:** `arena/7338da24-mint-extension` (new for this round; branched from `main` @ `a29ecd5` "Add document site plan", the remote tip. The last merge on `main` is its parent `8f37c5e`, the merge commit of pull request 12, parents `395d9f2` and `9b81388`).
-**Resume point:** Docs site built; deployment unrun by owner. M0 to M7 and M8.1 done. M8.2 is open in one half: CI cannot run, because GitHub starts no job for this account (billing; see 'DS M7 and M8 note'), so 'CI green' is an owner step; the full gate's result is recorded in that note. Do not merge without the owner. Nothing is in progress. Owner steps: docs/SITE_TODO.md. Not done: 'Docs site Deferred / simplified'.
+**Resume point:** Docs site built; deployment unrun by owner. M0 to M7 and M8.1 done; the full gate is green on `6d98d8c` in the sandbox. M8.2 is open in one half: CI cannot run, because GitHub starts no job for this account (billing; see 'DS M7 and M8 note'), so 'CI green' is an owner step. Do not merge without the owner. Nothing is in progress. Owner steps: docs/SITE_TODO.md. Not done: 'Docs site Deferred / simplified'.
 
 Plan: `docs/MINT_DOCS_SITE_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. One full gate (`scripts/check-all.sh`) per milestone where code or generators changed. `Cargo.lock` is not touched. No compiler or runtime behaviour changes in this round: a bug or contradiction found while writing goes under "Docs site Deferred / simplified". No fact about VitePress, GitHub Pages, Mint or Roblox is written from memory: each comes from VitePress's documentation as fetched from its repository, from this repository, or from the compiler's output, and the note of each milestone says which.
 
@@ -165,7 +165,7 @@ From `docs/en/guide/i18n.md`, `docs/en/reference/default-theme-search.md` and `d
 - [x] M2.1 `scripts/site_gen.py` with `--check`: error catalog, lints, keywords and annotations.
 - [x] M2.2 CLI (real usage texts, exit codes), `mint.config` keys, plugin config keys, LSP `initializationOptions`, `mint schema`.
 - [x] M2.3 Runtime API: one page per module from the Luau sources plus `site/data/runtime-api.json`, coverage in both directions.
-- [ ] M2.4 Reference pages in the nav of both locales (Thai labels from the glossary); `scripts/site_selftest.py` with one mutation per generator; full gate.
+- [x] M2.4 Reference pages in the nav of both locales (Thai labels from the glossary); `scripts/site_selftest.py` with one mutation per generator; full gate.
 
 ### DS M2 note
 
@@ -228,7 +228,7 @@ Page names fixed by the nav (so that links can be written now): `start/{index,fi
 
 ## DS M8 Wrap-up
 - [x] M8.1 D172 and later decisions logged; `docs/SITE_TODO.md`; README link; Deferred list.
-- [ ] M8.2 Full gate green; CI green on the pushed head; final report. Do not merge.
+- [ ] M8.2 Full gate green; CI green on the pushed head; final report. Do not merge. **Half done:** the full gate is green (below); CI has not run and cannot until the owner's GitHub billing is fixed, so the box stays open.
 
 ### DS M3 to M6 note (pages)
 
@@ -275,6 +275,8 @@ Page names fixed by the nav (so that links can be written now): `start/{index,fi
 **CI.** GitHub starts no job for this repository: every job of the pull request ends after about two seconds with the annotation "The job was not started because recent account payments have failed or your spending limit needs to be increased". That is the owner's account, not the workflows, and nothing in the repository can change it. So **the CI job "Docs site" and `site.yml` have never been executed by GitHub.** What was done instead: (a) both workflow files parse as YAML and every step has `uses` or `run` (PyYAML in a scratch environment); (b) `scripts/check-site.sh`, the one command of the job, was run in a fresh `git clone` of the branch with `PATH=/usr/local/bin:/usr/bin:/bin` (no Rojo, no luau-lsp, no Lune, no cargo; only Node, Python and a built `mint`): exit 0, 55 mutations, two first-run blocks skipped and reported as designed. Not simulated: `actions/setup-node`'s cache, `rustup toolchain install`, the artifact upload, anything in `site.yml`.
 
 **Self-test.** 55 cases, all fail their check as intended (full run, in the fresh clone and in the working tree).
+
+**Full gate of the round.** `scripts/check-all.sh` on `6d98d8c` (the tree equal to that commit), in the sandbox (Rust 1.99.1, luau-lsp 1.70.1, Lune 0.11.1, Rojo 7.7.0 instead of the pinned 7.7.1): exit 0, "All enabled checks passed."; 752 cargo tests, 0 failed; the site part: build 14 s, 71 pages per locale, 55 mutations. The owner has not run the gate on this branch.
 
 ## Docs site Deferred / simplified
 
