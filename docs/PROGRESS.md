@@ -1,7 +1,7 @@
 # Round 10 — fixes found while writing the docs
 
 **Branch:** `arena/e5520c7a-mint-extension` (new for this round; branched from `main` @ `c81a689`, the remote tip and the merge commit of pull request 13, parents `a29ecd5` and `93624b1`).
-**Resume point:** Round 10 in progress. M0 to M3 done. Next step: M4.1 (Deferred list in docs/MINT_ROUND10_PLAN.md, site review list), then M4.2: one full `bash scripts/check-all.sh`, record the result, push. Do not merge.
+**Resume point:** Round 10 in progress. M0 to M3 and M4.1 done. Next step: M4.2: one full `bash scripts/check-all.sh` (started; log in /tmp/r10/gate.log, lost on a reset: rerun it), record the result here, push. Do not merge.
 
 Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) at the end. `vendor/` and `docs/STUDIO_TODO.md` are not touched. Do not merge.
 
@@ -31,7 +31,7 @@ Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` sec
 - [x] M3.4 Documents: `docs/LANGUAGE.md`, README, `start/layout`, `start/first-project`, `site_firstrun.py`, Thai pages.
 
 ## R10 M4 Wrap-up
-- [ ] M4.1 Decisions, Deferred list, review list regenerated.
+- [x] M4.1 Decisions, Deferred list, review list regenerated.
 - [ ] M4.2 Full gate green; pushed; new pull request; CI green or the local gate as stand-in. Do not merge.
 
 ### R10 M0 spike note
