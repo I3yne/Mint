@@ -1,7 +1,7 @@
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
 **Branch:** `arena/7338da24-mint-extension` (new for this round; branched from `main` @ `a29ecd5` "Add document site plan", the remote tip. The last merge on `main` is its parent `8f37c5e`, the merge commit of pull request 12, parents `395d9f2` and `9b81388`).
-**Resume point:** Docs site built; deployment unrun by owner. M0 to M7 and M8.1 done; the full gate is green on `6d98d8c` in the sandbox. M8.2 is open in one half: CI cannot run, because GitHub starts no job for this account (billing; see 'DS M7 and M8 note'), so 'CI green' is an owner step. Do not merge without the owner. Nothing is in progress. Owner steps: docs/SITE_TODO.md. Not done: 'Docs site Deferred / simplified'.
+**Resume point:** Docs site round closed. The owner asked for the merge: pull request 13 (branch `arena/7338da24-mint-extension`) is merged into `main` with a merge commit after the commit that holds this line; the hash is in the pull request, not here. **Merged with CI unrun:** GitHub started no job for this account (billing; see 'DS M7 and M8 note'), so the workflows, including the job "Docs site" and `site.yml`, have still never been executed by GitHub; the full gate was green on `6d98d8c` in the sandbox. Deployment is unrun by the owner (`docs/SITE_TODO.md`). Nothing is in progress. Anything new starts from `main` on a new branch with a new pull request. Not done: 'Docs site Deferred / simplified'.
 
 Plan: `docs/MINT_DOCS_SITE_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. One full gate (`scripts/check-all.sh`) per milestone where code or generators changed. `Cargo.lock` is not touched. No compiler or runtime behaviour changes in this round: a bug or contradiction found while writing goes under "Docs site Deferred / simplified". No fact about VitePress, GitHub Pages, Mint or Roblox is written from memory: each comes from VitePress's documentation as fetched from its repository, from this repository, or from the compiler's output, and the note of each milestone says which.
 
@@ -228,7 +228,7 @@ Page names fixed by the nav (so that links can be written now): `start/{index,fi
 
 ## DS M8 Wrap-up
 - [x] M8.1 D172 and later decisions logged; `docs/SITE_TODO.md`; README link; Deferred list.
-- [ ] M8.2 Full gate green; CI green on the pushed head; final report. Do not merge. **Half done:** the full gate is green (below); CI has not run and cannot until the owner's GitHub billing is fixed, so the box stays open.
+- [ ] M8.2 Full gate green; CI green on the pushed head; final report. Do not merge. **Half done:** the full gate is green (below); CI has not run and cannot until the owner's GitHub billing is fixed, so the box stays open. Merged at the owner's request in that state.
 
 ### DS M3 to M6 note (pages)
 
