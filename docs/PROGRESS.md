@@ -1,7 +1,7 @@
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
 **Branch:** `arena/7338da24-mint-extension` (new for this round; branched from `main` @ `a29ecd5` "Add document site plan", the remote tip. The last merge on `main` is its parent `8f37c5e`, the merge commit of pull request 12, parents `395d9f2` and `9b81388`).
-**Resume point:** Docs site round in progress. M0 done (spike note below). Next step: M1.1 (create `site/`: `npm install --save-exact --save-dev vitepress@1.6.4` in `site/`, config with `base: '/Mint-Extension/'`, pages under `site/pages`).
+**Resume point:** Docs site round in progress. M0 and M1 done. Next step: M2.1 (write `scripts/site_gen.py` with `--check`: error catalog from `data/errors.json`, lints from `data/lints.json`, keywords from `data/keywords.json`, into `site/pages/reference/`).
 
 Plan: `docs/MINT_DOCS_SITE_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. One full gate (`scripts/check-all.sh`) per milestone where code or generators changed. `Cargo.lock` is not touched. No compiler or runtime behaviour changes in this round: a bug or contradiction found while writing goes under "Docs site Deferred / simplified". No fact about VitePress, GitHub Pages, Mint or Roblox is written from memory: each comes from VitePress's documentation as fetched from its repository, from this repository, or from the compiler's output, and the note of each milestone says which.
 
@@ -143,12 +143,29 @@ From `docs/en/guide/i18n.md`, `docs/en/reference/default-theme-search.md` and `d
 3. After the first deployment, open `https://i3yne.github.io/Mint-Extension/` and its `/th/` half; try the search in Thai in a browser.
 
 ## DS M1 Skeleton, theme, CI
-- [ ] M1.1 `site/` project: `package.json` and lockfile with exact versions, config with `base`, nav and sidebar for the site map from one file, local search, edit links, last updated, 404, favicon, theme overrides.
-- [ ] M1.2 `.mint` highlighting from the extension's grammar; a home page and one page per section so the map is real.
-- [ ] M1.3 Locales: root English and `th`, labels, search strings and tokenizer, banners from front matter, `scripts/site_i18n.py` (stubs for pages without a Thai version, code-block sync, the locale checks).
-- [ ] M1.4 `scripts/site_check.py` (built HTML: `lang`, viewport, no external URL, links) and `scripts/check-site.sh`; decide gate or CI only.
-- [ ] M1.5 Workflows: a site job on pull requests (artifact, no deploy), deploy on push to `main`; actions pinned by commit.
-- [ ] M1.6 `site/README.md`, `docs/GETTING_STARTED.md`; both locales build; push; CI.
+- [x] M1.1 `site/` project: `package.json` and lockfile with exact versions, config with `base`, nav and sidebar for the site map from one file, local search, edit links, last updated, 404, favicon, theme overrides.
+- [x] M1.2 `.mint` highlighting from the extension's grammar; a home page and one page per section so the map is real.
+- [x] M1.3 Locales: root English and `th`, labels, search strings and tokenizer, banners from front matter, `scripts/site_i18n.py` (stubs for pages without a Thai version, code-block sync, the locale checks).
+- [x] M1.4 `scripts/site_check.py` (built HTML: `lang`, viewport, no external URL, links) and `scripts/check-site.sh`; decide gate or CI only.
+- [x] M1.5 Workflows: a site job on pull requests (artifact, no deploy), deploy on push to `main`; actions pinned by commit.
+- [x] M1.6 `site/README.md`, `docs/GETTING_STARTED.md`; both locales build; push; CI.
+
+### DS M1 note
+
+- `site/`: `package.json` with `vitepress` `1.6.4` exactly (`.npmrc` `save-exact=true`), `package-lock.json` (125 packages), pages under `site/pages`, config `site/.vitepress/config.mts` (`base: '/Mint-Extension/'`, `cleanUrls`, `lastUpdated`, local search, edit links to `site/pages/:path` on `main`, a 404 text per locale, `favicon.svg`), theme = default theme plus `custom.css` (brand colour, code font size, Thai line height) and `TranslationBanner.vue`.
+- The site map is `site/nav.json`, written once in English; Thai labels come from `site/glossary.json` (`navLabels`), and a label without a Thai text stops the build.
+- `.mint` highlighting reads `extension/syntaxes/mint.tmLanguage.json` at build time. The home page's class is highlighted (110 keyword-coloured spans counted in the built Thai home page, which includes the same code).
+- Locales: `scripts/site_i18n.py` keeps `site/pages/th` a file-for-file mirror. A page without a translation is a generated stub (front matter `translationOf`, `generated: untranslated` or `reference`, and an include of the English page). The theme draws the banner from `transformPageData`: built `th/start/index.html` carries `data-banner="untranslated"` and a link to `/Mint-Extension/start/`; the English page's switcher leads to `/Mint-Extension/th/start/`. `sourceHash` is a SHA-256 of the English page without the bodies of its code blocks (first 16 hex digits), computed by `site/.vitepress/source-hash.mjs` in the build and by `site_i18n.py` in the check; `--check` compares the two on every page.
+- `scripts/site_check.py`: source checks S1 to S4 and built-HTML checks B1 to B7 (listed at the top of the file). The M6 checks (leftover markers, overclaims, sizes) are already in it; their mutations come in M6.
+- **Gate or CI only: both.** `scripts/check-site.sh` took 7 s here at this size (build 4 s); it is in `scripts/check-all.sh`, and the new CI job "Docs site" runs the same script and uploads `site/.vitepress/dist` as the artifact `docs-site`.
+- Deployment: `.github/workflows/site.yml`, reviewed against VitePress's guide line by line (triggers, the three permissions, concurrency group `pages` without cancelling, build job with checkout, setup-node, configure-pages, `npm ci`, build, upload-pages-artifact; deploy job with the `github-pages` environment and deploy-pages). Three deliberate differences are named in its header: the `site/` paths, actions pinned by commit, and a guard `vars.MINT_PAGES == 'enabled'` so that a push to `main` before Pages is switched on skips instead of failing. **Deployment itself is unrun: it needs the owner's Pages setting.**
+- `site/README.md` and a "Documentation site" section in `docs/GETTING_STARTED.md` document the commands.
+
+## DS M2 Generated reference
+- [ ] M2.1 `scripts/site_gen.py` with `--check`: error catalog, lints, keywords and annotations.
+- [ ] M2.2 CLI (real usage texts, exit codes), `mint.config` keys, plugin config keys, LSP `initializationOptions`, `mint schema`.
+- [ ] M2.3 Runtime API: one page per module from the Luau sources plus `site/data/runtime-api.json`, coverage in both directions.
+- [ ] M2.4 Reference pages in the nav of both locales (Thai labels from the glossary); `scripts/site_selftest.py` with one mutation per generator; full gate.
 
 # Round 9 — honest runtime errors, nil safety, runtime lints
 

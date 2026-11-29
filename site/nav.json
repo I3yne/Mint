@@ -1,0 +1,18 @@
+{
+  "nav": [
+    { "text": "Get started", "link": "/start/" },
+    { "text": "Guides", "link": "/guide/" },
+    { "text": "Concepts", "link": "/concepts/" },
+    { "text": "Reference", "link": "/reference/" },
+    { "text": "Examples", "link": "/examples/" },
+    { "text": "Project", "link": "/project/" }
+  ],
+  "sidebar": [
+    { "text": "Get started", "items": [{ "text": "Overview", "link": "/start/" }] },
+    { "text": "Guides", "items": [{ "text": "Overview", "link": "/guide/" }] },
+    { "text": "Concepts", "items": [{ "text": "Overview", "link": "/concepts/" }] },
+    { "text": "Reference", "items": [{ "text": "Overview", "link": "/reference/" }] },
+    { "text": "Examples", "items": [{ "text": "Overview", "link": "/examples/" }] },
+    { "text": "Project", "items": [{ "text": "Overview", "link": "/project/" }] }
+  ]
+}

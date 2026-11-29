@@ -124,3 +124,39 @@ jobs:
         run: |
           cargo build --release --target wasm32-wasip2
           ls -l target/wasm32-wasip2/release/mint_zed.wasm
+
+  # The documentation site (site/). Builds it and runs every site check; the
+  # built site is kept as an artifact. Nothing is deployed from a pull request:
+  # deployment is .github/workflows/site.yml, on pushes to main.
+  # Actions are named by commit (D170); the tag is in the comment.
+  site:
+    name: Docs site
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Full history: the site shows each page's last change (lastUpdated).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      # The snippet harness and the generators run the real compiler.
+      - name: Build mint
+        run: cargo build -p mint-cli
+      - name: Generators, snippets, locale rules, build, built-HTML checks
+        run: bash scripts/check-site.sh
+      - name: Keep the built site
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-site
+          path: site/.vitepress/dist
+          # The path is under a dot directory, and upload-artifact leaves hidden
+          # files out unless told otherwise (its `include-hidden-files` input).
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

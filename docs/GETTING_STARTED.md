@@ -63,6 +63,19 @@ The property tests build projects written by a generator and check that the outp
 MINT_PROP_CASES=300 MINT_PROP_SEED=7 cargo test -p mint-core --test generated_properties
 ```
 
+## Documentation site
+
+The public documentation is a VitePress project in `site/` (English, with a Thai translation). `docs/` is the internal record and is not published. To work on the site:
+
+```sh
+cd site
+npm ci
+npm run dev                      # local server
+cd .. && bash scripts/check-site.sh   # generators, snippets, locale rules, build, built-HTML checks
+```
+
+`scripts/check-all.sh` includes `scripts/check-site.sh`. See [site/README.md](../site/README.md) for how pages, snippets and translations are written, and `docs/SITE_TODO.md` for the deployment steps that only the owner can take.
+
 ## Verification status
 
 Studio verification from Rounds 1–3 includes Round 1 S01–S24 except S25, replication S26–S38, and the Round 2/3 probes recorded in `docs/STUDIO_TODO.md`. Round 4 owner observations on Windows Studio 0.745.0.7451137: debug/two-client S57, S52, S54 and S54-SHUTDOWN passed; S51/S58I/S58 initially failed because probes counted all views, later fixed per class but not rerun. Release/one-client S58 measured idle 5.016 ms, loaded 5.079 ms, server 805 frames at 5.10 ms average, 155.94 ops/s, 6237 estimated bytes/s, 159.59 flush µs/s and client apply 495 µs/s (40 synthetic enemies; short single-machine sample, not a budget). Human play showed Lost within seconds (bounded no-shot loss by design); quick restart was rate-limited as configured.

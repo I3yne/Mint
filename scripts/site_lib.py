@@ -7,7 +7,6 @@ sources under `site/pages`, and `site_check.py` reads the built HTML.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -115,16 +114,6 @@ def split_front_matter(text: str) -> tuple[dict, str]:
             else:
                 data[name.strip()] = value.strip('"').strip("'")
     return data, text[end + 5:]
-
-
-def source_hash(text: str) -> str:
-    """The hash a Thai page stores of the English text it was translated from.
-
-    The same function is in `site/.vitepress/config.mts` (`sourceHash`); a
-    test in `site_check.py` keeps the two in step.
-    """
-    normal = text.replace("\r\n", "\n")
-    return hashlib.sha256(normal.encode("utf-8")).hexdigest()[:16]
 
 
 def english_pages() -> list[Path]:
