@@ -117,7 +117,7 @@ The only trace of the helper is one `require` on the header line.
 
 - **Cancel what you start.** A timer is not tied to an object unless you give its cancel to the `maid`.
 - **Right after Play in Studio, timers are late.** Studio delays frames for the first seconds of a session; every timer is affected, `task.delay` too.
-- **`TableUtil` cannot be named in a `.mint` file** in this version, although older documents of the project say so. See its [reference page](../reference/runtime/tableutil).
+- **`TableUtil` cannot be named in a `.mint` file** in this version: of the runtime's helpers, only `Timer`, `Spring` and `TweenHelper` are imported by name. See its [reference page](../reference/runtime/tableutil).
 
 ## Verified
 

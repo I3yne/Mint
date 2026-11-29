@@ -36,7 +36,7 @@ Two kinds of write cannot be found by reading the source: a write through anothe
 
 ## Joining
 
-1. When a client has finished start-up it sends "ready", and repeats it every three seconds, at most ten times, until the first batch arrives.
+1. When a client has finished start-up it sends "ready" ten times, three seconds apart, because the server may not be listening yet at the first one. The server acts on the first and ignores the rest.
 2. The server sends a snapshot: a create operation for every live object, from the current values, in chunks of `replicationSnapshotChunk` objects per frame, then a marker that the snapshot is complete.
 3. Changes made during the snapshot to objects the client does not have yet are not sent separately; the snapshot carries the current value.
 

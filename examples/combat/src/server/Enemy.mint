@@ -56,9 +56,9 @@ func Tick()
 end
 
 func AddLoot(item: string)
-    -- `table.insert` is a mutating call: the field is a table, so it is still
-    -- the same value and the write cannot be detected by comparison. The
-    -- intrinsic below is the documented escape hatch for exactly this case.
+    -- `table.insert` on a replicated field is a mutating call, and the compiler
+    -- marks the field itself. `replicate(loot)` below is therefore redundant; it
+    -- stays as the example of the intrinsic for writes the compiler cannot see.
     table.insert(loot, item)
     replicate(loot)
 end
