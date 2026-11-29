@@ -18,7 +18,8 @@ English (`site/pages`) is the source. `site/pages/th` mirrors it file for file:
 `--check` FAILS on: a Thai page without `translationOf` (or one that names a
 page that does not exist), code blocks that differ from the English page, headings
 that do not line up with the English page or lack its anchors (`--write` adds
-`{#anchor}` to each Thai heading), a
+`{#anchor}` to each Thai heading), a number, date or version in the prose
+that the English page does not have (or the reverse), a
 term the glossary keeps in English that was replaced by a listed Thai
 rendering, a missing Thai navigation label, a stale stub. It REPORTS, without
 failing: untranslated pages, pages whose English source changed (stale), and
@@ -176,6 +177,39 @@ def sync_anchors(english_text: str, thai_text: str) -> tuple[str, str | None]:
     return "\n".join(lines), None
 
 
+def numbers_of(text: str) -> dict[str, int]:
+    """Every number of the prose, counted: `0.745.0.7451137`, `2026-11-28`, `209`.
+
+    Code blocks, front matter, heading anchors and link targets are left out.
+    """
+    _, body = raw_front_matter(text)
+    lines = body.split("\n")
+    for block in sorted(parse_blocks(lines), key=lambda item: -item.start):
+        lines[block.start:block.end + 1] = [""]
+    prose = "\n".join(lines)
+    prose = re.sub(r"<!--.*?-->", " ", prose, flags=re.S)
+    prose = re.sub(r"\{#[^}]*\}", " ", prose)
+    prose = re.sub(r"\]\([^)]*\)", "]", prose)
+    counts: dict[str, int] = {}
+    for number in re.findall(r"\d+(?:[.,]\d+)*", prose):
+        counts[number] = counts.get(number, 0) + 1
+    return counts
+
+
+def number_problem(english_text: str, thai_text: str) -> str | None:
+    wanted, have = numbers_of(english_text), numbers_of(thai_text)
+    if wanted == have:
+        return None
+    missing = sorted(number for number in wanted if wanted[number] > have.get(number, 0))
+    extra = sorted(number for number in have if have[number] > wanted.get(number, 0))
+    parts = []
+    if missing:
+        parts.append("the English page has " + ", ".join(missing[:6]))
+    if extra:
+        parts.append("the Thai page has " + ", ".join(extra[:6]))
+    return "; ".join(parts)
+
+
 def strip_code(text: str) -> str:
     """Prose only: no fenced blocks, no inline code, no front matter, no HTML comments."""
     _, body = raw_front_matter(text)
@@ -256,6 +290,10 @@ class Locale:
             wanted_thai.add(target)
             stub = stub_for(path, self.glossary)
             current = target.read_text(encoding="utf-8") if target.exists() else None
+            if current is not None and split_front_matter(current)[0].get("generated") == "labels":
+                # Written by scripts/site_gen.py: Thai labels around the notes of the English page.
+                self.labels_page(name, path, current)
+                continue
             if current is None or is_stub(current):
                 if current != stub:
                     if write:
@@ -283,6 +321,22 @@ class Locale:
                     self.fail(f"site/pages/th/{name}: no `translationOf` in the front matter")
                 else:
                     self.fail(f"site/pages/th/{name}: there is no English page site/pages/{name} (translationOf: {data['translationOf']})")
+
+    def labels_page(self, name: str, english: Path, text: str) -> None:
+        where = f"site/pages/th/{name}"
+        data, _ = split_front_matter(text)
+        english_text = english.read_text(encoding="utf-8")
+        if not split_front_matter(english_text)[0].get("generatedBy") or not data.get("generatedBy"):
+            self.fail(f"{where}: `generated: labels` is for a page that a generator writes in both languages; {name} is not one")
+        if data.get("translationOf") != name:
+            self.fail(f"{where}: translationOf is {data.get('translationOf')}, expected {name}")
+        if [pair for pair in heading_ids(english_text)] != [pair for pair in heading_ids(text)]:
+            self.fail(f"{where}: the headings do not line up with site/pages/{name}; the anchors of a page are the same in both languages")
+        numbers = number_problem(english_text, text)
+        if numbers:
+            self.fail(f"{where}: the numbers differ from site/pages/{name} ({numbers})")
+        self.check_terms(where, strip_code(text))
+        self.reference.append(name)
 
     def translated_page(self, name: str, english: Path, target: Path, text: str, write: bool) -> None:
         where = f"site/pages/th/{name}"
@@ -325,6 +379,9 @@ class Locale:
                 target.write_text(text, encoding="utf-8")
             else:
                 self.fail(f"{where}: a heading does not carry the anchor of its English counterpart; run `python3 scripts/site_i18n.py --write`")
+        numbers = number_problem(english_text, text)
+        if numbers:
+            self.fail(f"{where}: the numbers differ from site/pages/{name} ({numbers}); a number, a date or a version is the same in both languages")
         self.check_terms(where, strip_code(text))
         self.translated.append(name)
         if data.get("sourceHash") and data["sourceHash"] != source_hash(english_text):

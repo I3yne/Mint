@@ -38,7 +38,7 @@ These will not be built, by decision.
 - **Writes are seen where the compiler can see them:** in the class itself, through the object. A table changed somewhere the compiler cannot see needs `replicate(field)`.
 - **`@replicated(chunk = n)` on a class is accepted and has no effect**; the lint [`class-snapshot-chunk-ignored`](../reference/lints#class-snapshot-chunk-ignored) says so. Use `replicationSnapshotChunk` for the project.
 - **One transport.** `remoteBackend = buffer` is reserved and not implemented.
-- **No quota on a client's ready handshake** on the server side.
+- **The server does not rate-limit a client's "ready" message.** A repeated one is ignored, because a player gets one snapshot; the three-second interval between repeats is kept by the client's code, not enforced by the server.
 - **Remotes are per class.** A remote cannot be declared once and shared by several classes.
 - **Two classes cannot call each other's remotes**; that is a dependency cycle.
 

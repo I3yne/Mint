@@ -15,7 +15,7 @@ A build copies Mint's runtime modules into `out/shared/Mint/`. They are part of 
 
 If you ship a game built with Mint, those license files ship in the place file with the modules. Keep them.
 
-A vendored library is only written to `out/` when the project uses it.
+SignalPlus is written even for a project with a single class. Trove is written when a class needs a `maid`. [Your first project](../start/first-project) shows both file lists, as the gate measured them.
 
 ## The Roblox type definitions
 

@@ -195,6 +195,13 @@ def cases() -> list[tuple[str, str, str, object]]:
     def thai_heading(root):
         append(translated(root), "\n## หัวข้อที่ต้นฉบับไม่มี\n\nข้อความ\n")
 
+    def thai_number(root):
+        path = root / "site/pages/th/concepts/performance.md"
+        edit(path, "209 ns", "219 ns")
+
+    def thai_labels(root):
+        append(root / "site/pages/th/project/verification.md", "\nเพิ่มด้วยมือ\n")
+
     def thai_of_generated(root):
         path = root / "site/pages/th/reference/cli.md"
         path.write_text("---\ntitle: บรรทัดคำสั่ง\ntranslationOf: reference/cli.md\nsourceHash: 0000000000000000\nreviewed: false\n---\n\n# บรรทัดคำสั่ง\n", encoding="utf-8")
@@ -301,6 +308,7 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("gen verification: a Studio sitting that is not recorded", GEN, "names `no-such-sitting`", verification_sitting),
         ("gen verification: a note changes", GEN, "stale: site/pages/project/verification.md", verification_value),
         ("gen verification: the README table is edited", GEN, "stale: README.md", readme_table),
+        ("gen verification: the Thai page is edited by hand", GEN, "stale: site/pages/th/project/verification.md", thai_labels),
         ("gen: a generated page is edited by hand", GEN, "stale: site/pages/reference/lints.md", hand_edit),
         ("i18n: a stub is edited", I18N, "th/reference/cli.md", thai_stub_stale),
         ("i18n: a Thai page without an English page", I18N, "th/guide/no-such-page.md", thai_orphan),
@@ -311,6 +319,7 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("i18n: a term the glossary says to avoid", I18N, "เซิร์ฟเวอร์", thai_term),
         ("i18n: a translation of a generated page", I18N, "th/reference/cli.md", thai_of_generated),
         ("i18n: a Thai heading without the English anchor", I18N, "does not carry the anchor", thai_anchor),
+        ("i18n: a number differs in the translation", I18N, "the numbers differ", thai_number),
         ("i18n: a Thai page with a heading the English page lacks", I18N, "headings do not line up", thai_heading),
         ("sources S1: a root-absolute link", SOURCES, "S1", absolute_link),
         ("sources S2: a leftover marker", SOURCES, "S2", leftover),

@@ -176,6 +176,7 @@ export default defineConfig({
       state.englishLink = base + source.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
       if (pageData.frontmatter.generated === 'reference') state.kind = 'reference'
       else if (pageData.frontmatter.generated === 'untranslated') state.kind = 'untranslated'
+      else if (pageData.frontmatter.generated === 'labels') state.kind = 'labels'
       else {
         state.kind = 'translated'
         state.reviewed = pageData.frontmatter.reviewed === true

@@ -32,6 +32,11 @@ const state = computed(() => frontmatter.value.translation as
       หน้าอ้างอิงนี้สร้างจากซอร์สโค้ดของ Mint โดยอัตโนมัติ จึงคงไว้เป็นภาษาอังกฤษเพื่อให้ตรงกับโค้ดเสมอ
       <span lang="en">(Generated reference, kept in English.)</span>
     </p>
+    <p v-if="state.kind === 'labels'" class="translation-banner reference" data-banner="labels">
+      หน้านี้สร้างจากข้อมูลของโปรเจกต์โดยอัตโนมัติ หัวข้อเป็นภาษาไทย ส่วนบันทึกของแต่ละรายการคงไว้เป็นภาษาอังกฤษตามต้นฉบับ
+      (<a :href="state.englishLink">เปิดหน้าภาษาอังกฤษ</a>)
+      <span lang="en">(Generated page: Thai labels, notes kept in English.)</span>
+    </p>
     <p v-if="state.kind === 'missing-source'" class="translation-banner stale" data-banner="missing-source">
       หน้านี้ไม่ได้ระบุต้นฉบับภาษาอังกฤษ
     </p>
