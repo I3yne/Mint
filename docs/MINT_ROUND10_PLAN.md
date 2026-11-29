@@ -64,6 +64,16 @@ Acceptance: the test and its controls pass; `site_firstrun.py` passes; the state
 
 List what was not done and why. A blocker never skips a milestone: reorder or simplify and log it.
 
+Filled in at the end of the round:
+
+- **M3 is not "always recreate".** The plan allowed for this: M0.3 measured that a strict `out/.luaurc` in every project turns strict mode on where nobody asked (`examples/arena`: 0 → 8 errors). The file is written again only for a `typeStrict = true` project, and `mint init` now writes that key (D177). **Not covered:** a project created by an earlier `mint init` (`typeStrict = false`); its owner changes one line. No migration, no warning, was added for it, because nothing in such a project tells it apart from one that never wanted strict mode.
+- **M2 hides the line of each vendored finding.** One `note:` line per library replaces 15 drawn warnings (D176). The lines are in D018 and D021, not in the output. `mint lsp` was not changed.
+- **`TableUtil` stays unreachable from `.mint`.** The document was corrected to the code (M1.2), as the plan's scope says; making the module importable is a language change and was not done.
+- **`docs/REPLICATION_R2.md`: found beyond the reported sentence.** Section 5 and the site said the client repeats `Ready` "until the first batch arrives"; the code sends all ten. Corrected in both. The stale "never ran in Studio" paragraph was replaced by a summary of `docs/STUDIO_TODO.md`, which stays the record.
+- **Thai pages.** Seven pages had English changes; each was re-translated in the changed sentences and re-stamped, so none shows the stale banner. All 43 Thai pages remain unreviewed by a native reader, as before.
+- **Not done, out of scope as planned:** `--help`, `--watch` in the usage text, `allowFakeVendor` (now documented as read by no code), the owner's two spellings, `mint doctor` with Rojo 7.7.0, the untranslated `reference/language` page.
+- **CI.** GitHub starts no job for this account (billing). The full local gate stands in; see the gate line in `docs/PROGRESS.md`.
+
 ## Final report (at most 15 lines)
 
 Milestones done and not done; the Deferred list; the gate result; what the owner must run by hand (fish syntax).
