@@ -140,11 +140,12 @@ Mint does not check types itself. `mint check` builds and then runs luau-lsp on 
 mint check
 ```
 
-```text firstrun-tail
-warning: 15 warnings reported
+```text firstrun-output
+Mint check passed.
+note: 15 known type errors in the unmodified vendored SignalPlus (out/shared/Mint/vendor/SignalPlus.luau) are not reported; see decisions D018 and D021
 ```
 
-In a new project this prints **15 warnings and no error**. All fifteen are in `out/shared/Mint/vendor/SignalPlus.luau`, the signal library Mint ships unchanged; each says `upstream SignalPlus type error (unchanged vendor source)`. They are known, they are not about your code, and the command exits with 0. A finding in your own code names your `.mint` file.
+In a new project this prints no warning and no error. The `note:` line is about `SignalPlus`, the signal library Mint ships unchanged: luau-lsp finds 15 type errors in it at lines the project has on record. They are not about your code and you cannot fix them, so Mint counts them in that one line and reports none of them. The command exits with 0, also with `--deny-warnings`. A finding in your own code names your `.mint` file.
 
 ## 5. Into Roblox Studio
 

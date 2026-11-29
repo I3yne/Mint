@@ -1,6 +1,6 @@
 ---
 translationOf: start/first-project.md
-sourceHash: 9e5d5b703115a4de
+sourceHash: 5f7329069a349ff9
 reviewed: false
 ---
 
@@ -146,11 +146,12 @@ Mint ไม่ตรวจ type เอง `mint check` จะ build แล้ว
 mint check
 ```
 
-```text firstrun-tail
-warning: 15 warnings reported
+```text firstrun-output
+Mint check passed.
+note: 15 known type errors in the unmodified vendored SignalPlus (out/shared/Mint/vendor/SignalPlus.luau) are not reported; see decisions D018 and D021
 ```
 
-ในโปรเจกต์ใหม่ คำสั่งนี้พิมพ์**คำเตือน 15 รายการและไม่มีข้อผิดพลาด** ทั้งสิบห้ารายการอยู่ใน `out/shared/Mint/vendor/SignalPlus.luau` ซึ่งเป็นไลบรารี signal ที่ Mint นำมาใช้โดยไม่แก้ไข แต่ละรายการเขียนว่า `upstream SignalPlus type error (unchanged vendor source)` คำเตือนเหล่านี้เป็นที่ทราบอยู่แล้ว ไม่เกี่ยวกับโค้ดของคุณ และคำสั่งจบด้วยรหัส 0 ถ้าพบปัญหาในโค้ดของคุณเอง รายงานจะระบุชื่อไฟล์ `.mint` ของคุณ
+ในโปรเจกต์ใหม่ คำสั่งนี้ไม่พิมพ์คำเตือนและไม่พิมพ์ข้อผิดพลาด บรรทัด `note:` พูดถึง `SignalPlus` ซึ่งเป็นไลบรารี signal ที่ Mint นำมาใช้โดยไม่แก้ไข: luau-lsp พบข้อผิดพลาดด้าน type 15 รายการในไลบรารีนี้ ที่บรรทัดซึ่งโปรเจกต์บันทึกไว้แล้ว ข้อผิดพลาดเหล่านี้ไม่เกี่ยวกับโค้ดของคุณและคุณแก้เองไม่ได้ Mint จึงนับรวมไว้ในบรรทัดเดียวนั้นและไม่รายงานรายการใดเลย คำสั่งจบด้วยรหัส 0 แม้จะใส่ `--deny-warnings` ก็ตาม ถ้าพบปัญหาในโค้ดของคุณเอง รายงานจะระบุชื่อไฟล์ `.mint` ของคุณ
 
 ## 5. นำเข้า Roblox Studio {#_5-into-roblox-studio}
 

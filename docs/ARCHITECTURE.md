@@ -9,7 +9,7 @@ Mint is a source-to-source compiler, runtime and editor integration for Roblox L
 3. Apply edits without reformatting user code. Generated prologues occupy consumed source lines and epilogues follow the original file. Source maps retain line identity and column edit mappings; epilogue diagnostics blame the class header. Public and internal types are separate.
 4. Generate per-side files, registries and optional bootstraps. Resolve Roblox require paths through the Rojo project tree. Copy only the transitive runtime/plugin closure in `runtime/manifest.json`; preserve the original vendored Trove and SignalPlus and their licenses. Passthrough Luau remains ordinary Luau.
 5. Record schemas, source maps, dependency fingerprints and manifests outside `out/`. Incremental builds invalidate dependencies and remove stale generated files. Watch mode rebuilds on relevant changes.
-6. `mint check` runs luau-lsp against the Rojo sourcemap and maps diagnostics back to Mint; JSON is consumed by the VS Code extension. Narrow, documented upstream vendor TypeErrors remain warnings. CLI diagnostics and exit codes distinguish source problems from tool failures.
+6. `mint check` runs luau-lsp against the Rojo sourcemap and maps diagnostics back to Mint; JSON is consumed by the VS Code extension. Narrow, documented upstream vendor TypeErrors (exact lines of the unmodified Trove and SignalPlus) are not diagnostics: they are counted in one `note:` line and in `known_vendor` of the JSON document (D176). CLI diagnostics and exit codes distinguish source problems from tool failures.
 
 ### Errors: one build reports every independent error
 
@@ -52,7 +52,7 @@ A diagnostic that is not `definite` never carries a fix. It lists the possible c
 }]}
 ```
 
-`end_column` is the column just past the marked text on `line` (equal to `column` when only a position is known). A lint also carries `lint` (`name`, `category`) and `notes` (which setting decided its level). `fix` is present only for `definite` diagnostics; `applicability` is `maybe_incorrect` when there is a fix (written for a person) and `none` otherwise. `machine_applicable` is reserved: no diagnostic carries an exact edit yet. Version 1 was the bare array without the three new fields; the VS Code extension reads both.
+`end_column` is the column just past the marked text on `line` (equal to `column` when only a position is known). A lint also carries `lint` (`name`, `category`) and `notes` (which setting decided its level). `fix` is present only for `definite` diagnostics; `applicability` is `maybe_incorrect` when there is a fix (written for a person) and `none` otherwise. `machine_applicable` is reserved: no diagnostic carries an exact edit yet. Version 1 was the bare array without the three new fields; the VS Code extension reads both. When luau-lsp reported known type errors in an unmodified vendored library, the document has a third key, `known_vendor`: a list of `{library, file, count, decisions}` (D176). The key is absent otherwise, and the schema version stays 2 because nothing that reads `diagnostics` changes.
 
 ### Errors: how they are drawn
 

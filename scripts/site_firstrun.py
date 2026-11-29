@@ -25,7 +25,8 @@ The script reads these code blocks of the page, in page order:
   ```text firstrun-tree=out      the block must equal the sorted list of files
                                  under that directory at this point.
   ```text firstrun-output        the block must equal what the last `firstrun`
-                                 command printed (paths made relative).
+                                 command printed (paths made relative). Not
+                                 compared when that command's block was skipped.
   ```text firstrun-tail          the block must equal the last line the last
                                  `firstrun` command printed. Not compared when
                                  that command's block was skipped.
@@ -115,7 +116,7 @@ def main() -> int:
                 compared += 1
                 if found != [line.strip() for line in block.body if line.strip()]:
                     fail(block, f"the file list of `{meta['firstrun-tree']}/` differs. It is now:\n" + "\n".join(found))
-            elif lang == "text" and "firstrun-output" in flags:
+            elif lang == "text" and "firstrun-output" in flags and not last_skipped:
                 compared += 1
                 if last_output.strip() != body.strip():
                     fail(block, "the output shown differs from what the command printed:\n" + last_output.strip())

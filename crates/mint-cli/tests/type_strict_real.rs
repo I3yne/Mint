@@ -88,8 +88,8 @@ fn check(root: &Path, rojo: &Path) -> (Option<i32>, Vec<String>) {
     let mut found: Vec<String> = list
         .iter()
         .filter(|diagnostic| {
-            // The vendored SignalPlus has known type errors that `mint check`
-            // lowers to warnings (D018, D021); they are not the subject here.
+            // The known type errors of the vendored SignalPlus are not in
+            // this list at all (D176).
             diagnostic["code"] == "Luau.TypeError" && diagnostic["severity"] == "error"
         })
         .map(place)

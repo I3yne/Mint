@@ -45,7 +45,8 @@ if "$mint" check "$tmp/checked" >"$tmp/check" 2>&1; then cat "$tmp/check" >&2; f
 grep -F "error[Luau.TypeError]: Value of type 'ProbeTicker?' could be nil" "$tmp/check" >/dev/null || { cat "$tmp/check" >&2; fail "mint check did not report the nil read"; }
 grep -F "src/ProbeTicker.mint:$nil_line:17" "$tmp/check" >/dev/null || { cat "$tmp/check" >&2; fail "mint check reported another place"; }
 [[ $(grep -c '^error\[' "$tmp/check") -eq 1 ]] || { cat "$tmp/check" >&2; fail "mint check reported more than the nil read"; }
-! grep -E '^warning\[' "$tmp/check" | grep -v 'upstream SignalPlus type error' >/dev/null || { cat "$tmp/check" >&2; fail "mint check reported a warning of the project"; }
+# The known findings of the vendored SignalPlus are one `note:` line, not warnings (D176).
+! grep -E '^warning\[' "$tmp/check" >/dev/null || { cat "$tmp/check" >&2; fail "mint check reported a warning of the project"; }
 
 for mode in debug release; do
   "$mint" build "$tmp/explain" --mode "$mode" >"$tmp/build" 2>&1 || { cat "$tmp/build" >&2; fail "$mode build failed"; }

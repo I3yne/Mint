@@ -12,7 +12,7 @@ Three independent switches decide how much is checked:
 | Type checking | `typeStrict = true` | luau-lsp checks every file in strict mode, also files without `--!strict` |
 | Sides | `defaultSide = none` | every class must say `@server`, `@client` or `@shared` |
 
-A reasonable path: start a prototype with the defaults; switch on `typeStrict` when the first type mistake costs you an evening; use `lints = strict` and `mint build --deny-warnings` when you set up CI.
+A reasonable path: start a prototype with the defaults; switch on `typeStrict` when the first type mistake costs you an evening; use `lints = strict` and `mint check --deny-warnings` when you set up CI (`mint build --deny-warnings` where luau-lsp and Rojo are not installed; it sees Mint's warnings only).
 
 `typeStrict` changes what is reported and nothing that is generated. It has not been tried on a full game.
 
@@ -72,7 +72,7 @@ The [lint reference](../reference/lints) lists every lint with its category, def
 
 - **A lint that is `allow` is not a problem that is gone.** Prefer the inline form with a reason over switching a lint off for the project.
 - **Warnings of luau-lsp are not Mint lints.** They are named `Luau.*` and are controlled by luau-lsp's own means and by `--!strict` / `--!nonstrict` on line 1.
-- **`mint check --deny-warnings` fails in a new project.** It exits with 1 because of the 15 known warnings in the vendored signal library (measured on a fresh `mint init` project), and this version has no switch that leaves them out. For CI, `mint build --deny-warnings` checks Mint's own lints and passes on a new project; run `mint check` without the flag next to it and read its errors.
+- **`--deny-warnings` means two things.** On `mint build` it fails for a Mint warning. On `mint check` it also fails for a warning of luau-lsp in your code. The known type errors of the vendored signal library are neither: `mint check` names them in one `note:` line and does not count them, so both commands pass on a new project.
 
 ## Verified
 

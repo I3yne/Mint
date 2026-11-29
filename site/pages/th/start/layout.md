@@ -68,7 +68,8 @@ mint build --mode release
 
 ```sh
 mint check                    # build, then luau-lsp on the result
-mint build --deny-warnings    # for CI: a Mint warning fails the build
+mint check --deny-warnings    # for CI: a warning in your code fails
+mint build --deny-warnings    # the same for Mint's warnings, without luau-lsp
 mint lints                    # which lints are on, and at which level
 ```
 
