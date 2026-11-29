@@ -1,3 +1,19 @@
+# Docs site round — VitePress on GitHub Pages, English and Thai
+
+**Branch:** `arena/7338da24-mint-extension` (new for this round; branched from `main` @ `a29ecd5` "Add document site plan", the remote tip. The last merge on `main` is its parent `8f37c5e`, the merge commit of pull request 12, parents `395d9f2` and `9b81388`).
+**Resume point:** Docs site round in progress. Next step: M0.1 (toolchain: install VitePress from npm in a scratch directory, build a trivial site, record versions; read VitePress's deployment guide from its repository at the installed tag).
+
+Plan: `docs/MINT_DOCS_SITE_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. One full gate (`scripts/check-all.sh`) per milestone where code or generators changed. `Cargo.lock` is not touched. No compiler or runtime behaviour changes in this round: a bug or contradiction found while writing goes under "Docs site Deferred / simplified". No fact about VitePress, GitHub Pages, Mint or Roblox is written from memory: each comes from VitePress's documentation as fetched from its repository, from this repository, or from the compiler's output, and the note of each milestone says which.
+
+## DS M0 Spike
+- [ ] M0.1 Toolchain: VitePress and Node versions, trivial site builds; deployment guide read (`base`, workflow shape, permissions, Pages source); owner and repository name from `git remote`.
+- [ ] M0.2 Inventory of `docs/`: every file classified; contradictions and stale statements listed; DECISIONS.md published or linked.
+- [ ] M0.3 `.mint` highlighting: the TextMate grammar of the legacy VS Code extension in VitePress's highlighter.
+- [ ] M0.4 Source table: the machine-readable source of every reference page, and the test for what has none.
+- [ ] M0.5 Snippet harness design, proved on three real snippets; how generated Luau gets into a page.
+- [ ] M0.6 GitHub Pages facts: can Pages serve this repository as it is; what the owner must click.
+- [ ] M0.7 i18n: `locales`, what a locale may override, switcher, search strings, Thai labels, fonts, one snippet for both locales; hello site in both languages. Spike note written; decisions recorded in DECISIONS.md.
+
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
 **Branch:** `arena/f14139ee-mint-extension` (new for this round; branched from `main` @ `395d9f2` "Add Round 9 plan", the remote tip; its parent `d70348b` is the merge commit of pull request 11, parents `8ca6ba5` and `626cd12`).
