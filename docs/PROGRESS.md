@@ -1,7 +1,7 @@
 # Round 10 — fixes found while writing the docs
 
 **Branch:** `arena/e5520c7a-mint-extension` (new for this round; branched from `main` @ `c81a689`, the remote tip and the merge commit of pull request 13, parents `a29ecd5` and `93624b1`).
-**Resume point:** Round 10 in progress. M0, M1, M2 done (check-examples passed after the M1.4 comment change: exit 0). Next step: M3.1 (decision on `out/.luaurc`: recreate only what `mint init` owns, or a clear message; then test plus control).
+**Resume point:** Round 10 in progress. M0 to M3 done. Next step: M4.1 (Deferred list in docs/MINT_ROUND10_PLAN.md, site review list), then M4.2: one full `bash scripts/check-all.sh`, record the result, push. Do not merge.
 
 Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) at the end. `vendor/` and `docs/STUDIO_TODO.md` are not touched. Do not merge.
 
@@ -25,10 +25,10 @@ Plan: `docs/MINT_ROUND10_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` sec
 - [x] M2.4 Documents: catalog and `docs/ERRORS.md` if touched, site pages and generated reference, README, Thai pages.
 
 ## R10 M3 `out/.luaurc`
-- [ ] M3.1 Decision from M0.3 and the records.
-- [ ] M3.2 Implementation (both targets, `--watch`).
-- [ ] M3.3 Test and negative controls.
-- [ ] M3.4 Documents: `docs/LANGUAGE.md`, README, `start/layout`, `start/first-project`, `site_firstrun.py`, Thai pages.
+- [x] M3.1 Decision from M0.3 and the records.
+- [x] M3.2 Implementation (both targets, `--watch`).
+- [x] M3.3 Test and negative controls.
+- [x] M3.4 Documents: `docs/LANGUAGE.md`, README, `start/layout`, `start/first-project`, `site_firstrun.py`, Thai pages.
 
 ## R10 M4 Wrap-up
 - [ ] M4.1 Decisions, Deferred list, review list regenerated.
@@ -95,6 +95,16 @@ So the file is not cosmetic: it is the switch that makes a `mint init` project s
 - **Other places that read the old output:** `scripts/check-r9-studio.sh` line 48 no longer filters the old sentence (no warning at all is allowed now); `scripts/site_firstrun.py`: a `firstrun-output` block after a skipped command is not compared (it was compared with the output of the command before it, which would have failed on a machine without luau-lsp).
 - **Documents:** `docs/ARCHITECTURE.md`, `docs/GETTING_STARTED.md`; site: `start/first-project` (the output block now shows both lines and is replayed), `start/troubleshooting`, `start/layout`, `guide/lints`, `project/limits`, `site/data/reference.json` → `reference/cli`. Thai: the five pages were re-translated in the changed sentences and re-stamped; none is stale.
 - `cargo test -p mint-cli`: all suites pass; `cargo fmt --check` and `cargo clippy --all-targets` clean.
+
+### R10 M3 note (`out/.luaurc`; D177)
+
+- **Decision D177:** not "always recreate" (M0.3: it would switch strict mode on for projects that never asked; `examples/arena` 0 → 8 errors; D161). `mint.config` decides: a build of a `typeStrict = true` project writes `<out>/.luaurc` when no file is there, never touches one that exists, and writes none for any other project. `mint init` now writes `typeStrict = true` into the new project's `mint.config`, so a project of `mint init` is recognised by what it says, not by guessing. Measured before choosing: with the key and without the file, `mint check` reports the same 15 as with the file; without both, 5.
+- **Changed:** `crates/mint-core/src/storage.rs` (`STRICT_OUT_LUAURC`, `ensure_strict_luaurc`), `build/persist.rs` (the call, write runs only), `build/mod.rs` (`strict_luaurc` in the context and the report); `crates/mint-cli/src/main.rs` (the `note:` line), `check.rs` (prints the same note), `scaffold.rs` (`typeStrict = true`; the bytes come from the one constant). The file is outside the manifest: no build removes it.
+- **What a user sees:** `rm -rf out; mint build` → `note: wrote <root>/out/.luaurc (strict mode for luau-lsp); it was missing and mint.config says typeStrict = true` on standard error; the count in "wrote N file(s)" includes it; the list of generated files and "Built N file(s)" do not.
+- **Tests.** mint-core `build::persist::tests` (3 new). `crates/mint-cli/tests/strict_luaurc.rs` (4, real `mint init` and `mint build`, run in CI): the file alone deleted, the whole `out/` deleted, `--target lune`, `--watch`. **Negative controls:** three hand-written `out/.luaurc` (other JSON, empty, not JSON) stay byte for byte; a project of `mint init` set to `typeStrict = false` and a project without the key get no file; the same project with the key gets it. `check_fresh_real.rs` (real luau-lsp): after `rm -rf out`, `mint check --deny-warnings` prints the same JSON as before; key off and no file → 5 instead of 15. **With the call in `persist.rs` disabled:** 1 mint-core test and 3 of the 4 CLI tests fail.
+- **Documents:** D177 (amends D161 in one sentence); `docs/LANGUAGE.md`, `docs/ARCHITECTURE.md`, `README.md`; site `start/first-project` (the table of files), `start/layout` ("writes once and a build does not write again" is gone), `start/troubleshooting` (new entry for projects of an earlier `mint init`), `guide/lints`, `site/data/reference.json` → `reference/cli`, `reference/config`. Thai: `th/start/first-project`, `th/start/layout`, `th/start/troubleshooting`, `th/guide/lints` re-translated in the changed sentences and re-stamped; none stale.
+- **Limit (in D177):** a project created by an earlier `mint init` has `typeStrict = false`; it behaves as before until its owner changes the line.
+- `cargo test --workspace`: 743 passed, 0 failed; `cargo fmt --check`, `cargo clippy --workspace --all-targets` clean; `site_gen.py --check`, `site_i18n.py --check`, `site_check.py --sources`, `site_firstrun.py` pass.
 
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
