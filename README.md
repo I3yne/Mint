@@ -6,10 +6,9 @@ Mint is a source-to-source compiler for Roblox. You write `.mint` files — Luau
 
 Mint is not a type checker. It emits Luau and `mint check` runs `luau-lsp` over the result, so your types are checked by the same analyzer Roblox uses, on the generated code that actually runs.
 
-```mint
+```mint check
 --!strict
-className Player
-extends Actor
+className Hero
 
 var Health: number = 100
 signal Damaged(amount: number)
@@ -21,10 +20,12 @@ end
 
 on Heartbeat(dt)
     if Health <= 0 then
-        Destroy()
+        self:Destroy()
     end
 end
 ```
+
+This is a whole file, `src/Hero.mint`, and it compiles as shown: the gate builds it with the real compiler (`scripts/site_snippets.py`, which reads the word `check` on the fence).
 
 ## Verification status
 

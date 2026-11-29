@@ -226,6 +226,12 @@ def cases() -> list[tuple[str, str, str, object]]:
     def snippet_broken(root):
         append(root / "site/pages/guide/index.md", "\n```mint check\nclassName Broken\nfunc Run(\n```\n")
 
+    def readme_example(root):
+        edit(root / "README.md", "        self:Destroy()", "        Destroy()")
+
+    def readme_mode(root):
+        edit(root / "README.md", "```mint check\n--!strict\nclassName Hero", "```mint\n--!strict\nclassName Hero")
+
     def snippet_output(root):
         edit(root / "site/pages/index.md", "    self.Uses += 1", "    self.Uses += 2")
 
@@ -327,6 +333,8 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("sources S4: a nav link without a page", SOURCES, "S4", nav_dead),
         ("snippets: a block without a mode", SNIPPETS, "needs a mode", snippet_mode),
         ("snippets: a block that does not compile", SNIPPETS, "guide/index.md", snippet_broken),
+        ("snippets: the README example does not compile", SNIPPETS, "README.md:9", readme_example),
+        ("snippets: the README example loses its mode", SNIPPETS, "README.md:9", readme_mode),
         ("snippets: generated Luau edited on the page", SNIPPETS, "index.md", snippet_output),
         ("snippets: an excerpt that differs from its file", SNIPPETS, "examples/", snippet_excerpt),
         ("built B1: wrong lang on a Thai page", BUILT, "B1", built_lang),

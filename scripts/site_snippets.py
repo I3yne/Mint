@@ -33,6 +33,9 @@ add lines to a fragment's wrapper; `warn=MINT0331` expects that warning;
 picks another output file; `lines=a-b` cuts.
 
 A `mint` or `luau` block without one of these modes fails the check.
+
+Besides the English pages, the same rules hold for the files of `EXTRA`
+(`README.md` at the repository root): its first example is a `mint check` block.
 """
 from __future__ import annotations
 
@@ -52,6 +55,10 @@ MINT_MODES = ("check", "fragment", "error", "no-check", "file")
 LUAU_MODES = ("generated", "generated-file", "file", "hand")
 CODE = re.compile(r"^(error|warning)\[(MINT\d{4}|Luau\.[A-Za-z]+)\]", re.M)
 CLASS_NAME = re.compile(r"^(?:className|name|interface|enum|struct)\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
+
+
+# Files outside site/pages whose code blocks obey the same rules.
+EXTRA = ("README.md",)
 
 
 class Problem(Exception):
@@ -371,6 +378,7 @@ def main() -> int:
         # Generated pages are proved by `site_gen.py --check` (they equal what the
         # sources say); their code blocks carry no mode.
         paths = [path for path in english_pages() if "generatedBy" not in split_front_matter(path.read_text(encoding="utf-8"))[0]]
+        paths += [ROOT / name for name in EXTRA if (ROOT / name).exists()]
     mint = find_mint()
     base = Path(tempfile.mkdtemp(prefix="mint-site-snippets-"))
     pages = []
@@ -403,7 +411,9 @@ def main() -> int:
     for problem in problems:
         print(problem, file=sys.stderr)
     where = Path(os.path.relpath(Path(args.root).resolve(), ROOT)).as_posix() if args.root else "site/pages"
-    print(f"site snippets: {len(pages)} pages in {where}; {summary}; compiler {os.path.relpath(mint, ROOT)}")
+    extra = sum(1 for page in pages if not args.root and not args.pages and page.path.parent == ROOT)
+    files = f"{len(pages) - extra} pages in {where}" + (f" and {', '.join(EXTRA)}" if extra else "")
+    print(f"site snippets: {files}; {summary}; compiler {os.path.relpath(mint, ROOT)}")
     if args.write and rewritten:
         print(f"site snippets: rewrote blocks in {rewritten} page(s)")
     if problems:
