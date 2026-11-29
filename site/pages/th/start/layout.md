@@ -1,6 +1,6 @@
 ---
 translationOf: start/layout.md
-sourceHash: cbe305f2f9c63a33
+sourceHash: bbf90231bda7247d
 reviewed: false
 ---
 
@@ -24,7 +24,7 @@ my-game/
 ```
 
 - **`src/`** จะมีไดเรกทอรีย่อยอย่างไรก็ได้ ตำแหน่งของไฟล์ไม่ได้กำหนดฝั่ง สิ่งที่กำหนดคือ `@server` และ `@client` ในไฟล์ ไดเรกทอรีย่อยจะคงอยู่ในผลลัพธ์: `src/enemies/Slime.mint` ที่มี `@server` จะกลายเป็น `out/server/enemies/Slime.luau`
-- **`out/`** ถูกสร้างใหม่จาก `src/` สิ่งที่คุณแก้ในนี้จะหายไปเมื่อ build ครั้งถัดไป `mint init` ใส่ไดเรกทอรีนี้ไว้ใน `.gitignore` ให้แล้ว
+- **`out/`** ถูกสร้างใหม่จาก `src/` สิ่งที่คุณแก้ในนี้จะหายไปเมื่อ build ครั้งถัดไป `mint init` ใส่ไดเรกทอรีนี้ไว้ใน `.gitignore` ให้แล้ว ยกเว้น `out/.luaurc` ซึ่ง `mint init` เขียนครั้งเดียว และการ build ไม่เขียนซ้ำ
 - **`.mint/`** เป็นแคช ถ้าลบทิ้ง ผลเสียมีเพียงต้อง build เต็มใหม่หนึ่งครั้ง
 
 ชื่อทั้งหมดนี้เปลี่ยนได้ใน [`mint.config`](../reference/config)
@@ -36,7 +36,7 @@ my-game/
 | `<side>/<Class>.luau` | หนึ่งโมดูลต่อหนึ่ง class |
 | `<side>/Classes.luau` | ทะเบียนของ class ในฝั่งนั้น |
 | `server/MintBootstrap.server.luau`, `client/MintBootstrap.client.luau` | สคริปต์ที่โหลด class และรัน[ลำดับการเริ่มต้น](../concepts/lifecycle) |
-| `shared/Mint/` | โมดูลของ runtime ที่โปรเจกต์นี้ใช้ พร้อมไลบรารีภายนอกสองตัวและไฟล์สัญญาอนุญาตของแต่ละตัว |
+| `shared/Mint/` | โมดูลของ runtime ที่โปรเจกต์นี้ใช้ และใน `vendor/` คือไลบรารีภายนอกที่โปรเจกต์ต้องใช้ แต่ละตัวมาพร้อมไฟล์สัญญาอนุญาต |
 | `shared/MintBuildInfo.luau` | บอกว่าผลลัพธ์นี้เป็น debug build หรือ release build |
 | `shared/<Class>Remotes.luau`, `<side>/MintRemotes.luau` | มีเฉพาะเมื่อใช้ `@remote` หรือ `@replicated`: facade และตัวโหลดของมัน |
 
@@ -76,4 +76,4 @@ mint lints                    # which lints are on, and at which level
 
 ## ระบบควบคุมเวอร์ชัน {#version-control}
 
-ให้ commit `mint.config`, `default.project.json`, `src/` และ `definitions/` ไม่ต้อง commit `out/` หรือ `.mint/` ไฟล์ `.gitignore` ของโปรเจกต์ใหม่ระบุไว้ให้แล้ว ใครก็ตามที่ clone โปรเจกต์ไปให้รัน `mint build`
+ให้ commit `mint.config`, `default.project.json`, `src/` และ `definitions/` ไม่ต้อง commit `.mint/` หรือเนื้อหาของ `out/` ยกเว้น `out/.luaurc` ไฟล์ `.gitignore` ของโปรเจกต์ใหม่ระบุไว้ให้แล้ว ใครก็ตามที่ clone โปรเจกต์ไปให้รัน `mint build`

@@ -117,6 +117,8 @@ Acceptance: both locales build; the switcher leads each page to its counterpart 
 
 List what was not done and why. A blocker never skips a milestone: reorder or simplify and log it.
 
+**Filled in:** the list is in `docs/PROGRESS.md`, section "Docs site Deferred / simplified" (kept there so that the resume point and the list stay in one file). In short: CI could not run (GitHub starts no job for the owner's account), deployment is unrun, `reference/language` has no Thai version, no page has been looked at in a browser.
+
 ## Final report (at most)
 
 Milestones done and not done; Deferred list; the M0 findings (versions, `docs/` classification, highlighting, source table); build time and page count per locale; Thai pages translated, missing and unreviewed; contradictions found between docs and code; what the owner must do by hand (fish syntax, at most 15 lines).

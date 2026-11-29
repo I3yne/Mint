@@ -18,7 +18,7 @@ my-game/
 ```
 
 - **`src/`** can have any sub-directories. Where a file lies does not decide its side; `@server` and `@client` in the file do. The sub-directories are kept in the output: `src/enemies/Slime.mint` with `@server` becomes `out/server/enemies/Slime.luau`.
-- **`out/`** is rebuilt from `src/`. Anything you change there is lost at the next build. `mint init` puts it into `.gitignore`.
+- **`out/`** is rebuilt from `src/`. Anything you change there is lost at the next build. `mint init` puts it into `.gitignore`, except `out/.luaurc`, which `mint init` writes once and a build does not write again.
 - **`.mint/`** is a cache. Deleting it costs one full build.
 
 All of these names can be changed in [`mint.config`](../reference/config).
@@ -30,7 +30,7 @@ All of these names can be changed in [`mint.config`](../reference/config).
 | `<side>/<Class>.luau` | one module per class |
 | `<side>/Classes.luau` | the registry of the classes of that side |
 | `server/MintBootstrap.server.luau`, `client/MintBootstrap.client.luau` | the scripts that load the classes and run the [start-up sequence](../concepts/lifecycle) |
-| `shared/Mint/` | the runtime modules this project uses, with the two vendored libraries and their license files |
+| `shared/Mint/` | the runtime modules this project uses; under `vendor/`, the vendored libraries it needs, each with its license file |
 | `shared/MintBuildInfo.luau` | whether this output is a debug or a release build |
 | `shared/<Class>Remotes.luau`, `<side>/MintRemotes.luau` | only with `@remote` or `@replicated`: the facades and their loader |
 
@@ -70,4 +70,4 @@ See [Strictness and lints](../guide/lints).
 
 ## Version control
 
-Commit `mint.config`, `default.project.json`, `src/` and `definitions/`. Do not commit `out/` or `.mint/`; the `.gitignore` of a new project already says so. Whoever clones the project runs `mint build`.
+Commit `mint.config`, `default.project.json`, `src/` and `definitions/`. Do not commit `.mint/` or the contents of `out/`, apart from `out/.luaurc`; the `.gitignore` of a new project already says so. Whoever clones the project runs `mint build`.

@@ -2101,3 +2101,34 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 **Choice.** Internal links in pages are relative (`./classes`, `../reference/errors`), never root-absolute. The Thai tree mirrors the English tree file for file, so the same relative link leads to the Thai counterpart. `scripts/site_check.py` fails on a root-absolute internal link in a page.
 **Reason.** Otherwise a reader of the Thai site would be thrown into the English site by every link of an untranslated or reference page.
 **How to flip.** Not intended.
+
+## D172: The site is part of the gate and of CI; deployment waits for a repository variable (docs site round)
+
+**Question.** Where do the site's checks run, and what does a push to `main` do before the owner has switched GitHub Pages on?
+**Choice.** `scripts/check-site.sh` is the one entry: generators current, snippets compiled, the first-run page replayed, locale rules, source rules, `npm ci`, `vitepress build`, the built-HTML rules, and the mutation self-test. `scripts/check-all.sh` calls it and the CI job "Docs site" runs the same script after `cargo build -p mint-cli`. The deployment workflow (`.github/workflows/site.yml`) only builds and publishes, and both of its jobs have `if: vars.MINT_PAGES == 'enabled'`.
+**Reason.** One script means the gate and CI cannot disagree. Without the variable, a push to `main` in a repository that has no Pages would fail the deployment on every push; with it the jobs are skipped until the owner has done the steps of `docs/SITE_TODO.md`.
+**What followed from it.** From M2 until the last page of the site map existed, the site build was red on purpose (VitePress fails on a dead link, and `site/nav.json` named pages that were not written yet). It is green from M6 on.
+**How to flip.** Remove the `if:` lines to deploy unconditionally.
+
+## D173: Hand-written reference texts live in `site/data/*.json` and are checked both ways (docs site round)
+
+**Question.** A generated reference page needs sentences that no source file has (what a flag is for, what a runtime function does). Where do they live, and what keeps them from going stale?
+**Choice.** In `site/data/reference.json` and `site/data/runtime-api.json`. `scripts/site_gen.py` fails when the code has an item without a text (a new flag, config key, plugin key, LSP option, schema key, runtime export) and when a text names an item the code no longer has. Whether a runtime module can be named in a `.mint` file (`byName`) is not taken from a list: the generator builds a probe project per module with the real compiler and compares. The snippet harness skips pages with `generatedBy`; their code comes from the catalogs. `--only <generator>` exists for the self-test.
+**Reason.** The probe build found that `TableUtil` cannot be named although `docs/LANGUAGE.md` says so; a list would have repeated the document.
+**How to flip.** Not intended.
+
+## D174: The first-run page is executed, and the verification table has one source (docs site round)
+
+**Question.** How does "Your first project" stay true, and where does "what is verified" live?
+**Choice.** `scripts/site_firstrun.py` runs the commands of `site/pages/start/first-project.md` in an empty directory, writes the files exactly as the page shows them, and compares the output, the file list of `out/` and the last line of `mint check` with the page (fences `sh firstrun`, `mint firstrun=`, `text firstrun-output`, `text firstrun-tree=`, `text firstrun-tail`). A block that needs Rojo or luau-lsp is skipped, and reported, when the tool is missing. `data/verification.json` (features, levels `tests`/`lune`/`studio` with a state and a note, Studio sittings, never-verified lists) is the source of `site/pages/project/verification.md`, of its Thai counterpart, and of the table in `README.md` between two marker lines; `scripts/site_gen.py` validates its schema (a Studio state of `yes` or `partly` must name a recorded sitting).
+**Reason.** A first-run guide that nobody replays is the first page to rot, and a verification table typed in two places disagrees with itself.
+**Limit.** The last step of the page, opening the place file in Studio, cannot be run by the gate, and the page says so.
+**How to flip.** Not intended.
+
+## D175: A Thai page keeps the anchors and the numbers of its English page; the verification page is generated in both languages (docs site round)
+
+**Question.** A Thai heading gets another id than its English counterpart, so `page#anchor` links from other pages die in the Thai locale. And how are "numbers, dates and Studio versions identical in both languages" (plan M7.5) kept?
+**Choice.** `scripts/site_i18n.py --write` appends `{#anchor}` with the English id to every heading of a translated page, and `--check` fails when the headings do not line up or a heading lacks the anchor. `scripts/site_check.py --built` compares the heading ids of every built Thai page with its English page (rule B8), which also proves that the script's slug function equals VitePress's. `--check` fails when the numbers in the prose of a Thai page differ from those of the English page. The verification page is written by `scripts/site_gen.py` in both languages (`generated: labels`): Thai headings, column titles and state words around the notes of `data/verification.json`, which stay English word for word.
+**Reason.** The notes quote records; translating them by hand would create a second text that can drift from the record, on the page where that matters most.
+**Limit.** The number rule compares digits only; "fifteen" against "15" is not seen.
+**How to flip.** Translate the notes by adding Thai fields to `data/verification.json` and a rule that both are present.

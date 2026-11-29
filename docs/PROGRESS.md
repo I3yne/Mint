@@ -1,7 +1,7 @@
 # Docs site round — VitePress on GitHub Pages, English and Thai
 
 **Branch:** `arena/7338da24-mint-extension` (new for this round; branched from `main` @ `a29ecd5` "Add document site plan", the remote tip. The last merge on `main` is its parent `8f37c5e`, the merge commit of pull request 12, parents `395d9f2` and `9b81388`).
-**Resume point:** Docs site round in progress. M0 to M5 done; M6.1 and M6.2 done; M2.4 and M6.3 wait for the full self-test and the full gate. Next step: M7.1 (Thai locale wiring: check 404, labels, banners), then M7.2 translations by group, starting with home and get started. The site builds and all site checks pass except the three self-test cases that need a translated Thai page.
+**Resume point:** Docs site built; deployment unrun by owner. M0 to M7 and M8.1 done. M8.2 is open in one half: CI cannot run, because GitHub starts no job for this account (billing; see 'DS M7 and M8 note'), so 'CI green' is an owner step; the full gate's result is recorded in that note. Do not merge without the owner. Nothing is in progress. Owner steps: docs/SITE_TODO.md. Not done: 'Docs site Deferred / simplified'.
 
 Plan: `docs/MINT_DOCS_SITE_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. One full gate (`scripts/check-all.sh`) per milestone where code or generators changed. `Cargo.lock` is not touched. No compiler or runtime behaviour changes in this round: a bug or contradiction found while writing goes under "Docs site Deferred / simplified". No fact about VitePress, GitHub Pages, Mint or Roblox is written from memory: each comes from VitePress's documentation as fetched from its repository, from this repository, or from the compiler's output, and the note of each milestone says which.
 
@@ -219,15 +219,15 @@ Page names fixed by the nav (so that links can be written now): `start/{index,fi
 ## DS M6 Verification status, limits, quality
 - [x] M6.1 `data/verification.json`, generated page, README table, schema check.
 - [x] M6.2 `project/limits`, `project/decisions`, `project/contributing`, `project/license`.
-- [ ] M6.3 Quality checks in the gate, one mutation per check (`site_selftest.py` complete).
+- [x] M6.3 Quality checks in the gate, one mutation per check (`site_selftest.py` complete).
 
 ## DS M7 Thai translation
-- [ ] M7.1 Locale wiring complete (404, labels, banners).
-- [ ] M7.2 Translations by group: home and get started; concepts; guides; examples; project and troubleshooting.
-- [ ] M7.3 `docs/SITE_THAI_REVIEW.md` (generated review aid).
+- [x] M7.1 Locale wiring complete (404, labels, banners).
+- [x] M7.2 Translations by group: home and get started; concepts; guides; examples; project and troubleshooting.
+- [x] M7.3 `docs/SITE_THAI_REVIEW.md` (generated review aid).
 
 ## DS M8 Wrap-up
-- [ ] M8.1 D172 and later decisions logged; `docs/SITE_TODO.md`; README link; Deferred list.
+- [x] M8.1 D172 and later decisions logged; `docs/SITE_TODO.md`; README link; Deferred list.
 - [ ] M8.2 Full gate green; CI green on the pushed head; final report. Do not merge.
 
 ### DS M3 to M6 note (pages)
@@ -253,6 +253,56 @@ Page names fixed by the nav (so that links can be written now): `start/{index,fi
 **Verified by a probe, as the pages say:** `.luau` files under `src/` are copied to `out/` byte for byte; `type` aliases, `require` of a plain module and string interpolation work at the top of or inside a `.mint` file; `READY_INTERVAL = 3`, `READY_ATTEMPTS = 10` in `runtime/Replication.luau`.
 
 **Not done here:** M6.3 is ticked only when the full `site_selftest.py` runs; three of its cases need a translated Thai page, which M7 brings.
+
+### DS M7 and M8 note (Thai, wrap-up)
+
+**Thai locale.** 71 Thai pages: 43 translated by the agent (`reviewed: false`, banner "machine-assisted translation, not yet reviewed"), 26 generated reference pages kept in English (D167), `th/project/verification` generated with Thai labels around the English notes (D175), and one page not translated: `reference/language` (4,229 words; it shows the English text with the "not translated" notice). No Thai speaker has read any page. `docs/SITE_THAI_REVIEW.md` is the review list (`python3 scripts/site_i18n.py --review`).
+
+**Rules added while translating, each with a mutation in the self-test.**
+1. A Thai heading gets another id than the English one, so every `page#anchor` link from another page died in the Thai locale (found by the built-HTML link check on the first translated guide). `site_i18n.py --write` now appends `{#english-id}` to each Thai heading; `--check` compares order, level and anchor; built check B8 compares the ids of the built Thai and English pages.
+2. The numbers of the prose of a Thai page must equal those of its English page (plan M7.5). All 43 pages passed when the rule was added.
+3. The verification page is not translated by hand. Its notes quote records; both language versions are generated from `data/verification.json`.
+4. The overclaim rule (S3) also reads Thai: it refused `รับประกัน` in the Thai limits page (the English "version guarantees" is in a list of things Mint does not have); reworded.
+
+**Corrections to English pages found while translating or checking claims** (each against a measurement or a source, not memory):
+- `project/limits`: "no quota on a client's ready handshake" was imprecise. `runtime/Replication.luau`: the server ignores a repeated ready message (one snapshot per player); the 3 s interval and 10 attempts are client code. `docs/REPLICATION_R2.md` line 35 says "rate-limited" and is stale.
+- `project/license`: "a vendored library is only written when the project uses it" was wrong for SignalPlus, which a one-class project gets; Trove appears when a class needs a `maid`.
+- `start/layout`: the output table said "the two vendored libraries"; and `out/.luaurc` is written by `mint init`, kept by the project's `.gitignore`, and not written again by `mint build` (measured: deleted it, built, it did not come back).
+- `examples/combat`: a typo.
+
+**Claims checked and found right** (this session): the `data/verification.json` notes for the sittings `studio-1`, `replication-1`, `round-3`, `round-4` against the status lines of `docs/STUDIO_TODO.md` (S01 to S25, S26 to S38, S51 to S60, the S58 figures 146.94 ops/s and 5877 bytes/s, the Windows data of Round 4); `mint build --verbose` prints the System layers; the `MINT2001` sample equals the catalog's; the inline `mint:allow` coverage rule (`crates/mint-core/src/lints.rs`); the language-server list (`docs/LSP.md`); the limits of Systems, components and views against the titles of the error catalog; "a build with an error writes nothing" (sha256 of `out/` before and after); D048, D049, D050, D083, D090, D094, D100, D150 against `project/decisions`.
+
+**CI.** GitHub starts no job for this repository: every job of the pull request ends after about two seconds with the annotation "The job was not started because recent account payments have failed or your spending limit needs to be increased". That is the owner's account, not the workflows, and nothing in the repository can change it. So **the CI job "Docs site" and `site.yml` have never been executed by GitHub.** What was done instead: (a) both workflow files parse as YAML and every step has `uses` or `run` (PyYAML in a scratch environment); (b) `scripts/check-site.sh`, the one command of the job, was run in a fresh `git clone` of the branch with `PATH=/usr/local/bin:/usr/bin:/bin` (no Rojo, no luau-lsp, no Lune, no cargo; only Node, Python and a built `mint`): exit 0, 55 mutations, two first-run blocks skipped and reported as designed. Not simulated: `actions/setup-node`'s cache, `rustup toolchain install`, the artifact upload, anything in `site.yml`.
+
+**Self-test.** 55 cases, all fail their check as intended (full run, in the fresh clone and in the working tree).
+
+## Docs site Deferred / simplified
+
+Owner steps (none run): `docs/SITE_TODO.md`.
+
+Not done, or done in a smaller way than the plan says:
+1. **CI green on the pushed head (M8.2): not reached.** See the note above. M8.2 stays unticked for that half.
+2. **Deployment: unrun.** Pages is not enabled; the repository is private on a user account.
+3. **Thai: `reference/language` is not translated.** Every other prose page is, unreviewed.
+4. **Nobody has looked at a rendered page**, in any browser, light or dark, desktop or phone. The checks read HTML.
+5. **Thai search in a browser** (`Intl.Segmenter`) is untried; in Node it works.
+6. **Snippets are compiled, not type-checked**, except where a block says so. A luau-lsp run per snippet would add minutes.
+7. **The examples of the error catalog are not compiled** by anything.
+8. **The last step of the first-run page** (open the place file in Studio) has never been run.
+9. **Not checked against sources:** the generated pages `reference/errors`, `reference/lints`, `reference/keywords` and most `reference/runtime/*` pages were not read through after generation (their content is the catalogs'); the timing figures quoted in `examples/explain`; the "Verified" sections of `examples/{arena,shop,combat,replication-measure}` beyond the files they excerpt; `guide/from-gdscript` (no Godot source was consulted: it compares from general knowledge of GDScript and may be wrong about Godot); the sitting `replication-2a`, whose record is thin.
+10. **The older jobs of `ci.yml`** name actions by tag; only the new jobs pin by commit.
+
+Found and not fixed (outside this round's scope; no compiler or runtime change was allowed):
+- `README.md`: the first example does not compile as shown (bare `Destroy()` is `MINT0320`; a class named `Actor` is `MINT0111`). It omits `mint lints`, `mint lsp` and `--verbose`.
+- `docs/LANGUAGE.md` says `TableUtil` can be named in a `.mint` file; the compiler refuses it (`MINT0320`). Six config keys are missing there.
+- `docs/REPLICATION_R2.md`: line 35 (ready "rate-limited"), and the claim that no Mint output has run in Roblox.
+- `examples/combat/src/server/Enemy.mint` lines 59 to 61: the comment says a table needs `replicate(field)`; the compiler marks those writes itself.
+- `mint build`'s usage text omits `--watch`. There is no `--help`. `allowFakeVendor` is read by no code.
+- `mint check --deny-warnings` exits 1 on a fresh project (15 warnings of vendored SignalPlus); `mint build --deny-warnings` exits 0.
+- `mint build` does not write `out/.luaurc` again when it is missing; only `mint init` writes it.
+- `mint doctor` exits 2 where Rojo is 7.7.0 instead of 7.7.1.
+- `docs/GETTING_STARTED.md`: the gate time and the verification status are older than this round.
+- Two spellings of the owner: `I3yne` in URLs, `I3nyx` in `LICENSE` and `README.md`.
 
 # Round 9 — honest runtime errors, nil safety, runtime lints
 
