@@ -1,7 +1,7 @@
 ---
 translationOf: examples/shop.md
 sourceHash: 900a7677a2ae0848
-reviewed: false
+reviewed: true
 ---
 
 # shop

@@ -27,7 +27,7 @@ features:
     details: โค้ดทุกบล็อกในเว็บไซต์นี้ถูกคอมไพล์โดยชุดตรวจของโปรเจกต์ สิ่งที่เคยเห็นใน Roblox Studio และสิ่งที่ยังไม่เคยเห็น มีรายการแยกตามความสามารถ
 translationOf: index.md
 sourceHash: 8ffc00f619f2781a
-reviewed: false
+reviewed: true
 ---
 
 ## Mint คืออะไร {#what-mint-is}

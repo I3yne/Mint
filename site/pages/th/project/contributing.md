@@ -1,7 +1,7 @@
 ---
 translationOf: project/contributing.md
 sourceHash: d2b5a7ddf04cd571
-reviewed: false
+reviewed: true
 ---
 
 # การมีส่วนร่วม

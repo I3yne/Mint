@@ -1,7 +1,7 @@
 ---
 translationOf: reference/index.md
 sourceHash: c614fcd9acc9d8e3
-reviewed: false
+reviewed: true
 ---
 
 # ข้อมูลอ้างอิง

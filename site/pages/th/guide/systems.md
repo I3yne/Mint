@@ -1,7 +1,7 @@
 ---
 translationOf: guide/systems.md
 sourceHash: b48743f8be30212d
-reviewed: false
+reviewed: true
 ---
 
 # System

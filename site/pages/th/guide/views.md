@@ -1,7 +1,7 @@
 ---
 translationOf: guide/views.md
 sourceHash: 89ddac82a4872092
-reviewed: false
+reviewed: true
 ---
 
 # view ฝั่ง client

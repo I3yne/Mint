@@ -1,7 +1,7 @@
 ---
 translationOf: concepts/performance.md
 sourceHash: c295b3a98418ce1d
-reviewed: false
+reviewed: true
 ---
 
 # บันทึกด้านประสิทธิภาพ

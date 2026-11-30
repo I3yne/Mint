@@ -1,7 +1,7 @@
 ---
 translationOf: guide/remotes.md
 sourceHash: 795f871a5252bd78
-reviewed: false
+reviewed: true
 ---
 
 # remote

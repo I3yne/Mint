@@ -14,7 +14,7 @@ The extension does not contain or download a `mint` program. You install `mint` 
 |---|---|---|
 | Zed | everything | <https://zed.dev> |
 | Rust installed with rustup | Zed compiles the extension when you install it | <https://www.rust-lang.org/tools/install> |
-| Python 3 | the scripts used below (`scripts/zed_check.py local-grammar`, `scripts/zed-sitting.py`) | your system's package |
+| Python 3 | the scripts used below (`scripts/zed_check.py`, `scripts/zed-sitting.py`) | your system's package |
 | pip (`python-pip`), then `bash scripts/setup-zed-tools.sh` | only to run the checks: `python3 scripts/zed_check.py` with no argument, and `scripts/check-all.sh`. They need the Tree-sitter binding for Python, which the setup script installs into `tools/python` with pip. Installing and using the extension does not need it | pip is a separate package on some systems: `sudo pacman -S python-pip` on Arch and CachyOS, `sudo apt install python3-pip` on Debian and Ubuntu. Then `bash scripts/setup-zed-tools.sh`, once, in the clone. Without pip the script stops and says which package to install; without the binding the checks stop and name the script |
 | `mint` on your `PATH` | diagnostics, hover, go-to-definition | `cargo install --path crates/mint-cli --locked`, run in a clone of this repository |
 | `luau-lsp` | type errors, hover and go-to-definition inside function bodies | <https://github.com/JohnnyMorganz/luau-lsp/releases>; put it on your `PATH`, or name it in `analyzer` in `mint.config` |
@@ -31,12 +31,13 @@ The extension is not in Zed's extension registry. Install it from a clone of thi
 cd ~/Mint            # your clone
 git pull
 cargo install --path crates/mint-cli --locked
-python3 scripts/zed_check.py local-grammar
 ```
 
 Then in Zed: open the command palette, run `zed: install dev extension`, and choose the `zed` directory of the clone.
 
-What the last command above is for: `zed/extension.toml` tells Zed to fetch the grammar from `https://github.com/I3yne/Mint`. That repository is private, so the fetch works only if the `git` that Zed runs can log in to GitHub over HTTPS. `local-grammar` changes that one line to point at your clone (`file://...`), which needs no login. It is a local change: undo it with `python3 scripts/zed_check.py remote-grammar` before you commit anything. The checks refuse a committed `file://` address.
+`zed/extension.toml` tells Zed to fetch the grammar from `https://github.com/I3yne/Mint` at the commit `rev` names. The repository is public, so the fetch works without a login and no step here points Zed at your clone.
+
+Two commands exist for one case: a grammar change that is not pushed yet. Zed builds the grammar from the commit `rev` names, so a grammar you changed in this clone cannot be built from GitHub. `python3 scripts/zed_check.py local-grammar` rewrites the one `repository` line of `[grammars.mint]` to point at your clone (`file://...`), which Zed can fetch; `python3 scripts/zed_check.py remote-grammar` puts the line back exactly as it was. Change the grammar, run `python3 scripts/zed_check.py local-grammar`, install or rebuild the dev extension, and run `python3 scripts/zed_check.py remote-grammar` before you commit anything. The checks refuse a committed `file://` address.
 
 Zed then does three things, and each can fail on its own:
 
@@ -292,7 +293,7 @@ Not part of this round. What the registry (`zed-industries/extensions`, read at 
 - An accepted licence file in the extension's repository. MIT is accepted.
 - Publishing is a pull request to the registry repository that adds this repository as a submodule and an entry in its `extensions.toml`.
 - The extension must not bundle the language server. This one does not: it runs the `mint` the user installed.
-- The registry adds the extension's repository as a Git submodule and builds it, grammar included, so both addresses must be readable without a login. **This repository is private, so the extension cannot be published as it stands.** (This follows from how the registry is built; no rule that says so in words was found.)
+- The registry adds the extension's repository as a Git submodule and builds it, grammar included, so both addresses must be readable without a login. This repository is public, so that condition is met; publishing has not been done. (This follows from how the registry is built; no rule that says so in words was found.)
 - The registry's build used Rust 1.90, wasi-sdk 25 and tree-sitter 0.26.9 at the commit read.
 
 ## The sitting (Z01 to Z10)
@@ -307,7 +308,6 @@ The file `~/mint-zed-expect.txt` made in the setup holds what `mint lsp` reports
 cd ~/Mint            # your clone
 git pull
 cargo install --path crates/mint-cli --locked
-python3 scripts/zed_check.py local-grammar
 python3 scripts/zed-sitting.py prepare
 python3 scripts/zed-sitting.py expect > ~/mint-zed-expect.txt
 zed --foreground ~/mint-zed-sitting 2>&1 | tee ~/mint-zed.log
@@ -432,7 +432,6 @@ Paste back: the diagnostic text, and whether it appeared without saving.
 
 ```fish
 python3 scripts/zed-sitting.py remove TypeMismatch
-python3 scripts/zed_check.py remote-grammar
 ```
 
 ### Report format
@@ -488,7 +487,6 @@ Items added in Round 8: snippets, completion, signature help, inlay hints, and o
 cd ~/Mint            # your clone
 git pull
 cargo install --path crates/mint-cli --locked
-python3 scripts/zed_check.py local-grammar
 python3 scripts/zed-sitting.py prepare
 python3 scripts/zed-sitting.py expect > ~/mint-zed-expect.txt
 python3 scripts/zed-sitting.py add Round8
@@ -631,7 +629,6 @@ python3 scripts/zed-sitting.py hints on
 python3 scripts/zed-sitting.py trace off
 python3 scripts/zed-sitting.py remove Round8
 python3 scripts/zed-sitting.py status          # no NOTE line: nothing is left switched off
-python3 scripts/zed_check.py remote-grammar
 ```
 
 ### Round 8 report format

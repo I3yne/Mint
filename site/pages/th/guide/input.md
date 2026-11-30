@@ -1,7 +1,7 @@
 ---
 translationOf: guide/input.md
 sourceHash: 9e49112e76293b40
-reviewed: false
+reviewed: true
 ---
 
 # Input

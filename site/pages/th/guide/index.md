@@ -1,7 +1,7 @@
 ---
 translationOf: guide/index.md
 sourceHash: 5086ca1edee59d40
-reviewed: false
+reviewed: true
 ---
 
 # คู่มือ

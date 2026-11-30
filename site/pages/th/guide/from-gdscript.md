@@ -1,7 +1,7 @@
 ---
 translationOf: guide/from-gdscript.md
 sourceHash: 05eb987eae9930ae
-reviewed: false
+reviewed: true
 ---
 
 # สำหรับคนที่มาจาก GDScript

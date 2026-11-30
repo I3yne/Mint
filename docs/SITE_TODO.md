@@ -1,29 +1,26 @@
 # Docs site: steps for the owner
 
-The site (`site/`) builds and passes its checks in the gate. **Nothing below has been run.** Each step is the owner's; none of them blocks work on the repository.
+The site (`site/`) builds and passes its checks in the gate. Each step is the owner's; none of them blocks work on the repository.
 
-State when this file was written: the repository is private and owned by a user account, GitHub Pages is not enabled, and the variable `MINT_PAGES` is not set, so the deployment workflow skips its jobs.
+State as of 2026-11-30, from the owner's statements (the agent did not see the GitHub settings pages; the API reports the repository `I3yne/Mint` as public): the repository is public and owned by a user account; GitHub Pages' source is **GitHub Actions**; the variable `MINT_PAGES` is set to `enabled`; the workflow "Deploy docs site" ran; the site opens at <https://i3yne.github.io/Mint/> (the owner opened it). Not reported by the owner: browser checks of dark mode, the mobile layout, search (English and Thai), the copy buttons, the Thai half of the site, and a custom domain. The file was first written when the repository was private; the sections below were updated on 2026-11-30 to record what the owner did, and everything nobody reports stays unticked.
 
-## 1. Before anything else: GitHub Actions does not start jobs
+## 1. GitHub Actions (was blocked by billing; now running)
 
-Every job of the pull request's CI run ended after two seconds with this annotation from GitHub:
+The first CI run on this repository (on push, while it was still private) was blocked by GitHub with this annotation:
 
 > The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings
 
-- [ ] Fix it under GitHub > Settings > Billing and plans (a failed payment, or the spending limit for Actions).
-- [ ] Re-run the checks of the pull request: `gh pr checks <number>` must show the jobs `Rust (ubuntu-latest)`, `Rust (windows-latest)`, `Catalog and extension`, `Zed extension` and `Docs site` passing.
-
-Until then **the CI job "Docs site" has never run on GitHub**. What stands in for it: the same script, `scripts/check-site.sh`, run locally in a fresh clone without Rojo, luau-lsp and Lune on the `PATH` (the result is in `docs/PROGRESS.md`, "DS M7 and M8 note").
+After the repository became public, a Deploy docs site run succeeded. The owner re-ran CI; its result: **Run CI (46301149604) completed with `success`** (reported by the owner; the jobs were not listed one by one, and how the billing block was resolved is not reported). Kept for the record; nothing to do here unless the jobs stop starting again.
 
 ## 2. Deploy to GitHub Pages
 
-- [ ] Decide the visibility. GitHub Pages for a private repository needs a paid plan; on the free plan the repository must be public. A public repository also makes the site's "Edit this page" links work for readers.
-- [ ] Settings > Pages > Build and deployment > Source: **GitHub Actions**.
-- [ ] Settings > Secrets and variables > Actions > Variables: add `MINT_PAGES` with the value `enabled`.
-- [ ] Merge the pull request, or run the workflow "Deploy docs site" by hand (Actions > Deploy docs site > Run workflow).
-- [ ] Open `https://i3yne.github.io/Mint/` and `https://i3yne.github.io/Mint/th/`.
+- [x] Decide the visibility. GitHub Pages for a private repository needs a paid plan; on the free plan the repository must be public. A public repository also makes the site's "Edit this page" links work for readers. **The repository is public** (the owner's decision; a public repository also makes the "Edit this page" links work).
+- [x] Settings > Pages > Build and deployment > Source: **GitHub Actions**. (The owner set it.)
+- [x] Settings > Secrets and variables > Actions > Variables: add `MINT_PAGES` with the value `enabled`. (The owner set it.)
+- [x] Merge the pull request, or run the workflow "Deploy docs site" by hand (Actions > Deploy docs site > Run workflow). (The workflow ran and the site opens; how it was triggered is not reported.)
+- [x] Open `https://i3yne.github.io/Mint/` and `https://i3yne.github.io/Mint/th/`. (The owner opened the root and reports that the site opens; the Thai half was not reported.)
 
-In fish, with `gh`:
+In fish, with `gh` (kept for the next repository):
 
 ```fish
 gh variable set MINT_PAGES --body enabled
@@ -41,6 +38,7 @@ If the repository is renamed or gets a custom domain, change `base` in `site/.vi
 - [ ] Search in English and in Thai (for example `replicate`, then `คอมไพล์`). The Thai tokenizer uses `Intl.Segmenter`; it was tried in Node, never in a browser.
 - [ ] A wrong address under `/th/`: the 404 page should be in Thai.
 - [ ] Syntax colours of a `mint` block and of a `luau` block.
+- [ ] The copy buttons of the code blocks. (Not reported by the owner.)
 
 ## 4. The first-run page's last step
 
@@ -48,14 +46,15 @@ If the repository is renamed or gets a custom domain, change `base` in `site/.vi
 
 ## 5. Review the Thai pages
 
-Every Thai page was written by the agent and carries the notice "machine-assisted translation, not yet reviewed". No Thai speaker has read any of them.
+Every Thai page was written by the agent. **The owner has read every Thai page of the site and found nothing to change** (the owner's statement). 42 of the 43 translated pages carry `reviewed: true`; `th/guide/editor.md` was changed by the agent afterwards (the install commands no longer flip the grammar; the repository is public), so it is `reviewed: false` again until the owner re-reads that one page. The reference pages stay English in both locales by decision, and `reference/language` stays untranslated (its pages keep the notice).
 
-- [ ] `python3 scripts/site_i18n.py --review` writes the list `docs/SITE_THAI_REVIEW.md`: every Thai page, its English source, its state.
-- [ ] Per page: read it next to the English page, correct it, set `reviewed: true` in its front matter. The notice on that page disappears. `python3 scripts/site_i18n.py --check` must still pass (code blocks, anchors and numbers equal to the English page; glossary terms).
+- [x] `python3 scripts/site_i18n.py --review` writes the list `docs/SITE_THAI_REVIEW.md`: every Thai page, its English source, its state. (Regenerated on 2026-11-30 by this round; it shows every translated page reviewed, except `th/guide/editor.md`, which is not reviewed.)
+- [x] Per page: read it next to the English page, correct it, set `reviewed: true` in its front matter. The notice on that page disappears. `python3 scripts/site_i18n.py --check` must still pass (code blocks, anchors and numbers equal to the English page; glossary terms). (Done: the owner read every Thai page and found nothing to change; `reviewed: true` was set on every translated page by this round. One page, `th/guide/editor.md`, was edited by the agent afterwards, so it is `reviewed: false` again; `--check` reports 1 unreviewed.)
 - [ ] `site/glossary.json` decides which terms stay English. If a choice reads badly, change the glossary first and the pages after it.
 - [ ] `reference/language` is not translated; decide whether it should be.
 
 ## 6. Optional
 
 - [x] The two spellings of the owner's name: URLs use `I3yne`, `LICENSE` and `README.md` say `I3nyx`. The site copies each from its source. **Decided by the owner (D178):** the copyright holder is I3nyx; URLs keep the account `git remote` reports; nothing is changed.
-- [ ] `README.md` links to the site with the address above; correct it if the address differs.
+- [x] `README.md` links to the site with the address above; correct it if the address differs. (The address is the one in use; the README links the live site.)
+- [ ] A custom domain. (Not reported; if wanted: DNS at the registrar, a `CNAME` file in `site/pages/public/`, `base` in `site/.vitepress/config.mts` and `BASE` in `scripts/site_check.py`.)

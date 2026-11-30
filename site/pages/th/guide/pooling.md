@@ -1,7 +1,7 @@
 ---
 translationOf: guide/pooling.md
 sourceHash: e45ace35495d9770
-reviewed: false
+reviewed: true
 ---
 
 # การใช้ pool

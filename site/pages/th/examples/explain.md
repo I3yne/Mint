@@ -1,7 +1,7 @@
 ---
 translationOf: examples/explain.md
 sourceHash: e23cc71d15860289
-reviewed: false
+reviewed: true
 ---
 
 # explain

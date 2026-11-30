@@ -1,7 +1,7 @@
 ---
 translationOf: guide/debugging.md
 sourceHash: e475de91e12f5436
-reviewed: false
+reviewed: true
 ---
 
 # การ debug

@@ -1,7 +1,7 @@
 ---
 translationOf: guide/timers.md
 sourceHash: 639706a383245407
-reviewed: false
+reviewed: true
 ---
 
 # Timer, tween และ spring

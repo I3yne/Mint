@@ -1,7 +1,7 @@
 ---
 translationOf: guide/components.md
 sourceHash: 53ff8cb51d36daca
-reviewed: false
+reviewed: true
 ---
 
 # Component และการประกอบ

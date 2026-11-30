@@ -1,7 +1,7 @@
 ---
 translationOf: concepts/glossary.md
 sourceHash: f92d74fc23f52e00
-reviewed: false
+reviewed: true
 ---
 
 # อภิธานศัพท์

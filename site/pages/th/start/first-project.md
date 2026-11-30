@@ -1,7 +1,7 @@
 ---
 translationOf: start/first-project.md
 sourceHash: 668b33ef3780b7d3
-reviewed: false
+reviewed: true
 ---
 
 # โปรเจกต์แรกของคุณ

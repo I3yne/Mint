@@ -1,7 +1,7 @@
 ---
 translationOf: concepts/replication.md
 sourceHash: d099092a05ac9d15
-reviewed: false
+reviewed: true
 ---
 
 # โมเดลของ replication

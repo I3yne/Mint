@@ -1,7 +1,7 @@
 ---
 translationOf: concepts/index.md
 sourceHash: 57eae792e54907e6
-reviewed: false
+reviewed: true
 ---
 
 # แนวคิด

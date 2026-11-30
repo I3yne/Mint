@@ -1,7 +1,7 @@
 ---
 translationOf: guide/replicated-fields.md
 sourceHash: 5c42483392ebb08b
-reviewed: false
+reviewed: true
 ---
 
 # field ที่ replicate

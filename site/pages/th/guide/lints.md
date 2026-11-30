@@ -1,7 +1,7 @@
 ---
 translationOf: guide/lints.md
 sourceHash: 6400dcdb5d4b8f67
-reviewed: false
+reviewed: true
 ---
 
 # ความเข้มงวดและ lint

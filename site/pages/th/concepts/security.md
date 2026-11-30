@@ -1,7 +1,7 @@
 ---
 translationOf: concepts/security.md
 sourceHash: d5cab9ad217884d3
-reviewed: false
+reviewed: true
 ---
 
 # replication กับความปลอดภัย

@@ -1,7 +1,7 @@
 ---
 translationOf: start/troubleshooting.md
 sourceHash: 1887d901430be31e
-reviewed: false
+reviewed: true
 ---
 
 # แก้ปัญหา

@@ -1,7 +1,7 @@
 ---
 translationOf: examples/replication-measure.md
 sourceHash: 91869e7d49c309a6
-reviewed: false
+reviewed: true
 ---
 
 # replication-measure
