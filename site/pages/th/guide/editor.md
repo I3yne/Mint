@@ -1,7 +1,7 @@
 ---
 translationOf: guide/editor.md
 sourceHash: 47a415011c454612
-reviewed: false
+reviewed: true
 ---
 
 # ตั้งค่า editor
