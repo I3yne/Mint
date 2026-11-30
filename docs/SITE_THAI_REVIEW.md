@@ -10,6 +10,8 @@ Translated: 43. Reviewed: 42. Not translated (shown in English with a notice): 1
 
 > 2026-11-30 (later): the agent changed `site/pages/project/limits.md` for Round 11 (the `No `--help`` limit bullet became `Every command has help`, matching the new help in this round) and rewrote the Thai sentence in `site/pages/th/project/limits.md` to match. The Thai page is `reviewed: false` again until the owner re-reads it; the Thai wording is AI-written and unreviewed. The counts above are unchanged: 42 reviewed of 43, `limits.md` the one exception. `th/guide/editor.md` reads `reviewed: true` in its front matter as of 2026-11-30, which the table follows.
 
+> 2026-11-30 (Round 11, M4): every Thai page of the site now shows one new Thai sentence near the top — the AI-authorship notice, written by the agent for the whole site (`site/.vitepress/theme/AiNotice.vue`, Thai locale only). It is not part of any page, so no page's `reviewed` flag changes, but the Thai sentence itself is AI-written and unreviewed; the owner is asked to read it like any other Thai text. English wording: "All of the code in this project was written by AI coding agents, working under the direction of the owner (I3nyx). It is published as-is, with no support promised."
+
 | Thai page | English source | State | English changed since | Last English change |
 |---|---|---|---|---|
 | `site/pages/th/concepts/compilation.md` | `site/pages/concepts/compilation.md` | reviewed | no | 2026-11-29 |

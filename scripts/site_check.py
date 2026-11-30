@@ -12,6 +12,7 @@ Sources (`site/pages`, both locales):
   S3 no overclaim ("production-ready", "fully tested", "battle-tested",
      "bug-free", "guaranteed" and similar) unless the same line negates it;
   S4 every link of `site/nav.json` is a page, in both locales.
+  S5 the README carries the AI-authorship notice (Round 11, M4).
 
 Built HTML (`site/.vitepress/dist`):
   B1 `<html lang>` is `en` for the root locale and `th` under `th/`;
@@ -27,6 +28,8 @@ Built HTML (`site/.vitepress/dist`):
      reported; a page above the limit fails;
   B8 a Thai page has the same heading anchors, in the same order, as its
      English page (`site_i18n.py --write` adds them to a translated page).
+  B9 both built home pages carry the AI-authorship notice in their locale
+     (Round 11, M4); it comes from the layout slot in site/.vitepress/theme.
 """
 from __future__ import annotations
 
@@ -104,6 +107,9 @@ class Checker:
                     at = lowered.find(phrase)
                     if at >= 0 and not NEGATIONS.search(lowered[:at]):
                         self.fail(f"S3 {name}:{number}: overclaim `{phrase.strip()}`; say what was tested instead")
+        readme = ROOT / "README.md"
+        if readme.is_file() and "written by AI coding agents, working under the direction of the owner (I3nyx)" not in readme.read_text(encoding="utf-8"):
+            self.fail("S5 README.md: the AI-authorship notice is missing or its wording changed")
         if nav_file and nav_file.exists():
             nav = load_json(nav_file)
 
@@ -222,6 +228,14 @@ class Checker:
                 right = have[at][1] if at < len(have) else "(none)"
                 self.fail(f"B8 {name}: heading {at + 1} has the anchor `{html.unescape(right)}`, the English page has `{html.unescape(left)}`; run `python3 scripts/site_i18n.py --write`")
         self.notes.append(f"built: heading anchors of {compared} Thai pages equal those of their English pages")
+        ai_notices = {
+            "index.html": "All of the code in this project was written by AI coding agents",
+            "th/index.html": "โค้ดทั้งหมดในโปรเจกต์นี้เขียนโดย AI coding agents",
+        }
+        for name, needle in ai_notices.items():
+            path = dist / name
+            if path.is_file() and needle not in texts.get(path, ""):
+                self.fail(f"B9 {name}: the AI-authorship notice is missing")
         sizes = sorted(((path.stat().st_size, path.relative_to(dist).as_posix()) for path in files), reverse=True)
         for size, name in sizes:
             if size > MAX_PAGE_BYTES:

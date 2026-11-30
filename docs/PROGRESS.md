@@ -15,23 +15,28 @@ Plan: `docs/MINT_ROUND11_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` sec
 - [x] `crates/mint-cli/tests/cli_characterization.rs` (15 tests): version exact; bare `mint` and unknown command (exit 2, stdout empty, `usage:` on stderr); `build --definitely-not-a-dir` ((a `-`-prefixed word is never a path); `lsp --bogus` (empty stdout, exit 2); `init` (layout files, never overwrites); `build` (exit 0, `Built ` line); `schema` (JSON, name Hello); `lints --message-format json` (rows carry code/stage/level/default; MINT2101 present); `explain MINT2101` ("A release build", "Possible causes", "category"); `explain MINT9999` (exit 2); `map` (round trip to source, bad location exit 2); the site contract (`init` + release build, exit 0).
 - [x] Two marked flips for M2 (both consequences of section 3, not regressions): `mint_help_is_an_unknown_command_today` (rule 2) and `init_help_creates_a_directory_named_help_today` (rules 3 and 6 — proves the bug). All other tests must hold through the round.
 - [x] One test failure while writing M1 was my own assertion (`Possible causes` is capitalised in the program; `check-r9-lints.sh` greps it case-insensitively); fixed, not the program.
-- [ ] Full gate for this milestone: running (`bash scripts/check-all.sh`) before M2 touches code.
+- [x] Full gate for this milestone: `bash scripts/check-all.sh` finished with `GATE-EXIT=0` (`/tmp/m2-gate.log`; the same run covers M2 and the docs-only M3).
 
 ## M2 Parser and help system
-- [ ] Rules 1-10 of section 3, one test each; M1 tests pass except the deliberate `init` flip.
-- [ ] `mint lsp` start-up unchanged (lsp tests green; test that stdout carries only protocol bytes).
-- [ ] Exit code table in help equals the table from S2; clippy gate clean; panic allowlist unchanged.
+- [x] Rules 1-10 of section 3, one test each; M1 tests pass except the deliberate `init` flip.
+- [x] `mint lsp` start-up unchanged (lsp tests green; test that stdout carries only protocol bytes).
+- [x] Exit code table in help equals the table from S2; clippy gate clean; panic allowlist unchanged.
+      `bash scripts/check-all.sh` after the M2/M3 commits: `GATE-EXIT=0` (`/tmp/m2-gate.log`); committed as `429a861` and `6a0ebcd`, both pushed.
 
 ## M3 Site and docs
-- [ ] CLI reference regenerated from real help output; English in both locales; `--check` passes.
-- [ ] `scripts/check-site.sh` passes with a freshly built `target/debug/mint`.
-- [ ] Guides/README quoting the old usage line updated (both locales; Thai pages listed, reviewed convention).
-- [ ] Every `.mint` code block still compiles in the harness.
+- [x] CLI reference regenerated from real help output; English in both locales; `--check` passes.
+- [x] `scripts/check-site.sh` passes (this run used `MINT` from `tools/env.sh`; the stale-`target/debug/mint` problem in CI is M5 (b), not fixed here).
+- [x] Guides/README quoting the old usage line updated (both locales; Thai pages listed, reviewed convention).
+- [x] Every `.mint` code block still compiles in the harness (snippets + firstrun in `check-site.sh`, exit 0).
+      Committed as `6a0ebcd`, pushed; the docs-only run of the gate is the one above (`GATE-EXIT=0`).
 
 ## M4 AI-authorship notice
-- [ ] English wording drafted; Thai equivalent written; README block under the title.
-- [ ] Docs site: home page of both locales near the top + first page of the guide; site-wide slot only if confirmed in VitePress 1.6.4 source/docs; otherwise guide index + "what is Mint" page. Log which.
-- [ ] Guard check in the gate: README and built home pages of both locales lost the notice -> fail.
+- [x] English wording drafted (the plan's draft, unchanged); Thai equivalent written (AI-written, marked for the owner to read); README block under the title, as a quoted block, before any other section.
+- [x] Docs site: site-wide via a `layout-top` layout slot (`site/.vitepress/theme/AiNotice.vue`). Confirmed in the installed VitePress 1.6.4 source, not from memory: `site/node_modules/vitepress/dist/client/theme-default/Layout.vue` renders `<slot name="layout-top" />` as the first child of the layout root for every layout (doc with sidebar, home, page, not-found), with no sidebar/frontmatter gate; `VPFooter` (which hides itself on sidebar pages) was not used. The notice is above the navigation, near the top, on every page of both locales, including both home pages and the first guide page. The wording sits in one place in the site source (the component); the two copies in the built HTML (one per locale) are produced from it.
+- [x] Guard check in the gate: `scripts/site_check.py` fails with `S5 README.md: ...` when the README loses the notice/wording changes, and with `B9 <locale>/index.html: the AI-authorship notice is missing` when a built home page loses it (B9 checks the locale's wording in `dist/index.html` and `dist/th/index.html`). Self-test coverage added in `scripts/site_selftest.py` (`sources S5`, `built B9`; the gate now reports 59 mutations). The two `README.md:9` self-test expectations moved to `README.md:11` (the notice added two lines; line drift, not a behaviour change).
+      `bash scripts/check-site.sh` after the change: exit 0 (generators current, snippets 71 check blocks, first-run 5 commands, locale check unchanged, `npm ci` + build 14 s, 71/71 built pages, 59 mutations). The full gate is run for this milestone before pushing.
+
+**Thai wording for the owner to read (AI-written):** "โค้ดทั้งหมดในโปรเจกต์นี้เขียนโดย AI coding agents ที่ทำงานภายใต้การกำกับของเจ้าของโปรเจกต์ (I3nyx) เผยแพร่ตามสภาพ ไม่มีการรับประกันการสนับสนุน" — meaning: all of the code in this project was written by AI coding agents working under the direction of the owner (I3nyx); it is published as-is, with no support promised. Also recorded in `docs/SITE_THAI_REVIEW.md`; no page's `reviewed` flag changes (it is not page content).
 
 ## M5 Small backlog items
 - [ ] (b) `scripts/check-site.sh` must not use a stale `target/debug/mint` (build first or fail with a clear message; choose one, log why).

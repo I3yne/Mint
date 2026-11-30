@@ -73,3 +73,29 @@
 .vp-doc table {
   font-size: 14px;
 }
+
+/* The AI-authorship notice (Round 11, M4): a plain, quiet line above every
+   page. It is not a banner and carries no icon; it is part of the page. */
+.ai-notice {
+  margin: 0 auto;
+  max-width: 1152px;
+  padding: 12px 24px 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vp-c-text-2);
+}
+
+.ai-notice p {
+  margin: 0;
+  border: 1px solid var(--vp-c-border);
+  border-left: 3px solid var(--vp-c-brand-1);
+  border-radius: 4px;
+  padding: 8px 12px;
+  background: var(--vp-c-bg-soft);
+}
+
+@media (min-width: 768px) {
+  .ai-notice {
+    padding: 16px 32px 0;
+  }
+}
