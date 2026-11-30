@@ -4,11 +4,9 @@
 //! They run the real binary in temporary directories; nothing here runs in
 //! the repository or in the home directory.
 //!
-//! Two tests are marked "flips in M2": they prove the `mint init --help`
-//! bug (directory `--help` created) and the fact that `mint help` is an
-//! unknown word today. Round 11 M2 fixes both; the flip is the point of the
-//! milestone and is listed in the round's notes. Every other assertion here
-//! must keep holding through the round.
+//! Round 11 M2 flipped three assertions (the `mint init --help` bug,
+//! `mint help`, and the bare-invocation output); the edits are marked in
+//! place. Every other assertion must keep holding through the round.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -77,14 +75,25 @@ fn version_prints_the_exact_name_and_version() {
 }
 
 #[test]
-fn a_bare_mint_and_an_unknown_command_are_usage_errors() {
+fn a_bare_mint_prints_the_overview_to_stderr_and_an_unknown_word_fails() {
+    // flipped in M2 (section 3, rules 1, 4 and 7): a bare `mint` prints the
+    // grouped overview to standard error and exits with the usage-error code;
+    // an unknown word names itself and exits with the same code.
     let dir = Temp::new("unknown");
-    for args in [&[][..], &["--definitely-not-a-command"][..]] {
-        let output = mint(args, &dir.0);
-        assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert_eq!(text(&output.stdout), "", "{args:?}");
-        assert!(text(&output.stderr).contains("usage:"), "{args:?}");
-    }
+    let bare = mint(&[], &dir.0);
+    assert_eq!(bare.status.code(), Some(2));
+    assert_eq!(text(&bare.stdout), "");
+    let overview = text(&bare.stderr);
+    assert!(overview.contains("Usage: mint"), "{overview}");
+    assert!(overview.contains("mint help"), "{overview}");
+    let output = mint(&["--definitely-not-a-command"], &dir.0);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(text(&output.stdout), "");
+    assert!(
+        text(&output.stderr).contains("unknown command `--definitely-not-a-command`"),
+        "{}",
+        text(&output.stderr)
+    );
 }
 
 #[test]
@@ -117,30 +126,29 @@ fn lsp_with_a_bogus_argument_is_an_empty_stdout_usage_error() {
 }
 
 #[test]
-fn mint_help_is_an_unknown_command_today() {
-    // flips in M2 (section 3, rule 2): `mint help` becomes the overview.
-    let dir = Temp::new("help-today");
+fn mint_help_prints_the_overview_with_exit_0() {
+    // flipped in M2 (section 3, rule 2): `mint help` is the overview.
+    let dir = Temp::new("help-now");
     let output = mint(&["help"], &dir.0);
-    assert_eq!(output.status.code(), Some(2));
-    assert_eq!(text(&output.stdout), "");
-    assert!(
-        text(&output.stderr).contains("usage:"),
-        "{}",
-        text(&output.stderr)
-    );
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(&output.stderr), "");
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("Usage: mint"), "{stdout}");
+    assert!(stdout.contains("--help"), "{stdout}");
 }
 
 #[test]
-fn init_help_creates_a_directory_named_help_today() {
-    // flips in M2 (section 3, rules 3 and 6): `-`-prefixed words stop being
-    // paths, `--help` asks for help, and a failing invocation writes
-    // nothing. This test proves the bug exists in this tree.
-    let dir = Temp::new("init-help-today");
+fn init_help_prints_help_and_creates_nothing() {
+    // flipped in M2 (section 3, rules 3 and 6): `-`-prefixed words are flags,
+    // `--help` asks for help, and the invocation writes nothing.
+    let dir = Temp::new("init-help-now");
     let output = mint(&["init", "--help"], &dir.0);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    assert!(
-        dir.0.join("--help").is_dir(),
-        "the bug is expected to be present in this tree"
+    assert!(text(&output.stdout).contains("Usage: mint init"));
+    assert_eq!(
+        fs::read_dir(&dir.0).expect("list temp dir").count(),
+        0,
+        "nothing is written"
     );
 }
 

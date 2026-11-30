@@ -32,7 +32,7 @@
   },
   "cli": {
     "commands": {
-      "init": "Creates a project in `path` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists.",
+      "init": "Creates a project in `directory` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists.",
       "doctor": "Checks what a build and a check of this project need: the source directory, the Rojo project file, the definitions file, and the versions of luau-lsp and Rojo. It exits with 2 when something is missing or a tool has another version than the one Mint is pinned to.",
       "check": "Builds the project, then runs luau-lsp on the generated Luau and reports what it finds at the `.mint` line and column. Needs luau-lsp and Rojo (Rojo provides the sourcemap). Known type errors of the unmodified vendored libraries (Trove, SignalPlus) are not diagnostics: one `note:` line says how many there are, and the JSON document lists them under `known_vendor`.",
       "build": "Compiles `src/` to `out/`. A build reports every independent error in one run, ordered by file and line, and writes nothing if there is any error.",
