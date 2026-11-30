@@ -1,7 +1,7 @@
 ---
 translationOf: start/layout.md
 sourceHash: 9d2118bc92de67e9
-reviewed: false
+reviewed: true
 ---
 
 # โครงสร้างโปรเจกต์และการ build

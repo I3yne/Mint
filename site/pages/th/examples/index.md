@@ -1,7 +1,7 @@
 ---
 translationOf: examples/index.md
 sourceHash: 2018fc29610fe07c
-reviewed: false
+reviewed: true
 ---
 
 # ตัวอย่าง

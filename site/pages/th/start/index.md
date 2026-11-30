@@ -1,7 +1,7 @@
 ---
 translationOf: start/index.md
 sourceHash: 34f6a75c79eb53fb
-reviewed: false
+reviewed: true
 ---
 
 # ติดตั้ง

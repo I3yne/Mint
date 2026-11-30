@@ -1,7 +1,7 @@
 ---
 translationOf: guide/tags.md
 sourceHash: 96c6d53a4b20feaa
-reviewed: false
+reviewed: true
 ---
 
 # tag

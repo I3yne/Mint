@@ -1,7 +1,7 @@
 ---
 translationOf: concepts/lifecycle.md
 sourceHash: d6ed00d47e497fbc
-reviewed: false
+reviewed: true
 ---
 
 # lifecycle และลำดับการทำงาน

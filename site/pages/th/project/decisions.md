@@ -1,7 +1,7 @@
 ---
 translationOf: project/decisions.md
 sourceHash: 1eb9d8e5c605cf1c
-reviewed: false
+reviewed: true
 ---
 
 # การตัดสินใจด้านการออกแบบ

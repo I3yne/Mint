@@ -1,7 +1,7 @@
 ---
 translationOf: project/license.md
 sourceHash: 9603043384e5018b
-reviewed: false
+reviewed: true
 ---
 
 # สัญญาอนุญาต

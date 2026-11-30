@@ -1,6 +1,6 @@
 ---
 translationOf: guide/editor.md
-sourceHash: a01e89035c5fb482
+sourceHash: 47a415011c454612
 reviewed: false
 ---
 
@@ -39,12 +39,11 @@ extension นี้ไม่ได้อยู่ในทะเบียน ext
 ```sh
 cd Mint
 cargo install --path crates/mint-cli --locked
-python3 scripts/zed_check.py local-grammar
 ```
 
 จากนั้นใน Zed ให้รัน `zed: install dev extension` จาก command palette แล้วเลือกไดเรกทอรี `zed` ของ repository ที่ clone มา
 
-คำสั่งที่สามชี้ extension ไปยัง grammar ใน repository ที่คุณ clone มา ถ้าไม่ทำ Zed จะพยายามดึง grammar จาก GitHub ซึ่งใช้ได้เฉพาะเมื่อ `git` ของ Zed ล็อกอินเข้า repository ได้
+Zed ดึง grammar จาก GitHub ที่ commit ที่ `zed/extension.toml` ระบุไว้ repository เป็น public จึงดึงได้โดยไม่ต้องล็อกอิน
 
 ถ้าติดตั้งไม่สำเร็จ สาเหตุอยู่ใน log ของ Zed: `zed: open log`
 

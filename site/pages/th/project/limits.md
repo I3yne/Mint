@@ -1,7 +1,7 @@
 ---
 translationOf: project/limits.md
 sourceHash: aa27a871c65bfb89
-reviewed: false
+reviewed: true
 ---
 
 # ข้อจำกัดและสิ่งที่ไม่ทำ

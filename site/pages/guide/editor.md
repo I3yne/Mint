@@ -33,12 +33,11 @@ The extension is not in Zed's extension registry. It is installed from a clone o
 ```sh
 cd Mint
 cargo install --path crates/mint-cli --locked
-python3 scripts/zed_check.py local-grammar
 ```
 
 Then, in Zed, run `zed: install dev extension` from the command palette and choose the `zed` directory of the clone.
 
-The third command points the extension at the grammar in your clone. Without it, Zed tries to fetch the grammar from GitHub, which only works if Zed's `git` can log in to the repository.
+Zed fetches the grammar from GitHub at the commit `zed/extension.toml` names; the repository is public, so the fetch works without a login.
 
 If the install fails, the reason is in Zed's log: `zed: open log`.
 

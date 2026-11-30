@@ -1,7 +1,7 @@
 ---
 translationOf: concepts/compilation.md
 sourceHash: 8d7f76489cca15fd
-reviewed: false
+reviewed: true
 ---
 
 # Mint คอมไพล์อย่างไร

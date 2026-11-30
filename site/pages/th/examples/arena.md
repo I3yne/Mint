@@ -1,7 +1,7 @@
 ---
 translationOf: examples/arena.md
 sourceHash: 197b7d0d8379c02b
-reviewed: false
+reviewed: true
 ---
 
 # arena

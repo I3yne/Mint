@@ -1,7 +1,7 @@
 ---
 translationOf: examples/basic.md
 sourceHash: 67d6c183ed81984b
-reviewed: false
+reviewed: true
 ---
 
 # basic

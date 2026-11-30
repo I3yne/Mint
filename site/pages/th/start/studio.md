@@ -1,7 +1,7 @@
 ---
 translationOf: start/studio.md
 sourceHash: 0c64f05eb749c166
-reviewed: false
+reviewed: true
 ---
 
 # นำเข้า Roblox Studio

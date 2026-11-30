@@ -1,7 +1,7 @@
 ---
 translationOf: examples/combat.md
 sourceHash: 440f3f24e32ea74a
-reviewed: false
+reviewed: true
 ---
 
 # combat

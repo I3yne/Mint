@@ -1,7 +1,7 @@
 ---
 translationOf: guide/signals.md
 sourceHash: c73663c431ddaaba
-reviewed: false
+reviewed: true
 ---
 
 # signal และ event

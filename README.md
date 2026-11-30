@@ -166,7 +166,7 @@ Four keys deserve a decision rather than a default. All are documented in [LANGU
 
 ## Documentation
 
-**The documentation site** is in [`site/`](site/README.md): get started, guides, concepts, reference, examples and the verification status, in English and Thai. Once the owner has enabled GitHub Pages ([docs/SITE_TODO.md](docs/SITE_TODO.md); not done yet) it is served at <https://i3yne.github.io/Mint/>. Until then, read the pages under [`site/pages/`](site/pages/index.md) or build it: `cd site && npm ci && npm run dev`.
+**The documentation site** is in [`site/`](site/README.md): get started, guides, concepts, reference, examples and the verification status, in English and Thai. It is live at <https://i3yne.github.io/Mint/> (GitHub Pages; the workflow "Deploy docs site" builds and publishes it; the owner opened the site). To read the pages in this clone, see [`site/pages/`](site/pages/index.md), or build the site: `cd site && npm ci && npm run dev`.
 
 The documents below are the project's working documents; the site is written from them and from the code.
 

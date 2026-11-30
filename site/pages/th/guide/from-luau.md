@@ -1,7 +1,7 @@
 ---
 translationOf: guide/from-luau.md
 sourceHash: b2762efbad8c13a2
-reviewed: false
+reviewed: true
 ---
 
 # สำหรับคนที่มาจาก Luau

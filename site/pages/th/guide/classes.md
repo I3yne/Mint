@@ -1,7 +1,7 @@
 ---
 translationOf: guide/classes.md
 sourceHash: db376312bc54bd73
-reviewed: false
+reviewed: true
 ---
 
 # การเขียน class
