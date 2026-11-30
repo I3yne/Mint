@@ -107,15 +107,18 @@ See [Getting started](docs/GETTING_STARTED.md) for a guided walkthrough and [con
 ## Command line
 
 ```
-mint init [path]
+mint init [directory]
 mint doctor [project-directory]
 mint check [project-directory] [--message-format human|json] [--deny-warnings]
-mint build [project-directory] [--target roblox|lune] [--mode debug|release] [--deny-warnings] [--watch]
+mint build [project-directory] [--target roblox|lune] [--mode debug|release] [--deny-warnings] [--verbose] [--watch]
+mint lints [project-directory] [--message-format human|json]
 mint schema <file.mint> [--stdin] [--tolerant]
 mint map <out-file>:<line>[:<col>]
 mint explain <code>
 mint --version
 ```
+
+`mint --help` prints the grouped list of commands, `mint help <command>` (or `mint <command> --help`) prints the help of one command: its arguments, options, examples and exit codes. With no arguments, `mint` prints the overview to standard error and exits with `2`.
 
 `mint check` builds first and then analyzes the output, mapping diagnostics back to the `.mint` line and column. `mint map` resolves a runtime traceback from generated Luau back to source, and `mint explain MINT0311` prints the long form of any diagnostic code. `mint schema` is the editor interface; `--stdin --tolerant` let an editor ask about a buffer that is still being typed (see the extension README). `mint lints` lists every lint with its level in the project; lints of stage `runtime` are conditions the Mint runtime detects while the game runs (an object used after `Destroy`, a client write to replicated state, a start phase that does not finish), and their level from `mint.config` is applied in debug builds: `allow` is silent, `warn` prints `[MINT21xx] message`, `deny` raises it. See "Runtime lints" in [docs/LANGUAGE.md](docs/LANGUAGE.md).
 

@@ -8,6 +8,8 @@ Translated: 43. Reviewed: 42. Not translated (shown in English with a notice): 1
 
 > 2026-11-30: the owner read every Thai page of the site and found nothing to change. `reviewed: true` was set on every translated page (43) by the agent on the owner's statement; `--check` then reported 0 unreviewed. Afterwards, one page (`th/guide/editor.md`) was changed by the agent (the install commands no longer flip the grammar; the repository is public — see D179), so that one page is `reviewed: false` again until the owner re-reads it; the other 42 are reviewed. `reference/language` stays not translated; the reference pages stay English by decision.
 
+> 2026-11-30 (later): the agent changed `site/pages/project/limits.md` for Round 11 (the `No `--help`` limit bullet became `Every command has help`, matching the new help in this round) and rewrote the Thai sentence in `site/pages/th/project/limits.md` to match. The Thai page is `reviewed: false` again until the owner re-reads it; the Thai wording is AI-written and unreviewed. The counts above are unchanged: 42 reviewed of 43, `limits.md` the one exception. `th/guide/editor.md` reads `reviewed: true` in its front matter as of 2026-11-30, which the table follows.
+
 | Thai page | English source | State | English changed since | Last English change |
 |---|---|---|---|---|
 | `site/pages/th/concepts/compilation.md` | `site/pages/concepts/compilation.md` | reviewed | no | 2026-11-29 |
@@ -46,7 +48,7 @@ Translated: 43. Reviewed: 42. Not translated (shown in English with a notice): 1
 | `site/pages/th/project/decisions.md` | `site/pages/project/decisions.md` | reviewed | no | 2026-11-29 |
 | `site/pages/th/project/index.md` | `site/pages/project/index.md` | reviewed | no | 2026-11-29 |
 | `site/pages/th/project/license.md` | `site/pages/project/license.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/project/limits.md` | `site/pages/project/limits.md` | reviewed | no | 2026-11-29 |
+| `site/pages/th/project/limits.md` | `site/pages/project/limits.md` | NOT reviewed | yes | 2026-11-29 |
 | `site/pages/th/reference/index.md` | `site/pages/reference/index.md` | reviewed | no | 2026-11-29 |
 | `site/pages/th/start/first-project.md` | `site/pages/start/first-project.md` | reviewed | no | 2026-11-29 |
 | `site/pages/th/start/index.md` | `site/pages/start/index.md` | reviewed | no | 2026-11-30 |
