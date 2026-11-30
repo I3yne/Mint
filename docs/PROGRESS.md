@@ -12,8 +12,10 @@ Plan: `docs/MINT_ROUND11_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` sec
 - [x] Parser choice: hand-written, driven by one table (`cli.rs`), reason in D180; no plan assumption contradicted (`-V` already existed); exit code table in DECISIONS and (later) in the help text.
 
 ## M1 Characterization tests
-- [ ] One test per command and per caller invocation from S3; pass on unchanged code.
-- [ ] A test proving the `init --help` bug (directory `--help` created); expected to flip in M2.
+- [x] `crates/mint-cli/tests/cli_characterization.rs` (15 tests): version exact; bare `mint` and unknown command (exit 2, stdout empty, `usage:` on stderr); `build --definitely-not-a-dir` ((a `-`-prefixed word is never a path); `lsp --bogus` (empty stdout, exit 2); `init` (layout files, never overwrites); `build` (exit 0, `Built ` line); `schema` (JSON, name Hello); `lints --message-format json` (rows carry code/stage/level/default; MINT2101 present); `explain MINT2101` ("A release build", "Possible causes", "category"); `explain MINT9999` (exit 2); `map` (round trip to source, bad location exit 2); the site contract (`init` + release build, exit 0).
+- [x] Two marked flips for M2 (both consequences of section 3, not regressions): `mint_help_is_an_unknown_command_today` (rule 2) and `init_help_creates_a_directory_named_help_today` (rules 3 and 6 — proves the bug). All other tests must hold through the round.
+- [x] One test failure while writing M1 was my own assertion (`Possible causes` is capitalised in the program; `check-r9-lints.sh` greps it case-insensitively); fixed, not the program.
+- [ ] Full gate for this milestone: running (`bash scripts/check-all.sh`) before M2 touches code.
 
 ## M2 Parser and help system
 - [ ] Rules 1-10 of section 3, one test each; M1 tests pass except the deliberate `init` flip.
