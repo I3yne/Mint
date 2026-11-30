@@ -68,7 +68,10 @@ fn version_prints_the_exact_name_and_version() {
     for args in [&["--version"][..], &["-V"][..]] {
         let output = mint(args, &dir.0);
         assert_eq!(output.status.code(), Some(0));
-        assert_eq!(text(&output.stdout), format!("Mint {}\n", env!("CARGO_PKG_VERSION")));
+        assert_eq!(
+            text(&output.stdout),
+            format!("Mint {}\n", env!("CARGO_PKG_VERSION"))
+        );
         assert_eq!(text(&output.stderr), "");
     }
 }
@@ -91,7 +94,11 @@ fn an_unknown_flag_never_becomes_a_path_for_build() {
     let output = mint(&["build", "--definitely-not-a-dir"], &dir.0);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stdout), "");
-    assert!(text(&output.stderr).contains("mint build"), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("mint build"),
+        "{}",
+        text(&output.stderr)
+    );
 }
 
 #[test]
@@ -102,7 +109,11 @@ fn lsp_with_a_bogus_argument_is_an_empty_stdout_usage_error() {
     let output = mint(&["lsp", "--bogus"], &dir.0);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stdout), "");
-    assert!(text(&output.stderr).contains("mint lsp"), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("mint lsp"),
+        "{}",
+        text(&output.stderr)
+    );
 }
 
 #[test]
@@ -112,7 +123,11 @@ fn mint_help_is_an_unknown_command_today() {
     let output = mint(&["help"], &dir.0);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stdout), "");
-    assert!(text(&output.stderr).contains("usage:"), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("usage:"),
+        "{}",
+        text(&output.stderr)
+    );
 }
 
 #[test]
@@ -147,7 +162,10 @@ fn init_writes_the_project_layout_and_never_overwrites() {
     let before = fs::read(project.join("src/Hello.mint")).expect("read");
     let output = mint(&["init", "game"], &dir.0);
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(fs::read(project.join("src/Hello.mint")).expect("read"), before);
+    assert_eq!(
+        fs::read(project.join("src/Hello.mint")).expect("read"),
+        before
+    );
 }
 
 #[test]
@@ -167,8 +185,7 @@ fn schema_of_a_fresh_file_is_json_with_the_class() {
     let project = init(&dir, "game");
     let output = mint(&["schema", "src/Hello.mint"], &project);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    let json: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("schema is JSON");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("schema is JSON");
     assert_eq!(json["schemaVersion"], 1);
     assert_eq!(json["name"], "Hello");
     assert_eq!(json["className"], "Hello");
@@ -190,7 +207,8 @@ fn lints_json_lists_every_lint_with_the_replica_key() {
         assert!(row["default"].is_string(), "{row}");
     }
     assert!(
-        rows.iter().any(|row| row["stage"] == "runtime" && row["code"] == "MINT2101"),
+        rows.iter()
+            .any(|row| row["stage"] == "runtime" && row["code"] == "MINT2101"),
         "no runtime lint in the listing"
     );
 }
@@ -212,7 +230,11 @@ fn explain_an_unknown_code_is_a_usage_error() {
     let output = mint(&["explain", "MINT9999"], &dir.0);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stdout), "");
-    assert!(text(&output.stderr).contains("MINT9999"), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("MINT9999"),
+        "{}",
+        text(&output.stderr)
+    );
 }
 
 #[test]
@@ -239,6 +261,9 @@ fn the_site_contract_init_then_release_build_exits_0() {
     // the shape scripts/site_snippets.py and scripts/site_firstrun.py rely on
     let dir = Temp::new("site-contract");
     let project = init(&dir, "snippet");
-    let output = mint(&["build", &project.to_string_lossy(), "--mode", "release"], &dir.0);
+    let output = mint(
+        &["build", &project.to_string_lossy(), "--mode", "release"],
+        &dir.0,
+    );
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
 }
