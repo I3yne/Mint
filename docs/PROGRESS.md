@@ -1,3 +1,42 @@
+# Round 11 — CLI help standard, `mint init` flag fix, AI-authorship notice, small backlog items
+
+**Branch:** `arena/28f21da6-mint` (new for this round; branched from `main` @ `ab989db`, the remote tip at session start; the remote then moved to `d8f959b` "Add Round 11 plan", which is a direct child of `ab989db`, so this branch is fast-forwarded to `d8f959b`).
+**Resume point:** Round 11 in progress; see the checklist below. Do not merge when done: stop when CI is green and report (this round touches code). Merge later by the owner with a merge commit only.
+
+Plan: `docs/MINT_ROUND11_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) per milestone. `vendor/` is not touched; `Cargo.lock` is not modified.
+
+## M0 Spikes
+- [ ] S1: can the sandbox install a CLI parser library (clap)? Record the exact result.
+- [ ] S2: CLI inventory by reading source (`crates/mint-cli`); observed runs only in temp dirs.
+- [ ] S3: who calls `mint`; compatibility contract listed.
+- [ ] Parser choice made with a stated reason; results in DECISIONS and `docs/CLI_BEHAVIOUR_BEFORE.md`.
+
+## M1 Characterization tests
+- [ ] One test per command and per caller invocation from S3; pass on unchanged code.
+- [ ] A test proving the `init --help` bug (directory `--help` created); expected to flip in M2.
+
+## M2 Parser and help system
+- [ ] Rules 1-10 of section 3, one test each; M1 tests pass except the deliberate `init` flip.
+- [ ] `mint lsp` start-up unchanged (lsp tests green; test that stdout carries only protocol bytes).
+- [ ] Exit code table in help equals the table from S2; clippy gate clean; panic allowlist unchanged.
+
+## M3 Site and docs
+- [ ] CLI reference regenerated from real help output; English in both locales; `--check` passes.
+- [ ] `scripts/check-site.sh` passes with a freshly built `target/debug/mint`.
+- [ ] Guides/README quoting the old usage line updated (both locales; Thai pages listed, reviewed convention).
+- [ ] Every `.mint` code block still compiles in the harness.
+
+## M4 AI-authorship notice
+- [ ] English wording drafted; Thai equivalent written; README block under the title.
+- [ ] Docs site: home page of both locales near the top + first page of the guide; site-wide slot only if confirmed in VitePress 1.6.4 source/docs; otherwise guide index + "what is Mint" page. Log which.
+- [ ] Guard check in the gate: README and built home pages of both locales lost the notice -> fail.
+
+## M5 Small backlog items
+- [ ] (b) `scripts/check-site.sh` must not use a stale `target/debug/mint` (build first or fail with a clear message; choose one, log why).
+- [ ] (c) Audit the three other compiler sites sharing the replica-write panic invariant from Round 9; note for each whether user input can reach it. No refactoring.
+
+**Next:** M0 spikes.
+
 # The repository recreated as I3yne/Mint (history rewrite; docs-only round)
 
 **Branch:** `arena/41204ba4-mint` (new for this round; branched from `main` @ `bb5c586`, the remote tip. `main` was checked out and pulled first: HEAD is `bb5c586`, and the two newest commits are `690961a` "Rename repository references from Mint-Extension to Mint" (2026-11-30 02:17:31 +0700) and `bb5c586` "zed: grammar rev after history rewrite and rename" (2026-11-30 02:17:38 +0700), as `git log` shows after `git fetch --unshallow`; a fresh clone of this repository was shallow, one commit deep).
