@@ -6,10 +6,10 @@
 Plan: `docs/MINT_ROUND11_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) per milestone. `vendor/` is not touched; `Cargo.lock` is not modified.
 
 ## M0 Spikes
-- [ ] S1: can the sandbox install a CLI parser library (clap)? Record the exact result.
-- [ ] S2: CLI inventory by reading source (`crates/mint-cli`); observed runs only in temp dirs.
-- [ ] S3: who calls `mint`; compatibility contract listed.
-- [ ] Parser choice made with a stated reason; results in DECISIONS and `docs/CLI_BEHAVIOUR_BEFORE.md`.
+- [x] S1: **No: crates.io is unreachable (`[35] SSL connect error ... download of config.json failed`); `clap` is not vendored (`--offline`: "the crate `clap` could not be found in registry index"). Parser written by hand, with a test per rule of section 3. Also recorded: `Cargo.lock` lacks `borsh`/`bytes`/`cfg_aliases` and CI runs without `--locked` (D134). Recorded in D180.
+- [x] S2: inventory from source (`main.rs`, `check.rs`, `doctor.rs`, `explain.rs`, `lints.rs`, `scaffold.rs`, `watch.rs`, `lsp/`, `mint_core::render::use_color`) and runs in `mktemp -d`; results in `docs/CLI_BEHAVIOUR_BEFORE.md` (temporary) and the exit code table in D180.
+- [x] S3: callers listed — Zed (`["lsp"]`, stdio), legacy VS Code (`schema`, `check --message-format json`, `build [--watch]`), cargo tests (`usage: mint lints`/`usage: mint lsp` pinned), `check-r9-lints.sh` (lints human/json, explain texts), `check-r9-studio.sh` (`error[...]` line shapes), site generators (`site_gen.py` requires first stderr line `usage: ` — rewritten in M3), snippets/firstrun (`init`/`build`), `zed_check.py` (`schema`), `zed-sitting.py` (`lsp`), CI (no `--locked`). Contract kept: exit codes 0/1/2/3, diagnostics line format, JSON output, lints/explain output content, `--version` exact text, `mint lsp` stdio-only, `usage: mint <cmd>` substrings.
+- [x] Parser choice: hand-written, driven by one table (`cli.rs`), reason in D180; no plan assumption contradicted (`-V` already existed); exit code table in DECISIONS and (later) in the help text.
 
 ## M1 Characterization tests
 - [ ] One test per command and per caller invocation from S3; pass on unchanged code.

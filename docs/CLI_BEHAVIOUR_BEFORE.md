@@ -45,22 +45,51 @@ Everything lowers to `ExitCode` in `main`: `0` success; `1` a project diagnostic
 `mint_core::render::use_color(is_terminal, env)` (used by diagnostics and by `summary`):
 `NO_COLOR` set and non-empty forces colour off; `CLICOLOR_FORCE` set to a non-`0` value forces colour on; otherwise colour only when stderr is a terminal and (`TERM` unset or ≠ `dumb`). Diagnostics are printed on stderr; `mint lints`/`mint explain`/`mint schema` JSON and other stdout payloads never carry ANSI escapes from these paths. Help text does not exist today.
 
-## Observations to confirm with the built binary (in a temp dir)
+## Observations (built binary, temp dir; 2026-11-30; `Mint 0.1.0`)
 
-All of the following are source-read but will be observed once `target/debug/mint` exists; results land in D180 as the exit-code table:
+Run in a `mktemp -d` directory, never in the repository (the binary is `target/debug/mint` of this tree; `NO_COLOR` set where piped):
 
-1. `mint` with no arguments → exit 2, the long `usage:` line on stderr, nothing on stdout, nothing created.
-2. `mint --definitely-not-a-command` → same line, exit 2.
-3. `mint help` → same (unknown command arm), exit 2.
-4. `mint init --help` (in a temp dir) → creates and fills a directory named `--help`, exit 0.
-5. `mint init --nope` (in a temp dir) → same, a directory named `--nope`.
-6. `mint doctor --help` → canonicalise fails on a path named `--help`; message `--help: …` on stderr, exit 2, nothing created.
-7. `mint check --help` → `usage:` error, exit 2.
-8. `mint build --help` → `usage:` error, exit 2.
-9. `mint schema --help` → tries to read a file named `--help`; `--help: No such file or directory` (or similar) on stderr, exit 2.
-10. `mint explain --help` → `unknown diagnostic code '--help'; see docs/ERRORS.md` on stderr, exit 2.
-11. `mint lints --help` → `usage:` error, exit 2.
-12. `mint map --help` → `expected <out-file>:<line>[:<col>]`, exit 2.
-13. `mint lsp --help` → `usage: mint lsp [--stdio]`, exit 2.
-14. `mint --version` and `mint -V` → `Mint 0.1.0` on stdout, exit 0.
-15. `NO_COLOR=1` is honoured by diagnostics output when stderr is not a terminal (verification: colour only ever appears when `is_terminal` is true and `NO_COLOR`/`TERM` allow it).
+| # | Command | Observed |
+|---|---|---|
+| 1 | `mint` (nothing) | exit 2, the long pipe-separated `usage:` line on stderr, nothing on stdout, nothing created |
+| 2 | `mint --definitely-not-a-command` | exit 2, the same line on stderr |
+| 3 | `mint help` | exit 2, the same line (unknown command) |
+| 4 | `mint init --help` (temp dir) | exit 0, `Initialized Mint project in --help`; a directory `--help` with the project files is created |
+| 5 | `mint init --nope` (temp dir) | exit 0, same shape; a directory `--nope` is created |
+| 6 | `mint doctor --help` | exit 2, `--help: No such file or directory (os error 2)` on stderr, nothing created (doctor does not write) |
+| 7 | `mint check --help` | exit 2, `usage: mint check [project-directory] [--message-format human|json] [--deny-warnings]` |
+| 8 | `mint build --help` | exit 2, `usage: mint build [project-directory] [--target roblox|lune] [--mode debug|release] [--deny-warnings] [--verbose]` (as printed; no truncation by the program) |
+| 9 | `mint schema --help` | exit 2, `--help: No such file or directory (os error 2)` |
+| 10 | `mint explain --help` | exit 2, `unknown diagnostic code '--help'; see docs/ERRORS.md` |
+| 11 | `mint lints --help` | exit 2, `usage: mint lints [project-directory] [--message-format human|json]` |
+| 12 | `mint map --help` | exit 2, `expected <out-file>:<line>[:<col>]` |
+| 13 | `mint lsp --help` | exit 2, `usage: mint lsp [--stdio]` |
+| 14 | `mint --version`, `mint -V` | `Mint 0.1.0` on stdout, exit 0 |
+| 15 | diagnostics piped | no ANSI escapes (neither with nor without `NO_COLOR=1`); `CLICOLOR_FORCE=1` makes them coloured; matches `use_color` as read |
+| 16 | `mint explain --nope` | exit 2, `unknown diagnostic code '--nope'; see docs/ERRORS.md` |
+| 17 | `mint build --mode bogus` | exit 2, `--mode must be debug or release` |
+| 18 | `mint build --definitely-not-a-dir` | exit 2, the `usage: mint build …` line (a `-`-prefixed word is never a path) |
+| 19 | `mint -h` | exit 2, the long `usage:` line (top level) |
+
+## Callers and the compatibility contract (S3)
+
+From reading `scripts/`, `.github/workflows/`, the two editors, the site, the README and the examples. "Parses" names what each caller depends on.
+
+1. **Zed** (`zed/src/logic.rs`): starts `mint lsp` with arguments `["lsp"]` (`default_arguments`), resolved from `lsp.mint-lsp.binary.path` on PATH otherwise; the user's `binary.arguments` replace that default. Never passes help flags. Relies on: stdio is the only transport; stdout carries protocol bytes and nothing else, ever.
+2. **Legacy VS Code** (`extension/src/extension.ts`):
+   - `mint schema <file>` (and `--stdin --tolerant` for unsaved buffers, buffer text on stdin) → completions/definition index. Reads stdout as JSON. Exit `0` = use it; any other exit = the feature silently turns off (`undefined`).
+   - `mint check <root> --message-format json` → diagnostics. Parses stdout as JSON. Exit `0` or `1` = continue; exit `> 1` = throws (`mint check exited <code>`).
+   - `mint build <root> [--watch]` → a VS Code task (`ProcessExecution`); output is shown to the user; nothing is parsed.
+3. **Cargo tests** (`crates/mint-cli/tests/lsp_session.rs`): `mint lsp --bogus` → exit `2`, stdout empty, stderr contains `usage: mint lsp`. All `lsp_*` tests spawn `env!("CARGO_BIN_EXE_mint")` with `lsp` and speak stdio JSON-RPC.
+4. **`crates/mint-cli/tests/lints_cli.rs`**: `mint lints --bogus`, `mint lints . extra`, `mint lints --message-format xml` → exit `2`, stderr contains `usage: mint lints`. Also pins `mint lints`/`--message-format json` output (codes, levels) as part of that test file.
+5. **`scripts/check-r9-lints.sh`**: `mint lints` (human) — every runtime lint (MINT21xx) listed exactly once on one line with its name, `runtime` and its level; `mint lints --message-format json` — JSON whose rows carry `code`, `stage`, `level`, `default`; `mint explain MINT2101..14` — text contains "A release build", "possible causes", "category".
+6. **`scripts/check-r9-studio.sh`**: `mint check` — stderr/stdout carries `error[Luau.TypeError]: Value of type 'ProbeTicker?' could be nil`, `src/ProbeTicker.mint:<line>:17`, exactly one `^error\[` line, and no `^warning\[` line. The diagnostics format (line starts with `error[...]`, `file:line:col`) is load-bearing.
+7. **`scripts/site_gen.py`** (generated reference/cli page): `mint --definitely-not-a-command` — first stderr line starts with `usage: `; `mint <cmd> --no-such-flag extra` — first stderr line starts with `usage: mint <cmd>`; exit code of that invocation is printed into the page; `mint --version`. **This generator is rewritten in M3** to consume the new help; until then it fails on the new output by design.
+8. **`scripts/site_snippets.py` / `site_firstrun.py`**: `mint init <dir>` and `mint build <dir> --mode release|debug` in temp dirs; exit code 0 expected; failure prints the compiler's output.
+9. **`scripts/zed_check.py`**: `mint schema <file.mint>` per `.mint` file; exit `0`, or the file is in `COMPILER_REJECTS` with the code text in the output.
+10. **`scripts/zed-sitting.py`**: `mint lsp` spawned as a minimal LSP stdio client; `mint build <dir>` exit code reported to the owner.
+11. **`scripts/measure-analyzer.sh`**: `mint check`; prints the exit code; no parsing.
+12. **README and examples** (documentation): `mint doctor`, `mint init <dir>`, `mint build [.] [--watch] [--mode release]`, `mint check`, `mint map`, `mint explain MINT0311`, `mint lints`, `mint schema --stdin --tolerant`, `mint lsp`. README's "Command line" section lists eight forms.
+13. **CI** (`.github/workflows/ci.yml`): `cargo build -p mint-cli` then `cargo test --workspace --lib --bins --tests` (the `lsp_*` sessions run against the fresh binary); the **Docs site** job runs `scripts/check-site.sh`.
+
+Hard contract kept through this round: exit codes `0`/`1`/`2`/`3` and their meanings; `error[…]`/`warning[…]` line format; the JSON of `--message-format json`; `mint lints` and `mint explain` output content; `mint --version` exact text; `mint lsp` stdio-only with no non-protocol bytes on stdout; the two `usage: mint …` substrings that tests 3–4 and the site generator (7) look for (kept as the middle line of the new usage-error message).
