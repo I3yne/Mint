@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 tmpbase=$(mktemp -d); trap 'rm -rf "$tmpbase"' EXIT
-for example in basic combat; do
+for example in basic combat plugin; do
   tmp="$tmpbase/$example"; mkdir -p "$tmp"
   cp -R "$ROOT/examples/$example/." "$tmp/"
   python3 - "$tmp/mint.config" "$ROOT" <<'PY'

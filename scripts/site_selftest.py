@@ -244,6 +244,15 @@ def cases() -> list[tuple[str, str, str, object]]:
                 return
         raise AssertionError("self-test: no `mint file=` excerpt to mutate")
 
+    def excerpt_text(root):
+        edit(root / "site/pages/examples/plugin.md", '"init", "{{ class.name }}"){% endif %}', '"other", "{{ class.name }}"){% endif %}')
+
+    def plugin_parse(root):
+        edit(root / "site/pages/guide/write-a-plugin.md", "annotations = audit:class", "annotations = audit:bogus")
+
+    def plugin_excerpt(root):
+        edit(root / "site/pages/reference/plugins-built-in.md", "annotations = component:class", "annotations = component:field")
+
     # built HTML
     def built_lang(root):
         edit(first_html(root, "th/index.html"), 'lang="th"', 'lang="en"')
@@ -344,6 +353,9 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("snippets: the README example loses its mode", SNIPPETS, "README.md:11", readme_mode),
         ("snippets: generated Luau edited on the page", SNIPPETS, "index.md", snippet_output),
         ("snippets: an excerpt that differs from its file", SNIPPETS, "examples/", snippet_excerpt),
+        ("snippets: an excerpt of a Luau template that differs from its file", SNIPPETS, "differs from its source", excerpt_text),
+        ("snippets: a plugin.config block that does not parse", SNIPPETS, "does not build as plugin 'audit'", plugin_parse),
+        ("snippets: a plugin.config block that differs from the file it names", SNIPPETS, "the block differs from plugins/component/plugin.config", plugin_excerpt),
         ("built B1: wrong lang on a Thai page", BUILT, "B1", built_lang),
         ("built B2: no viewport tag", BUILT, "B2", built_viewport),
         ("built B3: a script from another host", BUILT, "B3", built_host),
