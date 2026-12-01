@@ -105,6 +105,14 @@
           "link": "/guide/views"
         },
         {
+          "text": "Write your own plugin",
+          "link": "/guide/write-a-plugin"
+        },
+        {
+          "text": "Use a Luau file or a package",
+          "link": "/guide/use-luau-or-packages"
+        },
+        {
           "text": "Debugging",
           "link": "/guide/debugging"
         },
@@ -145,6 +153,10 @@
         {
           "text": "The replication model",
           "link": "/concepts/replication"
+        },
+        {
+          "text": "How plugins work",
+          "link": "/concepts/plugins"
         },
         {
           "text": "Replication and security",
@@ -191,6 +203,14 @@
         {
           "text": "Plugins",
           "link": "/reference/plugins"
+        },
+        {
+          "text": "plugin.config",
+          "link": "/reference/plugin-config"
+        },
+        {
+          "text": "Built-in plugins",
+          "link": "/reference/plugins-built-in"
         },
         {
           "text": "Lints",
@@ -241,6 +261,10 @@
         {
           "text": "replication-measure",
           "link": "/examples/replication-measure"
+        },
+        {
+          "text": "plugin",
+          "link": "/examples/plugin"
         }
       ]
     },

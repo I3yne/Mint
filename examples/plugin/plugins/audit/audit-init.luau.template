@@ -1,0 +1,1 @@
+{% if class.annotationArgs.audit %}Audit.record({{ class.annotationArgs.audit }}, "init", "{{ class.name }}"){% endif %}
