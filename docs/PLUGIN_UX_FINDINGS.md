@@ -76,3 +76,53 @@ generated references.
 - The gate pattern for "test a plugin": `scripts/check-plugins.sh`, `tests/fixtures/plugins/`.
 - Generated-file spot checks (hook placement, epilogue position, shadowing): the temp
   projects cited in spike §5, §6, §10.
+
+## 5. Findings from M2–M4 (2026-12-01)
+
+Found while writing the pages and wiring the gate. None of these are fixed (docs-only
+round); two of them changed what the gate can check.
+
+1. **The built-in plugin descriptors are embedded in the compiler; the on-disk
+   `plugin.config` files are reference copies that nothing reads.** `builtin()` in
+   `crates/mint-core/src/plugins/mod.rs` declares each built-in's `name`/`provides`/
+   `annotations`/`hooks` as Rust literals. The module bodies (`plugins/input/Input.luau`,
+   `plugins/component/ComponentService.luau`, `plugins/component/register.luau.template`,
+   `runtime/Net.luau`) are embedded with `include_str!`, so those files are byte-identical
+   to what runs. The descriptor files `plugins/input/plugin.config` and
+   `plugins/component/plugin.config` are *not* embedded and *not* read by any build or
+   test — equality between a reference copy and the embedded declaration is enforced by
+   nothing. `replication` has no descriptor file at all. The docs quote the reference
+   copies where they exist (and now say so) and the embedded source for `replication`.
+2. **The `replication` built-in's descriptor cannot be reproduced as a project plugin.**
+   `bind`, `remote` and `replicated` are reserved annotation names and are refused with
+   `MINT0001: invalid or reserved annotation` — verified by a temp project with a
+   `plugins/replication/plugin.config` copied from the embedded declaration: the build
+   fails at the descriptor. That refusal is presumably intentional (it is what keeps
+   codegen-defining names out of user plugins); it also means the built-in cannot be
+   shadowed or tested outside the compiler.
+3. **Descriptor validation reads every declared file at load time, not at use time.**
+   A `hook.init` naming a missing file fails the build with
+   `MINT0001: plugin file 'missing.luau.template'` at the `plugin.config` line even if no
+   class ever references anything (verified). Likewise a `provides` file that does not
+   exist fails at the `provides` line (verified). A missing *provided module* is therefore
+   an error even if no class references it — unlike the documented "emitted only when
+   referenced" behavior, which concerns copying, not validation.
+4. **The docs harness silently ignored `ini` and `text` fences.** No `file=` excerpt in
+   those languages was ever checked; the plugin.config blocks M2 wrote would have been
+   unverified text. Fixed in M3: `text file=`/`ini file=` are now excerpt-checked, and a
+   new `ini plugin-parse name=<plugin> [from=<dir>]` mode parses the block with the real
+   `mint` in a temp project (the `from` directory is copied to `plugins/<name>/` first and,
+   when it holds a `plugin.config`, the block must equal it). All descriptor blocks in the
+   new pages are either parsed this way or quoted against source. Self-test mutations for
+   both modes are in `scripts/site_selftest.py`.
+5. **`mint init` writes a default `plugins =` line**, so a `mint.config` gains the key by
+   editing that line, not by appending one (appending yields `MINT0001: duplicate key`).
+   Worth knowing when writing fixtures by hand.
+6. **No disagreement was found between the built-ins' on-disk reference copies and the
+   embedded declarations** (input: `name`/`provides` only; component: `component:class`,
+   `ComponentService:shared`, `hook.epilogue`). They could drift silently in the future
+   (finding 1).
+
+Not findings, recorded for completeness: `mint build` still performs no analysis
+anywhere; provided modules are copied verbatim and only parsed by `mint check`; the
+`TableUtil` marker story is as documented.
