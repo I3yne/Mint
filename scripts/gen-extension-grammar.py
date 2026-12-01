@@ -71,7 +71,7 @@ grammar = {
         declaration(None, 'on'),
         declaration(MODIFIERS, 'enum'),
         declaration(MODIFIERS, 'struct'),
-        declaration(None, 'className|name|extends|tags|pooled|service|dynamic|tracked'),
+        declaration(None, 'className|name|extends|tags|pooled|service|package|dynamic|tracked'),
         {'name':'keyword.control.mint','match':pattern(['headers','declarations','body','order'])},
         {'include':'source.luau'}, {'include':'#luau-minimal'}
     ],

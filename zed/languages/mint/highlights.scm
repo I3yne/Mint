@@ -142,6 +142,9 @@
 (service_directive
   service: (identifier) @type)
 
+(package_directive
+  package: (identifier) @type)
+
 (tags_directive
   tag: (identifier) @label)
 
@@ -293,6 +296,7 @@
   "extends"
   "implements"
   "service"
+  "package"
   "tags"
   "dynamic"
   "tracked"

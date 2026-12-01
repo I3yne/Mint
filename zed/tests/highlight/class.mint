@@ -21,6 +21,25 @@ implements Damageable, Named
 service Players, RunService
 -- <- keyword
 --      ^^^^^^^ type
+package Greeter, Promise
+-- <- keyword
+--      ^^^^^^^ type
+--               ^^^^^^^ type
+service {
+-- <- keyword
+    ReplicatedStorage, -- hand-made comment
+--  ^^^^^^^^^^^^^^^^^ type
+--                     ^^^^^^^^^^^^^^^^^^ comment
+    ServerScriptService,
+--  ^^^^^^^^^^^^^^^^^^ type
+}
+package {
+-- <- keyword
+    Zoneplus,
+--  ^^^^^^^^ type
+    FastRay,
+--  ^^^^^^^ type
+}
 tags Door, Openable
 -- <- keyword
 --   ^^^^ label

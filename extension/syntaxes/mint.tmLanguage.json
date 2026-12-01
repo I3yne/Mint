@@ -230,7 +230,7 @@
     },
     {
       "name": "meta.declaration.mint",
-      "begin": "^(?=\\s*(?:className|name|extends|tags|pooled|service|dynamic|tracked)\\b)",
+      "begin": "^(?=\\s*(?:className|name|extends|tags|pooled|service|package|dynamic|tracked)\\b)",
       "end": "(?=\\n)|\\z",
       "patterns": [
         {
@@ -245,11 +245,11 @@
         },
         {
           "name": "keyword.control.mint",
-          "match": "\\b(?:(?:className|name|extends|tags|pooled|service|dynamic|tracked))\\b"
+          "match": "\\b(?:(?:className|name|extends|tags|pooled|service|package|dynamic|tracked))\\b"
         },
         {
           "name": "entity.name.function.mint",
-          "match": "(?<=\\b(?:(?:className|name|extends|tags|pooled|service|dynamic|tracked)|private|static|reactive|override))\\*\\s*[A-Za-z_][A-Za-z0-9_]*"
+          "match": "(?<=\\b(?:(?:className|name|extends|tags|pooled|service|package|dynamic|tracked)|private|static|reactive|override))\\*\\s*[A-Za-z_][A-Za-z0-9_]*"
         },
         {
           "name": "support.type.luau",
@@ -263,7 +263,7 @@
     },
     {
       "name": "keyword.control.mint",
-      "match": "\\b(?:implements|className|delegates|interface|replicate|override|priority|reactive|requires|dynamic|extends|private|service|tracked|before|pooled|signal|static|struct|after|match|case|enum|func|name|tags|has|use|var|is|on)\\b"
+      "match": "\\b(?:implements|className|delegates|interface|replicate|override|priority|reactive|requires|dynamic|extends|package|private|service|tracked|before|pooled|signal|static|struct|after|match|case|enum|func|name|tags|has|use|var|is|on)\\b"
     },
     {
       "include": "source.luau"

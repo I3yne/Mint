@@ -1844,6 +1844,22 @@
     }
   },
   {
+    "type": "package_directive",
+    "named": true,
+    "fields": {
+      "package": {
+        "multiple": true,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "parameter",
     "named": true,
     "fields": {
@@ -2050,7 +2066,7 @@
     "fields": {
       "service": {
         "multiple": true,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "identifier",
@@ -2174,6 +2190,10 @@
         },
         {
           "type": "owned_field_declaration",
+          "named": true
+        },
+        {
+          "type": "package_directive",
           "named": true
         },
         {
@@ -3158,6 +3178,10 @@
   },
   {
     "type": "override",
+    "named": false
+  },
+  {
+    "type": "package",
     "named": false
   },
   {
