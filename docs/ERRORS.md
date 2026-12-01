@@ -1423,6 +1423,70 @@ A binding view has an invalid target, side, host, constructor, pool, or reserved
 className EnemyView
 ```
 
+## MINT1601 — Invalid mapping file
+
+mint-packages.json could not be read: invalid JSON, a duplicate alias, an unknown key, a value of the wrong type, or an alias that is not a valid identifier.
+
+**Certainty:** definite. Decided by the project's files and settings alone (mint-packages.json). There is nothing to guess.
+
+**Fix:** Correct mint-packages.json; the message names the problem and, where possible, the line.
+
+```
+{"Promise": "Packages/Promise.lua"}
+```
+
+## MINT1602 — Mapped path does not exist
+
+The `$path` of an entry in mint-packages.json does not exist on disk.
+
+**Certainty:** probable. The file names a path that is not there; Mint cannot see whether the package manager has installed it yet, or the path was edited.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the package manager has not installed it yet (for Wally, run `wally install`)
+- the $path in mint-packages.json was edited, or the package was moved or renamed
+- the entry names a realm folder the Rojo project does not map
+
+```
+{"Promise": {"$path": "Packages/Promise.lua", "source": "wally", "from": "Promise"}}
+```
+
+## MINT1603 — Package alias is a Roblox service name
+
+An alias in mint-packages.json is also the name of a Roblox service, so a generated class could not tell the two apart.
+
+**Certainty:** definite. Decided by the file the developer owns and the Roblox service data Mint embeds. There is nothing to guess.
+
+**Fix:** Rename the alias in mint-packages.json to a name that is not a Roblox service.
+
+```
+{"Players": {"$path": "Packages/Players.lua", "source": "manual"}}
+```
+
+## MINT1604 — Package alias is a class name
+
+An alias in mint-packages.json is also the class name of a .mint class, so a generated class could not tell the two apart.
+
+**Certainty:** definite. Decided by the file the developer owns and the classes in the project. There is nothing to guess.
+
+**Fix:** Rename the alias in mint-packages.json or the class, so the two do not share a name.
+
+```
+{"Score": {"$path": "Packages/Score.lua", "source": "manual"}}
+```
+
+## MINT1607 — wally.toml could not be read
+
+wally.toml is not a manifest Mint's reader understands: a parse error, or a TOML construct outside its documented scope (the dependency tables, plus [package] name, version, registry and realm, and [place], which is accepted and ignored).
+
+**Certainty:** definite. Decided by the file the developer owns. There is nothing to guess.
+
+**Fix:** Fix the reported problem in wally.toml; the message names the line.
+
+```
+[server_stuff]
+```
+
 ## MINT2001 — A frame handler raised an error
 
 Run time, debug builds only. A handler that the Mint scheduler runs on an engine event (`on Heartbeat`, `on RenderStepped` and the other scheduled events) raised an error. Mint caught it: the other objects and handlers of that event still ran, and the handler runs again on the next event, so the report repeats for as long as the error does. The report gives the `.mint` line, the message of the Luau VM unchanged, the possible causes Mint can see in that method, and the traceback of the raise. A release build has no report: it prints one-line messages that start with `Mint scheduler:` and carry the VM's message.
@@ -1836,4 +1900,4 @@ The `round3_diagnostic_matrix` test runs real diagnostic fixtures and checks
 their code, line and column against expected values. It fails if any catalog
 entry is not exercised; see that test for the fixtures.
 
-107 catalog codes are subject to this check. The 20 run-time codes are tested in Lune instead (`tests/runtime/entry_points.test.luau`, `tests/runtime/net.test.luau`, `tests/fixtures/r9-entry`).
+112 catalog codes are subject to this check. The 20 run-time codes are tested in Lune instead (`tests/runtime/entry_points.test.luau`, `tests/runtime/net.test.luau`, `tests/fixtures/r9-entry`).

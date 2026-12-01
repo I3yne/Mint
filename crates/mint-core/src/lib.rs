@@ -16,6 +16,7 @@ pub mod lexer;
 pub mod lints;
 pub mod memo;
 mod owned;
+pub mod packages;
 pub mod parser;
 pub mod paths;
 pub mod plugins;

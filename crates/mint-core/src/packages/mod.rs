@@ -1,0 +1,19 @@
+//! Packages from a package manager, behind one boundary (Round 13).
+//!
+//! Mint supports Wally as the first package manager, behind a small
+//! [`source::PackageSource`] interface so the manager can be replaced. The
+//! compiler, the diagnostics and the LSP never see any manager: they read
+//! the mapping file (`mint-packages.json`, D183) through [`Mapping::load`].
+//!
+//! Layout: [`mapping`] (the file: model, strict reader, writer), [`toml`]
+//! (the strict `wally.toml` reader), [`source`] (the manager boundary),
+//! [`sync`] (the pure engine behind `mint packages sync`).
+
+pub mod mapping;
+pub mod source;
+pub mod sync;
+pub mod toml;
+
+pub use mapping::{EntrySource, MANUAL_SOURCE, MAPPING_FILE_NAME, Mapping, PackageEntry, Realm};
+pub use source::{PackageSource, SourceDependency, desired_from_source, supported_sources};
+pub use sync::{DesiredDependency, SyncAction, SyncReport, plan_sync};

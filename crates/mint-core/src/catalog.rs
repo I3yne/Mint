@@ -254,10 +254,10 @@ mod tests {
             codes(Certainty::Probable),
             [
                 "MINT0102", "MINT0202", "MINT0211", "MINT0301", "MINT0320", "MINT0420", "MINT0702",
-                "MINT0711", "MINT0731", "MINT1304", "MINT1313", "MINT1315", "MINT2001", "MINT2002",
-                "MINT2003", "MINT2004", "MINT2005", "MINT2006", "MINT2101", "MINT2102", "MINT2103",
-                "MINT2104", "MINT2105", "MINT2106", "MINT2107", "MINT2108", "MINT2109", "MINT2110",
-                "MINT2111", "MINT2112", "MINT2113", "MINT2114",
+                "MINT0711", "MINT0731", "MINT1304", "MINT1313", "MINT1315", "MINT1602", "MINT2001",
+                "MINT2002", "MINT2003", "MINT2004", "MINT2005", "MINT2006", "MINT2101", "MINT2102",
+                "MINT2103", "MINT2104", "MINT2105", "MINT2106", "MINT2107", "MINT2108", "MINT2109",
+                "MINT2110", "MINT2111", "MINT2112", "MINT2113", "MINT2114",
             ]
         );
         assert_eq!(

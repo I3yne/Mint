@@ -9,7 +9,7 @@ outline: false
 
 # Error catalog
 
-Every diagnostic Mint reports has a code. This page lists all 127 of them, from the catalog the compiler itself embeds (`data/errors.json`). `mint explain MINT0311` prints one entry in the terminal.
+Every diagnostic Mint reports has a code. This page lists all 132 of them, from the catalog the compiler itself embeds (`data/errors.json`). `mint explain MINT0311` prints one entry in the terminal.
 
 Each code has a **certainty**:
 
@@ -133,6 +133,11 @@ Codes `MINT2xxx` with stage *run time* are printed by the Mint runtime in the ou
 | [`MINT1408`](#MINT1408) | System override | definite |  |
 | [`MINT1409`](#MINT1409) | System instance operation | definite |  |
 | [`MINT1501`](#MINT1501) | Invalid binding view | definite |  |
+| [`MINT1601`](#MINT1601) | Invalid mapping file | definite |  |
+| [`MINT1602`](#MINT1602) | Mapped path does not exist | probable |  |
+| [`MINT1603`](#MINT1603) | Package alias is a Roblox service name | definite |  |
+| [`MINT1604`](#MINT1604) | Package alias is a class name | definite |  |
+| [`MINT1607`](#MINT1607) | wally.toml could not be read | definite |  |
 | [`MINT2001`](#MINT2001) | A frame handler raised an error | probable |  |
 | [`MINT2002`](#MINT2002) | A start phase handler raised an error | probable |  |
 | [`MINT2003`](#MINT2003) | The startup of a System raised an error | probable |  |
@@ -1782,6 +1787,80 @@ A binding view has an invalid target, side, host, constructor, pool, or reserved
 @client
 @bind(Enemy)
 className EnemyView
+```
+
+## MINT1601: Invalid mapping file {#MINT1601}
+
+mint-packages.json could not be read: invalid JSON, a duplicate alias, an unknown key, a value of the wrong type, or an alias that is not a valid identifier.
+
+**Certainty:** definite. Decided by the project's files and settings alone (mint-packages.json). There is nothing to guess.
+
+**Fix:** Correct mint-packages.json; the message names the problem and, where possible, the line.
+
+**Example:**
+
+```mint
+{"Promise": "Packages/Promise.lua"}
+```
+
+## MINT1602: Mapped path does not exist {#MINT1602}
+
+The `$path` of an entry in mint-packages.json does not exist on disk.
+
+**Certainty:** probable. The file names a path that is not there; Mint cannot see whether the package manager has installed it yet, or the path was edited.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the package manager has not installed it yet (for Wally, run `wally install`)
+- the $path in mint-packages.json was edited, or the package was moved or renamed
+- the entry names a realm folder the Rojo project does not map
+
+**Example:**
+
+```mint
+{"Promise": {"$path": "Packages/Promise.lua", "source": "wally", "from": "Promise"}}
+```
+
+## MINT1603: Package alias is a Roblox service name {#MINT1603}
+
+An alias in mint-packages.json is also the name of a Roblox service, so a generated class could not tell the two apart.
+
+**Certainty:** definite. Decided by the file the developer owns and the Roblox service data Mint embeds. There is nothing to guess.
+
+**Fix:** Rename the alias in mint-packages.json to a name that is not a Roblox service.
+
+**Example:**
+
+```mint
+{"Players": {"$path": "Packages/Players.lua", "source": "manual"}}
+```
+
+## MINT1604: Package alias is a class name {#MINT1604}
+
+An alias in mint-packages.json is also the class name of a .mint class, so a generated class could not tell the two apart.
+
+**Certainty:** definite. Decided by the file the developer owns and the classes in the project. There is nothing to guess.
+
+**Fix:** Rename the alias in mint-packages.json or the class, so the two do not share a name.
+
+**Example:**
+
+```mint
+{"Score": {"$path": "Packages/Score.lua", "source": "manual"}}
+```
+
+## MINT1607: wally.toml could not be read {#MINT1607}
+
+wally.toml is not a manifest Mint's reader understands: a parse error, or a TOML construct outside its documented scope (the dependency tables, plus [package] name, version, registry and realm, and [place], which is accepted and ignored).
+
+**Certainty:** definite. Decided by the file the developer owns. There is nothing to guess.
+
+**Fix:** Fix the reported problem in wally.toml; the message names the line.
+
+**Example:**
+
+```mint
+[server_stuff]
 ```
 
 ## MINT2001: A frame handler raised an error {#MINT2001}

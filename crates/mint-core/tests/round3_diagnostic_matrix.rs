@@ -1235,6 +1235,104 @@ fn lint_setting_diagnostic_locations() {
     );
 }
 
+fn packages_diagnostic_locations() {
+    use mint_core::packages::{
+        mapping::{ClassNameSite, Mapping},
+        toml::parse_wally_toml,
+    };
+    let root = mint_core::paths::canonical(&std::env::temp_dir())
+        .unwrap()
+        .join(format!("mint-matrix-packages-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let file = Path::new("mint-packages.json");
+
+    // MINT1601: a duplicate alias is located at the second key, and the
+    // message names both lines.
+    let duplicated = "{
+  \"Promise\": {
+    \"$path\": \"Packages/Promise.lua\",
+    \"source\": \"wally\",
+    \"from\": \"Promise\"
+  },
+  \"Promise\": {
+    \"$path\": \"Packages/Promise.lua\",
+    \"source\": \"wally\",
+    \"from\": \"Promise\"
+  }
+}
+";
+    let errors = Mapping::parse(&root, file, duplicated).unwrap_err();
+    let d = errors
+        .0
+        .iter()
+        .find(|d| d.message.contains("mapped twice"))
+        .unwrap_or_else(|| panic!("{errors:?}"));
+    assert_diagnostic!((d.code, d.span.line, d.span.column), ("MINT1601", 2, 3));
+
+    // MINT1602: a mapped path that does not exist is located at the alias.
+    let missing = "{
+  \"Promise\": {
+    \"$path\": \"Packages/Absent.lua\",
+    \"source\": \"wally\",
+    \"from\": \"Promise\"
+  }
+}
+";
+    let errors = Mapping::parse(&root, file, missing).unwrap_err();
+    let d = errors.0.iter().find(|d| d.code == "MINT1602").unwrap();
+    assert_diagnostic!((d.code, d.span.line, d.span.column), ("MINT1602", 2, 3));
+
+    // MINT1603: an alias that is a Roblox service name, located at the alias.
+    std::fs::create_dir_all(root.join("Packages")).unwrap();
+    std::fs::write(root.join("Packages/Players.lua"), "return nil\n").unwrap();
+    let service = "{
+  \"Players\": {
+    \"$path\": \"Packages/Players.lua\",
+    \"source\": \"wally\",
+    \"from\": \"Players\"
+  }
+}
+";
+    let errors = Mapping::parse(&root, file, service).unwrap_err();
+    let d = errors.0.iter().find(|d| d.code == "MINT1603").unwrap();
+    assert_diagnostic!((d.code, d.span.line, d.span.column), ("MINT1603", 2, 3));
+
+    // MINT1604: an alias that is a class name, located at the alias; the
+    // class declaration is the related place.
+    let text = "{
+  \"Score\": {
+    \"$path\": \"Packages/Score.lua\",
+    \"source\": \"manual\"
+  }
+}
+";
+    std::fs::write(root.join("Packages/Score.lua"), "return nil\n").unwrap();
+    let mapping = Mapping::parse(&root, file, text).unwrap();
+    let classes = [ClassNameSite {
+        name: "Score".to_owned(),
+        file: "src/Score.mint".to_owned(),
+        line: 1,
+        column: 1,
+    }];
+    let errors = mint_core::packages::mapping::validate_class_clash(&mapping, file, text, &classes);
+    let d = &errors.0[0];
+    assert_diagnostic!((d.code, d.span.line, d.span.column), ("MINT1604", 2, 3));
+    assert!(d.related[0].contains("src/Score.mint:1:1"));
+
+    // MINT1607: an unknown table, located at the table header.
+    let errors = parse_wally_toml(
+        &root,
+        Path::new("wally.toml"),
+        "[server_stuff]\nPromise = \"evaera/promise@2.0.1\"\n",
+    )
+    .unwrap_err();
+    let d = &errors.0[0];
+    assert_diagnostic!((d.code, d.span.line, d.span.column), ("MINT1607", 1, 1));
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn catalog_codes_have_exercised_location_fixtures() {
     composition_and_system_diagnostics_have_precise_locations();
@@ -1253,6 +1351,7 @@ fn catalog_codes_have_exercised_location_fixtures() {
     remote_duplicate_and_limit_warning_locations();
     narrowing_and_external_write_warning_locations();
     lint_setting_diagnostic_locations();
+    packages_diagnostic_locations();
     let catalog: Vec<serde_json::Value> =
         serde_json::from_str(include_str!("../../../data/errors.json")).unwrap();
     // A runtime code (Round 9) is printed by a runtime module while the game
