@@ -1,14 +1,14 @@
 # Round 13 — package support (Wally first, replaceable) and the read-only tool check (`mint setup`)
 
 **Branch:** `arena/4281b7ae-mint` (new branch from the latest `main`; new PR at the end; do not touch `main`; never merge — the owner re-runs the gate on their machine and merges with a merge commit).
-**Resume point:** starting M0 (spikes P1–P6). See the plan and the checklist below.
+**Resume point:** M0 done (spike committed; D183). Next: M1 characterization + fixtures. See the plan and the checklist below.
 
 Plan: `docs/MINT_ROUND13_PLAN.md` (on branch from `main` @ `fee3a3c` "Add Round 13 plan"). Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` §0, `docs/MINT_ROUND3_PLAN.md` §0.2. Code round: Round 11 characterization tests are the compatibility guard; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test; any other Windows failure is new.
 
 Known sandbox facts (2026-12-01, logged honestly): crates.io unreachable (offline Git-source vendor activated via `MINT_SANDBOX_OFFLINE=1`, tools at pinned-or-fallback versions: rust 1.97.0 marked fallback, luau-lsp 1.70.1, lune 0.10.5, rojo 7.7.0); GitHub/npm/PyPI reachable; Wally registry reachability verified per-spike.
 
 ## Milestones
-- [ ] M0 spikes P1–P6 → `docs/PACKAGES_SPIKE.md` + DECISIONS entry
+- [x] M0 spikes P1–P6 → `docs/PACKAGES_SPIKE.md` + DECISIONS entry (D183; Wally binary/registry unreachable — facts from source + runs; keyword = separate `package`; file = `mint-packages.json`)
 - [ ] M1 characterization + fixtures
 - [ ] M2 package model, mapping file, Wally reader, `sync` + scenarios
 - [ ] M3 language integration (declaration forms, grammar/editors, diagnostics, example)
