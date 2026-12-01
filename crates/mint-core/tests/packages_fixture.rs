@@ -65,9 +65,29 @@ fn copy_tree(src: &Path, dst: &Path, skip: &[&str]) {
         if entry.file_type().unwrap().is_dir() {
             copy_tree(&entry.path(), &target, skip);
         } else {
-            fs::copy(entry.path(), &target).unwrap();
+            copy_with_retry(&entry.path(), &target);
         }
     }
+}
+
+/// Windows transiently locks a file that was just created or is being scanned
+/// (antivirus, the indexer): `fs::copy` then fails with
+/// `ERROR_SHARING_VIOLATION` ("being used by another process") and succeeds on
+/// a later attempt. Retry briefly; a copy that still fails panics with both
+/// paths, as before. A transient lock is an environment fact, not a bug this
+/// test can see.
+fn copy_with_retry(src: &Path, dst: &Path) {
+    let mut last = String::new();
+    for _ in 0..20 {
+        match fs::copy(src, dst) {
+            Ok(_) => return,
+            Err(error) => {
+                last = error.to_string();
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    panic!("copy {} -> {}: {last}", src.display(), dst.display());
 }
 
 fn collect_rel(root: &Path, current: &Path, found: &mut Vec<PathBuf>) {
