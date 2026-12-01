@@ -351,12 +351,16 @@ end
 - Top-level locals must be real Luau that parses; Mint does not interpret them beyond
   passing them through and mapping the source lines.
 
-Route C — **a plain Luau file anywhere under `src/`** is copied to `out/<default side>/`
-mirroring its path **relative to `src/`, first component included**: `src/util/Helper.luau`
-→ `out/shared/util/Helper.luau`; `src/shared/util/Helper.luau` → `out/shared/shared/util/Helper.luau`
-(verified); `src/server/SrvMod.luau` → `out/shared/server/SrvMod.luau` (side comes from
-`defaultSide`, **not** from the folder name — verified). The folder layout under `src/` is
-cosmetic; side selection is only `@server`/`@client`/`defaultSide`.
+Route C — **a plain Luau file under `src/`** is copied to `out/<side>/` mirroring its path
+**relative to `src/`, first component included**, exactly like generated classes:
+`src/util/Helper.luau` → `out/shared/util/Helper.luau`; `src/shared/util/Helper.luau` →
+`out/shared/shared/util/Helper.luau` (verified); `src/server/SrvMod.luau` →
+`out/shared/server/SrvMod.luau`; and a `@server className ScoreManager` at
+`src/server/` of the basic example lands at `out/server/server/ScoreManager.luau`
+(also checked against `scripts/check-examples.sh`, which requires exactly that path).
+Side selection is never taken from the folder — only `@server`/`@client`/`defaultSide` —
+but the *path* under `out/<side>/` is always the src-relative path; the folder layout is
+mirrored, not interpreted.
 
 Route D — **package manager folders (Wally-style)**. Not supported by Mint in any form;
 not tested with Wally (Wally is not installed; its registry is unreachable from this
