@@ -2,7 +2,7 @@
 
 This round explains Mint plugins properly, in concept, guide, reference and example form, in English and Thai. It also measures how easy the **current** way of making a plugin really is, so the owner can decide afterwards about Wally support and a plugin manager. Those two are not built here.
 
-Read first (you have no memory of earlier work): `docs/MINT_IMPLEMENTATION_PLAN.md` section 0 (operating rules), `docs/MINT_ROUND3_PLAN.md` section 0.2 (test conventions), the top of `docs/PROGRESS.md`, `docs/MINT_DOCS_SITE_PLAN.md` (Decision 3: generated reference pages stay English in both locales; Thai review convention), and `docs/DECISIONS.md` D180 and later.
+Read first (the Round 11 context is already yours if you are the same agent; if your memory is missing, read these): `docs/MINT_IMPLEMENTATION_PLAN.md` section 0 (operating rules), `docs/MINT_ROUND3_PLAN.md` section 0.2 (test conventions), the top of `docs/PROGRESS.md`, `docs/MINT_DOCS_SITE_PLAN.md` (Decision 3: generated reference pages stay English in both locales; Thai review convention), and `docs/DECISIONS.md` D180 and later.
 
 Honesty rule applies to every sentence you write in the docs: say what is known, label what is possible, and never claim a plugin capability that you did not run. If the source and an experiment disagree, trust the experiment and log it.
 
@@ -25,7 +25,8 @@ Observations from the owner's two files (the `input` plugin folder: `plugin.conf
 - Every `.mint` and Luau code block in new pages is compiled or checked by the existing docs harness. Every `plugin.config` block in new pages is exercised by a check (see M3).
 - Do not run `mint` with unknown arguments in the repo or home directory; use `(mktemp -d)` for every experiment. Do not write facts about Roblox, Rojo, Wally or VitePress from memory.
 - Wally is **not** designed or implemented here. The docs may say, honestly, how a Wally package can or cannot be used with Mint **today**, only as far as an experiment in M0 shows; the owner will decide design later.
-- Merge rule: merge only if the final diff touches no Rust non-test code and no built-in plugin behaviour, the full gate (`bash scripts/check-all.sh`) is green on the final head, and CI is green; then merge with a **merge commit** (never squash or rebase). Otherwise stop and report without merging.
+- **Branch and PR.** This round continues on the **same branch and the same PR as Round 11** (branch `arena/28f21da6-mint`, PR #2), because Round 11 is finished, verified by the owner, and not yet merged. Do not create a new branch or a new PR; do not touch `main`. Push every commit to this branch. Update the PR title and description so they list both rounds (Round 11: CLI help standard and AI notice; Round 12: plugin docs).
+- **Merge rule: do not merge.** The PR contains Round 11's code changes, so the owner decides when to merge, once, after this round is closed. When the owner later merges, it is a merge commit only (never squash or rebase; `zed/extension.toml` names the grammar by commit).
 
 ## 2. Milestones
 
@@ -67,4 +68,4 @@ Not in this round: Wally support, a plugin manager or any `mint plugin ...` comm
 
 ## 5. Process
 
-New branch and new PR; sub-checklist per milestone in `docs/PROGRESS.md`; targeted tests between steps; one full gate per milestone; commit and push after every step. Closeout message sections: Summary by milestone; M0 findings (what a plugin can and cannot do); pages added; checks added; Thai pages to re-read; ease-of-use result; what could not be verified; deviations from this plan; whether you merged and why or why not.
+Same branch and PR as Round 11 (see section 1); sub-checklist for Round 12 added to `docs/PROGRESS.md` below Round 11's; targeted tests between steps; one full gate per milestone; commit and push after every step. Stop when CI on the PR is green and report; do not merge. Closeout message sections: Summary by milestone; M0 findings (what a plugin can and cannot do); pages added; checks added; Thai pages to re-read; ease-of-use result; what could not be verified; deviations from this plan; confirmation that nothing was merged and `main` was not touched.
