@@ -1,0 +1,19 @@
+{
+  "name": "MintPackagesWally",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "MintShared": { "$path": "out/shared" },
+      "Packages": { "$path": "Packages" }
+    },
+    "ServerScriptService": {
+      "MintServer": { "$path": "out/server" },
+      "ServerPackages": { "$path": "ServerPackages" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "MintClient": { "$path": "out/client" }
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "Greeter": {
+    "$path": "lib/Greeter.luau",
+    "source": "manual"
+  }
+}
