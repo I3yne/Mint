@@ -32,7 +32,7 @@
   },
   "cli": {
     "commands": {
-      "init": "Creates a project in `path` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists.",
+      "init": "Creates a project in `directory` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists.",
       "doctor": "Checks what a build and a check of this project need: the source directory, the Rojo project file, the definitions file, and the versions of luau-lsp and Rojo. It exits with 2 when something is missing or a tool has another version than the one Mint is pinned to.",
       "check": "Builds the project, then runs luau-lsp on the generated Luau and reports what it finds at the `.mint` line and column. Needs luau-lsp and Rojo (Rojo provides the sourcemap). Known type errors of the unmodified vendored libraries (Trove, SignalPlus) are not diagnostics: one `note:` line says how many there are, and the JSON document lists them under `known_vendor`.",
       "build": "Compiles `src/` to `out/`. A build reports every independent error in one run, ordered by file and line, and writes nothing if there is any error.",
@@ -112,17 +112,17 @@
     },
     "keys": {
       "name": "Required. Must equal the directory name and be a valid identifier.",
-      "annotations": "Annotations the plugin defines, as `name:field`, `name:func` or `name:class`, comma-separated. The names of Mint's own annotations (`ready`, `server`, `client`, `remote`, `replicated`, `bind`) are refused.",
-      "provides": "Luau modules the plugin adds to the output, as `Name:shared|server|client:path`, with the path relative to the plugin directory.",
-      "adds.field": "Fields added to every annotated class, as `name:Type`.",
-      "hook.init": "A template file whose result is inserted into the constructor of an annotated class.",
-      "hook.ready": "A template file whose result is inserted into the ready phase of an annotated class.",
-      "hook.destroy": "A template file whose result is inserted into the destruction of an annotated class.",
-      "hook.epilogue": "A template file whose result is appended to the generated module of an annotated class.",
-      "templates": "Further template files of the plugin.",
-      "requires": "Other plugins this one needs."
+      "annotations": "Annotations the plugin defines, as `name:field`, `name:func` or `name:class`, comma-separated. The names of Mint's own annotations (`ready`, `server`, `client`, `remote`, `replicated`, `bind`) are refused. An annotation does nothing unless a hook or epilogue template of the plugin reads it.",
+      "provides": "Luau modules the plugin adds to the output, as `Name:shared|server|client:path`, with the path relative to the plugin directory. The file is copied verbatim once a class references the module by name.",
+      "adds.field": "Injects a field into every class in the project whose parent is exactly `Object`, as `name:Type`. No annotation gate and no opt-out; classes with `extends` are skipped.",
+      "hook.init": "A template file whose result is inserted into the constructor of every class, before `_init`, per instance.",
+      "hook.ready": "A template file whose result is inserted into the ready phase of every class (after `_init`, in a spawned thread).",
+      "hook.destroy": "A template file whose result is inserted into the destruction of every class (inside `Destroy()`, re-entry guarded).",
+      "hook.epilogue": "A template file whose result is appended at the end of the generated module of every class, at require time.",
+      "templates": "Further template files of the plugin, rendered at the epilogue position for every class.",
+      "requires": "Other plugins this one needs, comma-separated. Validation only; it does not change the order plugins run in."
     },
-    "note": "The descriptor format is small and has changed between rounds of the project. Only the two descriptors above are covered by the tests of the gate; a plugin of your own is on its own. A plugin file may not exceed one megabyte."
+    "note": "The descriptor format is small and has changed between rounds of the project. The gate parses the descriptors of the two built-in reference copies and of the `audit` example with the real `mint` (as project plugins in a temporary directory) and builds the example on every run; a plugin of your own beyond that is on its own. [How plugins work](../concepts/plugins) explains the model; [plugin.config](./plugin-config) is the hand-written reference with every key, the template language and the error catalog; [Built-in plugins](./plugins-built-in) documents the three compiled-in plugins; [Write your own plugin](../guide/write-a-plugin) is a copy-paste guide with the tested example in `examples/plugin/`. A plugin file may not exceed one megabyte."
   },
   "lsp": {
     "options": {

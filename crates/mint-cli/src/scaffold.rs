@@ -42,7 +42,9 @@ pub fn init(root: &Path) -> Result<(), String> {
             include_bytes!("../../../spikes/analyze/globalTypes.d.luau").as_slice(),
         ),
     ];
-    fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    // Validation first: a failing invocation must not leave anything behind,
+    // so nothing is created until every check below has passed. (All the
+    // checks tolerate a root that does not exist yet.)
     for dir in [
         "src",
         "out",
@@ -74,6 +76,7 @@ pub fn init(root: &Path) -> Result<(), String> {
             Err(e) => return Err(format!("{}: {e}", path.display())),
         }
     }
+    fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
     for dir in [
         "src",
         "out",

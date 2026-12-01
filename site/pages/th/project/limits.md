@@ -1,7 +1,7 @@
 ---
 translationOf: project/limits.md
 sourceHash: aa27a871c65bfb89
-reviewed: true
+reviewed: false
 ---
 
 # ข้อจำกัดและสิ่งที่ไม่ทำ
@@ -50,7 +50,7 @@ reviewed: true
 
 ## ข้อจำกัดของเครื่องมือ {#limits-of-the-tools}
 
-- **ไม่มี `--help`** บรรทัดคำสั่งที่ผิดจะพิมพ์วิธีใช้ของคำสั่งนั้น [ข้อมูลอ้างอิงของบรรทัดคำสั่ง](../reference/cli) มีครบทุกคำสั่ง
+- **ทุกคำสั่งมี help** `mint --help` พิมพ์รายการแบบจัดกลุ่ม และ `mint help <command>` (หรือ `mint <command> --help`) พิมพ์ arguments, options, examples และ exit codes ของคำสั่งนั้น [ข้อมูลอ้างอิงของบรรทัดคำสั่ง](../reference/cli) แสดงเช่นกัน บรรทัดคำสั่งที่ผิดจะพิมพ์วิธีใช้ของคำสั่งนั้นและชี้ไปที่ help ของคำสั่งนั้น
 - **ข้อผิดพลาดด้าน type ที่ทราบอยู่แล้วของไลบรารีที่นำมาใช้ เป็นรายการของบรรทัด** `mint check` ละเว้นสิ่งที่ luau-lsp 1.70.1 รายงานใน Trove และ SignalPlus ที่มากับ Mint ตรงบรรทัดเหล่านั้น และบอกจำนวนในบรรทัด `note:` luau-lsp เวอร์ชันอื่นอาจรายงานบรรทัดอื่น ซึ่งจะนับเป็นข้อผิดพลาด
 - **`mint build --watch` ยังไม่ได้รับการตรวจสอบบน Windows**
 - **language server** ไม่มี rename ไม่มี references ไม่มีการจัดรูปแบบ ไม่มี code action และไม่มี completion ของ type ข้อผิดพลาดของ type จะหยุดชั่วคราวขณะที่โปรเจกต์มีข้อผิดพลาดของ Mint

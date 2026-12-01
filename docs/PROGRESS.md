@@ -1,3 +1,87 @@
+# Round 12 — plugin documentation (docs round) and an honest ease-of-use test
+
+**Branch:** `arena/28f21da6-mint` (continuing PR #2, which also carries Round 11; never merge, the owner merges with a merge commit).
+**Resume point:** Round 12 complete (M0-M5). Stop when CI is green and report. Do not merge.
+
+Plan: `docs/MINT_ROUND12_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` §0, `docs/MINT_ROUND3_PLAN.md` §0.2. Docs-only: no compiler, CLI, runtime or built-in-plugin changes; every bug found is logged in `docs/PLUGIN_UX_FINDINGS.md`, never fixed.
+
+## M0 spike + M1 findings/page plan
+- [x] Source + temp-dir runs; `docs/PLUGIN_SPIKE.md`; task table and page plan in `docs/PLUGIN_UX_FINDINGS.md`. Committed as `3401c2f`, `0ec302c`.
+
+## M2 English pages
+- [x] New pages: `concepts/plugins.md`, `guide/write-a-plugin.md`, `guide/use-luau-or-packages.md`, `reference/plugin-config.md`, `reference/plugins-built-in.md`, `examples/plugin/` (the `audit` plugin + 2-class project), wired into nav/sidebar/glossary and `reference/plugins.md`. Commit `9300824`.
+
+## M3 plugin gates
+- [x] `scripts/check-examples.sh` builds and runs the plugin example; `site_snippets.py` gained `file=` excerpt checking and `ini plugin-parse` (parses in-page `plugin.config` blocks with the real `mint`); `site_selftest.py` mutations for both. Commit `7c6efc7`. (Not wired into any workflow — reported as such, never claimed as CI-enforced.)
+
+## M4 Thai pages
+- [x] Thai for every hand-written M2 page (+ th reference stubs, English stays for generated references); `reviewed: false`, listed in `docs/SITE_THAI_REVIEW.md`; `i18n --check` green. Commit `797a457`.
+
+## M5 ease-of-use test
+- [x] Temp-directory run following only `guide/write-a-plugin.md`. One true blocker (S1: step 1 says "ends with `plugins = audit`" but `mint init` writes an empty `plugins =` mid-file — appending yields `MINT0001: duplicate key 'plugins'` at line 43; the guide now says to *replace* the line), one environment failure with an unhelpful message (S2: `mint check` without `rojo` exits 2 with `cannot run rojo sourcemap: No such file or directory (os error 2)`), one command that cannot run outside the repo (S3: step 7's `examples/plugin` lune command, now labeled), wording stumbles (S4). Every exercised behavioural claim in the guide held (build, check, rojo build, `out/` contents, `Mint check passed.`).
+- [x] Guide (English + Thai) updated for S1-S4; all gates re-run green (`check-site.sh` exit 0: 77 pages per locale, 13017 links, 2018 anchors, 62 selftest mutations).
+- [x] Findings file closed with "Questions for the owner" (Wally support options 1-3; plugin-manager options 1-3; plus the open adds.field/analyzer/diagnostics questions) — listed, not chosen, not recommended.
+- [x] Round 12 site build was red mid-round (`[vite:vue]` on `{{ }}` in prose); root-caused to Vue SFC parsing of inline code spans; all outside-fence interpolations removed; fence contents verified literal in `dist`; `check-site.sh` exit 0. Build fix folded into the M2/M4 commits.
+      Commits `8aee0ab` (findings §5) and this commit (M5).
+
+**CI note (2026-12-01, repeated failure — reported, not fixed).** The `Rust (windows-latest)` job fails in `mint-cli --test strict_luaurc`, `watch_brings_the_file_back_on_the_next_rebuild`, at `crates/mint-cli/tests/strict_luaurc.rs:212` — `assertion failed: !luaurc.exists()` — i.e. the deleted `out/.luaurc` reappeared within the test's 600 ms no-rebuild window (a rebuild, or a late write from the first build's persist stage). It failed identically in two consecutive runs on this branch (46611296933 was the first, after my docs push; 46613650677 was the re-triggered matrix), and it is not caused by this branch: Round 12 contains zero Rust changes versus the Round 11 closeout, where the same job was green. `Rust (ubuntu-latest)`, `Docs site`, `Zed extension` and `Catalog and extension` pass. Not retried a third time here and not fixed here (out of round scope; the likely test-side fix — observing the first build's completion, not a filename — is the owner's call). The `Zed extension` job was red on the previous run for a different reason — stale counts in `docs/ZED.md` after the example plugin was added; fixed with `zed_check.py update-docs` (`ac16aa7`) and green since.
+
+**Stopping point:** PR #2 lists Round 11 and Round 12; both rounds pushed to `arena/28f21da6-mint`. Do not merge; CI green is the gate; the owner merges with a merge commit only.
+
+# Round 11 — CLI help standard, `mint init` flag fix, AI-authorship notice, small backlog items
+
+**Branch:** `arena/28f21da6-mint` (new for this round; branched from `main` @ `ab989db`, the remote tip at session start; the remote then moved to `d8f959b` "Add Round 11 plan", which is a direct child of `ab989db`, so this branch is fast-forwarded to `d8f959b`).
+**Resume point:** Round 11 in progress; see the checklist below. Do not merge when done: stop when CI is green and report (this round touches code). Merge later by the owner with a merge commit only.
+
+Plan: `docs/MINT_ROUND11_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` section 0, `docs/MINT_ROUND3_PLAN.md` section 0.2. Targeted tests between steps; one full gate (`scripts/check-all.sh`) per milestone. `vendor/` is not touched; `Cargo.lock` is not modified.
+
+## M0 Spikes
+- [x] S1: **No: crates.io is unreachable (`[35] SSL connect error ... download of config.json failed`); `clap` is not vendored (`--offline`: "the crate `clap` could not be found in registry index"). Parser written by hand, with a test per rule of section 3. Also recorded: `Cargo.lock` lacks `borsh`/`bytes`/`cfg_aliases` and CI runs without `--locked` (D134). Recorded in D180.
+- [x] S2: inventory from source (`main.rs`, `check.rs`, `doctor.rs`, `explain.rs`, `lints.rs`, `scaffold.rs`, `watch.rs`, `lsp/`, `mint_core::render::use_color`) and runs in `mktemp -d`; results in `docs/CLI_BEHAVIOUR_BEFORE.md` (temporary) and the exit code table in D180.
+- [x] S3: callers listed — Zed (`["lsp"]`, stdio), legacy VS Code (`schema`, `check --message-format json`, `build [--watch]`), cargo tests (`usage: mint lints`/`usage: mint lsp` pinned), `check-r9-lints.sh` (lints human/json, explain texts), `check-r9-studio.sh` (`error[...]` line shapes), site generators (`site_gen.py` requires first stderr line `usage: ` — rewritten in M3), snippets/firstrun (`init`/`build`), `zed_check.py` (`schema`), `zed-sitting.py` (`lsp`), CI (no `--locked`). Contract kept: exit codes 0/1/2/3, diagnostics line format, JSON output, lints/explain output content, `--version` exact text, `mint lsp` stdio-only, `usage: mint <cmd>` substrings.
+- [x] Parser choice: hand-written, driven by one table (`cli.rs`), reason in D180; no plan assumption contradicted (`-V` already existed); exit code table in DECISIONS and (later) in the help text.
+
+## M1 Characterization tests
+- [x] `crates/mint-cli/tests/cli_characterization.rs` (15 tests): version exact; bare `mint` and unknown command (exit 2, stdout empty, `usage:` on stderr); `build --definitely-not-a-dir` ((a `-`-prefixed word is never a path); `lsp --bogus` (empty stdout, exit 2); `init` (layout files, never overwrites); `build` (exit 0, `Built ` line); `schema` (JSON, name Hello); `lints --message-format json` (rows carry code/stage/level/default; MINT2101 present); `explain MINT2101` ("A release build", "Possible causes", "category"); `explain MINT9999` (exit 2); `map` (round trip to source, bad location exit 2); the site contract (`init` + release build, exit 0).
+- [x] Two marked flips for M2 (both consequences of section 3, not regressions): `mint_help_is_an_unknown_command_today` (rule 2) and `init_help_creates_a_directory_named_help_today` (rules 3 and 6 — proves the bug). All other tests must hold through the round.
+- [x] One test failure while writing M1 was my own assertion (`Possible causes` is capitalised in the program; `check-r9-lints.sh` greps it case-insensitively); fixed, not the program.
+- [x] Full gate for this milestone: `bash scripts/check-all.sh` finished with `GATE-EXIT=0` (`/tmp/m2-gate.log`; the same run covers M2 and the docs-only M3).
+
+## M2 Parser and help system
+- [x] Rules 1-10 of section 3, one test each; M1 tests pass except the deliberate `init` flip.
+- [x] `mint lsp` start-up unchanged (lsp tests green; test that stdout carries only protocol bytes).
+- [x] Exit code table in help equals the table from S2; clippy gate clean; panic allowlist unchanged.
+      `bash scripts/check-all.sh` after the M2/M3 commits: `GATE-EXIT=0` (`/tmp/m2-gate.log`); committed as `429a861` and `6a0ebcd`, both pushed.
+
+## M3 Site and docs
+- [x] CLI reference regenerated from real help output; English in both locales; `--check` passes.
+- [x] `scripts/check-site.sh` passes (this run used `MINT` from `tools/env.sh`; the stale-`target/debug/mint` problem in CI is M5 (b), not fixed here).
+- [x] Guides/README quoting the old usage line updated (both locales; Thai pages listed, reviewed convention).
+- [x] Every `.mint` code block still compiles in the harness (snippets + firstrun in `check-site.sh`, exit 0).
+      Committed as `6a0ebcd`, pushed; the docs-only run of the gate is the one above (`GATE-EXIT=0`).
+
+## M4 AI-authorship notice
+- [x] English wording drafted (the plan's draft, unchanged); Thai equivalent written (AI-written, marked for the owner to read); README block under the title, as a quoted block, before any other section.
+- [x] Docs site: site-wide via a `layout-top` layout slot (`site/.vitepress/theme/AiNotice.vue`). Confirmed in the installed VitePress 1.6.4 source, not from memory: `site/node_modules/vitepress/dist/client/theme-default/Layout.vue` renders `<slot name="layout-top" />` as the first child of the layout root for every layout (doc with sidebar, home, page, not-found), with no sidebar/frontmatter gate; `VPFooter` (which hides itself on sidebar pages) was not used. The notice is above the navigation, near the top, on every page of both locales, including both home pages and the first guide page. The wording sits in one place in the site source (the component); the two copies in the built HTML (one per locale) are produced from it.
+- [x] Guard check in the gate: `scripts/site_check.py` fails with `S5 README.md: ...` when the README loses the notice/wording changes, and with `B9 <locale>/index.html: the AI-authorship notice is missing` when a built home page loses it (B9 checks the locale's wording in `dist/index.html` and `dist/th/index.html`). Self-test coverage added in `scripts/site_selftest.py` (`sources S5`, `built B9`; the gate now reports 59 mutations). The two `README.md:9` self-test expectations moved to `README.md:11` (the notice added two lines; line drift, not a behaviour change).
+      `bash scripts/check-site.sh` after the change: exit 0 (generators current, snippets 71 check blocks, first-run 5 commands, locale check unchanged, `npm ci` + build 14 s, 71/71 built pages, 59 mutations). The full gate for M4 also passed: `scripts/check-all.sh`, every check green, `All enabled checks passed.` (run as `m4-full-gate-6b27e487`).
+
+**Thai wording for the owner to read (AI-written):** "โค้ดทั้งหมดในโปรเจกต์นี้เขียนโดย AI coding agents ที่ทำงานภายใต้การกำกับของเจ้าของโปรเจกต์ (I3nyx) เผยแพร่ตามสภาพ ไม่มีการรับประกันการสนับสนุน" — meaning: all of the code in this project was written by AI coding agents working under the direction of the owner (I3nyx); it is published as-is, with no support promised. Also recorded in `docs/SITE_THAI_REVIEW.md`; no page's `reviewed` flag changes (it is not page content).
+
+## M5 Small backlog items
+- [x] (b) `scripts/check-site.sh` must not use a stale `target/debug/mint` (build first or fail with a clear message; choose one, log why). **Chosen: build first** — done in `2facb5d`; `check-site.sh` runs `cargo build -p mint-cli` before anything and exits 2 with the build log on failure. The mtime alternative was rejected because git never preserves mtimes (D181). Verified: `bash scripts/check-site.sh` exit 0 after the change (snippet compiler is `/tmp/mint-target/debug/mint` under the gate's `CARGO_TARGET_DIR`; the log names it).
+- [x] (c) Audit the three other compiler sites sharing the replica-write panic invariant from Round 9; note for each whether user input can reach it. No refactoring.
+      **Audit outcome (2026-11-30, this branch): user input cannot reach any of the four sites.** All are called only with the output of `resolve_body_with_context_edits` (or `resolve_body`, which wraps it), i.e. after the body was wrapped and parsed inside the resolver; on parse failure (`MINT0301`) codegen and the component check return diagnostics before these calls run. Evidence per site (line numbers as of this commit):
+
+      1. `crates/mint-core/src/body/reactive.rs` `instrument_for_root` (re-parse at line ~151, invariant `resolved body already parsed`). Its own wrapper (`local function __mint_reactive()\n` … `\nend`) is the same shape the resolver already parsed. Callers: `reactive::instrument` (`reactive.rs:127`, root `self`) called at `codegen.rs:2380` (class fields) and `codegen/component.rs:334` (component body); direct calls at `codegen.rs:2430` (reactive fields, after the `bind` handling) and `codegen/system.rs:419` (System body), `:441` (System alias), `:535` (imported System root). The `body` argument is always the resolver output: `rewritten_body` (`codegen.rs` ~2278, stripped of `local function __mint_body(...)` … `\nend\n`) or the equivalent `wrapped`/`output` in `codegen/system.rs` (~402–412) and `codegen/component.rs` (~315–330). The resolver error path maps errors into `Diagnostics` and returns (`.map_err(...)?`), so a non-Luau body never reaches the re-parse.
+      2. `crates/mint-core/src/body/replication.rs` `explicit_marks_for_roots` (parse at line ~254). Callers: `explicit_marks` (`replication.rs:246`) ← `codegen.rs:2473` (class `rewritten_body`); and directly `codegen/system.rs:475` (System body, same stripped resolver output).
+      3. `crates/mint-core/src/body/replication.rs` `collect` (parse at line ~361). Callers: `codegen.rs:2303` (`@bind` writes check, on `rewritten_body`), `codegen.rs:2502` (replicated manifest names, on `rewritten_body`), `component.rs:607` (on `resolved.0`, the output of `resolve_body`; its `Err` path returns a diagnostic first).
+      4. `collect_for_root` (the fourth site with the same text, `replication.rs:375`; `try_collect_for_root(...).invariant(...)`). Called only from `system_replication_inserts` (`codegen.rs:773`), whose `body` parameter is passed down from `codegen.rs:2450/2468` (class `rewritten_body`) and `codegen/system.rs` (System body and alias). Round 9's tolerant twin `try_collect_for_root` is what `project_loader.rs:2506` uses in the pre-check path — the fix stayed where unparsed bodies can appear.
+
+      The bodies are not byte-equal to anything that was parsed as-is: `instrument_for_root` re-wraps and the resolver applies AST-guided textual edits before the caller strips the wrapper. Equality of those parses is not proven; what is established is that no *user input* reaches these calls unparsed (the wrapped parse already succeeded and the resolver never edits its wrapper). The residual case is a resolver/re-parse mismatch, which would be a Mint bug (report as internal compiler error, exit 3), not a user error. Converting the invariants to diagnostics was considered and rejected: it would mislabel a compiler bug as a project error and duplicate the Round 9 class of fix in a path that accepts validated input; the plan says no refactoring. Kept as `.invariant("resolved body already parsed")`, matching `data/panic-allowlist.json` (`reparse`, 10 sites) and `docs/PANIC_ALLOWLIST.md`. `has_dynamic_self_write`/`has_unsafe_replication_alias`/`has_escaped_binding_target` (`component.rs`) already fail closed (`let Ok(..) else return true`) and were not touched. `build/replication_ir.rs` `collect` is a different function (project-level manifest from the parsed index, returns `Result`). Verdict per site: **not user-reachable; unchanged; nothing to fix.**
+
+**Next:** nothing in the round. The pull request for this round is open and CI is green (Rust ubuntu, Rust windows, Catalog and extension, Zed extension, Docs site). Do not merge; the owner merges with a merge commit. After the merge, §6 owner checks (R11-01..07) and the Thai pages listed above are the owner's to read.
+
 # The repository recreated as I3yne/Mint (history rewrite; docs-only round)
 
 **Branch:** `arena/41204ba4-mint` (new for this round; branched from `main` @ `bb5c586`, the remote tip. `main` was checked out and pulled first: HEAD is `bb5c586`, and the two newest commits are `690961a` "Rename repository references from Mint-Extension to Mint" (2026-11-30 02:17:31 +0700) and `bb5c586` "zed: grammar rev after history rewrite and rename" (2026-11-30 02:17:38 +0700), as `git log` shows after `git fetch --unshallow`; a fresh clone of this repository was shallow, one commit deep).
@@ -2395,3 +2479,19 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 
 ## Backlog (only when a real game hurts)
 D109–D119 language limits; interest filtering; buffer backend; unreliable replication; persistence plugin; UI via an existing library; Entity; release process (semver, binaries).
+# Round 12 — plugin documentation and honest ease-of-use test
+
+**Branch:** `arena/28f21da6-mint` (same as Round 11). PR #2 holds this round as well.
+Do not merge when done: stop when CI is green and report. Owner merges with a merge commit only.
+
+Plan: `docs/MINT_ROUND12_PLAN.md`. Rules: docs round — no changes to compiler, CLI,
+runtime or built-in plugin behaviour; bugs found go to `docs/PLUGIN_UX_FINDINGS.md` +
+DECISIONS, never fixes. Every `.mint` block in the new pages must compile in the docs
+harness; every `plugin.config` block is exercised by a gate check (M3). Thai pages are
+`reviewed: false`.
+
+## M0 Spike (this section)
+- [x] Toolchain: `tools/` ready (luau-lsp 1.70.1, rojo 7.7.0, lune 0.10.5); `mint` 0.1.0 built from this branch in `/tmp/mint-target`.
+- [x] Resolution and discovery (§1 of `docs/PLUGIN_SPIKE.md`); descriptor keys (§2); annotation attachment and nothing-emitted (§3); `adds.field` (§4); `provides` emission, side rules, markers, laziness, class-name shadow footgun (§5); hooks and order (§6); template language (§7); built-ins beyond descriptors (§8); routes to plain Luau / Wally-style trees (§9); full error matrix S01–S15 + follow-ups (§10).
+- [x] `docs/PLUGIN_SPIKE.md` written; facts recorded in DECISIONS (D182).
+- [ ] Committed and pushed.

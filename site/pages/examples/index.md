@@ -1,6 +1,6 @@
 # Examples
 
-Six projects in the repository's `examples/` directory. Each page shows real excerpts: the gate fails when a block here no longer equals the file it names.
+Seven projects in the repository's `examples/` directory. Each page shows real excerpts: the gate fails when a block here no longer equals the file it names.
 
 | Example | What it shows | Plugins | Run in Studio by the owner |
 |---|---|---|---|
@@ -10,6 +10,7 @@ Six projects in the repository's `examples/` directory. Each page shows real exc
 | [arena](./arena) | a small complete game: Systems, replication, bound views, components | input, replication | yes, as probes; not as a played game |
 | [explain](./explain) | what a debug build reports when a handler fails | none | yes, server only |
 | [replication-measure](./replication-measure) | a harness that measures replication traffic | replication | no |
+| [plugin](./plugin) | a project plugin of your own: one annotation, two hooks, one provided module | audit (the plugin is in the example) | no |
 
 To build any of them from a clone of the repository:
 

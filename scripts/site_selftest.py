@@ -244,6 +244,15 @@ def cases() -> list[tuple[str, str, str, object]]:
                 return
         raise AssertionError("self-test: no `mint file=` excerpt to mutate")
 
+    def excerpt_text(root):
+        edit(root / "site/pages/examples/plugin.md", '"init", "{{ class.name }}"){% endif %}', '"other", "{{ class.name }}"){% endif %}')
+
+    def plugin_parse(root):
+        edit(root / "site/pages/guide/write-a-plugin.md", "annotations = audit:class", "annotations = audit:bogus")
+
+    def plugin_excerpt(root):
+        edit(root / "site/pages/reference/plugins-built-in.md", "annotations = component:class", "annotations = component:field")
+
     # built HTML
     def built_lang(root):
         edit(first_html(root, "th/index.html"), 'lang="th"', 'lang="en"')
@@ -272,6 +281,12 @@ def cases() -> list[tuple[str, str, str, object]]:
 
     def built_size(root):
         append(first_html(root, "index.html"), "<!--" + "x" * 1_600_000 + "-->")
+
+    def built_ai_notice(root):
+        edit(first_html(root, "index.html"), "All of the code in this project was written by AI coding agents", "a tool")
+
+    def readme_ai_notice(root):
+        edit(root / "README.md", "All of the code in this project was written by AI coding agents", "a tool")
 
     guide = "site/pages/start/first-project.md"
 
@@ -331,12 +346,16 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("sources S2: a leftover marker", SOURCES, "S2", leftover),
         ("sources S3: an overclaim", SOURCES, "S3", overclaim),
         ("sources S4: a nav link without a page", SOURCES, "S4", nav_dead),
+        ("sources S5: the README loses the AI-authorship notice", SOURCES, "S5", readme_ai_notice),
         ("snippets: a block without a mode", SNIPPETS, "needs a mode", snippet_mode),
         ("snippets: a block that does not compile", SNIPPETS, "guide/index.md", snippet_broken),
-        ("snippets: the README example does not compile", SNIPPETS, "README.md:9", readme_example),
-        ("snippets: the README example loses its mode", SNIPPETS, "README.md:9", readme_mode),
+        ("snippets: the README example does not compile", SNIPPETS, "README.md:11", readme_example),
+        ("snippets: the README example loses its mode", SNIPPETS, "README.md:11", readme_mode),
         ("snippets: generated Luau edited on the page", SNIPPETS, "index.md", snippet_output),
         ("snippets: an excerpt that differs from its file", SNIPPETS, "examples/", snippet_excerpt),
+        ("snippets: an excerpt of a Luau template that differs from its file", SNIPPETS, "differs from its source", excerpt_text),
+        ("snippets: a plugin.config block that does not parse", SNIPPETS, "does not build as plugin 'audit'", plugin_parse),
+        ("snippets: a plugin.config block that differs from the file it names", SNIPPETS, "the block differs from plugins/component/plugin.config", plugin_excerpt),
         ("built B1: wrong lang on a Thai page", BUILT, "B1", built_lang),
         ("built B2: no viewport tag", BUILT, "B2", built_viewport),
         ("built B3: a script from another host", BUILT, "B3", built_host),
@@ -345,6 +364,7 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("built B6: a section without Thai pages", BUILT, "B6", built_thai_missing),
         ("built B7: a page above the size limit", BUILT, "B7", built_size),
         ("built B8: a Thai heading with another anchor than the English one", BUILT, "B8", built_heading),
+        ("built B9: the built home page loses the AI-authorship notice", BUILT, "B9", built_ai_notice),
     ]
 
 

@@ -385,6 +385,12 @@
     "Limits and non-goals": "ข้อจำกัดและสิ่งที่ไม่ทำ",
     "Design decisions": "การตัดสินใจด้านการออกแบบ",
     "Contributing": "การมีส่วนร่วม",
-    "License and notices": "สัญญาอนุญาตและประกาศ"
+    "License and notices": "สัญญาอนุญาตและประกาศ",
+    "Write your own plugin": "เขียน plugin ของคุณเอง",
+    "Use a Luau file or a package": "ใช้ไฟล์ Luau หรือ package",
+    "How plugins work": "การทำงานของ plugin",
+    "plugin.config": "plugin.config",
+    "Built-in plugins": "plugin ในตัว",
+    "plugin": "plugin"
   }
 }

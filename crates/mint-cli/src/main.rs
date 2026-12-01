@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 mod check;
+mod cli;
 mod doctor;
 mod explain;
 mod lints;
@@ -31,6 +32,14 @@ impl From<&str> for CliError {
 impl CliError {
     fn diagnostic(message: String) -> Self {
         Self { code: 1, message }
+    }
+    /// An empty message at the usage-error code: the caller has already
+    /// printed (or deliberately suppresses) the output.
+    fn usage() -> Self {
+        Self {
+            code: 2,
+            message: String::new(),
+        }
     }
 }
 
@@ -155,60 +164,130 @@ fn build_once(
     Ok(())
 }
 
+/// `mint help [command]`: the overview, or the help of one command.
+fn run_help(args: &[String]) -> std::result::Result<(), CliError> {
+    fn help_error(what: String) -> CliError {
+        CliError::from(format!(
+            "error: {what}\nusage: mint help [command]\nSee `mint --help` for the list of commands."
+        ))
+    }
+    match args {
+        [] => {
+            print!("{}", cli::overview());
+            Ok(())
+        }
+        [name] if name.starts_with('-') => Err(help_error(format!(
+            "`mint help` takes a command name, not `{name}`"
+        ))),
+        [name] => match cli::spec(name) {
+            Some(spec) => {
+                print!("{}", cli::command_help(spec));
+                Ok(())
+            }
+            None => Err(CliError::from(cli::unknown_command(name))),
+        },
+        [_, extra, ..] => Err(help_error(format!(
+            "unexpected argument `{extra}` for `mint help`"
+        ))),
+    }
+}
+
 fn run() -> std::result::Result<(), CliError> {
-    let mut args = env::args().skip(1);
-    match args.next().as_deref() {
-        Some("init") => {
-            let root = args.next().unwrap_or_else(|| ".".to_owned());
-            if args.next().is_some() { return Err("usage: mint init [path]".into()); }
-            scaffold::init(Path::new(&root)).map_err(Into::into)
+    let args: Vec<String> = env::args().skip(1).collect();
+    let (spec, rest): (&'static cli::CommandSpec, &[String]) = match args.first() {
+        // D180: with no arguments the overview goes to standard error and the
+        // exit code is the usage-error code.
+        None => {
+            eprint!("{}", cli::overview());
+            return Err(CliError::usage());
         }
-        Some("check") => {
-            let mut root = ".".to_owned();
-            let mut root_set = false;
-            let mut json = false;
-            let mut deny_warnings = false;
-            while let Some(arg) = args.next() {
-                if arg == "--message-format" {
-                    json = match args.next().as_deref() { Some("human") => false, Some("json") => true, _ => return Err("--message-format must be human or json".into()) };
-                } else if arg == "--deny-warnings" { deny_warnings = true; }
-                else if arg.starts_with('-') || root_set { return Err("usage: mint check [project-directory] [--message-format human|json] [--deny-warnings]".into()); }
-                else { root = arg; root_set = true; }
+        Some(first) => match first.as_str() {
+            "--version" | "-V" => {
+                println!("Mint {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
             }
-            check::run(Path::new(&root), json, deny_warnings).map_err(|message| if message.is_empty() { CliError::diagnostic(message) } else { message.into() })
-        }
-        Some("doctor") => {
-            let root = args.next().unwrap_or_else(|| ".".to_owned());
-            if args.next().is_some() { return Err("usage: mint doctor [project-directory]".into()); }
-            doctor::run(Path::new(&root)).map_err(Into::into)
-        }
-        Some("build") => {
-            let mut root = ".".to_owned();
-            let mut root_set = false;
-            let mut target = build::BuildTarget::Roblox;
-            let mut watch_mode = false;
-            let mut verbose = false;
-            let mut deny_warnings = false;
-            let mut mode = None;
-            while let Some(arg) = args.next() {
-                if arg == "--watch" { watch_mode = true; }
-                else if arg == "--verbose" { verbose = true; }
-                else if arg == "--deny-warnings" { deny_warnings = true; }
-                else if arg == "--mode" {
-                    mode = Some(match args.next().as_deref() { Some("debug") => mint_core::config::Mode::Debug, Some("release") => mint_core::config::Mode::Release, _ => return Err("--mode must be debug or release".into()) });
-                } else if arg == "--target" {
-                    target = match args.next().as_deref() { Some("roblox") => build::BuildTarget::Roblox, Some("lune") => build::BuildTarget::Lune, _ => return Err("--target must be roblox or lune".into()) };
-                } else if arg.starts_with('-') || root_set { return Err("usage: mint build [project-directory] [--target roblox|lune] [--mode debug|release] [--deny-warnings] [--verbose]".into()); }
-                else { root = arg; root_set = true; }
+            "-h" | "--help" => {
+                print!("{}", cli::overview());
+                return Ok(());
             }
-            if watch_mode { watch::run(Path::new(&root), target, deny_warnings, mode, verbose).map_err(Into::into) }
-            else { build_once(Path::new(&root), target, deny_warnings, mode, verbose) }
+            "help" => return run_help(&args[1..]),
+            _ => match cli::spec(first) {
+                Some(spec) => (spec, &args[1..]),
+                None => return Err(CliError::from(cli::unknown_command(first))),
+            },
+        },
+    };
+    // The parse step decides the usage errors (and `-h`/`--help` anywhere
+    // before a literal `--`); the command logic below never sees a flag it
+    // did not declare in the table.
+    let parsed = match cli::parse(spec, rest)? {
+        cli::Parsed::Help => {
+            print!("{}", cli::command_help(spec));
+            return Ok(());
         }
-        Some("map") => {
-            let location = args.next().ok_or("usage: mint map <out-file>:<line>[:<col>]")?;
-            if args.next().is_some() { return Err("usage: mint map <out-file>:<line>[:<col>]".into()); }
-            let (prefix, last) = location.rsplit_once(':').ok_or("expected <out-file>:<line>[:<col>]")?;
-            let last: usize = last.parse().map_err(|_| "line or column is not a positive integer")?;
+        parsed => parsed,
+    };
+    match spec.name {
+        "init" => {
+            let root = parsed.positional(0).unwrap_or(".");
+            scaffold::init(Path::new(root)).map_err(Into::into)
+        }
+        "check" => {
+            let root = parsed.positional(0).unwrap_or(".");
+            let json = parsed.flag_value("--message-format") == Some("json");
+            let deny_warnings = parsed.has_flag("--deny-warnings");
+            check::run(Path::new(root), json, deny_warnings).map_err(|message| {
+                if message.is_empty() {
+                    CliError::diagnostic(message)
+                } else {
+                    message.into()
+                }
+            })
+        }
+        "doctor" => {
+            let root = parsed.positional(0).unwrap_or(".");
+            doctor::run(Path::new(root)).map_err(Into::into)
+        }
+        "build" => {
+            let root = parsed.positional(0).unwrap_or(".");
+            let target = match parsed.flag_value("--target") {
+                Some("lune") => build::BuildTarget::Lune,
+                _ => build::BuildTarget::Roblox,
+            };
+            let mode = match parsed.flag_value("--mode") {
+                Some("release") => Some(mint_core::config::Mode::Release),
+                Some("debug") => Some(mint_core::config::Mode::Debug),
+                _ => None,
+            };
+            let deny_warnings = parsed.has_flag("--deny-warnings");
+            let verbose = parsed.has_flag("--verbose");
+            if parsed.has_flag("--watch") {
+                watch::run(Path::new(root), target, deny_warnings, mode, verbose)
+                    .map_err(Into::into)
+            } else {
+                build_once(Path::new(root), target, deny_warnings, mode, verbose)
+            }
+        }
+        "lints" => {
+            let root = parsed.positional(0).unwrap_or(".");
+            let json_format = parsed.flag_value("--message-format") == Some("json");
+            lints::run(Path::new(root), json_format).map_err(CliError::diagnostic)
+        }
+        "lsp" => match lsp::run() {
+            0 => Ok(()),
+            _ => Err(CliError::diagnostic(String::new())),
+        },
+        "map" => {
+            let location = match parsed.positional(0) {
+                Some(location) => location,
+                None => return Err(CliError::from(cli::missing_argument(spec))),
+            };
+            let (prefix, last) = location
+                .rsplit_once(':')
+                .ok_or("expected <out-file>:<line>[:<col>]")?;
+            let last: usize = last
+                .parse()
+                .map_err(|_| "line or column is not a positive integer")?;
             let (file, line, column) = match prefix
                 .rsplit_once(':')
                 .and_then(|(file, maybe_line)| Some((file, maybe_line.parse::<usize>().ok()?)))
@@ -216,35 +295,48 @@ fn run() -> std::result::Result<(), CliError> {
                 Some((file, line)) => (file, line, last),
                 None => (prefix, last, 1),
             };
-            let output = mint_core::paths::canonical(Path::new(file)).map_err(|e| format!("{file}: {e}"))?;
-            let root = output.ancestors().find(|p| p.join("mint.config").is_file()).ok_or("cannot find mint.config above output file")?;
+            let output =
+                mint_core::paths::canonical(Path::new(file)).map_err(|e| format!("{file}: {e}"))?;
+            let root = output
+                .ancestors()
+                .find(|p| p.join("mint.config").is_file())
+                .ok_or("cannot find mint.config above output file")?;
             let (config, _) = mint_core::config::Config::load(root).map_err(|e| e.to_string())?;
-            let out = mint_core::paths::canonical(&root.join(&config.out)).map_err(|e| e.to_string())?;
-            let relative = output.strip_prefix(&out).map_err(|_| "output file is outside configured out directory")?;
+            let out =
+                mint_core::paths::canonical(&root.join(&config.out)).map_err(|e| e.to_string())?;
+            let relative = output
+                .strip_prefix(&out)
+                .map_err(|_| "output file is outside configured out directory")?;
             let mut map_path = root.join(&config.cache).join("maps").join(relative);
             map_path.set_extension("mintmap");
-            let map: mint_core::sourcemap::SourceMap = serde_json::from_slice(&std::fs::read(&map_path).map_err(|e| format!("{}: {e}", map_path.display()))?).map_err(|e| format!("{}: {e}", map_path.display()))?;
-            if map.version != 1 { return Err(format!("unsupported source map version {}", map.version).into()); }
-            let (mapped_line, mapped_column) = map.lookup(line, column).ok_or("location is outside the generated file")?;
-            println!("{}:{mapped_line}:{mapped_column}", mint_core::paths::display_path(&root.join(map.source)));
+            let map: mint_core::sourcemap::SourceMap = serde_json::from_slice(
+                &std::fs::read(&map_path).map_err(|e| format!("{}: {e}", map_path.display()))?,
+            )
+            .map_err(|e| format!("{}: {e}", map_path.display()))?;
+            if map.version != 1 {
+                return Err(format!("unsupported source map version {}", map.version).into());
+            }
+            let (mapped_line, mapped_column) = map
+                .lookup(line, column)
+                .ok_or("location is outside the generated file")?;
+            println!(
+                "{}:{mapped_line}:{mapped_column}",
+                mint_core::paths::display_path(&root.join(map.source))
+            );
             Ok(())
         }
-        Some("schema") => {
-            let usage = "usage: mint schema <file.mint> [--stdin] [--tolerant]";
-            let file = args.next().ok_or(usage)?;
+        "schema" => {
+            let file = match parsed.positional(0) {
+                Some(file) => file,
+                None => return Err(CliError::from(cli::missing_argument(spec))),
+            };
             // `--stdin` lets editors analyze unsaved buffers: the path still drives
             // configuration/side resolution, but the source text comes from stdin.
             // `--tolerant` never fails: it answers with the members it could index,
             // for a buffer that is still being typed.
-            let (mut from_stdin, mut tolerant) = (false, false);
-            for flag in args {
-                match flag.as_str() {
-                    "--stdin" => from_stdin = true,
-                    "--tolerant" => tolerant = true,
-                    _ => return Err(usage.into()),
-                }
-            }
-            let path = Path::new(&file);
+            let from_stdin = parsed.has_flag("--stdin");
+            let tolerant = parsed.has_flag("--tolerant");
+            let path = Path::new(file);
             let text = if from_stdin {
                 let mut text = String::new();
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
@@ -269,32 +361,52 @@ fn run() -> std::result::Result<(), CliError> {
             // An unsaved buffer may have no file on disk yet; resolve its parent instead so
             // config lookup still works (a relative path against the current directory).
             let absolute = mint_core::paths::canonical(path).or_else(|_| {
-                let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-                let name = path.file_name().ok_or("schema path has no file name".to_string())?;
+                let parent = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                let name = path
+                    .file_name()
+                    .ok_or("schema path has no file name".to_string())?;
                 mint_core::paths::canonical(parent)
                     .map(|dir| dir.join(name))
                     .map_err(|e| format!("{}: {e}", path.display()))
             })?;
             // Diagnostics for unsaved buffers must render against the buffer we received.
-            let memory = if from_stdin { Some(text.as_str()) } else { None };
+            let memory = if from_stdin {
+                Some(text.as_str())
+            } else {
+                None
+            };
             let report = |e: &mint_core::diagnostics::Diagnostics| {
                 CliError::diagnostic(format_diagnostics_with(e, memory))
             };
-            let project = absolute.ancestors().find(|ancestor| ancestor.join("mint.config").is_file());
+            let project = absolute
+                .ancestors()
+                .find(|ancestor| ancestor.join("mint.config").is_file());
             let (side, plugins) = if let Some(root) = project {
                 // A broken config must not blind the editor: fall back to plain
                 // shared-side indexing, which is right for the vast majority of
                 // files, instead of refusing to answer at all.
                 match mint_core::config::Config::load(root) {
-                    Ok((config, _)) => match mint_core::plugins::PluginSet::load(root, &config.plugins) {
-                        Ok(plugins) => (config.default_side, plugins),
-                        Err(_) if tolerant => (config.default_side, mint_core::plugins::PluginSet::default()),
-                        Err(e) => return Err(report(&e)),
-                    },
-                    Err(_) if tolerant => (Some(Side::Shared), mint_core::plugins::PluginSet::default()),
+                    Ok((config, _)) => {
+                        match mint_core::plugins::PluginSet::load(root, &config.plugins) {
+                            Ok(plugins) => (config.default_side, plugins),
+                            Err(_) if tolerant => (
+                                config.default_side,
+                                mint_core::plugins::PluginSet::default(),
+                            ),
+                            Err(e) => return Err(report(&e)),
+                        }
+                    }
+                    Err(_) if tolerant => {
+                        (Some(Side::Shared), mint_core::plugins::PluginSet::default())
+                    }
                     Err(e) => return Err(report(&e)),
                 }
-            } else { (Some(Side::Shared), mint_core::plugins::PluginSet::default()) };
+            } else {
+                (Some(Side::Shared), mint_core::plugins::PluginSet::default())
+            };
             let strict = || -> std::result::Result<mint_core::schema::ClassSchema, mint_core::diagnostics::Diagnostics> {
                 let header = mint_core::parser::parse_header_with_plugins(path, &text, side, &plugins)?;
                 if header.kind == mint_core::parser::FileKind::Class {
@@ -328,7 +440,7 @@ fn run() -> std::result::Result<(), CliError> {
                 // An editor buffer is incomplete almost by definition; recover what
                 // it can index instead of hiding every member while the user types.
                 Err(_) if tolerant => {
-                    mint_core::salvage::parse_schema(&text, &file, side.unwrap_or(Side::Shared))
+                    mint_core::salvage::parse_schema(&text, file, side.unwrap_or(Side::Shared))
                 }
                 Err(e) => return Err(report(&e)),
             };
@@ -336,56 +448,24 @@ fn run() -> std::result::Result<(), CliError> {
             // command sees one file and cannot build the project's IR: the
             // editor needs the annotation to offer remote names after `Class.`.
             annotate_remotes(&mut schema);
-            println!("{}", serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&schema).map_err(|e| e.to_string())?
+            );
             Ok(())
         }
-        Some("lints") => {
-            let usage = "usage: mint lints [project-directory] [--message-format human|json]";
-            let mut root = std::path::PathBuf::from(".");
-            let mut root_set = false;
-            let mut json_format = false;
-            while let Some(arg) = args.next() {
-                if arg == "--message-format" {
-                    json_format = match args.next().as_deref() {
-                        Some("json") => true,
-                        Some("human") => false,
-                        _ => return Err(usage.into()),
-                    };
-                } else if arg.starts_with('-') || root_set {
-                    return Err(usage.into());
-                } else {
-                    root = std::path::PathBuf::from(arg);
-                    root_set = true;
-                }
-            }
-            lints::run(&root, json_format).map_err(CliError::diagnostic)
+        "explain" => {
+            let code = match parsed.positional(0) {
+                Some(code) => code,
+                None => return Err(CliError::from(cli::missing_argument(spec))),
+            };
+            explain::run(code).map_err(Into::into)
         }
-        Some("lsp") => {
-            // `--stdio` is what editors pass by convention; stdio is the only
-            // transport, so the flag changes nothing.
-            if args.any(|arg| arg != "--stdio") {
-                return Err("usage: mint lsp [--stdio]".into());
-            }
-            match lsp::run() {
-                0 => Ok(()),
-                _ => Err(CliError::diagnostic(String::new())),
-            }
-        }
-        Some("explain") => {
-            let code = args.next().ok_or("usage: mint explain <code>")?;
-            if args.next().is_some() { return Err("usage: mint explain <code>".into()); }
-            explain::run(&code).map_err(Into::into)
-        }
-        Some("--version" | "-V") => {
-            println!("Mint {}", env!("CARGO_PKG_VERSION"));
-            Ok(())
-        }
-        _ => Err(
-            "usage: mint init [path] | mint doctor [project-directory] | mint check [project-directory] | mint build [project-directory] | mint schema <file.mint> [--stdin] [--tolerant] | mint map <out-file>:<line>[:<col>] | mint lints [project-directory] | mint explain <code> | mint lsp | mint --version"
-                .into(),
-        ),
+        // The command names come from the table; anything else cannot occur.
+        _ => Err(CliError::usage()),
     }
 }
+
 /// Stack for the compiler thread. The parser and the AST walks are recursive;
 /// `MINT0004` bounds nesting, and this gives that bound a wide margin on every
 /// platform (the main thread's stack is 1 MB on Windows). The memory is only

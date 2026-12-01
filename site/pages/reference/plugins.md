@@ -31,15 +31,15 @@ A name in `plugins` is looked up first as a directory `plugins/<name>/` in the p
 | Key | Meaning |
 |---|---|
 | `name` | Required. Must equal the directory name and be a valid identifier. |
-| `annotations` | Annotations the plugin defines, as `name:field`, `name:func` or `name:class`, comma-separated. The names of Mint's own annotations (`ready`, `server`, `client`, `remote`, `replicated`, `bind`) are refused. |
-| `provides` | Luau modules the plugin adds to the output, as `Name:shared\|server\|client:path`, with the path relative to the plugin directory. |
-| `adds.field` | Fields added to every annotated class, as `name:Type`. |
-| `hook.init` | A template file whose result is inserted into the constructor of an annotated class. |
-| `hook.ready` | A template file whose result is inserted into the ready phase of an annotated class. |
-| `hook.destroy` | A template file whose result is inserted into the destruction of an annotated class. |
-| `hook.epilogue` | A template file whose result is appended to the generated module of an annotated class. |
-| `templates` | Further template files of the plugin. |
-| `requires` | Other plugins this one needs. |
+| `annotations` | Annotations the plugin defines, as `name:field`, `name:func` or `name:class`, comma-separated. The names of Mint's own annotations (`ready`, `server`, `client`, `remote`, `replicated`, `bind`) are refused. An annotation does nothing unless a hook or epilogue template of the plugin reads it. |
+| `provides` | Luau modules the plugin adds to the output, as `Name:shared\|server\|client:path`, with the path relative to the plugin directory. The file is copied verbatim once a class references the module by name. |
+| `adds.field` | Injects a field into every class in the project whose parent is exactly `Object`, as `name:Type`. No annotation gate and no opt-out; classes with `extends` are skipped. |
+| `hook.init` | A template file whose result is inserted into the constructor of every class, before `_init`, per instance. |
+| `hook.ready` | A template file whose result is inserted into the ready phase of every class (after `_init`, in a spawned thread). |
+| `hook.destroy` | A template file whose result is inserted into the destruction of every class (inside `Destroy()`, re-entry guarded). |
+| `hook.epilogue` | A template file whose result is appended at the end of the generated module of every class, at require time. |
+| `templates` | Further template files of the plugin, rendered at the epilogue position for every class. |
+| `requires` | Other plugins this one needs, comma-separated. Validation only; it does not change the order plugins run in. |
 
 The two plugin descriptors in the repository, as examples:
 
@@ -59,4 +59,4 @@ name = input
 provides = Input:client:Input.luau
 ```
 
-The descriptor format is small and has changed between rounds of the project. Only the two descriptors above are covered by the tests of the gate; a plugin of your own is on its own. A plugin file may not exceed one megabyte.
+The descriptor format is small and has changed between rounds of the project. The gate parses the descriptors of the two built-in reference copies and of the `audit` example with the real `mint` (as project plugins in a temporary directory) and builds the example on every run; a plugin of your own beyond that is on its own. [How plugins work](../concepts/plugins) explains the model; [plugin.config](./plugin-config) is the hand-written reference with every key, the template language and the error catalog; [Built-in plugins](./plugins-built-in) documents the three compiled-in plugins; [Write your own plugin](../guide/write-a-plugin) is a copy-paste guide with the tested example in `examples/plugin/`. A plugin file may not exceed one megabyte.

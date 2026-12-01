@@ -12,7 +12,7 @@ when a committed page differs from what the sources say now.
 | reference/errors.md          | data/errors.json, data/lints.json                                  |
 | reference/lints.md           | data/lints.json, data/errors.json (certainty)                      |
 | reference/keywords.md        | data/keywords.json                                                 |
-| reference/cli.md             | the built `mint` (usage texts), crates/mint-cli/src/main.rs        |
+| reference/cli.md             | the built `mint --help` and `mint <command> --help`; main.rs codes |
 | reference/config.md          | data/default.config, crates/mint-core/src/config.rs                |
 | reference/plugins.md         | crates/mint-core/src/plugins/mod.rs, plugins/*/plugin.config       |
 | reference/lsp.md             | crates/mint-cli/src/lsp/server.rs (`Options`)                      |
@@ -216,35 +216,28 @@ def keywords_page(notes: dict) -> str:
 # CLI
 # ---------------------------------------------------------------------------
 def cli_facts() -> dict:
+    """The facts the CLI page is generated from: the program's own help.
+
+    The overview and each command's help are what `mint --help` and
+    `mint <command> --help` print; the exit codes are the constants in
+    `crates/mint-cli/src/main.rs` (a change there fails the site gate).
+    """
     mint = find_mint()
     main = (ROOT / "crates/mint-cli/src/main.rs").read_text(encoding="utf-8")
-    top = run([mint, "--definitely-not-a-command"])
-    usage_line = (top.stderr.strip().split("\n") or [""])[0]
-    if not usage_line.startswith("usage: "):
-        raise Stop(f"`mint` printed no usage line: {top.stderr[:200]}")
-    forms = [form.strip() for form in usage_line[len("usage: "):].split(" | ")]
+    overview = run([mint, "--help"])
+    if overview.returncode != 0:
+        raise Stop(f"`mint --help` exited with {overview.returncode}: {overview.stderr[:200]}")
+    names = re.findall(r"^  ([a-z][a-z-]*)(?:\s|$)", overview.stdout, re.M)
+    if not names:
+        raise Stop(f"`mint --help` listed no commands: {overview.stdout[:200]}")
     commands = []
-    for form in forms:
-        words = form.split()
-        name = words[1]
-        if name.startswith("--"):
-            commands.append({"name": name, "usage": form, "flags": [], "extra": [], "exit": None})
-            continue
-        own = run([mint, name, "--no-such-flag", "extra"])
-        line = (own.stderr.strip().split("\n") or [""])[0]
-        if not line.startswith(f"usage: mint {name}"):
-            raise Stop(f"`mint {name} --no-such-flag extra` printed no usage text: {own.stderr[:200]}")
-        usage = line[len("usage: "):]
-        block = re.search(r'Some\("' + re.escape(name) + r'"\) => \{(.*?)\n        \}', main, re.S)
-        accepted = sorted(set(re.findall(r'arg == "(--[a-z-]+)"', block[1]))) if block else []
-        in_usage = re.findall(r"--[a-z-]+", usage)
-        commands.append({
-            "name": name,
-            "usage": usage,
-            "flags": in_usage,
-            "extra": [flag for flag in accepted if flag not in in_usage],
-            "exit": own.returncode,
-        })
+    for name in names:
+        own = run([mint, name, "--help"])
+        if own.returncode != 0:
+            raise Stop(f"`mint {name} --help` exited with {own.returncode}: {own.stderr[:200]}")
+        usage_block, usage, flags = cli_help_parts(name, own.stdout)
+        commands.append({"name": name, "usage": usage, "usage_block": usage_block, "flags": flags, "exit": own.returncode})
+    commands.append({"name": "--version", "usage": "mint --version", "usage_block": "mint --version", "flags": [], "exit": 0})
     codes = {
         "diagnostics": re.search(r"fn diagnostic\(message: String\) -> Self \{\s*Self \{ code: (\d+)", main),
         "usage": re.search(r"impl From<String> for CliError \{\s*fn from\(message: String\) -> Self \{\s*Self \{ code: (\d+)", main),
@@ -256,10 +249,42 @@ def cli_facts() -> dict:
     version = run([mint, "--version"])
     return {
         "commands": commands,
+        "overview": overview.stdout.rstrip("\n"),
         "codes": {name: int(match[1]) for name, match in codes.items()},
         "version": version.stdout.strip(),
-        "unknown_exit": top.returncode,
     }
+
+
+def cli_help_parts(name: str, help_text: str) -> tuple[str, str, list[str]]:
+    """From one command's help: its `Usage:` block (as printed, possibly
+    wrapped), the same usage joined onto one line, and its long flags in the
+    order the help lists them."""
+    lines = help_text.splitlines()
+    usage_block: list[str] = []
+    joined: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if line.startswith("Usage: "):
+            usage_block.append(line)
+            joined.append(line[len("Usage: "):])
+            index += 1
+            while index < len(lines) and lines[index].startswith("       "):
+                usage_block.append(lines[index])
+                joined.append(lines[index].strip())
+                index += 1
+            break
+        index += 1
+    else:
+        raise Stop(f"`mint {name} --help` printed no usage line: {help_text[:200]}")
+    flags: list[str] = []
+    if "Options:\n" in help_text:
+        options = help_text.split("Options:\n", 1)[1].split("\n\n", 1)[0]
+        for line in options.splitlines():
+            match = re.match(r"^  (?:-h, )?(--[a-z-]+)", line)
+            if match and match.group(1) != "--help":
+                flags.append(match.group(1))
+    return "\n".join(usage_block), " ".join(joined), flags
 
 
 def cli_page(notes: dict) -> str:
@@ -271,30 +296,29 @@ def cli_page(notes: dict) -> str:
             raise Stop(f"site/data/reference.json: cli.commands has no text for `mint {name}`")
     for name in texts["commands"]:
         if name not in names:
-            raise Stop(f"site/data/reference.json: cli.commands describes `mint {name}`, which the usage line of `mint` does not list")
+            raise Stop(f"site/data/reference.json: cli.commands describes `mint {name}`, which `mint --help` does not list")
     body = [
-        f"The commands of the `mint` program, as the program itself prints them. This page is generated by running `mint` (it printed `{facts['version']}`) and reading its source; a command or flag that changes without this page fails the project's gate.",
+        f"The commands of the `mint` program, written from the program itself: it printed `{facts['version']}` when this page was generated. A command, flag or exit code that changes without this page fails the project's gate.",
         "",
-        f"There is no `--help`. Any unknown command, including `mint --help`, prints the usage line and exits with {facts['unknown_exit']}; a command with a wrong argument prints its own usage text.",
+        f"`mint --help` (or `mint -h`) prints the grouped list to standard output and exits `0`; `mint help` does the same. `mint help <command>`, `mint <command> --help` and `mint <command> -h` print the help of one command. With no arguments, `mint` prints the same overview to standard error and exits with `{facts['codes']['usage']}`.",
         "",
-        *fence("text", "\n".join(command["usage"] for command in facts["commands"])),
+        *fence("text", facts["overview"]),
     ]
     for command in facts["commands"]:
         name = command["name"]
-        body += [f"## mint {name} {{#{name.lstrip('-')}}}", "", *fence("text", command["usage"]), esc(texts["commands"][name]), ""]
+        body += [f"## mint {name} {{#{name.lstrip('-')}}}", "", *fence("text", command["usage_block"]), esc(texts["commands"][name]), ""]
         flags = texts.get("flags", {}).get(name, {})
-        every = command["flags"] + command["extra"]
+        every = command["flags"]
         for flag in every:
             if flag not in flags:
                 raise Stop(f"site/data/reference.json: cli.flags.{name} has no text for `{flag}`")
         for flag in flags:
             if flag not in every:
-                raise Stop(f"site/data/reference.json: cli.flags.{name} describes `{flag}`, which `mint {name}` does not accept")
+                raise Stop(f"site/data/reference.json: cli.flags.{name} describes `{flag}`, which `mint {name} --help` does not accept")
         if every:
             body += ["| Flag | Meaning |", "|---|---|"]
             for flag in every:
-                note = " *(accepted by the program; its usage text does not name it)*" if flag in command["extra"] else ""
-                body.append(f"| `{flag}` | {cell(flags[flag])}{note} |")
+                body.append(f"| `{flag}` | {cell(flags[flag])} |")
             body.append("")
     codes = facts["codes"]
     body += [
@@ -310,7 +334,7 @@ def cli_page(notes: dict) -> str:
         f"| {codes['internal']} | an internal compiler error: a bug in Mint, never in your project. The message says so and names the place |",
         "",
     ]
-    return page("Command line", "the built `mint` and crates/mint-cli/src/main.rs", body)
+    return page("Command line", "the built `mint --help`, `mint <command> --help` and crates/mint-cli/src/main.rs", body)
 
 
 # ---------------------------------------------------------------------------

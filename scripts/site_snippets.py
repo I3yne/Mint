@@ -23,6 +23,13 @@ Fence meta (the words after the language on the opening fence):
                                 an excerpt of a real file
   ```luau hand                  hand-written Luau for comparison; not produced by Mint
   ```text diagnostic=<id>       what `mint build` printed for snippet <id>
+  ```text file=plugins/component/register.luau.template lines=1-2
+                                an excerpt of a real file (also for `ini` fences)
+  ```ini plugin-parse name=component from=plugins/component
+                                the block is a `plugin.config`: with from=<dir> the directory is
+                                copied to `plugins/<name>/` first (and when it holds a plugin.config
+                                the block must equal it), then the block becomes the plugin's
+                                descriptor; a project that enables the plugin must build
 
 Options: `id=` names a snippet; `name=` sets the file stem (default: the
 `className` line, else `Snippet`); `project=` puts several snippets of one page
@@ -66,7 +73,14 @@ class Problem(Exception):
 
 
 def mode_of(block: Block) -> str | None:
-    modes = MINT_MODES if block.lang == "mint" else LUAU_MODES
+    if block.lang == "mint":
+        modes = MINT_MODES
+    elif block.lang == "ini":
+        modes = ("plugin-parse", "file")
+    elif block.lang == "text":
+        modes = ("file",)
+    else:
+        modes = LUAU_MODES
     found = [mode for mode in modes if mode in block.flags or mode in block.meta]
     if len(found) > 1 and not (set(found) == {"error", "fragment"}):
         raise Problem(f"more than one mode: {', '.join(found)}")
@@ -264,20 +278,76 @@ class Page:
             raise Problem(f"{name}: no such file in the repository")
         return path.read_text(encoding="utf-8").split("\n")
 
+    def plugin_parse(self, block: Block, mint: str, base: Path) -> None:
+        """The block is a plugin.config; a project that enables the plugin must build.
+
+        With `from=<dir>` the directory is copied to `plugins/<name>/` first. When the
+        directory holds a `plugin.config`, the block must equal it (an excerpt in effect),
+        so a descriptor shown in the docs cannot drift from the one the gate parses.
+        """
+        name = block.meta.get("name", "").strip()
+        if not re.fullmatch(r"[a-z][a-z0-9]*", name or ""):
+            raise Problem('plugin-parse needs name="<plugin>" (lowercase; the directory the block would live in)')
+        source = block.meta.get("from", "").strip()
+        source_dir = None
+        if source:
+            source_dir = (ROOT / source).resolve()
+            if ROOT not in source_dir.parents or not source_dir.is_dir():
+                raise Problem(f"from={source}: not a directory in the repository")
+        target = Path(tempfile.mkdtemp(prefix="pp", dir=base)) / "project"
+        done = run([mint, "init", str(target)])
+        if done.returncode != 0:
+            raise Problem(f"`mint init` failed\n{done.stderr}")
+        for sample in (target / "src").glob("*.mint"):
+            sample.unlink()
+        (target / "src" / "Probe.mint").write_text("--!strict\nclassName Probe\nfunc _init()\nend\n", encoding="utf-8")
+        plugin_dir = target / "plugins" / name
+        if source_dir is not None:
+            plugin_dir.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(source_dir, plugin_dir)
+        else:
+            plugin_dir.mkdir(parents=True)
+        (plugin_dir / "plugin.config").write_text("\n".join(block.body).rstrip("\n") + "\n", encoding="utf-8")
+        config = target / "mint.config"
+        text_of = config.read_text(encoding="utf-8")
+        replaced = re.sub(r"(?m)^plugins\s*=.*$", f"plugins = {name}", text_of)
+        if replaced == text_of:
+            replaced = text_of.rstrip("\n") + f"\nplugins = {name}\n"
+        config.write_text(replaced, encoding="utf-8")
+        done = run([mint, "build", str(target), "--mode", "release"])
+        if done.returncode != 0:
+            raise Problem(f"the plugin.config block does not build as plugin '{name}'\n{done.stderr}")
+        if source_dir is not None:
+            reference = source_dir / "plugin.config"
+            if reference.is_file():
+                wanted = strip_trailing_blank(reference.read_text(encoding="utf-8").split("\n"))
+                if strip_trailing_blank(block.body) != wanted:
+                    raise Problem(f"the block differs from {source}/plugin.config")
+
     def wanted_body(self, block: Block, mint: str, base: Path, examples: dict) -> list[str] | None:
         """The body a derived block must have, or None for a block that is its own source."""
-        mode = mode_of(block)
-        if block.lang == "text":
-            if "diagnostic" not in block.meta:
-                return None
+        if block.lang not in ("mint", "luau", "text", "ini"):
+            return None
+        if block.lang == "text" and "diagnostic" in block.meta:
             ident = block.meta["diagnostic"]
             if ident not in self.by_id:
                 raise Problem(f"diagnostic={ident}: no snippet with that id on this page")
             _, stderr, _ = self.by_id[ident][1].build(mint, block.meta.get("mode", "release"), base)
             self.count("diagnostic")
             return cut(strip_trailing_blank([line.rstrip() for line in stderr.split("\n")]), block.meta.get("lines"))
+        if block.lang == "text" and "file" not in block.meta:
+            return None
+        mode = mode_of(block)
         if mode is None:
-            raise Problem(f"a `{block.lang}` block needs a mode ({', '.join(MINT_MODES if block.lang == 'mint' else LUAU_MODES)})")
+            if block.lang in ("mint", "luau"):
+                raise Problem(f"a `{block.lang}` block needs a mode ({', '.join(MINT_MODES if block.lang == 'mint' else LUAU_MODES)})")
+            return None
+        if mode == "plugin-parse":
+            if block.lang != "ini":
+                raise Problem("plugin-parse is a mode of `ini` blocks")
+            self.count("plugin-parse")
+            self.plugin_parse(block, mint, base)
+            return None
         if mode == "no-check":
             if not block.meta.get("reason", "").strip():
                 raise Problem('no-check needs reason="..."')
@@ -326,7 +396,7 @@ class Page:
     def derived(self, mint: str, base: Path, examples: dict, write: bool) -> bool:
         changed = False
         for block in sorted(self.blocks, key=lambda item: -item.start):
-            if block.lang not in ("mint", "luau", "text"):
+            if block.lang not in ("mint", "luau", "text", "ini"):
                 continue
             try:
                 wanted = self.wanted_body(block, mint, base, examples)
@@ -406,7 +476,7 @@ def main() -> int:
     for page in pages:
         for name, number in page.counts.items():
             totals[name] = totals.get(name, 0) + number
-    order = ["check", "fragment", "error", "excerpt", "generated", "diagnostic", "hand", "no-check"]
+    order = ["check", "fragment", "error", "excerpt", "generated", "diagnostic", "hand", "no-check", "plugin-parse"]
     summary = ", ".join(f"{totals.get(name, 0)} {name}" for name in order)
     for problem in problems:
         print(problem, file=sys.stderr)
