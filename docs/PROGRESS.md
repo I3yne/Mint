@@ -1,3 +1,31 @@
+# Round 12 — plugin documentation (docs round) and an honest ease-of-use test
+
+**Branch:** `arena/28f21da6-mint` (continuing PR #2, which also carries Round 11; never merge, the owner merges with a merge commit).
+**Resume point:** Round 12 complete (M0-M5). Stop when CI is green and report. Do not merge.
+
+Plan: `docs/MINT_ROUND12_PLAN.md`. Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` §0, `docs/MINT_ROUND3_PLAN.md` §0.2. Docs-only: no compiler, CLI, runtime or built-in-plugin changes; every bug found is logged in `docs/PLUGIN_UX_FINDINGS.md`, never fixed.
+
+## M0 spike + M1 findings/page plan
+- [x] Source + temp-dir runs; `docs/PLUGIN_SPIKE.md`; task table and page plan in `docs/PLUGIN_UX_FINDINGS.md`. Committed as `3401c2f`, `0ec302c`.
+
+## M2 English pages
+- [x] New pages: `concepts/plugins.md`, `guide/write-a-plugin.md`, `guide/use-luau-or-packages.md`, `reference/plugin-config.md`, `reference/plugins-built-in.md`, `examples/plugin/` (the `audit` plugin + 2-class project), wired into nav/sidebar/glossary and `reference/plugins.md`. Commit `9300824`.
+
+## M3 plugin gates
+- [x] `scripts/check-examples.sh` builds and runs the plugin example; `site_snippets.py` gained `file=` excerpt checking and `ini plugin-parse` (parses in-page `plugin.config` blocks with the real `mint`); `site_selftest.py` mutations for both. Commit `7c6efc7`. (Not wired into any workflow — reported as such, never claimed as CI-enforced.)
+
+## M4 Thai pages
+- [x] Thai for every hand-written M2 page (+ th reference stubs, English stays for generated references); `reviewed: false`, listed in `docs/SITE_THAI_REVIEW.md`; `i18n --check` green. Commit `797a457`.
+
+## M5 ease-of-use test
+- [x] Temp-directory run following only `guide/write-a-plugin.md`. One true blocker (S1: step 1 says "ends with `plugins = audit`" but `mint init` writes an empty `plugins =` mid-file — appending yields `MINT0001: duplicate key 'plugins'` at line 43; the guide now says to *replace* the line), one environment failure with an unhelpful message (S2: `mint check` without `rojo` exits 2 with `cannot run rojo sourcemap: No such file or directory (os error 2)`), one command that cannot run outside the repo (S3: step 7's `examples/plugin` lune command, now labeled), wording stumbles (S4). Every exercised behavioural claim in the guide held (build, check, rojo build, `out/` contents, `Mint check passed.`).
+- [x] Guide (English + Thai) updated for S1-S4; all gates re-run green (`check-site.sh` exit 0: 77 pages per locale, 13017 links, 2018 anchors, 62 selftest mutations).
+- [x] Findings file closed with "Questions for the owner" (Wally support options 1-3; plugin-manager options 1-3; plus the open adds.field/analyzer/diagnostics questions) — listed, not chosen, not recommended.
+- [x] Round 12 site build was red mid-round (`[vite:vue]` on `{{ }}` in prose); root-caused to Vue SFC parsing of inline code spans; all outside-fence interpolations removed; fence contents verified literal in `dist`; `check-site.sh` exit 0. Build fix folded into the M2/M4 commits.
+      Commits `8aee0ab` (findings §5) and this commit (M5).
+
+**Stopping point:** PR #2 lists Round 11 and Round 12; both rounds pushed to `arena/28f21da6-mint`. Do not merge; CI green is the gate; the owner merges with a merge commit only.
+
 # Round 11 — CLI help standard, `mint init` flag fix, AI-authorship notice, small backlog items
 
 **Branch:** `arena/28f21da6-mint` (new for this round; branched from `main` @ `ab989db`, the remote tip at session start; the remote then moved to `d8f959b` "Add Round 11 plan", which is a direct child of `ab989db`, so this branch is fast-forwarded to `d8f959b`).

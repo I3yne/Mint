@@ -126,3 +126,139 @@ round); two of them changed what the gate can check.
 Not findings, recorded for completeness: `mint build` still performs no analysis
 anywhere; provided modules are copied verbatim and only parsed by `mint check`; the
 `TableUtil` marker story is as documented.
+
+## 6. M5 ease-of-use test (2026-12-01): following only the new guide
+
+Method: a fresh temp directory (`mktemp -d`-style, outside the repository), the `mint`
+binary built from this branch, `rojo`/`lune` from `tools/` on `PATH`, and nothing but
+`site/pages/guide/write-a-plugin.md` as instruction. Every fenced block was extracted
+programmatically from the page source (equivalent to copy-paste from the rendered site,
+whose fences show no info-string directives). The project built, checked and packaged.
+Stops and guesses, in order, with exact output:
+
+**S1 (step 1 — the one real blocker in the guide).** `mint init audit-demo` created the
+project. The guide says: edit `mint.config` "so it ends with" `plugins = audit`. The file
+already contains an empty `plugins =` line (mid-file, after `definitions =`), which the
+guide never mentions. The most literal reading of "ends with" is to append a line at the
+end — which is what was done, and which fails immediately:
+
+```
+error[MINT0001]: duplicate key 'plugins'
+  --> ./mint.config:43:1
+   |
+43 | plugins = audit
+   | ^^^^^^^^^^^^^^^
+   |
+```
+
+The working edit (replace the empty `plugins =` line with `plugins = audit`) is not what
+the words on the page say. A first-time reader has to guess that the empty line exists and
+that it must be replaced. Fix for the page: one sentence — "`mint.config` already contains
+an empty `plugins =` line; replace it".
+
+**S1b (step 1 — expected, but the page never says not to build yet).** After fixing the
+config but before creating `plugins/audit/`, an impatient `mint build` fails with:
+
+```
+error[MINT0001]: cannot read plugin 'audit': No such file or directory (os error 2)
+ --> ./plugins/audit/plugin.config:1:1
+  = help: correct the plugin configuration or its files
+```
+
+The directory the error makes me create next is exactly step 2, so the page's order is
+self-consistent; but the guide never warns that building before step 2 fails, and the
+error names a file (`plugins/audit/plugin.config`) that does not exist yet. Not a blocker.
+
+**S2 (step 6 — only for a reader who skipped the requirements line).** `mint check`
+without `rojo` on `PATH`:
+
+```
+cannot run rojo sourcemap: No such file or directory (os error 2)
+```
+
+exit code 2. The message never mentions `rojo`; the requirements line does ("`mint check`
+with `rojo` on your `PATH`"), but nothing on the page quotes this failure, so a reader
+whose `PATH` is wrong gets an unexplained exit 2.
+
+**S3 (step 7 — the command is the repository's, not the reader's).** In the reader's own
+fresh project, the guide's
+`mint build examples/plugin --target lune && (cd examples/plugin && lune run run.luau)`
+fails as written:
+
+```
+error[MINT0002]: cannot read config: No such file or directory (os error 2)
+ --> examples/plugin/mint.config:1:1
+  = help: run mint init or select a project containing mint.config
+```
+
+exit code 1. `examples/plugin` only exists inside a Mint repository checkout; the guide
+does not say the command is for the repo example, and the reader has no `run.luau` of
+their own anywhere in the guide, so **there is no headless way given to run the plugin the
+reader just wrote** — verification stops at `mint check` and at reading `out/`.
+
+**S4 (wording stumbles, not stops).** "Villager-less builds with `@audit` print nothing"
+is hard to parse on first read; the bare-`@audit`-stores-`""` explanation arrives in the
+same breath as the `{% if %}` semantics it depends on. The `plugin.config` reference
+cross-link in that paragraph is correct, but the paragraph rewards a re-read.
+
+**What worked exactly as the page claims** (so the docs are load-bearing there):
+
+- After S1, `mint build` printed `Compiled 3 class(es)` and wrote 23 files, exit 0, on the
+  first attempt — including emitting `out/shared/Mint/Audit.luau` lazily (an annotated
+  class referenced `Audit`).
+- `mint check` printed `Mint check passed.` (plus the standing note about 15 known type
+  errors in vendored SignalPlus, D018/D021), exit 0.
+- `rojo build default.project.json -o demo.rbxlx` succeeded, exit 0.
+- `out/shared/Enemy.luau` contains `Audit.record("combat", "init", "Enemy")` inside
+  `__plugin_init`, matching the page's excerpt byte-for-byte;
+  `out/shared/Villager.luau` has an empty `__plugin_init` and no `Audit` require at all.
+- The fenced blocks in the page extract with no mangling, so copy-paste yields the working
+  files (the `hello.mint` left behind by `mint init` also compiled harmlessly and is never
+  mentioned in the guide — worth one sentence for tidiness).
+
+Net: one true blocker (S1, a one-sentence fix in the page), one environment failure with
+an unhelpful message (S2), one command that cannot run outside the repo (S3), two wording
+stumbles (S4). The guide is otherwise accurate — every behavioural claim that was exercised
+held.
+
+## 7. Questions for the owner
+
+Listed as design options with their evidence, not chosen and not recommended (round
+scope: no design work). The evidence columns point at this file and `docs/PLUGIN_SPIKE.md`.
+
+**What "Wally support" could mean, option by option:**
+
+1. **Docs-only (status quo, already partly written).** The hand-mapped `Packages/` route
+   documented honestly with its caveat. Evidence: task 8 of the table — verified with a
+   hand-built tree; layout read from Wally's installer source; **Wally itself never run**;
+   every step unsupported; Mint checks nothing. Cost: reader effort, no guarantee any
+   Wally version works; benefit: zero compiler work.
+2. **Mint-side recognition of a package tree** (compiler learns where `Packages/` lives,
+   what an alias maps to). Evidence: would close the silent-failure modes of route D
+   (wrong tree path fails only in `mint check`; nothing in `mint build`; provided modules
+   stay invisible to the analyzer — task 14). Cost: compiler change, out of this round.
+3. **Package-manager command** (`mint pkg add …`). Evidence: there is no precedent in the
+   CLI for an install command; `mint init` is the only project-generating command today.
+   Cost: implementation + manifest semantics + lockfile questions.
+
+**What a "plugin manager" could mean, option by option:**
+
+1. **Nothing (status quo).** Distribute by copying `plugins/<name>/` and adding
+   `plugins = <name>`. Evidence: task 9; no versioning, no registry, no namespace
+   protection beyond directory shadows built-in, reserved names unusable by user plugins
+   (§5.2). Cost: every consumer edits config by hand and inherits no update story.
+2. **A copy-and-register command** (`mint plugin add <dir-or-url>`): copies the directory
+   into `plugins/`, inserts/replaces the `plugins =` line (which today means replacing,
+   not appending — §5.5, and S1 above), validates the descriptor by loading it. No
+   registry, no versions. Cost: small; but it *hard-codes* the one distribution pattern
+   that exists and blesses copy-paste as the answer.
+3. **A registry with versions and a lockfile.** Evidence: nothing in the descriptor format
+   carries a version (§5.1); `requires` lists only *enabled* plugins, not ranges; the
+   eleven runtime names are the only reserved namespace and nothing stops a publisher
+   providing a name another project expects. Cost: the largest option; also the only one
+   that answers "how do I get someone else's plugin durably".
+
+Also open, from §1: whether `adds.field` should stay "every plain class" scope (task 4);
+whether provided modules should get analyzer-visible types (task 14); whether diagnostics
+from plugins should exist at all (task 16). None of these is answerable from the evidence
+in this file alone; they need the owner's call.

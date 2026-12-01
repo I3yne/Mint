@@ -1,6 +1,6 @@
 ---
 translationOf: guide/write-a-plugin.md
-sourceHash: ed2c4838a52ac653
+sourceHash: b69a32543c90fcd9
 reviewed: false
 ---
 
@@ -12,13 +12,13 @@ reviewed: false
 
 ## 1. โปรเจกต์หนึ่งตัว พร้อมเปิดสวิตช์ plugin {#_1-a-project-with-plugins-switched-on}
 
-`mint init audit-demo && cd audit-demo` สร้างโปรเจกต์เปล่าขึ้นมา แก้ `mint.config` ให้ท้ายไฟล์เขียนว่า
+`mint init audit-demo && cd audit-demo` สร้างโปรเจกต์เปล่าขึ้นมา `mint.config` ที่ init สร้างไว้มีบรรทัด `plugins =` เปล่าๆ อยู่แล้ว (กลางไฟล์ หลังบรรทัด `definitions =`) — ให้**แทนที่**บรรทัดนั้นด้วย:
 
 ```ini
 plugins = audit
 ```
 
-ตอนนี้ Mint จะค้นหา `plugins/audit/` ในไดเรกทอรีนี้ ทุกอย่างด้านล่างนี้ไปอยู่ที่นั่น
+อย่าต่อท้ายบรรทัดใหม่ที่ท้ายไฟล์ — key ที่ซ้ำกันจะล้มเหลวด้วย `MINT0001: duplicate key 'plugins'` ตอนนี้ Mint จะค้นหา `plugins/audit/` ในไดเรกทอรีนี้ ทุกอย่างด้านล่างนี้ไปอยู่ที่นั่น (`mint init` ยังทิ้ง `src/Hello.mint` ไว้ด้วย — มันจะคอมไพล์ไปพร้อมกับ class ของคุณ จะลบหรือปล่อยไว้ก็ได้)
 
 ## 2. descriptor: `plugins/audit/plugin.config` {#_2-the-descriptor-plugins-audit-plugin-config}
 
@@ -136,6 +136,8 @@ mint check
 rojo build default.project.json -o demo.rbxlx
 ```
 
+ถ้าไม่มี `rojo` ใน `PATH` ของคุณ `mint check` จะล้มเหลวด้วย `cannot run rojo sourcemap: No such file or directory (os error 2)` และ exit code 2 แทน — ข้อความไม่ได้เอ่ยถึง `rojo` เลย ถ้าเจอแบบนี้ให้เพิ่ม `rojo` เข้า `PATH` แล้วลองใหม่
+
 `mint check` ต้องพิมพ์ `Mint check passed.` — มันคือสิ่งที่แยกวิเคราะห์ `Audit.luau` ของคุณจริงๆ และ resolve `require(script.Parent.Mint.TableUtil)` ภายในไฟล์นั้น (ผ่าน sourcemap ของ `rojo`) `mint build` อย่างเดียวตรวจเพียงว่า template ของคุณ render สำเร็จและไฟล์ `.mint` คอมไพล์ผ่านเท่านั้น มันไม่ได้ analyze อะไรเลย
 
 เปิด `out/shared/Enemy.luau` แล้วอ่านฟังก์ชัน `Enemy.__plugin_init`:
@@ -155,11 +157,13 @@ end
 
 repository ตัวอย่างรันสิ่งนี้โดยไม่ต้องมี Roblox:
 
+คำสั่งถัดไปใช้ได้เฉพาะใน checkout ของ Mint repository ที่มีตัวอย่างนี้อยู่เท่านั้น:
+
 ```sh
 mint build examples/plugin --target lune && (cd examples/plugin && lune run run.luau)
 ```
 
-ซึ่งพิมพ์ `audit entries: init:Enemy, destroy:Enemy` และ `plugin example runtime passed`
+ซึ่งพิมพ์ `audit entries: init:Enemy, destroy:Enemy` และ `plugin example runtime passed` ถ้าคุณอยู่ในโปรเจกต์ของตัวเอง คู่มือนี้ไม่ได้ติดตั้ง headless runner ให้ — การตรวจสอบแบบ headless ของ plugin ที่เพิ่งเขียนเสร็จจะหยุดอยู่ที่ `mint check` และการอ่าน `out/` เท่านั้น
 
 ## สิ่งที่คุณได้ และสิ่งที่คุณไม่ได้ {#what-you-have-and-what-you-don-t}
 

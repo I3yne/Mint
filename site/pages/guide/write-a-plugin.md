@@ -6,13 +6,13 @@ Requirements: the `mint` CLI and (to see the types) `mint check` with `rojo` on 
 
 ## 1. A project, with plugins switched on
 
-`mint init audit-demo && cd audit-demo` creates a fresh project. Edit `mint.config` so it ends with:
+`mint init audit-demo && cd audit-demo` creates a fresh project. The `mint.config` it writes already contains an empty `plugins =` line (mid-file, after `definitions =`); **replace** it with:
 
 ```ini
 plugins = audit
 ```
 
-Mint now looks for `plugins/audit/` in this directory. Everything below goes there.
+Do not append a second line at the end — a repeated key fails with `MINT0001: duplicate key 'plugins'`. Mint now looks for `plugins/audit/` in this directory. Everything below goes there. (`mint init` also leaves a `src/Hello.mint`; it compiles along with your classes — delete or ignore it.)
 
 ## 2. The descriptor: `plugins/audit/plugin.config`
 
@@ -91,7 +91,7 @@ What to notice:
 Two things to notice:
 
 - **The hook runs for every class** — annotated or not. The `{% if class.annotationArgs.audit %}` is what keeps `Villager` (next step) silent. Without it, every class in the project pays for and appears in your audit log.
-- The `class.annotationArgs.audit` path is the annotation's argument **as written in source** (`"combat"`, quotes included). `class.name` is the class's name. A bare `@audit` (no parentheses) stores `""`, which is false in an `{% if %}` — `Villager`-less builds with `@audit` print nothing from these templates, which is usually not what you want; prefer requiring the argument form you document.
+- The `class.annotationArgs.audit` path is the annotation's argument **as written in source** (`"combat"`, quotes included). `class.name` is the class's name. A bare `@audit` (no parentheses) also stores `""`, which is false in an `{% if %}`; the templates then render empty. `Villager` has no annotation at all and behaves the same way. Prefer the argument form you document.
 
 The template language has three constructs (a substitution, `if` and `for`; the [plugin.config reference](../reference/plugin-config#templates) lists them and every path) — and the root is the class's schema JSON (`class.name`, `class.fields`, `class.methods`, `class.annotations`, `class.annotationArgs`, …). The [plugin.config reference](../reference/plugin-config#templates) lists every path.
 
@@ -130,6 +130,8 @@ mint check
 rojo build default.project.json -o demo.rbxlx
 ```
 
+Without `rojo` on your `PATH`, `mint check` fails instead with `cannot run rojo sourcemap: No such file or directory (os error 2)` and exit code 2 — the message never mentions `rojo`, so if you see it, add `rojo` to `PATH` and try again.
+
 `mint check` must print `Mint check passed.` — it is what actually parsed your `Audit.luau` and resolved the `require(script.Parent.Mint.TableUtil)` inside it (through `rojo`'s sourcemap). `mint build` alone verifies only that your templates render and the `.mint` files compile; it does not analyze anything.
 
 Open `out/shared/Enemy.luau` and read the `Enemy.__plugin_init` function:
@@ -149,11 +151,13 @@ and `out/shared/Villager.luau`: its `__plugin_init` contains only `do end` with 
 
 The example repository runs this without Roblox:
 
+The next command only works inside a Mint repository checkout, where the example ships:
+
 ```sh
 mint build examples/plugin --target lune && (cd examples/plugin && lune run run.luau)
 ```
 
-which prints `audit entries: init:Enemy, destroy:Enemy` and `plugin example runtime passed`.
+which prints `audit entries: init:Enemy, destroy:Enemy` and `plugin example runtime passed`. If you are in your own project, there is no headless runner installed by this guide — headless verification of the plugin you just wrote stops at `mint check` and at reading `out/`.
 
 ## What you have, and what you don't
 
