@@ -2449,3 +2449,19 @@ M1 note: the external-write scan (MINT1206/MINT1214) sat between `replication::c
 
 ## Backlog (only when a real game hurts)
 D109–D119 language limits; interest filtering; buffer backend; unreliable replication; persistence plugin; UI via an existing library; Entity; release process (semver, binaries).
+# Round 12 — plugin documentation and honest ease-of-use test
+
+**Branch:** `arena/28f21da6-mint` (same as Round 11). PR #2 holds this round as well.
+Do not merge when done: stop when CI is green and report. Owner merges with a merge commit only.
+
+Plan: `docs/MINT_ROUND12_PLAN.md`. Rules: docs round — no changes to compiler, CLI,
+runtime or built-in plugin behaviour; bugs found go to `docs/PLUGIN_UX_FINDINGS.md` +
+DECISIONS, never fixes. Every `.mint` block in the new pages must compile in the docs
+harness; every `plugin.config` block is exercised by a gate check (M3). Thai pages are
+`reviewed: false`.
+
+## M0 Spike (this section)
+- [x] Toolchain: `tools/` ready (luau-lsp 1.70.1, rojo 7.7.0, lune 0.10.5); `mint` 0.1.0 built from this branch in `/tmp/mint-target`.
+- [x] Resolution and discovery (§1 of `docs/PLUGIN_SPIKE.md`); descriptor keys (§2); annotation attachment and nothing-emitted (§3); `adds.field` (§4); `provides` emission, side rules, markers, laziness, class-name shadow footgun (§5); hooks and order (§6); template language (§7); built-ins beyond descriptors (§8); routes to plain Luau / Wally-style trees (§9); full error matrix S01–S15 + follow-ups (§10).
+- [x] `docs/PLUGIN_SPIKE.md` written; facts recorded in DECISIONS (D182).
+- [ ] Committed and pushed.
