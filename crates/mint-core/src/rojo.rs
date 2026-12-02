@@ -4,7 +4,7 @@ use crate::{
     config::{Side, valid_identifier},
     diagnostics::{Diagnostic, Diagnostics, Result, Span},
 };
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 struct Mapping {
@@ -17,19 +17,7 @@ pub struct RojoMap {
     project: PathBuf,
 }
 
-fn normalize(path: &Path) -> PathBuf {
-    let mut result = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                result.pop();
-            }
-            other => result.push(other.as_os_str()),
-        }
-    }
-    result
-}
+use crate::paths::normalize;
 fn invalid(project: &Path, message: impl Into<String>) -> Diagnostics {
     Diagnostic::error(
         "MINT0602",
@@ -40,6 +28,59 @@ fn invalid(project: &Path, message: impl Into<String>) -> Diagnostics {
         "map each output side in the configured Rojo project",
     )
     .into()
+}
+
+impl RojoMap {
+    /// The `MINT0602` for a file no mapping covers. A file under one of the
+    /// folders Wally creates has an exact remedy: the JSON snippet for that
+    /// realm folder in the configured Rojo project (never written silently),
+    /// plus the command that offers to write it.
+    fn not_mapped(&self, output: &Path) -> Diagnostics {
+        let message = format!(
+            "{} is not mapped by the Rojo project",
+            crate::paths::display_path(output)
+        );
+        if let Some((folder, folder_path)) = crate::packages::wally::folder_in_path(output) {
+            let project_dir = self.project.parent().unwrap_or(Path::new("."));
+            let rel = crate::packages::wally::relative_path(
+                &normalize(project_dir),
+                &normalize(&folder_path),
+            );
+            let parent = crate::packages::wally::WALLY_FOLDERS
+                .iter()
+                .find(|(name, _)| *name == folder)
+                .map(|(_, parent)| *parent)
+                .unwrap_or("ReplicatedStorage");
+            let gap = crate::packages::wally::WallyGap {
+                folder,
+                parent,
+                rel_path: rel,
+                project: self.project.clone(),
+                dev: folder == "DevPackages",
+            };
+            let mut help = format!(
+                "add {} under \"{}\" in {} to map the Wally {} folder",
+                gap.snippet(),
+                parent,
+                crate::paths::display_path(&self.project),
+                folder
+            );
+            if gap.dev {
+                help.push_str(" (dev packages are tooling; place it where you use them)");
+            }
+            help.push_str("; `mint packages sync` offers to write the mapping");
+            return Diagnostic::error(
+                "MINT0602",
+                &self.project,
+                "",
+                Span::new("", 0, 0),
+                message,
+                help,
+            )
+            .into();
+        }
+        invalid(&self.project, message)
+    }
 }
 impl RojoMap {
     pub fn load(project: &Path) -> Result<Self> {
@@ -98,13 +139,7 @@ impl RojoMap {
             .map(|(mapping, _)| mapping.path.components().count())
             .max()
         else {
-            return Err(invalid(
-                &self.project,
-                format!(
-                    "{} is not mapped by the Rojo project",
-                    crate::paths::display_path(&output)
-                ),
-            ));
+            return Err(self.not_mapped(&output));
         };
         let nearest: Vec<_> = candidates
             .into_iter()

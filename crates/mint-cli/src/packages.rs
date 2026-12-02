@@ -104,6 +104,34 @@ fn source_note(entry: &mint_core::packages::PackageEntry) -> String {
     }
 }
 
+/// The Wally realm folders on disk that the configured Rojo project does not
+/// map. Only the filesystem and the configured project file are read; no
+/// manager is contacted, nothing is written (D185). The same gap `mint check`
+/// reports as MINT0602; printed here with the exact snippet and the command
+/// that offers to write it.
+fn note_wally_rojo_gap(root: &Path) {
+    let Ok((config, _)) = mint_core::config::Config::load(root) else {
+        // A broken mint.config is reported by the build and by `mint doctor`;
+        // the read-only list does not add its own error for it.
+        return;
+    };
+    let project = root.join(&config.project);
+    for gap in mint_core::packages::wally::unmapped_folders(root, &project) {
+        let suffix = if gap.dev {
+            " (dev packages are tooling; place it where you use them)"
+        } else {
+            ""
+        };
+        println!(
+            "note: the configured Rojo project does not map the {folder} folder on disk; add {snippet} under \"{parent}\" in {project}{suffix}, or run `mint packages sync` to be offered the change",
+            folder = gap.folder,
+            snippet = gap.snippet(),
+            parent = gap.parent,
+            project = mint_core::paths::display_path(&gap.project),
+        );
+    }
+}
+
 /// `mint packages`: the entries of the mapping file, and every problem it has.
 pub fn run_list(root: &Path) -> Result<(), String> {
     let root = project_root(root)?;
@@ -113,6 +141,7 @@ pub fn run_list(root: &Path) -> Result<(), String> {
         println!(
             "Packages you add by hand need an entry in it; `mint packages sync` writes the entries of a detected package manager (Wally: it reads wally.toml)."
         );
+        note_wally_rojo_gap(&root);
         return Ok(());
     };
     let alias_width = mapping
@@ -140,6 +169,7 @@ pub fn run_list(root: &Path) -> Result<(), String> {
             source = source_note(entry),
         );
     }
+    note_wally_rojo_gap(&root);
     Ok(())
 }
 

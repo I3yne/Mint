@@ -21,7 +21,7 @@
 //! Decision recorded as D082 in `docs/DECISIONS.md`.
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The Windows verbatim prefix, and its UNC form. The UNC form is longer and must
 /// be tested first, because `\\?\UNC\a` also starts with `\\?\`.
@@ -91,6 +91,26 @@ fn to_native(text: &str, windows: bool) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(text)
     }
+}
+
+/// Normalize a path component by component: drop `.`, resolve `..` against
+/// the components before it. The root (Unix `/`, a Windows drive or UNC
+/// prefix) is preserved; `..` at the root cannot escape and is dropped.
+///
+/// This is the same rule the Rojo map uses for `$path` values and the
+/// generated output paths, so paths built different ways compare equal.
+pub fn normalize(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                result.pop();
+            }
+            other => result.push(other.as_os_str()),
+        }
+    }
+    result
 }
 
 /// The one place that decides what a path looks like in output.

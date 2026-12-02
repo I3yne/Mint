@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from site_lib import ROOT, find_mint  # noqa: E402
 
 COPY = [
+    "scripts/mint_bin.py",  # site_lib imports it; the copy needs it too (D187)
     "scripts/site_lib.py", "scripts/site_gen.py", "scripts/site_snippets.py", "scripts/site_i18n.py",
     "scripts/site_check.py", "scripts/site_firstrun.py",
     "data", "runtime", "plugins", "examples", "README.md",

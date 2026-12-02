@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 tmpbase=$(mktemp -d); trap 'rm -rf "$tmpbase"' EXIT
 for example in basic combat plugin packages; do
   tmp="$tmpbase/$example"; mkdir -p "$tmp"

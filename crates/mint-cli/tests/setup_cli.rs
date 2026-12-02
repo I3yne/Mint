@@ -241,6 +241,42 @@ fn setup_help_mentions_json_and_exit_codes() {
 }
 
 #[test]
+fn doctor_prints_one_line_for_unmapped_wally_folders() {
+    let dir = Temp::new("doctor-wally-gap");
+    let created = mint(
+        &["init", dir.path().to_str().expect("utf8 path")],
+        dir.path(),
+    );
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    // The folders `wally install` creates, plus a link file, with no mapping
+    // in the fresh default.project.json.
+    fs::create_dir_all(dir.path().join("Packages")).expect("Packages folder");
+    fs::write(
+        dir.path().join("Packages/Promise.lua"),
+        "return require(\"link\")\n",
+    )
+    .expect("link");
+    let output = mint(&["doctor", "."], dir.path());
+    let stdout = text(&output.stdout);
+    assert_eq!(
+        stdout
+            .matches("does not map the Wally folders on disk")
+            .count(),
+        1,
+        "exactly one line: {stdout}"
+    );
+    assert!(stdout.contains("(Packages)"), "{stdout}");
+    assert!(stdout.contains("mint packages sync"), "{stdout}");
+    // The line points at the command; it is not one of doctor's errors.
+    assert!(
+        !stdout.contains(
+            "mint setup checks every tool Mint can use\nnote: the configured Rojo project"
+        ),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn doctor_prints_the_one_line_pointer_to_setup() {
     let dir = Temp::new("doctor-pointer");
     // A project created by the real `mint init`; doctor will fail (no tools

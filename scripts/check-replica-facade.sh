@@ -11,12 +11,17 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 # missing, requires the test to fail on the specific assertion, and then restores
 # and re-passes. A control that fails to fail is itself a gate failure.
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 GENERATOR="$ROOT/crates/mint-core/src/replication.rs"
 # `check-all.sh` exports CARGO_TARGET_DIR, so the binary the rest of the gate uses
 # is not necessarily $ROOT/target. Mutating the generator only means anything if the
 # rebuild reaches the binary this script then runs.
-MINT="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
+if [[ "${mint_source:-tree}" == "override" ]]; then
+  echo 'check-replica-facade: MINT_BIN/MINT is set to an explicit binary, but this test mutates the generator and rebuilds the tree-built `mint` between controls. Unset the override.' >&2
+  exit 2
+fi
+MINT="$mint"
 CONTROL="$ROOT/scripts/control_replica_facade.py"
 
 

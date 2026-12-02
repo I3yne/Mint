@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/arena"
@@ -13,7 +14,6 @@ p=Path(sys.argv[1]); root=Path(sys.argv[2])
 p.write_text(p.read_text().replace('../../tools/luau-lsp',__import__('shutil').which('luau-lsp')).replace('../../spikes/analyze/globalTypes.d.luau',str(root/'spikes/analyze/globalTypes.d.luau')))
 PY
 cargo build -q -p mint-cli
-mint="$CARGO_TARGET_DIR/debug/mint"
 for mode in debug release; do
   sed -i '/^mode = /d' "$tmp/arena/mint.config"
   printf '\nmode = %s\n' "$mode" >> "$tmp/arena/mint.config"

@@ -3,9 +3,9 @@
 # Not part of the gate: the numbers vary with the machine.
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 bytes() { find "$1" -name '*.luau' -print0 | xargs -0 cat | wc -c; }
 for name in loaded idle release; do
   mkdir "$tmp/$name"; cp -R "$ROOT/tests/fixtures/r9-errors/." "$tmp/$name/"; rm -rf "$tmp/$name/out" "$tmp/$name/.mint"

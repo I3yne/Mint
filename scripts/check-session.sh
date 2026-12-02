@@ -27,6 +27,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 # Each mutation is asserted to apply (a no-op replacement would otherwise pass) and the
 # runtime file is restored by a trap.
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 LUNE="$(command -v lune)"
 EXAMPLE="$ROOT/examples/combat"
@@ -146,7 +147,7 @@ cmp -s "$REPL" "$backup" || { echo "FAIL: runtime file not restored" >&2; exit 1
 
 echo "[6/9] release: the same harness on a release build passes with release rules"
 rel=$(fresh_copy release)
-MINT_BIN="${MINT_BIN:-$CARGO_TARGET_DIR/debug/mint}"
+MINT_BIN="$mint"
 "$MINT_BIN" build "$rel" --mode release >/dev/null 2>&1 || {
     echo "FAIL: could not build a release copy with $MINT_BIN" >&2; exit 1; }
 grep -q 'mode = "release"' "$rel/out/shared/MintBuildInfo.luau" || {

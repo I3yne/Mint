@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target} CARGO_BUILD_JOBS=1
@@ -8,12 +9,12 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -R tests/fixtures/r3-singleton/. "$tmp/"
 cargo build -q -j1 -p mint-cli
 for mode in debug release; do
-  "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --target lune --mode "$mode" >/dev/null
+  "$mint" build "$tmp" --target lune --mode "$mode" >/dev/null
   while IFS= read -r -d '' expected; do
     rel=${expected#"$tmp/golden/$mode/"}
     cmp "$expected" "$tmp/out/$rel"
   done < <(find "$tmp/golden/$mode" -type f -name '*.luau' -print0)
-  python3 - "$tmp" "$CARGO_TARGET_DIR/debug/mint" <<'PY_MAP'
+  python3 - "$tmp" "$mint" <<'PY_MAP'
 from pathlib import Path
 import subprocess, sys
 root, mint = Path(sys.argv[1]), sys.argv[2]
@@ -67,7 +68,7 @@ PY_GOLDEN
   fi
   echo "$mode singleton own/cross/explicit/System mark mutations detected"
   sed -i 's/bootstrap = false/bootstrap = true/' "$tmp/mint.config"
-  "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --target lune --mode "$mode" >/dev/null
+  "$mint" build "$tmp" --target lune --mode "$mode" >/dev/null
   MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_BOOTSTRAP=1 lune run tests/runtime/replication.test.luau >"$tmp/bootstrap.log" 2>&1 || { cat "$tmp/bootstrap.log"; exit 1; }
   if MINT_SINGLETON_PROJECT="$tmp" MINT_SINGLETON_MODE="$mode" MINT_SINGLETON_BOOTSTRAP=1 MINT_SINGLETON_MUTATION=bootstrap-order lune run tests/runtime/replication.test.luau >"$tmp/control.log" 2>&1; then
     echo "$mode bootstrap order mutation unexpectedly passed" >&2; exit 1
@@ -76,7 +77,7 @@ PY_GOLDEN
   echo "$mode real bootstrap Startup ordering and mutation control pass"
   sed -i 's/bootstrap = true/bootstrap = false/' "$tmp/mint.config"
   # Analyze the real Roblox-target output with its Rojo sourcemap.
-  "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --mode "$mode" >/dev/null
+  "$mint" build "$tmp" --mode "$mode" >/dev/null
   rojo sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null
   for solver in true false; do
     status=0

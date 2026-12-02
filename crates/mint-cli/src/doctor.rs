@@ -28,6 +28,18 @@ pub fn run(root: &Path) -> Result<(), String> {
     if let Err(e) = mint_core::rojo::RojoMap::load(&root.join(&config.project)) {
         errors.push(e.to_string());
     }
+    // The same gap the build reports as MINT0602, for the folders Wally
+    // creates: one line, never an error (doctor's exit-code contract is
+    // unchanged) and never a silent rewrite of the user's Rojo project.
+    let wally_gaps =
+        mint_core::packages::wally::unmapped_folders(&root, &root.join(&config.project));
+    if !wally_gaps.is_empty() {
+        let folders: Vec<&str> = wally_gaps.iter().map(|gap| gap.folder).collect();
+        println!(
+            "note: the configured Rojo project does not map the Wally folders on disk ({}); run `mint packages sync` to be offered the fix",
+            folders.join(", ")
+        );
+    }
     if !root.join(&config.definitions).is_file() {
         errors.push(format!(
             "definitions file does not exist: {}",

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -R tests/fixtures/slice/. "$tmp/"
 cargo build -q -j2 -p mint-cli
-"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp"
+"$mint" build "$tmp"
 cmp tests/fixtures/slice/Warrior.golden.luau "$tmp/out/shared/Warrior.luau"
 rojo sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null
 cat >"$tmp/private-check.luau" <<'EOF'
@@ -35,10 +36,10 @@ for gap in crates/mint-core/tests/fixtures/parser-gaps/*.luau; do
   if (( status > 1 )); then cat "$tmp/gap.log" >&2; exit "$status"; fi
   if grep -q 'SyntaxError:' "$tmp/gap.log"; then cat "$tmp/gap.log" >&2; echo "Analyzer rejected known-gap fixture: $gap" >&2; exit 1; fi
 done
-"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp" --target lune >/dev/null
+"$mint" build "$tmp" --target lune >/dev/null
 lune run "$tmp/run.luau"
 cp -R tests/fixtures/inheritance "$tmp/inheritance"
-"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp/inheritance" --target lune
+"$mint" build "$tmp/inheritance" --target lune
 for name in Base Child; do
   cmp "tests/fixtures/inheritance/$name.golden.luau" "$tmp/inheritance/out/shared/$name.luau"
 done
@@ -49,7 +50,7 @@ for solver in true false; do
 done
 lune run "$tmp/inheritance/run.luau"
 cp -R tests/fixtures/inference "$tmp/inference"
-"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp/inference"
+"$mint" build "$tmp/inference"
 cmp tests/fixtures/inference/Shapes.golden.luau "$tmp/inference/out/shared/Shapes.luau"
 rojo sourcemap "$tmp/inference/default.project.json" -o "$tmp/inference/map.json" >/dev/null
 for solver in true false; do
@@ -58,7 +59,7 @@ for solver in true false; do
   if grep -Eq ':[0-9]+\.[0-9]+(-[0-9]+\.[0-9]+)?: ' "$report"; then cat "$report" >&2; echo 'Inference analyzer diagnostics.' >&2; exit 1; fi
 done
 cp -R tests/fixtures/shapes "$tmp/shapes"
-"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp/shapes" --target lune
+"$mint" build "$tmp/shapes" --target lune
 for expected in tests/fixtures/shapes/golden/*.luau; do
   cmp "$expected" "$tmp/shapes/out/shared/$(basename "$expected")"
 done
@@ -69,7 +70,7 @@ for solver in true false; do
 done
 lune run "$tmp/shapes/run.luau"
 cp -R tests/fixtures/class-inference "$tmp/class-inference"
-"${CARGO_TARGET_DIR:-target}/debug/mint" build "$tmp/class-inference" --target lune
+"$mint" build "$tmp/class-inference" --target lune
 for expected in tests/fixtures/class-inference/golden/*.luau; do
   cmp "$expected" "$tmp/class-inference/out/shared/$(basename "$expected")"
 done

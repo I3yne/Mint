@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/arena" "$tmp/combat/studio"
 cp examples/arena/{mint.config,default.project.json,studio.project.json} "$tmp/arena/"
@@ -8,8 +9,8 @@ cp -R examples/arena/{src,studio} "$tmp/arena/"
 cp -R examples/combat/studio/shared "$tmp/combat/studio/"
 cargo build -q -p mint-cli
 for mode in debug release; do
- "$CARGO_TARGET_DIR/debug/mint" build "$tmp/arena" --mode "$mode" >/dev/null
- "$CARGO_TARGET_DIR/debug/mint" map "$tmp/arena/out/server/ProbeMixin.luau:14:5" >"$tmp/map-result"
+ "$mint" build "$tmp/arena" --mode "$mode" >/dev/null
+ "$mint" map "$tmp/arena/out/server/ProbeMixin.luau:14:5" >"$tmp/map-result"
  grep -F '/src/ProbeMixin.mint:14:5' "$tmp/map-result" >/dev/null || { cat "$tmp/map-result" >&2; exit 1; }
  rojo build "$tmp/arena/studio.project.json" -o "$tmp/studio.rbxlx" >/dev/null
  rojo sourcemap "$tmp/arena/studio.project.json" --absolute -o "$tmp/arena/map.json" >/dev/null

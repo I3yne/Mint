@@ -224,6 +224,56 @@ fn list_dev_dependency_is_marked() {
     assert!(stdout.contains("dev-dependency"), "{stdout}");
 }
 
+const UNMAPPED_PROJECT: &str = "{\"name\":\"t\",\"tree\":{\"$className\":\"DataModel\",\"ReplicatedStorage\":{\"MintShared\":{\"$path\":\"out/shared\"}}}}\n";
+const MAPPED_PROJECT: &str = "{\"name\":\"t\",\"tree\":{\"$className\":\"DataModel\",\"ReplicatedStorage\":{\"MintShared\":{\"$path\":\"out/shared\"},\"Packages\":{\"$path\":\"Packages\"},\"DevPackages\":{\"$path\":\"DevPackages\"}},\"ServerScriptService\":{\"MintServer\":{\"$path\":\"out/server\"},\"ServerPackages\":{\"$path\":\"ServerPackages\"}}}}\n";
+
+#[test]
+fn list_reports_the_unmapped_wally_folders_with_the_exact_snippet() {
+    let project = Project::new("list-wally-gap").wally(
+        PROMISE_DEP,
+        "TestHelper = \"example/testhelper@0.3.0\"\n",
+        FASTSPAWN_DEP,
+    );
+    project.write("default.project.json", UNMAPPED_PROJECT);
+    let output = project.run(&["packages"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    for folder in ["Packages", "ServerPackages", "DevPackages"] {
+        assert!(
+            stdout.contains(&format!("does not map the {folder} folder on disk")),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("\"{folder}\": {{ \"$path\": \"{folder}\" }}")),
+            "{stdout}"
+        );
+    }
+    assert!(stdout.contains("ReplicatedStorage"), "{stdout}");
+    assert!(stdout.contains("ServerScriptService"), "{stdout}");
+    assert!(stdout.contains("mint packages sync"), "{stdout}");
+    // The read-only list never writes the Rojo project.
+    assert_eq!(project.read("default.project.json"), UNMAPPED_PROJECT);
+}
+
+#[test]
+fn list_is_quiet_about_wally_folders_once_they_are_mapped() {
+    let project = Project::new("list-wally-gap-mapped").wally(PROMISE_DEP, "", FASTSPAWN_DEP);
+    project.write("default.project.json", MAPPED_PROJECT);
+    let output = project.run(&["packages"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(!stdout.contains("does not map"), "{stdout}");
+}
+
+#[test]
+fn list_without_a_default_project_file_reports_no_wally_gap() {
+    let project = Project::new("list-wally-gap-noproject").wally(PROMISE_DEP, "", "");
+    let output = project.run(&["packages"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(!stdout.contains("does not map"), "{stdout}");
+}
+
 #[test]
 fn list_with_invalid_json_exits_1_with_the_diagnostic() {
     let project = Project::new("list-invalid-json");

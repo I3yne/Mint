@@ -447,7 +447,7 @@ Generated paths cannot be mapped unambiguously into the DataModel.
 
 **Certainty:** definite. Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.
 
-**Fix:** Map shared, server, and client output paths in the configured Rojo project.
+**Fix:** Map the output paths in the configured Rojo project. If the unmapped file is under a folder Wally creates (Packages, ServerPackages, DevPackages), the help line prints the exact JSON snippet for that folder; `mint packages sync` offers to write the mapping.
 
 ```
 project = missing.project.json

@@ -7,12 +7,15 @@
 //!
 //! Layout: [`mapping`] (the file: model, strict reader, writer), [`toml`]
 //! (the strict `wally.toml` reader), [`source`] (the manager boundary),
-//! [`sync`] (the pure engine behind `mint packages sync`).
+//! [`sync`] (the pure engine behind `mint packages sync`), [`wally`]
+//! (the Wally-folder ⇄ Rojo mapping gap; shared by the build diagnostic,
+//! `mint doctor` and the read-only `mint packages` list).
 
 pub mod mapping;
 pub mod source;
 pub mod sync;
 pub mod toml;
+pub mod wally;
 
 pub use mapping::{
     ClassNameSite, EntrySource, MANUAL_SOURCE, MAPPING_FILE_NAME, Mapping, PackageEntry, Realm,

@@ -7,11 +7,11 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 # loaders and the runtime meet a real build, so it is checked from a copy: the
 # build writes into `out/`, and a test must not dirty the working tree.
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -R "$ROOT/examples/shop/." "$tmp/"
 rm -rf "$tmp/out" "$tmp/.mint"
-mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 
 # The example ships with paths relative to its own location so `mint check`
 # works in the repo. The copy lives elsewhere, so point it at the toolchain.

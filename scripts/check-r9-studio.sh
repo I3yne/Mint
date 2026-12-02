@@ -6,12 +6,12 @@
 # with three controls. None of this is a Studio run.
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/explain"
 cp examples/explain/{mint.config,default.project.json,studio.project.json} "$tmp/explain/"
 cp -R examples/explain/{src,studio} "$tmp/explain/"
 cargo build -q -p mint-cli
-mint="$CARGO_TARGET_DIR/debug/mint"
 probe="$tmp/explain/studio/ExplainProbe.server.luau"
 harness="$ROOT/tests/runtime/explain_studio_harness.luau"
 fail() { echo "check-r9-studio: $*" >&2; exit 1; }

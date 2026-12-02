@@ -5,9 +5,9 @@
 # print.
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 fail() { echo "check-r9-lints: $*" >&2; exit 1; }
 
 # A copy of the fixture with the `lint.` lines of one configuration.
