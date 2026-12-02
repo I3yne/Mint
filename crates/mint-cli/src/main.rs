@@ -262,8 +262,17 @@ fn run() -> std::result::Result<(), CliError> {
     };
     match spec.name {
         "init" => {
+            use std::io::IsTerminal;
             let root = parsed.positional(0).unwrap_or(".");
-            scaffold::init(Path::new(root)).map_err(Into::into)
+            if std::io::stdin().is_terminal() {
+                let mut input = std::io::stdin().lock();
+                let mut out = std::io::stdout().lock();
+                let mut err = std::io::stderr().lock();
+                scaffold::init_interactive(Path::new(root), &mut input, &mut out, &mut err, "wally")
+                    .map_err(Into::into)
+            } else {
+                scaffold::init(Path::new(root)).map_err(Into::into)
+            }
         }
         "check" => {
             let root = parsed.positional(0).unwrap_or(".");

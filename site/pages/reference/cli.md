@@ -46,7 +46,7 @@ exits with the usage-error code (2). For help with one command run
 Usage: mint init [directory]
 ```
 
-Creates a project in `directory` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists.
+Creates a project in `directory` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists, and asks before creating anything. In a terminal it first asks which package manager to set up (the list comes from the supported package managers) and which Wally folders to map in the fresh `default.project.json`; when Wally is chosen, `wally init` is attempted under a timeout, and a placeholder `wally.toml` is written when it cannot run. Without a terminal the classic layout is created without asking.
 
 ## mint doctor {#doctor}
 
