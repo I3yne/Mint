@@ -98,9 +98,15 @@ pub(crate) fn render_human(detections: &[Detection], os: &str) -> String {
                     ));
                     if let Some(pin) = detection.spec.pinned {
                         match &detection.version {
-                            Some(version) if tools::version_matches_pin(version, pin) => {}
+                            Some(version)
+                                if tools::version_matches_tool_pin(
+                                    detection.spec.name,
+                                    version,
+                                    pin,
+                                ) => {}
                             Some(version) => out.push_str(&format!(
-                                "    note: mint doctor expects {pin}; found {version}\n"
+                                "    note: mint doctor expects {}; found {version}\n",
+                                crate::tools::pin_expectation(detection.spec.name, pin)
                             )),
                             None => {}
                         }
@@ -244,7 +250,7 @@ mod tests {
     //! with `MINT_UPDATE_GOLDEN=1 cargo test -p mint-cli` and bump
     //! `version` — never casually.
     use super::*;
-    use crate::tools::{TOOLS, find_on_path, version_matches_pin};
+    use crate::tools::{TOOLS, find_on_path, version_matches_pin, version_matches_tool_pin};
     use std::path::PathBuf;
 
     fn synthetic() -> Vec<Detection> {
@@ -338,6 +344,50 @@ mod tests {
         ));
         assert!(!version_matches_pin("Rojo 7.7.0", "7.7.1"));
         assert!(version_matches_pin("Rojo 7.7.1", "7.7.1"));
+    }
+
+    #[test]
+    fn rojo_tolerance_is_same_major_and_second_number_within_3() {
+        // Only rojo is tolerant, same major, second number within 3 of
+        // the pin's (D192). The patch number is irrelevant there.
+        let pin = "7.7.1";
+        for accepted in [
+            "Rojo 7.4.0",
+            "7.4.99",
+            "Rojo 7.7.0",
+            "rojo 7.7",
+            "Rojo 7.10.0",
+            "rojo 7.10.99",
+        ] {
+            assert!(
+                version_matches_tool_pin("rojo", accepted, pin),
+                "{accepted}"
+            );
+        }
+        for rejected in [
+            "Rojo 7.3.0",
+            "rojo 7.11.0",
+            "Rojo 6.7.0",
+            "rojo 8.7.0",
+            "Rojo 7",
+            "garbage",
+        ] {
+            assert!(
+                !version_matches_tool_pin("rojo", rejected, pin),
+                "{rejected}"
+            );
+        }
+        // The first dotted numeric token decides: a dev/build suffix
+        // after a valid version does not change the verdict.
+        assert!(version_matches_tool_pin(
+            "rojo",
+            "Rojo 7.7.0-dev-build-xyz",
+            pin
+        ));
+        // luau-lsp and everything else stay exact.
+        assert!(version_matches_tool_pin("luau-lsp", "1.70.1", "1.70.1"));
+        assert!(!version_matches_tool_pin("luau-lsp", "1.71.0", "1.70.1"));
+        assert!(!version_matches_tool_pin("luau-lsp", "1.73.0", "1.70.1"));
     }
 
     #[test]

@@ -157,11 +157,23 @@ fn every_tool_found_prints_the_all_done_line() {
 #[test]
 fn required_tool_version_mismatch_is_reported_but_exits_0() {
     let dir = Temp::new("pin-mismatch");
-    let bin = fake_bin(&dir, &[("luau-lsp", "1.70.1"), ("rojo", "7.7.0")]);
+    let bin = fake_bin(&dir, &[("luau-lsp", "1.70.1"), ("rojo", "7.3.0")]);
     let output = mint_with_path(&["setup"], dir.path(), &bin);
     let stdout = text(&output.stdout);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     assert!(stdout.contains("mint doctor expects 7.7.1"), "{stdout}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rojo_build_inside_the_tolerance_window_is_not_reported() {
+    // Same major, second number within 3 of the pin's: no note (D192).
+    let dir = Temp::new("pin-tolerance");
+    let bin = fake_bin(&dir, &[("luau-lsp", "1.70.1"), ("rojo", "7.7.0")]);
+    let output = mint_with_path(&["setup"], dir.path(), &bin);
+    let stdout = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert!(!stdout.contains("mint doctor expects"), "{stdout}");
 }
 
 #[cfg(unix)]

@@ -65,10 +65,11 @@ pub fn run(root: &Path) -> Result<(), String> {
             crate::tools::Status::Found => {
                 let version = detection.version.as_deref().unwrap_or_default().to_owned();
                 println!("{}: {version}", detection.spec.name);
-                if !crate::tools::version_matches_pin(&version, pin) {
+                if !crate::tools::version_matches_tool_pin(detection.spec.name, &version, pin) {
                     errors.push(format!(
-                        "{} expected {pin}, found {version}",
-                        detection.spec.name
+                        "{} expected {}, found {version}",
+                        detection.spec.name,
+                        crate::tools::pin_expectation(detection.spec.name, pin),
                     ));
                 }
             }

@@ -2658,3 +2658,7 @@ Verification this session: `cargo test -p mint-cli --bin mint rojo_edit` (22 tes
 | PR #3 title and body | not updated | — | `gh pr edit` fails on a GraphQL projectCards deprecation; REST attempt pending |
 
 Notes: "done" means landed on this branch with a green local full gate; it does not mean CI ran. CI for the only post-`ea2284f` run that reported (00594c4) failed on `Rust (windows-latest)`; the fixture-scratch fix (create-based uniqueness) is in ce576cc, and no CI result exists yet for 004d538…f3547d6.
+
+## Round 13 follow-up: Rojo pin tolerance for `mint doctor` and `mint setup` (2026-12-02)
+
+What landed (D192): for `rojo` only, `mint doctor` and `mint setup` accept the same major with the second number within 3 of the pin's (`7.7.1` accepts `7.4.x` through `7.10.x`; the patch number does not matter; the first dotted numeric token decides, so a build suffix does not change the verdict). `luau-lsp` stays exact. One shared function (`version_matches_tool_pin` in `tools.rs`) backs both commands; the setup note and the doctor error name the window instead of implying strict equality; the pin expectation text is shared (`pin_expectation`). Tests: unit boundaries and rejects in `setup.rs` (`rojo_tolerance_is_same_major_and_second_number_within_3`), the doctor end-to-end (`vertical_slice.rs`: 7.7.0 accepted, 7.3.0 fails the pin), the setup fake-tool tests (7.3.0 prints the note, 7.7.0 prints none). `site/data/reference.json` prose for `doctor` and `setup` states the window; the CLI reference is regenerated.

@@ -422,3 +422,52 @@ pub(crate) fn version_matches_pin(version: &str, pin: &str) -> bool {
         .split(|c: char| !(c.is_ascii_digit() || c == '.'))
         .any(|part| part == pin)
 }
+
+/// The `(major, minor)` of the first dotted numeric token in `text`
+/// (`"Rojo 7.7.0"` → `(7, 7)`). A token longer than `major.minor.patch`
+/// or with a non-numeric component is not a version. No version tokens at
+/// all → `None`.
+fn major_minor(text: &str) -> Option<(u64, u64)> {
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .find_map(|part| {
+            let numbers: Vec<&str> = part.split('.').collect();
+            if numbers.len() < 2 || numbers.len() > 3 {
+                return None;
+            }
+            if numbers.iter().any(|number| {
+                number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit())
+            }) {
+                return None;
+            }
+            Some((numbers[0].parse().ok()?, numbers[1].parse().ok()?))
+        })
+}
+
+/// `true` when `version` satisfies a pinned tool. `luau-lsp` must match
+/// exactly; for `rojo` only, the same major with the second number within
+/// 3 of the pin's second number satisfies (D192) — the patch number is
+/// irrelevant to Rojo's compatibility, and a strict equality refused the
+/// 7.7.0 that `tools/` carries while pinning 7.7.1. Every other tool is
+/// exact, like `version_matches_pin`.
+/// The expectation text shared by `mint doctor` (error) and `mint setup`
+/// (note): for rojo only, the tolerance window is named so the message
+/// does not imply strict equality; everything else names the pin.
+pub(crate) fn pin_expectation(tool: &str, pin: &str) -> String {
+    if tool == "rojo" {
+        format!("{pin} (same major, second number within 3)")
+    } else {
+        pin.to_owned()
+    }
+}
+
+pub(crate) fn version_matches_tool_pin(tool: &str, version: &str, pin: &str) -> bool {
+    if tool != "rojo" {
+        return version_matches_pin(version, pin);
+    }
+    match (major_minor(version), major_minor(pin)) {
+        (Some((found_major, found_minor)), Some((pin_major, pin_minor))) => {
+            found_major == pin_major && found_minor.abs_diff(pin_minor) <= 3
+        }
+        _ => false,
+    }
+}
