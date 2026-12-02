@@ -1,7 +1,7 @@
 # Round 13 — package support (Wally first, replaceable) and the read-only tool check (`mint setup`)
 
 **Branch:** `arena/4281b7ae-mint` (new branch from the latest `main`; new PR at the end; do not touch `main`; never merge — the owner re-runs the gate on their machine and merges with a merge commit).
-**Resume point:** M6 done; the full gate passed locally on the final tree; CI for the M6 head is the last record (see the closeout). Next: nothing; round closed for the agent, merge is the owner.
+**Resume point:** the round is complete. Full gate green on the M6 tree; CI green (5/5) on `5afabe6`, the final head. PR #3 stays open; merge is the owner.
 
 Plan: `docs/MINT_ROUND13_PLAN.md` (on branch from `main` @ `fee3a3c` "Add Round 13 plan"). Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` §0, `docs/MINT_ROUND3_PLAN.md` §0.2. Code round: Round 11 characterization tests are the compatibility guard; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test; any other Windows failure is new.
 
@@ -45,7 +45,7 @@ M6 items landed:
 - **D180 extended, minimally**: the per-command exit-code sentence now lists `packages` 0/1/2, `packages sync` 0/1/2, `setup` 0/1/2 (`1` = findings). The table itself (0/1/2/3) is unchanged; D185/D186 carry the details.
 - **PROGRESS/DECISIONS complete**: D185 (M4), D186 (M5); D180 noted; this closeout.
 
-**CI history of this branch (in order)**: `b40a19f` 5/5 green → M4 (`1f1a5ee`, cancelled by a superseding push; its Rust jobs showed the rustfmt failure) → `b02a278` (Docs site green; Rust jobs failed on `Format` only) → M5 (`0ef5283` + fmt follow-up `493e664`; Docs site and Catalog/Zed green; Rust jobs failed on `Clippy` only — fixed in this commit) → this head. Windows `packages_cli`/TMPDIR cause stays unproven as reported (test-side only, labelled).
+**CI history of this branch (in order)**: `b40a19f` 5/5 green → M4 (`1f1a5ee`, cancelled by a superseding push; its Rust jobs showed the rustfmt failure) → `b02a278` (Docs site green; Rust jobs failed on `Format` only) → M5 (`0ef5283` + fmt follow-up `493e664`; Docs site and Catalog/Zed green; Rust jobs failed on `Clippy` only) → M6 (`e399e00`: Docs site, Catalog/extension, Zed extension green; ubuntu Clippy green; windows-latest failed on `Clippy` only — a dead-code binding in the cfg(unix)-only fake-PATH test helper, found by inspection because the job log is unreachable from the sandbox; fixed in `5afabe6`) → `5afabe6`: **all five jobs green** (Rust ubuntu and windows, Docs site, Catalog and extension, Zed extension). The full gate (`bash scripts/check-all.sh`) passed in this sandbox on the M6 tree before the `5afabe6` change, which is a no-op on unix; Clippy and the two affected test suites were re-run green after it. Windows `packages_cli`/TMPDIR cause stays unproven as reported (test-side only, labelled); the accepted red job note no longer applies to any current failure — everything currently red was fixed and is green.
 
 ## Round 13 — closeout (2026-12-02)
 
