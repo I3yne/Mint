@@ -5,6 +5,7 @@ mod doctor;
 mod explain;
 mod lints;
 mod lsp;
+mod packages;
 mod scaffold;
 mod watch;
 use mint_core::{build, config::Side, skeleton};
@@ -186,7 +187,23 @@ fn run_help(args: &[String]) -> std::result::Result<(), CliError> {
             }
             None => Err(CliError::from(cli::unknown_command(name))),
         },
-        [_, extra, ..] => Err(help_error(format!(
+        // Two-word commands have their own table entries (`packages sync`);
+        // the joined name is looked up as-is. A known command followed by a
+        // stray word is still an "unexpected argument" error, not an unknown
+        // command.
+        [first, second] => match cli::spec(&format!("{first} {second}")) {
+            Some(spec) => {
+                print!("{}", cli::command_help(spec));
+                Ok(())
+            }
+            None if cli::spec(first).is_some() => Err(help_error(format!(
+                "unexpected argument `{second}` for `mint help`"
+            ))),
+            None => Err(CliError::from(cli::unknown_command(&format!(
+                "{first} {second}"
+            )))),
+        },
+        [_, _, extra, ..] => Err(help_error(format!(
             "unexpected argument `{extra}` for `mint help`"
         ))),
     }
@@ -211,6 +228,20 @@ fn run() -> std::result::Result<(), CliError> {
                 return Ok(());
             }
             "help" => return run_help(&args[1..]),
+            // `mint packages sync` is a two-word command of its own table
+            // entry; `mint packages` is the list. The word `sync` after
+            // `packages` is the subcommand; a project directory literally
+            // named `sync` is reachable as `mint packages ./sync`.
+            "packages" if args.get(1).map(String::as_str) == Some("sync") => {
+                match cli::spec("packages sync") {
+                    Some(spec) => (spec, &args[2..]),
+                    None => return Err(CliError::usage()),
+                }
+            }
+            "packages" => match cli::spec("packages") {
+                Some(spec) => (spec, &args[1..]),
+                None => return Err(CliError::usage()),
+            },
             _ => match cli::spec(first) {
                 Some(spec) => (spec, &args[1..]),
                 None => return Err(CliError::from(cli::unknown_command(first))),
@@ -272,6 +303,28 @@ fn run() -> std::result::Result<(), CliError> {
             let root = parsed.positional(0).unwrap_or(".");
             let json_format = parsed.flag_value("--message-format") == Some("json");
             lints::run(Path::new(root), json_format).map_err(CliError::diagnostic)
+        }
+        "packages" => {
+            let root = parsed.positional(0).unwrap_or(".");
+            packages::run_list(Path::new(root)).map_err(|message| {
+                if message.is_empty() {
+                    CliError::diagnostic(message)
+                } else {
+                    message.into()
+                }
+            })
+        }
+        "packages sync" => {
+            let root = parsed.positional(0).unwrap_or(".");
+            let check_only = parsed.has_flag("--check");
+            let remove_stale = parsed.has_flag("--remove-stale");
+            packages::run_sync(Path::new(root), check_only, remove_stale).map_err(|message| {
+                if message.is_empty() {
+                    CliError::diagnostic(message)
+                } else {
+                    message.into()
+                }
+            })
         }
         "lsp" => match lsp::run() {
             0 => Ok(()),

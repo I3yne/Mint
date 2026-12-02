@@ -191,6 +191,63 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        name: "packages",
+        group: "Project",
+        summary: "list the packages in mint-packages.json",
+        usage: "mint packages [project-directory]",
+        arguments: &[ArgSpec {
+            name: "[project-directory]",
+            description: "the project root; default: the current directory",
+        }],
+        options: &[],
+        examples: &["mint packages", "mint packages my-game"],
+        exit_codes: &[
+            (0, "the mapping file is valid, or absent (nothing to list)"),
+            (
+                1,
+                "the mapping file has problems; they were printed",
+            ),
+            (2, USAGE),
+            (3, INTERNAL),
+        ],
+    },
+    CommandSpec {
+        name: "packages sync",
+        group: "Project",
+        summary: "write mint-packages.json from the manager",
+        usage: "mint packages sync [project-directory] [--check] [--remove-stale]",
+        arguments: &[ArgSpec {
+            name: "[project-directory]",
+            description: "the project root; default: the current directory",
+        }],
+        options: &[
+            OptionSpec {
+                flag: "--check",
+                value: None,
+                description: "print what would change; write nothing; exit 1 if behind",
+            },
+            OptionSpec {
+                flag: "--remove-stale",
+                value: None,
+                description: "remove entries whose source dependency is gone",
+            },
+        ],
+        examples: &[
+            "mint packages sync",
+            "mint packages sync --check",
+            "mint packages sync --remove-stale",
+        ],
+        exit_codes: &[
+            (0, "the mapping file is up to date (or was updated)"),
+            (
+                1,
+                "the file is behind (--check), has problems, or holds a conflict",
+            ),
+            (2, USAGE),
+            (3, INTERNAL),
+        ],
+    },
+    CommandSpec {
         name: "lints",
         group: "Understand",
         summary: "list the lints and their levels",

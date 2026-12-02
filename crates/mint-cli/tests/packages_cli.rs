@@ -1,0 +1,499 @@
+//! Round 13, M4: `mint packages` and `mint packages sync`, run against the
+//! real binary in temporary directories. Nothing here runs in the repository
+//! or in the home directory. The fixtures are hand-made; the Wally manifest
+//! format is the one recorded in `tests/fixtures/packages/wally.toml` (from
+//! the Wally documentation, see `docs/PACKAGES_SPIKE.md`).
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+fn workspace() -> PathBuf {
+    mint_core::paths::canonical(&std::env::temp_dir())
+        .expect("temp dir")
+        .join(format!(
+            "mint-packages-cli-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+}
+
+struct Temp(PathBuf);
+impl Temp {
+    fn new(name: &str) -> Self {
+        let root = workspace().join(name);
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).expect("create temp dir");
+        Temp(root)
+    }
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn mint(args: &[&str], cwd: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(args)
+        .current_dir(cwd)
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run mint")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace("\r\n", "\n")
+}
+
+/// A project directory with a `mint.config`; optionally a Wally manifest and
+/// the link files Wally would produce for its dependencies.
+struct Project {
+    dir: Temp,
+}
+impl Project {
+    fn new(name: &str) -> Self {
+        let dir = Temp::new(name);
+        fs::write(dir.path().join("mint.config"), "mode = debug\n").expect("mint.config");
+        Project { dir }
+    }
+    fn wally(mut self, deps: &str, dev_deps: &str, server_deps: &str) -> Self {
+        let mut manifest =
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n"
+                .to_owned();
+        if !deps.is_empty() {
+            manifest.push_str("\n[dependencies]\n");
+            manifest.push_str(deps);
+        }
+        if !server_deps.is_empty() {
+            manifest.push_str("\n[server-dependencies]\n");
+            manifest.push_str(server_deps);
+        }
+        if !dev_deps.is_empty() {
+            manifest.push_str("\n[dev-dependencies]\n");
+            manifest.push_str(dev_deps);
+        }
+        fs::write(self.dir.path().join("wally.toml"), manifest).expect("wally.toml");
+        // The link files Wally install would produce; the mapping reader
+        // checks that every `$path` exists.
+        let link = |realm: &str, alias: &str| {
+            fs::create_dir_all(self.dir.path().join(realm)).expect("realm folder");
+            fs::write(
+                self.dir.path().join(realm).join(format!("{alias}.lua")),
+                "return require(\"link\")\n",
+            )
+            .expect("link file");
+        };
+        for line in deps.lines().chain(server_deps.lines()).chain(dev_deps.lines()) {
+            let alias = line.split('=').next().unwrap_or("").trim().to_owned();
+            if alias.is_empty() {
+                continue;
+            }
+            if dev_deps.lines().any(|l| l.trim_start().starts_with(&alias)) {
+                link("DevPackages", &alias);
+            } else if server_deps.lines().any(|l| l.trim_start().starts_with(&alias)) {
+                link("ServerPackages", &alias);
+            } else {
+                link("Packages", &alias);
+            }
+        }
+        self
+    }
+    fn write(&self, rel: &str, text: &str) {
+        let path = self.dir.path().join(rel);
+        fs::create_dir_all(path.parent().expect("parent")).expect("create parent");
+        fs::write(path, text).expect("write file");
+    }
+    fn read(&self, rel: &str) -> String {
+        fs::read_to_string(self.dir.path().join(rel)).expect("read file")
+    }
+    fn exists(&self, rel: &str) -> bool {
+        self.dir.path().join(rel).exists()
+    }
+    fn run(&self, args: &[&str]) -> Output {
+        mint(args, self.dir.path())
+    }
+}
+
+const PROMISE_DEP: &str = "Promise = \"evaera/promise@2.0.1\"\n";
+const FASTSPAWN_DEP: &str = "FastSpawn = \"example/fastspawn@1.2.0\"\n";
+
+#[test]
+fn two_word_sync_help_is_the_sync_help_every_way_in() {
+    let dir = Temp::new("help-forms");
+    let via_help = mint(&["help", "packages", "sync"], dir.path());
+    let via_two_arg_flag = mint(&["packages", "sync", "--help"], dir.path());
+    let via_one_arg_flag = mint(&["packages sync", "--help"], dir.path());
+    for output in [&via_help, &via_two_arg_flag, &via_one_arg_flag] {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let stdout = text(&output.stdout);
+        assert!(stdout.contains("Usage: mint packages sync"), "{stdout}");
+        assert!(stdout.contains("--check"), "{stdout}");
+        assert!(stdout.contains("--remove-stale"), "{stdout}");
+    }
+    assert_eq!(
+        text(&via_help.stdout),
+        text(&via_two_arg_flag.stdout),
+        "the two invocations print the same help"
+    );
+}
+
+#[test]
+fn the_overview_lists_both_packages_commands() {
+    let dir = Temp::new("overview");
+    let output = mint(&["--help"], dir.path());
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("packages [project-directory]"), "{stdout}");
+    assert!(stdout.contains("packages sync [project-directory]"), "{stdout}");
+    for line in stdout.lines() {
+        assert!(line.chars().count() <= 80, "over 80 columns: {line:?}");
+    }
+}
+
+#[test]
+fn a_project_directory_named_sync_is_reachable_after_packages() {
+    // `sync` after `packages` is the subcommand, never a directory name;
+    // a literal directory is reachable as `mint packages ./sync`.
+    let dir = Temp::new("named-sync");
+    fs::create_dir_all(dir.path().join("sync")).expect("mkdir sync");
+    fs::write(dir.path().join("sync").join("mint.config"), "mode = debug\n").expect("mint.config");
+    let output = mint(&["packages", "./sync"], dir.path());
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+}
+
+#[test]
+fn list_with_no_mapping_file_says_so_and_exits_0() {
+    let project = Project::new("list-absent");
+    let output = project.run(&["packages"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("no mint-packages.json"), "{stdout}");
+    assert!(stdout.contains("mint packages sync"), "{stdout}");
+}
+
+#[test]
+fn list_prints_the_entries_with_realm_and_source() {
+    let project = Project::new("list-valid").wally(PROMISE_DEP, "", FASTSPAWN_DEP);
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let output = project.run(&["packages"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("mint-packages.json — 2 package(s)"), "{stdout}");
+    assert!(stdout.contains("Promise"), "{stdout}");
+    assert!(stdout.contains("Packages/Promise.lua"), "{stdout}");
+    assert!(stdout.contains("shared"), "{stdout}");
+    assert!(stdout.contains("wally (from Promise)"), "{stdout}");
+    assert!(stdout.contains("server"), "{stdout}");
+    assert!(stdout.contains("FastSpawn"), "{stdout}");
+    assert_eq!(text(&output.stderr), "");
+}
+
+#[test]
+fn list_dev_dependency_is_marked() {
+    let project = Project::new("list-dev").wally("", "TestHelper = \"example/testhelper@0.3.0\"\n", "");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let output = project.run(&["packages"]);
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("dev-dependency"), "{stdout}");
+}
+
+#[test]
+fn list_with_invalid_json_exits_1_with_the_diagnostic() {
+    let project = Project::new("list-invalid-json");
+    project.write("mint-packages.json", "{ oops\n");
+    let output = project.run(&["packages"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("MINT1601"), "{}", text(&output.stderr));
+}
+
+#[test]
+fn list_with_a_missing_path_exits_1_and_names_the_install() {
+    let project = Project::new("list-missing-path");
+    project.write(
+        "mint-packages.json",
+        "{\n  \"Promise\": {\n    \"$path\": \"Packages/Promise.lua\",\n    \"source\": \"wally\",\n    \"from\": \"Promise\"\n  }\n}\n",
+    );
+    let output = project.run(&["packages"]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = text(&output.stderr);
+    assert!(stderr.contains("MINT1602"), "{stderr}");
+    assert!(stderr.contains("note:"), "{stderr}");
+}
+
+#[test]
+fn list_with_a_service_name_alias_exits_1() {
+    let project = Project::new("list-service-alias");
+    project.write("lib/Players.luau", "return {}\n");
+    project.write(
+        "mint-packages.json",
+        "{\n  \"Players\": {\n    \"$path\": \"lib/Players.luau\",\n    \"source\": \"manual\"\n  }\n}\n",
+    );
+    let output = project.run(&["packages"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("MINT1603"), "{}", text(&output.stderr));
+}
+
+#[test]
+fn packages_in_a_directory_without_mint_config_exits_2() {
+    let dir = Temp::new("list-no-project");
+    for args in [&["packages"][..], &["packages", "sync"][..]] {
+        let output = mint(args, dir.path());
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(
+            text(&output.stderr).contains("not a Mint project"),
+            "{}",
+            text(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn sync_creates_the_mapping_and_second_run_is_up_to_date() {
+    let project = Project::new("sync-create").wally(
+        PROMISE_DEP,
+        "TestHelper = \"example/testhelper@0.3.0\"\n",
+        FASTSPAWN_DEP,
+    );
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("added Promise"), "{stdout}");
+    assert!(stdout.contains("added FastSpawn"), "{stdout}");
+    assert!(stdout.contains("added TestHelper"), "{stdout}");
+    assert!(stdout.contains("written"), "{stdout}");
+    let mapping = project.read("mint-packages.json");
+    assert!(mapping.contains("\"$path\": \"Packages/Promise.lua\""), "{mapping}");
+    assert!(mapping.contains("\"realm\": \"server\""), "{mapping}");
+    assert!(mapping.contains("\"dev\": true"), "{mapping}");
+    assert!(mapping.contains("\"from\": \"Promise\""), "{mapping}");
+    assert!(mapping.contains("\"source\": \"wally\""), "{mapping}");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stdout).contains("mint-packages.json is up to date."),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
+fn check_reports_behind_writes_nothing_and_exits_1() {
+    let project = Project::new("check-behind").wally(PROMISE_DEP, "", "");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0));
+    project.write(
+        "wally.toml",
+        "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@2.0.1\"\nNewDep = \"example/newdep@1.0.0\"\n",
+    );
+    project.write("Packages/NewDep.lua", "return require(\"link\")\n");
+    let before = project.read("mint-packages.json");
+    let output = project.run(&["packages", "sync", "--check"]);
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("no changes will be written; what sync would do:"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("added NewDep"), "{stdout}");
+    assert!(stdout.contains("is behind wally.toml"), "{stdout}");
+    assert_eq!(project.read("mint-packages.json"), before, "--check must not write");
+}
+
+#[test]
+fn check_up_to_date_exits_0() {
+    let project = Project::new("check-uptodate").wally(PROMISE_DEP, "", "");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0));
+    let output = project.run(&["packages", "sync", "--check"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stdout).contains("mint-packages.json is up to date."),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
+fn stale_entries_are_kept_then_removed_with_the_flag() {
+    let project = Project::new("stale-cycle").wally(PROMISE_DEP, "", "");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0));
+    // The manifest drops the dependency; the mapping entry stays, stale.
+    project.write(
+        "wally.toml",
+        "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n",
+    );
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("stale: Promise"), "{stdout}");
+    assert!(
+        project.read("mint-packages.json").contains("Promise"),
+        "a stale entry is kept without the flag"
+    );
+    // --check with --remove-stale reports behind and writes nothing.
+    let before = project.read("mint-packages.json");
+    let output = project.run(&["packages", "sync", "--check", "--remove-stale"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(project.read("mint-packages.json"), before, "--check must not write");
+    // the explicit flag removes it.
+    let output = project.run(&["packages", "sync", "--remove-stale"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("removed stale: Promise"));
+    assert!(!project.read("mint-packages.json").contains("Promise"));
+}
+
+#[test]
+fn manual_entries_are_never_removed() {
+    let project = Project::new("manual-kept").wally("", "", "");
+    project.write("lib/Greeter.luau", "return {}\n");
+    project.write(
+        "mint-packages.json",
+        "{\n  \"Greeter\": {\n    \"$path\": \"lib/Greeter.luau\",\n    \"source\": \"manual\"\n  }\n}\n",
+    );
+    let output = project.run(&["packages", "sync", "--remove-stale"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(project.read("mint-packages.json").contains("Greeter"));
+}
+
+#[test]
+fn a_developer_rename_is_kept_and_never_re_added() {
+    let project = Project::new("rename-kept").wally(PROMISE_DEP, "", "");
+    project.write(
+        "mint-packages.json",
+        "{\n  \"MyPromise\": {\n    \"$path\": \"Packages/Promise.lua\",\n    \"from\": \"Promise\",\n    \"realm\": \"shared\",\n    \"source\": \"wally\"\n  }\n}\n",
+    );
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("kept MyPromise (renamed by you)"), "{stdout}");
+    let mapping = project.read("mint-packages.json");
+    assert!(mapping.contains("MyPromise"), "{mapping}");
+    assert!(!mapping.contains("\"Promise\":"), "{mapping}");
+}
+
+#[test]
+fn a_developer_path_edit_is_kept() {
+    let project = Project::new("edit-kept").wally(PROMISE_DEP, "", "");
+    project.write("lib/Custom.lua", "return {}\n");
+    project.write(
+        "mint-packages.json",
+        "{\n  \"Promise\": {\n    \"$path\": \"lib/Custom.lua\",\n    \"from\": \"Promise\",\n    \"realm\": \"shared\",\n    \"source\": \"wally\"\n  }\n}\n",
+    );
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stdout).contains("kept Promise (path overridden by you)"),
+        "{}",
+        text(&output.stdout)
+    );
+    assert!(project.read("mint-packages.json").contains("lib/Custom.lua"));
+}
+
+#[test]
+fn a_manual_entry_at_the_desired_alias_is_never_clobbered() {
+    let project = Project::new("conflict-manual").wally(PROMISE_DEP, "", FASTSPAWN_DEP);
+    project.write("lib/MyPromise.luau", "return {}\n");
+    project.write(
+        "mint-packages.json",
+        "{\n  \"Promise\": {\n    \"$path\": \"lib/MyPromise.luau\",\n    \"source\": \"manual\"\n  }\n}\n",
+    );
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("conflict: Promise"), "{stdout}");
+    assert!(stdout.contains("added FastSpawn"), "{stdout}");
+    let mapping = project.read("mint-packages.json");
+    assert!(mapping.contains("lib/MyPromise.luau"), "{mapping}");
+    assert!(mapping.contains("FastSpawn"), "{mapping}");
+    assert!(
+        text(&output.stdout).contains("nothing was overwritten"),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
+#[test]
+fn an_unparseable_mapping_file_stops_sync_and_writes_nothing() {
+    let project = Project::new("sync-invalid-mapping").wally(PROMISE_DEP, "", "");
+    project.write("mint-packages.json", "{ oops\n");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(text(&output.stderr).contains("MINT1601"), "{}", text(&output.stderr));
+    assert_eq!(project.read("mint-packages.json"), "{ oops\n", "nothing was written");
+    assert!(project.dir.path().read_dir().expect("list").all(|entry| {
+        !entry
+            .expect("entry")
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".mint-packages.json.tmp-")
+    }));
+}
+
+#[test]
+fn an_unreadable_manifest_stops_sync_and_writes_nothing() {
+    let project = Project::new("sync-invalid-toml");
+    project.write("wally.toml", "[package\nname = 3\n");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(text(&output.stdout), "", "stdout carries no sync output");
+    assert!(!project.exists("mint-packages.json"), "nothing was written");
+}
+
+#[test]
+fn removing_stale_without_a_detected_manifest_removes_nothing() {
+    let project = Project::new("no-manifest-remove").wally(PROMISE_DEP, "", "");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0));
+    fs::remove_file(project.dir.path().join("wally.toml")).expect("remove manifest");
+    let output = project.run(&["packages", "sync", "--remove-stale"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("note: --remove-stale had no manifest to check against"),
+        "{stdout}"
+    );
+    assert!(
+        project.read("mint-packages.json").contains("Promise"),
+        "nothing was removed without a manifest"
+    );
+}
+
+#[test]
+fn sync_in_a_directory_without_mint_config_exits_2() {
+    let dir = Temp::new("sync-no-project");
+    let output = mint(&["packages", "sync"], dir.path());
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("not a Mint project"));
+}
+
+#[test]
+fn sync_unknown_flag_exits_2() {
+    let project = Project::new("sync-bad-flag");
+    let output = project.run(&["packages", "sync", "--bogus"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("--bogus"));
+}
+
+#[test]
+fn sync_writes_nothing_when_there_is_nothing_to_write() {
+    // A Wally manifest with no dependencies and no mapping file: the command
+    // must not create an empty mapping file.
+    let project = Project::new("sync-nothing");
+    project.write(
+        "wally.toml",
+        "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n",
+    );
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(!project.exists("mint-packages.json"), "no empty file was created");
+}
