@@ -2,7 +2,7 @@
 //!
 //! Reads: `inputs`, `parsed`, `index`, `parents`, `remotes`, `replicated`,
 //! `config`, `plugins`, `out`, `cache`, `root`, `target_kind`,
-//! `compiler_hash`.
+//! `compiler_hash`, `mapping`.
 //! Writes: `outputs`, `maps`, `artifacts`, `warnings`, `compiled_count`,
 //! `reused_count`, the `uses_*` analysis vectors, and `manual_lifecycle`.
 //!
@@ -368,7 +368,8 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                 || uses_runtime[id]
                 || uses_signal[id]
                 || !class.header.schema.implements.is_empty()
-                || !builtin_uses[id].is_empty();
+                || !builtin_uses[id].is_empty()
+                || !class.header.packages.is_empty();
             let resolver =
                 RequireResolver::new(&ctx.root, &ctx.config, ctx.target_kind, needs_require)?;
             let require_for = |other: usize| -> Result<String> {
@@ -767,6 +768,55 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                 .map(|dep| &ctx.parsed[dep].header.schema)
                 .collect();
             let service_names: Vec<_> = ctx.index.services_from(id).collect();
+            let package_require_strings: Vec<(String, String)> = class
+                .header
+                .packages
+                .iter()
+                .map(|alias| -> Result<(String, String)> {
+                    // `validate::project` runs before this stage, so a declared
+                    // package that cannot be resolved stops the build first.
+                    let entry = ctx
+                        .mapping
+                        .as_ref()
+                        .and_then(|mapping| mapping.entries.get(alias))
+                        .invariant("every declared package resolved before emission");
+                    let require = resolver.require(
+                        &ctx.output_path(id),
+                        &ctx.root.join(&entry.path),
+                        &class.header.schema.side,
+                        &crate::config::Side::Shared,
+                    )?;
+                    Ok((alias.clone(), require))
+                })
+                .collect::<Result<_>>()?;
+            let package_requires: Vec<crate::codegen::Import<'_>> = package_require_strings
+                .iter()
+                .map(|(alias, require)| crate::codegen::Import {
+                    name: alias,
+                    require,
+                    facade: false,
+                    replica: false,
+                })
+                .collect();
+            let package_key: Vec<_> = class
+                .header
+                .packages
+                .iter()
+                .map(|alias| {
+                    let entry = ctx
+                        .mapping
+                        .as_ref()
+                        .and_then(|mapping| mapping.entries.get(alias))
+                        .invariant("every declared package resolved before emission");
+                    serde_json::json!({
+                        "alias": alias,
+                        "path": entry.path,
+                        "realm": entry.realm.as_str(),
+                        "source": entry.source.as_str(),
+                        "dev": entry.dev,
+                    })
+                })
+                .collect();
             let import_key: Vec<_> = imports
                 .iter()
                 .map(|import| (import.name, import.require))
@@ -779,7 +829,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             let key = serde_json::to_string(&serde_json::json!({
                 "compiler": ctx.compiler_hash, "target": format!("{:?}", ctx.target_kind), "config": ctx.config, "plugins": ctx.plugins,
                 "source": source, "path": path, "dependencies": dependencies,
-                "parentRequire": require, "components": component_requires, "imports": import_key, "builtins": builtin_requires, "services": service_names, "tagClasses": tag_classes, "enums": enums,
+                "parentRequire": require, "components": component_requires, "imports": import_key, "builtins": builtin_requires, "services": service_names, "packages": package_key, "tagClasses": tag_classes, "enums": enums,
                 "usedAsParent": ctx.parents.contains(&Some(id)), "pooledDescendants": pooled_descendants[id], "poolRequire": pool_require, "objectRequire": object_require, "maidRequire": maid_require, "signalRequire": signal_require, "schedulerRequire": scheduler_require, "scheduleRequire": schedule_require, "mintRequire": mint_require, "bindingRequire": binding_require, "explain": explain_class, "explainLate": explain_late, "runtimeLints": generated_lints,
             }))
             .invariant("cache key serializes");
@@ -816,6 +866,7 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                         ctx.parents.contains(&Some(id)),
                         &imports,
                         &service_names,
+                        &package_requires,
                         object_require
                             .as_deref()
                             .map(|object_require| crate::codegen::Runtime {
