@@ -91,14 +91,21 @@ impl Project {
             )
             .expect("link file");
         };
-        for line in deps.lines().chain(server_deps.lines()).chain(dev_deps.lines()) {
+        for line in deps
+            .lines()
+            .chain(server_deps.lines())
+            .chain(dev_deps.lines())
+        {
             let alias = line.split('=').next().unwrap_or("").trim().to_owned();
             if alias.is_empty() {
                 continue;
             }
             if dev_deps.lines().any(|l| l.trim_start().starts_with(&alias)) {
                 link("DevPackages", &alias);
-            } else if server_deps.lines().any(|l| l.trim_start().starts_with(&alias)) {
+            } else if server_deps
+                .lines()
+                .any(|l| l.trim_start().starts_with(&alias))
+            {
                 link("ServerPackages", &alias);
             } else {
                 link("Packages", &alias);
@@ -151,7 +158,10 @@ fn the_overview_lists_both_packages_commands() {
     let output = mint(&["--help"], dir.path());
     let stdout = text(&output.stdout);
     assert!(stdout.contains("packages [project-directory]"), "{stdout}");
-    assert!(stdout.contains("packages sync [project-directory]"), "{stdout}");
+    assert!(
+        stdout.contains("packages sync [project-directory]"),
+        "{stdout}"
+    );
     for line in stdout.lines() {
         assert!(line.chars().count() <= 80, "over 80 columns: {line:?}");
     }
@@ -163,7 +173,11 @@ fn a_project_directory_named_sync_is_reachable_after_packages() {
     // a literal directory is reachable as `mint packages ./sync`.
     let dir = Temp::new("named-sync");
     fs::create_dir_all(dir.path().join("sync")).expect("mkdir sync");
-    fs::write(dir.path().join("sync").join("mint.config"), "mode = debug\n").expect("mint.config");
+    fs::write(
+        dir.path().join("sync").join("mint.config"),
+        "mode = debug\n",
+    )
+    .expect("mint.config");
     let output = mint(&["packages", "./sync"], dir.path());
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
 }
@@ -186,7 +200,10 @@ fn list_prints_the_entries_with_realm_and_source() {
     let output = project.run(&["packages"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let stdout = text(&output.stdout);
-    assert!(stdout.contains("mint-packages.json — 2 package(s)"), "{stdout}");
+    assert!(
+        stdout.contains("mint-packages.json — 2 package(s)"),
+        "{stdout}"
+    );
     assert!(stdout.contains("Promise"), "{stdout}");
     assert!(stdout.contains("Packages/Promise.lua"), "{stdout}");
     assert!(stdout.contains("shared"), "{stdout}");
@@ -198,7 +215,8 @@ fn list_prints_the_entries_with_realm_and_source() {
 
 #[test]
 fn list_dev_dependency_is_marked() {
-    let project = Project::new("list-dev").wally("", "TestHelper = \"example/testhelper@0.3.0\"\n", "");
+    let project =
+        Project::new("list-dev").wally("", "TestHelper = \"example/testhelper@0.3.0\"\n", "");
     let output = project.run(&["packages", "sync"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let output = project.run(&["packages"]);
@@ -212,7 +230,11 @@ fn list_with_invalid_json_exits_1_with_the_diagnostic() {
     project.write("mint-packages.json", "{ oops\n");
     let output = project.run(&["packages"]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(text(&output.stderr).contains("MINT1601"), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("MINT1601"),
+        "{}",
+        text(&output.stderr)
+    );
 }
 
 #[test]
@@ -239,7 +261,11 @@ fn list_with_a_service_name_alias_exits_1() {
     );
     let output = project.run(&["packages"]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(text(&output.stderr).contains("MINT1603"), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stderr).contains("MINT1603"),
+        "{}",
+        text(&output.stderr)
+    );
 }
 
 #[test]
@@ -271,7 +297,10 @@ fn sync_creates_the_mapping_and_second_run_is_up_to_date() {
     assert!(stdout.contains("added TestHelper"), "{stdout}");
     assert!(stdout.contains("written"), "{stdout}");
     let mapping = project.read("mint-packages.json");
-    assert!(mapping.contains("\"$path\": \"Packages/Promise.lua\""), "{mapping}");
+    assert!(
+        mapping.contains("\"$path\": \"Packages/Promise.lua\""),
+        "{mapping}"
+    );
     assert!(mapping.contains("\"realm\": \"server\""), "{mapping}");
     assert!(mapping.contains("\"dev\": true"), "{mapping}");
     assert!(mapping.contains("\"from\": \"Promise\""), "{mapping}");
@@ -305,7 +334,11 @@ fn check_reports_behind_writes_nothing_and_exits_1() {
     );
     assert!(stdout.contains("added NewDep"), "{stdout}");
     assert!(stdout.contains("is behind wally.toml"), "{stdout}");
-    assert_eq!(project.read("mint-packages.json"), before, "--check must not write");
+    assert_eq!(
+        project.read("mint-packages.json"),
+        before,
+        "--check must not write"
+    );
 }
 
 #[test]
@@ -344,7 +377,11 @@ fn stale_entries_are_kept_then_removed_with_the_flag() {
     let before = project.read("mint-packages.json");
     let output = project.run(&["packages", "sync", "--check", "--remove-stale"]);
     assert_eq!(output.status.code(), Some(1));
-    assert_eq!(project.read("mint-packages.json"), before, "--check must not write");
+    assert_eq!(
+        project.read("mint-packages.json"),
+        before,
+        "--check must not write"
+    );
     // the explicit flag removes it.
     let output = project.run(&["packages", "sync", "--remove-stale"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
@@ -375,7 +412,10 @@ fn a_developer_rename_is_kept_and_never_re_added() {
     let output = project.run(&["packages", "sync"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let stdout = text(&output.stdout);
-    assert!(stdout.contains("kept MyPromise (renamed by you)"), "{stdout}");
+    assert!(
+        stdout.contains("kept MyPromise (renamed by you)"),
+        "{stdout}"
+    );
     let mapping = project.read("mint-packages.json");
     assert!(mapping.contains("MyPromise"), "{mapping}");
     assert!(!mapping.contains("\"Promise\":"), "{mapping}");
@@ -396,7 +436,11 @@ fn a_developer_path_edit_is_kept() {
         "{}",
         text(&output.stdout)
     );
-    assert!(project.read("mint-packages.json").contains("lib/Custom.lua"));
+    assert!(
+        project
+            .read("mint-packages.json")
+            .contains("lib/Custom.lua")
+    );
 }
 
 #[test]
@@ -428,8 +472,16 @@ fn an_unparseable_mapping_file_stops_sync_and_writes_nothing() {
     project.write("mint-packages.json", "{ oops\n");
     let output = project.run(&["packages", "sync"]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(text(&output.stderr).contains("MINT1601"), "{}", text(&output.stderr));
-    assert_eq!(project.read("mint-packages.json"), "{ oops\n", "nothing was written");
+    assert!(
+        text(&output.stderr).contains("MINT1601"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert_eq!(
+        project.read("mint-packages.json"),
+        "{ oops\n",
+        "nothing was written"
+    );
     assert!(project.dir.path().read_dir().expect("list").all(|entry| {
         !entry
             .expect("entry")
@@ -495,5 +547,8 @@ fn sync_writes_nothing_when_there_is_nothing_to_write() {
     );
     let output = project.run(&["packages", "sync"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    assert!(!project.exists("mint-packages.json"), "no empty file was created");
+    assert!(
+        !project.exists("mint-packages.json"),
+        "no empty file was created"
+    );
 }
