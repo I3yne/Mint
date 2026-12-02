@@ -38,17 +38,34 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
+        static CANDIDATES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let scratch_area = env!("CARGO_TARGET_TMPDIR");
-        let root = mint_core::paths::canonical(Path::new(scratch_area))
-            .unwrap_or_else(|_| PathBuf::from(scratch_area))
-            .join(format!(
-                "mint-packages-fixture-{}-{}",
+        let area = mint_core::paths::canonical(Path::new(scratch_area))
+            .unwrap_or_else(|_| PathBuf::from(scratch_area));
+        // The parent must exist before the per-test directory can be
+        // created atomically.
+        fs::create_dir_all(&area).expect("the scratch area must be creatable");
+        let root = loop {
+            let candidate = area.join(format!(
+                "mint-packages-fixture-{}-{}-{}",
                 std::process::id(),
+                CANDIDATES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()
                     .as_nanos()
             ));
+            // Creation, not the clock, decides uniqueness: two tests in
+            // one process may observe the same nanos tick on Windows.
+            match fs::create_dir(&candidate) {
+                Ok(()) => break candidate,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!(
+                    "the scratch directory {} could not be created: {error}",
+                    candidate.display()
+                ),
+            }
+        };
         copy_tree(&fixture(name), &root, &["golden"]);
         Scratch(root)
     }
