@@ -26,14 +26,21 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// A scratch copy of a fixture in the system temp directory, removed on drop.
-/// Tests never build inside the repository tree.
+/// A scratch copy of a fixture inside Cargo's target directory for this
+/// test binary (`CARGO_TARGET_TMPDIR`), removed on drop. Tests never build
+/// inside the repository tree, and never in the system temp directory: the
+/// Windows runners intermittently fail a `fs::canonicalize` of a directory
+/// created in `%TEMP%` moments earlier (the build reported
+/// MINT0002 "os error 2" on the scratch root itself, with no change to any
+/// code on that path), so the test lives next to the other build artifacts,
+/// the location every other build in the job already uses successfully.
 struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let root = mint_core::paths::canonical(&std::env::temp_dir())
-            .unwrap()
+        let scratch_area = env!("CARGO_TARGET_TMPDIR");
+        let root = mint_core::paths::canonical(Path::new(scratch_area))
+            .unwrap_or_else(|_| PathBuf::from(scratch_area))
             .join(format!(
                 "mint-packages-fixture-{}-{}",
                 std::process::id(),
