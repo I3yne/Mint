@@ -20,7 +20,7 @@
 mod big_project;
 
 use mint_core::build::{BuildTarget, Session};
-use mint_core::complete::{self, Answer, File, Item, ItemKind, Request};
+use mint_core::complete::{self, Answer, File, Item, ItemKind, PackageAlias, Request};
 use mint_core::config::Side;
 use mint_core::diagnostics::Severity;
 use mint_core::plugins::PluginSet;
@@ -174,6 +174,7 @@ struct Project {
     root: PathBuf,
     session: Session,
     plugins: PluginSet,
+    packages: Vec<PackageAlias>,
 }
 
 impl Drop for Project {
@@ -193,18 +194,47 @@ fn project(label: &str) -> Project {
         format!("{}plugins = replication\n", big_project::CONFIG),
     )
     .unwrap();
-    std::fs::write(root.join("default.project.json"), big_project::PROJECT).unwrap();
+    // The property project's Rojo tree maps the package modules, like a
+    // real project does for the folders its mapping file names (MINT0602).
+    let project_json = r#"{"name":"G","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"},"Packages":{"$path":"Packages"}},"ServerScriptService":{"Server":{"$path":"out/server"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#;
+    std::fs::write(root.join("default.project.json"), project_json).unwrap();
     for (name, text) in FILES {
         let path = root.join("src").join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
+    // The mapping file, with two shared aliases for the `package` positions
+    // to offer. The module files exist so the strict reader is satisfied.
+    std::fs::create_dir_all(root.join("Packages")).unwrap();
+    for alias in ["Promise", "Signal"] {
+        std::fs::write(
+            root.join("Packages").join(format!("{alias}.lua")),
+            "return {}\n",
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.join("mint-packages.json"),
+        "{\n  \"Promise\": { \"$path\": \"Packages/Promise.lua\", \"realm\": \"shared\", \"source\": \"manual\" },\n  \"Signal\": { \"$path\": \"Packages/Signal.lua\", \"realm\": \"shared\", \"source\": \"manual\" }\n}\n",
+    )
+    .unwrap();
     let plugins = PluginSet::load(&root, &["replication".to_owned()]).unwrap();
     let session = Session::new(&root, BuildTarget::Roblox, None);
+    let packages = vec![
+        PackageAlias {
+            alias: "Promise".to_owned(),
+            server: false,
+        },
+        PackageAlias {
+            alias: "Signal".to_owned(),
+            server: false,
+        },
+    ];
     Project {
         root,
         session,
         plugins,
+        packages,
     }
 }
 
@@ -234,6 +264,7 @@ fn ask(project: &Project, name: &str, head: &str, tail: &str) -> Option<Answer> 
         default_side: Some(Side::Shared),
         files: &others,
         plugins: &project.plugins,
+        packages: &project.packages,
     })
 }
 
@@ -327,6 +358,9 @@ fn finish(
             "repeat" => head.push_str("\nuntil true"),
             other => return Err(format!("the test does not know how to finish `{other}`")),
         },
+        // The alias is mapped in this project's mint-packages.json, so the
+        // declaration compiles as written.
+        ItemKind::Package => {}
         ItemKind::ClassAnnotation if item.label == "bind" => {
             head.push('(');
             let answer =
@@ -694,6 +728,8 @@ fn every_offered_item_compiles_where_it_is_offered() {
         "implements",
         "service",
         "package",
+        "Promise",
+        "Signal",
         "tags",
         "dynamic tags",
         "tracked tags",
@@ -749,6 +785,7 @@ fn every_offered_item_compiles_where_it_is_offered() {
         "Signal",
         "Method",
         "Service",
+        "Package",
         // As names in a function body.
         "Field in a body",
         "Method in a body",

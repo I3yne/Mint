@@ -457,6 +457,114 @@ fn modifiers_services_and_statements() {
 }
 
 #[test]
+fn packages_and_declaration_blocks() {
+    let mut stage = Stage::with("complete-packages", &FILES, json!({}));
+    // The mapping file, next to mint.config: two shared aliases and one of
+    // the server realm. Completion reads it per request, so no check has
+    // to run first.
+    std::fs::create_dir_all(stage.project.0.join("Packages")).unwrap();
+    for alias in ["Promise", "Signal", "ServerOnly"] {
+        std::fs::write(
+            stage
+                .project
+                .0
+                .join("Packages")
+                .join(format!("{alias}.lua")),
+            "return {}\n",
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        stage.project.0.join("mint-packages.json"),
+        "{\n  \"Promise\": { \"$path\": \"Packages/Promise.lua\", \"realm\": \"shared\", \"source\": \"manual\" },\n  \"ServerOnly\": { \"$path\": \"Packages/ServerOnly.lua\", \"realm\": \"server\", \"source\": \"wally\", \"from\": \"ServerOnly\" },\n  \"Signal\": { \"$path\": \"Packages/Signal.lua\", \"realm\": \"shared\", \"source\": \"wally\", \"from\": \"Signal\" }\n}\n",
+    )
+    .unwrap();
+
+    let shared = stage.ask("Fresh.mint", "className Fresh\npackage |\n");
+    assert_eq!(labels(&shared), ["Promise", "Signal"]);
+    assert_eq!(item(&shared, "Promise")["kind"], 9);
+    assert_eq!(item(&shared, "Promise")["detail"], "package (shared)");
+    assert_eq!(item(&shared, "Promise")["filterText"], "Promise");
+    // A server class may name the server realm too.
+    assert_eq!(
+        stage.labels("Guard.mint", "@server\nclassName Guard\npackage |\n"),
+        ["Promise", "ServerOnly", "Signal"]
+    );
+    // After a comma, the aliases not on the line.
+    assert_eq!(
+        stage.labels("Fresh.mint", "className Fresh\npackage Promise, |\n"),
+        ["Signal"]
+    );
+    // A name the mapping does not hold ends the line.
+    assert_eq!(
+        stage.ask("Fresh.mint", "className Fresh\npackage Morpork, |\n"),
+        nothing()
+    );
+
+    // Every line of a block is a name position: the first line, a blank
+    // line, a line after a comma, the opening line with names on it.
+    assert_eq!(
+        stage.labels("Fresh.mint", "className Fresh\npackage {\n    |\n}\n"),
+        ["Promise", "Signal"]
+    );
+    assert_eq!(
+        stage.labels(
+            "Fresh.mint",
+            "className Fresh\npackage {\n    Promise,\n    |\n}\n"
+        ),
+        ["Signal"]
+    );
+    assert_eq!(
+        stage.labels("Fresh.mint", "className Fresh\npackage { Promise, |\n}\n"),
+        ["Signal"]
+    );
+    // A name declared in an earlier block is not offered again.
+    assert_eq!(
+        stage.labels(
+            "Fresh.mint",
+            "className Fresh\npackage {\n    Promise,\n}\npackage {\n    |\n}\n"
+        ),
+        ["Signal"]
+    );
+
+    // A block of a package never offers services, and never keywords.
+    let found = stage.labels("Fresh.mint", "className Fresh\npackage {\n    |\n}\n");
+    for unexpected in ["RunService", "Players", "className", "service", "var"] {
+        assert!(!has(&found, unexpected), "{unexpected} in {found:?}");
+    }
+    // A block of a service offers services, not aliases.
+    let found = stage.labels("Fresh.mint", "className Fresh\nservice {\n    |\n}\n");
+    assert!(
+        has(&found, "RunService") && has(&found, "Players") && !has(&found, "ServerStorage"),
+        "{found:?}"
+    );
+    let found = stage.labels(
+        "Fresh.mint",
+        "className Fresh\nservice {\n    RunService,\n    |\n}\n",
+    );
+    assert!(
+        !has(&found, "RunService") && has(&found, "Players"),
+        "{found:?}"
+    );
+    for unexpected in ["Promise", "Signal"] {
+        assert!(!has(&found, unexpected), "{unexpected} in {found:?}");
+    }
+    // A service declared on an earlier line is not offered again, and a
+    // service block on a server class may name server-realm services.
+    let found = stage.labels(
+        "Guard.mint",
+        "@server\nclassName Guard\nservice {\n    |\n}\n",
+    );
+    assert!(has(&found, "ServerStorage"), "{found:?}");
+    let found = stage.labels(
+        "Fresh.mint",
+        "className Fresh\nservice Players\nservice {\n    |\n}\n",
+    );
+    assert!(!has(&found, "Players"), "{found:?}");
+    assert_eq!(stage.client.shutdown(), 0);
+}
+
+#[test]
 fn nothing_is_offered_where_the_context_is_not_known() {
     let mut stage = Stage::new("complete-nothing");
     for text in [
