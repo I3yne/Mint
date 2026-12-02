@@ -22,6 +22,8 @@ Project:
   doctor [project-directory]      check the project and the tools Mint needs
   build [project-directory]       compile src/ to out/
   check [project-directory]       build, then analyze with luau-lsp
+  packages [project-directory]    list the packages in mint-packages.json
+  packages sync [project-directory] write mint-packages.json from the manager
 
 Understand:
   lints [project-directory]       list the lints and their levels
@@ -83,6 +85,27 @@ Builds the project, then runs luau-lsp on the generated Luau and reports what it
 |---|---|
 | `--message-format` | `human` (the default) or `json`, for editors and scripts. |
 | `--deny-warnings` | Warnings make the command fail. |
+
+## mint packages {#packages}
+
+```text
+Usage: mint packages [project-directory]
+```
+
+Lists the packages recorded in `mint-packages.json`: the alias, the `$path` it maps to, the realm and where the entry came from (`manual`, or the package manager's name and the dependency key). Every problem the strict reader finds is printed as a diagnostic (`MINT1601`, `MINT1602`, `MINT1603`), and the exit code is `1`. A missing file is not an error; it prints how to fill it with `mint packages sync`. The list reads only the mapping file.
+
+## mint packages sync {#packages-sync}
+
+```text
+Usage: mint packages sync [project-directory] [--check] [--remove-stale]
+```
+
+Writes `mint-packages.json` from the package manager Mint detects (today: Wally, read from `wally.toml`; the manager is never run). It adds entries for dependencies the file lacks, keeps every entry you wrote or edited (rename, `$path`, realm, `dev`), keeps entries whose source dependency is gone and reports them as stale, and removes stale entries only with `--remove-stale`. It never overwrites an entry you wrote, never deletes anything without the flag, and writes atomically. With `--check` it prints what it would do, writes nothing and exits with `1` when the file is behind (for CI). When the mapping file or the manifest cannot be read, nothing is written.
+
+| Flag | Meaning |
+|---|---|
+| `--check` | Prints what the sync would do and writes nothing; exits with `1` when the mapping file is behind the manifest. |
+| `--remove-stale` | Removes entries whose source dependency is gone from the manifest. Without it, stale entries are kept and reported. Removal only happens when a manifest was detected; without one, nothing is removed. |
 
 ## mint lints {#lints}
 

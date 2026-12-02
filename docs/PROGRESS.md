@@ -1,18 +1,33 @@
 # Round 13 — package support (Wally first, replaceable) and the read-only tool check (`mint setup`)
 
 **Branch:** `arena/4281b7ae-mint` (new branch from the latest `main`; new PR at the end; do not touch `main`; never merge — the owner re-runs the gate on their machine and merges with a merge commit).
-**Resume point:** M3 done (gate result recorded below). Next: M4 `mint packages` / `mint packages sync`. See the plan and the checklist below.
+**Resume point:** M4 done and pushed (`1f1a5ee`). Next: M5 `mint setup`.
 
 Plan: `docs/MINT_ROUND13_PLAN.md` (on branch from `main` @ `fee3a3c` "Add Round 13 plan"). Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` §0, `docs/MINT_ROUND3_PLAN.md` §0.2. Code round: Round 11 characterization tests are the compatibility guard; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test; any other Windows failure is new.
 
-Known sandbox facts (2026-12-01, logged honestly): crates.io unreachable (offline Git-source vendor activated via `MINT_SANDBOX_OFFLINE=1`, tools at pinned-or-fallback versions: rust 1.97.0 marked fallback, luau-lsp 1.70.1, lune 0.10.5, rojo 7.7.0); GitHub/npm/PyPI reachable; Wally registry reachability verified per-spike.
+Known sandbox facts (2026-12-01, logged honestly): crates.io unreachable (offline Git-source vendor activated via `MINT_SANDBOX_OFFLINE=1`, tools at pinned-or-fallback versions: rust 1.97.0 marked fallback, luau-lsp 1.70.1, lune 0.10.5, rojo 7.7.0); GitHub/npm/PyPI reachable; Wally binary/registry unreachable — fixtures are hand-made; real Wally is the owner's check.
+
+## Round 13, M4 (2026-12-01)
+
+Built after a mid-round sandbox restore that reverted the tree to the last pushed commit (`b40a19f`, then the M4 files were re-applied from a manual backup and verified; nothing was salvaged file-by-file and nothing of the pre-restore tree was assumed beyond the four M4 files). What landed (`1f1a5ee`):
+
+- `crates/mint-cli/src/packages.rs` — `mint packages` (read-only; missing file is not an error; every strict-reader problem printed as MINT1601/MINT1602; exit 0/1/2) and `mint packages sync` (adds what the detected manager wants; keeps developer-edited and stale entries; stale removal only with `--remove-stale`, and never without a detected manifest; `--check` writes nothing and exits 1 when behind; atomic write; exit 0/1/2).
+- `crates/mint-cli/src/cli.rs`, `main.rs` — the two commands in the help table (`packages sync` is a two-word entry looked up as-is), dispatch for the two-word form in the three places that name commands.
+- `crates/mint-cli/tests/packages_cli.rs` — 24 cases, real binary, temp dirs, hand-made Wally link files; `crates/mint-cli/tests/cli_help.rs` — COMMANDS extended.
+- `site/data/reference.json`, `site/pages/reference/cli.md` (regenerated), `scripts/site_gen.py` (two-word command-name parsing; anchor with `-`), `README.md` (command list + paragraph), `docs/DECISIONS.md` (D185; D180 table unchanged — `--check` behind is findings code 1).
+
+**Full gate not run in this sandbox** (no network for the toolchain steps; `bash scripts/check-all.sh` has not been executed on this tree — the last green gate was Round 12). The individual checks that do run here passed: `cargo build -p mint-cli`, `cargo test -p mint-cli --test packages_cli --test cli_help --test cli_characterization` (24 + 15 + 10), and `python3 scripts/site_gen.py --only cli --check`. CI on the branch is the gate record.
+
+Two defects fixed this milestone: the `--check` header line was missing (prints before the action lines); diagnostics and trailing notes glued onto one line (two `eprint!` → `eprintln!`). One defect fixed in the tests: the missing-`from` fixture, which the strict reader correctly rejected with MINT1601. One real code defect fixed: `--remove-stale` without a manifest now prints the refusal note (the requested flag was ANDed away before the note's reader saw it).
+
+**Owner's checks (plan §6):** R13-03/R13-03a unchanged from M3; R13-06 (real Wally) still the owner's; nothing new.
 
 ## Milestones
 - [x] M0 spikes P1–P6 → `docs/PACKAGES_SPIKE.md` + DECISIONS entry (D183; Wally binary/registry unreachable — facts from source + runs; keyword = separate `package`; file = `mint-packages.json`)
 - [x] M1 characterization + fixtures
 - [x] M2 package model, mapping file, Wally reader, `sync` + scenarios
 - [x] M3 language integration (declaration forms, grammar/editors, diagnostics, example)
-- [ ] M4 `mint packages` / `mint packages sync` (+ `--check`, stale flag)
+- [x] M4 `mint packages` / `mint packages sync` (+ `--check`, stale flag)
 - [ ] M5 `mint setup` (+ `--message-format json`)
 - [ ] M6 consistency (generated references, ZED.md counts, gates, closeout)
 
