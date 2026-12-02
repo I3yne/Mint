@@ -46,9 +46,10 @@ In a project directory, after [creating one](./first-project):
 
 ```sh
 mint doctor
+mint setup
 ```
 
-It prints the versions it found and exits with 2 when something a build or a check needs is missing or is another version than the pinned one.
+`mint doctor` prints the versions it found in this project and exits with 2 when something a build or a check needs is missing or is another version than the pinned one. `mint setup` checks the same tools (and the optional ones) anywhere, prints install instructions for the missing ones from each tool's official docs, and writes nothing.
 
 ## Platforms
 

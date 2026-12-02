@@ -1,7 +1,7 @@
 # Round 13 — package support (Wally first, replaceable) and the read-only tool check (`mint setup`)
 
 **Branch:** `arena/4281b7ae-mint` (new branch from the latest `main`; new PR at the end; do not touch `main`; never merge — the owner re-runs the gate on their machine and merges with a merge commit).
-**Resume point:** M4 done (fmt fix from CI included). M5 done, awaiting push/CI. Next: M6.
+**Resume point:** M6 done; the full gate passed locally on the final tree; CI for the M6 head is the last record (see the closeout). Next: nothing; round closed for the agent, merge is the owner.
 
 Plan: `docs/MINT_ROUND13_PLAN.md` (on branch from `main` @ `fee3a3c` "Add Round 13 plan"). Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` §0, `docs/MINT_ROUND3_PLAN.md` §0.2. Code round: Round 11 characterization tests are the compatibility guard; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test; any other Windows failure is new.
 
@@ -33,6 +33,49 @@ Built `mint setup` (plan §3): read-only tool check, no project arguments, `--me
 
 **CI note for the record:** the M4 push broke only the `Format` jobs (my unformatted M4 files — `cargo fmt --all` fixed, nothing else failed; Docs site green on `b02a278`). The full gate has not been run in this sandbox; CI on the branch is the record.
 
+## Round 13 — M6 and round closeout (2026-12-02)
+
+**The full gate ran and passed in this sandbox** on the final tree (the M6 commit): `bash scripts/check-all.sh` → `All enabled checks passed.` Every step: `cargo fmt --check`, `clippy --workspace --all-targets -D warnings`, `cargo test --workspace` (all suites, including the new `mint-cli` bins/tests), `gen-data.py` + `gen-errors.py --check`, `check-panic-allowlist.py --check` (108 invariant sites), the docs-site check (`site_gen --check`, snippets, first-run, `site_i18n --check`, `site_check --sources`, the vitepress build, `site_check --built`, the self-test), every `check-r*` script, the examples, the session gate, and `measure-analyzer.sh`. Sandbox caveats stay exactly as recorded: Rust 1.97.0 (marked fallback in `tools/.binary-fallback.json`), lune 0.10.5 / rojo 7.7.0 (requested 0.11.1 / 7.7.1), the Git-source vendor tree, pinned luau-lsp 1.70.1, offline Wally registry. Round 13 gates to this date: last green gate was Round 12; this is the first full pass recorded for Round 13's tree.
+
+M6 items landed:
+
+- **Clippy blocker fixed** (`packages_cli.rs`: `mut self` no longer needed after the builder change — the M5-head CI failure at `Clippy`, all jobs).
+- **Generated references**: `site/pages/reference/cli.md` documents `mint setup` and its `--message-format` flag (added in M5); `mint packages` pages regenerated in M4; `site_gen --check` green at this tree.
+- **False-sentence fixes (minimal)**: `site/pages/start/index.md` (install/check section now names `mint setup`; Thai counterpart translated and re-stamped); `site/pages/guide/use-luau-or-packages.md` ("Mint has no package manager integration" → the sentence now names `mint packages` / `mint packages sync` and links the CLI reference; Thai counterpart likewise); `README.md` requirements block lists `mint setup`. No other false sentences introduced this round; no prose rewrites (Round 14 owns those).
+- **D180 extended, minimally**: the per-command exit-code sentence now lists `packages` 0/1/2, `packages sync` 0/1/2, `setup` 0/1/2 (`1` = findings). The table itself (0/1/2/3) is unchanged; D185/D186 carry the details.
+- **PROGRESS/DECISIONS complete**: D185 (M4), D186 (M5); D180 noted; this closeout.
+
+**CI history of this branch (in order)**: `b40a19f` 5/5 green → M4 (`1f1a5ee`, cancelled by a superseding push; its Rust jobs showed the rustfmt failure) → `b02a278` (Docs site green; Rust jobs failed on `Format` only) → M5 (`0ef5283` + fmt follow-up `493e664`; Docs site and Catalog/Zed green; Rust jobs failed on `Clippy` only — fixed in this commit) → this head. Windows `packages_cli`/TMPDIR cause stays unproven as reported (test-side only, labelled).
+
+## Round 13 — closeout (2026-12-02)
+
+**Summary by milestone.**
+- **M0** Spike → `docs/PACKAGES_SPIKE.md`, D183: mapping file `mint-packages.json` (never npm's `package.json`), `package` keyword (not `service`), entry model (`$path`/`source`/`from`/realm/`dev`), sync spec (adds only, never overwrites, stale kept unless `--remove-stale`, `--check` writes nothing). Wally verified by source-read only; registry/API unreachable; fixtures hand-made, labelled.
+- **M1** Characterization + fixtures (`tests/fixtures/packages/`): sync scenario fixtures from the source-read manifest/install layout; `mint-packages.json` reader behaviour pinned.
+- **M2** Package model in `mint-core`: mapping reader/writer (strict, located errors; atomic write; sorted keys), `wally.toml` reader (hand-written, strict, no execution), `plan_sync` scenarios 1–10 from spike §2.4. Diagnostics MINT1601/1602/1603.
+- **M3** Language integration: `package` declaration (one-name and block form; empty block declares nothing), codegen to `local <Alias> = require(...)`, `MINT1604/1605/1606`, grammar + Zed + legacy VS Code syntax + LSP completion, `examples/packages/`, errors catalog 134 codes, D184.
+- **M4** `mint packages` (read-only list) and `mint packages sync` (the only writer; `--check`; `--remove-stale`), D185; help via the command table; site CLI reference regenerated; 24 integration tests.
+- **M5** `mint setup` (read-only tool check; required/optional grouping; official-docs install instructions with sources and not-run-here labels; per-shell PATH guidance; versioned JSON shape + golden file) + shared detection module (`crates/mint-cli/src/tools.rs`) reused by doctor and packages; doctor gained one pointer line; packages one conditional note; D186.
+- **M6** Consistency (this section): gate green locally on the final tree; generated references current; D180 per-command list extended; false-sentence fixes; PROGRESS/DECISIONS complete.
+
+**Design as built.** `mint-packages.json` at the project root; one object, alias → `{ "$path", "source": "manual"|"wally", "from"?, "realm"? ("shared"|"server"), "dev"? }`; tool-written, human-editable, no comments, atomic rename; reads only by the build and the packages commands; written only by `mint packages sync` (D183, D185). Keyword: `package` (one-name and block form); `service` output byte-identical. Wally is the first `PackageSource`; the boundary is manager-agnostic. Errors: MINT1601 (invalid mapping), MINT1602 (missing path; "possible", never a fixed cause), MINT1603 (reserved), MINT1604 (alias is a class name), MINT1605 (declared package not in mapping; fix names `mint packages sync`), MINT1606 (server-realm package from client/shared).
+
+**Exit codes added**: none beyond the D180 table (0/1/2/3). `packages`, `packages sync`, `setup` all use findings code 1 (D185, D186); D180's per-command sentence was extended to say so.
+
+**Compatibility evidence.** Round 11 characterization tests green throughout; `service` codegen byte-identical (M3 ran the full suite on the combined tree); doctor keeps its pins and exit-2 contract (one pointer line added); `mint lsp` untouched on stdout; NO_COLOR and the help standard hold; site CLI page regenerated from the binary, so help and docs cannot drift.
+
+**Tool list with sources.** Required: `luau-lsp` (check/lsp/doctor; GitHub Releases via JohnnyMorganz/luau-lsp README + Releases API, fetched 2026-12-01/02; pinned 1.70.1 by doctor), `rojo` (check/lsp; rojo.space "Installation" doc, Rokit route/crates.io/GitHub Releases; pinned 7.7.1 by doctor). Optional: `rustc` + `cargo` (build Mint from source; rustup via the Rustup user guide in `rust-lang/rustup.rs`, github fetched; the blocked `www.rust-lang.org` install page is named but was not fetched), `rokit` (Roblox toolchain manager; rojo-rbx/rokit README — install scripts for macOS/Linux/Windows PowerShell, `cargo install rokit --locked` route), `wally` (install/publish; UpliftGames/wally README — Rokit preferred per the README, GitHub Releases, source route with Rust 1.98.1+), `lune` (runs `mint build --target lune` output; lune-org.github.io installation page — Rokit preferred, GitHub Releases, Homebrew/APT community routes not shown, crates.io route shown). Every embedded instruction carries its source and a not-run-here label; routes needing Rokit or cargo print only when the prerequisite is found, otherwise the base installer is named instead (D186).
+
+**What could not be verified.** Real Wally (registry, binary, install semantics) — the sandbox could not reach `api.wally.run` or the release assets; everything Wally is from source-read and hand-made fixtures. `mint doctor`'s rojo pin (tools/ carries 7.7.0, pin 7.7.1) — pre-existing, owner-approved fallback set. Windows: the `packages_cli`/`CARGO_TARGET_TMPDIR` test failure's cause is unproven (test-side fix accepted as reported). Real luau-lsp hover/completion on packages, Zed sitting with the `package` form, Roblox Studio runs — owner's. The full gate was run in this sandbox and passed on the final tree; the owner's machine is the authoritative re-run (§6.1).
+
+**Deviations from the plan.** M4/M5/M6 were executed autonomously after the mid-round sandbox restore deleted the working tree to the last pushed commit (M4 files were re-applied from a verified backup; nothing was salvaged blindly). Windows CI red from an accepted, unproven-cause fix remains accepted as reported. The M4/M5 Rust jobs failed twice (Format, then Clippy) and were fixed promptly; no other failures. The round does not merge; PR #3 stays open.
+
+**Owner checks remaining (plan §6):** R13-01 (gate on your machine + `cargo install`), R13-02 (real Wally end-to-end), R13-03 (mapping edits survive re-install; hand-made package), R13-03a (block form in Zed), R13-04 (unknown package / two-source alias / missing path semantics), R13-05 (server-only realm error), R13-06 (Zed hover/completion on a package member), R13-07 (`mint setup` on your machine, `env PATH=… mint setup` without tools, `NO_COLOR=1 mint setup | cat -v`), R13-08 (Zed starts `mint lsp` and highlights the block form).
+
+**Questions for the owner.** (1) Merge PR #3 with a merge commit after your re-run of `bash scripts/check-all.sh`. (2) `docs/ERRORS.md` states MINT1605's fix names `mint packages sync` — the prose for that fix was written by this round (allowed: docs, not a rewrite). (3) The Thai pages for `start/index.md` and `use-luau-or-packages.md` were updated and re-stamped by the agent; a native read before the site deploys is welcome (they are marked `reviewed: false` like the rest). (4) `tools/.binary-fallback.json` stays until exact-version verification happens on your machine (D003/D048). (5) Whether to keep `mint doctor`'s rojo pin at 7.7.1 or move it to the fallback 7.7.0 you have actually exercised.
+
+## Milestones
+
 ## Milestones
 - [x] M0 spikes P1–P6 → `docs/PACKAGES_SPIKE.md` + DECISIONS entry (D183; Wally binary/registry unreachable — facts from source + runs; keyword = separate `package`; file = `mint-packages.json`)
 - [x] M1 characterization + fixtures
@@ -40,7 +83,7 @@ Built `mint setup` (plan §3): read-only tool check, no project arguments, `--me
 - [x] M3 language integration (declaration forms, grammar/editors, diagnostics, example)
 - [x] M4 `mint packages` / `mint packages sync` (+ `--check`, stale flag)
 - [x] M5 `mint setup` (+ `--message-format json`)
-- [ ] M6 consistency (generated references, ZED.md counts, gates, closeout)
+- [x] M6 consistency (generated references, ZED.md counts, gates, closeout)
 
 ## M3 Language integration — DONE (gate result below)
 - [x] Parser: one code path for `service` and `package` (`merge_blocks`); block form (names separated by commas, trailing comma, comments and blank lines anywhere, one name per line documented); empty block accepted and declares nothing (D183's open question resolved by decide-and-test); a name declared twice in one class (across forms, across lists, across the two keywords) is one `MINT0101` naming both sites; per-name spans kept for line-preserving output.

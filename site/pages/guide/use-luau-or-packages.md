@@ -48,7 +48,7 @@ and a class that wants it uses Route B to require it. The folder layout is mirro
 
 ## Route D: a package-manager tree (Wally-style) — unsupported and unverified
 
-Mint has no package manager integration and no `mint plugin add` or dependency story. There is no manifest Mint reads, and `mint.config` has no `packages` key. What you *can* do, at your own risk, is what a plain-Luau Roblox project does:
+Mint has no general dependency manager and no `mint plugin add`; there is still no `packages` key in `mint.config`. For Wally-managed packages, Mint now reads the manifest through `mint packages` and `mint packages sync` (see [Command line](../reference/cli#packages-sync)) — this page covers the routes for when you are not using them. What you *can* do, at your own risk, is what a plain-Luau Roblox project does:
 
 1. install your packages with the package manager of your choice, producing a folder like `Packages/`;
 2. map that folder into `default.project.json`, e.g. under `ReplicatedStorage`:

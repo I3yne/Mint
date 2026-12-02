@@ -64,7 +64,7 @@ impl Project {
         fs::write(dir.path().join("mint.config"), "mode = debug\n").expect("mint.config");
         Project { dir }
     }
-    fn wally(mut self, deps: &str, dev_deps: &str, server_deps: &str) -> Self {
+    fn wally(self, deps: &str, dev_deps: &str, server_deps: &str) -> Self {
         let mut manifest =
             "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n"
                 .to_owned();

@@ -81,6 +81,7 @@ You also need [Rojo](https://rojo.space) — both to sync into Studio and becaus
 rojo --version
 luau-lsp --version
 mint doctor            # reports which tools Mint can find
+mint setup             # same check, plus install instructions from the tools' official docs
 ```
 
 ## Quick start
