@@ -602,3 +602,108 @@ fn sync_writes_nothing_when_there_is_nothing_to_write() {
         "no empty file was created"
     );
 }
+
+// D191: the Rojo mapping offer only fires when there is something to
+// map — at least one entry in mint-packages.json or at least one
+// dependency in a detected manifest. These run non-interactively (stdin
+// is not a terminal), so the offer never prompts; the gate itself is
+// covered by in-crate tests in packages.rs (scripted input).
+#[test]
+fn sync_manifest_only_proceeds() {
+    // A manifest with a dependency, no mapping file: sync writes the
+    // file and says what it did.
+    let project = Project::new("offer-manifest-only").wally(PROMISE_DEP, "", "");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("added Promise"), "{stdout}");
+    assert!(!stdout.contains("nothing to sync"), "{stdout}");
+}
+
+#[test]
+fn sync_entries_only_no_manifest_still_has_something_to_map() {
+    // A hand-made mapping entry and no manifest: sync says so, exits 0,
+    // and does not print the nothing-to-sync line.
+    let project = Project::new("offer-entries-only");
+    project.write("lib/Greeter.luau", "return {}\n");
+    project.write(
+        "mint-packages.json",
+        "{\n  \"Greeter\": {\n    \"$path\": \"lib/Greeter.luau\",\n    \"source\": \"manual\"\n  }\n}\n",
+    );
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(
+        stdout.contains("no supported package manager found"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("mint-packages.json was left unchanged."),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("nothing to sync"), "{stdout}");
+    assert!(
+        project.read("mint-packages.json").contains("Greeter"),
+        "the hand-made entry is kept"
+    );
+}
+
+#[test]
+fn sync_both_manifest_and_entries_proceeds() {
+    let project = Project::new("offer-both").wally(PROMISE_DEP, "", "");
+    project.write("lib/Greeter.luau", "return {}\n");
+    project.write(
+        "mint-packages.json",
+        "{\n  \"Greeter\": {\n    \"$path\": \"lib/Greeter.luau\",\n    \"source\": \"manual\"\n  }\n}\n",
+    );
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("added Promise"), "{stdout}");
+    assert!(!stdout.contains("nothing to sync"), "{stdout}");
+    assert!(project.read("mint-packages.json").contains("Greeter"));
+}
+
+#[test]
+fn sync_neither_says_nothing_to_sync() {
+    // No manifest and no mapping file: there is nothing to sync, and
+    // the command must not pretend otherwise.
+    let project = Project::new("offer-neither-file");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("nothing to sync"), "{stdout}");
+    assert!(!project.exists("mint-packages.json"));
+}
+
+#[test]
+fn sync_neither_empty_manifest_says_nothing_to_sync() {
+    // A Wally manifest with no dependencies and no mapping file: an
+    // empty project stays unprompted and no empty file is created.
+    let project = Project::new("offer-neither-empty-manifest");
+    project.write(
+        "wally.toml",
+        "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n",
+    );
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    assert!(stdout.contains("nothing to sync"), "{stdout}");
+    assert!(!project.exists("mint-packages.json"));
+}
+
+#[test]
+fn sync_is_non_interactive_and_never_prompts() {
+    // stdin is not a terminal for this invocation: the offer cannot
+    // fire, whatever the project holds. No question text may appear.
+    let project = Project::new("offer-noninteractive").wally(PROMISE_DEP, "", "");
+    project.write("Packages/FastSpawn.lua", "return require(\"link\")\n");
+    let output = project.run(&["packages", "sync"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let stdout = text(&output.stdout);
+    let stderr = text(&output.stderr);
+    for stream in [&stdout, &stderr] {
+        assert!(!stream.contains("Write these changes?"), "{stream}");
+        assert!(!stream.contains("Map '"), "{stream}");
+    }
+}

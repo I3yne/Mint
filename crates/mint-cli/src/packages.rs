@@ -193,19 +193,49 @@ fn note_wally_missing() {
     }
 }
 
-/// After a successful sync — at a terminal only — offer to map the Wally
-/// realm folders in the configured Rojo project (D190). Never under
-/// `--check` (nothing may be written), never fatal to the command: every
-/// failure prints a note and the copy-paste snippet.
-fn offer_rojo_mapping_if_interactive(root: &Path) {
+/// Whether there is anything to map for the Rojo-offer to act on: at
+/// least one entry in `mint-packages.json`, or at least one dependency in
+/// a detected manifest (D191). With neither, `mint packages sync` says
+/// there is nothing to sync and does not offer — this covers a
+/// hand-made package (an entry with no manifest) and keeps an empty
+/// project unprompted.
+fn has_something_to_map(entry_count: usize, dependency_count: usize) -> bool {
+    entry_count > 0 || dependency_count > 0
+}
+
+/// After a successful sync — at a terminal only, and only when there is
+/// something to map — offer to map the Wally realm folders in the
+/// configured Rojo project (D190, D191). Never under `--check` (nothing
+/// may be written), never fatal to the command: every failure prints a
+/// note and the copy-paste snippet.
+fn offer_rojo_mapping_if_interactive(root: &Path, something_to_map: bool) {
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() {
         return;
     }
-    let mut input = std::io::stdin().lock();
-    let mut out = std::io::stdout();
-    let mut err = std::io::stderr();
-    let _ = crate::rojo_edit::offer(root, &mut input, &mut out, &mut err);
+    offer_rojo_mapping(
+        root,
+        something_to_map,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    );
+}
+
+/// The offer itself, with the streams as parameters so tests can drive
+/// it with scripted input. Silent — no question, no output — when there
+/// is nothing to map.
+fn offer_rojo_mapping(
+    root: &Path,
+    something_to_map: bool,
+    input: &mut impl std::io::BufRead,
+    out: &mut impl std::io::Write,
+    err: &mut impl std::io::Write,
+) {
+    if !something_to_map {
+        return;
+    }
+    let _ = crate::rojo_edit::offer(root, input, out, err);
 }
 
 pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(), String> {
@@ -213,6 +243,10 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
     let text = read_mapping_text(&root)?;
     let original_existed = text.is_some();
     let existing = mapping_from_text(&root, text.as_deref())?;
+    // The offer is only made when there is something to map (D191):
+    // at least one mapping entry, or at least one dependency in a
+    // detected manifest.
+    let entry_count = existing.as_ref().map_or(0, |mapping| mapping.entries.len());
 
     // Only a detected manifest is evidence of what the manager wants. No
     // detection means no stale judgement at all: a renamed or deleted
@@ -234,6 +268,7 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
         }
     }
     let any_detected = !detected.is_empty();
+    let something_to_map = has_something_to_map(entry_count, desired.len());
     // A `--remove-stale` with no manifest to check against is refused, and
     // says so; removal only ever follows positive information from a
     // detected manifest (D185).
@@ -242,16 +277,19 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
 
     if !any_detected {
         note_wally_missing();
-        if !original_existed {
-            println!("{NO_MANIFEST} and no mint-packages.json; nothing to do.");
-            offer_rojo_mapping_if_interactive(&root);
+        if entry_count == 0 {
+            if original_existed {
+                println!("{NO_MANIFEST} and mint-packages.json has no entries; nothing to sync.");
+            } else {
+                println!("{NO_MANIFEST} and no mint-packages.json; nothing to sync.");
+            }
             return Ok(());
         }
         if remove_stale_requested {
             println!("note: --remove-stale had no manifest to check against; nothing was removed.");
         }
         println!("{NO_MANIFEST}; mint-packages.json was left unchanged.");
-        offer_rojo_mapping_if_interactive(&root);
+        offer_rojo_mapping_if_interactive(&root, something_to_map);
         return Ok(());
     }
 
@@ -277,7 +315,13 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
             );
             return Err(String::new());
         }
-        println!("mint-packages.json is up to date.");
+        if report.actions.is_empty() && !something_to_map {
+            println!(
+                "nothing to sync: the detected manifest(s) list no dependencies and there is no mint-packages.json entry."
+            );
+        } else {
+            println!("mint-packages.json is up to date.");
+        }
         if conflicts > 0 {
             println!("note: {conflicts} conflict(s) above; nothing was overwritten.");
             return Err(String::new());
@@ -289,8 +333,14 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
         // Never create an empty mapping file just because sync was run: the
         // file is only useful once it carries an entry.
         if !original_existed && report.entries.is_empty() {
-            println!("nothing to write; mint-packages.json was not created.");
-            offer_rojo_mapping_if_interactive(&root);
+            if something_to_map {
+                println!("nothing to write; mint-packages.json was not created.");
+                offer_rojo_mapping_if_interactive(&root, something_to_map);
+            } else {
+                println!(
+                    "nothing to sync: the detected manifest(s) list no dependencies and there is no mint-packages.json entry."
+                );
+            }
             return Ok(());
         }
         let mapping = Mapping {
@@ -315,6 +365,10 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
             // An unwritable file is not a diagnostic of the project (D180).
             Err(diagnostics) => return Err(crate::format_diagnostics(&diagnostics)),
         }
+    } else if report.actions.is_empty() && !something_to_map {
+        println!(
+            "nothing to sync: the detected manifest(s) list no dependencies and there is no mint-packages.json entry."
+        );
     } else {
         println!("mint-packages.json is up to date.");
     }
@@ -322,6 +376,72 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
         println!("note: {conflicts} conflict(s) above; nothing was overwritten.");
         return Err(String::new());
     }
-    offer_rojo_mapping_if_interactive(&root);
+    offer_rojo_mapping_if_interactive(&root, something_to_map);
     Ok(())
+}
+
+// The offer's gate (D191): unit tests drive `offer_rojo_mapping` with
+// scripted input; the prompt itself is covered by the rojo_edit tests.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::BufReader;
+
+    fn scratch_with_unmapped_wally_folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "mint-sync-offer-gate-{}-{name}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(dir.join("Packages")).unwrap();
+        std::fs::write(dir.join("mint.config"), "project = default.project.json\n").unwrap();
+        std::fs::write(
+            dir.join("default.project.json"),
+            "{\n  \"name\": \"t\",\n  \"tree\": {\n    \"$className\": \"DataModel\",\n    \"ReplicatedStorage\": {\n    }\n  }\n}\n",
+        )
+        .unwrap();
+        dir
+    }
+
+    fn drive(root: &Path, something_to_map: bool, script: &str) -> (Vec<u8>, Vec<u8>) {
+        let mut input = BufReader::new(script.as_bytes());
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        offer_rojo_mapping(root, something_to_map, &mut input, &mut out, &mut err);
+        (out, err)
+    }
+
+    #[test]
+    fn has_something_to_map_cases() {
+        assert!(!has_something_to_map(0, 0));
+        assert!(has_something_to_map(1, 0));
+        assert!(has_something_to_map(0, 1));
+        assert!(has_something_to_map(2, 3));
+    }
+
+    #[test]
+    fn nothing_to_map_means_no_prompt_and_no_output() {
+        let root = scratch_with_unmapped_wally_folder("neither");
+        // The folders are unmapped on disk, so an ungated offer would ask;
+        // the gate must stay silent and must not consume the script.
+        let (out, err) = drive(&root, false, "shared\n\ny\n");
+        assert!(out.is_empty(), "stdout: {}", String::from_utf8_lossy(&out));
+        assert!(err.is_empty(), "stderr: {}", String::from_utf8_lossy(&err));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn something_to_map_asks_as_before() {
+        let root = scratch_with_unmapped_wally_folder("both");
+        let (_out, err) = drive(&root, true, "shared\ny\n");
+        let err_text = String::from_utf8_lossy(&err);
+        assert!(
+            err_text.contains("The configured Rojo project"),
+            "{err_text}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
