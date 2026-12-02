@@ -193,6 +193,21 @@ fn note_wally_missing() {
     }
 }
 
+/// After a successful sync — at a terminal only — offer to map the Wally
+/// realm folders in the configured Rojo project (D190). Never under
+/// `--check` (nothing may be written), never fatal to the command: every
+/// failure prints a note and the copy-paste snippet.
+fn offer_rojo_mapping_if_interactive(root: &Path) {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        return;
+    }
+    let mut input = std::io::stdin().lock();
+    let mut out = std::io::stdout();
+    let mut err = std::io::stderr();
+    let _ = crate::rojo_edit::offer(root, &mut input, &mut out, &mut err);
+}
+
 pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(), String> {
     let root = project_root(root)?;
     let text = read_mapping_text(&root)?;
@@ -229,12 +244,14 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
         note_wally_missing();
         if !original_existed {
             println!("{NO_MANIFEST} and no mint-packages.json; nothing to do.");
+            offer_rojo_mapping_if_interactive(&root);
             return Ok(());
         }
         if remove_stale_requested {
             println!("note: --remove-stale had no manifest to check against; nothing was removed.");
         }
         println!("{NO_MANIFEST}; mint-packages.json was left unchanged.");
+        offer_rojo_mapping_if_interactive(&root);
         return Ok(());
     }
 
@@ -273,6 +290,7 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
         // file is only useful once it carries an entry.
         if !original_existed && report.entries.is_empty() {
             println!("nothing to write; mint-packages.json was not created.");
+            offer_rojo_mapping_if_interactive(&root);
             return Ok(());
         }
         let mapping = Mapping {
@@ -304,5 +322,6 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
         println!("note: {conflicts} conflict(s) above; nothing was overwritten.");
         return Err(String::new());
     }
+    offer_rojo_mapping_if_interactive(&root);
     Ok(())
 }

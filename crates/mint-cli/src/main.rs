@@ -6,6 +6,7 @@ mod explain;
 mod lints;
 mod lsp;
 mod packages;
+mod rojo_edit;
 mod scaffold;
 mod setup;
 mod tools;
