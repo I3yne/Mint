@@ -214,14 +214,30 @@ fn list_prints_the_entries_with_realm_and_source() {
 }
 
 #[test]
-fn list_dev_dependency_is_marked() {
+fn sync_does_not_map_dev_dependencies_and_says_so() {
+    // [dev-dependencies] are never synced (D194): they are counted for the
+    // one-line report and dropped before the engine sees them, so a manifest
+    // with only dev dependencies writes no mapping file.
     let project =
-        Project::new("list-dev").wally("", "TestHelper = \"example/testhelper@0.3.0\"\n", "");
+        Project::new("sync-dev-only").wally("", "TestHelper = \"example/testhelper@0.3.0\"\n", "");
     let output = project.run(&["packages", "sync"]);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-    let output = project.run(&["packages"]);
     let stdout = text(&output.stdout);
-    assert!(stdout.contains("dev-dependency"), "{stdout}");
+    assert!(
+        stdout.contains("1 dev-dependencies were not mapped (Mint does not support DevPackages)"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("TestHelper"), "{stdout}");
+    assert!(!project.exists("mint-packages.json"));
+    // --check reports the same and still never runs anything.
+    let output = project.run(&["packages", "sync", "--check"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(
+        text(&output.stdout)
+            .contains("1 dev-dependencies were not mapped (Mint does not support DevPackages)"),
+        "{}",
+        text(&output.stdout)
+    );
 }
 
 const UNMAPPED_PROJECT: &str = "{\"name\":\"t\",\"tree\":{\"$className\":\"DataModel\",\"ReplicatedStorage\":{\"MintShared\":{\"$path\":\"out/shared\"}}}}\n";
@@ -250,7 +266,27 @@ fn list_reports_the_unmapped_wally_folders_with_the_exact_snippet() {
     }
     assert!(stdout.contains("ReplicatedStorage"), "{stdout}");
     assert!(stdout.contains("ServerScriptService"), "{stdout}");
+    // Packages is offered (a wally.toml exists); the Wally-managed folders
+    // Mint does not create are read-only help with the hand-written wording.
     assert!(stdout.contains("mint packages sync"), "{stdout}");
+    assert!(
+        stdout.contains("does not map the Packages folder on disk; add"),
+        "{stdout}"
+    );
+    for folder in ["ServerPackages", "DevPackages"] {
+        let line = stdout
+            .lines()
+            .find(|line| line.contains(&format!("does not map the {folder} folder")))
+            .unwrap_or_default();
+        assert!(
+            line.contains("Mint does not offer to write it") && line.contains("by hand"),
+            "{folder}: {stdout}"
+        );
+        assert!(
+            !line.contains("mint packages sync"),
+            "the read-only folder must not point at the offer: {folder}: {stdout}"
+        );
+    }
     // The read-only list never writes the Rojo project.
     assert_eq!(project.read("default.project.json"), UNMAPPED_PROJECT);
 }
@@ -344,7 +380,11 @@ fn sync_creates_the_mapping_and_second_run_is_up_to_date() {
     let stdout = text(&output.stdout);
     assert!(stdout.contains("added Promise"), "{stdout}");
     assert!(stdout.contains("added FastSpawn"), "{stdout}");
-    assert!(stdout.contains("added TestHelper"), "{stdout}");
+    assert!(
+        stdout.contains("1 dev-dependencies were not mapped (Mint does not support DevPackages)"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("added TestHelper"), "{stdout}");
     assert!(stdout.contains("written"), "{stdout}");
     let mapping = project.read("mint-packages.json");
     assert!(
@@ -352,7 +392,8 @@ fn sync_creates_the_mapping_and_second_run_is_up_to_date() {
         "{mapping}"
     );
     assert!(mapping.contains("\"realm\": \"server\""), "{mapping}");
-    assert!(mapping.contains("\"dev\": true"), "{mapping}");
+    assert!(!mapping.contains("\"dev\": true"), "{mapping}");
+    assert!(!mapping.contains("TestHelper"), "{mapping}");
     assert!(mapping.contains("\"from\": \"Promise\""), "{mapping}");
     assert!(mapping.contains("\"source\": \"wally\""), "{mapping}");
     let output = project.run(&["packages", "sync"]);

@@ -104,11 +104,14 @@ fn source_note(entry: &mint_core::packages::PackageEntry) -> String {
     }
 }
 
-/// The Wally realm folders on disk that the configured Rojo project does not
+/// The package folders on disk that the configured Rojo project does not
 /// map. Only the filesystem and the configured project file are read; no
-/// manager is contacted, nothing is written (D185). The same gap `mint check`
-/// reports as MINT0602; printed here with the exact snippet and the command
-/// that offers to write it.
+/// manager is contacted, nothing is written (D185). The same gap `mint
+/// check` reports as MINT0602; printed here with the exact snippet. The
+/// snippet for the folders the Rojo mapping offer covers (`Packages`,
+/// `ManualPackages`) also names the command that offers to write it; for
+/// `ServerPackages` and `DevPackages` the snippet is read-only help —
+/// Mint does not offer to write it and does not create these folders.
 fn note_wally_rojo_gap(root: &Path) {
     let Ok((config, _)) = mint_core::config::Config::load(root) else {
         // A broken mint.config is reported by the build and by `mint doctor`;
@@ -117,18 +120,29 @@ fn note_wally_rojo_gap(root: &Path) {
     };
     let project = root.join(&config.project);
     for gap in mint_core::packages::wally::unmapped_folders(root, &project) {
+        let offered = gap.offered;
         let suffix = if gap.dev {
             " (dev packages are tooling; place it where you use them)"
         } else {
             ""
         };
-        println!(
-            "note: the configured Rojo project does not map the {folder} folder on disk; add {snippet} under \"{parent}\" in {project}{suffix}, or run `mint packages sync` to be offered the change",
-            folder = gap.folder,
-            snippet = gap.snippet(),
-            parent = gap.parent,
-            project = mint_core::paths::display_path(&gap.project),
-        );
+        if offered {
+            println!(
+                "note: the configured Rojo project does not map the {folder} folder on disk; add {snippet} under \"{parent}\" in {project}{suffix}, or run `mint packages sync` to be offered the change",
+                folder = gap.folder,
+                snippet = gap.snippet(),
+                parent = gap.parent,
+                project = mint_core::paths::display_path(&gap.project),
+            );
+        } else {
+            println!(
+                "note: the configured Rojo project does not map the {folder} folder on disk; add {snippet} under \"{parent}\" in {project}{suffix} — Mint does not offer to write it and does not create {folder}; add it by hand",
+                folder = gap.folder,
+                snippet = gap.snippet(),
+                parent = gap.parent,
+                project = mint_core::paths::display_path(&gap.project),
+            );
+        }
     }
 }
 
@@ -204,11 +218,11 @@ fn has_something_to_map(entry_count: usize, dependency_count: usize) -> bool {
 }
 
 /// After a successful sync — at a terminal only, and only when there is
-/// something to map — offer to map the Wally realm folders in the
-/// configured Rojo project (D190, D191). Never under `--check` (nothing
-/// may be written), never fatal to the command: every failure prints a
-/// note and the copy-paste snippet.
-fn offer_rojo_mapping_if_interactive(root: &Path, something_to_map: bool) {
+/// something to map — offer to write the Rojo mapping for the folders the
+/// offer covers (`Packages`, `ManualPackages`) (D190, D191, D194). Never
+/// under `--check` (nothing may be written), never fatal to the command:
+/// every failure prints a note and the copy-paste snippet.
+fn offer_rojo_mapping_if_interactive(root: &Path, something_to_map: bool, manual_entries: bool) {
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() {
         return;
@@ -216,6 +230,7 @@ fn offer_rojo_mapping_if_interactive(root: &Path, something_to_map: bool) {
     offer_rojo_mapping(
         root,
         something_to_map,
+        manual_entries,
         &mut std::io::stdin().lock(),
         &mut std::io::stdout(),
         &mut std::io::stderr(),
@@ -228,6 +243,7 @@ fn offer_rojo_mapping_if_interactive(root: &Path, something_to_map: bool) {
 fn offer_rojo_mapping(
     root: &Path,
     something_to_map: bool,
+    manual_entries: bool,
     input: &mut impl std::io::BufRead,
     out: &mut impl std::io::Write,
     err: &mut impl std::io::Write,
@@ -235,7 +251,7 @@ fn offer_rojo_mapping(
     if !something_to_map {
         return;
     }
-    let _ = crate::rojo_edit::offer(root, input, out, err);
+    let _ = crate::rojo_edit::offer(root, manual_entries, input, out, err);
 }
 
 pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(), String> {
@@ -247,6 +263,12 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
     // at least one mapping entry, or at least one dependency in a
     // detected manifest.
     let entry_count = existing.as_ref().map_or(0, |mapping| mapping.entries.len());
+    let manual_entries = existing.as_ref().is_some_and(|mapping| {
+        mapping
+            .entries
+            .values()
+            .any(|entry| entry.source == mint_core::packages::EntrySource::Manual)
+    });
 
     // Only a detected manifest is evidence of what the manager wants. No
     // detection means no stale judgement at all: a renamed or deleted
@@ -254,11 +276,23 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
     // so `--remove-stale` needs a manifest to check against (D185).
     let mut desired = Vec::new();
     let mut detected = Vec::new();
+    // `[dev-dependencies]` are never synced (Round 13, D194): Mint does not
+    // support DevPackages. They are counted for the one line below and
+    // dropped here, before the sync engine and before the offer gate see
+    // them — a manifest with only dev dependencies syncs nothing.
+    let mut dev_count = 0usize;
     for source in supported_sources() {
         if source.detect(&root) {
             detected.push(source.manifest_name().to_owned());
             match desired_from_source(source.as_ref(), &root) {
-                Ok(mut dependencies) => desired.append(&mut dependencies),
+                Ok(mut dependencies) => {
+                    dev_count += dependencies
+                        .iter()
+                        .filter(|dependency| dependency.dev)
+                        .count();
+                    dependencies.retain(|dependency| !dependency.dev);
+                    desired.append(&mut dependencies);
+                }
                 Err(diagnostics) => {
                     eprintln!("{}", crate::format_diagnostics(&diagnostics));
                     eprintln!("nothing was written.");
@@ -266,6 +300,11 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
                 }
             }
         }
+    }
+    if dev_count > 0 {
+        println!(
+            "{dev_count} dev-dependencies were not mapped (Mint does not support DevPackages)"
+        );
     }
     let any_detected = !detected.is_empty();
     let something_to_map = has_something_to_map(entry_count, desired.len());
@@ -289,7 +328,7 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
             println!("note: --remove-stale had no manifest to check against; nothing was removed.");
         }
         println!("{NO_MANIFEST}; mint-packages.json was left unchanged.");
-        offer_rojo_mapping_if_interactive(&root, something_to_map);
+        offer_rojo_mapping_if_interactive(&root, something_to_map, manual_entries);
         return Ok(());
     }
 
@@ -335,7 +374,7 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
         if !original_existed && report.entries.is_empty() {
             if something_to_map {
                 println!("nothing to write; mint-packages.json was not created.");
-                offer_rojo_mapping_if_interactive(&root, something_to_map);
+                offer_rojo_mapping_if_interactive(&root, something_to_map, manual_entries);
             } else {
                 println!(
                     "nothing to sync: the detected manifest(s) list no dependencies and there is no mint-packages.json entry."
@@ -376,7 +415,7 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
         println!("note: {conflicts} conflict(s) above; nothing was overwritten.");
         return Err(String::new());
     }
-    offer_rojo_mapping_if_interactive(&root, something_to_map);
+    offer_rojo_mapping_if_interactive(&root, something_to_map, manual_entries);
     Ok(())
 }
 
@@ -406,11 +445,23 @@ mod tests {
         dir
     }
 
-    fn drive(root: &Path, something_to_map: bool, script: &str) -> (Vec<u8>, Vec<u8>) {
+    fn drive(
+        root: &Path,
+        something_to_map: bool,
+        manual_entries: bool,
+        script: &str,
+    ) -> (Vec<u8>, Vec<u8>) {
         let mut input = BufReader::new(script.as_bytes());
         let mut out = Vec::new();
         let mut err = Vec::new();
-        offer_rojo_mapping(root, something_to_map, &mut input, &mut out, &mut err);
+        offer_rojo_mapping(
+            root,
+            something_to_map,
+            manual_entries,
+            &mut input,
+            &mut out,
+            &mut err,
+        );
         (out, err)
     }
 
@@ -427,7 +478,7 @@ mod tests {
         let root = scratch_with_unmapped_wally_folder("neither");
         // The folders are unmapped on disk, so an ungated offer would ask;
         // the gate must stay silent and must not consume the script.
-        let (out, err) = drive(&root, false, "shared\n\ny\n");
+        let (out, err) = drive(&root, false, false, "shared\n\ny\n");
         assert!(out.is_empty(), "stdout: {}", String::from_utf8_lossy(&out));
         assert!(err.is_empty(), "stderr: {}", String::from_utf8_lossy(&err));
         let _ = std::fs::remove_dir_all(&root);
@@ -436,7 +487,7 @@ mod tests {
     #[test]
     fn something_to_map_asks_as_before() {
         let root = scratch_with_unmapped_wally_folder("both");
-        let (_out, err) = drive(&root, true, "shared\ny\n");
+        let (_out, err) = drive(&root, true, false, "shared\ny\n");
         let err_text = String::from_utf8_lossy(&err);
         assert!(
             err_text.contains("The configured Rojo project"),

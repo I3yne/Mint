@@ -28,17 +28,37 @@ pub fn run(root: &Path) -> Result<(), String> {
     if let Err(e) = mint_core::rojo::RojoMap::load(&root.join(&config.project)) {
         errors.push(e.to_string());
     }
-    // The same gap the build reports as MINT0602, for the folders Wally
-    // creates: one line, never an error (doctor's exit-code contract is
-    // unchanged) and never a silent rewrite of the user's Rojo project.
+    // The same gap the build reports as MINT0602: one line, never an error
+    // (doctor's exit-code contract is unchanged) and never a silent rewrite
+    // of the user's Rojo project. The folders the Rojo mapping offer covers
+    // (`Packages`, `ManualPackages`) point at the offer; the Wally-managed
+    // folders Mint does not create are reported as needing a hand-written
+    // mapping.
     let wally_gaps =
         mint_core::packages::wally::unmapped_folders(&root, &root.join(&config.project));
     if !wally_gaps.is_empty() {
-        let folders: Vec<&str> = wally_gaps.iter().map(|gap| gap.folder).collect();
-        println!(
-            "note: the configured Rojo project does not map the Wally folders on disk ({}); run `mint packages sync` to be offered the fix",
-            folders.join(", ")
-        );
+        let offered: Vec<&str> = wally_gaps
+            .iter()
+            .filter(|gap| gap.offered)
+            .map(|gap| gap.folder)
+            .collect();
+        let hand_written: Vec<&str> = wally_gaps
+            .iter()
+            .filter(|gap| !gap.offered)
+            .map(|gap| gap.folder)
+            .collect();
+        if !offered.is_empty() {
+            println!(
+                "note: the configured Rojo project does not map the package folders on disk ({}); run `mint packages sync` to be offered the fix",
+                offered.join(", ")
+            );
+        }
+        if !hand_written.is_empty() {
+            println!(
+                "note: the configured Rojo project does not map ({}); Mint does not offer to write those and does not create them — add the snippet from `mint packages` by hand",
+                hand_written.join(", ")
+            );
+        }
     }
     if !root.join(&config.definitions).is_file() {
         errors.push(format!(

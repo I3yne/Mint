@@ -10,14 +10,21 @@ const SAMPLE: &str = "--!strict\nclassName Hello\n\nvar message := \"Hello, Mint
 
 // ---------------------------------------------------------- interactive init
 //
-// Round 13 follow-up, item 2. When `mint init` runs at a terminal it asks
-// its questions first and writes nothing until every answer is valid; the
-// non-interactive path (stdin not a terminal, as in every script and test)
-// is byte-for-byte the old behaviour. The only external program the
-// interactive setup may start is `wally init`, under a timeout; a missing
-// or failing wally is never an error — a placeholder `wally.toml` (the
-// same manifest Wally itself writes before the name substitution) is
-// written instead and the user is told what to edit.
+// Round 13 follow-up, item 2; folder set narrowed in D194. When
+// `mint init` runs at a terminal it asks its questions first and writes
+// nothing until every answer is valid; the non-interactive path (stdin not
+// a terminal, as in every script and test) is byte-for-byte the old
+// behaviour. The only external program the interactive setup may start is
+// `wally init`, under a timeout; a missing or failing wally is never an
+// error — a placeholder `wally.toml` (the same manifest Wally itself
+// writes before the name substitution) is written instead and the user is
+// told what to edit.
+//
+// D194: Mint maps and creates at most `Packages`. `ServerPackages` and
+// `DevPackages` are never offered, never mapped and never created here —
+// `wally install` deletes them on every run, so a pre-created folder would
+// only be destroyed; the help for mapping them is read-only (see
+// `mint packages` and MINT0602's remedy).
 
 /// How long `wally init` may run before it is killed (never hang).
 const WALLY_INIT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -26,8 +33,8 @@ const PROMPT_ATTEMPTS: u32 = 3;
 
 /// What the interactive questions decided. `manager` is the name reported by
 /// the package-source registry (`supported_sources()`), or `None` for none.
-/// `map_folders` lists the Wally realm folders (from `WALLY_FOLDERS`) to map
-/// in the fresh Rojo project.
+/// `map_folders` lists the folders to map in the fresh Rojo project — under
+/// D194 that is `Packages` alone (at most one entry today).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InteractiveAnswers {
     pub manager: Option<String>,
@@ -131,33 +138,27 @@ fn ask_all(input: &mut impl BufRead, err: &mut impl Write) -> Result<Interactive
         .ok_or_else(|| "cancelled before any answer was given; nothing was created".to_owned())?;
     let mut map_folders = Vec::new();
     if manager.as_deref() == Some("wally") {
+        // D194: only Packages is offered — ServerPackages and DevPackages
+        // are never offered, never mapped and never created by Mint.
         writeln!(
             err,
-            "Map the Wally folders in default.project.json now? (wally creates them on install)"
+            "Map the Packages folder in default.project.json now? (wally recreates it on install)"
         )
         .map_err(|error| error.to_string())?;
-        for (folder, parent) in mint_core::packages::wally::WALLY_FOLDERS {
-            let is_dev = *folder == "DevPackages";
-            let default_yes = !is_dev;
-            let note = if is_dev {
-                "dev tooling, not a game context"
-            } else {
-                parent
-            };
-            match ask_yes_no(
-                input,
-                err,
-                &format!("  Map '{folder}' ({note})?"),
-                default_yes,
-            )? {
-                None => {
-                    return Err(
-                        "cancelled before any file was created; nothing was created".to_owned()
-                    );
-                }
-                Some(true) => map_folders.push(*folder),
-                Some(false) => {}
+        match ask_yes_no(
+            input,
+            err,
+            &format!(
+                "  Map '{}' (ReplicatedStorage)?",
+                mint_core::packages::folders::PACKAGES_DIR
+            ),
+            true,
+        )? {
+            None => {
+                return Err("cancelled before any file was created; nothing was created".to_owned());
             }
+            Some(true) => map_folders.push(mint_core::packages::folders::PACKAGES_DIR),
+            Some(false) => {}
         }
     }
     Ok(InteractiveAnswers {
@@ -168,20 +169,24 @@ fn ask_all(input: &mut impl BufRead, err: &mut impl Write) -> Result<Interactive
 
 /// The `default.project.json` text. With no mappings this is byte-for-byte
 /// the non-interactive template; each chosen folder is added under its
-/// default parent, in the same one-line instance style.
+/// default parent, in the same one-line instance style. Only `Packages`
+/// (D194) and, with item B, `ManualPackages` are mappable here.
 fn project_template(map_folders: &[&str]) -> String {
     let has = |folder: &str| map_folders.contains(&folder);
+    let packages_dir = mint_core::packages::folders::PACKAGES_DIR;
+    let manual_dir = mint_core::packages::folders::MANUAL_PACKAGES_DIR;
     let mut replicated = vec!["\"MintShared\": { \"$path\": \"out/shared\" }".to_owned()];
-    if has("Packages") {
-        replicated.push("\"Packages\": { \"$path\": \"Packages\" }".to_owned());
+    if has(packages_dir) {
+        replicated.push(format!(
+            "\"{packages_dir}\": {{ \"$path\": \"{packages_dir}\" }}"
+        ));
     }
-    if has("DevPackages") {
-        replicated.push("\"DevPackages\": { \"$path\": \"DevPackages\" }".to_owned());
+    if has(manual_dir) {
+        replicated.push(format!(
+            "\"{manual_dir}\": {{ \"$path\": \"{manual_dir}\" }}"
+        ));
     }
-    let mut server = vec!["\"MintServer\": { \"$path\": \"out/server\" }".to_owned()];
-    if has("ServerPackages") {
-        server.push("\"ServerPackages\": { \"$path\": \"ServerPackages\" }".to_owned());
-    }
+    let server = ["\"MintServer\": { \"$path\": \"out/server\" }".to_owned()];
     format!(
         "{{\n  \"name\": \"MintProject\",\n  \"tree\": {{\n    \"$className\": \"DataModel\",\n    \"ReplicatedStorage\": {{ {} }},\n    \"ServerScriptService\": {{ {} }},\n    \"StarterPlayer\": {{ \"StarterPlayerScripts\": {{ \"MintClient\": {{ \"$path\": \"out/client\" }} }} }}\n  }}\n}}\n",
         replicated.join(", "),
@@ -482,18 +487,21 @@ mod tests {
 
     #[test]
     fn project_template_maps_the_chosen_folders_under_their_parents() {
-        let text = project_template(&["Packages", "ServerPackages", "DevPackages"]);
+        let text = project_template(&["Packages", "ManualPackages"]);
         assert!(text.contains(
-            "\"ReplicatedStorage\": { \"MintShared\": { \"$path\": \"out/shared\" }, \"Packages\": { \"$path\": \"Packages\" }, \"DevPackages\": { \"$path\": \"DevPackages\" } }"
+            "\"ReplicatedStorage\": { \"MintShared\": { \"$path\": \"out/shared\" }, \"Packages\": { \"$path\": \"Packages\" }, \"ManualPackages\": { \"$path\": \"ManualPackages\" } }"
         ));
-        assert!(text.contains(
-            "\"ServerScriptService\": { \"MintServer\": { \"$path\": \"out/server\" }, \"ServerPackages\": { \"$path\": \"ServerPackages\" } }"
-        ));
+        assert!(!text.contains("ServerPackages"), "{text}");
+        assert!(!text.contains("DevPackages"), "{text}");
         // …and the result is valid JSON (Rojo reads it strictly).
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
             json["tree"]["ReplicatedStorage"]["Packages"]["$path"],
             "Packages"
+        );
+        assert_eq!(
+            json["tree"]["ReplicatedStorage"]["ManualPackages"]["$path"],
+            "ManualPackages"
         );
     }
 
@@ -589,13 +597,15 @@ mod tests {
     }
 
     #[test]
-    fn interactive_wally_full_mapping_choice() {
-        let root = scratch("all-mapped");
+    fn interactive_wally_never_offers_or_creates_the_other_folders() {
+        // D194: the init questions no longer ask about ServerPackages or
+        // DevPackages — Mint never offers, maps, creates or pre-creates them.
+        let root = scratch("wally-packages-only");
         let mut out = Vec::new();
         let mut err = Vec::new();
         init_interactive(
             &root,
-            &mut answers("2\ny\ny\ny\n"),
+            &mut answers("2\ny\nn\n"),
             &mut out,
             &mut err,
             "definitely-not-a-real-wally-binary",
@@ -603,26 +613,16 @@ mod tests {
         .expect("creates the project");
         let text = String::from_utf8(out).unwrap();
         assert!(
-            text.contains("default.project.json maps: Packages, ServerPackages, DevPackages."),
+            text.contains("default.project.json maps: Packages."),
             "{text}"
         );
-        for folder in ["Packages", "ServerPackages", "DevPackages"] {
-            assert!(root.join(folder).join(".gitkeep").is_file(), "{folder}");
-        }
-        let project = std::fs::read_to_string(root.join("default.project.json")).unwrap();
-        assert!(
-            project.contains("\"ServerPackages\": { \"$path\": \"ServerPackages\" }"),
-            "{project}"
-        );
-        assert!(
-            project.contains("\"DevPackages\": { \"$path\": \"DevPackages\" }"),
-            "{project}"
-        );
-        let json: serde_json::Value = serde_json::from_str(&project).unwrap();
-        assert_eq!(
-            json["tree"]["ServerScriptService"]["ServerPackages"]["$path"],
-            "ServerPackages"
-        );
+        let prompts = String::from_utf8(err).unwrap();
+        assert!(prompts.contains("Map 'Packages'"), "{prompts}");
+        assert!(!prompts.contains("ServerPackages"), "{prompts}");
+        assert!(!prompts.contains("DevPackages"), "{prompts}");
+        assert!(root.join("Packages").join(".gitkeep").is_file());
+        assert!(!root.join("ServerPackages").exists());
+        assert!(!root.join("DevPackages").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

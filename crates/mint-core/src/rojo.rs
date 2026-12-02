@@ -31,44 +31,55 @@ fn invalid(project: &Path, message: impl Into<String>) -> Diagnostics {
 }
 
 impl RojoMap {
-    /// The `MINT0602` for a file no mapping covers. A file under one of the
-    /// folders Wally creates has an exact remedy: the JSON snippet for that
-    /// realm folder in the configured Rojo project (never written silently),
-    /// plus the command that offers to write it.
+    /// The `MINT0602` for a file no mapping covers. A file under a known
+    /// package folder has an exact remedy: the JSON snippet for that folder
+    /// in the configured Rojo project (never written silently). For
+    /// `Packages` and `ManualPackages` the help also names the command that
+    /// offers to write the mapping; for `ServerPackages` and `DevPackages`
+    /// the snippet is read-only help — Mint does not offer to write it and
+    /// does not create these folders.
     fn not_mapped(&self, output: &Path) -> Diagnostics {
         let message = format!(
             "{} is not mapped by the Rojo project",
             crate::paths::display_path(output)
         );
         if let Some((folder, folder_path)) = crate::packages::wally::folder_in_path(output) {
+            let facts = crate::packages::wally::folder_facts(folder);
             let project_dir = self.project.parent().unwrap_or(Path::new("."));
             let rel = crate::packages::wally::relative_path(
                 &normalize(project_dir),
                 &normalize(&folder_path),
             );
-            let parent = crate::packages::wally::WALLY_FOLDERS
-                .iter()
-                .find(|(name, _)| *name == folder)
-                .map(|(_, parent)| *parent)
+            let parent = facts
+                .map(|facts| facts.parent)
                 .unwrap_or("ReplicatedStorage");
+            let dev = facts.map(|facts| facts.dev).unwrap_or(false);
+            let offered = facts.map(|facts| facts.offered).unwrap_or(false);
             let gap = crate::packages::wally::WallyGap {
                 folder,
                 parent,
                 rel_path: rel,
                 project: self.project.clone(),
-                dev: folder == "DevPackages",
+                dev,
+                offered,
             };
             let mut help = format!(
-                "add {} under \"{}\" in {} to map the Wally {} folder",
+                "add {} under \"{}\" in {} to map the {} folder",
                 gap.snippet(),
                 parent,
                 crate::paths::display_path(&self.project),
                 folder
             );
-            if gap.dev {
+            if offered {
+                help.push_str("; `mint packages sync` offers to write the mapping");
+            } else {
+                help.push_str(
+                    "; Mint does not offer to write it and does not create the folder — add it by hand",
+                );
+            }
+            if dev {
                 help.push_str(" (dev packages are tooling; place it where you use them)");
             }
-            help.push_str("; `mint packages sync` offers to write the mapping");
             return Diagnostic::error(
                 "MINT0602",
                 &self.project,

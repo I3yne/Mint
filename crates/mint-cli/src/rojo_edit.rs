@@ -1,11 +1,20 @@
-//! Offering and writing the Rojo mapping for the Wally realm folders
-//! (Round 13 follow-up, item 3; see docs/DECISIONS.md, D190).
+//! Offering and writing the Rojo mapping for the package folders
+//! (Round 13 follow-up, items A and B; see docs/DECISIONS.md, D190 and D194).
+//!
+//! The offer concerns two folders only: `Packages` (Wally-managed; offered
+//! when a `wally.toml` exists or the folder exists) and `ManualPackages`
+//! (the hand-made folder; offered when the mapping file carries a `manual`
+//! entry or the folder exists). `ServerPackages` and `DevPackages` are
+//! never offered, never mapped by Mint and never created by Mint — their
+//! snippets are read-only help text where they appear (MINT0602), and the
+//! Wally installer deletes those folders on every `wally install`.
 //!
 //! `mint packages sync` is the only command that may write the Rojo project
 //! file, and only with an explicit yes. This module implements that offer:
-//! ask per unmapped realm folder which realm it maps as — shared
+//! ask per offered folder which realm it maps as — shared
 //! (`ReplicatedStorage`) or server (`ServerScriptService`); there is
-//! deliberately no client choice — show the exact change, and ask once.
+//! deliberately no client choice, exactly as D190 decided — show the exact
+//! change, and ask once.
 //! The file is edited textually: the new members are inserted into the
 //! existing text without re-serializing, so the developer's key order and
 //! formatting are preserved exactly. The write is atomic (a temp file in
@@ -23,7 +32,7 @@ use mint_core::packages::wally::{self, WallyGap};
 /// The realm a folder maps as; picks the parent instance. There is no
 /// client realm: the package mapping realm is `shared`/`server`, Wally has
 /// no client realm, and no verified client-only container classification
-/// exists in the embedded side data — see D190.
+/// exists in the embedded side data — see D190 (unchanged by D194).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum OfferRealm {
     Shared,
@@ -61,14 +70,12 @@ pub(crate) struct Insert {
     pub folder: String,
     pub rel_path: String,
     pub realm: OfferRealm,
-    /// The folder is a dev-tooling folder (the snippet must say so).
-    pub dev: bool,
 }
 
 /// JSON-encode a string the way serde_json does for `&str`: quote, escape
 /// the two specials, the named escapes, and `\uXXXX` for the rest of the
 /// control characters. Folder names come from a static list and relative
-/// paths from `unmapped_folders`; neither may need it, but the encoder is
+/// paths from `offered_gaps`; neither may need it, but the encoder is
 /// total, so no expectation is ever required to hold.
 fn json_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
@@ -102,14 +109,12 @@ impl Insert {
     }
 }
 
-/// The default realm for a folder (its Wally table): server for
-/// `ServerPackages`, shared otherwise.
-fn default_realm(folder: &str) -> OfferRealm {
-    if folder == "ServerPackages" {
-        OfferRealm::Server
-    } else {
-        OfferRealm::Shared
-    }
+/// The default realm for an offered folder: `shared` for both (the realm
+/// table in D190's terms: `Packages` holds Wally's shared dependencies,
+/// and a hand-made package is placed deliberately — ReplicatedStorage is
+/// the default either way).
+fn default_realm(_folder: &str) -> OfferRealm {
+    OfferRealm::Shared
 }
 
 // ---------------------------------------------------------------------------
@@ -490,7 +495,8 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 pub(crate) enum OfferOutcome {
     /// The configured project file could not be read/parsed; a note was printed.
     ProjectUnreadable,
-    /// No unmapped Wally folder, or no folder on disk; nothing was printed.
+    /// No offered folder passes its condition, or everything is mapped;
+    /// nothing was printed.
     NoGaps,
     /// The user went away or answered nothing valid; nothing was written.
     Cancelled,
@@ -509,18 +515,13 @@ fn print_gap_snippets(
 ) -> Result<(), String> {
     writeln!(
         out,
-        "the configured Rojo project still does not map these Wally folders; add to the project file yourself:"
+        "the configured Rojo project still does not map these package folders; add to the project file yourself:"
     )
     .map_err(|error| error.to_string())?;
     for insert in inserts {
-        let suffix = if insert.dev {
-            " (dev packages are tooling; place it where you use it)"
-        } else {
-            ""
-        };
         writeln!(
             out,
-            "  under \"{parent}\" in {project}: {member}{suffix}",
+            "  under \"{parent}\" in {project}: {member}",
             parent = insert.realm.parent(),
             project = mint_core::paths::display_path(project),
             member = insert.member_text(),
@@ -540,17 +541,11 @@ fn ask_realm(
     gap: &WallyGap,
 ) -> Result<Option<OfferRealm>, String> {
     let default = default_realm(gap.folder);
-    let note = if gap.dev {
-        "; dev tooling, place it where you use it"
-    } else {
-        ""
-    };
     for _ in 0..PROMPT_ATTEMPTS {
         write!(
             err,
-            "  Map '{}' as which realm? (shared = ReplicatedStorage, server = ServerScriptService){} [{}]: ",
+            "  Map '{}' as which realm? (shared = ReplicatedStorage, server = ServerScriptService) [{}]: ",
             gap.folder,
-            note,
             default.as_str(),
         )
         .map_err(|error| error.to_string())?;
@@ -599,13 +594,16 @@ fn ask_write(input: &mut impl BufRead, err: &mut impl Write) -> Result<Option<bo
 /// function never writes anything unless the user answers yes at the
 /// confirmation, and the Rojo project file is the only file written.
 /// Everything here is a courtesy: no failure aborts the caller.
+/// `manual_entries` says whether the mapping file carries a `manual` entry
+/// (the offer condition for `ManualPackages`, D194).
 pub(crate) fn offer(
     root: &Path,
+    manual_entries: bool,
     input: &mut impl BufRead,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> OfferOutcome {
-    match offer_inner(root, input, out, err) {
+    match offer_inner(root, manual_entries, input, out, err) {
         Ok(outcome) => outcome,
         Err(message) => {
             let _ = writeln!(err, "note: {message}; the project file was not changed");
@@ -616,6 +614,7 @@ pub(crate) fn offer(
 
 fn offer_inner(
     root: &Path,
+    manual_entries: bool,
     input: &mut impl BufRead,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -644,18 +643,17 @@ fn offer_inner(
         );
         return Ok(OfferOutcome::ProjectUnreadable);
     }
-    let gaps = wally::unmapped_folders(root, &project);
+    let gaps = wally::offered_gaps(root, &project, manual_entries);
     if gaps.is_empty() {
         return Ok(OfferOutcome::NoGaps);
     }
     writeln!(
         err,
-        "The configured Rojo project does not map these Wally folders:"
+        "The configured Rojo project does not map these package folders:"
     )
     .map_err(|error| error.to_string())?;
     for gap in &gaps {
-        let dev = if gap.dev { " (dev tooling)" } else { "" };
-        writeln!(err, "  {}{}", gap.folder, dev).map_err(|error| error.to_string())?;
+        writeln!(err, "  {}", gap.folder).map_err(|error| error.to_string())?;
     }
     let mut inserts = Vec::with_capacity(gaps.len());
     for gap in &gaps {
@@ -664,7 +662,6 @@ fn offer_inner(
                 folder: gap.folder.to_owned(),
                 rel_path: gap.rel_path.clone(),
                 realm,
-                dev: gap.dev,
             }),
             None => {
                 writeln!(
@@ -679,7 +676,6 @@ fn offer_inner(
                         folder: gap.folder.to_owned(),
                         rel_path: gap.rel_path.clone(),
                         realm: default_realm(gap.folder),
-                        dev: gap.dev,
                     })
                     .collect();
                 let _ = print_gap_snippets(out, &project, &defaults);
@@ -731,6 +727,19 @@ fn offer_inner(
                 "wrote {}: mapped {mapped}",
                 mint_core::paths::display_path(&project)
             );
+            // A mapped folder that does not exist yet is a rojo that fails
+            // ("File $path: <folder>", verified 2026-12-02 with the pinned
+            // Rojo 7.7.0): the offer never creates the folder (D194), so
+            // say what does.
+            for insert in &inserts {
+                if !root.join(&insert.folder).is_dir() {
+                    let _ = writeln!(
+                        out,
+                        "note: `{folder}` does not exist yet; rojo fails on a missing `$path` until `wally install` creates it (or the folder exists — a `.gitkeep` inside it is enough).",
+                        folder = insert.folder,
+                    );
+                }
+            }
             Ok(OfferOutcome::Written)
         }
         Err(message) => {
@@ -755,7 +764,6 @@ mod tests {
             folder: folder.to_owned(),
             rel_path: folder.to_owned(),
             realm,
-            dev: folder == "DevPackages",
         }
     }
 
@@ -835,7 +843,7 @@ mod tests {
             text,
             &[
                 insert("Packages", OfferRealm::Shared),
-                insert("ServerPackages", OfferRealm::Server),
+                insert("ManualPackages", OfferRealm::Server),
             ],
         )
         .unwrap();
@@ -845,8 +853,8 @@ mod tests {
             "Packages"
         );
         assert_eq!(
-            parsed["tree"]["ServerScriptService"]["ServerPackages"]["$path"],
-            "ServerPackages"
+            parsed["tree"]["ServerScriptService"]["ManualPackages"]["$path"],
+            "ManualPackages"
         );
     }
 
@@ -864,7 +872,7 @@ mod tests {
             text,
             &[
                 insert("Packages", OfferRealm::Shared),
-                insert("ServerPackages", OfferRealm::Server),
+                insert("ManualPackages", OfferRealm::Server),
             ],
         )
         .unwrap_err();
@@ -922,11 +930,15 @@ mod tests {
 
     const SCRATCH_PROJECT: &str = "{\n  \"name\": \"scratch\",\n  \"tree\": {\n    \"$className\": \"DataModel\",\n    \"ReplicatedStorage\": {\n    },\n    \"ServerScriptService\": {\n    }\n  }\n}\n";
 
-    fn run_offer(scratch: &Scratch, script: &str) -> (OfferOutcome, String, String) {
+    fn run_offer(
+        scratch: &Scratch,
+        manual_entries: bool,
+        script: &str,
+    ) -> (OfferOutcome, String, String) {
         let mut input = std::io::BufReader::new(script.as_bytes());
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let outcome = offer(&scratch.dir, &mut input, &mut out, &mut err);
+        let outcome = offer(&scratch.dir, manual_entries, &mut input, &mut out, &mut err);
         (
             outcome,
             String::from_utf8(out).unwrap(),
@@ -940,18 +952,15 @@ mod tests {
         scratch.write_config();
         scratch.write_project(SCRATCH_PROJECT);
         std::fs::create_dir_all(scratch.dir.join("Packages")).unwrap();
-        std::fs::create_dir_all(scratch.dir.join("ServerPackages")).unwrap();
-        // shared for Packages (default), server for ServerPackages (default), then yes.
-        let (outcome, out, _err) = run_offer(&scratch, "\n\ny\n");
+        std::fs::create_dir_all(scratch.dir.join("ManualPackages")).unwrap();
+        // shared for both (the defaults), shared for ManualPackages explicitly, then yes.
+        let (outcome, out, _err) = run_offer(&scratch, false, "\n\ny\n");
         assert_eq!(outcome, OfferOutcome::Written);
         assert!(
             out.contains("mapped Packages -> ReplicatedStorage"),
             "{out}"
         );
-        assert!(
-            out.contains("ServerPackages -> ServerScriptService"),
-            "{out}"
-        );
+        assert!(out.contains("ManualPackages -> ReplicatedStorage"), "{out}");
         let text = std::fs::read_to_string(scratch.dir.join("default.project.json")).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(
@@ -959,8 +968,8 @@ mod tests {
             "Packages"
         );
         assert_eq!(
-            parsed["tree"]["ServerScriptService"]["ServerPackages"]["$path"],
-            "ServerPackages"
+            parsed["tree"]["ReplicatedStorage"]["ManualPackages"]["$path"],
+            "ManualPackages"
         );
         // No temp file is left behind.
         assert!(!scratch.dir.read_dir().unwrap().any(|entry| {
@@ -979,7 +988,7 @@ mod tests {
         scratch.write_project(SCRATCH_PROJECT);
         std::fs::create_dir_all(scratch.dir.join("Packages")).unwrap();
         let before = std::fs::read_to_string(scratch.dir.join("default.project.json")).unwrap();
-        let (outcome, out, _err) = run_offer(&scratch, "\nn\n");
+        let (outcome, out, _err) = run_offer(&scratch, false, "\nn\n");
         assert_eq!(outcome, OfferOutcome::Declined);
         assert!(out.contains("Packages"), "{out}"); // the snippet is printed
         let after = std::fs::read_to_string(scratch.dir.join("default.project.json")).unwrap();
@@ -993,7 +1002,7 @@ mod tests {
         scratch.write_project(SCRATCH_PROJECT);
         std::fs::create_dir_all(scratch.dir.join("Packages")).unwrap();
         let before = std::fs::read_to_string(scratch.dir.join("default.project.json")).unwrap();
-        let (outcome, _out, err) = run_offer(&scratch, "");
+        let (outcome, _out, err) = run_offer(&scratch, false, "");
         assert_eq!(outcome, OfferOutcome::Cancelled);
         assert!(err.contains("cancelled"), "{err}");
         let after = std::fs::read_to_string(scratch.dir.join("default.project.json")).unwrap();
@@ -1006,7 +1015,7 @@ mod tests {
         scratch.write_config();
         scratch.write_project(SCRATCH_PROJECT);
         std::fs::create_dir_all(scratch.dir.join("Packages")).unwrap();
-        let (outcome, _out, _err) = run_offer(&scratch, "server\ny\n");
+        let (outcome, _out, _err) = run_offer(&scratch, false, "server\ny\n");
         assert_eq!(outcome, OfferOutcome::Written);
         let text = std::fs::read_to_string(scratch.dir.join("default.project.json")).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -1024,7 +1033,7 @@ mod tests {
             "{\"tree\":{\"ReplicatedStorage\":{\"Packages\":{\"$path\":\"Packages\"}}}}",
         );
         std::fs::create_dir_all(scratch.dir.join("Packages")).unwrap();
-        let (outcome, out, err) = run_offer(&scratch, "");
+        let (outcome, out, err) = run_offer(&scratch, false, "");
         assert_eq!(outcome, OfferOutcome::NoGaps);
         assert!(out.is_empty() && err.is_empty());
     }
@@ -1034,7 +1043,7 @@ mod tests {
         let scratch = Scratch::new("invalid");
         scratch.write_config();
         scratch.write_project("{ not json");
-        let (outcome, out, _err) = run_offer(&scratch, "y\n");
+        let (outcome, out, _err) = run_offer(&scratch, false, "y\n");
         assert_eq!(outcome, OfferOutcome::ProjectUnreadable);
         assert!(out.contains("not valid JSON"), "{out}");
         assert_eq!(
@@ -1050,7 +1059,7 @@ mod tests {
         scratch.write_project("{\"tree\":{\"$className\":\"DataModel\"}}");
         std::fs::create_dir_all(scratch.dir.join("Packages")).unwrap();
         let before = std::fs::read_to_string(scratch.dir.join("default.project.json")).unwrap();
-        let (outcome, out, _err) = run_offer(&scratch, "\ny\n");
+        let (outcome, out, _err) = run_offer(&scratch, false, "\ny\n");
         assert_eq!(outcome, OfferOutcome::Failed);
         assert!(out.contains("ReplicatedStorage"), "{out}");
         let after = std::fs::read_to_string(scratch.dir.join("default.project.json")).unwrap();
@@ -1085,9 +1094,66 @@ mod tests {
     }
 
     #[test]
-    fn default_realm_is_server_only_for_server_packages() {
-        assert_eq!(default_realm("ServerPackages"), OfferRealm::Server);
+    fn default_realm_is_shared_for_the_offered_folders() {
         assert_eq!(default_realm("Packages"), OfferRealm::Shared);
-        assert_eq!(default_realm("DevPackages"), OfferRealm::Shared);
+        assert_eq!(default_realm("ManualPackages"), OfferRealm::Shared);
+    }
+
+    #[test]
+    fn offer_maps_manual_packages_from_the_mapping_file_condition() {
+        // No folder on disk and no wally.toml: a manual entry in the mapping
+        // file is what offers ManualPackages (D194).
+        let scratch = Scratch::new("manual-from-mapping");
+        scratch.write_config();
+        scratch.write_project(SCRATCH_PROJECT);
+        let (outcome, out, err) = run_offer(&scratch, true, "\ny\n");
+        assert_eq!(outcome, OfferOutcome::Written);
+        assert!(out.contains("ManualPackages -> ReplicatedStorage"), "{out}");
+        assert!(!err.contains("'Packages'"), "{err}");
+        let text = std::fs::read_to_string(scratch.dir.join("default.project.json")).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            parsed["tree"]["ReplicatedStorage"]["ManualPackages"]["$path"],
+            "ManualPackages"
+        );
+        let _ = std::fs::remove_dir_all(&scratch.dir);
+    }
+
+    #[test]
+    fn offer_never_asks_about_server_or_dev_packages() {
+        // Both exist on disk and neither is mapped: neither may be offered
+        // (D194); the offer is silent when nothing else is offered.
+        let scratch = Scratch::new("no-server-dev");
+        scratch.write_config();
+        scratch.write_project(SCRATCH_PROJECT);
+        std::fs::create_dir_all(scratch.dir.join("ServerPackages")).unwrap();
+        std::fs::create_dir_all(scratch.dir.join("DevPackages")).unwrap();
+        let (outcome, out, err) = run_offer(&scratch, false, "y\n");
+        assert_eq!(outcome, OfferOutcome::NoGaps);
+        assert!(out.is_empty() && err.is_empty());
+        let _ = std::fs::remove_dir_all(&scratch.dir);
+    }
+
+    #[test]
+    fn offer_maps_packages_with_wally_toml_and_no_folder() {
+        // A wally.toml alone offers Packages (D194): Wally recreates the
+        // folder on install.
+        let scratch = Scratch::new("wally-only");
+        scratch.write_config();
+        scratch.write_project(SCRATCH_PROJECT);
+        std::fs::write(
+            scratch.dir.join("wally.toml"),
+            "[package]\nname = \"x/y\"\n",
+        )
+        .unwrap();
+        let (outcome, out, _err) = run_offer(&scratch, false, "\ny\n");
+        assert_eq!(outcome, OfferOutcome::Written);
+        assert!(out.contains("Packages -> ReplicatedStorage"), "{out}");
+        // The folder does not exist yet; the offer never creates it (D194)
+        // and says what vermelho would need.
+        assert!(out.contains("`Packages` does not exist yet"), "{out}");
+        let text = std::fs::read_to_string(scratch.dir.join("default.project.json")).unwrap();
+        assert!(text.contains("\"Packages\""));
+        let _ = std::fs::remove_dir_all(&scratch.dir);
     }
 }

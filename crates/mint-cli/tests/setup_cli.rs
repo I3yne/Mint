@@ -272,7 +272,7 @@ fn doctor_prints_one_line_for_unmapped_wally_folders() {
     let stdout = text(&output.stdout);
     assert_eq!(
         stdout
-            .matches("does not map the Wally folders on disk")
+            .matches("does not map the package folders on disk")
             .count(),
         1,
         "exactly one line: {stdout}"
@@ -285,6 +285,39 @@ fn doctor_prints_one_line_for_unmapped_wally_folders() {
             "mint setup checks every tool Mint can use\nnote: the configured Rojo project"
         ),
         "{stdout}"
+    );
+}
+
+#[test]
+fn doctor_prints_read_only_help_for_the_non_offered_folders() {
+    let dir = Temp::new("doctor-readonly-gap");
+    let created = mint(
+        &["init", dir.path().to_str().expect("utf8 path")],
+        dir.path(),
+    );
+    assert_eq!(created.status.code(), Some(0), "{created:?}");
+    // The Wally-managed folders Mint does not create, unmapped: doctor
+    // reports them with the read-only wording — never `mint packages sync`.
+    fs::create_dir_all(dir.path().join("ServerPackages")).expect("ServerPackages folder");
+    fs::write(
+        dir.path().join("ServerPackages/FastSpawn.lua"),
+        "return require(\"link\")\n",
+    )
+    .expect("link");
+    fs::create_dir_all(dir.path().join("DevPackages")).expect("DevPackages folder");
+    let output = mint(&["doctor", "."], dir.path());
+    let stdout = text(&output.stdout);
+    let line = stdout
+        .lines()
+        .find(|line| line.contains("does not map (ServerPackages, DevPackages)"))
+        .unwrap_or_default();
+    assert!(
+        line.contains("Mint does not offer to write those") && line.contains("by hand"),
+        "read-only wording: {stdout}"
+    );
+    assert!(
+        !line.contains("mint packages sync"),
+        "the read-only folders must not point at the offer: {stdout}"
     );
 }
 
