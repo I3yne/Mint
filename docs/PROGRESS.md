@@ -1,7 +1,7 @@
 # Round 13 — package support (Wally first, replaceable) and the read-only tool check (`mint setup`)
 
 **Branch:** `arena/4281b7ae-mint` (new branch from the latest `main`; new PR at the end; do not touch `main`; never merge — the owner re-runs the gate on their machine and merges with a merge commit).
-**Resume point:** M4 done and pushed (`1f1a5ee`). Next: M5 `mint setup`.
+**Resume point:** M4 done (fmt fix from CI included). M5 done, awaiting push/CI. Next: M6.
 
 Plan: `docs/MINT_ROUND13_PLAN.md` (on branch from `main` @ `fee3a3c` "Add Round 13 plan"). Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` §0, `docs/MINT_ROUND3_PLAN.md` §0.2. Code round: Round 11 characterization tests are the compatibility guard; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test; any other Windows failure is new.
 
@@ -22,13 +22,24 @@ Two defects fixed this milestone: the `--check` header line was missing (prints 
 
 **Owner's checks (plan §6):** R13-03/R13-03a unchanged from M3; R13-06 (real Wally) still the owner's; nothing new.
 
+## Round 13, M5 (2026-12-02)
+
+Built `mint setup` (plan §3): read-only tool check, no project arguments, `--message-format human|json`. Required: `luau-lsp`, `rojo`; optional: `rustc`, `cargo`, `rokit`, `wally`, `lune` — the inventory comes from `Command::new` over `crates/` plus PACKAGES_SPIKE §P4 and the repo docs (lune is what runs `mint build --target lune` output; Mint never starts it). All install instructions are embedded from official docs fetched 2026-12-01/12-02 with sources named and a not-run-here label; routes with prerequisites (Rokit, cargo) print only when the prerequisite was found, otherwise they name it and point at its section. No new override mechanism; existing overrides (`mint.config` `analyzer`, the LSP `rojo` server option, PATH) are explained with per-shell PATH lines (bash, zsh, fish, PowerShell; bash line labelled as unlabelled-manual).
+
+- New: `crates/mint-cli/src/tools.rs` (PATH lookup incl. PATHEXT, 5s `--version` probe, pin comparison) and `crates/mint-cli/src/setup.rs` (human + versioned JSON rendering; pure, unit-tested; golden file `tests/golden/setup-json.json`).
+- `mint doctor`: reuses the module, keeps pins and exit-2 contract, gains exactly one line (pointer to `mint setup`). `mint packages`: one conditional note line in the no-manifest path.
+- Exit codes: D180 table, unchanged — 0 all required found; 1 a required tool missing or unusable; 2 wrong usage; 3 internal. Version mismatch is a note, never a failure (D186).
+- Help table entry, `cli_help.rs` COMMANDS extended; 9 integration tests + 5 unit tests; site CLI reference regenerated; README updated; DECISIONS D186.
+
+**CI note for the record:** the M4 push broke only the `Format` jobs (my unformatted M4 files — `cargo fmt --all` fixed, nothing else failed; Docs site green on `b02a278`). The full gate has not been run in this sandbox; CI on the branch is the record.
+
 ## Milestones
 - [x] M0 spikes P1–P6 → `docs/PACKAGES_SPIKE.md` + DECISIONS entry (D183; Wally binary/registry unreachable — facts from source + runs; keyword = separate `package`; file = `mint-packages.json`)
 - [x] M1 characterization + fixtures
 - [x] M2 package model, mapping file, Wally reader, `sync` + scenarios
 - [x] M3 language integration (declaration forms, grammar/editors, diagnostics, example)
 - [x] M4 `mint packages` / `mint packages sync` (+ `--check`, stale flag)
-- [ ] M5 `mint setup` (+ `--message-format json`)
+- [x] M5 `mint setup` (+ `--message-format json`)
 - [ ] M6 consistency (generated references, ZED.md counts, gates, closeout)
 
 ## M3 Language integration — DONE (gate result below)

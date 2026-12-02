@@ -1,0 +1,102 @@
+{
+  "optional": {
+    "found": 0,
+    "total": 5
+  },
+  "os": "linux",
+  "required": {
+    "found": 2,
+    "total": 2
+  },
+  "tools": [
+    {
+      "commands": [
+        "check",
+        "lsp",
+        "doctor"
+      ],
+      "detail": null,
+      "name": "luau-lsp",
+      "path": "/opt/tools/luau-lsp",
+      "pinned": "1.70.1",
+      "required": true,
+      "status": "found",
+      "version": "1.70.1"
+    },
+    {
+      "commands": [
+        "check",
+        "lsp",
+        "doctor"
+      ],
+      "detail": null,
+      "name": "rojo",
+      "path": "/opt/tools/rojo",
+      "pinned": "7.7.1",
+      "required": true,
+      "status": "found",
+      "version": "Rojo 7.7.1"
+    },
+    {
+      "commands": [
+        "(nothing; building Mint from source only)"
+      ],
+      "detail": null,
+      "name": "rustc",
+      "path": null,
+      "pinned": null,
+      "required": false,
+      "status": "missing",
+      "version": null
+    },
+    {
+      "commands": [
+        "(nothing; building Mint or cargo-installing tools)"
+      ],
+      "detail": null,
+      "name": "cargo",
+      "path": null,
+      "pinned": null,
+      "required": false,
+      "status": "missing",
+      "version": null
+    },
+    {
+      "commands": [
+        "(nothing; installs and pins the tools above)"
+      ],
+      "detail": null,
+      "name": "rokit",
+      "path": null,
+      "pinned": null,
+      "required": false,
+      "status": "missing",
+      "version": null
+    },
+    {
+      "commands": [
+        "(nothing; installing Roblox packages; Mint never runs it)"
+      ],
+      "detail": null,
+      "name": "wally",
+      "path": null,
+      "pinned": null,
+      "required": false,
+      "status": "missing",
+      "version": null
+    },
+    {
+      "commands": [
+        "(nothing; running `mint build --target lune` output)"
+      ],
+      "detail": null,
+      "name": "lune",
+      "path": null,
+      "pinned": null,
+      "required": false,
+      "status": "missing",
+      "version": null
+    }
+  ],
+  "version": 1
+}

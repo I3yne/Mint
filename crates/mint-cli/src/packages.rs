@@ -45,10 +45,7 @@ fn read_mapping_text(root: &Path) -> Result<Option<String>, String> {
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!(
-            "{}: {error}",
-            display_path(&path)
-        )),
+        Err(error) => Err(format!("{}: {error}", display_path(&path))),
     }
 }
 
@@ -132,10 +129,7 @@ pub fn run_list(root: &Path) -> Result<(), String> {
         .max()
         .unwrap_or(0)
         .max(4);
-    println!(
-        "mint-packages.json — {} package(s)",
-        mapping.entries.len()
-    );
+    println!("mint-packages.json — {} package(s)", mapping.entries.len());
     for (alias, entry) in &mapping.entries {
         println!(
             "  {alias:<alias_width$}  {path:<path_width$}  {realm:<6}  {source}",
@@ -152,6 +146,23 @@ pub fn run_list(root: &Path) -> Result<(), String> {
 /// `mint packages sync [--check] [--remove-stale]`: the only command that
 /// writes `mint-packages.json` (D183). It never writes anything else, and
 /// writes atomically (temp file in the same directory, then a rename).
+/// `mint packages sync` never runs Wally; it only reads `wally.toml`. When the
+/// `wally` tool is absent, say so once and point at `mint setup` — the sync
+/// itself is unaffected, and no other tool is probed here.
+fn note_wally_missing() {
+    let spec = crate::tools::TOOLS.iter().find(|tool| tool.name == "wally");
+    if let Some(spec) = spec
+        && matches!(
+            crate::tools::detect(spec).status,
+            crate::tools::Status::Missing
+        )
+    {
+        println!(
+            "note: the `wally` tool was not found on PATH (see `mint setup`); sync only reads wally.toml either way."
+        );
+    }
+}
+
 pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(), String> {
     let root = project_root(root)?;
     let text = read_mapping_text(&root)?;
@@ -184,11 +195,12 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
     let remove_stale_requested = remove_stale;
     let remove_stale = remove_stale && any_detected;
 
-    if !any_detected && !original_existed {
-        println!("{NO_MANIFEST} and no mint-packages.json; nothing to do.");
-        return Ok(());
-    }
     if !any_detected {
+        note_wally_missing();
+        if !original_existed {
+            println!("{NO_MANIFEST} and no mint-packages.json; nothing to do.");
+            return Ok(());
+        }
         if remove_stale_requested {
             println!("note: --remove-stale had no manifest to check against; nothing was removed.");
         }

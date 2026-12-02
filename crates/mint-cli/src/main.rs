@@ -7,6 +7,8 @@ mod lints;
 mod lsp;
 mod packages;
 mod scaffold;
+mod setup;
+mod tools;
 mod watch;
 use mint_core::{build, config::Side, skeleton};
 use std::{env, path::Path, process::ExitCode};
@@ -278,6 +280,16 @@ fn run() -> std::result::Result<(), CliError> {
         "doctor" => {
             let root = parsed.positional(0).unwrap_or(".");
             doctor::run(Path::new(root)).map_err(Into::into)
+        }
+        "setup" => {
+            let json = parsed.flag_value("--message-format") == Some("json");
+            setup::run(json).map_err(|message| {
+                if message.is_empty() {
+                    CliError::diagnostic(message)
+                } else {
+                    message.into()
+                }
+            })
         }
         "build" => {
             let root = parsed.positional(0).unwrap_or(".");

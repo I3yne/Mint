@@ -1,7 +1,4 @@
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 
 pub fn analyzer_path(root: &Path, configured: &Path) -> PathBuf {
     if configured.is_absolute() || configured.components().count() == 1 {
@@ -11,6 +8,10 @@ pub fn analyzer_path(root: &Path, configured: &Path) -> PathBuf {
     }
 }
 
+/// Detection is shared with `mint setup` and `mint packages`
+/// (crate::tools). `mint doctor` keeps its own pins and its exit-code
+/// contract (D180: 2 when a required tool is missing or pinned
+/// differently); `mint setup` reports without failing on versions.
 pub fn run(root: &Path) -> Result<(), String> {
     let root = mint_core::paths::canonical(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let (config, warnings) = mint_core::config::Config::load(&root).map_err(|e| e.to_string())?;
@@ -33,32 +34,47 @@ pub fn run(root: &Path) -> Result<(), String> {
             mint_core::paths::display_path(&root.join(&config.definitions))
         ));
     }
-    for (name, executable, expected) in [
-        ("luau-lsp", analyzer_path(&root, &config.analyzer), "1.70.1"),
-        ("rojo", PathBuf::from("rojo"), "7.7.1"),
-    ] {
-        match Command::new(&executable)
-            .arg("--version")
-            .current_dir(&root)
-            .output()
-        {
-            Ok(output) if output.status.success() => {
-                let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-                println!("{name}: {version}");
-                if !version
-                    .split(|c: char| !(c.is_ascii_digit() || c == '.'))
-                    .any(|v| v == expected)
-                {
-                    errors.push(format!("{name} expected {expected}, found {version}"));
+    let luau_lsp = crate::tools::TOOLS
+        .iter()
+        .find(|tool| tool.name == "luau-lsp")
+        .map(|tool| crate::tools::detect_at(tool, analyzer_path(&root, &config.analyzer)));
+    let rojo = crate::tools::TOOLS
+        .iter()
+        .find(|tool| tool.name == "rojo")
+        .map(crate::tools::detect);
+    for detection in luau_lsp.into_iter().chain(rojo) {
+        let pin = detection.spec.pinned.unwrap_or("");
+        let display_path = detection
+            .path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or(detection.spec.name.to_owned());
+        match &detection.status {
+            crate::tools::Status::Found => {
+                let version = detection.version.as_deref().unwrap_or_default().to_owned();
+                println!("{}: {version}", detection.spec.name);
+                if !crate::tools::version_matches_pin(&version, pin) {
+                    errors.push(format!(
+                        "{} expected {pin}, found {version}",
+                        detection.spec.name
+                    ));
                 }
             }
-            Ok(output) => errors.push(format!(
-                "{name} --version failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )),
-            Err(e) => errors.push(format!("cannot run {name} ({}): {e}", executable.display())),
+            crate::tools::Status::Unusable(reason) => {
+                errors.push(format!(
+                    "{} --version failed: {reason}",
+                    detection.spec.name
+                ));
+            }
+            crate::tools::Status::Missing => {
+                errors.push(format!(
+                    "cannot run {} ({display_path}): not found",
+                    detection.spec.name
+                ));
+            }
         }
     }
+    println!("note: `mint setup` checks every tool Mint can use and how to get the missing ones.");
     if errors.is_empty() {
         println!("Project configuration and tools are ready.");
         Ok(())

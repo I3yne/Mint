@@ -102,6 +102,28 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
     },
     CommandSpec {
+        name: "setup",
+        group: "Project",
+        summary: "check the tools Mint needs, read-only",
+        usage: "mint setup [--message-format human|json]",
+        arguments: &[],
+        options: &[OptionSpec {
+            flag: "--message-format",
+            value: Some("human|json"),
+            description: "the output format; default: human",
+        }],
+        examples: &["mint setup", "mint setup --message-format json"],
+        exit_codes: &[
+            (0, "every required tool was found"),
+            (
+                1,
+                "a required tool is missing or unusable (the findings code)",
+            ),
+            (2, USAGE),
+            (3, INTERNAL),
+        ],
+    },
+    CommandSpec {
         name: "build",
         group: "Project",
         summary: "compile src/ to out/",
@@ -203,10 +225,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         examples: &["mint packages", "mint packages my-game"],
         exit_codes: &[
             (0, "the mapping file is valid, or absent (nothing to list)"),
-            (
-                1,
-                "the mapping file has problems; they were printed",
-            ),
+            (1, "the mapping file has problems; they were printed"),
             (2, USAGE),
             (3, INTERNAL),
         ],

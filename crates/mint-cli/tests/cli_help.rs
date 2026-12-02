@@ -77,8 +77,18 @@ fn text(bytes: &[u8]) -> String {
 }
 
 const COMMANDS: &[&str] = &[
-    "init", "doctor", "build", "check", "packages", "packages sync", "lints", "explain", "map",
-    "schema", "lsp",
+    "init",
+    "doctor",
+    "setup",
+    "build",
+    "check",
+    "packages",
+    "packages sync",
+    "lints",
+    "explain",
+    "map",
+    "schema",
+    "lsp",
 ];
 
 #[test]

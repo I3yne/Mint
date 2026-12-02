@@ -20,6 +20,7 @@ Usage: mint <command> [arguments]
 Project:
   init [directory]                create a new project
   doctor [project-directory]      check the project and the tools Mint needs
+  setup                           check the tools Mint needs, read-only
   build [project-directory]       compile src/ to out/
   check [project-directory]       build, then analyze with luau-lsp
   packages [project-directory]    list the packages in mint-packages.json
@@ -54,6 +55,18 @@ Usage: mint doctor [project-directory]
 ```
 
 Checks what a build and a check of this project need: the source directory, the Rojo project file, the definitions file, and the versions of luau-lsp and Rojo. It exits with 2 when something is missing or a tool has another version than the one Mint is pinned to.
+
+## mint setup {#setup}
+
+```text
+Usage: mint setup [--message-format human|json]
+```
+
+Checks the external tools Mint uses — `luau-lsp` and `rojo` (required by `mint check`, `mint lsp` and `mint doctor`) and `rustc`, `cargo`, `rokit`, `wally` and `lune` (optional). Each tool is found on `PATH` and probed with `--version`; the report says what is present (path and version) and what is missing, and prints install instructions for the missing ones from each tool's official docs (the source is named, and none of the commands was run by Mint). Routes that need a prerequisite (Rokit, cargo) are shown only when that prerequisite was found; otherwise the line says what must be installed first. It also explains how Mint locates tools in non-standard places (`mint.config`'s `analyzer` for `luau-lsp`, the `rojo` server option for `mint lsp`, PATH otherwise) and how to put a directory on PATH for bash, zsh, fish and PowerShell. The command is read-only: nothing is installed, downloaded or written. Exit `1` when a required tool is missing or unusable; a version that differs from `mint doctor`'s pin is reported but does not fail. With `--message-format json` it prints a versioned, documented JSON shape.
+
+| Flag | Meaning |
+|---|---|
+| `--message-format` | The output format; default: human. `json` prints a versioned document (`version: 1`) with every tool's status, path, version and the required/optional counts. |
 
 ## mint build {#build}
 
