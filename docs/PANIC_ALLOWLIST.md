@@ -7,7 +7,7 @@ A site that cannot fail says so with `.invariant("...")` (`crates/mint-core/src/
 and is listed here with the reason the invariant holds. Anything that depends on user input is a
 diagnostic instead. If one of these ever fires, the CLI reports an internal compiler error (exit 3).
 
-105 `.invariant` sites, 73 distinct invariants, 8 assertions.
+108 `.invariant` sites, 75 distinct invariants, 8 assertions.
 
 ## Why each category holds
 
@@ -23,7 +23,7 @@ Serializing a plain string, or one of Mint's own `Serialize` types, to JSON. Non
 
 The path was built by joining onto that same prefix (or has at least one component below it) earlier in the same stage, so stripping the prefix or taking the parent cannot fail.
 
-### validated-earlier (32 sites)
+### validated-earlier (35 sites)
 
 An earlier pass in the same build resolved or validated exactly this (a name on a side, a field, a method, a schema entry) and returns a diagnostic when it is missing, so control only reaches this line when it exists. The pass is named by the invariant.
 
@@ -58,6 +58,8 @@ Established by the lines immediately above in the same function (the value was j
 | `crates/mint-core/src/build/emit_classes.rs` | `run` | a class with a parent has a parent require | validated-earlier |
 | `crates/mint-core/src/build/emit_classes.rs` | `run` | artifact serializes | serialization |
 | `crates/mint-core/src/build/emit_classes.rs` | `run` | cache key serializes | serialization |
+| `crates/mint-core/src/build/emit_classes.rs` | `run` | every declared package resolved before emission | validated-earlier |
+| `crates/mint-core/src/build/emit_classes.rs` | `run` | every declared package resolved before emission | validated-earlier |
 | `crates/mint-core/src/build/emit_classes.rs` | `run` | named class reference | validated-earlier |
 | `crates/mint-core/src/build/emit_classes.rs` | `run` | named interface | validated-earlier |
 | `crates/mint-core/src/build/emit_classes.rs` | `run` | output under root | path-prefix |
@@ -80,6 +82,7 @@ Established by the lines immediately above in the same function (the value was j
 | `crates/mint-core/src/codegen.rs` | `compile_project` | body resolver does not edit its wrapper | reparse |
 | `crates/mint-core/src/codegen.rs` | `compile_project` | body resolver does not edit its wrapper | reparse |
 | `crates/mint-core/src/codegen.rs` | `compile_project` | event data | bundled-data |
+| `crates/mint-core/src/codegen.rs` | `compile_project` | every declared package has a resolved require | validated-earlier |
 | `crates/mint-core/src/codegen.rs` | `compile_project` | ready initializer validated | validated-earlier |
 | `crates/mint-core/src/codegen.rs` | `compile_project` | resolved delegated method | validated-earlier |
 | `crates/mint-core/src/codegen.rs` | `compile_project` | resolver preserves wrapper | reparse |

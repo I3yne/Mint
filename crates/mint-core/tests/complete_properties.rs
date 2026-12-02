@@ -115,7 +115,7 @@ const FILES: [(&str, &str); 22] = [
 
 /// What the new line starts with. A `\n` inside puts an annotation on a
 /// line of its own above the cursor's line.
-const BEGINNINGS: [&str; 37] = [
+const BEGINNINGS: [&str; 39] = [
     "",
     "    ",
     "    local zz9 = ",
@@ -133,6 +133,8 @@ const BEGINNINGS: [&str; 37] = [
     "className ",
     "service ",
     "service RunService, ",
+    "package ",
+    "package Zz9, ",
     "private ",
     "static ",
     "reactive ",
@@ -298,6 +300,15 @@ fn finish(
             }
             "private" | "static" | "reactive" | "override" => return follow(head, &declare),
             "on" | "extends" | "use" | "implements" | "service" => return follow(head, &first),
+            // The LSP does not read mint-packages.json, so nothing is offered
+            // as a value after `package`; the completion keyword itself is
+            // what is accepted here. The default build has no mapping file,
+            // so the alias is rejected as missing; that is allowed for this
+            // one item.
+            "package" => {
+                head.push_str(" Zz9");
+                allowed.insert("MINT1605");
+            }
             "className" => match ask(project, name, &format!("{head} "), tail)
                 .and_then(|answer| answer.items.first().cloned())
             {
@@ -682,6 +693,7 @@ fn every_offered_item_compiles_where_it_is_offered() {
         "use",
         "implements",
         "service",
+        "package",
         "tags",
         "dynamic tags",
         "tracked tags",

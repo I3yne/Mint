@@ -724,7 +724,7 @@ pub fn compile_mapped(
     source: &str,
     default_side: Option<Side>,
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
-    compile_project(path, source, default_side, None, false, &[], &[], None)
+    compile_project(path, source, default_side, None, false, &[], &[], &[], None)
 }
 
 pub struct Import<'a> {
@@ -883,6 +883,7 @@ pub fn compile_project(
     used_as_parent: bool,
     imports: &[Import<'_>],
     inferred_services: &[&str],
+    packages: &[Import<'_>],
     runtime: Option<Runtime<'_>>,
 ) -> Result<(String, ParsedClass, Vec<usize>)> {
     let mut class = if let Some(runtime) = &runtime {
@@ -946,6 +947,7 @@ pub fn compile_project(
             &component_imports,
             runtime.components,
             inferred_services,
+            packages,
             runtime.signal_require,
             runtime.enums,
             runtime.debug,
@@ -998,6 +1000,7 @@ pub fn compile_project(
             &class,
             &system_imports,
             inferred_services,
+            packages,
             runtime.signal_require,
             runtime.maid_require,
             runtime.reactive_systems,
@@ -1523,6 +1526,48 @@ pub fn compile_project(
             services.push((*service).to_owned());
         }
     }
+    let package_names = class.header.packages.clone();
+    let package_requires: std::collections::BTreeMap<&str, &str> = packages
+        .iter()
+        .map(|import| (import.name, import.require))
+        .collect();
+    // A real build resolves every declared package before emission, so a
+    // missing require is a compiler bug. The analysis path (the LSP's inlay
+    // hints and source maps, most tests) passes no package imports at all:
+    // it has no require to emit, so it emits nothing for the declaration
+    // there instead of crashing the session.
+    let package_requires_required = runtime.is_some();
+    let service_line_local = |line: usize| -> String {
+        class
+            .header
+            .services
+            .iter()
+            .zip(&class.header.service_spans)
+            .filter(|(_, span)| span.line == line)
+            .map(|(name, _)| format!("local {name} = game:GetService(\"{name}\");"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let package_line_local = |line: usize| -> String {
+        class
+            .header
+            .packages
+            .iter()
+            .zip(&class.header.package_spans)
+            .filter(|(_, span)| span.line == line)
+            .filter_map(|(name, _)| {
+                let require = package_requires.get(name.as_str()).copied();
+                match require {
+                    Some(require) => Some(format!("local {name} = {require};")),
+                    None if package_requires_required => {
+                        None.invariant("every declared package has a resolved require")
+                    }
+                    None => None,
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
 
     let header_lines = header_tokens
         .iter()
@@ -1533,23 +1578,19 @@ pub fn compile_project(
     for (index, line) in source.split_inclusive('\n').enumerate() {
         let end = offset + line.trim_end_matches('\n').len();
         if header_lines.contains(&(index + 1)) {
-            let is_service_line = header_tokens
-                .iter()
-                .find(|token| {
-                    !token.trivia && !token.text.is_empty() && token.span.line == index + 1
-                })
-                .is_some_and(|token| token.text == "service");
-            let text = if is_service_line {
-                class
-                    .header
-                    .services
-                    .iter()
-                    .map(|name| format!("local {name} = game:GetService(\"{name}\");"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            } else {
-                String::new()
-            };
+            // The names declared on this line are emitted on this line, one
+            // `local` per name, so the block form stays line-preserving and an
+            // error points at the right name. A line that declares nothing
+            // (including the block's braces) is blanked like any other header.
+            let line_number = index + 1;
+            let text = [
+                service_line_local(line_number),
+                package_line_local(line_number),
+            ]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
             edits.push(Edit {
                 start: offset,
                 end,
@@ -1715,6 +1756,7 @@ pub fn compile_project(
         file_locals.extend(runtime.builtins.iter().map(|import| import.name.to_owned()));
     }
     file_locals.extend(services.iter().cloned());
+    file_locals.extend(package_names.iter().cloned());
     let mut public_methods = schema
         .methods
         .iter()
@@ -1832,6 +1874,7 @@ pub fn compile_project(
             scoped_locals.extend(runtime.builtins.iter().map(|import| import.name.to_owned()));
         }
         scoped_locals.extend(services.iter().cloned());
+        scoped_locals.extend(packages.iter().map(|import| import.name.to_owned()));
         if uses_object_name {
             scoped_locals.push("Object".into());
         }
@@ -2153,6 +2196,7 @@ pub fn compile_project(
                 scoped_locals.extend(runtime.builtins.iter().map(|import| import.name.to_owned()));
             }
             scoped_locals.extend(services.iter().cloned());
+            scoped_locals.extend(packages.iter().map(|import| import.name.to_owned()));
             if uses_object_name {
                 scoped_locals.push("Object".into());
             }
@@ -3772,6 +3816,7 @@ mod tests {
             false,
             &imports,
             &[],
+            &[],
             Some(runtime()),
         )
         .unwrap();
@@ -3816,6 +3861,7 @@ mod tests {
                 None,
                 false,
                 &imports,
+                &[],
                 &[],
                 Some(runtime()),
             )
@@ -3876,6 +3922,7 @@ mod tests {
             None,
             false,
             &imports,
+            &[],
             &[],
             Some(runtime),
         )

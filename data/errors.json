@@ -1166,6 +1166,26 @@
     "example": "{\"Score\": {\"$path\": \"Packages/Score.lua\", \"source\": \"manual\"}}"
   },
   {
+    "code": "MINT1605",
+    "title": "Declared package is not in the mapping file",
+    "explanation": "A `.mint` class declares a package (with `package`) that mint-packages.json does not define, and the build has no other source for the generated require.",
+    "certainty": "definite",
+    "reason": "Decided by the class declaration and the file the developer owns (mint-packages.json, the project's only package source). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
+    "fix": "Add the alias to mint-packages.json, or run `mint packages sync` if it comes from Wally so Mint writes the entry.",
+    "example": "package Zoneplus"
+  },
+  {
+    "code": "MINT1606",
+    "title": "Server-realm package used from client or shared code",
+    "explanation": "mint-packages.json marks the package with realm 'server', so only server code may use it.",
+    "certainty": "definite",
+    "reason": "Decided by the realm key in the file the developer owns and the side this class declares. There is nothing to guess.",
+    "applicability": "maybe_incorrect",
+    "fix": "Use a shared package, or move this class to the server side.",
+    "example": "package FastSpawn"
+  },
+  {
     "code": "MINT1607",
     "title": "wally.toml could not be read",
     "explanation": "wally.toml is not a manifest Mint's reader understands: a parse error, or a TOML construct outside its documented scope (the dependency tables, plus [package] name, version, registry and realm, and [place], which is accepted and ignored).",

@@ -1,7 +1,7 @@
 # Round 13 — package support (Wally first, replaceable) and the read-only tool check (`mint setup`)
 
 **Branch:** `arena/4281b7ae-mint` (new branch from the latest `main`; new PR at the end; do not touch `main`; never merge — the owner re-runs the gate on their machine and merges with a merge commit).
-**Resume point:** M0 done (spike committed; D183). Next: M1 characterization + fixtures. See the plan and the checklist below.
+**Resume point:** M3 done (gate result recorded below). Next: M4 `mint packages` / `mint packages sync`. See the plan and the checklist below.
 
 Plan: `docs/MINT_ROUND13_PLAN.md` (on branch from `main` @ `fee3a3c` "Add Round 13 plan"). Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` §0, `docs/MINT_ROUND3_PLAN.md` §0.2. Code round: Round 11 characterization tests are the compatibility guard; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test; any other Windows failure is new.
 
@@ -9,12 +9,23 @@ Known sandbox facts (2026-12-01, logged honestly): crates.io unreachable (offlin
 
 ## Milestones
 - [x] M0 spikes P1–P6 → `docs/PACKAGES_SPIKE.md` + DECISIONS entry (D183; Wally binary/registry unreachable — facts from source + runs; keyword = separate `package`; file = `mint-packages.json`)
-- [ ] M1 characterization + fixtures
-- [ ] M2 package model, mapping file, Wally reader, `sync` + scenarios
-- [ ] M3 language integration (declaration forms, grammar/editors, diagnostics, example)
+- [x] M1 characterization + fixtures
+- [x] M2 package model, mapping file, Wally reader, `sync` + scenarios
+- [x] M3 language integration (declaration forms, grammar/editors, diagnostics, example)
 - [ ] M4 `mint packages` / `mint packages sync` (+ `--check`, stale flag)
 - [ ] M5 `mint setup` (+ `--message-format json`)
 - [ ] M6 consistency (generated references, ZED.md counts, gates, closeout)
+
+## M3 Language integration — DONE (gate result below)
+- [x] Parser: one code path for `service` and `package` (`merge_blocks`); block form (names separated by commas, trailing comma, comments and blank lines anywhere, one name per line documented); empty block accepted and declares nothing (D183's open question resolved by decide-and-test); a name declared twice in one class (across forms, across lists, across the two keywords) is one `MINT0101` naming both sites; per-name spans kept for line-preserving output.
+- [x] Code generation and build: each declared package emits one `local <Alias> = require(...)` line through the same path as class imports (line-preserving); the require target is the mapping entry's `$path` resolved through the Rojo-aware resolver (`script.Parent…` under one Rojo root, `game:GetService(...)` cross-root, the client `WaitForChild` setting honoured); a declared package with no entry in `mint-packages.json` stops the build before emission (`MINT1605`, similarity hints are facts, never applied); a server-realm package used from client or shared code is `MINT1606`; an alias colliding with a file-local binding is `MINT0311` (like an explicit service); `MINT1604` (alias is a class name) wired into the build. Empty one-line blocks (`package {}`) compile; a block whose contents are not names reports each token.
+- [x] Diagnostics catalog: `MINT1605`/`MINT1606` added (134 codes); `data/errors.json`, `docs/ERRORS.md`, the site's errors reference regenerated/hand-synced; `round3_diagnostic_matrix` fixtures.
+- [x] Grammar and editors: `tree-sitter-mint` grammar (package keyword, block form), generated legacy VS Code syntax via `data/keywords.json`, Zed `highlights.scm`, corpus (138 cases) and highlight expectations (301 assertions); the docs table in `docs/ZED.md` carries the checked counts. Grammar committed first, then `scripts/zed_check.py set-rev` and a `zed: grammar rev` commit, per `docs/ZED.md`; merges stay merge commits.
+- [x] Language server: `package` is a header keyword in completion everywhere `service` is (own description); lines inside a `service {…}`/`package {…}` block are classified as header lines so member completions are not offered there; `package` allowed in the System-eligible header list and excluded from member completion; the `complete_properties` property test extended (a `package` finish arm allowing `MINT1605`, `BEGINNINGS` 37→39, expected labels) — green. Existing LSP behaviour otherwise unchanged.
+- [x] Example: `examples/packages/` — a manual package (`Greeter`, `lib/`) and Wally-style fixture packages (`Promise` shared, `FastSpawn` server) hand-made from the Wally documentation; wired into `scripts/check-examples.sh`, which builds it in both solver modes like the other examples.
+- [x] Docs: `docs/LANGUAGE.md` (package header, block form), `site/pages/reference/language.md` (headers table row, block form; the Thai page is an `@include`), keywords reference regenerated.
+- [x] **Gate:** `bash scripts/check-all.sh` on the combined M1+M2+M3 tree (this run is also the M2 record; M2's standalone gate was never green-recorded). Everything before the docs-site step passed: fmt, clippy, the workspace test suite (including the `complete_properties` property test), data/errors/extension-grammar regeneration checks, the panic allowlist (108 sites, 8 assertions), the Zed checks 20/20 (rev = the grammar commit), the real-luau-lsp suites, the generated-data stability check, `check-slice`, `check-snapshot` (after the manifest was regenerated — it had no `examples/plugin` entries since the plan commit and none for the Round 13 fixtures/example; the regeneration was purely additive, which doubles as compatibility evidence), the Rojo/Lune/luau-lsp probes, the arena/Studio probes, and the extension (`npm ci`, tests, package). The run then failed at the docs-site step on `site/pages/reference/language.md:59`: my new `mint` fence lacked the mode the snippet harness requires. Fixed in this commit (the block form is now a checked `fragment`; the package example is `no-check` with the reason stated). The sandbox was rebuilt after that failure and lost the Rust toolchain, so the site step and the remaining tail (`check-site.sh`, `check-examples.sh`, `check-probe-*.sh`, `check-session.sh`, `measure-analyzer.sh`) are verified by CI on this branch, not locally.
+- **Skipped for now:** `mint packages` / `mint packages sync` and the help-table entries (M4); `mint setup` (M5); the Round 14 prose rewrite of the "use a Luau file or a package" guide; real-Wally and Studio verification (owner checks).
 
 # Round 12 — plugin documentation (docs round) and an honest ease-of-use test
 
@@ -2531,5 +2542,5 @@ Plan: `docs/MINT_ROUND13_PLAN.md`. Spike: `docs/PACKAGES_SPIKE.md` (governs; win
 - [x] `catalog::tests::the_audit_result_is_pinned` updated for MINT1602; matrix coverage (`round3_diagnostic_matrix`) now exercises code/line/column fixtures for all five codes; `ERRORS.md` and the site's generated errors page regenerated.
 - [x] No panics on malformed input; clippy `-D warnings` clean; panic allowlist unchanged (105 invariant sites, 8 assertions); `cargo fmt` clean.
 - [x] The full workspace test suite is green on this branch apart from the new-code fixes already applied (`the_audit_result_is_pinned`, matrix fixtures); packages tests: mapping 20, toml 17, sync 11, source 1, integration swap 2.
-- [ ] **Gate:** `bash scripts/check-all.sh` on the combined M1+M2 head, run before the M2 commit; the earlier run in this session was on the M1 tree and died at `zed_check.py` — the tree-sitter Python binding was missing in the sandbox; `bash scripts/setup-zed-tools.sh` installed it (0.27.0; 19/19 Zed checks pass, 1 SKIP: the 0.25.10 parser regeneration, expected in this sandbox). Result recorded after the run.
+- [ ] **Gate:** `bash scripts/check-all.sh` on the combined M1+M2 head, run before the M2 commit (never green-recorded; the run that exists is the combined M1+M2+M3 record in the M3 section below); the earlier run in this session was on the M1 tree and died at `zed_check.py` — the tree-sitter Python binding was missing in the sandbox; `bash scripts/setup-zed-tools.sh` installed it (0.27.0; 19/19 Zed checks pass, 1 SKIP: the 0.25.10 parser regeneration, expected in this sandbox). Result recorded after the run.
 - **Skipped for now:** MINT1605/MINT1606 emission (M3); `mint packages`/`mint packages sync` commands and help-table entries (M4); stale-entry behaviour with a real manager (nothing was executed against Wally; binary and registry unreachable from this sandbox — see spike P1).

@@ -94,6 +94,7 @@ pub(super) fn emit_basic_with_types(
     imports: &[Import<'_>],
     components: &[ComponentImport<'_>],
     inferred_services: &[&str],
+    packages: &[Import<'_>],
     signal_require: Option<&str>,
     enums: &[(String, Vec<String>)],
     debug: bool,
@@ -523,13 +524,17 @@ pub(super) fn emit_basic_with_types(
         .iter()
         .map(|name| format!("local {name} = game:GetService(\"{name}\"); "))
         .collect::<String>();
+    let packages = packages
+        .iter()
+        .map(|package| format!("local {} = {}; ", package.name, package.require))
+        .collect::<String>();
     let nested_prologue = components
         .iter()
         .enumerate()
         .map(|(id, component)| format!("local __mint_component_{id} = {}; ", component.require))
         .collect::<String>();
     let prefix = format!(
-        "local __component: any = {{}}; {import_prologue}{services}{nested_prologue}{}{}",
+        "local __component: any = {{}}; {import_prologue}{services}{packages}{nested_prologue}{}{}",
         private
             .iter()
             .map(|p| format!("local {p}: any; "))
@@ -694,6 +699,7 @@ fn emit_basic(
     imports: &[Import<'_>],
     components: &[ComponentImport<'_>],
     inferred_services: &[&str],
+    packages: &[Import<'_>],
     signal_require: Option<&str>,
     enums: &[(String, Vec<String>)],
     debug: bool,
@@ -705,6 +711,7 @@ fn emit_basic(
         imports,
         components,
         inferred_services,
+        packages,
         signal_require,
         enums,
         debug,
@@ -730,8 +737,19 @@ mod tests {
             require: "require(\"./Inner\")",
             class: &inner,
         }];
-        let (output, _) =
-            emit_basic(path, source, &class, &[], &nested, &[], None, &[], false).unwrap();
+        let (output, _) = emit_basic(
+            path,
+            source,
+            &class,
+            &[],
+            &nested,
+            &[],
+            &[],
+            None,
+            &[],
+            false,
+        )
+        .unwrap();
         assert!(output.contains("local __mint_component_0 = require(\"./Inner\")"));
         assert!(output.contains("export type Outer = __mint_component_0.Inner & { speed: number,"));
         assert!(output.contains("__component.__components = { __mint_component_0 }"));
@@ -751,7 +769,7 @@ mod tests {
             let source = format!("extends Component\nclassName Health\n{declaration}");
             let path = Path::new("Health.mint");
             let class = parse_class(path, &source, Some(Side::Shared)).unwrap();
-            let error = emit_basic(path, &source, &class, &[], &[], &[], None, &[], false)
+            let error = emit_basic(path, &source, &class, &[], &[], &[], &[], None, &[], false)
                 .expect_err("unsupported component feature must fail");
             assert_eq!(error.0[0].code, "MINT0101", "{declaration}");
         }
@@ -766,6 +784,7 @@ mod tests {
             path,
             source,
             &class,
+            &[],
             &[],
             &[],
             &[],
@@ -794,6 +813,7 @@ mod tests {
             path,
             source,
             &class,
+            &[],
             &[],
             &[],
             &[],
@@ -826,6 +846,7 @@ mod tests {
             &[],
             &[],
             &[],
+            &[],
             Some("require(\"Signal\")"),
             &[],
             false,
@@ -849,7 +870,7 @@ mod tests {
         let path = Path::new("Health.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
         let (output, _) =
-            emit_basic(path, source, &class, &[], &[], &[], None, &[], false).unwrap();
+            emit_basic(path, source, &class, &[], &[], &[], &[], None, &[], false).unwrap();
         assert!(
             output.contains("return self.Health__lastHit end"),
             "{output}"
@@ -872,7 +893,7 @@ mod tests {
         let path = Path::new("Health.mint");
         let class = parse_class(path, source, Some(Side::Shared)).unwrap();
         let (output, mapping) =
-            emit_basic(path, source, &class, &[], &[], &[], None, &[], false).unwrap();
+            emit_basic(path, source, &class, &[], &[], &[], &[], None, &[], false).unwrap();
         assert!(output.contains("self.Health__lastHit = self.hp"));
         assert!(output.contains("self:Die()"));
         assert!(output.contains("self.Health__lastHit = __component_default_lastHit(self)"));

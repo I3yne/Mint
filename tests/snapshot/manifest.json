@@ -318,6 +318,92 @@
     "status": "ok"
    }
   },
+  "examples/packages": {
+   "debug": {
+    "files": {
+     "client/Classes.luau": "8a6f725a1c4d189d35b272d82cd5a878bb36c963ab0cbc73e3e9d632cb46de08",
+     "client/MintBootstrap.client.luau": "12b857c7badaa45fdcf76181b709ea235c105c4d8e83dbb5a8664ae983188e04",
+     "client/client/ClientUser.luau": "a0afe21feb07e30afd3cacd9dea0182209fcc2dffe8c709631add96df8e08350",
+     "server/Classes.luau": "6dcb2dfdacdd03de32e63ac80ee629b0d28ed26c724d40ac9234cb01f76df4fe",
+     "server/MintBootstrap.server.luau": "fc30f7a6245db8fabafd36204efe81cb05c14a7b31b388233b08b01c509132b5",
+     "server/server/FastUser.luau": "b1caec6fc0951f199a4a0ea883736dea6f5cf8bcbd92db9109bda0005df63b6a",
+     "shared/Classes.luau": "84d483cb76e427ffa0cc314e12dd35fb023fd5b827e4b5b9fc01f02a78834861",
+     "shared/Mint/Explain.luau": "8c64c755e8178ad6cf7bcf949cddb51ecab12992483d40dca4394b1f9d39c7c2",
+     "shared/Mint/Mint.luau": "7ed8f3e75ecaa59be3ec24f0ede1dd2208bbe85f0080c17a899a40250b16dc2f",
+     "shared/Mint/Object.luau": "c04442269fc7e8380ee82b003e66b0440d79062b4c8a1d3513345191ebb7c224",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "3a96d9172cf30bdb90a0b196bc0cb29ee63e619fdfa1d926b36a3a44d6caae5c",
+     "shared/common/GreetUser.luau": "7edcb6c64bbc0cbf3379fdad6dfa4755edeed10b6482a8115ba8ee3444ec1cd2",
+     "shared/common/ManualUser.luau": "cb496017a23f0f9611e54a6319fd826b3e9a5363f6a0e9b936ff726f997e6cee"
+    },
+    "status": "ok"
+   },
+   "release": {
+    "files": {
+     "client/Classes.luau": "8a6f725a1c4d189d35b272d82cd5a878bb36c963ab0cbc73e3e9d632cb46de08",
+     "client/MintBootstrap.client.luau": "eb9fef22c2d7ec31f017e09b93fbae33bdf1f8391fad0e0787b201c052aa6561",
+     "client/client/ClientUser.luau": "2e743043ea971cf5834dfd5f02b67d1f7a73290d7dcef34cf9d905600d62a5ed",
+     "server/Classes.luau": "6dcb2dfdacdd03de32e63ac80ee629b0d28ed26c724d40ac9234cb01f76df4fe",
+     "server/MintBootstrap.server.luau": "fd870423f6666957ae7bde4809dde3bb0177e94abbb39bdadb7e99a3174bb07f",
+     "server/server/FastUser.luau": "0349f30c2b6f9344c0942ce7ca81a23efd582ad7937e98ee0e038373fb1985ea",
+     "shared/Classes.luau": "84d483cb76e427ffa0cc314e12dd35fb023fd5b827e4b5b9fc01f02a78834861",
+     "shared/Mint/Mint.luau": "e22f55e248089d5f2d85b077311d59f61a5f2e36dfb227940aad11fe18733752",
+     "shared/Mint/Object.luau": "307dad0ab22b8c555939f00b9552bda937c7e21bbad7cda88af9ec1db4fef5ba",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "e6c4692606f8982416f1fd04485d18a07c294ee4d074eb578a4c8dc3ea7d2b4a",
+     "shared/common/GreetUser.luau": "57b1be40c0c1660bac9babd0c5cad3b07793da98590d6dc8640b032165ad5aec",
+     "shared/common/ManualUser.luau": "3847d2d8a17b8c448b5fa05a66af660a8f9229284fd58437508ee4fbe893655f"
+    },
+    "status": "ok"
+   }
+  },
+  "examples/plugin": {
+   "debug": {
+    "files": {
+     "client/Classes.luau": "6cc007d605522f3a5246f13aac6b1b545bfc6a609f49b6390f4d2be6779f3ebd",
+     "client/MintBootstrap.client.luau": "377840bc9d696ef49b69aff8d2d3f52a9a7f6029d1f80ed09fd28b24867968f6",
+     "server/Classes.luau": "6cc007d605522f3a5246f13aac6b1b545bfc6a609f49b6390f4d2be6779f3ebd",
+     "server/MintBootstrap.server.luau": "869de55ec7a61f56b4b24fd13735af7c8e876034214c2937b92f97a495448e4a",
+     "shared/Classes.luau": "c627bd4c964e290089954917fb10991c57aefccc45f0159b5a83686787da76d1",
+     "shared/Enemy.luau": "94b63aed65a1160d50e5110285d2f102aacc5a00ecbeb4d4d6abaa203eb81984",
+     "shared/Mint/Audit.luau": "dcd6deca5e38327e79b4e29a1130c9d023b6acaae44db31bbc6fd68d6a812525",
+     "shared/Mint/Explain.luau": "8c64c755e8178ad6cf7bcf949cddb51ecab12992483d40dca4394b1f9d39c7c2",
+     "shared/Mint/Mint.luau": "7ed8f3e75ecaa59be3ec24f0ede1dd2208bbe85f0080c17a899a40250b16dc2f",
+     "shared/Mint/Object.luau": "c04442269fc7e8380ee82b003e66b0440d79062b4c8a1d3513345191ebb7c224",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/TableUtil.luau": "40a105c7462c154589c01bdde48dbba81704db6b9483b7d8d419f32ce0ce049d",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "3a96d9172cf30bdb90a0b196bc0cb29ee63e619fdfa1d926b36a3a44d6caae5c",
+     "shared/Villager.luau": "7597ad1508e7206960a2ecebea174ecdfc25d6a1938f63183ebbd9264ed84d07"
+    },
+    "status": "ok"
+   },
+   "release": {
+    "files": {
+     "client/Classes.luau": "6cc007d605522f3a5246f13aac6b1b545bfc6a609f49b6390f4d2be6779f3ebd",
+     "client/MintBootstrap.client.luau": "206d35c911f639393605403dade4424ed7d5404907bd4a1be63905dcbdc228b5",
+     "server/Classes.luau": "6cc007d605522f3a5246f13aac6b1b545bfc6a609f49b6390f4d2be6779f3ebd",
+     "server/MintBootstrap.server.luau": "685a5eaab2db0d9856a9d61872f4c1fb28f091034966cb3547f87a7a777b9fb6",
+     "shared/Classes.luau": "c627bd4c964e290089954917fb10991c57aefccc45f0159b5a83686787da76d1",
+     "shared/Enemy.luau": "b569ccdacda4aabf8930466754a0f14debde7fb669a0161f5782369175ccb898",
+     "shared/Mint/Audit.luau": "dcd6deca5e38327e79b4e29a1130c9d023b6acaae44db31bbc6fd68d6a812525",
+     "shared/Mint/Mint.luau": "e22f55e248089d5f2d85b077311d59f61a5f2e36dfb227940aad11fe18733752",
+     "shared/Mint/Object.luau": "307dad0ab22b8c555939f00b9552bda937c7e21bbad7cda88af9ec1db4fef5ba",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/TableUtil.luau": "40a105c7462c154589c01bdde48dbba81704db6b9483b7d8d419f32ce0ce049d",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "e6c4692606f8982416f1fd04485d18a07c294ee4d074eb578a4c8dc3ea7d2b4a",
+     "shared/Villager.luau": "5f1ad513b27610490d2acaed8b2bf0445cfbecc926c2adfdf67c1d2c1d17a804"
+    },
+    "status": "ok"
+   }
+  },
   "examples/replication-measure": {
    "debug": {
     "files": {
@@ -738,6 +824,80 @@
      "shared/MintBuildInfo.luau": "e6c4692606f8982416f1fd04485d18a07c294ee4d074eb578a4c8dc3ea7d2b4a",
      "shared/Plain.luau": "0ac058f66e022744ebc93730a1a5d05243f43f51a77dcc2b6f62eeaa9cee2c95",
      "shared/Slow.luau": "13e55ab49288a7c9307506d72e2c0a2f051fc5fe315cb36de20e57fed41a786e"
+    },
+    "status": "ok"
+   }
+  },
+  "tests/fixtures/packages/manual-project": {
+   "debug": {
+    "files": {
+     "client/Classes.luau": "fab5362a6b86d29e0cbea94ccc022867c7c38e8d4f3c058084005fb89ee77dd2",
+     "client/MintBootstrap.client.luau": "28aaccd35bc632ac39da57067952464bbca7c31bde6f5b056f43549ff98c085d",
+     "server/Classes.luau": "fab5362a6b86d29e0cbea94ccc022867c7c38e8d4f3c058084005fb89ee77dd2",
+     "server/MintBootstrap.server.luau": "74bb87f33e23ee8073fb67b75f756b5f3a80dab2090745f3dfe3468ce3edc646",
+     "shared/Classes.luau": "b595bbc3c2461d3ddbb97ac81a5a44c2e077188c022c9f616b15e49c8a645c39",
+     "shared/ManualUser.luau": "2d9048ee993900687c0867e8cd0beb1205eb0ed1b0ac3cefbfd9126f9752d896",
+     "shared/Mint/Explain.luau": "8c64c755e8178ad6cf7bcf949cddb51ecab12992483d40dca4394b1f9d39c7c2",
+     "shared/Mint/Mint.luau": "7ed8f3e75ecaa59be3ec24f0ede1dd2208bbe85f0080c17a899a40250b16dc2f",
+     "shared/Mint/Object.luau": "c04442269fc7e8380ee82b003e66b0440d79062b4c8a1d3513345191ebb7c224",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "3a96d9172cf30bdb90a0b196bc0cb29ee63e619fdfa1d926b36a3a44d6caae5c"
+    },
+    "status": "ok"
+   },
+   "release": {
+    "files": {
+     "client/Classes.luau": "fab5362a6b86d29e0cbea94ccc022867c7c38e8d4f3c058084005fb89ee77dd2",
+     "client/MintBootstrap.client.luau": "cff5558bd19a231bed391c35e0c64d5f6e5c4955e6e0c73b52278d067c54f550",
+     "server/Classes.luau": "fab5362a6b86d29e0cbea94ccc022867c7c38e8d4f3c058084005fb89ee77dd2",
+     "server/MintBootstrap.server.luau": "a958760ac9de355015b8e81ff7576515191d0f5459729a73eb7e1c1d0758afea",
+     "shared/Classes.luau": "b595bbc3c2461d3ddbb97ac81a5a44c2e077188c022c9f616b15e49c8a645c39",
+     "shared/ManualUser.luau": "f2398983b541e610cf04f087c9f246e4a9a2f7c0f77fb0f44e590a632dfe8e98",
+     "shared/Mint/Mint.luau": "e22f55e248089d5f2d85b077311d59f61a5f2e36dfb227940aad11fe18733752",
+     "shared/Mint/Object.luau": "307dad0ab22b8c555939f00b9552bda937c7e21bbad7cda88af9ec1db4fef5ba",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "e6c4692606f8982416f1fd04485d18a07c294ee4d074eb578a4c8dc3ea7d2b4a"
+    },
+    "status": "ok"
+   }
+  },
+  "tests/fixtures/packages/wally-project": {
+   "debug": {
+    "files": {
+     "client/Classes.luau": "81fdf9a14fcd9d384a4c8c3ee3f2286220406b7f00862fa84aefc9c9d982079c",
+     "client/MintBootstrap.client.luau": "347698192e1769e753815f16ba0285c8fd2fa09014915f9bece180051aa7cab7",
+     "server/Classes.luau": "81fdf9a14fcd9d384a4c8c3ee3f2286220406b7f00862fa84aefc9c9d982079c",
+     "server/MintBootstrap.server.luau": "1468402df591b55bd1bd9250858950b6e6f6d5fb1334da2e66c355c3e4843e3d",
+     "shared/Classes.luau": "4172073738a2443c9747bf114d536542f95e89ce8bbc529f23e9b9bb015f8dc1",
+     "shared/Mint/Explain.luau": "8c64c755e8178ad6cf7bcf949cddb51ecab12992483d40dca4394b1f9d39c7c2",
+     "shared/Mint/Mint.luau": "7ed8f3e75ecaa59be3ec24f0ede1dd2208bbe85f0080c17a899a40250b16dc2f",
+     "shared/Mint/Object.luau": "c04442269fc7e8380ee82b003e66b0440d79062b4c8a1d3513345191ebb7c224",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "3a96d9172cf30bdb90a0b196bc0cb29ee63e619fdfa1d926b36a3a44d6caae5c",
+     "shared/common/ServiceUser.luau": "577e532a30a0a09fc951a4239a25315e6b998a43b3c1b93342cc933be8b68645"
+    },
+    "status": "ok"
+   },
+   "release": {
+    "files": {
+     "client/Classes.luau": "81fdf9a14fcd9d384a4c8c3ee3f2286220406b7f00862fa84aefc9c9d982079c",
+     "client/MintBootstrap.client.luau": "1a6a9fdcbe04859ce0119688bcb04a7d12b0081d2542d706fb9774d85a803e85",
+     "server/Classes.luau": "81fdf9a14fcd9d384a4c8c3ee3f2286220406b7f00862fa84aefc9c9d982079c",
+     "server/MintBootstrap.server.luau": "3cdb2cbbc3415a0e8c664180d0d21bbf0a8691f9ef48fc3201cb5af138d5795f",
+     "shared/Classes.luau": "4172073738a2443c9747bf114d536542f95e89ce8bbc529f23e9b9bb015f8dc1",
+     "shared/Mint/Mint.luau": "e22f55e248089d5f2d85b077311d59f61a5f2e36dfb227940aad11fe18733752",
+     "shared/Mint/Object.luau": "307dad0ab22b8c555939f00b9552bda937c7e21bbad7cda88af9ec1db4fef5ba",
+     "shared/Mint/Signal.luau": "61d9bd0f33a459a7725614ff1c2ce25c119858a1576f3ceb1bee98c60844b7e3",
+     "shared/Mint/vendor/LICENSE-SignalPlus.txt": "30e9de8e3ea9e5839abcae73e7e73d623ac8529ed2bcb1c3175840be569bf331",
+     "shared/Mint/vendor/SignalPlus.luau": "9e7973ba8f32c8baea3382a0571f8fb68960f3a2803ecef332aa65c794991a96",
+     "shared/MintBuildInfo.luau": "e6c4692606f8982416f1fd04485d18a07c294ee4d074eb578a4c8dc3ea7d2b4a",
+     "shared/common/ServiceUser.luau": "4a409c5c4559e32184dfb4b738257084ed39c673dd7df4af7e86aa52d996f325"
     },
     "status": "ok"
    }
@@ -1498,7 +1658,7 @@
    }
   }
  },
- "mint": "/tmp/mint-target/debug/mint",
+ "mint": "target/debug/mint",
  "schemas": {
   "crates/mint-core/tests/fixtures/nested.mint": {
    "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"nested\",\n  \"file\": \"crates/mint-core/tests/fixtures/nested.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"Wanderer\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"health\",\n      \"type\": \"number\",\n      \"private\": true,\n      \"static\": false,\n      \"reactive\": true,\n      \"ready\": true,\n      \"annotations\": [\n        \"ready\"\n      ],\n      \"annotationArgs\": {\n        \"ready\": \"\"\n      },\n      \"line\": 4,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [\n    {\n      \"name\": \"Update\",\n      \"kind\": \"public\",\n      \"params\": [\n        {\n          \"name\": \"dt\",\n          \"type\": \"number\",\n          \"default\": null\n        }\n      ],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 5\n    }\n  ],\n  \"signals\": [\n    {\n      \"name\": \"HealthChanged\",\n      \"params\": [\n        {\n          \"name\": \"new\",\n          \"type\": \"number\",\n          \"default\": null\n        },\n        {\n          \"name\": \"old\",\n          \"type\": \"number\",\n          \"default\": null\n        }\n      ],\n      \"line\": 4\n    }\n  ],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
@@ -1723,6 +1883,30 @@
    "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ProbeTicker\",\n  \"file\": \"examples/explain/src/ProbeTicker.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"ProbeTicker\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"target\",\n      \"type\": \"ProbeTicker?\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 3\n    },\n    {\n      \"name\": \"ticks\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4,\n      \"inferredType\": \"number\"\n    },\n    {\n      \"name\": \"fault\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 5,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [],\n  \"signals\": [],\n  \"ons\": [\n    {\n      \"target\": \"Heartbeat\",\n      \"params\": [\n        {\n          \"name\": \"dt\",\n          \"type\": \"number\",\n          \"default\": null\n        }\n      ],\n      \"order\": {\n        \"before\": [],\n        \"after\": [],\n        \"priority\": null\n      },\n      \"line\": 7\n    }\n  ],\n  \"usesMaid\": false\n}\n",
    "status": "ok"
   },
+  "examples/packages/src/client/ClientUser.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ClientUser\",\n  \"file\": \"examples/packages/src/client/ClientUser.mint\",\n  \"side\": \"client\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"ClientUser\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [\n    {\n      \"name\": \"Resolved\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 6\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/packages/src/common/GreetUser.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"GreetUser\",\n  \"file\": \"examples/packages/src/common/GreetUser.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"GreetUser\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [\n    {\n      \"name\": \"Greet\",\n      \"kind\": \"public\",\n      \"params\": [\n        {\n          \"name\": \"name\",\n          \"type\": \"string\",\n          \"default\": null\n        }\n      ],\n      \"returns\": \"string\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 8\n    },\n    {\n      \"name\": \"WrappedGreeting\",\n      \"kind\": \"public\",\n      \"params\": [\n        {\n          \"name\": \"name\",\n          \"type\": \"string\",\n          \"default\": null\n        }\n      ],\n      \"returns\": \"any\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 12\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/packages/src/common/ManualUser.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ManualUser\",\n  \"file\": \"examples/packages/src/common/ManualUser.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"ManualUser\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [\n    {\n      \"name\": \"Greet\",\n      \"kind\": \"public\",\n      \"params\": [\n        {\n          \"name\": \"name\",\n          \"type\": \"string\",\n          \"default\": null\n        }\n      ],\n      \"returns\": \"string\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 5\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/packages/src/server/FastUser.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"FastUser\",\n  \"file\": \"examples/packages/src/server/FastUser.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"FastUser\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [\n    {\n      \"name\": \"SpawnRate\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"number\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 6\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/plugin/src/Enemy.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"Enemy\",\n  \"file\": \"examples/plugin/src/Enemy.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"Enemy\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [\n    \"audit\"\n  ],\n  \"annotationArgs\": {\n    \"audit\": \"\\\"combat\\\"\"\n  },\n  \"fields\": [\n    {\n      \"name\": \"Health\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [\n    {\n      \"name\": \"_init\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 5\n    },\n    {\n      \"name\": \"TakeDamage\",\n      \"kind\": \"public\",\n      \"params\": [\n        {\n          \"name\": \"amount\",\n          \"type\": \"number\",\n          \"default\": null\n        }\n      ],\n      \"returns\": \"number\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 7\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "examples/plugin/src/Villager.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"Villager\",\n  \"file\": \"examples/plugin/src/Villager.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"Villager\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [\n    {\n      \"name\": \"_init\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 3\n    },\n    {\n      \"name\": \"Greet\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"string\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 5\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
   "examples/replication-measure/src/MeasureObject.mint": {
    "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"MeasureObject\",\n  \"file\": \"examples/replication-measure/src/MeasureObject.mint\",\n  \"side\": \"server\",\n  \"explicitSide\": true,\n  \"parent\": \"Object\",\n  \"className\": \"MeasureObject\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [\n    \"replicated\"\n  ],\n  \"annotationArgs\": {\n    \"replicated\": \"rate = 20\"\n  },\n  \"fields\": [\n    {\n      \"name\": \"a\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [\n        \"replicated\"\n      ],\n      \"annotationArgs\": {\n        \"replicated\": \"\"\n      },\n      \"line\": 5,\n      \"inferredType\": \"number\"\n    },\n    {\n      \"name\": \"b\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [\n        \"replicated\"\n      ],\n      \"annotationArgs\": {\n        \"replicated\": \"\"\n      },\n      \"line\": 6,\n      \"inferredType\": \"number\"\n    },\n    {\n      \"name\": \"c\",\n      \"type\": \"number\",\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [\n        \"replicated\"\n      ],\n      \"annotationArgs\": {\n        \"replicated\": \"\"\n      },\n      \"line\": 7,\n      \"inferredType\": \"number\"\n    }\n  ],\n  \"methods\": [\n    {\n      \"name\": \"Tick\",\n      \"kind\": \"public\",\n      \"params\": [\n        {\n          \"name\": \"fields\",\n          \"type\": \"number\",\n          \"default\": null\n        }\n      ],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 8\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
    "status": "ok"
@@ -1817,6 +2001,14 @@
   },
   "tests/fixtures/lifecycle/src/Slow.mint": {
    "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"Slow\",\n  \"file\": \"tests/fixtures/lifecycle/src/Slow.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"Slow\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [\n    {\n      \"name\": \"done\",\n      \"type\": null,\n      \"private\": false,\n      \"static\": false,\n      \"reactive\": false,\n      \"ready\": false,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 3,\n      \"inferredType\": \"boolean\"\n    }\n  ],\n  \"methods\": [\n    {\n      \"name\": \"_ready\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": null,\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "tests/fixtures/packages/manual-project/src/ManualUser.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ManualUser\",\n  \"file\": \"tests/fixtures/packages/manual-project/src/ManualUser.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"ManualUser\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [\n    {\n      \"name\": \"IsRunning\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"boolean\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
+   "status": "ok"
+  },
+  "tests/fixtures/packages/wally-project/src/common/ServiceUser.mint": {
+   "json": "{\n  \"schemaVersion\": 1,\n  \"name\": \"ServiceUser\",\n  \"file\": \"tests/fixtures/packages/wally-project/src/common/ServiceUser.mint\",\n  \"side\": \"shared\",\n  \"explicitSide\": false,\n  \"parent\": \"Object\",\n  \"className\": \"ServiceUser\",\n  \"tags\": [],\n  \"dynamicTags\": false,\n  \"trackedTags\": [],\n  \"annotations\": [],\n  \"annotationArgs\": {},\n  \"fields\": [],\n  \"methods\": [\n    {\n      \"name\": \"IsRunning\",\n      \"kind\": \"public\",\n      \"params\": [],\n      \"returns\": \"boolean\",\n      \"annotations\": [],\n      \"annotationArgs\": {},\n      \"line\": 4\n    }\n  ],\n  \"signals\": [],\n  \"ons\": [],\n  \"usesMaid\": false\n}\n",
    "status": "ok"
   },
   "tests/fixtures/plugins/src/Child.mint": {

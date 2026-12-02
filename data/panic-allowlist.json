@@ -82,7 +82,9 @@
     "visible data dependency": "validated-earlier",
     "visible delegate type": "validated-earlier",
     "visible owned class": "validated-earlier",
-    "bundled lint registry must be valid": "bundled-data"
+    "bundled lint registry must be valid": "bundled-data",
+    "every declared package resolved before emission": "validated-earlier",
+    "every declared package has a resolved require": "validated-earlier"
   },
   "assertions": {
     "crates/mint-cli/src/lsp/server.rs::test_panic::panic!": "Test hook. Reached only through the `mint/debug/panic` and `mint/debug/panicInCheck` requests, which exist only when the server was started with `MINT_LSP_TEST_HOOKS` set; the tests use it to prove that a panic in a handler or in a check does not end the session.",

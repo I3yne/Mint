@@ -302,21 +302,91 @@ fn an_inferred_service_gets_a_prologue_line_before_the_runtime_require() {
 }
 
 #[test]
-fn header_list_edges_as_they_are_today() {
-    let unknown = |source: &str| {
-        mint_core::codegen::compile(Path::new("Edge.mint"), source, Some(Side::Shared))
-            .unwrap_err()
-            .0[0]
-            .code
-    };
-    // A trailing comma is not accepted by the one-name form today.
-    // Round 13 M3 accepts a trailing comma in both forms; this assertion
-    // flips there.
-    assert_eq!(unknown("className A\nservice Players,\n"), "MINT0101");
-    // A bare `service` with no names is an error today and stays one.
-    assert_eq!(unknown("className A\nservice\n"), "MINT0101");
-    // The block form does not exist yet, and the brace is not read as part
-    // of the header (today: code outside a func). Round 13 M3 turns this
-    // into a declaration.
-    assert_eq!(unknown("className A\nservice {\n"), "MINT0102");
+fn header_list_edges() {
+    // Round 13 M3: the one-name form accepts a trailing comma.
+    let (out, _) = mint_core::codegen::compile(
+        Path::new("Edge.mint"),
+        "className A\nservice Players,\nfunc F(): number\n return 1\nend\n",
+        Some(Side::Shared),
+    )
+    .expect("a trailing comma is accepted in the one-name form");
+    assert!(
+        out.contains("local Players = game:GetService(\"Players\");"),
+        "{out}"
+    );
+    // A bare `service` with no names is an error.
+    assert_eq!(
+        mint_core::codegen::compile(
+            Path::new("Edge.mint"),
+            "className A\nservice\n",
+            Some(Side::Shared)
+        )
+        .unwrap_err()
+        .0[0]
+            .code,
+        "MINT0101"
+    );
+    // An unterminated block is a located error at the block's opening line.
+    assert_eq!(
+        mint_core::codegen::compile(
+            Path::new("Edge.mint"),
+            "className A\nservice {\n",
+            Some(Side::Shared)
+        )
+        .unwrap_err()
+        .0[0]
+            .code,
+        "MINT0101"
+    );
+}
+
+#[test]
+fn one_line_blocks_and_empty_blocks() {
+    // The documented style is one name per line, but a block on one line is
+    // the same declaration and must compile the same way.
+    let (out, _) = mint_core::codegen::compile(
+        Path::new("Edge.mint"),
+        "className A\nservice { Players, RunService }\npackage { Greeter }\nfunc F(): number\n return 1\nend\n",
+        Some(Side::Shared),
+    )
+    .expect("one-line blocks must compile");
+    assert!(
+        out.contains("local Players = game:GetService(\"Players\");"),
+        "{out}"
+    );
+    assert!(
+        out.contains("local RunService = game:GetService(\"RunService\");"),
+        "{out}"
+    );
+    // An empty block in either declaration declares nothing and compiles.
+    let (out, _) = mint_core::codegen::compile(
+        Path::new("Edge.mint"),
+        "className A\nservice {}\npackage {}\nfunc F(): number\n return 1\nend\n",
+        Some(Side::Shared),
+    )
+    .expect("empty blocks declare nothing and compile");
+    assert!(
+        !out.contains("game:GetService"),
+        "an empty block must not emit service locals: {out}"
+    );
+    // An empty block on its own lines is the same.
+    let (out, _) = mint_core::codegen::compile(
+        Path::new("Edge.mint"),
+        "className A\nservice {\n}\npackage {\n}\nfunc F(): number\n return 1\nend\n",
+        Some(Side::Shared),
+    )
+    .expect("empty multi-line blocks declare nothing and compile");
+    assert!(!out.contains("game:GetService"), "{out}");
+    // Tokens after a closing `}` on the opening line are errors.
+    assert_eq!(
+        mint_core::codegen::compile(
+            Path::new("Edge.mint"),
+            "className A\nservice { Players } Players\nfunc F(): number\n return 1\nend\n",
+            Some(Side::Shared),
+        )
+        .unwrap_err()
+        .0[0]
+            .code,
+        "MINT0101"
+    );
 }

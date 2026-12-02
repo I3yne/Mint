@@ -14,6 +14,9 @@ pub mod source;
 pub mod sync;
 pub mod toml;
 
-pub use mapping::{EntrySource, MANUAL_SOURCE, MAPPING_FILE_NAME, Mapping, PackageEntry, Realm};
+pub use mapping::{
+    ClassNameSite, EntrySource, MANUAL_SOURCE, MAPPING_FILE_NAME, Mapping, PackageEntry, Realm,
+    validate_class_clash,
+};
 pub use source::{PackageSource, SourceDependency, desired_from_source, supported_sources};
 pub use sync::{DesiredDependency, SyncAction, SyncReport, plan_sync};

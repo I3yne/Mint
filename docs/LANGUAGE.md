@@ -1,6 +1,6 @@
 # Mint language reference
 
-Mint is Luau with class declarations and a few contextual additions. A `.mint` file declares one class (the default), interface, enum, or struct. Ordinary `.luau` files are copied through. Start with `--!strict`. Headers must precede members, one per line. Most keywords have special meaning only at the beginning of a top-level line; inside bodies `local on = 1` and `string.match` are still ordinary Luau.
+Mint is Luau with class declarations and a few contextual additions. A `.mint` file declares one class (the default), interface, enum, or struct. Ordinary `.luau` files are copied through. Start with `--!strict`. Headers must precede members, one per line. `service` and `package` may also be written as a block: names separated by commas inside braces, one per line is the documented style, a trailing comma is allowed and an empty block declares nothing (`service { Players, RunService, }`). Most keywords have special meaning only at the beginning of a top-level line; inside bodies `local on = 1` and `string.match` are still ordinary Luau.
 
 ## Classes
 

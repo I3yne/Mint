@@ -327,6 +327,10 @@ fn summarise<'a>(
     };
     let mut depth = 0i32;
     let mut headers_open = true;
+    // Inside a `service { ... }` or `package { ... }` block, every line
+    // belongs to the header until the closing brace, including blanks and
+    // comments.
+    let mut header_block = false;
     let mut pending: Vec<String> = vec![];
     let mut pending_remote_to = false;
     let mut brackets = 0i32;
@@ -352,6 +356,15 @@ fn summarise<'a>(
         summary.significant += 1;
         previous = line.to_owned();
         let index = summary.lines.len() - 1;
+        if header_block {
+            summary.lines[index].class = LineClass::Header;
+            pending.clear();
+            pending_remote_to = false;
+            if line.contains('}') {
+                header_block = false;
+            }
+            continue;
+        }
         if special || depth > 0 {
             summary.lines[index].class = LineClass::Body;
             depth = (depth + salvage::block_delta(line)).max(0);
@@ -425,7 +438,20 @@ fn summarise<'a>(
                         Some("className")
                     }
                     "tags" if value.is_empty() || valid_identifier(second) => Some("tags"),
-                    "service" if value.is_empty() || valid_identifier(second) => Some("service"),
+                    "service"
+                        if value.is_empty()
+                            || valid_identifier(second)
+                            || value.starts_with('{') =>
+                    {
+                        Some("service")
+                    }
+                    "package"
+                        if value.is_empty()
+                            || valid_identifier(second)
+                            || value.starts_with('{') =>
+                    {
+                        Some("package")
+                    }
                     "implements" if value.is_empty() || valid_identifier(second) => {
                         Some("implements")
                     }
@@ -447,6 +473,12 @@ fn summarise<'a>(
                         "use" => summary.uses = name_list(value),
                         _ => {}
                     }
+                    if (key == "service" || key == "package")
+                        && value.contains('{')
+                        && !value.contains('}')
+                    {
+                        header_block = true;
+                    }
                     continue;
                 }
                 headers_open = false;
@@ -464,6 +496,7 @@ fn summarise<'a>(
                     | "name"
                     | "tags"
                     | "service"
+                    | "package"
                     | "implements"
                     | "pooled"
             ) || (matches!(first, "dynamic" | "tracked")
@@ -759,7 +792,7 @@ impl World<'_> {
             && !self.referenced_elsewhere();
         let allowed = |keys: &[&str]| me.keys.iter().all(|key| keys.contains(key));
         if plain_members
-            && allowed(&["className", "service", "implements"])
+            && allowed(&["className", "service", "package", "implements"])
             && me.annotations.iter().all(|name| name == "replicated")
         {
             items.push(item("System", ItemKind::Class, "a singleton module"));
@@ -1452,6 +1485,12 @@ impl World<'_> {
         if !me.keys.contains("service") {
             push("service", "Roblox services this class uses");
         }
+        if !me.keys.contains("package") {
+            push(
+                "package",
+                "packages this class uses (from mint-packages.json)",
+            );
+        }
         if !me.keys.contains("tags") && me.kind != FileKind::System {
             push("tags", "static tags of every instance");
         }
@@ -1580,6 +1619,7 @@ fn value_start(before: &str, glued: bool) -> bool {
                 | "use"
                 | "implements"
                 | "service"
+                | "package"
                 | "tags"
                 | "tracked"
                 | "dynamic"
@@ -1979,6 +2019,7 @@ mod tests {
         for expected in [
             "className",
             "service",
+            "package",
             "tags",
             "enum",
             "struct",

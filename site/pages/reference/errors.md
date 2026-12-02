@@ -9,7 +9,7 @@ outline: false
 
 # Error catalog
 
-Every diagnostic Mint reports has a code. This page lists all 132 of them, from the catalog the compiler itself embeds (`data/errors.json`). `mint explain MINT0311` prints one entry in the terminal.
+Every diagnostic Mint reports has a code. This page lists all 134 of them, from the catalog the compiler itself embeds (`data/errors.json`). `mint explain MINT0311` prints one entry in the terminal.
 
 Each code has a **certainty**:
 
@@ -137,6 +137,8 @@ Codes `MINT2xxx` with stage *run time* are printed by the Mint runtime in the ou
 | [`MINT1602`](#MINT1602) | Mapped path does not exist | probable |  |
 | [`MINT1603`](#MINT1603) | Package alias is a Roblox service name | definite |  |
 | [`MINT1604`](#MINT1604) | Package alias is a class name | definite |  |
+| [`MINT1605`](#MINT1605) | Declared package is not in the mapping file | definite |  |
+| [`MINT1606`](#MINT1606) | Server-realm package used from client or shared code | definite |  |
 | [`MINT1607`](#MINT1607) | wally.toml could not be read | definite |  |
 | [`MINT2001`](#MINT2001) | A frame handler raised an error | probable |  |
 | [`MINT2002`](#MINT2002) | A start phase handler raised an error | probable |  |
@@ -1847,6 +1849,34 @@ An alias in mint-packages.json is also the class name of a .mint class, so a gen
 
 ```mint
 {"Score": {"$path": "Packages/Score.lua", "source": "manual"}}
+```
+
+## MINT1605: Declared package is not in the mapping file {#MINT1605}
+
+A `.mint` class declares a package (with `package`) that mint-packages.json does not define, and the build has no other source for the generated require.
+
+**Certainty:** definite. Decided by the class declaration and the file the developer owns (mint-packages.json, the project's only package source). There is nothing to guess.
+
+**Fix:** Add the alias to mint-packages.json, or run `mint packages sync` if it comes from Wally so Mint writes the entry.
+
+**Example:**
+
+```mint
+package Zoneplus
+```
+
+## MINT1606: Server-realm package used from client or shared code {#MINT1606}
+
+mint-packages.json marks the package with realm 'server', so only server code may use it.
+
+**Certainty:** definite. Decided by the realm key in the file the developer owns and the side this class declares. There is nothing to guess.
+
+**Fix:** Use a shared package, or move this class to the server side.
+
+**Example:**
+
+```mint
+package FastSpawn
 ```
 
 ## MINT1607: wally.toml could not be read {#MINT1607}

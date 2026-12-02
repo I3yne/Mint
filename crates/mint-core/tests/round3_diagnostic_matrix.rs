@@ -1330,6 +1330,113 @@ fn packages_diagnostic_locations() {
     let d = &errors.0[0];
     assert_diagnostic!((d.code, d.span.line, d.span.column), ("MINT1607", 1, 1));
 
+    // MINT1605: a declared package with no entry in the mapping file (the
+    // file itself is missing here), located at the alias.
+    // MINT1606: an entry with realm "server" used from shared code, located
+    // at the alias.
+    use mint_core::build::{BuildTarget, build_report};
+    std::fs::write(
+        root.join("default.project.json"),
+        r#"{"name":"T","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"},"Packages":{"$path":"Packages"}},"ServerScriptService":{"Server":{"$path":"out/server"},"ServerPackages":{"$path":"ServerPackages"}},"StarterPlayer":{"StarterPlayerScripts":{"Client":{"$path":"out/client"}}}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("mint.config"),
+        "src = src\nout = out\ncache = .mint\ndefaultSide = shared\nbootstrap = false\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("Packages")).unwrap();
+    std::fs::create_dir_all(root.join("ServerPackages")).unwrap();
+    // The missing-file case: no mint-packages.json at all.
+    let _ = std::fs::remove_file(root.join("mint-packages.json"));
+    std::fs::write(
+        root.join("src").join("Test.mint"),
+        "className Test\npackage Zoneplus\n",
+    )
+    .unwrap();
+    let e = build_report(&root, BuildTarget::Roblox)
+        .err()
+        .unwrap_or_else(|| panic!("MINT1605 unexpectedly succeeded"));
+    let d =
+        e.0.iter()
+            .find(|d| d.code == "MINT1605")
+            .unwrap_or_else(|| panic!("wanted MINT1605: {e:?}"));
+    assert_diagnostic!(
+        (d.code, d.file.as_str(), d.span.line, d.span.column),
+        (
+            "MINT1605",
+            root.join("src").join("Test.mint").to_str().unwrap(),
+            2,
+            9
+        )
+    );
+    // The file exists and parses; the alias is absent from it (a near
+    // neighbour is listed as a fact, never applied).
+    std::fs::write(root.join("Packages").join("ZonePlus.lua"), "return nil\n").unwrap();
+    std::fs::write(
+        root.join("mint-packages.json"),
+        "{\n  \"ZonePlus\": {\n    \"$path\": \"Packages/ZonePlus.lua\",\n    \"source\": \"manual\"\n  }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src").join("Test.mint"),
+        "className Test\npackage Zonplus\n",
+    )
+    .unwrap();
+    let e = build_report(&root, BuildTarget::Roblox)
+        .err()
+        .unwrap_or_else(|| panic!("MINT1605 unexpectedly succeeded"));
+    let d =
+        e.0.iter()
+            .find(|d| d.code == "MINT1605")
+            .unwrap_or_else(|| panic!("wanted MINT1605: {e:?}"));
+    assert_diagnostic!(
+        (d.code, d.file.as_str(), d.span.line, d.span.column),
+        (
+            "MINT1605",
+            root.join("src").join("Test.mint").to_str().unwrap(),
+            2,
+            9
+        )
+    );
+    assert!(
+        d.notes.iter().any(|note| note.contains("ZonePlus")),
+        "a similar name is listed as a fact, never applied: {d:?}"
+    );
+    // A server-realm entry used from shared code.
+    std::fs::write(
+        root.join("ServerPackages").join("FastSpawn.lua"),
+        "return nil\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("mint-packages.json"),
+        "{\n  \"FastSpawn\": {\n    \"$path\": \"ServerPackages/FastSpawn.lua\",\n    \"source\": \"wally\",\n    \"from\": \"FastSpawn\",\n    \"realm\": \"server\"\n  }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src").join("Test.mint"),
+        "className Test\npackage FastSpawn\n",
+    )
+    .unwrap();
+    let e = build_report(&root, BuildTarget::Roblox)
+        .err()
+        .unwrap_or_else(|| panic!("MINT1606 unexpectedly succeeded"));
+    let d =
+        e.0.iter()
+            .find(|d| d.code == "MINT1606")
+            .unwrap_or_else(|| panic!("wanted MINT1606: {e:?}"));
+    assert_diagnostic!(
+        (d.code, d.file.as_str(), d.span.line, d.span.column),
+        (
+            "MINT1606",
+            root.join("src").join("Test.mint").to_str().unwrap(),
+            2,
+            9
+        )
+    );
+
     std::fs::remove_dir_all(&root).unwrap();
 }
 

@@ -1,0 +1,18 @@
+{
+  "FastSpawn": {
+    "$path": "ServerPackages/FastSpawn.lua",
+    "from": "FastSpawn",
+    "realm": "server",
+    "source": "wally"
+  },
+  "Greeter": {
+    "$path": "lib/Greeter.luau",
+    "source": "manual"
+  },
+  "Promise": {
+    "$path": "Packages/Promise.lua",
+    "from": "Promise",
+    "realm": "shared",
+    "source": "wally"
+  }
+}

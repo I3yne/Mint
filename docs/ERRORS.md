@@ -1475,6 +1475,30 @@ An alias in mint-packages.json is also the class name of a .mint class, so a gen
 {"Score": {"$path": "Packages/Score.lua", "source": "manual"}}
 ```
 
+## MINT1605 — Declared package is not in the mapping file
+
+A `.mint` class declares a package (with `package`) that mint-packages.json does not define, and the build has no other source for the generated require.
+
+**Certainty:** definite. Decided by the class declaration and the file the developer owns (mint-packages.json, the project's only package source). There is nothing to guess.
+
+**Fix:** Add the alias to mint-packages.json, or run `mint packages sync` if it comes from Wally so Mint writes the entry.
+
+```
+package Zoneplus
+```
+
+## MINT1606 — Server-realm package used from client or shared code
+
+mint-packages.json marks the package with realm 'server', so only server code may use it.
+
+**Certainty:** definite. Decided by the realm key in the file the developer owns and the side this class declares. There is nothing to guess.
+
+**Fix:** Use a shared package, or move this class to the server side.
+
+```
+package FastSpawn
+```
+
 ## MINT1607 — wally.toml could not be read
 
 wally.toml is not a manifest Mint's reader understands: a parse error, or a TOML construct outside its documented scope (the dependency tables, plus [package] name, version, registry and realm, and [place], which is accepted and ignored).
@@ -1900,4 +1924,4 @@ The `round3_diagnostic_matrix` test runs real diagnostic fixtures and checks
 their code, line and column against expected values. It fails if any catalog
 entry is not exercised; see that test for the fixtures.
 
-112 catalog codes are subject to this check. The 20 run-time codes are tested in Lune instead (`tests/runtime/entry_points.test.luau`, `tests/runtime/net.test.luau`, `tests/fixtures/r9-entry`).
+114 catalog codes are subject to this check. The 20 run-time codes are tested in Lune instead (`tests/runtime/entry_points.test.luau`, `tests/runtime/net.test.luau`, `tests/fixtures/r9-entry`).

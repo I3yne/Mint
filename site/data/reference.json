@@ -3,7 +3,7 @@
   "keywordGroups": {
     "headers": {
       "title": "Header words",
-      "text": "At the top of a file, one per line, before the first member. They describe the class as a whole: its name and parent, its tags, pooling, the Roblox services it uses, the components it uses and the interfaces it implements."
+      "text": "At the top of a file, one per line, before the first member. They describe the class as a whole: its name and parent, its tags, pooling, the Roblox services it uses, the packages it uses, the components it uses and the interfaces it implements."
     },
     "declarations": {
       "title": "Declaration words",
