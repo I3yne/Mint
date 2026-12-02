@@ -50,6 +50,7 @@ fn mint(args: &[&str], cwd: &Path) -> Output {
         .expect("run mint")
 }
 
+#[cfg(unix)] // only the fake-executable tests set a custom PATH
 fn mint_with_path(args: &[&str], cwd: &Path, path: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mint"))
         .args(args)
