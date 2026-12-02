@@ -106,10 +106,7 @@ fn class_name_sites(ctx: &BuildContext) -> Vec<crate::packages::ClassNameSite> {
 /// directive's name when there is one, the start of the file otherwise
 /// (the name then comes from the file stem). Used for the related place
 /// of MINT1604: a mapping alias that names a class points at the class.
-fn class_name_site(
-    class: &crate::skeleton::ParsedClass,
-    source: &str,
-) -> (String, usize, usize) {
+fn class_name_site(class: &crate::skeleton::ParsedClass, source: &str) -> (String, usize, usize) {
     let effective = class
         .header
         .schema
@@ -165,10 +162,7 @@ fn check_packages(ctx: &BuildContext, errors: &mut Diagnostics) {
         // nothing to locate the alias in, so the clash check is skipped.
         if let Ok(text) = std::fs::read_to_string(&path) {
             errors.extend(crate::packages::validate_class_clash(
-                mapping,
-                &path,
-                &text,
-                &sites,
+                mapping, &path, &text, &sites,
             ));
         }
     }

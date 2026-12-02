@@ -62,7 +62,8 @@ service {
     RunService,
 }
 
-func Ping() end
+func Ping()
+end
 ```
 
 The same form works for `package`. The block is not compiled here: the snippet project has no `mint-packages.json`, so a declared package would not resolve.
