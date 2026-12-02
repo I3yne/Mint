@@ -443,12 +443,6 @@ fn major_minor(text: &str) -> Option<(u64, u64)> {
         })
 }
 
-/// `true` when `version` satisfies a pinned tool. `luau-lsp` must match
-/// exactly; for `rojo` only, the same major with the second number within
-/// 3 of the pin's second number satisfies (D192) — the patch number is
-/// irrelevant to Rojo's compatibility, and a strict equality refused the
-/// 7.7.0 that `tools/` carries while pinning 7.7.1. Every other tool is
-/// exact, like `version_matches_pin`.
 /// The expectation text shared by `mint doctor` (error) and `mint setup`
 /// (note): for rojo only, the tolerance window is named so the message
 /// does not imply strict equality; everything else names the pin.
@@ -460,6 +454,12 @@ pub(crate) fn pin_expectation(tool: &str, pin: &str) -> String {
     }
 }
 
+/// `true` when `version` satisfies a pinned tool. `luau-lsp` must match
+/// exactly; for `rojo` only, the same major with the second number within
+/// 3 of the pin's second number satisfies (D192) — the patch number is
+/// irrelevant to Rojo's compatibility, and a strict equality refused the
+/// 7.7.0 that `tools/` carries while pinning 7.7.1. Every other tool is
+/// exact, like `version_matches_pin`.
 pub(crate) fn version_matches_tool_pin(tool: &str, version: &str, pin: &str) -> bool {
     if tool != "rojo" {
         return version_matches_pin(version, pin);
