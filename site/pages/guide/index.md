@@ -4,6 +4,7 @@ One guide per task. Each has the same shape: the problem, the smallest Mint solu
 
 **The language**
 
+- [Roblox services](../reference/services): the Roblox services a class may declare, and the side rules.
 - [Classes](./classes): fields, methods, construction, inheritance.
 - [Systems](./systems): singletons with start-up and shutdown.
 - [Components and composition](./components): reuse without inheritance.

@@ -1,35 +1,5 @@
 {
   "note": "Hand-written text that scripts/site_gen.py merges with facts read from the code. The generator fails when an entry here names something that does not exist, or when something exists without an entry. Sources of the statements: README.md, docs/LANGUAGE.md, docs/LSP.md, docs/REPLICATION_R2.md, data/default.config and the code named on each page.",
-  "keywordGroups": {
-    "headers": {
-      "title": "Header words",
-      "text": "At the top of a file, one per line, before the first member. They describe the class as a whole: its name and parent, its tags, pooling, the Roblox services it uses, the packages it uses, the components it uses and the interfaces it implements."
-    },
-    "declarations": {
-      "title": "Declaration words",
-      "text": "At the beginning of a top-level line they start a member (a field, a method, a signal, a handler), a modifier of one, or a data file (an enum, a struct, an interface)."
-    },
-    "body": {
-      "title": "Words inside a method",
-      "text": "Additions to Luau inside function bodies: the `is` test, `match` with `case`, and the `replicate(field)` statement."
-    },
-    "order": {
-      "title": "Ordering words",
-      "text": "After the parameters of an `on` handler of a frame event, they order this class's handlers relative to another class's."
-    },
-    "annotations": {
-      "title": "Annotations",
-      "text": "Written with `@` on their own line or before a declaration. `@server` and `@client` give a class its side; `@ready` marks a field that is initialized in the ready phase."
-    },
-    "reservedPluginAnnotations": {
-      "title": "Annotations of the built-in plugins",
-      "text": "Reserved names: they work only when the plugin that owns them is listed in `plugins` in `mint.config`, and no plugin of your own may define them."
-    },
-    "luau": {
-      "title": "Luau keywords",
-      "text": "Luau's own keywords, listed here because the highlighters need them. Mint does not change their meaning."
-    }
-  },
   "cli": {
     "commands": {
       "init": "Creates a project in `directory` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists, and asks before creating anything. In a terminal it first asks which package manager to set up (the list comes from the supported package managers); when Wally is chosen, `Packages` is mapped in the fresh `default.project.json` automatically (no question), the folder is created with a `.gitkeep`, and `wally init` is attempted under a timeout (a placeholder `wally.toml` is written when it cannot run). The only package question left is `Create a ManualPackages folder?` (default No); a yes creates `ManualPackages/`, maps it and adds a `.gitkeep`. The `--packages` flag pre-answers the manager question (`none` or `wally`), `--manual-packages` creates and maps the `ManualPackages` folder without asking (it requires `--packages`, and is a usage error otherwise), and `--no-prompt` asks no questions at all — every unanswered question takes its default. Without a terminal (or without any of the flags), the classic layout is created without asking, byte-for-byte the old behaviour.",

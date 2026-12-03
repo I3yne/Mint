@@ -32,7 +32,7 @@ from site_lib import ROOT, find_mint  # noqa: E402
 COPY = [
     "scripts/mint_bin.py",  # site_lib imports it; the copy needs it too (D187)
     "scripts/site_lib.py", "scripts/site_gen.py", "scripts/site_snippets.py", "scripts/site_i18n.py",
-    "scripts/site_check.py", "scripts/site_firstrun.py",
+    "scripts/site_check.py", "scripts/site_firstrun.py", "scripts/site_keywords_check.py",
     "data", "runtime", "plugins", "examples", "README.md",
     "crates/mint-cli/src/main.rs", "crates/mint-cli/src/lsp/server.rs", "crates/mint-cli/src/tools.rs", "crates/mint-cli/src/setup.rs",
     "crates/mint-core/src/config.rs", "crates/mint-core/src/plugins/mod.rs", "crates/mint-cli/tests/golden/setup-json.json",
@@ -68,6 +68,7 @@ SOURCES = "sources"
 BUILT = "built"
 SNIPPETS = "snippets"
 FIRSTRUN = "firstrun"
+KEYWORDS = "keywords"
 
 
 def first_html(root: Path, relative: str) -> Path:
@@ -84,8 +85,9 @@ def cases() -> list[tuple[str, str, str, object]]:
     def keywords_new(root):
         edit_json(root / "data/keywords.json", lambda data: data["headers"].append("brandnew"))
 
-    def keywords_group(root):
-        edit_json(root / "data/keywords.json", lambda data: data.__setitem__("operators", ["??"]))
+    def keywords_extra(root):
+        page = root / "site/pages/reference/keywords.md"
+        page.write_text(page.read_text(encoding="utf-8") + "\n### `fleeb` {#fleeb}\n\nNot a keyword.\n", encoding="utf-8")
 
     def cli_exit(root):
         edit(root / "crates/mint-cli/src/main.rs", "const INTERNAL_ERROR: u8 = 3;", "const INTERNAL_ERROR: u8 = 4;")
@@ -313,8 +315,8 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("firstrun: the file list shown is not what the build wrote", FIRSTRUN, "out", firstrun_tree),
         ("gen errors: a title changes in data/errors.json", GEN, "stale: site/pages/reference/errors.md", errors_title),
         ("gen lints: a default level changes in data/lints.json", GEN, "stale: site/pages/reference/lints.md", lints_default),
-        ("gen keywords: a keyword is added", GEN, "stale: site/pages/reference/keywords.md", keywords_new),
-        ("gen keywords: a group without text", GEN, "keywordGroups has no text for the group `operators`", keywords_group),
+        ("keywords: a keyword is added to the shared list", KEYWORDS, "no section for `brandnew`", keywords_new),
+        ("keywords: the page documents a word that is not a keyword", KEYWORDS, "documents `fleeb`", keywords_extra),
         ("gen tools: an install route changes in tools.rs", GEN, "stale: site/pages/start/tools.md", tools_route),
         ("gen cli: an exit code changes in main.rs", GEN, "stale: site/pages/reference/cli.md", cli_exit),
         ("gen cli: text for a command that does not exist", GEN, "describes `mint deploy`", cli_ghost),
@@ -380,9 +382,10 @@ COMMANDS = {
     SNIPPETS: ["scripts/site_snippets.py", "--check"],
     BUILT: ["scripts/site_check.py", "--built"],
     FIRSTRUN: ["scripts/site_firstrun.py"],
+    KEYWORDS: ["scripts/site_keywords_check.py"],
 }
 # Which generators a `gen` case has to run (the whole set takes several seconds).
-ONLY = [("errors", "errors,lints"), ("lints", "errors,lints"), ("keywords", "keywords"), ("cli", "cli"), ("config", "config"),
+ONLY = [("errors", "errors,lints"), ("lints", "errors,lints"), ("cli", "cli"), ("config", "config"),
         ("plugins", "plugins"), ("lsp", "lsp"), ("tools", "tools"), ("schema", "schema"), ("runtime", "runtime"), ("verification", "verification"), ("gen:", "lints")]
 
 

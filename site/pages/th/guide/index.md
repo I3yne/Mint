@@ -1,7 +1,7 @@
 ---
 translationOf: guide/index.md
-sourceHash: 5086ca1edee59d40
-reviewed: true
+sourceHash: a95aff9509163a99
+reviewed: false
 ---
 
 # คู่มือ
@@ -10,6 +10,7 @@ reviewed: true
 
 **ตัวภาษา**
 
+- [service ของ Roblox](../reference/services): service ของ Roblox ที่ class ประกาศได้ และกฎด้าน side
 - [การเขียน class](./classes): field, method, การสร้างอ็อบเจกต์ และการสืบทอด
 - [System](./systems): singleton ที่มีการเริ่มต้นและการปิดตัว
 - [Component และการประกอบ](./components): การนำกลับมาใช้ซ้ำโดยไม่ต้องสืบทอด

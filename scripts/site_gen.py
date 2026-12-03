@@ -11,7 +11,6 @@ when a committed page differs from what the sources say now.
 |------------------------------|--------------------------------------------------------------------|
 | reference/errors.md          | data/errors.json, data/lints.json                                  |
 | reference/lints.md           | data/lints.json, data/errors.json (certainty)                      |
-| reference/keywords.md        | data/keywords.json                                                 |
 | reference/cli.md             | the built `mint --help` and `mint <command> --help`; main.rs codes |
 | reference/config.md          | data/default.config, crates/mint-core/src/config.rs                |
 | reference/plugins.md         | crates/mint-core/src/plugins/mod.rs, plugins/*/plugin.config       |
@@ -85,7 +84,7 @@ def fence(lang: str, text: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Errors, lints, keywords
+# Errors and lints
 # ---------------------------------------------------------------------------
 def errors_page(notes: dict) -> str:
     entries = load_json(ROOT / "data/errors.json")
@@ -187,30 +186,6 @@ def lints_page(notes: dict) -> str:
             body += [f"### {lint['name']} {{#{lint['name']}}}", "", f"[`{lint['code']}`](./errors#{lint['code']}), category `{lint['category']}`, default `{lint['default']}`. {esc(lint['rationale'])}", ""]
             body += fence("ini", f"lint.{lint['name']} = {'allow' if lint['default'] != 'allow' else 'warn'}")
     return page("Lints", "data/lints.json and data/errors.json", body)
-
-
-def keywords_page(notes: dict) -> str:
-    data = load_json(ROOT / "data/keywords.json")
-    groups = notes["keywordGroups"]
-    listed = [name for name, value in data.items() if isinstance(value, list)]
-    for name in listed:
-        if name not in groups:
-            raise Stop(f"site/data/reference.json: keywordGroups has no text for the group `{name}` of data/keywords.json")
-    for name in groups:
-        if name not in listed:
-            raise Stop(f"site/data/reference.json: keywordGroups describes `{name}`, which data/keywords.json does not have")
-    body = [
-        "The words Mint adds to Luau, from the list the compiler, the editor grammars and this site's highlighter share (`data/keywords.json`).",
-        "",
-        f"**Mint's keywords are contextual.** {esc(data['note'])} `local on = 1` and `string.match(...)` inside a method are ordinary Luau.",
-        "",
-    ]
-    for name in listed:
-        prefix = "@" if "nnotation" in name else ""
-        words = ", ".join(f"`{prefix}{word}`" for word in data[name])
-        body += [f"## {groups[name]['title']}", "", esc(groups[name]["text"]), "", words, ""]
-    body += ["See the [language reference](./language) for what each one does."]
-    return page("Keywords and annotations", "data/keywords.json", body)
 
 
 # ---------------------------------------------------------------------------
@@ -1081,7 +1056,6 @@ def readme_table() -> tuple[Path, str] | None:
 SINGLE = {
     "errors": ("reference/errors.md", errors_page),
     "lints": ("reference/lints.md", lints_page),
-    "keywords": ("reference/keywords.md", keywords_page),
     "cli": ("reference/cli.md", cli_page),
     "config": ("reference/config.md", config_page),
     "plugins": ("reference/plugins.md", plugins_page),

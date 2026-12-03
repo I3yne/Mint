@@ -44,7 +44,7 @@ Start a file with `--!strict`. Mint has no type checker of its own; luau-lsp che
 |---|---|
 | `className Name` (or `name Name`) | The class name. Without it, the file name is used. |
 | `extends Parent` | One parent class. `extends System` and `extends Component` are special, see below. |
-| `service Players, RunService` | Roblox services the file uses by name. |
+| `service Players, RunService` | Roblox services the file uses by name. See [Roblox services](./services). |
 | `package Greeter` | Packages the file uses by name. Entries live in `mint-packages.json`; `mint packages` lists them and `mint packages sync` writes entries from Wally's manifest. |
 | `tags A, B` | Static tags of every object of the class. |
 | `dynamic tags` | Allows `AddTag` and `RemoveTag` at run time. |
@@ -658,7 +658,7 @@ func Describe(): string
 end
 ```
 
-`match` tests an enum, a boolean, `nil` or a literal. A match over an enum must name every member or have an `else` branch.
+`match` matches one value against an enum. The arms are written `case Enum.Member` (several, comma-separated) and the compiler checks the names in scope. A match over an enum must name every member or have an `else` branch.
 
 ## Type tests {#type-tests}
 

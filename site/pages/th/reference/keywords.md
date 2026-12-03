@@ -1,7 +1,8 @@
 ---
-title: "คำสงวนและ annotation"
+title: "Keywords and annotations"
+outline: [2, 3]
 translationOf: reference/keywords.md
-generated: reference
+generated: untranslated
 editLink: false
 lastUpdated: false
 ---
