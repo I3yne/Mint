@@ -8,7 +8,7 @@ editLink: false
 
 # Lints
 
-A lint is a check whose level the project chooses. Everything else Mint reports is a hard error and cannot be switched off. This page lists the 23 lints of the registry the compiler embeds (`data/lints.json`): 9 are reported by the build, 14 by the runtime while the game runs. `mint lints` prints the same list with the level each lint has in your project and the setting that decided it.
+A lint is a check whose level the project chooses. Everything else Mint reports is a hard error and cannot be switched off. This page lists the 24 lints of the registry the compiler embeds (`data/lints.json`): 10 are reported by the build, 14 by the runtime while the game runs. `mint lints` prints the same list with the level each lint has in your project and the setting that decided it.
 
 ## Levels
 
@@ -73,6 +73,7 @@ The presets do not change runtime lints.
 | [`MINT1214`](./errors#MINT1214) | [`possible-external-replicated-write`](#possible-external-replicated-write) | network | warn | possible |
 | [`MINT1215`](./errors#MINT1215) | [`class-snapshot-chunk-ignored`](#class-snapshot-chunk-ignored) | network | warn | definite |
 | [`MINT1216`](./errors#MINT1216) | [`replicated-read-before-ready`](#replicated-read-before-ready) | type | warn | possible |
+| [`MINT1608`](./errors#MINT1608) | [`manual-package-in-wally-folder`](#manual-package-in-wally-folder) | project | warn | possible |
 
 ### narrowing-skipped {#narrowing-skipped}
 
@@ -144,6 +145,14 @@ lint.class-snapshot-chunk-ignored = allow
 
 ```ini
 lint.replicated-read-before-ready = allow
+```
+
+### manual-package-in-wally-folder {#manual-package-in-wally-folder}
+
+[`MINT1608`](./errors#MINT1608), category `project`, default `warn`. A manual entry in mint-packages.json points inside a folder Wally deletes and recreates on every install; the package may be lost.
+
+```ini
+lint.manual-package-in-wally-folder = allow
 ```
 
 

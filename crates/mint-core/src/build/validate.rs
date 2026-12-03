@@ -154,7 +154,7 @@ fn class_name_site(class: &crate::skeleton::ParsedClass, source: &str) -> (Strin
 /// (MINT1605), a server-realm package used from client or shared code
 /// (MINT1606), and a package name that collides with a file-local binding
 /// (MINT0311, like an explicit service).
-fn check_packages(ctx: &BuildContext, errors: &mut Diagnostics) {
+fn check_packages(ctx: &mut BuildContext, errors: &mut Diagnostics) {
     let sites = class_name_sites(ctx);
     if let Some(mapping) = &ctx.mapping {
         let path = ctx.root.join(crate::packages::MAPPING_FILE_NAME);
@@ -164,6 +164,14 @@ fn check_packages(ctx: &BuildContext, errors: &mut Diagnostics) {
             errors.extend(crate::packages::validate_class_clash(
                 mapping, &path, &text, &sites,
             ));
+            // MINT1608 (D195): a manual entry whose `$path` lives inside a
+            // folder `wally install` deletes and recreates. A warning — the
+            // file still loads and the build proceeds; `lints::apply` keeps
+            // it at the project's level for MINT1608.
+            ctx.warnings
+                .extend(crate::packages::manual_wally_folder_warnings(
+                    &ctx.root, &path, &text, mapping,
+                ));
         }
     }
     // D183: a similarity hint lists names as facts, never as a fix.
@@ -524,6 +532,30 @@ mod tests {
         run_until(&mut ctx, "validate_project");
         let error = project_stage_error(&mut ctx);
         assert!(error.contains("MINT0731"), "{error}");
+    }
+
+    #[test]
+    fn a_manual_package_inside_a_wally_folder_is_a_warning_and_the_build_proceeds() {
+        let dir = project(
+            CONFIG,
+            &[
+                ("src/Enemy.mint", "@server\nclassName Enemy\n"),
+                ("Packages/Greeter.lua", "return nil\n"),
+                (
+                    "mint-packages.json",
+                    "{\"Greeter\":{\"$path\":\"Packages/Greeter.lua\",\"source\":\"manual\"}}",
+                ),
+            ],
+        );
+        let mut ctx = context(&dir);
+        run_until(&mut ctx, "emit_classes");
+        assert!(
+            ctx.warnings
+                .iter()
+                .any(|warning| warning.code == "MINT1608"),
+            "warnings: {:?}",
+            ctx.warnings
+        );
     }
 
     fn project_stage_error(ctx: &mut BuildContext) -> String {

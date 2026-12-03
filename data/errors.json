@@ -1196,6 +1196,19 @@
     "example": "[server_stuff]"
   },
   {
+    "code": "MINT1608",
+    "title": "Manual package points inside a Wally-managed folder",
+    "explanation": "A `manual` entry in mint-packages.json has a `$path` whose first component is `Packages/`, `ServerPackages/` or `DevPackages/` — the folders `wally install` deletes and recreates on every run, so the file the entry names may be lost. If the project has no wally.toml, the risk applies only if Wally is ever run there.",
+    "certainty": "possible",
+    "reason": "Decided by the file the developer owns and the verified Wally install behaviour (it removes and recreates those folders); Mint cannot see whether or when `wally install` runs.",
+    "applicability": "none",
+    "causes": [
+      "`wally install` deletes and recreates the folder's contents when it runs, so the file the $path names may be lost",
+      "the project never runs Wally (there is no wally.toml), so the package is fine as it is"
+    ],
+    "example": "{\"Greeter\": {\"$path\": \"Packages/Greeter.lua\", \"source\": \"manual\"}}"
+  },
+  {
     "code": "MINT2001",
     "title": "A frame handler raised an error",
     "explanation": "Run time, debug builds only. A handler that the Mint scheduler runs on an engine event (`on Heartbeat`, `on RenderStepped` and the other scheduled events) raised an error. Mint caught it: the other objects and handlers of that event still ran, and the handler runs again on the next event, so the report repeats for as long as the error does. The report gives the `.mint` line, the message of the Luau VM unchanged, the possible causes Mint can see in that method, and the traceback of the raise. A release build has no report: it prints one-line messages that start with `Mint scheduler:` and carry the VM's message.",

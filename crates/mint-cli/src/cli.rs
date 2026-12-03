@@ -64,15 +64,34 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "init",
         group: "Project",
         summary: "create a new project",
-        usage: "mint init [directory]",
+        usage: "mint init [directory] [--packages none|wally] [--manual-packages] [--no-prompt]",
         arguments: &[ArgSpec {
             name: "[directory]",
             description: "where the project is created; default: the current directory",
         }],
-        options: &[],
+        options: &[
+            OptionSpec {
+                flag: "--packages",
+                value: Some("none|wally"),
+                description: "set up the package manager; skips the manager question",
+            },
+            OptionSpec {
+                flag: "--manual-packages",
+                value: None,
+                description: "create and map a ManualPackages folder (hand-made packages); requires --packages",
+            },
+            OptionSpec {
+                flag: "--no-prompt",
+                value: None,
+                description: "ask no questions; unanswered questions take their defaults",
+            },
+        ],
         examples: &[
             "mint init",
             "mint init my-game",
+            "mint init my-game --packages wally",
+            "mint init my-game --packages wally --manual-packages",
+            "mint init --no-prompt",
             "mint init -- --strange-name  # a directory whose name starts with `-`",
         ],
         exit_codes: &[

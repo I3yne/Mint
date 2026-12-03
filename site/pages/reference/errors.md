@@ -9,7 +9,7 @@ outline: false
 
 # Error catalog
 
-Every diagnostic Mint reports has a code. This page lists all 134 of them, from the catalog the compiler itself embeds (`data/errors.json`). `mint explain MINT0311` prints one entry in the terminal.
+Every diagnostic Mint reports has a code. This page lists all 135 of them, from the catalog the compiler itself embeds (`data/errors.json`). `mint explain MINT0311` prints one entry in the terminal.
 
 Each code has a **certainty**:
 
@@ -140,6 +140,7 @@ Codes `MINT2xxx` with stage *run time* are printed by the Mint runtime in the ou
 | [`MINT1605`](#MINT1605) | Declared package is not in the mapping file | definite |  |
 | [`MINT1606`](#MINT1606) | Server-realm package used from client or shared code | definite |  |
 | [`MINT1607`](#MINT1607) | wally.toml could not be read | definite |  |
+| [`MINT1608`](#MINT1608) | Manual package points inside a Wally-managed folder | possible | [`manual-package-in-wally-folder`](./lints#manual-package-in-wally-folder) |
 | [`MINT2001`](#MINT2001) | A frame handler raised an error | probable |  |
 | [`MINT2002`](#MINT2002) | A start phase handler raised an error | probable |  |
 | [`MINT2003`](#MINT2003) | The startup of a System raised an error | probable |  |
@@ -1891,6 +1892,25 @@ wally.toml is not a manifest Mint's reader understands: a parse error, or a TOML
 
 ```mint
 [server_stuff]
+```
+
+## MINT1608: Manual package points inside a Wally-managed folder {#MINT1608}
+
+A `manual` entry in mint-packages.json has a `$path` whose first component is `Packages/`, `ServerPackages/` or `DevPackages/` — the folders `wally install` deletes and recreates on every run, so the file the entry names may be lost. If the project has no wally.toml, the risk applies only if Wally is ever run there.
+
+**Certainty:** possible. Decided by the file the developer owns and the verified Wally install behaviour (it removes and recreates those folders); Mint cannot see whether or when `wally install` runs.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- `wally install` deletes and recreates the folder's contents when it runs, so the file the $path names may be lost
+- the project never runs Wally (there is no wally.toml), so the package is fine as it is
+
+**Lint:** [`manual-package-in-wally-folder`](./lints#manual-package-in-wally-folder), category `project`, default level `warn`. Its level can be changed.
+
+**Example:**
+
+```mint
+{"Greeter": {"$path": "Packages/Greeter.lua", "source": "manual"}}
 ```
 
 ## MINT2001: A frame handler raised an error {#MINT2001}

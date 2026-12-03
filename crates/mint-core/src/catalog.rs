@@ -262,7 +262,7 @@ mod tests {
         );
         assert_eq!(
             codes(Certainty::Possible),
-            ["MINT0410", "MINT0603", "MINT1214", "MINT1216"]
+            ["MINT0410", "MINT0603", "MINT1214", "MINT1216", "MINT1608"]
         );
     }
 

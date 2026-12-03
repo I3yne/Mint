@@ -60,6 +60,23 @@ pub fn run(root: &Path) -> Result<(), String> {
             );
         }
     }
+    // MINT1608 (D195): manual-source entries inside the folders
+    // `wally install` deletes and recreates. One line, never an error —
+    // doctor's exit-code contract is unchanged; `mint packages` prints the
+    // full warning.
+    if let Ok(text) = std::fs::read_to_string(root.join(mint_core::packages::MAPPING_FILE_NAME)) {
+        let path = root.join(mint_core::packages::MAPPING_FILE_NAME);
+        if let Ok(mapping) = mint_core::packages::Mapping::parse(&root, &path, &text) {
+            let warnings =
+                mint_core::packages::manual_wally_folder_warnings(&root, &path, &text, &mapping);
+            if !warnings.is_empty() {
+                println!(
+                    "note: mint-packages.json has {} manual package(s) inside a folder `wally install` deletes and recreates; run `mint packages` for the details — move them to ManualPackages/",
+                    warnings.len()
+                );
+            }
+        }
+    }
     if !root.join(&config.definitions).is_file() {
         errors.push(format!(
             "definitions file does not exist: {}",

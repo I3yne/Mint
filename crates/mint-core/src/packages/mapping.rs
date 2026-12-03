@@ -344,6 +344,65 @@ pub fn validate_class_clash(
     errors
 }
 
+/// The MINT1608 warnings (D195): `manual` entries of the mapping whose
+/// `$path` lives inside a folder `wally install` deletes and recreates on
+/// every run (`Packages/`, `ServerPackages/`, `DevPackages/`). A warning,
+/// never an error: the file still loads, the build proceeds and the sync
+/// still runs. Wally-source entries are exempt — `mint packages sync`
+/// writes `Packages/<alias>.lua` itself. When the project has no
+/// `wally.toml` the warning says the risk applies only if Wally is ever
+/// run there.
+pub fn manual_wally_folder_warnings(
+    root: &Path,
+    path: &Path,
+    text: &str,
+    mapping: &Mapping,
+) -> Vec<Diagnostic> {
+    let wally_manifest = root.join("wally.toml").is_file();
+    let mut warnings = Vec::new();
+    for (alias, entry) in &mapping.entries {
+        if entry.source != EntrySource::Manual {
+            continue;
+        }
+        let Some(folder) = entry
+            .path
+            .split(['/', '\\'])
+            .find(|part| !part.is_empty() && *part != ".")
+        else {
+            continue;
+        };
+        if !crate::packages::folders::WALLY_MANAGED_DIRS.contains(&folder) {
+            continue;
+        }
+        let offset = find_key_offset(text, alias).unwrap_or(0);
+        let message = if wally_manifest {
+            format!(
+                "package '{alias}' is a manual entry whose $path '{}' is inside '{folder}/'; Wally deletes that folder's contents when `wally install` runs, so the package may be lost",
+                entry.path
+            )
+        } else {
+            format!(
+                "package '{alias}' is a manual entry whose $path '{}' is inside '{folder}/'; this project has no wally.toml, so the risk applies only if Wally is ever run here",
+                entry.path
+            )
+        };
+        let mut diagnostic = Diagnostic::error(
+            "MINT1608",
+            path,
+            text,
+            Span::new(text, offset, (offset + 1).min(text.len())),
+            message,
+            "",
+        )
+        .warning();
+        diagnostic
+            .notes
+            .push("move the package to ManualPackages/ and update its $path".to_owned());
+        warnings.push(diagnostic);
+    }
+    warnings
+}
+
 /// The known keys of one entry, for the error message.
 const ENTRY_KEYS: [&str; 5] = ["$path", "dev", "from", "realm", "source"];
 
@@ -805,6 +864,96 @@ mod tests {
         assert_eq!(diagnostic.certainty, crate::catalog::Certainty::Probable);
         assert!(diagnostic.fix.is_empty());
         assert!(diagnostic.causes.len() >= 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_manual_entry_inside_each_wally_folder_warns_and_the_file_still_loads() {
+        for folder in [
+            crate::packages::folders::PACKAGES_DIR,
+            crate::packages::folders::SERVER_PACKAGES_DIR,
+            crate::packages::folders::DEV_PACKAGES_DIR,
+        ] {
+            let root = temp_root(&format!("manual-in-{folder}"));
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("Greeter.lua"), "return nil\n").unwrap();
+            // No wally.toml on purpose: the message says the risk applies
+            // only if Wally is ever run here.
+            let text = format!(
+                "{{\n  \"Greeter\": {{\n    \"$path\": \"{folder}/Greeter.lua\",\n    \"source\": \"manual\"\n  }}\n}}\n"
+            );
+            let mapping = Mapping::parse(&root, Path::new("mint-packages.json"), &text)
+                .unwrap_or_else(|errors| panic!("{folder}: {errors:?}"));
+            let warnings = manual_wally_folder_warnings(
+                &root,
+                Path::new("mint-packages.json"),
+                &text,
+                &mapping,
+            );
+            assert_eq!(warnings.len(), 1, "{folder}: {warnings:?}");
+            let warning = &warnings[0];
+            assert_eq!(warning.code, "MINT1608");
+            assert_eq!(warning.severity, crate::diagnostics::Severity::Warning);
+            assert!(warning.obeys_honesty_rule(), "{warning:?}");
+            assert!(warning.message.contains(folder), "{warning:?}");
+            assert!(
+                warning.message.contains("only if Wally is ever run here"),
+                "{warning:?}"
+            );
+            assert_eq!(
+                warning.notes.first().map(String::as_str),
+                Some("move the package to ManualPackages/ and update its $path")
+            );
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_manual_entry_with_a_wally_manifest_names_the_delete_behaviour() {
+        let root = temp_root("manual-with-wally");
+        fs::create_dir_all(root.join("Packages")).unwrap();
+        fs::write(root.join("Packages/Greeter.lua"), "return nil\n").unwrap();
+        fs::write(root.join("wally.toml"), "[package]\nname = \"a/b\"\n").unwrap();
+        let text = "{\n  \"Greeter\": {\n    \"$path\": \"Packages/Greeter.lua\",\n    \"source\": \"manual\"\n  }\n}\n";
+        let mapping = Mapping::parse(&root, Path::new("mint-packages.json"), text).unwrap();
+        let warnings =
+            manual_wally_folder_warnings(&root, Path::new("mint-packages.json"), text, &mapping);
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0]
+                .message
+                .contains("deletes that folder's contents"),
+            "{:?}",
+            warnings[0].message
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_wally_source_entry_inside_a_wally_folder_never_warns() {
+        let root = temp_root("wally-exempt");
+        fs::create_dir_all(root.join("Packages")).unwrap();
+        fs::write(root.join("Packages/Promise.lua"), "return nil\n").unwrap();
+        let text = "{\n  \"Promise\": {\n    \"$path\": \"Packages/Promise.lua\",\n    \"from\": \"Promise\",\n    \"realm\": \"shared\",\n    \"source\": \"wally\"\n  }\n}\n";
+        let mapping = Mapping::parse(&root, Path::new("mint-packages.json"), text).unwrap();
+        let warnings =
+            manual_wally_folder_warnings(&root, Path::new("mint-packages.json"), text, &mapping);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_manual_entry_in_manual_packages_or_elsewhere_never_warns() {
+        let root = temp_root("manual-fine");
+        fs::create_dir_all(root.join("ManualPackages")).unwrap();
+        fs::create_dir_all(root.join("lib")).unwrap();
+        fs::write(root.join("ManualPackages/Greeter.luau"), "return nil\n").unwrap();
+        fs::write(root.join("lib/FastSpawn.luau"), "return nil\n").unwrap();
+        let text = "{\n  \"FastSpawn\": {\n    \"$path\": \"lib/FastSpawn.luau\",\n    \"source\": \"manual\"\n  },\n  \"Greeter\": {\n    \"$path\": \"./ManualPackages/Greeter.luau\",\n    \"source\": \"manual\"\n  }\n}\n";
+        let mapping = Mapping::parse(&root, Path::new("mint-packages.json"), text).unwrap();
+        let warnings =
+            manual_wally_folder_warnings(&root, Path::new("mint-packages.json"), text, &mapping);
+        assert!(warnings.is_empty(), "{warnings:?}");
         fs::remove_dir_all(root).unwrap();
     }
 

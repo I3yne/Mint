@@ -1320,6 +1320,17 @@ fn packages_diagnostic_locations() {
     assert_diagnostic!((d.code, d.span.line, d.span.column), ("MINT1604", 2, 3));
     assert!(d.related[0].contains("src/Score.mint:1:1"));
 
+    // MINT1608: a manual entry whose $path sits in a folder `wally install`
+    // deletes is a warning located at the alias; the file still loads.
+    let warning =
+        mint_core::packages::mapping::manual_wally_folder_warnings(&root, file, text, &mapping)
+            .pop()
+            .expect("MINT1608 expected for a manual entry in Packages/");
+    assert_diagnostic!(
+        (warning.code, warning.span.line, warning.span.column),
+        ("MINT1608", 2, 3)
+    );
+
     // MINT1607: an unknown table, located at the table header.
     let errors = parse_wally_toml(
         &root,

@@ -1511,6 +1511,23 @@ wally.toml is not a manifest Mint's reader understands: a parse error, or a TOML
 [server_stuff]
 ```
 
+## MINT1608 — Manual package points inside a Wally-managed folder
+
+A `manual` entry in mint-packages.json has a `$path` whose first component is `Packages/`, `ServerPackages/` or `DevPackages/` — the folders `wally install` deletes and recreates on every run, so the file the entry names may be lost. If the project has no wally.toml, the risk applies only if Wally is ever run there.
+
+**Certainty:** possible. Decided by the file the developer owns and the verified Wally install behaviour (it removes and recreates those folders); Mint cannot see whether or when `wally install` runs.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- `wally install` deletes and recreates the folder's contents when it runs, so the file the $path names may be lost
+- the project never runs Wally (there is no wally.toml), so the package is fine as it is
+
+**Lint:** `manual-package-in-wally-folder` (category `project`, default `warn`). Its level can be changed; see `docs/LINTS.md`.
+
+```
+{"Greeter": {"$path": "Packages/Greeter.lua", "source": "manual"}}
+```
+
 ## MINT2001 — A frame handler raised an error
 
 Run time, debug builds only. A handler that the Mint scheduler runs on an engine event (`on Heartbeat`, `on RenderStepped` and the other scheduled events) raised an error. Mint caught it: the other objects and handlers of that event still ran, and the handler runs again on the next event, so the report repeats for as long as the error does. The report gives the `.mint` line, the message of the Luau VM unchanged, the possible causes Mint can see in that method, and the traceback of the raise. A release build has no report: it prints one-line messages that start with `Mint scheduler:` and carry the VM's message.
@@ -1924,4 +1941,4 @@ The `round3_diagnostic_matrix` test runs real diagnostic fixtures and checks
 their code, line and column against expected values. It fails if any catalog
 entry is not exercised; see that test for the fixtures.
 
-114 catalog codes are subject to this check. The 20 run-time codes are tested in Lune instead (`tests/runtime/entry_points.test.luau`, `tests/runtime/net.test.luau`, `tests/fixtures/r9-entry`).
+115 catalog codes are subject to this check. The 20 run-time codes are tested in Lune instead (`tests/runtime/entry_points.test.luau`, `tests/runtime/net.test.luau`, `tests/fixtures/r9-entry`).

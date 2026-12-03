@@ -265,15 +265,35 @@ fn run() -> std::result::Result<(), CliError> {
         "init" => {
             use std::io::IsTerminal;
             let root = parsed.positional(0).unwrap_or(".");
-            if std::io::stdin().is_terminal() {
-                let mut input = std::io::stdin().lock();
-                let mut out = std::io::stdout().lock();
-                let mut err = std::io::stderr().lock();
-                scaffold::init_interactive(Path::new(root), &mut input, &mut out, &mut err, "wally")
-                    .map_err(Into::into)
-            } else {
-                scaffold::init(Path::new(root)).map_err(Into::into)
+            // `--manual-packages` without an explicit manager is a usage
+            // error, rejected before anything is created (D195).
+            if parsed.has_flag("--manual-packages") && parsed.flag_value("--packages").is_none() {
+                return Err(CliError::from(cli::command_error(
+                    spec,
+                    "option `--manual-packages` requires `--packages` (none or wally)",
+                )));
             }
+            let flags = scaffold::InitFlags {
+                packages: parsed.flag_value("--packages").map(str::to_owned),
+                manual_packages: parsed.has_flag("--manual-packages"),
+                no_prompt: parsed.has_flag("--no-prompt"),
+            };
+            // D195: a terminal is both streams; anything else takes the
+            // non-interactive path (byte-for-byte with no flags).
+            let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+            let mut input = std::io::stdin().lock();
+            let mut out = std::io::stdout().lock();
+            let mut err = std::io::stderr().lock();
+            scaffold::init_with_flags(
+                Path::new(root),
+                &flags,
+                interactive && !flags.no_prompt,
+                &mut input,
+                &mut out,
+                &mut err,
+                "wally",
+            )
+            .map_err(Into::into)
         }
         "check" => {
             let root = parsed.positional(0).unwrap_or(".");

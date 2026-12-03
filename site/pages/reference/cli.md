@@ -43,10 +43,17 @@ exits with the usage-error code (2). For help with one command run
 ## mint init {#init}
 
 ```text
-Usage: mint init [directory]
+Usage: mint init [directory] [--packages none|wally] [--manual-packages]
+       [--no-prompt]
 ```
 
-Creates a project in `directory` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists, and asks before creating anything. In a terminal it first asks which package manager to set up (the list comes from the supported package managers) and whether to map the `Packages` folder in the fresh `default.project.json` (the other Wally folders are never offered, mapped or created); when Wally is chosen, `wally init` is attempted under a timeout, and a placeholder `wally.toml` is written when it cannot run. Without a terminal the classic layout is created without asking.
+Creates a project in `directory` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists, and asks before creating anything. In a terminal it first asks which package manager to set up (the list comes from the supported package managers); when Wally is chosen, `Packages` is mapped in the fresh `default.project.json` automatically (no question), the folder is created with a `.gitkeep`, and `wally init` is attempted under a timeout (a placeholder `wally.toml` is written when it cannot run). The only package question left is `Create a ManualPackages folder?` (default No); a yes creates `ManualPackages/`, maps it and adds a `.gitkeep`. The `--packages` flag pre-answers the manager question (`none` or `wally`), `--manual-packages` creates and maps the `ManualPackages` folder without asking (it requires `--packages`, and is a usage error otherwise), and `--no-prompt` asks no questions at all — every unanswered question takes its default. Without a terminal (or without any of the flags), the classic layout is created without asking, byte-for-byte the old behaviour.
+
+| Flag | Meaning |
+|---|---|
+| `--packages` | `none` or `wally`. Pre-answers the package-manager question; `wally` maps the `Packages` folder in the fresh `default.project.json` (no question) and sets up Wally (`wally init` under a timeout, or a placeholder `wally.toml`). |
+| `--manual-packages` | Creates a `ManualPackages/` folder, maps it in `default.project.json` and adds a `.gitkeep`, for hand-made packages. Requires `--packages`; without a terminal (or with `--no-prompt`) nothing is asked and nothing is created without this flag. |
+| `--no-prompt` | Asks no questions at all; every unanswered question takes its default (manager: none, ManualPackages: No). |
 
 ## mint doctor {#doctor}
 

@@ -15,7 +15,8 @@
 
 use mint_core::{
     packages::{
-        MAPPING_FILE_NAME, Mapping, SyncAction, desired_from_source, plan_sync, supported_sources,
+        MAPPING_FILE_NAME, Mapping, SyncAction, desired_from_source, manual_wally_folder_warnings,
+        plan_sync, supported_sources,
     },
     paths::{canonical, display_path},
     sides::is_service,
@@ -57,6 +58,21 @@ fn clash(alias: &str) -> Option<String> {
         Some(format!("'{alias}' is also a Roblox service name"))
     } else {
         None
+    }
+}
+
+/// MINT1608 (D195): manual-source entries whose `$path` lives inside a
+/// folder `wally install` deletes and recreates. Warnings only — printed
+/// to standard error, never affecting the exit code; the mapping file
+/// still loads and the command proceeds.
+fn warn_manual_entries_in_wally_folders(root: &Path, text: &str, mapping: &Mapping) {
+    let path = root.join(MAPPING_FILE_NAME);
+    let warnings = manual_wally_folder_warnings(root, &path, text, mapping);
+    if !warnings.is_empty() {
+        eprintln!(
+            "{}",
+            crate::format_diagnostics(&mint_core::diagnostics::Diagnostics(warnings))
+        );
     }
 }
 
@@ -158,6 +174,9 @@ pub fn run_list(root: &Path) -> Result<(), String> {
         note_wally_rojo_gap(&root);
         return Ok(());
     };
+    if let Some(text) = text.as_deref() {
+        warn_manual_entries_in_wally_folders(&root, text, &mapping);
+    }
     let alias_width = mapping
         .entries
         .keys()
@@ -259,6 +278,9 @@ pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(),
     let text = read_mapping_text(&root)?;
     let original_existed = text.is_some();
     let existing = mapping_from_text(&root, text.as_deref())?;
+    if let (Some(mapping), Some(text)) = (&existing, text.as_deref()) {
+        warn_manual_entries_in_wally_folders(&root, text, mapping);
+    }
     // The offer is only made when there is something to map (D191):
     // at least one mapping entry, or at least one dependency in a
     // detected manifest.
