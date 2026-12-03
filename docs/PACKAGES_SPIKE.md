@@ -306,9 +306,8 @@ Complete inventory (grep: `Command::new` over `crates/`, non-test code; 2026-11-
 | `fake-luau-lsp` | tests only | — | test double |
 
 No other process is spawned. `build` spawns nothing. Cargo/rustc are **never** started by
-a Mint command (only to build Mint itself). `git` is never started. `wally` is **not**
-started by anything this round — `mint packages sync` never runs the manager; it only
-reads `wally.toml`. For `mint setup` (M5) this gives:
+a Mint command (only to build Mint itself). `git` is never started. ~~`wally` is **not**
+started by anything this round~~ — **superseded 2026-12-03 by the owner's Round 13 design change (item C, D196):** `mint packages sync` runs `wally install` LAST once the sync itself succeeded (never under `--check`, never with `--no-install`, never without a `wally.toml` and a working `wally`, warning-only on failure); it still only reads `wally.toml` for the mapping itself. Everything above this line is the spike's record as written on 2026-12-01. For `mint setup` (M5) this gives:
 
 - **required**: `luau-lsp`, `rojo` (both are on the path of `mint check`/`mint lsp`;
   without them those commands fail; `doctor` already treats them as required).

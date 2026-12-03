@@ -110,7 +110,7 @@ See [Getting started](docs/GETTING_STARTED.md) for a guided walkthrough and [con
 ## Command line
 
 ```
-mint init [directory]
+mint init [directory] [--packages none|wally] [--manual-packages] [--no-prompt]
 mint doctor [project-directory]
 mint check [project-directory] [--message-format human|json] [--deny-warnings]
 mint build [project-directory] [--target roblox|lune] [--mode debug|release] [--deny-warnings] [--verbose] [--watch]
