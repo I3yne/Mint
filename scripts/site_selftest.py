@@ -34,8 +34,8 @@ COPY = [
     "scripts/site_lib.py", "scripts/site_gen.py", "scripts/site_snippets.py", "scripts/site_i18n.py",
     "scripts/site_check.py", "scripts/site_firstrun.py",
     "data", "runtime", "plugins", "examples", "README.md",
-    "crates/mint-cli/src/main.rs", "crates/mint-cli/src/lsp/server.rs",
-    "crates/mint-core/src/config.rs", "crates/mint-core/src/plugins/mod.rs",
+    "crates/mint-cli/src/main.rs", "crates/mint-cli/src/lsp/server.rs", "crates/mint-cli/src/tools.rs", "crates/mint-cli/src/setup.rs",
+    "crates/mint-core/src/config.rs", "crates/mint-core/src/plugins/mod.rs", "crates/mint-cli/tests/golden/setup-json.json",
     "site/nav.json", "site/glossary.json", "site/data", "site/pages", "site/.vitepress/source-hash.mjs",
     "site/.vitepress/dist",
 ]
@@ -89,6 +89,9 @@ def cases() -> list[tuple[str, str, str, object]]:
 
     def cli_exit(root):
         edit(root / "crates/mint-cli/src/main.rs", "const INTERNAL_ERROR: u8 = 3;", "const INTERNAL_ERROR: u8 = 4;")
+
+    def tools_route(root):
+        edit(root / "crates/mint-cli/src/tools.rs", "Rokit (the Rojo docs list this route first)", "Rokit (the Rojo docs list this route last)")
 
     def cli_ghost(root):
         edit_json(root / "site/data/reference.json", lambda data: data["cli"]["commands"].__setitem__("deploy", "Deploys."))
@@ -312,6 +315,7 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("gen lints: a default level changes in data/lints.json", GEN, "stale: site/pages/reference/lints.md", lints_default),
         ("gen keywords: a keyword is added", GEN, "stale: site/pages/reference/keywords.md", keywords_new),
         ("gen keywords: a group without text", GEN, "keywordGroups has no text for the group `operators`", keywords_group),
+        ("gen tools: an install route changes in tools.rs", GEN, "stale: site/pages/start/tools.md", tools_route),
         ("gen cli: an exit code changes in main.rs", GEN, "stale: site/pages/reference/cli.md", cli_exit),
         ("gen cli: text for a command that does not exist", GEN, "describes `mint deploy`", cli_ghost),
         ("gen cli: a flag without text", GEN, "no text for `--watch`", cli_flag),
@@ -379,7 +383,7 @@ COMMANDS = {
 }
 # Which generators a `gen` case has to run (the whole set takes several seconds).
 ONLY = [("errors", "errors,lints"), ("lints", "errors,lints"), ("keywords", "keywords"), ("cli", "cli"), ("config", "config"),
-        ("plugins", "plugins"), ("lsp", "lsp"), ("schema", "schema"), ("runtime", "runtime"), ("verification", "verification"), ("gen:", "lints")]
+        ("plugins", "plugins"), ("lsp", "lsp"), ("tools", "tools"), ("schema", "schema"), ("runtime", "runtime"), ("verification", "verification"), ("gen:", "lints")]
 
 
 def snapshot(root: Path) -> dict[Path, bytes]:

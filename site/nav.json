@@ -39,6 +39,14 @@
           "link": "/start/first-project"
         },
         {
+          "text": "mint init in detail",
+          "link": "/start/init"
+        },
+        {
+          "text": "Install the tools",
+          "link": "/start/tools"
+        },
+        {
           "text": "Project layout and builds",
           "link": "/start/layout"
         },

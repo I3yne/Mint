@@ -1,7 +1,7 @@
 ---
 translationOf: start/index.md
-sourceHash: ff9b25a3f914c10c
-reviewed: true
+sourceHash: 55cdba0cfdfcafe5
+reviewed: false
 ---
 
 # ติดตั้ง
@@ -42,7 +42,7 @@ mint --version
 
 ## ติดตั้ง Rojo และ luau-lsp {#install-rojo-and-luau-lsp}
 
-ทั้งสองตัวเผยแพร่ไฟล์โปรแกรมบน GitHub: [Rojo](https://github.com/rojo-rbx/rojo/releases) และ [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp/releases) ให้วาง `rojo` และ `luau-lsp` ไว้ใน `PATH` จะทำเองด้วยมือหรือใช้ตัวจัดการเครื่องมือที่คุณใช้อยู่แล้วก็ได้ ส่วน plugin ของ Rojo ใน Roblox Studio ให้ติดตั้งตามเอกสารของ Rojo
+[Install the tools](./tools) พาไล่ทุกเครื่องมือที่คำสั่งต่าง ๆ ต้องใช้ วิธีที่ `mint setup` ใช้หาเครื่องมือในเครื่องของคุณ และเส้นทางติดตั้งจากเอกสารทางการของแต่ละตัว — สร้างจากตารางเดียวกับที่ `mint setup` ใช้พิมพ์ พร้อมชื่อแหล่งที่มาของแต่ละเส้นทาง และไม่มีเส้นทางไหนถูกรันใน sandbox นี้ ส่วน plugin ของ Rojo ใน Roblox Studio ให้ติดตั้งตามเอกสารของ Rojo
 
 Mint หาตัววิเคราะห์จากชื่อที่ระบุใน `analyzer` ของ `mint.config` (ในโปรเจกต์ใหม่คือ `luau-lsp`) ถ้าโปรแกรมอยู่ที่อื่นก็ระบุตำแหน่งไว้ตรงนั้นได้
 

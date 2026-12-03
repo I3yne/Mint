@@ -394,6 +394,8 @@
     "plugin": "plugin",
     "Packages": "Package",
     "Use packages with Wally": "ใช้ Package ร่วมกับ Wally",
-    "Use a package not managed by a manager": "ใช้ Package ที่ไม่ได้มาจาก package manager"
+    "Use a package not managed by a manager": "ใช้ Package ที่ไม่ได้มาจาก package manager",
+    "mint init in detail": "mint init โดยละเอียด",
+    "Install the tools": "ติดตั้งเครื่องมือที่จำเป็น"
   }
 }

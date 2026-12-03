@@ -16,6 +16,7 @@ when a committed page differs from what the sources say now.
 | reference/config.md          | data/default.config, crates/mint-core/src/config.rs                |
 | reference/plugins.md         | crates/mint-core/src/plugins/mod.rs, plugins/*/plugin.config       |
 | reference/lsp.md             | crates/mint-cli/src/lsp/server.rs (`Options`)                      |
+| start/tools.md               | crates/mint-cli/src/tools.rs (the table `mint setup` prints from)  |
 | reference/schema.md          | the built `mint schema` on a file of examples/                     |
 | reference/runtime/*.md       | runtime/*.luau, plugins/*/*.luau, runtime/manifest.json            |
 | project/verification.md      | data/verification.json                                             |
@@ -581,6 +582,185 @@ def schema_page(notes: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Install the tools (from crates/mint-cli/src/tools.rs — the table
+# `mint setup` prints from, so the page cannot drift from the command)
+# ---------------------------------------------------------------------------
+RUST_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def rust_unescape(raw: str, where: str) -> str:
+    value = raw.replace('\\"', '"').replace("\\\\", "\\")
+    if re.search(r"\\(?![\"\\])", value):
+        raise Stop(f"crates/mint-cli/src/tools.rs: unsupported Rust escape in {where}: {raw!r}")
+    return value
+
+
+def rust_strings(section: str) -> list[str]:
+    return [rust_unescape(m.group(1), section[:60]) for m in RUST_STRING.finditer(section)]
+
+
+def parse_install_options(section: str, tool: str) -> list[dict]:
+    options: list[dict] = []
+    for part in re.split(r"InstallOption \{", section)[1:]:
+        end = part.find("\n            },")
+        if end != -1:
+            part = part[:end]
+        label = re.search(r'label: "((?:[^"\\]|\\.)*)"', part)
+        prerequisite = re.search(r"prerequisite: Prerequisite::(None|Rokit|Cargo)", part)
+        lines = re.search(r"lines: &\[(.*?)\]", part, re.S)
+        source = re.search(r'source: "((?:[^"\\]|\\.)*)"', part)
+        if not (label and prerequisite and lines and source):
+            raise Stop(f"crates/mint-cli/src/tools.rs: an InstallOption of `{tool}` does not parse; refusing to publish stale instructions")
+        options.append({
+            "label": rust_unescape(label.group(1), f"the label of a route of {tool}"),
+            "prerequisite": prerequisite.group(1),
+            "lines": rust_strings(lines.group(1)),
+            "source": rust_unescape(source.group(1), f"the source of a route of {tool}"),
+        })
+    if section.count("InstallOption {") != len(options):
+        raise Stop(f"crates/mint-cli/src/tools.rs: an InstallOption of `{tool}` was not parsed; refusing to publish stale instructions")
+    return options
+
+
+def parse_rust_tools(text: str) -> list[dict]:
+    chunks = text.split("    ToolSpec {")[1:]
+    if not chunks:
+        raise Stop("crates/mint-cli/src/tools.rs: no ToolSpec found; the parser no longer matches the file")
+    tools = []
+    for chunk in chunks:
+        end = chunk.find("\n    },")
+        if end == -1:
+            raise Stop("crates/mint-cli/src/tools.rs: a ToolSpec block is not terminated as expected; refusing to publish stale instructions")
+        block = chunk[:end]
+        name = re.search(r'name: "((?:[^"\\]|\\.)*)"', block)
+        required = re.search(r"required: (true|false)", block)
+        commands = re.search(r"commands: &\[(.*?)\]", block, re.S)
+        pinned = re.search(r'pinned: (None|Some\("([^"]*)"\))', block)
+        install = re.search(r"install: &\[", block)
+        if not (name and required and commands and pinned and install):
+            raise Stop("crates/mint-cli/src/tools.rs: a ToolSpec does not parse; the parser no longer matches the file")
+        tools.append({
+            "name": rust_unescape(name.group(1), "a tool name"),
+            "required": required.group(1) == "true",
+            "commands": rust_strings(commands.group(1)),
+            "pinned": pinned.group(2),
+            "install": parse_install_options(block[install.end():], rust_unescape(name.group(1), "a tool name")),
+        })
+    return tools
+
+
+def setup_assertions(source: str) -> None:
+    """The PATH lines and the usage wording this page quotes must appear in `mint setup`."""
+    setup = (ROOT / "crates/mint-cli/src/setup.rs").read_text(encoding="utf-8")
+    quoted = [
+        "bash (~/.bashrc):",
+        "zsh (~/.zshrc):",
+        "fish (config.fish):",
+        "PowerShell ($PROFILE):",
+        "fish_add_path ~/tools/bin",
+        "StartupFiles/zshrc",
+        "about_Profiles",
+        "Nothing is installed, downloaded or written by this command.",
+        "mint setup — read-only check of the tools Mint uses.",
+        "MISSING — needed by:",
+        "UNUSABLE — `",
+        "Every tool Mint uses is present.",
+        "Installing what is missing (",
+        "no install route is documented for this tool in this output",
+        "Tools in a non-standard place. Mint finds tools like this today, and nothing else:",
+    ]
+    for line in quoted:
+        if line not in setup:
+            raise Stop(f"crates/mint-cli/src/setup.rs no longer contains {line!r}; update the generator and the page together")
+
+
+def tools_page(notes: dict) -> str:
+    tools = parse_rust_tools((ROOT / "crates/mint-cli/src/tools.rs").read_text(encoding="utf-8"))
+    setup_assertions("")
+    text = notes["setup"]
+    required_rows = [t for t in tools if t["required"]]
+    optional_rows = [t for t in tools if not t["required"]]
+
+    def table(rows: list[dict]) -> list[str]:
+        lines = ["| Tool | Needed by | Pinned by `mint doctor` |", "|---|---|---|"]
+        for tool in rows:
+            pin = f"`{tool['pinned']}`" if tool["pinned"] else "—"
+            lines.append(f"| `{tool['name']}` | {cell(', '.join(tool['commands']))} | {pin} |")
+        return lines
+
+    body = [
+        esc(text["intro"]),
+        "",
+        "```sh",
+        "mint setup",
+        "```",
+        "",
+        esc(text["readonly"]),
+        "",
+        "## How it decides {#how-it-decides}",
+        "",
+        *[f"- {esc(item)}" for item in text["semantics"]],
+        "",
+        "The exit codes: `0` when every required tool was found, `1` when one is missing or unusable, `2` for a usage error (this command takes no project directory).",
+        "",
+        "## A run, stage by stage {#a-run-stage-by-stage}",
+        "",
+        esc(text["walk"]),
+        "",
+        "```text",
+        "  luau-lsp: 1.70.1 — <path> — needed by: check, lsp, doctor",
+        "  wally: MISSING — needed by: (nothing; installing Roblox packages; Mint never runs it)",
+        "  wally: UNUSABLE — `wally --version` failed: <reason> — needed by: (nothing; installing Roblox packages; Mint never runs it)",
+        "```",
+        "",
+        f"## The required tools ({len(required_rows)})",
+        "",
+        *table(required_rows),
+        "",
+        f"## The optional tools ({len(optional_rows)})",
+        "",
+        *table(optional_rows),
+        "",
+        "## The install routes {#the-install-routes}",
+        "",
+        esc(text["routes_lead"]),
+        "",
+    ]
+    for tool in tools:
+        pin = f"; `mint doctor` pins `{tool['pinned']}`" if tool["pinned"] else ""
+        body += [f"### `{tool['name']}`", "",
+                 f"Needed by: {esc(', '.join(tool['commands']))}{pin}.", ""]
+        for route in tool["install"]:
+            prerequisite = route["prerequisite"]
+            need = "no prerequisite" if prerequisite == "None" else f"needs `{prerequisite.lower()}` to be found first"
+            body += [f"**{esc(route['label'])}** ({need})", "", *fence("sh", "\n".join(route["lines"])),
+                     f"source: {esc(route['source'])}", ""]
+    body += [
+        "## Tools in a non-standard place {#tools-in-a-non-standard-place}",
+        "",
+        esc(text["nonstandard"]),
+        "",
+        *text["path_lines"],
+        "",
+        "## The pins and the Rojo tolerance {#the-pins-and-the-rojo-tolerance}",
+        "",
+        esc(text["pins"]),
+        "",
+        "## The JSON output (for editors) {#the-json-output}",
+        "",
+        esc(text["json"]),
+        "",
+        *fence("json", (ROOT / "crates/mint-cli/tests/golden/setup-json.json").read_text(encoding="utf-8")),
+        "## What the owner has verified {#what-the-owner-has-verified}",
+        "",
+        esc(text["verified"]),
+        "",
+        text["see_also"],
+    ]
+    return page("Install the tools", "crates/mint-cli/src/tools.rs, and the golden file for the JSON section", body)
+
+
+# ---------------------------------------------------------------------------
 # Runtime API
 # ---------------------------------------------------------------------------
 FUNCTION = re.compile(r"^function (\w+)([.:])(\w+)(<[^>]*>)?(\(.*)$")
@@ -906,6 +1086,7 @@ SINGLE = {
     "config": ("reference/config.md", config_page),
     "plugins": ("reference/plugins.md", plugins_page),
     "lsp": ("reference/lsp.md", lsp_page),
+    "tools": ("start/tools.md", tools_page),
     "schema": ("reference/schema.md", schema_page),
 }
 GENERATORS = [*SINGLE, "runtime", "verification"]
