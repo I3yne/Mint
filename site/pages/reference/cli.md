@@ -20,8 +20,11 @@ Usage: mint <command> [arguments]
 Project:
   init [directory]                create a new project
   doctor [project-directory]      check the project and the tools Mint needs
+  setup                           check the tools Mint needs, read-only
   build [project-directory]       compile src/ to out/
   check [project-directory]       build, then analyze with luau-lsp
+  packages [project-directory]    list the packages in mint-packages.json
+  packages sync [project-directory] write mint-packages.json from the manager
 
 Understand:
   lints [project-directory]       list the lints and their levels
@@ -40,10 +43,17 @@ exits with the usage-error code (2). For help with one command run
 ## mint init {#init}
 
 ```text
-Usage: mint init [directory]
+Usage: mint init [directory] [--packages none|wally] [--manual-packages]
+       [--no-prompt]
 ```
 
-Creates a project in `directory` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists.
+Creates a project in `directory` (default: the current directory): `mint.config`, `default.project.json`, `src/Hello.mint`, `out/.luaurc`, a `.gitignore` and the Roblox type definitions in `definitions/`. The new `mint.config` has every key at its default, except `analyzer`, `definitions` and `typeStrict = true`. It stops without writing when one of those files already exists, and asks before creating anything. In a terminal it first asks which package manager to set up (the list comes from the supported package managers); when Wally is chosen, `Packages` is mapped in the fresh `default.project.json` automatically (no question), the folder is created with a `.gitkeep`, and `wally init` is attempted under a timeout (a placeholder `wally.toml` is written when it cannot run). The only package question left is `Create a ManualPackages folder?` (default No); a yes creates `ManualPackages/`, maps it and adds a `.gitkeep`. The `--packages` flag pre-answers the manager question (`none` or `wally`), `--manual-packages` creates and maps the `ManualPackages` folder without asking (it requires `--packages`, and is a usage error otherwise), and `--no-prompt` asks no questions at all — every unanswered question takes its default. Without a terminal (or without any of the flags), the classic layout is created without asking, byte-for-byte the old behaviour.
+
+| Flag | Meaning |
+|---|---|
+| `--packages` | `none` or `wally`. Pre-answers the package-manager question; `wally` maps the `Packages` folder in the fresh `default.project.json` (no question) and sets up Wally (`wally init` under a timeout, or a placeholder `wally.toml`). |
+| `--manual-packages` | Creates a `ManualPackages/` folder, maps it in `default.project.json` and adds a `.gitkeep`, for hand-made packages. Requires `--packages`; without a terminal (or with `--no-prompt`) nothing is asked and nothing is created without this flag. |
+| `--no-prompt` | Asks no questions at all; every unanswered question takes its default (manager: none, ManualPackages: No). |
 
 ## mint doctor {#doctor}
 
@@ -51,7 +61,19 @@ Creates a project in `directory` (default: the current directory): `mint.config`
 Usage: mint doctor [project-directory]
 ```
 
-Checks what a build and a check of this project need: the source directory, the Rojo project file, the definitions file, and the versions of luau-lsp and Rojo. It exits with 2 when something is missing or a tool has another version than the one Mint is pinned to.
+Checks what a build and a check of this project need: the source directory, the Rojo project file, the definitions file, and the versions of luau-lsp and Rojo. It exits with 2 when something is missing or a tool has another version than the one Mint is pinned to (for Rojo only: same major and its second number within 3 of the pin's — `7.4.x` through `7.10.x` — satisfies, and the patch number does not matter; luau-lsp must match exactly).
+
+## mint setup {#setup}
+
+```text
+Usage: mint setup [--message-format human|json]
+```
+
+Checks the external tools Mint uses — `luau-lsp` and `rojo` (required by `mint check`, `mint lsp` and `mint doctor`) and `rustc`, `cargo`, `rokit`, `wally` and `lune` (optional). Each tool is found on `PATH` and probed with `--version`; the report says what is present (path and version) and what is missing, and prints install instructions for the missing ones from each tool's official docs (the source is named, and none of the commands was run by Mint). Routes that need a prerequisite (Rokit, cargo) are shown only when that prerequisite was found; otherwise the line says what must be installed first. It also explains how Mint locates tools in non-standard places (`mint.config`'s `analyzer` for `luau-lsp`, the `rojo` server option for `mint lsp`, PATH otherwise) and how to put a directory on PATH for bash, zsh, fish and PowerShell. The command is read-only: nothing is installed, downloaded or written. Exit `1` when a required tool is missing or unusable; a version that differs from `mint doctor`'s pin is reported but does not fail (Rojo only: same major and its second number within 3 of the pin's satisfies — `7.4.x` through `7.10.x`). With `--message-format json` it prints a versioned, documented JSON shape.
+
+| Flag | Meaning |
+|---|---|
+| `--message-format` | The output format; default: human. `json` prints a versioned document (`version: 1`) with every tool's status, path, version and the required/optional counts. |
 
 ## mint build {#build}
 
@@ -83,6 +105,31 @@ Builds the project, then runs luau-lsp on the generated Luau and reports what it
 |---|---|
 | `--message-format` | `human` (the default) or `json`, for editors and scripts. |
 | `--deny-warnings` | Warnings make the command fail. |
+
+## mint packages {#packages}
+
+```text
+Usage: mint packages [project-directory]
+```
+
+Lists the packages recorded in `mint-packages.json`: the alias, the `$path` it maps to, the realm and where the entry came from (`manual`, or the package manager's name and the dependency key). Every problem the strict reader finds is printed as a diagnostic (`MINT1601`, `MINT1602`, `MINT1603`), and the exit code is `1`. A missing file is not an error; it prints how to fill it with `mint packages sync`. The list reads only the mapping file.
+
+## mint packages sync {#packages-sync}
+
+```text
+Usage: mint packages sync [project-directory] [--check] [--remove-stale]
+       [--no-install]
+```
+
+Writes `mint-packages.json` from the package manager Mint detects (today: Wally, read from `wally.toml`; the sync itself only reads the manifest). It adds entries for dependencies the file lacks, keeps every entry you wrote or edited (rename, `$path`, realm, `dev`), keeps entries whose source dependency is gone and reports them as stale, and removes stale entries only with `--remove-stale`. It never overwrites an entry you wrote, never deletes anything without the flag, and writes atomically. With `--check` it prints what it would do, writes nothing and exits with `1` when the file is behind (for CI). When the mapping file or the manifest cannot be read, nothing is written. Once the sync succeeded, it runs `wally install` last — after the mapping is written and after the Rojo offer — so the packages on disk match the manifest (never after a failed sync, never under `--check`, never with `--no-install`, never without a `wally.toml` or a working `wally`; the install's output is live, its stdin is not inherited, Ctrl-C reaches it, and a failure is a warning that replays the install's full output and never changes the exit code).
+
+At a terminal, after a successful sync, when there is something to map (at least one entry in `mint-packages.json`, or at least one dependency in a detected manifest — an empty project says `nothing to sync.` and is not prompted), it offers to map the Wally realm folders that the configured Rojo project does not map (the same gaps `mint check` reports as `MINT0602`): one realm question per folder — `shared` (`ReplicatedStorage`) or `server` (`ServerScriptService`); there is deliberately no client choice — then the exact member lines, and a final `[y/N]`. Only a yes changes the file: the members are inserted into the existing text of the project file without re-serializing it (your key order and formatting are preserved), the result is re-validated as JSON before anything is written, and the write is atomic. There is no client realm because the package mapping is `shared`/`server`, Wally has no client realm, and no verified client-only container classification exists in the embedded side data. In a script (stdin not a terminal), under `--check`, on a conflict, or on an invalid project file no offer is made and nothing is written; when the offer declines or cannot apply, the copy-paste snippet is printed instead. If the project file lacks the parent instance (`ReplicatedStorage` or `ServerScriptService`) the offer refuses to invent structure and prints the snippet instead.
+
+| Flag | Meaning |
+|---|---|
+| `--check` | Prints what the sync would do and writes nothing; exits with `1` when the mapping file is behind the manifest. |
+| `--remove-stale` | Removes entries whose source dependency is gone from the manifest. Without it, stale entries are kept and reported. Removal only happens when a manifest was detected; without one, nothing is removed. |
+| `--no-install` | Skips the `wally install` that otherwise runs last, after a successful sync. Use it when the packages on disk are managed by something else (CI without network, a mirrored registry). `--check` always skips it too. |
 
 ## mint lints {#lints}
 

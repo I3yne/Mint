@@ -1,8 +1,9 @@
 //! Stage: discover and index the project.
 //!
-//! Reads: `root`, `src`, `out`, `config`, `plugins`, `overlays`.
-//! Writes: `inputs`, `index`, `parsed`, and the pass-through `.luau` outputs
-//! in `outputs`.
+//! Reads: `root`, `src`, `out`, `config`, `plugins`, `overlays`, and
+//! `mint-packages.json` when there is one.
+//! Writes: `inputs`, `index`, `parsed`, `mapping`, and the pass-through
+//! `.luau` outputs in `outputs`.
 use super::{BuildContext, io_error};
 use crate::diagnostics::{Diagnostic, Diagnostics, Result, Span};
 use crate::invariant::Invariant;
@@ -92,7 +93,14 @@ pub(crate) fn read_source(path: &Path) -> Result<String> {
 /// Find every `.mint`/`.luau` file under `src`, read them, and index the
 /// project so forward references, duplicate names, side violations and
 /// inheritance cycles are detected before anything is emitted.
+///
+/// Also loads `mint-packages.json` when there is one (D183): problems of
+/// the file itself are reported and stop the build here; a missing file is
+/// not an error and leaves `ctx.mapping` empty — a class that declares a
+/// package then gets MINT1605 in `validate_project`. The build never
+/// creates or modifies the file.
 pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
+    ctx.mapping = crate::packages::Mapping::load(&ctx.root)?;
     let mut files = vec![];
     discover(&ctx.src, &ctx.src, &mut files)?;
     // An unsaved buffer for a file that is not on disk yet takes the place it

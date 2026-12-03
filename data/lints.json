@@ -83,6 +83,14 @@
       "rationale": "A replicated System field whose initial value is not a literal is nil on a client until the System is ready, although its type does not say so."
     },
     {
+      "code": "MINT1608",
+      "name": "manual-package-in-wally-folder",
+      "category": "project",
+      "stage": "compile",
+      "default": "warn",
+      "rationale": "A manual entry in mint-packages.json points inside a folder Wally deletes and recreates on every install; the package may be lost."
+    },
+    {
       "code": "MINT2101",
       "name": "double-destroy-pooled",
       "category": "memory",

@@ -243,3 +243,51 @@ end
         (expression_list
           (variable
             (identifier)))))))
+
+================================================================================
+package as a name outside a package declaration
+================================================================================
+
+func F()
+    local package = 1
+    local table = { package = package }
+    string.match(s, p)
+    return package
+end
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_declaration
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (expression_list
+          (number)))
+      (variable_declaration
+        (binding
+          name: (identifier))
+        (expression_list
+          (table_constructor
+            (field
+              name: (identifier)
+              value: (variable
+                (identifier))))))
+      (function_call
+        name: (variable
+          (dot_index_expression
+            table: (variable
+              (identifier))
+            field: (identifier)))
+        arguments: (arguments
+          (variable
+            (identifier))
+          (variable
+            (identifier))))
+      (return_statement
+        (expression_list
+          (variable
+            (identifier)))))))

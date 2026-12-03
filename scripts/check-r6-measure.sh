@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/project"
 cp -R examples/replication-measure/src examples/replication-measure/studio examples/replication-measure/studio.project.json examples/replication-measure/mint.config "$tmp/project/"
 cargo build -q -p mint-cli
-BIN="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
+BIN="$mint"
 for mode in debug release; do
   cp examples/replication-measure/mint.config "$tmp/project/mint.config"
   printf '\nmode = %s\n' "$mode" >> "$tmp/project/mint.config"

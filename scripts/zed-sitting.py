@@ -31,8 +31,10 @@
 
 `expect` talks to the same `mint lsp` that Zed starts, over the same protocol.
 Its output is what Zed should show; whether Zed shows it is what the sitting
-checks. Needs `mint` on PATH (or MINT_BIN), and `luau-lsp` and `rojo` for the
-type-checking items.
+checks. Needs `luau-lsp` and `rojo` for the
+type-checking items. The `mint` under test is MINT_BIN when set, else the
+binary this tree builds (`cargo build --bin mint`); a `mint` found on PATH is
+reported and refused, never used (D187).
 
 Every command that changes DIR ends with the state of DIR (see `status`), so
 that nothing a step switched off stays unnoticed.
@@ -50,6 +52,8 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+
+import mint_bin
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DIR = Path.home() / "mint-zed-sitting"
@@ -137,10 +141,14 @@ DEFINITION = ("func ApplyDamage", "DamageRecord")   # go to definition on the ty
 
 
 def mint_binary() -> str:
-    for candidate in (os.environ.get("MINT_BIN"), shutil.which("mint")):
-        if candidate and Path(candidate).is_file():
-            return candidate
-    sys.exit("`mint` is not on PATH. Install it: cargo install --path crates/mint-cli --locked")
+    """The binary under test: MINT_BIN, else the one this tree builds (D187).
+
+    A `mint` found on PATH is reported and refused, never used silently.
+    """
+    found = mint_bin.find_mint()
+    if not found:
+        sys.exit(mint_bin.explain_missing())
+    return found
 
 
 def make_project(directory: Path, mint: str) -> str:

@@ -110,6 +110,7 @@ impl Stage {
             default_side: Some(Side::Shared),
             files: &[],
             plugins: &self.plugins,
+            packages: &[],
         };
         let found = if in_call {
             probe::probe_in_call(&request)
@@ -378,6 +379,7 @@ fn a_block_that_is_complete_is_left_as_it_is() {
         default_side: Some(Side::Shared),
         files: &[],
         plugins: &stage.plugins,
+        packages: &[],
     })
     .expect("probed");
     assert!(
@@ -394,6 +396,7 @@ fn a_block_that_is_complete_is_left_as_it_is() {
         default_side: Some(Side::Shared),
         files: &[],
         plugins: &stage.plugins,
+        packages: &[],
     })
     .expect("probed");
     assert!(
@@ -498,6 +501,7 @@ fn where_no_name_is_used_nothing_is_probed() {
             default_side: Some(Side::Shared),
             files: &[],
             plugins: &stage.plugins,
+            packages: &[],
         })
         .is_none()
     );

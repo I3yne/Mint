@@ -6,9 +6,9 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 # bench ever running. Every path a Studio bench script waits for is checked
 # against a real build of the example it is meant to be pasted into.
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 
 cp -R "$ROOT/examples/combat/." "$tmp/"
 "$mint" build "$tmp" >/dev/null

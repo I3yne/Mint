@@ -8,12 +8,13 @@
 //!
 //! Stage order:
 //! 1. `validate::paths` — canonical paths, overlap and symlink checks.
-//! 2. `discover::run` — find + read sources, parse and index the project.
+//! 2. `discover::run` — find + read sources, parse and index the project,
+//!    load `mint-packages.json` when there is one.
 //! 3. `remote_ir::run` — `@remote` IR, facades, loaders.
 //! 4. `replication_ir::collect` — `@replicated` IR.
 //! 5. `validate::replicated_writes` — external writes to replicated fields.
 //! 6. `replication_ir::commit` — annotate schemas, write the IR file.
-//! 7. `validate::project` — tags, parents, component init.
+//! 7. `validate::project` — tags, parents, component init, packages.
 //! 8. `emit_classes::run` — schedule, runtime assets, per-class emission.
 //! 9. `emit_project::run` — registry, binding loader, bootstrap, facades.
 //! 10. `persist::run` — write everything to disk.
@@ -239,6 +240,12 @@ pub(crate) struct BuildContext {
     pub inputs: Vec<(PathBuf, String)>,
     pub index: crate::project::ProjectIndex,
     pub parsed: Vec<crate::skeleton::ParsedClass>,
+    /// `mint-packages.json` at the project root, loaded by `discover`.
+    /// `None` when there is no such file: a class that declares a package
+    /// then gets MINT1605 in `validate_project`. The build never creates or
+    /// modifies the file (D183); problems of the file itself stop the build
+    /// at `discover`.
+    pub mapping: Option<crate::packages::Mapping>,
     // `remote_ir` outputs.
     pub data_shapes: Vec<crate::remote::DataShape>,
     pub remotes: crate::remote::RemoteManifest,
@@ -324,6 +331,7 @@ impl BuildContext {
             inputs: Vec::new(),
             index: crate::project::ProjectIndex::default(),
             parsed: Vec::new(),
+            mapping: None,
             data_shapes: Vec::new(),
             remotes: crate::remote::RemoteManifest::empty(),
             remote_sides: (false, false),

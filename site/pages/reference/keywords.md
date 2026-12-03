@@ -14,9 +14,9 @@ The words Mint adds to Luau, from the list the compiler, the editor grammars and
 
 ## Header words
 
-At the top of a file, one per line, before the first member. They describe the class as a whole: its name and parent, its tags, pooling, the Roblox services it uses, the components it uses and the interfaces it implements.
+At the top of a file, one per line, before the first member. They describe the class as a whole: its name and parent, its tags, pooling, the Roblox services it uses, the packages it uses, the components it uses and the interfaces it implements.
 
-`extends`, `className`, `name`, `tags`, `dynamic`, `tracked`, `pooled`, `service`, `use`, `implements`
+`extends`, `className`, `name`, `tags`, `dynamic`, `tracked`, `pooled`, `service`, `package`, `use`, `implements`
 
 ## Declaration words
 

@@ -41,6 +41,9 @@ const TYPE_PREC = {
 const sep1 = (rule, separator) => seq(rule, repeat(seq(separator, rule)));
 const commaSep1 = (rule) => sep1(rule, ',');
 const commaSep = (rule) => optional(commaSep1(rule));
+// One or more names, a trailing comma allowed; the compiler accepts it in
+// both the one-name form (`service Players,`) and inside braces.
+const commaSepTrailing = (rule) => seq(commaSep1(rule), optional(','));
 
 module.exports = grammar({
   name: 'mint',
@@ -78,6 +81,7 @@ module.exports = grammar({
         $.extends_directive,
         $.implements_directive,
         $.service_directive,
+        $.package_directive,
         $.tags_directive,
         $.pooled_directive,
         $.use_directive,
@@ -119,8 +123,26 @@ module.exports = grammar({
       seq('extends', field('parent', choice($.identifier, $.string))),
     implements_directive: ($) =>
       seq('implements', commaSep1(field('interface', $.identifier))),
+    // A name list in a declaration header: either comma-separated on the
+    // line, or a brace block (names separated by commas, one per line is the
+    // documented style, a trailing comma allowed, blank lines and comments
+    // allowed inside, an empty block declares nothing).
     service_directive: ($) =>
-      seq('service', commaSep1(field('service', $.identifier))),
+      seq(
+        'service',
+        choice(
+          commaSepTrailing(field('service', $.identifier)),
+          seq('{', optional(commaSepTrailing(field('service', $.identifier))), '}'),
+        ),
+      ),
+    package_directive: ($) =>
+      seq(
+        'package',
+        choice(
+          commaSepTrailing(field('package', $.identifier)),
+          seq('{', optional(commaSepTrailing(field('package', $.identifier))), '}'),
+        ),
+      ),
     tags_directive: ($) =>
       seq(
         optional(choice('dynamic', 'tracked')),

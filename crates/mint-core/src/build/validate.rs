@@ -9,9 +9,10 @@
 //! a replicated System field before readiness. Reads: `inputs`, `parsed`,
 //! `replicated`. Writes: `warnings`.
 //!
-//! `project` runs after the IR stages: tags-strict, parent resolution and
-//! plugin component init validation. Reads: `inputs`, `parsed`, `index`,
-//! `config`, `plugins`, `src`. Writes: `parents`, `warnings`.
+//! `project` runs after the IR stages: tags-strict, parent resolution,
+//! plugin component init validation and package declarations (D183). Reads:
+//! `inputs`, `parsed`, `index`, `config`, `plugins`, `src`, `mapping`.
+//! Writes: `parents`, `warnings`.
 use super::{BuildContext, io_error};
 use crate::diagnostics::{Diagnostic, Diagnostics, Result, Span};
 use std::{
@@ -78,6 +79,190 @@ pub(crate) fn paths(ctx: &BuildContext) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Every class declaration in the project, as a site for the alias clash
+/// check (plan §2.3). The name is the class's effective name: the
+/// `className` directive when it has one, the file stem otherwise. The
+/// mapping file names the alias; the note points at the class.
+fn class_name_sites(ctx: &BuildContext) -> Vec<crate::packages::ClassNameSite> {
+    ctx.parsed
+        .iter()
+        .zip(&ctx.inputs)
+        .filter(|(class, _)| class.header.kind == crate::parser::FileKind::Class)
+        .map(|(class, (path, source))| {
+            let (name, line, column) = class_name_site(class, source);
+            crate::packages::ClassNameSite {
+                name,
+                file: crate::paths::display_path(path),
+                line,
+                column,
+            }
+        })
+        .collect()
+}
+
+/// The effective class name and where it is declared: the `className`
+/// directive's name when there is one, the start of the file otherwise
+/// (the name then comes from the file stem). Used for the related place
+/// of MINT1604: a mapping alias that names a class points at the class.
+fn class_name_site(class: &crate::skeleton::ParsedClass, source: &str) -> (String, usize, usize) {
+    let effective = class
+        .header
+        .schema
+        .class_name
+        .clone()
+        .unwrap_or_else(|| class.header.schema.name.clone());
+    // Locate the className directive, then its name. Header keywords are
+    // contextual, so match on a word boundary.
+    let header_end = class.header.member_offset.min(source.len());
+    for (at, _) in source[..header_end].match_indices("className") {
+        let before_ok = at == 0
+            || !source[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c: char| c.is_alphanumeric() || c == '_');
+        if !before_ok {
+            continue;
+        }
+        let after = &source[at + "className".len()..header_end];
+        let mut name_at = None;
+        for (pos, ch) in after.char_indices() {
+            if ch.is_alphanumeric() || ch == '_' {
+                name_at = Some(at + "className".len() + pos);
+                break;
+            }
+            if !ch.is_whitespace() {
+                break;
+            }
+        }
+        if let Some(name_at) = name_at {
+            let word: String = source[name_at..]
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            let span = Span::new(source, name_at, name_at + word.len());
+            return (effective, span.line, span.column);
+        }
+    }
+    (effective, 1, 1)
+}
+
+/// Every problem of the mapping file itself is reported at load time
+/// (`discover`); this checks what only the project can say: an alias that
+/// names a class (MINT1604), a declared package with no entry anywhere
+/// (MINT1605), a server-realm package used from client or shared code
+/// (MINT1606), and a package name that collides with a file-local binding
+/// (MINT0311, like an explicit service).
+fn check_packages(ctx: &mut BuildContext, errors: &mut Diagnostics) {
+    let sites = class_name_sites(ctx);
+    if let Some(mapping) = &ctx.mapping {
+        let path = ctx.root.join(crate::packages::MAPPING_FILE_NAME);
+        // The file parsed at load time; if it cannot be re-read now there is
+        // nothing to locate the alias in, so the clash check is skipped.
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            errors.extend(crate::packages::validate_class_clash(
+                mapping, &path, &text, &sites,
+            ));
+            // MINT1608 (D195): a manual entry whose `$path` lives inside a
+            // folder `wally install` deletes and recreates. A warning — the
+            // file still loads and the build proceeds; `lints::apply` keeps
+            // it at the project's level for MINT1608.
+            ctx.warnings
+                .extend(crate::packages::manual_wally_folder_warnings(
+                    &ctx.root, &path, &text, mapping,
+                ));
+        }
+    }
+    // D183: a similarity hint lists names as facts, never as a fix.
+    fn levenshtein(a: &str, b: &str) -> usize {
+        let b: Vec<char> = b.chars().collect();
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for (i, a) in a.chars().enumerate() {
+            let mut prev = row[0];
+            row[0] = i + 1;
+            for (j, &b) in b.iter().enumerate() {
+                let temp = row[j + 1];
+                row[j + 1] = (row[j] + 1)
+                    .min(row[j + 1] + 1)
+                    .min(prev + usize::from(a != b));
+                prev = temp;
+            }
+        }
+        row[b.len()]
+    }
+    for (id, class) in ctx.parsed.iter().enumerate() {
+        if class.header.packages.is_empty() {
+            continue;
+        }
+        let (path, source) = &ctx.inputs[id];
+        let locals = crate::codegen::file_locals(class, source);
+        for (alias, span) in class
+            .header
+            .packages
+            .iter()
+            .zip(&class.header.package_spans)
+        {
+            if locals.contains(alias) {
+                errors.push(Diagnostic::error(
+                    "MINT0311",
+                    path,
+                    source,
+                    span.clone(),
+                    format!("package '{alias}' conflicts with a file-local binding"),
+                    "rename the local or remove the explicit package declaration",
+                ));
+                continue;
+            }
+            let entry = ctx
+                .mapping
+                .as_ref()
+                .and_then(|mapping| mapping.entries.get(alias));
+            let Some(entry) = entry else {
+                let fix = if ctx.mapping.is_some() {
+                    "add the alias to mint-packages.json (or run `mint packages sync` if it comes from Wally)"
+                } else {
+                    "run `mint packages sync` to write mint-packages.json, or create it with the alias"
+                };
+                let mut diagnostic = Diagnostic::error(
+                    "MINT1605",
+                    path,
+                    source,
+                    span.clone(),
+                    format!("declared package '{alias}' is not in mint-packages.json"),
+                    fix,
+                );
+                if let Some(mapping) = &ctx.mapping {
+                    let similar = mapping
+                        .entries
+                        .keys()
+                        .filter(|other| levenshtein(alias, other) <= 2)
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    if !similar.is_empty() {
+                        diagnostic.notes.push(format!(
+                            "similar names in the mapping (never applied): {}",
+                            similar.join(", ")
+                        ));
+                    }
+                }
+                errors.push(diagnostic);
+                continue;
+            };
+            if entry.realm == crate::packages::Realm::Server
+                && class.header.schema.side != crate::config::Side::Server
+            {
+                errors.push(Diagnostic::error(
+                    "MINT1606",
+                    path,
+                    source,
+                    span.clone(),
+                    format!("package '{alias}' has realm 'server' in mint-packages.json"),
+                    "use a shared package, or move this class to the server side",
+                ));
+            }
+        }
+    }
 }
 
 /// Every enum of the project with the names of its members.
@@ -317,6 +502,7 @@ pub(crate) fn project(ctx: &mut BuildContext) -> Result<()> {
             errors.extend(found);
         }
     }
+    check_packages(ctx, &mut errors);
     ctx.parents = parents;
     errors.finish()
 }
@@ -346,6 +532,30 @@ mod tests {
         run_until(&mut ctx, "validate_project");
         let error = project_stage_error(&mut ctx);
         assert!(error.contains("MINT0731"), "{error}");
+    }
+
+    #[test]
+    fn a_manual_package_inside_a_wally_folder_is_a_warning_and_the_build_proceeds() {
+        let dir = project(
+            CONFIG,
+            &[
+                ("src/Enemy.mint", "@server\nclassName Enemy\n"),
+                ("Packages/Greeter.lua", "return nil\n"),
+                (
+                    "mint-packages.json",
+                    "{\"Greeter\":{\"$path\":\"Packages/Greeter.lua\",\"source\":\"manual\"}}",
+                ),
+            ],
+        );
+        let mut ctx = context(&dir);
+        run_until(&mut ctx, "emit_classes");
+        assert!(
+            ctx.warnings
+                .iter()
+                .any(|warning| warning.code == "MINT1608"),
+            "warnings: {:?}",
+            ctx.warnings
+        );
     }
 
     fn project_stage_error(ctx: &mut BuildContext) -> String {

@@ -63,6 +63,7 @@ Presets follow how sure Mint is (see `docs/ERRORS.md`):
 | `MINT1214` | `possible-external-replicated-write` | network | compile | warn | allow | warn | possible |
 | `MINT1215` | `class-snapshot-chunk-ignored` | network | compile | warn | warn | deny | definite |
 | `MINT1216` | `replicated-read-before-ready` | type | compile | warn | allow | warn | possible |
+| `MINT1608` | `manual-package-in-wally-folder` | project | compile | warn | allow | warn | possible |
 | `MINT2101` | `double-destroy-pooled` | memory | runtime | warn | warn | warn | probable |
 | `MINT2102` | `use-after-destroy` | memory | runtime | deny | deny | deny | probable |
 | `MINT2103` | `reentrant-changed` | lifecycle | runtime | warn | warn | warn | probable |
@@ -104,6 +105,7 @@ The message after the code is the text Mint printed before the lint had a code. 
 - `possible-external-replicated-write` (`MINT1214`): A write to a replicated field from outside its class is not sent to clients, so server and client state drift apart silently.
 - `class-snapshot-chunk-ignored` (`MINT1215`): A per-class snapshot chunk size is accepted but has no effect; the project-wide setting applies.
 - `replicated-read-before-ready` (`MINT1216`): A replicated System field whose initial value is not a literal is nil on a client until the System is ready, although its type does not say so.
+- `manual-package-in-wally-folder` (`MINT1608`): A manual entry in mint-packages.json points inside a folder Wally deletes and recreates on every install; the package may be lost.
 - `double-destroy-pooled` (`MINT2101`): `Destroy` was called on a pooled object that is already destroyed and back in its pool.
 - `use-after-destroy` (`MINT2102`): A field of an object was read or written after `Destroy`.
 - `reentrant-changed` (`MINT2103`): A `Changed` handler of a reactive field wrote the same field again; the nested notification was suppressed.

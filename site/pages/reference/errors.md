@@ -9,7 +9,7 @@ outline: false
 
 # Error catalog
 
-Every diagnostic Mint reports has a code. This page lists all 127 of them, from the catalog the compiler itself embeds (`data/errors.json`). `mint explain MINT0311` prints one entry in the terminal.
+Every diagnostic Mint reports has a code. This page lists all 135 of them, from the catalog the compiler itself embeds (`data/errors.json`). `mint explain MINT0311` prints one entry in the terminal.
 
 Each code has a **certainty**:
 
@@ -133,6 +133,14 @@ Codes `MINT2xxx` with stage *run time* are printed by the Mint runtime in the ou
 | [`MINT1408`](#MINT1408) | System override | definite |  |
 | [`MINT1409`](#MINT1409) | System instance operation | definite |  |
 | [`MINT1501`](#MINT1501) | Invalid binding view | definite |  |
+| [`MINT1601`](#MINT1601) | Invalid mapping file | definite |  |
+| [`MINT1602`](#MINT1602) | Mapped path does not exist | probable |  |
+| [`MINT1603`](#MINT1603) | Package alias is a Roblox service name | definite |  |
+| [`MINT1604`](#MINT1604) | Package alias is a class name | definite |  |
+| [`MINT1605`](#MINT1605) | Declared package is not in the mapping file | definite |  |
+| [`MINT1606`](#MINT1606) | Server-realm package used from client or shared code | definite |  |
+| [`MINT1607`](#MINT1607) | wally.toml could not be read | definite |  |
+| [`MINT1608`](#MINT1608) | Manual package points inside a Wally-managed folder | possible | [`manual-package-in-wally-folder`](./lints#manual-package-in-wally-folder) |
 | [`MINT2001`](#MINT2001) | A frame handler raised an error | probable |  |
 | [`MINT2002`](#MINT2002) | A start phase handler raised an error | probable |  |
 | [`MINT2003`](#MINT2003) | The startup of a System raised an error | probable |  |
@@ -662,7 +670,7 @@ Generated paths cannot be mapped unambiguously into the DataModel.
 
 **Certainty:** definite. Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.
 
-**Fix:** Map shared, server, and client output paths in the configured Rojo project.
+**Fix:** Map the output paths in the configured Rojo project. If the unmapped file is under a package folder (Packages, ServerPackages, DevPackages, ManualPackages), the help line prints the exact JSON snippet for that folder. `mint packages sync` offers to write the mapping for Packages and ManualPackages only; for the other folders the snippet is read-only help.
 
 **Example:**
 
@@ -1782,6 +1790,127 @@ A binding view has an invalid target, side, host, constructor, pool, or reserved
 @client
 @bind(Enemy)
 className EnemyView
+```
+
+## MINT1601: Invalid mapping file {#MINT1601}
+
+mint-packages.json could not be read: invalid JSON, a duplicate alias, an unknown key, a value of the wrong type, or an alias that is not a valid identifier.
+
+**Certainty:** definite. Decided by the project's files and settings alone (mint-packages.json). There is nothing to guess.
+
+**Fix:** Correct mint-packages.json; the message names the problem and, where possible, the line.
+
+**Example:**
+
+```mint
+{"Promise": "Packages/Promise.lua"}
+```
+
+## MINT1602: Mapped path does not exist {#MINT1602}
+
+The `$path` of an entry in mint-packages.json does not exist on disk.
+
+**Certainty:** probable. The file names a path that is not there; Mint cannot see whether the package manager has installed it yet, or the path was edited.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- the package manager has not installed it yet (for Wally, run `wally install`)
+- the $path in mint-packages.json was edited, or the package was moved or renamed
+- the entry names a realm folder the Rojo project does not map
+
+**Example:**
+
+```mint
+{"Promise": {"$path": "Packages/Promise.lua", "source": "wally", "from": "Promise"}}
+```
+
+## MINT1603: Package alias is a Roblox service name {#MINT1603}
+
+An alias in mint-packages.json is also the name of a Roblox service, so a generated class could not tell the two apart.
+
+**Certainty:** definite. Decided by the file the developer owns and the Roblox service data Mint embeds. There is nothing to guess.
+
+**Fix:** Rename the alias in mint-packages.json to a name that is not a Roblox service.
+
+**Example:**
+
+```mint
+{"Players": {"$path": "Packages/Players.lua", "source": "manual"}}
+```
+
+## MINT1604: Package alias is a class name {#MINT1604}
+
+An alias in mint-packages.json is also the class name of a .mint class, so a generated class could not tell the two apart.
+
+**Certainty:** definite. Decided by the file the developer owns and the classes in the project. There is nothing to guess.
+
+**Fix:** Rename the alias in mint-packages.json or the class, so the two do not share a name.
+
+**Example:**
+
+```mint
+{"Score": {"$path": "Packages/Score.lua", "source": "manual"}}
+```
+
+## MINT1605: Declared package is not in the mapping file {#MINT1605}
+
+A `.mint` class declares a package (with `package`) that mint-packages.json does not define, and the build has no other source for the generated require.
+
+**Certainty:** definite. Decided by the class declaration and the file the developer owns (mint-packages.json, the project's only package source). There is nothing to guess.
+
+**Fix:** Add the alias to mint-packages.json, or run `mint packages sync` if it comes from Wally so Mint writes the entry.
+
+**Example:**
+
+```mint
+package Zoneplus
+```
+
+## MINT1606: Server-realm package used from client or shared code {#MINT1606}
+
+mint-packages.json marks the package with realm 'server', so only server code may use it.
+
+**Certainty:** definite. Decided by the realm key in the file the developer owns and the side this class declares. There is nothing to guess.
+
+**Fix:** Use a shared package, or move this class to the server side.
+
+**Example:**
+
+```mint
+package FastSpawn
+```
+
+## MINT1607: wally.toml could not be read {#MINT1607}
+
+wally.toml is not a manifest Mint's reader understands: a parse error, or a TOML construct outside its documented scope (the dependency tables, plus [package] name, version, registry and realm, and [place], which is accepted and ignored).
+
+**Certainty:** definite. Decided by the file the developer owns. There is nothing to guess.
+
+**Fix:** Fix the reported problem in wally.toml; the message names the line.
+
+**Example:**
+
+```mint
+[server_stuff]
+```
+
+## MINT1608: Manual package points inside a Wally-managed folder {#MINT1608}
+
+A `manual` entry in mint-packages.json has a `$path` whose first component is `Packages/`, `ServerPackages/` or `DevPackages/` — the folders `wally install` deletes and recreates on every run, so the file the entry names may be lost. If the project has no wally.toml, the risk applies only if Wally is ever run there.
+
+**Certainty:** possible. Decided by the file the developer owns and the verified Wally install behaviour (it removes and recreates those folders); Mint cannot see whether or when `wally install` runs.
+
+**Possible causes** (Mint cannot tell which applies):
+
+- `wally install` deletes and recreates the folder's contents when it runs, so the file the $path names may be lost
+- the project never runs Wally (there is no wally.toml), so the package is fine as it is
+
+**Lint:** [`manual-package-in-wally-folder`](./lints#manual-package-in-wally-folder), category `project`, default level `warn`. Its level can be changed.
+
+**Example:**
+
+```mint
+{"Greeter": {"$path": "Packages/Greeter.lua", "source": "manual"}}
 ```
 
 ## MINT2001: A frame handler raised an error {#MINT2001}

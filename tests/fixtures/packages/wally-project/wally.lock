@@ -1,0 +1,17 @@
+# Hand-made fixture in the format the Wally README documents ("Lockfile
+# Format", fetched 2026-11-30). The checksums are placeholders (all zeros);
+# this file was NOT produced by a real `wally install`.
+[[package]]
+name = "registry:evaera/promise"
+version = "2.0.1"
+checksum = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[[package]]
+name = "registry:example/fastspawn"
+version = "1.2.0"
+checksum = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[[package]]
+name = "registry:example/testhelper"
+version = "0.3.0"
+checksum = "0000000000000000000000000000000000000000000000000000000000000000"

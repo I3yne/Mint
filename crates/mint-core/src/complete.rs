@@ -49,6 +49,8 @@ pub enum ItemKind {
     Field,
     Enum,
     Struct,
+    /// An alias of `mint-packages.json`, after `package`.
+    Package,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +80,18 @@ pub struct File<'a> {
     pub text: &'a str,
 }
 
+/// One alias of mint-packages.json, offered after `package`. The engine
+/// never reads the file; the caller passes what the project maps (an empty
+/// list where there is no mapping file).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackageAlias {
+    /// The alias used in `.mint` code.
+    pub alias: String,
+    /// The entry's `realm`: `true` for `server`, which only a server class
+    /// may name (MINT1606).
+    pub server: bool,
+}
+
 pub struct Request<'a> {
     /// The buffer, with `\n` line ends.
     pub text: &'a str,
@@ -92,6 +106,8 @@ pub struct Request<'a> {
     pub files: &'a [File<'a>],
     /// The enabled plugins: they own `@remote`, `@replicated`, `@bind`.
     pub plugins: &'a PluginSet,
+    /// The aliases of `mint-packages.json`; empty without one.
+    pub packages: &'a [PackageAlias],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +146,9 @@ struct LineState {
     /// The code of the nearest line above that has any.
     previous: String,
     class: LineClass,
+    /// `Some(kind)` when the line stands in a `service { ... }` or
+    /// `package { ... }` block (the opening line included).
+    header_block: Option<&'static str>,
     /// A header line below the first member, where the compiler rejects it
     /// (MINT0102). A member typed above it would put it there.
     late_header: bool,
@@ -167,6 +186,12 @@ struct Summary<'a> {
     /// Those of them after `requires func`.
     required_funcs: Vec<String>,
     schema: ClassSchema,
+    /// Roblox services and package aliases named by this file's `service`
+    /// and `package` declarations, both forms, excluding the line the
+    /// cursor is on (it is blanked). What is declared may not be offered
+    /// again: the compiler rejects a duplicate.
+    service_names: BTreeSet<String>,
+    package_names: BTreeSet<String>,
     words: HashSet<&'a str>,
     lines: Vec<LineState>,
     /// Lines that are not blank.
@@ -229,6 +254,19 @@ fn words(text: &str) -> HashSet<&str> {
         found.insert(&text[from..]);
     }
     found
+}
+
+/// One `service` or `package` line's names, as far as they are written:
+/// `A, B, C`, or a block opener with the first names on it (`{ A, B` or
+/// `{ A, B }`). Anything else is not a name list this module can read.
+fn block_value_names(value: &str) -> Vec<String> {
+    let mut text = value.trim();
+    text = text.strip_prefix('{').map(str::trim).unwrap_or(text);
+    text = text.strip_suffix('}').map(str::trim).unwrap_or(text);
+    name_list(text)
+        .into_iter()
+        .filter(|name| valid_identifier(name))
+        .collect()
 }
 
 /// Names of a comma-separated list after a keyword.
@@ -320,6 +358,8 @@ fn summarise<'a>(
             &format!("{stem}.mint"),
             default_side.unwrap_or(Side::Shared),
         ),
+        service_names: BTreeSet::new(),
+        package_names: BTreeSet::new(),
         words: words(text),
         lines: vec![],
         significant: 0,
@@ -327,6 +367,11 @@ fn summarise<'a>(
     };
     let mut depth = 0i32;
     let mut headers_open = true;
+    // Inside a `service { ... }` or `package { ... }` block, every line
+    // belongs to the header until the closing brace, including blanks and
+    // comments. The value is the keyword of the block, so the lines in it
+    // can be recognised when the cursor is on one.
+    let mut header_block: Option<&'static str> = None;
     let mut pending: Vec<String> = vec![];
     let mut pending_remote_to = false;
     let mut brackets = 0i32;
@@ -344,6 +389,7 @@ fn summarise<'a>(
             brackets,
             previous: previous.clone(),
             class: LineClass::Blank,
+            header_block,
             late_header: false,
         });
         if line.is_empty() {
@@ -352,6 +398,26 @@ fn summarise<'a>(
         summary.significant += 1;
         previous = line.to_owned();
         let index = summary.lines.len() - 1;
+        if let Some(kind) = header_block {
+            summary.lines[index].class = LineClass::Header;
+            summary.lines[index].header_block = Some(kind);
+            pending.clear();
+            pending_remote_to = false;
+            for word in line.split(',') {
+                let name = word.trim().trim_matches(['{', '}']).trim();
+                if valid_identifier(name) {
+                    if kind == "service" {
+                        summary.service_names.insert(name.to_owned());
+                    } else {
+                        summary.package_names.insert(name.to_owned());
+                    }
+                }
+            }
+            if line.contains('}') {
+                header_block = None;
+            }
+            continue;
+        }
         if special || depth > 0 {
             summary.lines[index].class = LineClass::Body;
             depth = (depth + salvage::block_delta(line)).max(0);
@@ -425,7 +491,20 @@ fn summarise<'a>(
                         Some("className")
                     }
                     "tags" if value.is_empty() || valid_identifier(second) => Some("tags"),
-                    "service" if value.is_empty() || valid_identifier(second) => Some("service"),
+                    "service"
+                        if value.is_empty()
+                            || valid_identifier(second)
+                            || value.starts_with('{') =>
+                    {
+                        Some("service")
+                    }
+                    "package"
+                        if value.is_empty()
+                            || valid_identifier(second)
+                            || value.starts_with('{') =>
+                    {
+                        Some("package")
+                    }
                     "implements" if value.is_empty() || valid_identifier(second) => {
                         Some("implements")
                     }
@@ -447,6 +526,20 @@ fn summarise<'a>(
                         "use" => summary.uses = name_list(value),
                         _ => {}
                     }
+                    if key == "service" || key == "package" {
+                        for name in block_value_names(value) {
+                            if key == "service" {
+                                summary.service_names.insert(name);
+                            } else {
+                                summary.package_names.insert(name);
+                            }
+                        }
+                        if value.contains('{') && !value.contains('}') {
+                            header_block = Some(key);
+                            // The opening line is a name position too.
+                            summary.lines[index].header_block = Some(key);
+                        }
+                    }
                     continue;
                 }
                 headers_open = false;
@@ -464,6 +557,7 @@ fn summarise<'a>(
                     | "name"
                     | "tags"
                     | "service"
+                    | "package"
                     | "implements"
                     | "pooled"
             ) || (matches!(first, "dynamic" | "tracked")
@@ -635,6 +729,8 @@ struct World<'a> {
     me: Summary<'a>,
     others: Vec<Summary<'a>>,
     plugins: &'a PluginSet,
+    /// The aliases of mint-packages.json, or an empty list without one.
+    packages: &'a [PackageAlias],
 }
 
 impl World<'_> {
@@ -716,6 +812,71 @@ impl World<'_> {
         self.plugins.annotation(annotation).is_some()
     }
 
+    /// Roblox services this class may declare: those of its side.
+    fn fitting_services(&self) -> Vec<&'static str> {
+        services()
+            .iter()
+            .filter(|(_, server, client)| on_side(self.me.side, *server, *client))
+            .map(|(name, _, _)| name.as_str())
+            .collect()
+    }
+
+    /// Aliases of mint-packages.json this class may declare: every one on
+    /// a server class, the shared ones otherwise (MINT1606). The engine
+    /// never reads the file; the caller passed the aliases in.
+    fn fitting_packages(&self) -> Vec<&PackageAlias> {
+        self.packages
+            .iter()
+            .filter(|alias| !alias.server || self.me.side == Side::Server)
+            .collect()
+    }
+
+    /// The service or package names this class may still declare, given the
+    /// names already on the line (`known`): those that fit the side and the
+    /// class has not declared elsewhere in the file. `None` when one of the
+    /// names on the line does not fit at all.
+    fn name_items(&self, kind: &str, known: &[String]) -> Option<Vec<Item>> {
+        if kind == "service" {
+            let fitting = self.fitting_services();
+            return known
+                .iter()
+                .all(|name| fitting.contains(&name.as_str()))
+                .then(|| {
+                    fitting
+                        .into_iter()
+                        .filter(|name| {
+                            !known.iter().any(|listed| listed == name)
+                                && !self.me.service_names.contains(*name)
+                        })
+                        .map(|name| item(name, ItemKind::Service, "Roblox service"))
+                        .collect()
+                });
+        }
+        let fitting = self.fitting_packages();
+        known
+            .iter()
+            .all(|name| fitting.iter().any(|alias| alias.alias == *name))
+            .then(|| {
+                fitting
+                    .into_iter()
+                    .filter(|alias| {
+                        !known.contains(&alias.alias)
+                            && !self.me.package_names.contains(&alias.alias)
+                    })
+                    .map(|alias| {
+                        item(
+                            &alias.alias,
+                            ItemKind::Package,
+                            format!(
+                                "package ({})",
+                                if alias.server { "server" } else { "shared" }
+                            ),
+                        )
+                    })
+                    .collect()
+            })
+    }
+
     // --- targets -----------------------------------------------------------
 
     fn extends_targets(&self) -> Vec<Item> {
@@ -759,7 +920,7 @@ impl World<'_> {
             && !self.referenced_elsewhere();
         let allowed = |keys: &[&str]| me.keys.iter().all(|key| keys.contains(key));
         if plain_members
-            && allowed(&["className", "service", "implements"])
+            && allowed(&["className", "service", "package", "implements"])
             && me.annotations.iter().all(|name| name == "replicated")
         {
             items.push(item("System", ItemKind::Class, "a singleton module"));
@@ -1452,6 +1613,12 @@ impl World<'_> {
         if !me.keys.contains("service") {
             push("service", "Roblox services this class uses");
         }
+        if !me.keys.contains("package") {
+            push(
+                "package",
+                "packages this class uses (from mint-packages.json)",
+            );
+        }
         if !me.keys.contains("tags") && me.kind != FileKind::System {
             push("tags", "static tags of every instance");
         }
@@ -1580,6 +1747,7 @@ fn value_start(before: &str, glued: bool) -> bool {
                 | "use"
                 | "implements"
                 | "service"
+                | "package"
                 | "tags"
                 | "tracked"
                 | "dynamic"
@@ -1667,7 +1835,11 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
         return None;
     }
     let before: String = chars[..cursor - word_length].iter().collect();
-    let glued = before.chars().last().is_some_and(|ch| !ch.is_whitespace());
+    let glued = before.chars().last().is_some_and(|ch| {
+        // A comma and a `{` leave the position open for the next name of a
+        // list, so they do not glue.
+        !ch.is_whitespace() && ch != ',' && ch != '{'
+    });
     let before = before.trim();
 
     // The file without the line being typed: what the cursor's line is
@@ -1712,6 +1884,7 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
             .map(|file| summarise(file.text, file.stem, request.default_side, request.plugins))
             .collect(),
         plugins: request.plugins,
+        packages: request.packages,
     };
     let answer = |items: Vec<Item>| Some(Answer { start, items });
 
@@ -1751,6 +1924,43 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
             return None;
         }
         return answer(items);
+    }
+
+    // The names of a list as far as it is written: `A, B,` means the
+    // complete names A and B. An empty string means an empty list; a
+    // string without a trailing comma means the list is not finished.
+    let listed = |rest: &str| -> Option<Vec<String>> {
+        if rest.is_empty() {
+            return Some(vec![]);
+        }
+        let inner = rest.strip_suffix(',')?;
+        let names: Vec<&str> = inner.split(',').map(str::trim).collect();
+        names
+            .iter()
+            .all(|name| valid_identifier(name))
+            .then(|| names.into_iter().map(str::to_owned).collect())
+    };
+
+    // A line in a `service { ... }` or `package { ... }` block: a
+    // comma-separated list of names, and nothing else. The line the cursor
+    // is on may itself open a block, which the lines above cannot say.
+    let opening = ["service", "package"].into_iter().find(|kind| {
+        before
+            .strip_prefix(kind)
+            .is_some_and(|rest| rest.trim_start().starts_with('{'))
+    });
+    if let Some(kind) = state.header_block.or(opening) {
+        if !header_ok {
+            return None;
+        }
+        let written = before
+            .strip_prefix(kind)
+            .map(str::trim)
+            .map_or(before, |rest| {
+                rest.strip_prefix('{').map_or(rest, str::trim)
+            });
+        let known = listed(written)?;
+        return answer(world.name_items(kind, &known)?);
     }
 
     // `@name`
@@ -1808,18 +2018,6 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
         Some((first, rest)) => (first, rest.trim()),
         None => (before, ""),
     };
-    let listed = |rest: &str| -> Option<Vec<String>> {
-        // `A, B,` so far: every name complete, the last followed by a comma.
-        if rest.is_empty() {
-            return Some(vec![]);
-        }
-        let inner = rest.strip_suffix(',')?;
-        let names: Vec<&str> = inner.split(',').map(str::trim).collect();
-        names
-            .iter()
-            .all(|name| valid_identifier(name))
-            .then(|| names.into_iter().map(str::to_owned).collect())
-    };
     if state.pending.is_empty() && header_ok {
         match first {
             "extends" if rest.is_empty() => return answer(world.extends_targets()),
@@ -1859,24 +2057,17 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
                 }
                 return answer(world.implements_targets(&known));
             }
-            "service" if !world.me.keys.contains("service") => {
+            // Several service and package declarations in one class are
+            // legal; the names already declared (here or on another line,
+            // this line's own names being charged to `known`) are not
+            // offered again.
+            "service" => {
                 let known = listed(rest)?;
-                let side = world.me.side;
-                let fitting: Vec<&str> = services()
-                    .iter()
-                    .filter(|(_, server, client)| on_side(side, *server, *client))
-                    .map(|(name, _, _)| name.as_str())
-                    .collect();
-                if !known.iter().all(|name| fitting.contains(&name.as_str())) {
-                    return None;
-                }
-                return answer(
-                    fitting
-                        .into_iter()
-                        .filter(|name| !known.iter().any(|listed| listed == name))
-                        .map(|name| item(name, ItemKind::Service, "Roblox service"))
-                        .collect(),
-                );
+                return answer(world.name_items("service", &known)?);
+            }
+            "package" => {
+                let known = listed(rest)?;
+                return answer(world.name_items("package", &known)?);
             }
             _ => {}
         }
@@ -1950,6 +2141,14 @@ mod tests {
     use super::*;
 
     fn labels(text: &str, files: &[(&str, &str)]) -> Option<Vec<String>> {
+        labels_with(text, files, &[])
+    }
+
+    fn labels_with(
+        text: &str,
+        files: &[(&str, &str)],
+        packages: &[PackageAlias],
+    ) -> Option<Vec<String>> {
         // `|` marks the cursor.
         let at = text.find('|').expect("a cursor");
         let clean = format!("{}{}", &text[..at], &text[at + 1..]);
@@ -1969,8 +2168,23 @@ mod tests {
             default_side: Some(Side::Shared),
             files: &files,
             plugins: &plugins,
+            packages,
         })
         .map(|answer| answer.items.into_iter().map(|item| item.label).collect())
+    }
+
+    fn shared(alias: &str) -> PackageAlias {
+        PackageAlias {
+            alias: alias.to_owned(),
+            server: false,
+        }
+    }
+
+    fn server_only(alias: &str) -> PackageAlias {
+        PackageAlias {
+            alias: alias.to_owned(),
+            server: true,
+        }
     }
 
     #[test]
@@ -1979,6 +2193,7 @@ mod tests {
         for expected in [
             "className",
             "service",
+            "package",
             "tags",
             "enum",
             "struct",
@@ -2112,6 +2327,10 @@ mod tests {
             "enum\nstruct\ninterface\n",
             "on \non\toverride func\tprivate  static\t reactive ",
             "service A,,B, \nuse ,\nimplements , ,\n",
+            "service {\n    Players,\n    \n}\n",
+            "package {\n    Promise,\n}\n",
+            "package { Promise,\n    Signal,\n}\nclassName P\n",
+            "service {|}\npackage { A }\n",
             "className P\nfunc F()\n    match\n    match x\n    case\nend\n@\n",
             "\u{FEFF}className P\r\nvar a = \"\\\"\n-- \u{2028}\n",
         ];
@@ -2136,12 +2355,201 @@ mod tests {
                         default_side: None,
                         files: &files,
                         plugins: &plugins,
+                        packages: &[],
                     });
                     answered += usize::from(answer.is_some());
                 }
             }
         }
         assert!(answered > 0, "some of these positions have a known context");
+    }
+
+    #[test]
+    fn packages_offer_the_aliases_of_the_mapping_file() {
+        let packages = [
+            shared("Promise"),
+            shared("Signal"),
+            server_only("ServerOnly"),
+        ];
+        // A shared class: the shared aliases only.
+        assert_eq!(
+            labels_with("className Probe\npackage |\n", &[], &packages).unwrap(),
+            ["Promise", "Signal"]
+        );
+        // A server class: the server realm aliases too.
+        assert_eq!(
+            labels_with("@server\nclassName Probe\npackage |\n", &[], &packages).unwrap(),
+            ["Promise", "Signal", "ServerOnly"]
+        );
+        // After a comma, the aliases not listed are offered.
+        assert_eq!(
+            labels_with("className Probe\npackage Promise, |\n", &[], &packages).unwrap(),
+            ["Signal"]
+        );
+        // After a comma directly, without a space: the same.
+        assert_eq!(
+            labels_with("className Probe\npackage Promise,|\n", &[], &packages).unwrap(),
+            ["Signal"]
+        );
+        // A name that does not fit: the line is not one this module continues.
+        assert_eq!(
+            labels_with("className Probe\npackage ServerOnly, |\n", &[], &packages),
+            None
+        );
+        // Several package declarations in one class are legal; a name
+        // declared on another line is not offered again.
+        assert_eq!(
+            labels_with(
+                "className Probe\npackage Promise\npackage |\n",
+                &[],
+                &packages
+            )
+            .unwrap(),
+            ["Signal"]
+        );
+        // A complete name with no comma: nothing may follow it.
+        assert_eq!(
+            labels_with("className Probe\npackage Promise |\n", &[], &packages),
+            None
+        );
+        // No mapping file: the context is known, and nothing is offered.
+        assert_eq!(
+            labels_with("className Probe\npackage |\n", &[], &[]),
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn blocks_offer_the_names_of_their_kind() {
+        let packages = [
+            shared("Promise"),
+            shared("Signal"),
+            server_only("ServerOnly"),
+        ];
+        // Every line of a block is a name position: the first line, a
+        // blank line, a line after a comma.
+        let found = labels_with("className Probe\nservice {\n    |\n}\n", &[], &[]).unwrap();
+        assert!(found.contains(&"RunService".to_owned()), "{found:?}");
+        assert!(found.contains(&"Players".to_owned()), "{found:?}");
+        assert!(
+            !found.contains(&"ServerStorage".to_owned()),
+            "a shared class: {found:?}"
+        );
+        let found = labels_with(
+            "className Probe\nservice {\n    RunService,\n    |\n}\n",
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert!(!found.contains(&"RunService".to_owned()), "{found:?}");
+        assert!(found.contains(&"Players".to_owned()), "{found:?}");
+        // A name declared in an earlier block of the same file is not
+        // offered again.
+        let found = labels_with(
+            "className Probe\nservice {\n    Players,\n}\nservice {\n    |\n}\n",
+            &[],
+            &[],
+        )
+        .unwrap();
+        assert!(!found.contains(&"Players".to_owned()), "{found:?}");
+        // A service block never offers aliases; a package block never
+        // offers services; no header keyword stands in a block.
+        let found = labels_with("className Probe\npackage {\n    |\n}\n", &[], &packages).unwrap();
+        assert_eq!(found, ["Promise", "Signal"]);
+        let found = labels_with("className Probe\nservice {\n    |\n}\n", &[], &packages).unwrap();
+        assert!(
+            found
+                .iter()
+                .all(|name| !["Promise", "Signal", "className", "package"].contains(&name.as_str())),
+            "{found:?}"
+        );
+        // Aliases declared on another line, or in an earlier block, are
+        // not offered again.
+        let found = labels_with(
+            "className Probe\npackage Promise\npackage {\n    |\n}\n",
+            &[],
+            &packages,
+        )
+        .unwrap();
+        assert_eq!(found, ["Signal"]);
+        let found = labels_with(
+            "className Probe\npackage {\n    Promise,\n}\npackage {\n    |\n}\n",
+            &[],
+            &packages,
+        )
+        .unwrap();
+        assert_eq!(found, ["Signal"]);
+        // After a comma, directly and with a space.
+        let found = labels_with(
+            "className Probe\npackage {\n    Promise,|\n}\n",
+            &[],
+            &packages,
+        )
+        .unwrap();
+        assert_eq!(found, ["Signal"]);
+        // A complete name with no comma: nothing may follow it.
+        assert_eq!(
+            labels_with(
+                "className Probe\npackage {\n    Promise |\n}\n",
+                &[],
+                &packages
+            ),
+            None
+        );
+        // A blank line is a name position even after a name that does
+        // not fit: whatever the other lines say, this line takes the rest.
+        assert_eq!(
+            labels_with(
+                "className Probe\npackage {\n    Morpork,\n    |\n}\n",
+                &[],
+                &packages
+            )
+            .unwrap(),
+            ["Promise", "Signal"]
+        );
+        // A name that does not fit on this line: it is not continued.
+        assert_eq!(
+            labels_with(
+                "className Probe\npackage {\n    Morpork, |\n}\n",
+                &[],
+                &packages
+            ),
+            None
+        );
+        // The opening line carries names too.
+        let found = labels_with("className Probe\nservice { RunService, |\n}\n", &[], &[]).unwrap();
+        assert!(!found.contains(&"RunService".to_owned()), "{found:?}");
+        assert!(found.contains(&"Players".to_owned()), "{found:?}");
+        let found =
+            labels_with("className Probe\npackage { Promise, |\n}\n", &[], &packages).unwrap();
+        assert_eq!(found, ["Signal"]);
+        // The closer line is not a name position.
+        assert_eq!(
+            labels_with("className Probe\nservice {\n    Players,\n}|\n", &[], &[]),
+            None
+        );
+        // A server class may name the server realm inside a block.
+        let found = labels_with(
+            "@server\nclassName Probe\npackage {\n    |\n}\n",
+            &[],
+            &packages,
+        )
+        .unwrap();
+        assert_eq!(found, ["Promise", "Signal", "ServerOnly"]);
+        // No mapping file: the context is known, and nothing is offered.
+        assert_eq!(
+            labels_with("className Probe\npackage {\n    |\n}\n", &[], &[]),
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn blocks_offer_only_the_sides_services() {
+        let found =
+            labels_with("@server\nclassName Probe\nservice {\n    |\n}\n", &[], &[]).unwrap();
+        assert!(found.contains(&"ServerStorage".to_owned()), "{found:?}");
+        let found = labels_with("className Probe\nservice {\n    |\n}\n", &[], &[]).unwrap();
+        assert!(!found.contains(&"ServerStorage".to_owned()), "{found:?}");
     }
 
     #[test]

@@ -40,25 +40,45 @@ import tomllib
 import warnings
 from pathlib import Path
 
+try:
+    import mint_bin
+except ImportError:
+    # The setup-hints check runs a bare copy of this file (`-I -S`) without the
+    # repository's scripts/; the binding check exits first in that world, so a
+    # missing mint_bin must not mask the binding hint.
+    mint_bin = None
+
 ROOT = Path(__file__).resolve().parent.parent
 GRAMMAR = ROOT / "tree-sitter-mint"
 ZED = ROOT / "zed"
 LANGUAGE_DIR = ZED / "languages" / "mint"
 sys.path.insert(0, str(ROOT / "tools" / "python"))
 
+# The binding is imported lazily in effect: a missing binding is not an
+# import-time failure, so library imports (mint_missing, find_mint — D187)
+# work without it. `main()` refuses every command but local-grammar and
+# remote-grammar with the setup hint and exit 2, as before.
+TREE_SITTER_MISSING_HINT = (
+    "The Python binding of Tree-sitter is missing. Run: bash scripts/setup-zed-tools.sh\n"
+    "(it installs the binding into tools/python with pip; where Python comes without pip,\n"
+    "install pip first: `sudo pacman -S python-pip` on Arch and CachyOS,\n"
+    "`sudo apt install python3-pip` on Debian and Ubuntu)."
+)
 try:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         from tree_sitter import Language, Parser, Query, QueryCursor
+    TREE_SITTER_MISSING = False
 except ImportError:
-    if len(sys.argv) == 2 and sys.argv[1] in ("local-grammar", "remote-grammar"):
-        # These two rewrite one line of zed/extension.toml and parse nothing.
-        Language = Parser = Query = QueryCursor = None
-    else:
-        print("The Python binding of Tree-sitter is missing. Run: bash scripts/setup-zed-tools.sh\n"
-              "(it installs the binding into tools/python with pip; where Python comes without pip,\n"
-              "install pip first: `sudo pacman -S python-pip` on Arch and CachyOS,\n"
-              "`sudo apt install python3-pip` on Debian and Ubuntu).", file=sys.stderr)
+    # Only the two install commands do not need the binding (they rewrite one
+    # line of zed/extension.toml and parse nothing).
+    Language = Parser = Query = QueryCursor = None
+    TREE_SITTER_MISSING = True
+
+
+def binding_required() -> None:
+    if TREE_SITTER_MISSING:
+        print(TREE_SITTER_MISSING_HINT, file=sys.stderr)
         sys.exit(2)
 
 # The generated parser is ABI 14 (D142). Zed's builder compiles
@@ -265,22 +285,24 @@ def check_differential() -> str:
 
 
 def find_mint() -> str | None:
-    candidates = [os.environ.get("MINT_BIN"), shutil.which("mint")]
-    target = os.environ.get("CARGO_TARGET_DIR")
-    if target:
-        candidates.append(str(Path(target) / "debug" / "mint"))
-    candidates.append(str(ROOT / "target" / "debug" / "mint"))
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return candidate
-    return None
+    """The workspace binary, or None (never a `mint` found on PATH; D187)."""
+    if mint_bin is None:
+        # Without the binding, callers skip the mint-dependent checks entirely.
+        return None
+    return mint_bin.find_mint()
+
+
+def mint_missing() -> str:
+    if mint_bin is None:
+        return "no mint binary (scripts/mint_bin.py is not importable)"
+    return mint_bin.explain_missing()
 
 
 def check_compiler() -> str:
     """The compiler accepts exactly the files the differential check claims it does."""
     mint = find_mint()
     if not mint:
-        return "SKIPPED: no mint binary (set MINT_BIN or build it); the file list was not compared with the compiler"
+        return f"SKIPPED: {mint_missing()}; the file list was not compared with the compiler"
     accepted, failures = 0, []
     for path in mint_files():
         name = path.relative_to(ROOT).as_posix()
@@ -1382,7 +1404,7 @@ def check_sitting_trace() -> str:
         if settings.read_text(encoding="utf-8") != "{}\n":
             raise Failure("a settings file the script did not write was changed")
     if not mint:
-        return "SKIPPED: no mint binary (set MINT_BIN or build it); the settings `trace on` writes were not tried on the server"
+        return f"SKIPPED: {mint_missing()}; the settings `trace on` writes were not tried on the server"
     return (f"`zed-sitting.py trace on` sets lsp.{servers[0]}.initialization_options.trace in the project's Zed settings; "
             "`mint lsp` started with those options wrote its trace and logged the options and the trace file at start; "
             "`prepare` keeps the trace on; `trace off` removes the file; a settings file the script did not write is left alone")
@@ -1433,7 +1455,7 @@ def check_sitting_state() -> str:
     script = ROOT / "scripts" / "zed-sitting.py"
     mint = find_mint()
     if not mint:
-        return "SKIPPED: no mint binary (set MINT_BIN or build it)"
+        return f"SKIPPED: {mint_missing()}"
     with tempfile.TemporaryDirectory(prefix="mint-zed-state-") as scratch:
         scratch = Path(scratch).resolve()
         sitting = scratch / "sitting-project"
@@ -1613,6 +1635,12 @@ COMMANDS = {"update-corpus": update_corpus, "set-rev": set_rev, "generate": gene
 
 
 def main(argv: list[str]) -> int:
+    if not (len(argv) == 1 and argv[0] in ("local-grammar", "remote-grammar")):
+        # The setup-hints contract: without the binding, every command exits
+        # 2 and names the setup script — never a traceback, never a PATH
+        # fallback. `mint_missing()` needs no binding and is used by the
+        # gate's stale-PATH-mint self-test.
+        binding_required()
     if argv and argv[0] == "tree":
         source = Path(argv[1]).read_bytes()
         root = parse(source).root_node

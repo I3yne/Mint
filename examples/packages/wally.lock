@@ -1,0 +1,13 @@
+# Hand-written example; not produced by `wally install`.
+# The checksums are placeholders (all zeros).
+[[package]]
+name = "evaera/promise"
+version = "2.0.1"
+realm = "shared"
+checksum = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[[package]]
+name = "example/fastspawn"
+version = "1.2.0"
+realm = "server"
+checksum = "0000000000000000000000000000000000000000000000000000000000000000"

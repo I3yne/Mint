@@ -35,7 +35,8 @@ fn kind(kind: ItemKind) -> u8 {
         // them apart from the keywords in the menu.
         ItemKind::ClassAnnotation | ItemKind::MemberAnnotation => PROPERTY,
         ItemKind::Class | ItemKind::Service => CLASS,
-        ItemKind::Component => MODULE,
+        // A package is a module the generated `require` loads.
+        ItemKind::Component | ItemKind::Package => MODULE,
         ItemKind::Interface => INTERFACE,
         ItemKind::Event | ItemKind::Signal => EVENT,
         ItemKind::Method => METHOD,
@@ -182,6 +183,24 @@ impl Server {
         // A plugin that does not load is a diagnostic of the check; here its
         // annotations are simply not offered.
         let plugins = PluginSet::load(&at.root, &config.plugins).unwrap_or_default();
+        // The aliases of the mapping file, for `package` lines. A file that
+        // does not load is a diagnostic of the check; here the completion
+        // simply has no aliases to offer.
+        let aliases: Vec<mint_core::complete::PackageAlias> =
+            mint_core::packages::Mapping::load(&at.root)
+                .ok()
+                .flatten()
+                .map(|mapping| {
+                    mapping
+                        .entries
+                        .into_values()
+                        .map(|entry| mint_core::complete::PackageAlias {
+                            alias: entry.alias,
+                            server: entry.realm == mint_core::packages::Realm::Server,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
         let others = self.other_files(at, &config.src);
         let stems: Vec<String> = others.iter().map(|(path, _)| stem(path)).collect();
         let files: Vec<File<'_>> = others
@@ -198,6 +217,7 @@ impl Server {
             default_side: config.default_side,
             files: &files,
             plugins: &plugins,
+            packages: &aliases,
         };
         if want == Want::Signature {
             return (Vec::new(), probe::probe_in_call(&request));

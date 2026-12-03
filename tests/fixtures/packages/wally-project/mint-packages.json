@@ -1,0 +1,21 @@
+{
+  "FastSpawn": {
+    "$path": "ServerPackages/FastSpawn.lua",
+    "from": "FastSpawn",
+    "realm": "server",
+    "source": "wally"
+  },
+  "Promise": {
+    "$path": "Packages/Promise.lua",
+    "from": "Promise",
+    "realm": "shared",
+    "source": "wally"
+  },
+  "TestHelper": {
+    "$path": "DevPackages/TestHelper.lua",
+    "dev": true,
+    "from": "TestHelper",
+    "realm": "shared",
+    "source": "wally"
+  }
+}

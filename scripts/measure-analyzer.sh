@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp "$ROOT/examples/basic/"{mint.config,default.project.json,.luaurc} "$tmp/"
 mkdir "$tmp/src"

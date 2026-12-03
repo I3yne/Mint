@@ -364,7 +364,7 @@
     "certainty": "definite",
     "reason": "Decided by the project's files and settings alone (mint.config, the Rojo project file, the files on disk). There is nothing to guess.",
     "applicability": "maybe_incorrect",
-    "fix": "Map shared, server, and client output paths in the configured Rojo project.",
+    "fix": "Map the output paths in the configured Rojo project. If the unmapped file is under a package folder (Packages, ServerPackages, DevPackages, ManualPackages), the help line prints the exact JSON snippet for that folder. `mint packages sync` offers to write the mapping for Packages and ManualPackages only; for the other folders the snippet is read-only help.",
     "example": "project = missing.project.json"
   },
   {
@@ -1120,6 +1120,93 @@
     "applicability": "maybe_incorrect",
     "fix": "Use @bind with one replicated class on an unpooled client Object; _init takes no parameters and target is reserved.",
     "example": "@client\n@bind(Enemy)\nclassName EnemyView"
+  },
+  {
+    "code": "MINT1601",
+    "title": "Invalid mapping file",
+    "explanation": "mint-packages.json could not be read: invalid JSON, a duplicate alias, an unknown key, a value of the wrong type, or an alias that is not a valid identifier.",
+    "certainty": "definite",
+    "reason": "Decided by the project's files and settings alone (mint-packages.json). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
+    "fix": "Correct mint-packages.json; the message names the problem and, where possible, the line.",
+    "example": "{\"Promise\": \"Packages/Promise.lua\"}"
+  },
+  {
+    "code": "MINT1602",
+    "title": "Mapped path does not exist",
+    "explanation": "The `$path` of an entry in mint-packages.json does not exist on disk.",
+    "certainty": "probable",
+    "reason": "The file names a path that is not there; Mint cannot see whether the package manager has installed it yet, or the path was edited.",
+    "applicability": "none",
+    "causes": [
+      "the package manager has not installed it yet (for Wally, run `wally install`)",
+      "the $path in mint-packages.json was edited, or the package was moved or renamed",
+      "the entry names a realm folder the Rojo project does not map"
+    ],
+    "example": "{\"Promise\": {\"$path\": \"Packages/Promise.lua\", \"source\": \"wally\", \"from\": \"Promise\"}}"
+  },
+  {
+    "code": "MINT1603",
+    "title": "Package alias is a Roblox service name",
+    "explanation": "An alias in mint-packages.json is also the name of a Roblox service, so a generated class could not tell the two apart.",
+    "certainty": "definite",
+    "reason": "Decided by the file the developer owns and the Roblox service data Mint embeds. There is nothing to guess.",
+    "applicability": "maybe_incorrect",
+    "fix": "Rename the alias in mint-packages.json to a name that is not a Roblox service.",
+    "example": "{\"Players\": {\"$path\": \"Packages/Players.lua\", \"source\": \"manual\"}}"
+  },
+  {
+    "code": "MINT1604",
+    "title": "Package alias is a class name",
+    "explanation": "An alias in mint-packages.json is also the class name of a .mint class, so a generated class could not tell the two apart.",
+    "certainty": "definite",
+    "reason": "Decided by the file the developer owns and the classes in the project. There is nothing to guess.",
+    "applicability": "maybe_incorrect",
+    "fix": "Rename the alias in mint-packages.json or the class, so the two do not share a name.",
+    "example": "{\"Score\": {\"$path\": \"Packages/Score.lua\", \"source\": \"manual\"}}"
+  },
+  {
+    "code": "MINT1605",
+    "title": "Declared package is not in the mapping file",
+    "explanation": "A `.mint` class declares a package (with `package`) that mint-packages.json does not define, and the build has no other source for the generated require.",
+    "certainty": "definite",
+    "reason": "Decided by the class declaration and the file the developer owns (mint-packages.json, the project's only package source). There is nothing to guess.",
+    "applicability": "maybe_incorrect",
+    "fix": "Add the alias to mint-packages.json, or run `mint packages sync` if it comes from Wally so Mint writes the entry.",
+    "example": "package Zoneplus"
+  },
+  {
+    "code": "MINT1606",
+    "title": "Server-realm package used from client or shared code",
+    "explanation": "mint-packages.json marks the package with realm 'server', so only server code may use it.",
+    "certainty": "definite",
+    "reason": "Decided by the realm key in the file the developer owns and the side this class declares. There is nothing to guess.",
+    "applicability": "maybe_incorrect",
+    "fix": "Use a shared package, or move this class to the server side.",
+    "example": "package FastSpawn"
+  },
+  {
+    "code": "MINT1607",
+    "title": "wally.toml could not be read",
+    "explanation": "wally.toml is not a manifest Mint's reader understands: a parse error, or a TOML construct outside its documented scope (the dependency tables, plus [package] name, version, registry and realm, and [place], which is accepted and ignored).",
+    "certainty": "definite",
+    "reason": "Decided by the file the developer owns. There is nothing to guess.",
+    "applicability": "maybe_incorrect",
+    "fix": "Fix the reported problem in wally.toml; the message names the line.",
+    "example": "[server_stuff]"
+  },
+  {
+    "code": "MINT1608",
+    "title": "Manual package points inside a Wally-managed folder",
+    "explanation": "A `manual` entry in mint-packages.json has a `$path` whose first component is `Packages/`, `ServerPackages/` or `DevPackages/` — the folders `wally install` deletes and recreates on every run, so the file the entry names may be lost. If the project has no wally.toml, the risk applies only if Wally is ever run there.",
+    "certainty": "possible",
+    "reason": "Decided by the file the developer owns and the verified Wally install behaviour (it removes and recreates those folders); Mint cannot see whether or when `wally install` runs.",
+    "applicability": "none",
+    "causes": [
+      "`wally install` deletes and recreates the folder's contents when it runs, so the file the $path names may be lost",
+      "the project never runs Wally (there is no wally.toml), so the package is fine as it is"
+    ],
+    "example": "{\"Greeter\": {\"$path\": \"Packages/Greeter.lua\", \"source\": \"manual\"}}"
   },
   {
     "code": "MINT2001",

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -R "$ROOT/tests/fixtures/lifecycle/." "$tmp/"
-mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 "$mint" build "$tmp" >/dev/null
 cp "$ROOT/runtime/"{Scheduler,Services}.luau "$tmp/out/shared/Mint/"
 rojo sourcemap "$tmp/default.project.json" -o "$tmp/map.json" >/dev/null

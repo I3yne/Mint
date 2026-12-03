@@ -5,7 +5,11 @@ mod doctor;
 mod explain;
 mod lints;
 mod lsp;
+mod packages;
+mod rojo_edit;
 mod scaffold;
+mod setup;
+mod tools;
 mod watch;
 use mint_core::{build, config::Side, skeleton};
 use std::{env, path::Path, process::ExitCode};
@@ -186,7 +190,23 @@ fn run_help(args: &[String]) -> std::result::Result<(), CliError> {
             }
             None => Err(CliError::from(cli::unknown_command(name))),
         },
-        [_, extra, ..] => Err(help_error(format!(
+        // Two-word commands have their own table entries (`packages sync`);
+        // the joined name is looked up as-is. A known command followed by a
+        // stray word is still an "unexpected argument" error, not an unknown
+        // command.
+        [first, second] => match cli::spec(&format!("{first} {second}")) {
+            Some(spec) => {
+                print!("{}", cli::command_help(spec));
+                Ok(())
+            }
+            None if cli::spec(first).is_some() => Err(help_error(format!(
+                "unexpected argument `{second}` for `mint help`"
+            ))),
+            None => Err(CliError::from(cli::unknown_command(&format!(
+                "{first} {second}"
+            )))),
+        },
+        [_, _, extra, ..] => Err(help_error(format!(
             "unexpected argument `{extra}` for `mint help`"
         ))),
     }
@@ -211,6 +231,20 @@ fn run() -> std::result::Result<(), CliError> {
                 return Ok(());
             }
             "help" => return run_help(&args[1..]),
+            // `mint packages sync` is a two-word command of its own table
+            // entry; `mint packages` is the list. The word `sync` after
+            // `packages` is the subcommand; a project directory literally
+            // named `sync` is reachable as `mint packages ./sync`.
+            "packages" if args.get(1).map(String::as_str) == Some("sync") => {
+                match cli::spec("packages sync") {
+                    Some(spec) => (spec, &args[2..]),
+                    None => return Err(CliError::usage()),
+                }
+            }
+            "packages" => match cli::spec("packages") {
+                Some(spec) => (spec, &args[1..]),
+                None => return Err(CliError::usage()),
+            },
             _ => match cli::spec(first) {
                 Some(spec) => (spec, &args[1..]),
                 None => return Err(CliError::from(cli::unknown_command(first))),
@@ -229,8 +263,37 @@ fn run() -> std::result::Result<(), CliError> {
     };
     match spec.name {
         "init" => {
+            use std::io::IsTerminal;
             let root = parsed.positional(0).unwrap_or(".");
-            scaffold::init(Path::new(root)).map_err(Into::into)
+            // `--manual-packages` without an explicit manager is a usage
+            // error, rejected before anything is created (D195).
+            if parsed.has_flag("--manual-packages") && parsed.flag_value("--packages").is_none() {
+                return Err(CliError::from(cli::command_error(
+                    spec,
+                    "option `--manual-packages` requires `--packages` (none or wally)",
+                )));
+            }
+            let flags = scaffold::InitFlags {
+                packages: parsed.flag_value("--packages").map(str::to_owned),
+                manual_packages: parsed.has_flag("--manual-packages"),
+                no_prompt: parsed.has_flag("--no-prompt"),
+            };
+            // D195: a terminal is both streams; anything else takes the
+            // non-interactive path (byte-for-byte with no flags).
+            let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+            let mut input = std::io::stdin().lock();
+            let mut out = std::io::stdout().lock();
+            let mut err = std::io::stderr().lock();
+            scaffold::init_with_flags(
+                Path::new(root),
+                &flags,
+                interactive && !flags.no_prompt,
+                &mut input,
+                &mut out,
+                &mut err,
+                "wally",
+            )
+            .map_err(Into::into)
         }
         "check" => {
             let root = parsed.positional(0).unwrap_or(".");
@@ -247,6 +310,16 @@ fn run() -> std::result::Result<(), CliError> {
         "doctor" => {
             let root = parsed.positional(0).unwrap_or(".");
             doctor::run(Path::new(root)).map_err(Into::into)
+        }
+        "setup" => {
+            let json = parsed.flag_value("--message-format") == Some("json");
+            setup::run(json).map_err(|message| {
+                if message.is_empty() {
+                    CliError::diagnostic(message)
+                } else {
+                    message.into()
+                }
+            })
         }
         "build" => {
             let root = parsed.positional(0).unwrap_or(".");
@@ -272,6 +345,31 @@ fn run() -> std::result::Result<(), CliError> {
             let root = parsed.positional(0).unwrap_or(".");
             let json_format = parsed.flag_value("--message-format") == Some("json");
             lints::run(Path::new(root), json_format).map_err(CliError::diagnostic)
+        }
+        "packages" => {
+            let root = parsed.positional(0).unwrap_or(".");
+            packages::run_list(Path::new(root)).map_err(|message| {
+                if message.is_empty() {
+                    CliError::diagnostic(message)
+                } else {
+                    message.into()
+                }
+            })
+        }
+        "packages sync" => {
+            let root = parsed.positional(0).unwrap_or(".");
+            let check_only = parsed.has_flag("--check");
+            let remove_stale = parsed.has_flag("--remove-stale");
+            let no_install = parsed.has_flag("--no-install");
+            packages::run_sync(Path::new(root), check_only, remove_stale, no_install).map_err(
+                |message| {
+                    if message.is_empty() {
+                        CliError::diagnostic(message)
+                    } else {
+                        message.into()
+                    }
+                },
+            )
         }
         "lsp" => match lsp::run() {
             0 => Ok(()),

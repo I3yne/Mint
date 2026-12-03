@@ -15,6 +15,7 @@ pub(super) fn emit_basic_with_types(
     class: &ParsedClass,
     imports: &[Import<'_>],
     inferred_services: &[&str],
+    packages: &[Import<'_>],
     signal_require: Option<&str>,
     maid_require: Option<&str>,
     reactive_systems: &[ReactiveSystem<'_>],
@@ -173,6 +174,7 @@ pub(super) fn emit_basic_with_types(
         }
     }
     locals.extend(services.iter().cloned());
+    locals.extend(packages.iter().map(|package| package.name.to_owned()));
     let context = ResolveContext {
         static_fields: &fields,
         static_methods: &methods,
@@ -720,6 +722,10 @@ pub(super) fn emit_basic_with_types(
         .iter()
         .map(|service| format!("local {service} = game:GetService(\"{service}\"); "))
         .collect::<String>();
+    let package_prologue = packages
+        .iter()
+        .map(|package| format!("local {} = {}; ", package.name, package.require))
+        .collect::<String>();
     let signal_prologue = signal_require
         .map(|require| format!("local __mint_Signal = {require}; "))
         .unwrap_or_default();
@@ -745,7 +751,7 @@ pub(super) fn emit_basic_with_types(
         format!("local __mint_Rep = {require}; {debug_setup}__mint_Rep.describe({}, {:?}, {{ {fields} }}, {}); {name}.__repId = {}; {name}.__mint_repmark = __mint_Rep.mark({name}); ", replicated.id, replicated.qualified_name, replicated.rate, replicated.id)
     }).unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{import_prologue}{signal_prologue}{maid_prologue}local {name} = {{}} :: any; {alias_prologue}{signal_init}{maid_init}{forwards}{replication_prologue}"
+        "{service_prologue}{package_prologue}{import_prologue}{signal_prologue}{maid_prologue}local {name} = {{}} :: any; {alias_prologue}{signal_init}{maid_init}{forwards}{replication_prologue}"
     );
     out.insert_str(insert, &prologue);
     mapping.splice(insert..insert, std::iter::repeat_n(insert, prologue.len()));
@@ -908,6 +914,7 @@ fn emit_basic(
         class,
         imports,
         inferred_services,
+        &[],
         signal_require,
         maid_require,
         reactive_systems,

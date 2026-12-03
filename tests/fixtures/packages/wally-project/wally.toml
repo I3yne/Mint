@@ -1,0 +1,18 @@
+# Hand-made fixture, written from the Wally README (fetched 2026-11-30) and
+# the manifest source (UpliftGames/wally, ref main, src/manifest.rs).
+# example/fastspawn and example/testhelper are fictional packages invented
+# for this fixture; evaera/promise is the README's own example.
+[package]
+name = "example/mint-packages-fixture"
+version = "0.1.0"
+registry = "https://github.com/upliftgames/wally-index"
+realm = "shared"
+
+[dependencies]
+Promise = "evaera/promise@2.0.1"
+
+[server-dependencies]
+FastSpawn = "example/fastspawn@1.2.0"
+
+[dev-dependencies]
+TestHelper = "example/testhelper@0.3.0"

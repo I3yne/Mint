@@ -45,6 +45,7 @@ Start a file with `--!strict`. Mint has no type checker of its own; luau-lsp che
 | `className Name` (or `name Name`) | The class name. Without it, the file name is used. |
 | `extends Parent` | One parent class. `extends System` and `extends Component` are special, see below. |
 | `service Players, RunService` | Roblox services the file uses by name. |
+| `package Greeter` | Packages the file uses by name. Entries live in `mint-packages.json`; `mint packages` lists them and `mint packages sync` writes entries from Wally's manifest. |
 | `tags A, B` | Static tags of every object of the class. |
 | `dynamic tags` | Allows `AddTag` and `RemoveTag` at run time. |
 | `tracked tags A, B` | Makes the objects with these tags available through `Mint.getTagged`. |
@@ -53,7 +54,26 @@ Start a file with `--!strict`. Mint has no type checker of its own; luau-lsp che
 | `implements Damageable` | The class fulfils an [interface](#interfaces). |
 | `has inventory := Inventory.new()` | An [owned field](#owned-fields). |
 
-Headers come before the first member.
+Headers come before the first member. `service` and `package` also take a block form: names separated by commas inside braces, one per line is the documented style, a trailing comma is allowed and the block may be empty (it declares nothing):
+
+```mint fragment id=header-block
+service {
+    Players,
+    RunService,
+}
+
+func Ping()
+end
+```
+
+The same form works for `package`. The block is not compiled here: the snippet project has no `mint-packages.json`, so a declared package would not resolve.
+
+```mint no-check reason="the snippet project has no mint-packages.json, so a declared package would not resolve"
+package {
+    Greeter,
+    Promise,
+}
+```
 
 ## Sides
 

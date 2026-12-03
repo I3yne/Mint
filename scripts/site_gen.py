@@ -227,7 +227,11 @@ def cli_facts() -> dict:
     overview = run([mint, "--help"])
     if overview.returncode != 0:
         raise Stop(f"`mint --help` exited with {overview.returncode}: {overview.stderr[:200]}")
-    names = re.findall(r"^  ([a-z][a-z-]*)(?:\s|$)", overview.stdout, re.M)
+    # Command names are one or two lowercase-hyphenated words (`packages sync`
+    # is a subcommand with its own table entry); the overview pads the name
+    # column, so the name is what precedes the run of two or more spaces the
+    # summary is separated by, or the flags-free usage bracket.
+    names = re.findall(r"^  ([a-z][a-z-]*(?: [a-z][a-z-]*)?)(?=:?\s|$)", overview.stdout, re.M)
     if not names:
         raise Stop(f"`mint --help` listed no commands: {overview.stdout[:200]}")
     commands = []
@@ -306,7 +310,8 @@ def cli_page(notes: dict) -> str:
     ]
     for command in facts["commands"]:
         name = command["name"]
-        body += [f"## mint {name} {{#{name.lstrip('-')}}}", "", *fence("text", command["usage_block"]), esc(texts["commands"][name]), ""]
+        anchor = name.lstrip('-').replace(' ', '-')
+        body += [f"## mint {name} {{#{anchor}}}", "", *fence("text", command["usage_block"]), esc(texts["commands"][name]), ""]
         flags = texts.get("flags", {}).get(name, {})
         every = command["flags"]
         for flag in every:

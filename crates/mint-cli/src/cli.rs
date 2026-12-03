@@ -64,15 +64,34 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "init",
         group: "Project",
         summary: "create a new project",
-        usage: "mint init [directory]",
+        usage: "mint init [directory] [--packages none|wally] [--manual-packages] [--no-prompt]",
         arguments: &[ArgSpec {
             name: "[directory]",
             description: "where the project is created; default: the current directory",
         }],
-        options: &[],
+        options: &[
+            OptionSpec {
+                flag: "--packages",
+                value: Some("none|wally"),
+                description: "set up the package manager; skips the manager question",
+            },
+            OptionSpec {
+                flag: "--manual-packages",
+                value: None,
+                description: "create and map a ManualPackages folder (hand-made packages); requires --packages",
+            },
+            OptionSpec {
+                flag: "--no-prompt",
+                value: None,
+                description: "ask no questions; unanswered questions take their defaults",
+            },
+        ],
         examples: &[
             "mint init",
             "mint init my-game",
+            "mint init my-game --packages wally",
+            "mint init my-game --packages wally --manual-packages",
+            "mint init --no-prompt",
             "mint init -- --strange-name  # a directory whose name starts with `-`",
         ],
         exit_codes: &[
@@ -98,6 +117,28 @@ pub const COMMANDS: &[CommandSpec] = &[
                 2,
                 "wrong usage, or a tool is missing or a different version than pinned",
             ),
+            (3, INTERNAL),
+        ],
+    },
+    CommandSpec {
+        name: "setup",
+        group: "Project",
+        summary: "check the tools Mint needs, read-only",
+        usage: "mint setup [--message-format human|json]",
+        arguments: &[],
+        options: &[OptionSpec {
+            flag: "--message-format",
+            value: Some("human|json"),
+            description: "the output format; default: human",
+        }],
+        examples: &["mint setup", "mint setup --message-format json"],
+        exit_codes: &[
+            (0, "every required tool was found"),
+            (
+                1,
+                "a required tool is missing or unusable (the findings code)",
+            ),
+            (2, USAGE),
             (3, INTERNAL),
         ],
     },
@@ -185,6 +226,66 @@ pub const COMMANDS: &[CommandSpec] = &[
             (
                 1,
                 "findings were reported (errors, or warnings with --deny-warnings)",
+            ),
+            (2, USAGE),
+            (3, INTERNAL),
+        ],
+    },
+    CommandSpec {
+        name: "packages",
+        group: "Project",
+        summary: "list the packages in mint-packages.json",
+        usage: "mint packages [project-directory]",
+        arguments: &[ArgSpec {
+            name: "[project-directory]",
+            description: "the project root; default: the current directory",
+        }],
+        options: &[],
+        examples: &["mint packages", "mint packages my-game"],
+        exit_codes: &[
+            (0, "the mapping file is valid, or absent (nothing to list)"),
+            (1, "the mapping file has problems; they were printed"),
+            (2, USAGE),
+            (3, INTERNAL),
+        ],
+    },
+    CommandSpec {
+        name: "packages sync",
+        group: "Project",
+        summary: "write mint-packages.json from the manager",
+        usage: "mint packages sync [project-directory] [--check] [--remove-stale] [--no-install]",
+        arguments: &[ArgSpec {
+            name: "[project-directory]",
+            description: "the project root; default: the current directory",
+        }],
+        options: &[
+            OptionSpec {
+                flag: "--check",
+                value: None,
+                description: "print what would change; write nothing; exit 1 if behind",
+            },
+            OptionSpec {
+                flag: "--remove-stale",
+                value: None,
+                description: "remove entries whose source dependency is gone",
+            },
+            OptionSpec {
+                flag: "--no-install",
+                value: None,
+                description: "skip the final `wally install` (the default is to run it)",
+            },
+        ],
+        examples: &[
+            "mint packages sync",
+            "mint packages sync --check",
+            "mint packages sync --remove-stale",
+            "mint packages sync --no-install",
+        ],
+        exit_codes: &[
+            (0, "the mapping file is up to date (or was updated)"),
+            (
+                1,
+                "the file is behind (--check), has problems, or holds a conflict",
             ),
             (2, USAGE),
             (3, INTERNAL),

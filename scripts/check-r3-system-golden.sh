@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 cd "$(dirname "$0")/.."
 ROOT=$PWD
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target}
@@ -8,7 +9,7 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -R tests/fixtures/r3-system-golden/. "$tmp/"
 cargo build -q -j1 -p mint-cli
 for mode in debug release; do
-  "$CARGO_TARGET_DIR/debug/mint" build "$tmp" --target lune --mode "$mode" >/dev/null
+  "$mint" build "$tmp" --target lune --mode "$mode" >/dev/null
   while IFS= read -r -d '' expected; do
     rel=${expected#"$tmp/golden/$mode/"}
     cmp "$expected" "$tmp/out/$rel"
@@ -20,7 +21,7 @@ for mode in debug release; do
     unexpected=$(printf '%s\n' "$diagnostics" | grep -vE '/Mint/vendor/SignalPlus.luau( .*|):(69|73|97|107)\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:|/Mint/vendor/Trove.luau( .*|):489\.[0-9]+(-[0-9]+\.[0-9]+)?: TypeError:' || true)
     if [[ -n "$unexpected" || ( "$status" -ne 0 && -z "$diagnostics" ) ]]; then cat "$tmp/analyze" >&2; exit 1; fi
   done
-  python3 - "$CARGO_TARGET_DIR/debug/mint" "$tmp" <<'PY'
+  python3 - "$mint" "$tmp" <<'PY'
 from pathlib import Path
 import subprocess, sys
 mint, root = sys.argv[1], Path(sys.argv[2])

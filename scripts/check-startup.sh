@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check-env.sh"
 set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cp -R "$ROOT/tests/fixtures/startup/." "$tmp/"
@@ -11,7 +12,6 @@ p = Path(sys.argv[1]); root = Path(sys.argv[2])
 s = p.read_text().replace('analyzer = tools/luau-lsp', 'analyzer = ' + __import__('shutil').which('luau-lsp')).replace('definitions = spikes/analyze/globalTypes.d.luau', 'definitions = ' + str(root / 'spikes/analyze/globalTypes.d.luau'))
 p.write_text(s)
 PY
-mint="${CARGO_TARGET_DIR:-$ROOT/target}/debug/mint"
 "$mint" check "$tmp" > "$tmp/check" 2>&1 || { cat "$tmp/check" >&2; exit 1; }
 python3 - "$mint" "$tmp" <<'PY_MAP'
 from pathlib import Path

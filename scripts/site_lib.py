@@ -10,10 +10,10 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+import mint_bin
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
@@ -133,22 +133,12 @@ def rel(path: Path) -> str:
 
 
 def find_mint() -> str:
-    """The compiler under test: `MINT`, the build directory, or PATH."""
-    candidates = []
-    if os.environ.get("MINT"):
-        candidates.append(os.environ["MINT"])
-    target = os.environ.get("CARGO_TARGET_DIR")
-    exe = "mint.exe" if os.name == "nt" else "mint"
-    if target:
-        candidates.append(str(Path(target) / "debug" / exe))
-    candidates.append(str(ROOT / "target" / "debug" / exe))
-    for candidate in candidates:
-        if Path(candidate).is_file():
-            return candidate
-    found = shutil.which("mint")
-    if found:
-        return found
-    raise SystemExit("site: cannot find `mint`. Run `cargo build -p mint-cli`, or set MINT=<path>.")
+    """The compiler under test: `MINT`, else the binary this tree builds.
+
+    Never a `mint` found on PATH (D187): the snippets are checked with this
+    tree's compiler, not with whatever happens to be installed.
+    """
+    return mint_bin.require_mint()
 
 
 def run(cmd: list[str], cwd: Path | None = None, env: dict | None = None, timeout: int = 300) -> subprocess.CompletedProcess:

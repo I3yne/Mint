@@ -6,6 +6,8 @@ cd "$ROOT"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$ROOT/target}
 export CARGO_BUILD_JOBS=2
 command -v cargo >/dev/null || { echo 'Run scripts/setup-tools.sh first.' >&2; exit 2; }
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mint-bin.sh"
+bash scripts/check-mint-bin.sh
 printf '\n== Toolchain ==\n'; rustc --version; cargo --version
 if [[ -f .cargo/config.toml ]]; then echo 'WARNING: .cargo/config.toml is present; dependencies come from the sandbox Git-source vendor tree, not crates.io (D003). Delete .cargo/ for the normal crates.io path.' >&2; fi
 echo 'Sandbox fallback tool versions are owner-approved; pinned versions are a local owner verification.'
@@ -34,6 +36,10 @@ cargo test -j2 -p mint-cli --test lsp_hints_real -- --ignored
 cargo test -j2 -p mint-cli --test type_strict_real -- --ignored
 # Round 10: a project of the real `mint init` under the real luau-lsp (D176, D177).
 cargo test -j2 -p mint-cli --test check_fresh_real -- --ignored
+# The owner's item-1 regression: a fresh project with a Wally-style Packages
+# tree, `mint packages sync` having run, must report the unmapped realm folder
+# with the exact snippet (and pass once the mapping exists). Needs real rojo.
+cargo test -j2 -p mint-cli --test packages_rojo_mapping -- --ignored
 after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 [[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }
 bash scripts/check-slice.sh
@@ -64,10 +70,9 @@ bash scripts/check-startup.sh
 bash scripts/check-tags.sh
 bash scripts/check-data.sh
 # check-builtins-runtime runs the complete runtime harness, including the facade
-# test that reads generated combat output. Build before its first invocation, not
-# just before the later standalone runtime run (fresh checkouts have no out/).
-cargo build -q -j2 --bin mint
-"$CARGO_TARGET_DIR/debug/mint" build examples/combat --mode debug >/dev/null
+# test that reads generated combat output. The `mint` binary was built by
+# scripts/mint-bin.sh at the top of this gate (fresh checkouts included).
+"$mint" build examples/combat --mode debug >/dev/null
 bash scripts/check-builtins-runtime.sh
 bash scripts/check-builtins-e2e.sh
 bash scripts/check-pool.sh

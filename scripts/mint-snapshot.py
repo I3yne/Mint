@@ -25,6 +25,8 @@ import shutil
 import subprocess
 import sys
 
+import mint_bin
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "tests" / "snapshot" / "manifest.json"
 SKIP_DIRS = {"out", ".mint", "target", "node_modules", ".git", "vendor", ".scratch"}
@@ -117,10 +119,9 @@ def main():
     parser.add_argument("command", choices=["write", "check"])
     parser.add_argument("--mint", default=os.environ.get("MINT"))
     args = parser.parse_args()
-    mint = args.mint
+    mint = args.mint or mint_bin.find_mint("MINT")
     if not mint:
-        candidate = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug" / "mint"
-        mint = str(candidate if candidate.exists() else "mint")
+        raise SystemExit(mint_bin.explain_missing("MINT"))
     projects = find_projects()
     print(f"projects: {len(projects)}")
     builds = build_snapshot(mint, projects)
