@@ -253,7 +253,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "packages sync",
         group: "Project",
         summary: "write mint-packages.json from the manager",
-        usage: "mint packages sync [project-directory] [--check] [--remove-stale]",
+        usage: "mint packages sync [project-directory] [--check] [--remove-stale] [--no-install]",
         arguments: &[ArgSpec {
             name: "[project-directory]",
             description: "the project root; default: the current directory",
@@ -269,11 +269,17 @@ pub const COMMANDS: &[CommandSpec] = &[
                 value: None,
                 description: "remove entries whose source dependency is gone",
             },
+            OptionSpec {
+                flag: "--no-install",
+                value: None,
+                description: "skip the final `wally install` (the default is to run it)",
+            },
         ],
         examples: &[
             "mint packages sync",
             "mint packages sync --check",
             "mint packages sync --remove-stale",
+            "mint packages sync --no-install",
         ],
         exit_codes: &[
             (0, "the mapping file is up to date (or was updated)"),

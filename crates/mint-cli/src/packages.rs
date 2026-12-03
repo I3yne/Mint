@@ -1,7 +1,8 @@
 //! `mint packages` — list the packages in `mint-packages.json` (read-only),
 //! and `mint packages sync` — write that file from the detected package
-//! manager(s). Round 13, M4 (plan §2.10; decisions in docs/DECISIONS.md
-//! D185).
+//! manager(s), then run `wally install` LAST so the packages on disk match
+//! the manifest they were just written from. Round 13, M4 (plan §2.10;
+//! decisions in docs/DECISIONS.md D185, D196).
 //!
 //! Exit codes (inside the D180 table): `0` success or absent file; `1` the
 //! project has findings (the mapping file or a manifest failed to read as
@@ -105,6 +106,168 @@ fn mapping_from_text(root: &Path, text: Option<&str>) -> Result<Option<Mapping>,
     }
 }
 
+/// Whether `wally install` should run after the sync (D196, owner's
+/// Round 13 item C): only when a `wally.toml` exists, the shared
+/// `tools::detect` finds a working `wally`, `--check` was not passed
+/// (nothing may be written or started then), and `--no-install` was not
+/// passed.
+fn wally_install_decision(
+    wally_toml: bool,
+    wally_found: bool,
+    check_only: bool,
+    no_install: bool,
+) -> bool {
+    wally_toml && wally_found && !check_only && !no_install
+}
+
+/// `wally install`, run LAST — after everything else the sync does, so the
+/// packages on disk match the manifest mint-packages.json was just written
+/// from. Live output (the install's lines are echoed as they arrive);
+/// stdin is NOT inherited (the install cannot read from the user);
+/// Ctrl-C reaches the child through the shared process group. On failure
+/// this is warning-only: a note names the exit status and replays the
+/// install's full output; the sync's exit code is unchanged.
+fn run_wally_install(root: &Path, check_only: bool, no_install: bool) {
+    if check_only || no_install {
+        return;
+    }
+    let wally_toml = root.join("wally.toml").is_file();
+    let Some(detection) = wally_detection() else {
+        // Unreachable: `wally` is in TOOLS. Skip rather than panic.
+        return;
+    };
+    if !wally_install_decision(
+        wally_toml,
+        matches!(detection.status, crate::tools::Status::Found),
+        check_only,
+        no_install,
+    ) {
+        // wally.toml exists but no working wally is on PATH: say so once.
+        if wally_toml {
+            println!(
+                "note: `wally install` was not run (the `wally` tool was not found on PATH or did not answer `--version`; see `mint setup`). Run it by hand once it is available."
+            );
+        }
+        return;
+    }
+    let program = detection
+        .path
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("wally"));
+    match run_wally_install_process(root, &program) {
+        Ok(()) => {}
+        Err((detail, lines)) => {
+            eprintln!(
+                "warning: `wally install` failed ({detail}); mint-packages.json is unaffected (the sync only reads wally.toml), but the packages on disk may be missing or stale. Run `wally install` by hand to try again. Its full output:"
+            );
+            for line in &lines {
+                eprintln!("{line}");
+            }
+            if lines.is_empty() {
+                eprintln!("(wally printed nothing)");
+            }
+        }
+    }
+}
+
+fn wally_detection() -> Option<crate::tools::Detection> {
+    let spec = crate::tools::TOOLS
+        .iter()
+        .find(|tool| tool.name == "wally")?;
+    Some(crate::tools::detect(spec))
+}
+
+/// Spawns `wally install` with piped standard output and error, echoed
+/// line-wise to this process's streams as they arrive and captured for the
+/// failure replay. stdin is `null`. Returns the exit status and the
+/// captured lines on failure.
+fn run_wally_install_process(root: &Path, program: &Path) -> Result<(), (String, Vec<String>)> {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    use std::sync::{Arc, Mutex};
+
+    let mut child = Command::new(program)
+        .arg("install")
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            (
+                format!("could not start `wally install`: {error}"),
+                Vec::new(),
+            )
+        })?;
+
+    let captured: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut threads = Vec::new();
+    for (stream, echo_to_stderr) in [
+        (
+            child
+                .stdout
+                .take()
+                .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+            false,
+        ),
+        (
+            child
+                .stderr
+                .take()
+                .map(|s| Box::new(s) as Box<dyn std::io::Read + Send>),
+            true,
+        ),
+    ] {
+        let Some(stream) = stream else { continue };
+        let captured = Arc::clone(&captured);
+        threads.push(std::thread::spawn(move || {
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        let line = line.trim_end_matches(['\n', '\r']).to_owned();
+                        if echo_to_stderr {
+                            eprintln!("{line}");
+                        } else {
+                            println!("{line}");
+                        }
+                        captured
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .push(line);
+                    }
+                    Err(_) => break,
+                }
+            }
+        }));
+    }
+    let status = child.wait().map_err(|error| {
+        (
+            format!("could not wait for `wally install`: {error}"),
+            Vec::new(),
+        )
+    })?;
+    for thread in threads {
+        let _ = thread.join();
+    }
+
+    if status.success() {
+        return Ok(());
+    }
+    let detail = match status.code() {
+        Some(code) => format!("exit code {code}"),
+        None => "terminated by a signal".to_owned(),
+    };
+    let lines = captured
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clone();
+    Err((detail, lines))
+}
+
 fn source_note(entry: &mint_core::packages::PackageEntry) -> String {
     let source = match &entry.source {
         mint_core::packages::EntrySource::Manual => "manual".to_owned(),
@@ -206,12 +369,9 @@ pub fn run_list(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `mint packages sync [--check] [--remove-stale]`: the only command that
-/// writes `mint-packages.json` (D183). It never writes anything else, and
-/// writes atomically (temp file in the same directory, then a rename).
-/// `mint packages sync` never runs Wally; it only reads `wally.toml`. When the
-/// `wally` tool is absent, say so once and point at `mint setup` — the sync
-/// itself is unaffected, and no other tool is probed here.
+/// When the `wally` tool is absent and no manifest was detected, say so once
+/// and point at `mint setup`. (With a `wally.toml` present, the note about
+/// the skipped `wally install` is printed by `run_wally_install` instead.)
 fn note_wally_missing() {
     let spec = crate::tools::TOOLS.iter().find(|tool| tool.name == "wally");
     if let Some(spec) = spec
@@ -273,8 +433,38 @@ fn offer_rojo_mapping(
     let _ = crate::rojo_edit::offer(root, manual_entries, input, out, err);
 }
 
-pub fn run_sync(root: &Path, check_only: bool, remove_stale: bool) -> Result<(), String> {
+/// `mint packages sync [--check] [--remove-stale] [--no-install]`: the only
+/// command that writes `mint-packages.json` (D183). It never writes anything
+/// else, and writes atomically (temp file in the same directory, then a
+/// rename). The sync itself only reads `wally.toml`; when everything else it
+/// does is done and the sync succeeded, `wally install` is run LAST so the
+/// packages on disk match the manifest the mapping was just written from
+/// (D196) — never after a failed sync, never under
+/// `--check` (nothing may be written or started then), never with
+/// `--no-install`, never without a `wally.toml`, and never without a working
+/// `wally` (the shared `tools::detect`). A failure of the install is a
+/// warning with the install's full output, never a different exit code.
+pub fn run_sync(
+    root: &Path,
+    check_only: bool,
+    remove_stale: bool,
+    no_install: bool,
+) -> Result<(), String> {
+    // A wrong directory (or no Mint project there) is a usage error before
+    // anything is started.
     let root = project_root(root)?;
+    let result = run_sync_inner(&root, check_only, remove_stale);
+    // LAST, and only when the sync itself succeeded (the same rule the Rojo
+    // mapping offer follows): on a failed sync nothing is started behind the
+    // user's back. The conditions inside `run_wally_install` narrow further.
+    if result.is_ok() {
+        run_wally_install(&root, check_only, no_install);
+    }
+    result
+}
+
+fn run_sync_inner(root: &Path, check_only: bool, remove_stale: bool) -> Result<(), String> {
+    let root = root.to_path_buf();
     let text = read_mapping_text(&root)?;
     let original_existed = text.is_some();
     let existing = mapping_from_text(&root, text.as_deref())?;
@@ -485,6 +675,24 @@ mod tests {
             &mut err,
         );
         (out, err)
+    }
+
+    #[test]
+    fn wally_install_decision_matrix() {
+        // Every combination: manifest × tool × the two flags.
+        for wally_toml in [true, false] {
+            for found in [true, false] {
+                for check_only in [true, false] {
+                    for no_install in [true, false] {
+                        assert_eq!(
+                            wally_install_decision(wally_toml, found, check_only, no_install),
+                            wally_toml && found && !check_only && !no_install,
+                            "{wally_toml} {found} {check_only} {no_install}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

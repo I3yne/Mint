@@ -144,6 +144,7 @@ fn two_word_sync_help_is_the_sync_help_every_way_in() {
         assert!(stdout.contains("Usage: mint packages sync"), "{stdout}");
         assert!(stdout.contains("--check"), "{stdout}");
         assert!(stdout.contains("--remove-stale"), "{stdout}");
+        assert!(stdout.contains("--no-install"), "{stdout}");
     }
     assert_eq!(
         text(&via_help.stdout),
@@ -746,5 +747,168 @@ fn sync_is_non_interactive_and_never_prompts() {
     for stream in [&stdout, &stderr] {
         assert!(!stream.contains("Write these changes?"), "{stream}");
         assert!(!stream.contains("Map '"), "{stream}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Round 13 item C: `mint packages sync` runs `wally install` LAST (D196).
+// The fixtures here create a fake `wally` in a private directory and put
+// exactly that directory on PATH — the tests never see a real wally and
+// never touch the network. Unix-only (the fake is a shell script).
+#[cfg(unix)]
+mod wally_install {
+    use super::*;
+
+    fn mint_with_env(args: &[&str], cwd: &Path, envs: &[(&str, &str)]) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_mint"));
+        command.args(args).current_dir(cwd).env("NO_COLOR", "1");
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        command.output().expect("run mint")
+    }
+
+    fn fake_wally(root: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = root.join("fake-bin");
+        fs::create_dir_all(&bin).expect("fake bin dir");
+        let script = bin.join("wally");
+        fs::write(
+            &script,
+            "#!/bin/sh\n             if [ \"$1\" = \"--version\" ]; then echo 'wally 0.3.2'; exit 0; fi\n             if [ \"$1\" = \"install\" ]; then\n             \techo \"fake-wally install ran in $PWD\" >> \"$WALLY_MARKER\"\n             \tif [ -f mint-packages.json ]; then echo 'mapping-existed: yes' >> \"$WALLY_MARKER\"; else echo 'mapping-existed: no' >> \"$WALLY_MARKER\"; fi\n             \techo 'Installing 1 packages (fake)'\n             \techo 'fake-wally stderr line' >&2\n             \texit \"${WALLY_EXIT:-0}\"\n             fi\n             exit 2\n",
+        )
+        .expect("fake wally");
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod fake wally");
+        bin
+    }
+
+    fn marker(project: &Project) -> PathBuf {
+        project.dir.path().join("wally-marker.txt")
+    }
+
+    #[test]
+    fn sync_runs_wally_install_last_and_the_mapping_already_exists() {
+        let project = Project::new("install-last").wally(PROMISE_DEP, "", "");
+        let fake = fake_wally(project.dir.path());
+        let marker = marker(&project);
+        let output = mint_with_env(
+            &["packages", "sync"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8 fake bin")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+            ],
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        let log = text(&fs::read(&marker).unwrap_or_default());
+        assert!(
+            log.contains("fake-wally install ran in"),
+            "the install must run: {log}"
+        );
+        assert!(
+            log.contains("mapping-existed: yes"),
+            "mint-packages.json must exist before `wally install` runs (LAST): {log}"
+        );
+        assert!(
+            log.contains(project.dir.path().to_str().expect("utf8 project")),
+            "the install must run in the project: {log}"
+        );
+        let stdout = text(&output.stdout);
+        assert!(stdout.contains("mint-packages.json written"), "{stdout}");
+        assert!(stdout.contains("Installing 1 packages (fake)"), "{stdout}");
+        // stdin is not inherited; the live stderr line streams through.
+        assert!(text(&output.stderr).contains("fake-wally stderr line"));
+    }
+
+    #[test]
+    fn a_failing_install_is_a_warning_with_the_full_output_and_exit_0() {
+        let project = Project::new("install-fails").wally(PROMISE_DEP, "", "");
+        let fake = fake_wally(project.dir.path());
+        let marker = marker(&project);
+        let output = mint_with_env(
+            &["packages", "sync"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8 fake bin")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+                ("WALLY_EXIT", "3"),
+            ],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "a failing install must not change the exit code: {}",
+            text(&output.stderr)
+        );
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains("warning"), "{stderr}");
+        assert!(stderr.contains("exit code 3"), "{stderr}");
+        // The full detail list: every line the install printed is replayed.
+        assert!(stderr.contains("Installing 1 packages (fake)"), "{stderr}");
+        assert!(stderr.contains("fake-wally stderr line"), "{stderr}");
+        // The sync itself still wrote the mapping.
+        assert!(project.exists("mint-packages.json"));
+        let stdout = text(&output.stdout);
+        assert!(stdout.contains("mint-packages.json written"), "{stdout}");
+    }
+
+    #[test]
+    fn check_never_runs_the_install() {
+        let project = Project::new("install-check").wally(PROMISE_DEP, "", "");
+        let fake = fake_wally(project.dir.path());
+        let marker = marker(&project);
+        let output = mint_with_env(
+            &["packages", "sync", "--check"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8 fake bin")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+            ],
+        );
+        // Behind (no mapping file yet): findings exit, and no install ran.
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output.stdout));
+        assert!(!marker.exists(), "--check must not run `wally install`");
+    }
+
+    #[test]
+    fn no_install_flag_skips_the_install() {
+        let project = Project::new("install-off").wally(PROMISE_DEP, "", "");
+        let fake = fake_wally(project.dir.path());
+        let marker = marker(&project);
+        let output = mint_with_env(
+            &["packages", "sync", "--no-install"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8 fake bin")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+            ],
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert!(!marker.exists(), "--no-install must skip `wally install`");
+        assert!(project.exists("mint-packages.json"));
+    }
+
+    #[test]
+    fn a_missing_wally_is_a_note_and_never_breaks_the_sync() {
+        let project = Project::new("install-missing").wally(PROMISE_DEP, "", "");
+        let empty = project.dir.path().join("empty-bin");
+        fs::create_dir_all(&empty).expect("empty bin dir");
+        let output = mint_with_env(
+            &["packages", "sync"],
+            project.dir.path(),
+            &[("PATH", empty.to_str().expect("utf8 empty bin"))],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "a missing wally must not change the exit code: {}",
+            text(&output.stderr)
+        );
+        assert!(
+            text(&output.stdout).contains("`wally install` was not run"),
+            "{}",
+            text(&output.stdout)
+        );
+        assert!(project.exists("mint-packages.json"));
     }
 }

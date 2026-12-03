@@ -360,13 +360,16 @@ fn run() -> std::result::Result<(), CliError> {
             let root = parsed.positional(0).unwrap_or(".");
             let check_only = parsed.has_flag("--check");
             let remove_stale = parsed.has_flag("--remove-stale");
-            packages::run_sync(Path::new(root), check_only, remove_stale).map_err(|message| {
-                if message.is_empty() {
-                    CliError::diagnostic(message)
-                } else {
-                    message.into()
-                }
-            })
+            let no_install = parsed.has_flag("--no-install");
+            packages::run_sync(Path::new(root), check_only, remove_stale, no_install).map_err(
+                |message| {
+                    if message.is_empty() {
+                        CliError::diagnostic(message)
+                    } else {
+                        message.into()
+                    }
+                },
+            )
         }
         "lsp" => match lsp::run() {
             0 => Ok(()),
