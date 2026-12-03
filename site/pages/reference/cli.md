@@ -129,7 +129,7 @@ At a terminal, after a successful sync, when there is something to map (at least
 |---|---|
 | `--check` | Prints what the sync would do and writes nothing; exits with `1` when the mapping file is behind the manifest. |
 | `--remove-stale` | Removes entries whose source dependency is gone from the manifest. Without it, stale entries are kept and reported. Removal only happens when a manifest was detected; without one, nothing is removed. |
-| `--no-install` | Skips the `wally install` that otherwise runs last, after a successful sync. Use it when the packages on disk are managed by something else (CI without network, a mirrored registry). `--check` always skips it too. |
+| `--no-install` | Skips the `wally install` that otherwise runs last, after a successful sync. Use it when the packages on disk are managed by something else (CI without network, a mirrored registry). `--check` always skips it too. Wally deletes and recreates `Packages/`, `ServerPackages/` and `DevPackages/` on every run; without `--no-install`, and without a `--check`, the sync runs the install after a successful sync — at a terminal it asks first when the mapping file holds a manual entry inside one of those folders, and it does not run the install anywhere else in that case. |
 
 ## mint lints {#lints}
 

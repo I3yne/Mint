@@ -2,7 +2,10 @@
 //! and `mint packages sync` — write that file from the detected package
 //! manager(s), then run `wally install` LAST so the packages on disk match
 //! the manifest they were just written from. Round 13, M4 (plan §2.10;
-//! decisions in docs/DECISIONS.md D185, D196).
+//! decisions in docs/DECISIONS.md D185, D196). Before the install runs, the
+//! data-loss guard asks (at a terminal) or refuses (anywhere else) when the
+//! mapping holds a manual entry inside a folder `wally install` deletes and
+//! recreates (the MINT1608 case; Round 14, `docs/DECISIONS.md` D197).
 //!
 //! Exit codes (inside the D180 table): `0` success or absent file; `1` the
 //! project has findings (the mapping file or a manifest failed to read as
@@ -16,8 +19,8 @@
 
 use mint_core::{
     packages::{
-        MAPPING_FILE_NAME, Mapping, SyncAction, desired_from_source, manual_wally_folder_warnings,
-        plan_sync, supported_sources,
+        MAPPING_FILE_NAME, Mapping, SyncAction, desired_from_source, manual_wally_folder_entries,
+        manual_wally_folder_warnings, plan_sync, supported_sources,
     },
     paths::{canonical, display_path},
     sides::is_service,
@@ -120,13 +123,96 @@ fn wally_install_decision(
     wally_toml && wally_found && !check_only && !no_install
 }
 
+/// The manual entries of the freshly written mapping that sit inside a
+/// Wally-managed folder (the MINT1608 case). Reads the file again — the
+/// sync just wrote it, so what the install would see is what is on disk.
+/// `None` means the file could not be re-read; the install is then not
+/// run (better not to run it than to run it not knowing).
+fn dangerous_manual_entries(root: &Path) -> Option<Vec<(String, String)>> {
+    match read_mapping_text(root).and_then(|text| mapping_from_text(root, text.as_deref())) {
+        Ok(Some(mapping)) => Some(manual_wally_folder_entries(&mapping)),
+        Ok(None) => Some(Vec::new()),
+        Err(message) => {
+            // mapping_from_text already printed the diagnostics when the
+            // problem was in the file; a plain read error carries a message.
+            if !message.is_empty() {
+                eprintln!("{message}");
+            }
+            eprintln!(
+                "note: mint-packages.json could not be re-read after the sync, so `wally install` was not run."
+            );
+            None
+        }
+    }
+}
+
+/// Testable core of the guard: the question itself, with the streams as
+/// parameters and the terminals as booleans. Returns `true` to proceed.
+fn wally_install_guard_with(
+    dangerous: &[(String, String)],
+    stdin_is_terminal: bool,
+    stdout_is_terminal: bool,
+    input: &mut impl std::io::BufRead,
+    err: &mut impl std::io::Write,
+) -> bool {
+    if dangerous.is_empty() {
+        return true;
+    }
+    writeln!(
+        err,
+        "warning: mint-packages.json has a manual package inside a folder `wally install` deletes and recreates:"
+    )
+    .unwrap_or(());
+    for (alias, path_value) in dangerous {
+        writeln!(err, "  - {alias}: {path_value}").unwrap_or(());
+    }
+    writeln!(
+        err,
+        "`wally install` deletes and recreates `Packages/`, `ServerPackages/` and `DevPackages/` on every run; running it now would remove those files immediately, and they cannot be recovered. Mint cannot prevent a later manual `wally install` from doing the same."
+    )
+    .unwrap_or(());
+    if !(stdin_is_terminal && stdout_is_terminal) {
+        writeln!(
+            err,
+            "`wally install` was not run (no terminal, so the question cannot be asked). Move the package to ManualPackages/ and update its $path in mint-packages.json, or run `wally install` yourself knowing it will delete and recreate those folders."
+        )
+        .unwrap_or(());
+        return false;
+    }
+    for _ in 0..3 {
+        write!(err, "Run `wally install` anyway? [y/N]: ").unwrap_or(());
+        let _ = err.flush();
+        let mut line = String::new();
+        match input.read_line(&mut line) {
+            Ok(0) | Err(_) => {
+                writeln!(err, "`wally install` was not run.").unwrap_or(());
+                return false;
+            }
+            Ok(_) => match line.trim().to_ascii_lowercase().as_str() {
+                "y" | "yes" => return true,
+                "" | "n" | "no" => {
+                    writeln!(err, "`wally install` was not run.").unwrap_or(());
+                    return false;
+                }
+                _ => writeln!(err, "please answer y or n").unwrap_or(()),
+            },
+        }
+    }
+    writeln!(err, "`wally install` was not run.").unwrap_or(());
+    false
+}
+
 /// `wally install`, run LAST — after everything else the sync does, so the
 /// packages on disk match the manifest mint-packages.json was just written
 /// from. Live output (the install's lines are echoed as they arrive);
 /// stdin is NOT inherited (the install cannot read from the user);
 /// Ctrl-C reaches the child through the shared process group. On failure
 /// this is warning-only: a note names the exit status and replays the
-/// install's full output; the sync's exit code is unchanged.
+/// install's full output; the sync's exit code is unchanged. When the
+/// mapping file has a manual entry inside a folder `wally install`
+/// deletes and recreates, the install is not run silently: at a terminal
+/// the developer is told what would be lost and asked first (default No);
+/// anywhere else the install is not run (the MINT1608 data-loss guard).
 fn run_wally_install(root: &Path, check_only: bool, no_install: bool) {
     if check_only || no_install {
         return;
@@ -149,6 +235,28 @@ fn run_wally_install(root: &Path, check_only: bool, no_install: bool) {
             );
         }
         return;
+    }
+    // The data-loss guard: a manual entry inside a folder Wally deletes and
+    // recreates. Never run the install without asking.
+    use std::io::IsTerminal;
+    let stdin_is_terminal = std::io::stdin().is_terminal();
+    let stdout_is_terminal = std::io::stdout().is_terminal();
+    match dangerous_manual_entries(root) {
+        None => return,
+        Some(dangerous) => {
+            let input = std::io::stdin();
+            let mut locked = input.lock();
+            let mut err = std::io::stderr();
+            if !wally_install_guard_with(
+                &dangerous,
+                stdin_is_terminal,
+                stdout_is_terminal,
+                &mut locked,
+                &mut err,
+            ) {
+                return;
+            }
+        }
     }
     let program = detection
         .path
@@ -675,6 +783,140 @@ mod tests {
             &mut err,
         );
         (out, err)
+    }
+
+    fn drive_guard(
+        dangerous: &[(String, String)],
+        stdin_is_terminal: bool,
+        stdout_is_terminal: bool,
+        script: &str,
+    ) -> (bool, String) {
+        let mut input = BufReader::new(script.as_bytes());
+        let mut err = Vec::new();
+        let proceed = wally_install_guard_with(
+            dangerous,
+            stdin_is_terminal,
+            stdout_is_terminal,
+            &mut input,
+            &mut err,
+        );
+        (proceed, String::from_utf8(err).expect("utf8"))
+    }
+
+    fn dangerous_fixture() -> Vec<(String, String)> {
+        vec![
+            ("Greeter".to_owned(), "Packages/Greeter.lua".to_owned()),
+            ("Server".to_owned(), "ServerPackages/Server.luau".to_owned()),
+        ]
+    }
+
+    #[test]
+    fn guard_empty_list_proceeds_silently() {
+        let (proceed, err) = drive_guard(&[], false, false, "");
+        assert!(proceed);
+        assert!(err.is_empty(), "{err}");
+    }
+
+    #[test]
+    fn guard_non_terminal_skips_and_warns() {
+        let (proceed, err) = drive_guard(&dangerous_fixture(), false, false, "y\n");
+        assert!(!proceed);
+        assert!(err.contains("Packages/Greeter.lua"), "{err}");
+        assert!(err.contains("ServerPackages/Server.luau"), "{err}");
+        assert!(err.contains("deletes and recreates"), "{err}");
+        assert!(
+            err.contains("cannot prevent a later manual `wally install`"),
+            "{err}"
+        );
+        assert!(err.contains("was not run"), "{err}");
+        assert!(err.contains("ManualPackages"), "{err}");
+    }
+
+    #[test]
+    fn guard_stdin_only_terminal_skips() {
+        let (proceed, err) = drive_guard(&dangerous_fixture(), true, false, "y\n");
+        assert!(!proceed);
+        assert!(err.contains("was not run"), "{err}");
+    }
+
+    #[test]
+    fn guard_stdout_only_terminal_skips() {
+        let (proceed, err) = drive_guard(&dangerous_fixture(), false, true, "y\n");
+        assert!(!proceed);
+        assert!(err.contains("was not run"), "{err}");
+    }
+
+    #[test]
+    fn guard_interactive_yes_proceeds() {
+        for script in ["y\n", "yes\n", "Y\n", "YES\n"] {
+            let (proceed, err) = drive_guard(&dangerous_fixture(), true, true, script);
+            assert!(proceed, "{script}: {err}");
+        }
+    }
+
+    #[test]
+    fn guard_interactive_no_and_default_skip() {
+        for script in ["n\n", "no\n", "\n", "N\n"] {
+            let (proceed, err) = drive_guard(&dangerous_fixture(), true, true, script);
+            assert!(!proceed, "{script}: {err}");
+            assert!(err.contains("was not run"), "{err}");
+        }
+    }
+
+    #[test]
+    fn guard_interactive_garbage_then_no_skips() {
+        let (proceed, err) = drive_guard(&dangerous_fixture(), true, true, "maybe\nn\n");
+        assert!(!proceed);
+        assert!(err.contains("please answer y or n"), "{err}");
+    }
+
+    #[test]
+    fn guard_interactive_eof_skips() {
+        let (proceed, _err) = drive_guard(&dangerous_fixture(), true, true, "");
+        assert!(!proceed);
+    }
+
+    #[test]
+    fn dangerous_entries_finds_all_three_folders() {
+        // Constructed through the core helper: every Wally-managed folder is
+        // caught, a ManualPackages path is not, a wally-source entry is not.
+        let root = std::env::temp_dir().join(format!(
+            "mint-guard-entries-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for dir in [
+            "Packages",
+            "ServerPackages",
+            "DevPackages",
+            "ManualPackages",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for file in [
+            "Packages/a.lua",
+            "ServerPackages/b.lua",
+            "DevPackages/c.lua",
+            "ManualPackages/d.lua",
+            "Packages/e.lua",
+        ] {
+            std::fs::write(root.join(file), "return nil\n").unwrap();
+        }
+        let text = "{\n  \"A\": {\"$path\": \"Packages/a.lua\", \"source\": \"manual\"},\n  \"B\": {\"$path\": \"ServerPackages/b.lua\", \"source\": \"manual\"},\n  \"C\": {\"$path\": \"DevPackages/c.lua\", \"source\": \"manual\"},\n  \"D\": {\"$path\": \"ManualPackages/d.lua\", \"source\": \"manual\"},\n  \"E\": {\"$path\": \"Packages/e.lua\", \"source\": \"wally\", \"from\": \"e\"}\n}\n";
+        let mapping =
+            Mapping::parse(&root, Path::new("mint-packages.json"), text).expect("mapping parses");
+        let found = manual_wally_folder_entries(&mapping);
+        let aliases: Vec<&str> = found.iter().map(|(alias, _)| alias.as_str()).collect();
+        assert_eq!(aliases, vec!["A", "B", "C"]);
+        assert!(
+            found
+                .iter()
+                .all(|(_, path)| !path.starts_with("ManualPackages"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -344,6 +344,35 @@ pub fn validate_class_clash(
     errors
 }
 
+/// The manual entries of the mapping whose `$path` lives inside a folder
+/// `wally install` deletes and recreates on every run (`Packages/`,
+/// `ServerPackages/`, `DevPackages/`) — the MINT1608 case, as `(alias,
+/// $path)` pairs in mapping order. Wally-source entries are exempt —
+/// `mint packages sync` writes `Packages/<alias>.lua` itself. `mint
+/// packages sync` consults this before it runs `wally install` (the
+/// data-loss guard): if these is non-empty, the install is not run without
+/// an explicit yes at a terminal.
+pub fn manual_wally_folder_entries(mapping: &Mapping) -> Vec<(String, String)> {
+    let mut entries = Vec::new();
+    for (alias, entry) in &mapping.entries {
+        if entry.source != EntrySource::Manual {
+            continue;
+        }
+        let Some(folder) = entry
+            .path
+            .split(['/', '\\'])
+            .find(|part| !part.is_empty() && *part != ".")
+        else {
+            continue;
+        };
+        if !crate::packages::folders::WALLY_MANAGED_DIRS.contains(&folder) {
+            continue;
+        }
+        entries.push((alias.clone(), entry.path.clone()));
+    }
+    entries
+}
+
 /// The MINT1608 warnings (D195): `manual` entries of the mapping whose
 /// `$path` lives inside a folder `wally install` deletes and recreates on
 /// every run (`Packages/`, `ServerPackages/`, `DevPackages/`). A warning,
@@ -360,30 +389,20 @@ pub fn manual_wally_folder_warnings(
 ) -> Vec<Diagnostic> {
     let wally_manifest = root.join("wally.toml").is_file();
     let mut warnings = Vec::new();
-    for (alias, entry) in &mapping.entries {
-        if entry.source != EntrySource::Manual {
-            continue;
-        }
-        let Some(folder) = entry
-            .path
+    for (alias, path_value) in manual_wally_folder_entries(mapping) {
+        let folder = path_value
             .split(['/', '\\'])
             .find(|part| !part.is_empty() && *part != ".")
-        else {
-            continue;
-        };
-        if !crate::packages::folders::WALLY_MANAGED_DIRS.contains(&folder) {
-            continue;
-        }
-        let offset = find_key_offset(text, alias).unwrap_or(0);
+            .unwrap_or("")
+            .to_owned();
+        let offset = find_key_offset(text, &alias).unwrap_or(0);
         let message = if wally_manifest {
             format!(
-                "package '{alias}' is a manual entry whose $path '{}' is inside '{folder}/'; Wally deletes that folder's contents when `wally install` runs, so the package may be lost",
-                entry.path
+                "package '{alias}' is a manual entry whose $path '{path_value}' is inside '{folder}/'; Wally deletes that folder's contents when `wally install` runs, so the package may be lost"
             )
         } else {
             format!(
-                "package '{alias}' is a manual entry whose $path '{}' is inside '{folder}/'; this project has no wally.toml, so the risk applies only if Wally is ever run here",
-                entry.path
+                "package '{alias}' is a manual entry whose $path '{path_value}' is inside '{folder}/'; this project has no wally.toml, so the risk applies only if Wally is ever run here"
             )
         };
         let mut diagnostic = Diagnostic::error(

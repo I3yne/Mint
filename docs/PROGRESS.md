@@ -1,3 +1,33 @@
+# Round 14 — documentation (packages, installer, services, keywords, API reference) plus the data-loss guard
+
+**Branch:** `arena/d6f23b91-mint` (new branch from `main` @ `9322e00`; new PR at the end; do not touch `main`; do not merge — the owner re-runs the gate on their machine and merges with a merge commit).
+**Resume point:** M0 (merge verification + inventory) and M1 (the `mint packages sync` data-loss guard, D197) are done and pushed; the full gate is the record for each. M2–M7 (packages pages, installer/`mint init` pages, services and keyword references, API reference, checks/navigation/verified page, Thai mirrors) are next; see the plan's milestone list and the priority in `docs/MINT_ROUND14_PLAN.md` §5.
+
+Plan: `docs/MINT_ROUND14_PLAN.md` (on `main` @ `9322e00`). Rules: same operating rules as Round 13; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test.
+
+**Known sandbox facts (2026-12-04):** crates.io unreachable (offline Git-source vendor via `MINT_SANDBOX_OFFLINE=1`, rebuilt this round; rust 1.97.0 marked fallback); GitHub/npm/PyPI reachable; Wally, its registry and rojo/luau-lsp/lune **cannot be used for real in this sandbox** (fixtures are hand-made; the owner's checks cover the real tool). The sandbox was reseeded before this round began; `.git/shallow` was the cause of an "unrelated histories" scare — fixed by `git fetch --unshallow origin main`, then the branch was fast-forwarded to `9322e00`.
+
+## Milestones
+
+- [x] **M0 — inventory + merge check** (`2887270`): Round 13 merge confirmed on `origin/main` (two parents), grammar rev `8c1e258f` reachable from `origin/main`, CI on `main` read from real output (merge commit: all five jobs green; plan-only head `9322e00`: four green, the accepted Windows red and only that test). Inventory in `docs/ROUND14_INVENTORY.md` (runtime surface from source: 17 modules, 36 documented symbols, 0 examples at round start; 63 keywords, 0 explained; services void; pages flagged).
+- [x] **M1 — data-loss guard** (`docs/DECISIONS.md` D197): `mint packages sync` does not run `wally install` silently when the mapping holds a manual entry inside a Wally-managed folder; interactive: warn + ask, default No; non-terminal: warn, skip, exit codes unchanged; `--no-install`/`--check` unchanged. Tests: 12 unit + 11 fake-wally end-to-end cases. Help text, CLI reference and `--no-install` flag row regenerated. Full gate green on this tree (see `/tmp/gate-item-m1.log`).
+- [ ] **M2 — packages docs** (concept, Wally guide, ManualPackages guide, packages reference, three warning boxes, `examples/packages` built in the checks)
+- [ ] **M3 — `mint init` and installer pages** (interactive questions, every flag, step-by-step `mint setup`, non-standard-place tools, PATH per shell, instruction drift check)
+- [ ] **M4 — services page + keyword reference** (every keyword explained, harness-checked example, "N of 63")
+- [ ] **M5 — API reference with short examples** (parameters/returns/example per documented symbol; coverage "N of M"; notes incl. DECISIONS limits where they bite)
+- [ ] **M6 — checks + navigation + verified page** (keyword/API drift checks, sidebar/nav/glossary/search, Round 13 owner verification merged into "what is verified")
+- [ ] **M7 — Thai mirrors** of the hand-written pages; generated references stay English
+
+## M1 record (2026-12-04)
+
+The owner's Round 13 verification (recorded in `docs/ROUND14_INPUTS.md`, observation b): the real `wally install` that `mint packages sync` ran deleted a hand-placed package from `Packages/` immediately and unrecoverably. The guard now stands between the mapping and the install:
+
+- `mint-core`: `manual_wally_folder_entries` extracted (shared with the MINT1608 warnings; their behaviour and tests unchanged).
+- `mint-cli` (`packages.rs`): before the install spawns, the guard re-reads the mapping, lists every manual entry whose `$path` is inside `Packages/`, `ServerPackages/` or `DevPackages/`, and: interactive → prints the entries + asks `[y/N]` (default No; only y/yes proceeds); non-terminal → prints the same warning and skips; unreadable re-read → skip with a note. `--no-install`/`--check` never consult it. Exit codes unchanged in every path.
+- Help text of `mint packages sync` (command table) now says the install runs after a successful sync unless `--no-install`, and that Wally deletes and recreates those folders on every run. `site/data/reference.json`'s `--no-install` row and the CLI reference page regenerated from it.
+- `docs/DECISIONS.md` D197 (the full record incl. the re-read choice and the honesty constraints); `docs/ROUND14_INPUTS.md` item (b) marked done.
+- Tests: `cargo test -p mint-cli --test packages_cli` 43/43 green; `cargo test -p mint-cli --bin mint -- packages::tests` 18/18 green; `cargo test -p mint-core --lib packages` 55/55 green; `cargo clippy -j2 --workspace --all-targets -- -D warnings` clean (after fixing one `unused_mut` and one `unused_imports` the first gate run caught in the new code). **Full gate: `bash scripts/check-all.sh` → `All enabled checks passed.` (EXIT=0, `/tmp/gate-item-m1.log`), on the exact tree that follows this commit.**
+
 # Round 13 — package support (Wally first, replaceable) and the read-only tool check (`mint setup`)
 
 **Branch:** `arena/4281b7ae-mint` (new branch from the latest `main`; new PR at the end; do not touch `main`; never merge — the owner re-runs the gate on their machine and merges with a merge commit).

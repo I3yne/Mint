@@ -272,7 +272,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             OptionSpec {
                 flag: "--no-install",
                 value: None,
-                description: "skip the final `wally install` (the default is to run it)",
+                description: "skip the final `wally install` (the default is to run it, after a successful sync; Wally deletes and recreates Packages/, ServerPackages/ and DevPackages/ on every run)",
             },
         ],
         examples: &[

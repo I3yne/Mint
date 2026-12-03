@@ -888,6 +888,155 @@ mod wally_install {
         assert!(project.exists("mint-packages.json"));
     }
 
+    fn dangerous_manual_mapping(alias: &str, path: &str) -> String {
+        format!(
+            "{{\n  \"{alias}\": {{\n    \"$path\": \"{path}\",\n    \"source\": \"manual\"\n  }}\n}}\n"
+        )
+    }
+
+    fn project_with_manual_in(folder: &str) -> Project {
+        // A Wally manifest with no dependencies (so the sync itself is a
+        // no-op, not that it matters here) and a hand-made package inside a
+        // folder `wally install` deletes and recreates — the owner's case
+        // from the Round 13 verification (MINT1608).
+        let project = Project::new("guard").wally("", "", "");
+        project.write(&format!("{folder}/Hand-made.lua"), "return nil\n");
+        project.write(
+            "mint-packages.json",
+            &dangerous_manual_mapping("HandMade", &format!("{folder}/Hand-made.lua")),
+        );
+        project
+    }
+
+    #[test]
+    fn guard_skips_the_install_for_all_three_folders() {
+        for folder in ["Packages", "ServerPackages", "DevPackages"] {
+            let project = project_with_manual_in(folder);
+            let fake = fake_wally(project.dir.path());
+            let marker = marker(&project);
+            let output = mint_with_env(
+                &["packages", "sync"],
+                project.dir.path(),
+                &[
+                    ("PATH", fake.to_str().expect("utf8 fake bin")),
+                    ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+                ],
+            );
+            let stderr = text(&output.stderr);
+            assert_eq!(output.status.code(), Some(0), "{folder}: {stderr}");
+            assert!(
+                !marker.exists(),
+                "{folder}: `wally install` must not run non-interactively: {stderr}"
+            );
+            assert!(
+                stderr.contains("manual package inside a folder"),
+                "{folder}: {stderr}"
+            );
+            assert!(stderr.contains(folder), "{folder}: {stderr}");
+            assert!(
+                stderr.contains("deletes and recreates"),
+                "{folder}: {stderr}"
+            );
+            assert!(stderr.contains("was not run"), "{folder}: {stderr}");
+            assert!(stderr.contains("ManualPackages"), "{folder}: {stderr}");
+            assert!(
+                stderr.contains("cannot prevent a later manual `wally install`"),
+                "{folder}: {stderr}"
+            );
+            // The sync itself still ran and the mapping file is untouched.
+            assert!(project.exists("mint-packages.json"));
+        }
+    }
+
+    #[test]
+    fn guard_does_not_fire_for_wally_source_entries() {
+        // A wally-source entry inside Packages/ is exactly what sync itself
+        // writes; the guard must not touch it.
+        let project = Project::new("guard-wally-source").wally(PROMISE_DEP, "", "");
+        let fake = fake_wally(project.dir.path());
+        let marker = marker(&project);
+        let output = mint_with_env(
+            &["packages", "sync"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8 fake bin")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+            ],
+        );
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert!(marker.exists(), "the install must still run: {stderr}");
+        assert!(!stderr.contains("was not run"), "{stderr}");
+    }
+
+    #[test]
+    fn guard_does_not_fire_for_a_manual_entry_in_manual_packages() {
+        let project = Project::new("guard-manual-packages").wally("", "", "");
+        project.write("ManualPackages/Hand-made.lua", "return nil\n");
+        project.write(
+            "mint-packages.json",
+            &dangerous_manual_mapping("HandMade", "ManualPackages/Hand-made.lua"),
+        );
+        let fake = fake_wally(project.dir.path());
+        let marker = marker(&project);
+        let output = mint_with_env(
+            &["packages", "sync"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8 fake bin")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+            ],
+        );
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert!(marker.exists(), "the install must still run: {stderr}");
+    }
+
+    #[test]
+    fn no_install_flag_wins_over_the_guard() {
+        // `--no-install` behaviour is unchanged: the flag is honoured before
+        // the guard is ever consulted, and the mapping is still written.
+        let project = project_with_manual_in("Packages");
+        let fake = fake_wally(project.dir.path());
+        let marker = marker(&project);
+        let output = mint_with_env(
+            &["packages", "sync", "--no-install"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8 fake bin")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+            ],
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+        assert!(!marker.exists());
+        assert!(project.exists("mint-packages.json"));
+    }
+
+    #[test]
+    fn check_flag_with_a_dangerous_entry_stays_check_only() {
+        // `--check` prints what would change and exits with the findings
+        // code; the guard is not reached and no install runs.
+        let project = project_with_manual_in("Packages");
+        // A real dependency the file lacks, so --check is behind (exit 1).
+        project.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@4.0.0\"\n",
+        );
+        project.write("Packages/Promise.lua", "return require(\"link\")\n");
+        let fake = fake_wally(project.dir.path());
+        let marker = marker(&project);
+        let output = mint_with_env(
+            &["packages", "sync", "--check"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8 fake bin")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+            ],
+        );
+        assert_eq!(output.status.code(), Some(1), "{}", text(&output.stdout));
+        assert!(!marker.exists(), "--check must not run `wally install`");
+    }
+
     #[test]
     fn a_missing_wally_is_a_note_and_never_breaks_the_sync() {
         let project = Project::new("install-missing").wally(PROMISE_DEP, "", "");
