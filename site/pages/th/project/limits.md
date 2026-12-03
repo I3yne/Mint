@@ -17,7 +17,7 @@ reviewed: false
 - **macro หรือ plugin ที่เปลี่ยนไวยากรณ์**
 - **Promise หรือ `async`/`await`** ฟังก์ชันของ Luau yield ได้
 - **การจัดเก็บแบบ data-oriented** (struct-of-arrays) อ็อบเจกต์เป็นตาราง
-- **release คำสัญญาเรื่องเวอร์ชัน หรือแพ็กเกจ** ไม่มีไฟล์โปรแกรมให้ดาวน์โหลด และไม่มี semantic versioning คุณ build `mint` จาก repository ที่ clone มา
+- **release คำสัญญาเรื่องเวอร์ชัน หรือpackage** ไม่มีไฟล์โปรแกรมให้ดาวน์โหลด และไม่มี semantic versioning คุณ build `mint` จาก repository ที่ clone มา
 - **ที่ในทะเบียน extension ของ Zed** extension ติดตั้งจาก repository ที่ clone มา
 - **ระบบป้องกันการโกง** Mint ตรวจรูปร่างของสิ่งที่ client ส่งมา ส่วนคำขอนั้นชอบธรรมหรือไม่เป็นเรื่องของเกม ดู[replication กับความปลอดภัย](../concepts/security)
 - **เฟรมเวิร์กของเกม** ไม่มีไลบรารี UI ไม่มีชั้นของ data store ไม่มีสายพานของ asset

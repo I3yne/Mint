@@ -799,6 +799,10 @@ def runtime_reach(api: dict) -> dict[str, bool]:
 
 def runtime_pages(notes: dict) -> dict[str, str]:
     api = load_json(SITE / "data/runtime-api.json")
+    allow_reason = (api.get("internalReason") or "").strip()
+    total_internal = sum(len(module.get("internal", [])) for module in api["modules"].values())
+    if total_internal and not allow_reason:
+        raise Stop("site/data/runtime-api.json: `internalReason` is missing or empty; the `internal` lists are the explicit allowlist of intentionally undocumented exports, and every one needs a stated reason")
     manifest = load_json(ROOT / "runtime/manifest.json")["modules"]
     files = sorted((ROOT / "runtime").glob("*.luau")) + sorted((ROOT / "plugins").glob("*/*.luau"))
     stems = [path.stem for path in files]
@@ -813,7 +817,7 @@ def runtime_pages(notes: dict) -> dict[str, str]:
         if entry.get("byName") is not reach[stem]:
             raise Stop(f"site/data/runtime-api.json: {stem}.byName is {json.dumps(entry.get('byName'))}, and a probe build of a file that names `{stem}` {'succeeds' if reach[stem] else 'reports MINT0320'}")
     pages: dict[str, str] = {}
-    totals = {"mint": 0, "run": 0, "hand": 0, "symbols": 0}
+    totals = {"mint": 0, "run": 0, "hand": 0, "symbols": 0, "internal": 0}
     coverage: list[str] = []
     index = [
         "The runtime is a set of small Luau modules that `mint build` copies into `out/shared/Mint/` when a project uses them. This section lists every module and everything each one exports, read from the Luau sources (`runtime/*.luau` and the modules of the bundled plugins).",
@@ -861,6 +865,7 @@ def runtime_pages(notes: dict) -> dict[str, str]:
                 counts["hand"] += 1
         totals["mint"] += counts["mint"]; totals["run"] += counts["run"]; totals["hand"] += counts["hand"]
         totals["symbols"] += len(user)
+        totals["internal"] += len(internal)
         if user:
             coverage.append(f"| [`{stem}`](./{slug}) | {len(user)} | {counts['mint']} | {counts['run']} | {counts['hand']} |")
         body = [esc(entry["summary"]), ""]
@@ -923,7 +928,7 @@ def runtime_pages(notes: dict) -> dict[str, str]:
     index += coverage
     index += [
         "",
-        f"**All {totals['symbols']} documented symbols carry an example: {totals['mint']} `mint` files built by the snippet harness, {totals['run']} executed under Lune, {totals['hand']} hand-written (not executed).** The gate fails when a documented symbol loses its description, its parameters, its returns or its example.",
+        f"**{totals['symbols']} of {totals['symbols'] + totals['internal']} exported symbols are documented — every one with an example: {totals['mint']} `mint` files built by the snippet harness, {totals['run']} executed under Lune, {totals['hand']} hand-written (not executed).** The remaining {totals['internal']} sit in an explicit allowlist (`internal` in `site/data/runtime-api.json`): {allow_reason} They are listed with signatures only. None is silently missing: an export without an entry fails the gate.",
         "",
     ]
     pages["reference/runtime/index.md"] = page("Runtime API", "runtime/*.luau, plugins/*/*.luau and site/data/runtime-api.json", index)

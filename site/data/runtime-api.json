@@ -543,5 +543,6 @@
         "stop"
       ]
     }
-  }
+  },
+  "internalReason": "Used by generated code, the runtime's own wiring and the bootstrap: not a supported interface, changing without notice; nothing in the public reference depends on them, so they carry no description, parameters or example."
 }

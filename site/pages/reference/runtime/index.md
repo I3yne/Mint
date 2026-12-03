@@ -60,4 +60,4 @@ Every documented symbol carries a description, its parameters, its returns and a
 | [`ComponentService`](./componentservice) | 1 | 1 | 0 | 0 |
 | [`Input`](./input) | 7 | 7 | 0 | 0 |
 
-**All 36 documented symbols carry an example: 26 `mint` files built by the snippet harness, 5 executed under Lune, 5 hand-written (not executed).** The gate fails when a documented symbol loses its description, its parameters, its returns or its example.
+**36 of 131 exported symbols are documented — every one with an example: 26 `mint` files built by the snippet harness, 5 executed under Lune, 5 hand-written (not executed).** The remaining 95 sit in an explicit allowlist (`internal` in `site/data/runtime-api.json`): Used by generated code, the runtime's own wiring and the bootstrap: not a supported interface, changing without notice; nothing in the public reference depends on them, so they carry no description, parameters or example. They are listed with signatures only. None is silently missing: an export without an entry fails the gate.

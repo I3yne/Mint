@@ -128,6 +128,9 @@ def cases() -> list[tuple[str, str, str, object]]:
     def runtime_signature(root):
         edit(root / "runtime/Timer.luau", "function Timer.after(seconds: number,", "function Timer.after(delay: number,")
 
+    def runtime_allowlist_reason(root):
+        edit_json(root / "site/data/runtime-api.json", lambda data: data.pop("internalReason"))
+
     def runtime_reach(root):
         edit_json(root / "site/data/runtime-api.json", lambda data: data["modules"]["TableUtil"].__setitem__("byName", True))
 
@@ -309,6 +312,9 @@ def cases() -> list[tuple[str, str, str, object]]:
     def built_ai_notice(root):
         edit(first_html(root, "index.html"), "All of the code in this project was written by AI coding agents", "a tool")
 
+    def built_ai_notice_page(root):
+        edit(first_html(root, "reference/runtime/timer.html"), "All of the code in this project was written by AI coding agents", "a tool")
+
     def readme_ai_notice(root):
         edit(root / "README.md", "All of the code in this project was written by AI coding agents", "a tool")
 
@@ -351,6 +357,7 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("gen runtime: a documented symbol loses its example", GEN, "has no example", runtime_example_gone),
         ("gen runtime: a documented symbol loses its parameters", GEN, "has no parameters", runtime_params_gone),
         ("gen runtime: a documented symbol loses its returns", GEN, "has no returns", runtime_returns_gone),
+        ("gen runtime: the undocumented-exports allowlist loses its reason", GEN, "internalReason", runtime_allowlist_reason),
         ("gen runtime: a mint example without a mode", GEN, "without a mode", runtime_example_mode),
         ("snippets: a runtime-API example that does not compile", SNIPPETS, "runtime/timer.md", runtime_example_broken),
         ("snippets: a runtime-API example that fails under Lune", SNIPPETS, "runtime/tableutil.md", runtime_example_lune_broken),
@@ -396,6 +403,7 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("built B7: a page above the size limit", BUILT, "B7", built_size),
         ("built B8: a Thai heading with another anchor than the English one", BUILT, "B8", built_heading),
         ("built B9: the built home page loses the AI-authorship notice", BUILT, "B9", built_ai_notice),
+        ("built B9: a non-home page loses the AI-authorship notice", BUILT, "reference/runtime/timer.html", built_ai_notice_page),
     ]
 
 

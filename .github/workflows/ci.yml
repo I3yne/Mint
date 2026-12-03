@@ -145,6 +145,16 @@ jobs:
           cache-dependency-path: site/package-lock.json
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      # Lune, for the `luau run` examples of the generated API reference (pinned;
+      # the same asset scripts/setup-tools.sh fetches). CI does not install Rojo
+      # or luau-lsp, so scripts/check-examples.sh stays a local gate — see the
+      # Round 14 M6 record in docs/PROGRESS.md for exactly why.
+      - name: Install Lune
+        run: |
+          curl -fL --connect-timeout 8 --max-time 90 https://github.com/lune-org/lune/releases/download/v0.11.1/lune-0.11.1-linux-x86_64.zip -o /tmp/lune.zip
+          mkdir -p tools && unzip -o /tmp/lune.zip -d tools >/dev/null && chmod +x tools/lune
+          echo "$PWD/tools" >> "$GITHUB_PATH"
+          tools/lune --version
       # The snippet harness and the generators run the real compiler.
       - name: Build mint
         run: cargo build -p mint-cli

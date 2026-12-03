@@ -328,6 +328,30 @@
       "policy": "translate",
       "thai": "Luau ที่สร้างขึ้น",
       "avoid": []
+    },
+    {
+      "term": "package",
+      "policy": "keep",
+      "avoid": [
+        "แพ็กเกจ",
+        "แพคเกจ"
+      ]
+    },
+    {
+      "term": "annotation",
+      "policy": "keep",
+      "avoid": [
+        "แอนโนเทชัน",
+        "แอนโนเทชั่น"
+      ]
+    },
+    {
+      "term": "Wally",
+      "policy": "keep",
+      "avoid": [
+        "วอลลี",
+        "วอลลี่"
+      ]
     }
   ],
   "navLabels": {

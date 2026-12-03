@@ -53,6 +53,7 @@ The short form, by feature (the documentation site's "Verification status" page 
 | Language server and editor extensions | yes | n/a | n/a |
 | Project build: Rojo mapping, bootstrap scripts, registry | yes | yes | yes |
 | Performance | n/a | partly | partly |
+| Packages: `mint-packages.json`, `mint packages`, `mint packages sync`, the Wally boundary | yes | yes | partly |
 <!-- verification-table:end -->
 
 Roblox Studio verification was performed in Rounds 1–3: Round 1 S01–S24 (S25 remains unverified), replication probes S26–S38, and the recorded Round 2/3 probe sessions; exact passes, failures and limitations are listed in [STUDIO_TODO.md](docs/STUDIO_TODO.md). Round 4 owner data: Windows Studio 0.745.0.7451137, debug with two clients then release with one. S57, S52, S54 and S54-SHUTDOWN passed. Initial S51 (`replicas=1 views=3`), S58I (`views=1`) and S58 (`views=41`) failed due to all-bound-view counting; task A fixed the counts, but those probes were not rerun. Release S58 reported idle 5.016 ms, loaded 5.079 ms (ratio 1.013), server 805 frames / 5.10 ms average / 155.94 ops/s / 6237 estimated bytes/s / 159.59 flush µs/s, client apply 495 µs/s. This was a short, one-machine run of 40 synthetic enemies, not a performance budget. Human play showed Lobby→Playing→Lost within seconds (bounded no-shot loss by design); a quick restart was rate-limited as configured. Remaining Round 4 Studio recipe is optional and UNRUN by owner decision.
