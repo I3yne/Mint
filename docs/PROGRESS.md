@@ -1,7 +1,7 @@
 # Round 13 — package support (Wally first, replaceable) and the read-only tool check (`mint setup`)
 
 **Branch:** `arena/4281b7ae-mint` (new branch from the latest `main`; new PR at the end; do not touch `main`; never merge — the owner re-runs the gate on their machine and merges with a merge commit).
-**Resume point:** Round 13 design change (2026-12-03) is complete — items A–D, commits `2d779ad` (A), `4954f34` (B), `80ce3da` (C) and the item-D commit (this round's docs/closeout). Everything below is the record, including the real CI state of each head and the owner's remaining checks. PR #3 stays open; merge is the owner (merge commit; never squash or rebase — `zed/extension.toml` names the grammar by commit). The agent's follow-up items 0-4 and the Rojo pin tolerance (item 7) of 2026-12-02 were the state of the branch before the design change; see the sections below.
+**Resume point:** Round 13 owner verification is complete (owner's machine, after `cargo install` of this branch; the gate was EXIT=0 and all eight manual checks passed — see "Round 13 owner verification" below). The owner explicitly authorized merging PR #3 on 2026-12-03 — the one exception to the earlier do-not-merge rule, valid only for PR #3, with a merge commit. This commit records the verification; the merge follows it. Round 14 does not start; `docs/ROUND14_INPUTS.md` holds its inputs.
 
 Plan: `docs/MINT_ROUND13_PLAN.md` (on branch from `main` @ `fee3a3c` "Add Round 13 plan"). Rules: `docs/MINT_IMPLEMENTATION_PLAN.md` §0, `docs/MINT_ROUND3_PLAN.md` §0.2. Code round: Round 11 characterization tests are the compatibility guard; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test; any other Windows failure is new.
 
@@ -117,6 +117,21 @@ M6 items landed:
 5. MINT1608 by hand: a hand-made package under `Packages/` (warning in `mint check`, `mint packages`, `mint packages sync`, `mint doctor` — nothing fails); move it to `ManualPackages/`; the warning is gone.
 6. `mint packages sync --no-install` where packages are managed externally; `--check` stays side-effect free.
 7. Ctrl-C against `wally install` if you want it proven by hand.
+
+
+## Round 13 owner verification (2026-12-03, owner's machine, after `cargo install`)
+
+The owner ran `bash scripts/check-all.sh` (EXIT=0) and the manual checks against the installed binary of this branch. All eight passed. The three observations are recorded with their items; each is turned into Round 14 inputs in `docs/ROUND14_INPUTS.md` — nothing here starts Round 14.
+
+1. **`mint init` through the prompts, choosing wally and ManualPackages — passed.** `wally init` ran; `default.project.json` maps `Packages` and `ManualPackages`; no `Packages/.gitkeep` remained after the real `wally install`; the sync wrote the mapping and ran the real `wally install` last, with live output; `mint check` and `mint build` passed with no manual Rojo edit.
+2. **`--no-install` and `--check` never run `wally install` — passed.** **Observation:** after a `--no-install` run, a later plain `mint packages sync` prints an error-style notice telling the owner to run `wally install` themselves. Not a defect to fix; it must be explained clearly in the docs. → `docs/ROUND14_INPUTS.md` (a)(1).
+3. **`wally` missing from PATH — passed** (warning only, as specified).
+4. **MINT1608 warning shown — passed. Observation (real data loss):** the package placed by hand in `Packages/` was deleted at once, and recreated empty, by the real `wally install` that the sync ran; the warning came but the file was already gone and unrecoverable. This is a defect in sync and becomes the first Round 14 code item, to implement first. → `docs/ROUND14_INPUTS.md` (a)(2) and (b).
+5. **`ManualPackages` contents survive `wally install` and sync — passed.**
+6. **Server dependency — passed** (`MINT0602` printed the read-only snippet). **Observation:** `ServerPackages` is never mapped by Mint; the user must write that mapping into `default.project.json` by hand; `mint packages` already says so. → `docs/ROUND14_INPUTS.md` (a)(3).
+7. **Non-terminal `mint init` unchanged — passed.**
+8. **Zed** (completion in both declaration forms, hover on a package member, highlighting, `mint lsp` start) **and Studio/Rojo — passed.**
+
 
 ## Milestones
 
