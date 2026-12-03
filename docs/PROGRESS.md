@@ -158,9 +158,9 @@ New: `concepts/packages`, `guide/packages-with-wally`, `guide/packages-by-hand`,
 
 Real Wally (registry, publishing, `wally install` behaviour against the live service), Rojo against a real Studio session, luau-lsp against a real editor, Roblox Studio itself, Thai readers (no native-speaker review of any mirror), `cargo install --path crates/mint-cli --locked` (owner step), and the fake-wally guard test at a real terminal. CI on the final head is real and green (below) but is not the owner's gate re-run.
 
-### Real CI state of the final head (`6a74a8e`)
+### Real CI state of the final head (`278e90a`)
 
-Run `47208937843` (this branch, PR #4): **all five jobs success** — Rust (ubuntu-latest), Rust (windows-latest) [the accepted red did not recur], Docs site, Catalog and extension, Zed extension. The earlier Docs site failure (`47188215625`, run of the M5 head) is fixed by the Lune v0.11.1 install step shipped in M6 (`5b05f9d`); its result was confirmed green on the M6 head (`47201957525`, 5/5 jobs) and again on this head.
+Run `47212140425` (this branch, PR #4, the closeout commit — docs only): **all five jobs success** — Rust (ubuntu-latest), Rust (windows-latest) [the accepted red did not recur], Docs site, Catalog and extension, Zed extension. The content head `6a74a8e` (run `47208937843`) was also 5/5. The earlier Docs site failure (`47188215625`, run of the M5 head) is fixed by the Lune v0.11.1 install step shipped in M6 (`5b05f9d`); its result was confirmed green on the M6 head (`47201957525`, 5/5 jobs), on the M7 head, and on this closeout head.
 
 ### Owner checks (R14-01..R14-07, plan §7 — listed, not performed)
 
