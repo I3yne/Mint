@@ -117,6 +117,14 @@
           "link": "/guide/debugging"
         },
         {
+          "text": "Use packages with Wally",
+          "link": "/guide/packages-with-wally"
+        },
+        {
+          "text": "Use a package not managed by a manager",
+          "link": "/guide/packages-by-hand"
+        },
+        {
           "text": "Strictness and lints",
           "link": "/guide/lints"
         },
@@ -167,6 +175,10 @@
           "link": "/concepts/performance"
         },
         {
+          "text": "Packages",
+          "link": "/concepts/packages"
+        },
+        {
           "text": "Glossary",
           "link": "/concepts/glossary"
         }
@@ -191,6 +203,10 @@
         {
           "text": "Runtime API",
           "link": "/reference/runtime/"
+        },
+        {
+          "text": "Packages",
+          "link": "/reference/packages"
         },
         {
           "text": "Command line",

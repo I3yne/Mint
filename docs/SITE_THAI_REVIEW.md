@@ -12,6 +12,8 @@ Translated: 47. Reviewed: 41. Not translated (shown in English with a notice): 3
 
 > 2026-11-30 (Round 11, M4): every Thai page of the site now shows one new Thai sentence near the top — the AI-authorship notice, written by the agent for the whole site (`site/.vitepress/theme/AiNotice.vue`, Thai locale only). It is not part of any page, so no page's `reviewed` flag changes, but the Thai sentence itself is AI-written and unreviewed; the owner is asked to read it like any other Thai text. English wording: "All of the code in this project was written by AI coding agents, working under the direction of the owner (I3nyx). It is published as-is, with no support promised."
 
+> 2026-11-30 (Round 14, M2): four new English pages landed (`concepts/packages`, `guide/packages-with-wally`, `guide/packages-by-hand`, `reference/packages`); their Thai pages are generated stubs (`generated: untranslated` / `reference`) and are shown in English behind a notice, like the other reference pages. `th/guide/use-luau-or-packages.md` was updated by the agent for one re-worded sentence in the English page (it now links the two new package guides) and re-stamped; it stays NOT reviewed. Round 14, M7 will write the Thai mirrors of the hand-written pages if the budget holds.
+
 > 2026-12-01 (Round 12, M4): four new translated pages were written by the agent for the plugin documentation — `th/concepts/plugins.md`, `th/examples/plugin.md`, `th/guide/use-luau-or-packages.md`, `th/guide/write-a-plugin.md` — all `reviewed: false` until the owner re-reads them. `th/examples/index.md` gained the `plugin` row (and the English page now says "Seven projects"); its Thai text was written by the agent, so it is `reviewed: false` again. The two new hand-written reference pages of this round (`reference/plugin-config.md`, `reference/plugins-built-in.md`) are not translated; they are shown in English behind a notice, like `reference/language.md` and the 27 generated reference pages. `th/project/limits.md` stays NOT reviewed with its known stale flag, as recorded above.
 
 | Thai page | English source | State | English changed since | Last English change |
@@ -43,7 +45,11 @@ Translated: 47. Reviewed: 41. Not translated (shown in English with a notice): 3
 | `site/pages/th/guide/lints.md` | `site/pages/guide/lints.md` | reviewed | no | 2026-11-29 |
 | `site/pages/th/guide/pooling.md` | `site/pages/guide/pooling.md` | reviewed | no | 2026-11-29 |
 | `site/pages/th/guide/remotes.md` | `site/pages/guide/remotes.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/use-luau-or-packages.md` | `site/pages/guide/use-luau-or-packages.md` | NOT reviewed | no | 2026-12-01 |
+| `site/pages/th/concepts/packages.md` | `site/pages/concepts/packages.md` | not translated (stub) | n/a | 2026-11-30 |
+| `site/pages/th/guide/packages-by-hand.md` | `site/pages/guide/packages-by-hand.md` | not translated (stub) | n/a | 2026-11-30 |
+| `site/pages/th/guide/packages-with-wally.md` | `site/pages/guide/packages-with-wally.md` | not translated (stub) | n/a | 2026-11-30 |
+| `site/pages/th/reference/packages.md` | `site/pages/reference/packages.md` | not translated (stub, reference kept in English) | n/a | 2026-11-30 |
+| `site/pages/th/guide/use-luau-or-packages.md` | `site/pages/guide/use-luau-or-packages.md` | NOT reviewed | no | 2026-11-30 |
 | `site/pages/th/guide/write-a-plugin.md` | `site/pages/guide/write-a-plugin.md` | NOT reviewed | no | 2026-12-01 |
 | `site/pages/th/guide/replicated-fields.md` | `site/pages/guide/replicated-fields.md` | reviewed | no | 2026-11-29 |
 | `site/pages/th/guide/signals.md` | `site/pages/guide/signals.md` | reviewed | no | 2026-11-29 |

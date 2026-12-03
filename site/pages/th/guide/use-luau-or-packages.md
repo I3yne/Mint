@@ -1,6 +1,6 @@
 ---
 translationOf: guide/use-luau-or-packages.md
-sourceHash: b6e2f9cba8ffb886
+sourceHash: 09735f38cb7e732f
 reviewed: false
 ---
 
@@ -54,7 +54,7 @@ src/server/util/Helper.luau     ->  out/shared/server/util/Helper.luau   (side c
 
 ## Route D: tree ของ package manager (แบบ Wally) — ไม่ support และยังไม่เคยตรวจสอบ {#route-d-a-package-manager-tree-wally-style-—-unsupported-and-unverified}
 
-Mint ไม่มีระบบจัดการ dependency ทั่วไปและไม่มี `mint plugin add` และ `mint.config` ยังไม่มี key `packages` สำหรับ package ที่จัดการด้วย Wally ตอนนี้ Mint อ่าน manifest ผ่าน `mint packages` และ `mint packages sync` (ดู [บรรทัดคำสั่ง](../../reference/cli#packages-sync)) หน้านี้ครอบคลุมเส้นทางสำหรับกรณีที่ไม่ได้ใช้คำสั่งเหล่านั้น สิ่งที่คุณทำได้ โดยรับความเสี่ยงเอง คือสิ่งที่โปรเจกต์ Roblox ที่เป็น Luau ล้วนๆ ทำกัน:
+Mint ไม่มีระบบจัดการ dependency ทั่วไปและไม่มี `mint plugin add` และ `mint.config` ยังไม่มี key `packages` สำหรับ package ที่ใช้ร่วมกับ Wally หรือเก็บไว้ด้วยตัวเอง ให้ดู [ใช้ Package ร่วมกับ Wally](./packages-with-wally) หรือ [ใช้ Package ที่ไม่ได้มาจาก package manager](./packages-by-hand) — ทั้งสองหน้าครอบคลุม header `package` และ `mint-packages.json` หน้านี้ครอบคลุมเส้นทางสำหรับกรณีที่ไม่ได้ใช้คำสั่งเหล่านั้น สิ่งที่คุณทำได้ โดยรับความเสี่ยงเอง คือสิ่งที่โปรเจกต์ Roblox ที่เป็น Luau ล้วนๆ ทำกัน:
 
 1. ติดตั้ง package ของคุณด้วย package manager ที่คุณเลือก ได้โฟลเดอร์ประมาณ `Packages/` ออกมา;
 2. map โฟลเดอร์นั้นเข้า `default.project.json` เช่นภายใต้ `ReplicatedStorage`:

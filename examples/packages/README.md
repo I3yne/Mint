@@ -1,25 +1,27 @@
 # Packages Mint project
 
 This small project demonstrates how a `.mint` class uses packages from
-`mint-packages.json` (see `docs/MINT_ROUND13_PLAN.md`; the mapping file and
-the `package` keyword are Round 13). Two sources are shown together, the way
-a real project has them:
+`mint-packages.json`. Two sources are shown together, the way a real
+project has them:
 
 - **Wally-style install** — `Packages/` and `ServerPackages/` with link
-  files and unpacked `_Index/` trees, exactly the layout `wally install`
-  writes (UpliftGames/wally, ref main, `src/installation.rs`), plus the
+  files and unpacked `_Index/` trees, in the layout `wally install` writes
+  (UpliftGames/wally, ref main, `src/installation.rs`), plus the
   `wally.toml` / `wally.lock` the mapping file mirrors. The fictional
   `example/fastspawn` package does not exist on any registry;
   `evaera/promise` is the Wally README's own example dependency. The link
   files and package bodies are **hand-made stand-ins, not the real
-  packages**, and nothing here was installed or run by Wally. `wally install`
-  is what writes these files in a real project; Mint never writes or runs it.
+  packages**, and nothing here was installed or run by Wally; `wally
+  install` itself deletes and recreates `Packages/`, `ServerPackages/` and
+  `DevPackages/` on every run, so editing files under those folders by
+  hand is lost on the next install — the hand-made package below lives in
+  `lib/` instead.
 - **A hand-installed package** — `lib/Greeter.luau`, declared in
   `mint-packages.json` with `source = "manual"` (no manager to trace it to).
 
 `mint-packages.json` is committed on purpose: it is Mint's file, edited by
-you, and `mint packages sync` (Round 13, M4) writes entries into it without
-overwriting edits. Until M4 lands, treat it as hand-maintained.
+you, and `mint packages sync` writes or updates entries in it without
+overwriting edits you made (rename, `$path`, `realm`, `dev`).
 
 The classes:
 
@@ -30,7 +32,7 @@ The classes:
   and the Wally-style package.
 - `src/server/FastUser.mint` — `package FastSpawn`, a server-realm package
   only a server class may use (the compiler rejects a client or shared
-  class that declares it).
+  class that declares it, MINT1606).
 - `src/client/ClientUser.mint` — `package Promise` from client code.
 
 From the repository root, `scripts/check-examples.sh` builds the project in
@@ -44,3 +46,11 @@ calls the manual-package class only. The Wally-backed classes are verified
 by `mint check` and luau-lsp through the sourcemap, not by execution. The
 config points at the repository's tool and Roblox-definition snapshots;
 change those paths when copying the project elsewhere.
+
+## ServerPackages is mapped by hand on purpose
+
+Mint never creates or maps `ServerPackages/`; the Rojo project file here maps
+it by hand into `ServerScriptService`, exactly what the docs tell you to do
+when your project has server dependencies. `mint packages` prints the same
+read-only snippet, and `mint check` reports the gap as MINT0602 when the
+mapping is missing.
