@@ -1,7 +1,7 @@
 # Round 14 — documentation (packages, installer, services, keywords, API reference) plus the data-loss guard
 
 **Branch:** `arena/d6f23b91-mint` (new branch from `main` @ `9322e00`; new PR at the end; do not touch `main`; do not merge — the owner re-runs the gate on their machine and merges with a merge commit).
-**Resume point:** M0 (merge verification + inventory), M1 (the `mint packages sync` data-loss guard, D197), M2 (packages docs, D198), M3 (`mint init` + installer pages, D199), M4 (Roblox services page + keyword reference, D200) and M5 (the API reference, D201) and M6 (checks/navigation/verified page, D202) are done and pushed; the full gate is the record for each. M7 (Thai mirrors) is next; see the plan's milestone list and the priority in `docs/MINT_ROUND14_PLAN.md` §5.
+**Resume point:** M0 (merge verification + inventory), M1 (the `mint packages sync` data-loss guard, D197), M2 (packages docs, D198), M3 (`mint init` + installer pages, D199), M4 (Roblox services page + keyword reference, D200), M5 (the API reference, D201), M6 (checks/navigation/verified page, D202) and M7 (Thai mirrors, D203) are done and pushed; the full gate is the record for each. All Round 14 items are landed; the closeout (plan §8) is the remaining step. Round 14 only; do not merge — the owner re-runs the gate on their machine and merges with a merge commit.
 
 Plan: `docs/MINT_ROUND14_PLAN.md` (on `main` @ `9322e00`). Rules: same operating rules as Round 13; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test.
 
@@ -16,7 +16,18 @@ Plan: `docs/MINT_ROUND14_PLAN.md` (on `main` @ `9322e00`). Rules: same operating
 - [x] **M4 — services page + keyword reference** (every keyword explained, harness-checked example, "63 of 63") — D200
 - [x] **M5 — API reference with short examples** (parameters/returns/example per documented symbol; coverage "N of M"; notes incl. DECISIONS limits where they bite) — D201
 - [x] **M6 — checks + navigation + verified page** (runtime/keyword completeness enforced with selftest mutations, allowlist with reason, sidebar/nav/glossary/search verified, Round 13 owner verification merged into "what is verified") — D202
-- [ ] **M7 — Thai mirrors** of the hand-written pages; generated references stay English
+- [x] **M7 — Thai mirrors** of the hand-written pages; generated references stay English
+
+## M7 record (2026-12-04)
+
+Plan §5. What landed:
+
+- **Ten mirrors, all stamped, all `reviewed: false`**: `start/init`, `concepts/packages`, `guide/packages-with-wally`, `guide/packages-by-hand`, `reference/keywords`, `reference/language`, `reference/packages`, `reference/plugin-config`, `reference/plugins-built-in`, `reference/services`. Translated against the English page as the source of truth: identical fence groupings/info strings, identical heading levels, numbers and identifiers in code blocks preserved verbatim (the keywords and language mirrors keep the checked blocks byte-identical to English). `package`, `annotation`, `plugin`, `Wally` kept in English per the glossary `keep` terms; the Thai `avoid` lists scanned clean across all ten.
+- **The mirrors surfaced one more untrue sentence in the English source**: `project/limits.md` said "`match` tests enums, booleans, `nil` and literals" — false (`MINT0811`; every case arm must be a qualified enum member; the D200 finding applies there too). Fixed in **both locales** in this milestone ("`match` matches one value against enum members; no patterns, no literals"), stamped.
+- **Checks**: `site_i18n.py --check` exit 0 — **57 translated, 0 not translated, 0 stale** (was 47 / 10 / 1); `--review` regenerates `docs/SITE_THAI_REVIEW.md` (57 translated total; 19 unreviewed). Built site: 84 English / 84 Thai pages, 15770 internal links, 2474 anchors; heading-anchor parity of the Thai pages against English passes; AI notice on every page. Three Thai headings matched to their glossary `navLabels` (`Language`, `Roblox services`, `Keywords and annotations`, `The built-in plugins`) so the mirror headings match the nav dictionary.
+- **Honesty**: the mirrors are natural Thai written this round against pages the owner has not read yet; nothing here is reviewed. `docs/DECISIONS.md` D203 records how each mirror was made and what is not verified (the owner's read of the Thai text is R14-03..R14-08 of plan §7).
+- **Full gate: `bash scripts/check-all.sh` → EXIT recorded in `/tmp/gate-item-m7.log` (see D203); the run covers the exact tree that follows this commit** (the ten mirrors + the `limits.md` honesty fix, both locales).
+
 
 ## M6 record (2026-12-04)
 

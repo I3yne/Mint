@@ -23,7 +23,7 @@ These will not be built, by decision.
 - **A component cannot** have static members, `@ready` fields, dynamic or tracked tags, or replicated fields, and cannot be subclassed. A component that needs a replicated field of its host may read it only as a plain value: table values and bare uses of `self` are refused, because Mint cannot prove that nothing writes through them.
 - **An owned object with `delegates`** needs an initializer of the form `Class.new(...)`, so that Mint knows the class.
 - **A bound view** (`@bind`) must be a root class: no parent, no components, not pooled, and its `_init` takes no parameters. A computed write `self[key] = ...` in a view is refused.
-- **`match`** tests enums, booleans, `nil` and literals. No patterns.
+- **`match`** matches one value against enum members. No patterns, no literals.
 - **Narrowing with `is`** works for a local or a parameter in an `if` or `elseif` condition, and not when the branch assigns to that variable.
 - **Methods are not values**, and a local must not have the name of a member.
 - **Class names are global** to the project and must not be names of Roblox or Luau globals.
