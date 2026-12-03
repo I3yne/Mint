@@ -10,7 +10,7 @@ editLink: false
 
 Table helpers: clone, merge, freeze, deep clone, deep freeze.
 
-**Not reachable by name from a `.mint` file in this version.** A build of a file that names it reports `MINT0320` (unknown name): the compiler imports `Timer`, `Spring`, `TweenHelper` and the modules of enabled plugins, and nothing else. The module exists in the runtime, so it is listed here; use Luau's `table.clone` and `table.freeze` directly.
+Use it from Luau code in the project (a plugin, a script in the Rojo tree, a test); a `.mint` file cannot name it — the build reports `MINT0320`. For the shallow cases plain Luau already has `table.clone` and `table.freeze`; this module adds `merge`, a cycle-safe `deepClone`, and a `deepFreeze` that freezes keys included.
 
 Source: `runtime/TableUtil.luau`. Reachable by name from a `.mint` file: **no** (a probe build).
 
@@ -24,6 +24,23 @@ TableUtil.clone<T>(source: { [any]: T }): { [any]: T }
 
 A shallow copy (`table.clone`).
 
+**Parameters**
+
+`source: { [any]: T }` — any table.
+
+**Returns**
+
+A shallow copy; `table.clone`
+
+**Example**
+
+```luau run
+local TableUtil = require("./runtime/TableUtil")
+local source = { a = 1, b = 2 }
+local copy = TableUtil.clone(source)
+assert(copy ~= source and copy.a == 1 and copy.b == 2)
+```
+
 ### merge {#merge}
 
 ```luau
@@ -31,6 +48,22 @@ TableUtil.merge<T>(left: { [any]: T }, right: { [any]: T }): { [any]: T }
 ```
 
 A shallow copy of `left` with the keys of `right` written over it.
+
+**Parameters**
+
+`left: { [any]: T }` — the base. `right: { [any]: T }` — written over `left`.
+
+**Returns**
+
+A new table with the keys of `left` overlaid by `right`
+
+**Example**
+
+```luau run
+local TableUtil = require("./runtime/TableUtil")
+local merged = TableUtil.merge({ a = 1, b = 2 }, { b = 3 })
+assert(merged.a == 1 and merged.b == 3)
+```
 
 ### freeze {#freeze}
 
@@ -40,6 +73,22 @@ TableUtil.freeze<T>(source: T): T
 
 `table.freeze` on the table; returns it.
 
+**Parameters**
+
+`source: T` — any table.
+
+**Returns**
+
+`source`, frozen with `table.freeze`
+
+**Example**
+
+```luau run
+local TableUtil = require("./runtime/TableUtil")
+local frozen = TableUtil.freeze({ a = 1 })
+assert(table.isfrozen(frozen))
+```
+
 ### deepFreeze {#deepFreeze}
 
 ```luau
@@ -48,6 +97,23 @@ TableUtil.deepFreeze<T>(source: T): T
 
 Freezes the table and every table reachable from it, keys included. Safe on cycles.
 
+**Parameters**
+
+`source: T` — any table; nested tables included.
+
+**Returns**
+
+`source`, with every reachable table frozen, keys included
+
+**Example**
+
+```luau run
+local TableUtil = require("./runtime/TableUtil")
+local nested = { outer = { inner = { leaf = true } } }
+TableUtil.deepFreeze(nested)
+assert(table.isfrozen(nested) and table.isfrozen(nested.outer) and table.isfrozen(nested.outer.inner))
+```
+
 ### deepClone {#deepClone}
 
 ```luau
@@ -55,3 +121,21 @@ TableUtil.deepClone<T>(source: T): T
 ```
 
 Copies the table and every table reachable from it. Cycles and shared tables keep their shape.
+
+**Parameters**
+
+`source: T` — any table; nested tables included. Cycles and shared tables keep their shape.
+
+**Returns**
+
+A deep copy; equal in shape, distinct in identity
+
+**Example**
+
+```luau run
+local TableUtil = require("./runtime/TableUtil")
+local source = { name = "root" }
+source.self = source
+local copy = TableUtil.deepClone(source)
+assert(copy.name == "root" and copy ~= source and copy.self == copy)
+```

@@ -134,6 +134,24 @@ def cases() -> list[tuple[str, str, str, object]]:
     def runtime_module(root):
         (root / "runtime/Brand.luau").write_text("local Brand = {}\nfunction Brand.new()\nend\nreturn Brand\n", encoding="utf-8")
 
+    def runtime_example_gone(root):
+        edit_json(root / "site/data/runtime-api.json", lambda data: data["modules"]["Timer"]["symbols"]["after"].pop("example"))
+
+    def runtime_params_gone(root):
+        edit_json(root / "site/data/runtime-api.json", lambda data: data["modules"]["Timer"]["symbols"]["after"].pop("parameters"))
+
+    def runtime_returns_gone(root):
+        edit_json(root / "site/data/runtime-api.json", lambda data: data["modules"]["Timer"]["symbols"]["after"].pop("returns"))
+
+    def runtime_example_mode(root):
+        edit_json(root / "site/data/runtime-api.json", lambda data: data["modules"]["Timer"]["symbols"]["after"].__setitem__("exampleMeta", "call it by hand"))
+
+    def runtime_example_broken(root):
+        append(root / "site/pages/reference/runtime/timer.md", "\n```mint check id=api-mutation name=KwMutation\nclassName KwMutation\nfunc Run(\n```\n")
+
+    def runtime_example_lune_broken(root):
+        append(root / "site/pages/reference/runtime/tableutil.md", "\n```luau run\nassert(false)\n```\n")
+
     def verification_schema(root):
         edit_json(root / "data/verification.json", lambda data: data["features"][0]["studio"].__setitem__("state", "probably"))
 
@@ -330,6 +348,12 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("gen runtime: a module gains an export", GEN, "Timer.brandNew is exported", runtime_new),
         ("gen runtime: a module loses an export", GEN, "Spring.critical has an entry", runtime_gone),
         ("gen runtime: a signature changes", GEN, "stale: site/pages/reference/runtime/timer.md", runtime_signature),
+        ("gen runtime: a documented symbol loses its example", GEN, "has no example", runtime_example_gone),
+        ("gen runtime: a documented symbol loses its parameters", GEN, "has no parameters", runtime_params_gone),
+        ("gen runtime: a documented symbol loses its returns", GEN, "has no returns", runtime_returns_gone),
+        ("gen runtime: a mint example without a mode", GEN, "without a mode", runtime_example_mode),
+        ("snippets: a runtime-API example that does not compile", SNIPPETS, "runtime/timer.md", runtime_example_broken),
+        ("snippets: a runtime-API example that fails under Lune", SNIPPETS, "runtime/tableutil.md", runtime_example_lune_broken),
         ("gen runtime: byName differs from the probe build", GEN, "TableUtil.byName is true", runtime_reach),
         ("gen runtime: a new module", GEN, "no entry for the module `Brand`", runtime_module),
         ("gen verification: a state outside the schema", GEN, "`studio` must be", verification_schema),

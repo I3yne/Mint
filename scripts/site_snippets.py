@@ -22,6 +22,7 @@ Fence meta (the words after the language on the opening fence):
   ```luau file=runtime/Pool.luau lines=1-10
                                 an excerpt of a real file
   ```luau hand                  hand-written Luau for comparison; not produced by Mint
+  ```luau run                    run under Lune, from the repository root; exit 0 required
   ```text diagnostic=<id>       what `mint build` printed for snippet <id>
   ```text file=plugins/component/register.luau.template lines=1-2
                                 an excerpt of a real file (also for `ini` fences)
@@ -41,6 +42,12 @@ picks another output file; `lines=a-b` cuts.
 
 A `mint` or `luau` block without one of these modes fails the check.
 
+Pages the generator writes (`generatedBy:` in the front matter) are proved by
+`site_gen.py --check`, so their code blocks carry no mode. A block in such a
+page that *does* carry a mode opts into this harness: the runtime-API examples
+are `mint check` / `luau run` blocks in generated pages, and this is what
+compiles them.
+
 Besides the English pages, the same rules hold for the files of `EXTRA`
 (`README.md` at the repository root): its first example is a `mint check` block.
 """
@@ -59,7 +66,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from site_lib import PAGES, ROOT, Block, english_pages, find_mint, parse_blocks, rel, replace_block_body, run, split_front_matter  # noqa: E402
 
 MINT_MODES = ("check", "fragment", "error", "no-check", "file")
-LUAU_MODES = ("generated", "generated-file", "file", "hand")
+LUAU_MODES = ("generated", "generated-file", "file", "hand", "run")
 CODE = re.compile(r"^(error|warning)\[(MINT\d{4}|Luau\.[A-Za-z]+)\]", re.M)
 CLASS_NAME = re.compile(r"^(?:className|name|interface|enum|struct)\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
 
@@ -210,6 +217,7 @@ class Page:
         self.by_id: dict[str, tuple[Block, Project]] = {}
         self.problems: list[str] = []
         self.counts: dict[str, int] = {}
+        self.generated = False
 
     def where(self, block: Block) -> str:
         return f"{Path(os.path.relpath(self.path, ROOT)).as_posix()}:{block.start + 1}"
@@ -271,6 +279,30 @@ class Page:
             if code == 0 or not errors:
                 if seen_warnings != warnings and code == 0:
                     self.fail(first, f"warnings: expected {sorted(warnings) or 'none'}, the compiler reported {sorted(seen_warnings) or 'none'}\n{stderr}")
+
+    def lune_run(self, block: Block) -> None:
+        """Run a Luau example under Lune, from the repository root.
+
+        The block may `require("./runtime/<Module>")`; it is written to a
+        temporary file in the root (Lune resolves relative requires against the
+        file, not the working directory) and deleted afterwards.
+        """
+        lune = shutil.which("lune")
+        if lune is None:
+            raise Problem("lune is not on PATH; run scripts/setup-tools.sh first")
+        fd, name = tempfile.mkstemp(prefix=".mint-example-", suffix=".luau", dir=ROOT)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(block.text)
+            done = run([lune, "run", os.path.basename(name)], cwd=ROOT, timeout=120)
+        finally:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+        if done.returncode != 0:
+            detail = (done.stderr.strip() or done.stdout.strip()) or "no output"
+            raise Problem(f"the example does not run under lune\n{detail[-2000:]}")
 
     def real_file(self, block: Block, name: str) -> list[str]:
         path = (ROOT / name).resolve()
@@ -339,6 +371,8 @@ class Page:
             return None
         mode = mode_of(block)
         if mode is None:
+            if self.generated:
+                return None
             if block.lang in ("mint", "luau"):
                 raise Problem(f"a `{block.lang}` block needs a mode ({', '.join(MINT_MODES if block.lang == 'mint' else LUAU_MODES)})")
             return None
@@ -355,6 +389,12 @@ class Page:
             return None
         if mode == "hand":
             self.count("hand")
+            return None
+        if mode == "run":
+            if block.lang != "luau":
+                raise Problem("run is a mode of `luau` blocks")
+            self.count("run")
+            self.lune_run(block)
             return None
         if mode == "file":
             self.count("excerpt")
@@ -446,9 +486,8 @@ def main() -> int:
         paths = sorted(Path(args.root).resolve().rglob("*.md"))
     else:
         # Generated pages are proved by `site_gen.py --check` (they equal what the
-        # sources say); their code blocks carry no mode.
-        paths = [path for path in english_pages() if "generatedBy" not in split_front_matter(path.read_text(encoding="utf-8"))[0]]
-        paths += [ROOT / name for name in EXTRA if (ROOT / name).exists()]
+        # sources say); a block that carries a mode is checked here like any other.
+        paths = list(english_pages()) + [ROOT / name for name in EXTRA if (ROOT / name).exists()]
     mint = find_mint()
     base = Path(tempfile.mkdtemp(prefix="mint-site-snippets-"))
     pages = []
@@ -459,6 +498,8 @@ def main() -> int:
             except ValueError as error:
                 print(f"{path}: {error}", file=sys.stderr)
                 return 1
+            if not args.root and "generatedBy" in split_front_matter("\n".join(page.lines))[0]:
+                page.generated = True
             page.collect()
             pages.append(page)
         with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
@@ -476,7 +517,7 @@ def main() -> int:
     for page in pages:
         for name, number in page.counts.items():
             totals[name] = totals.get(name, 0) + number
-    order = ["check", "fragment", "error", "excerpt", "generated", "diagnostic", "hand", "no-check", "plugin-parse"]
+    order = ["check", "fragment", "error", "excerpt", "generated", "diagnostic", "hand", "no-check", "plugin-parse", "run"]
     summary = ", ".join(f"{totals.get(name, 0)} {name}" for name in order)
     for problem in problems:
         print(problem, file=sys.stderr)

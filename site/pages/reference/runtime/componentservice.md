@@ -24,6 +24,33 @@ ComponentService.get(class: any, instance: any): any?
 
 The object of `class` that belongs to `instance`, or `nil`.
 
+**Parameters**
+
+`class: any` — the component class. `instance: Instance` — the tagged instance.
+
+**Returns**
+
+The object of `class` that belongs to `instance`, or `nil`
+
+**Example**
+
+```mint check id=api-componentservice-get plugins=component name=KwSpinnerGet
+--!strict
+@client
+@component("Spinner")
+className KwSpinnerGet
+
+var Part: Instance = nil :: any
+
+func _init(instance: Instance)
+    Part = instance
+end
+
+func Find(): any
+    return ComponentService.get(KwSpinnerGet, Part)
+end
+```
+
 ## Used by generated code
 
 Listed so that generated Luau can be read. Not a supported interface.

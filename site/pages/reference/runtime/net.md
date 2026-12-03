@@ -26,6 +26,28 @@ Net.Violation
 
 A signal: `Net.Violation:Connect(function(player, remote, reason) end)`. Fires on the server when a call is rejected (rate limit, invalid arguments). Mint never kicks or bans; the game decides.
 
+**Parameters**
+
+Connect with `Connect(function(player, remote, reason) end)` — fires on the server when a call is rejected (rate limit, invalid arguments).
+
+**Returns**
+
+A signal-like table with `Connect`; Mint never kicks or bans, the game decides
+
+**Example**
+
+```mint check id=api-net-violation plugins=replication name=KwNetWatch
+--!strict
+@server
+className KwNetWatch
+
+func Watch()
+    Net.Violation:Connect(function(player, remote, reason)
+        print("rejected", remote, reason)
+    end)
+end
+```
+
 ### dump {#dump}
 
 ```luau
@@ -34,6 +56,26 @@ Net.dump(): string
 
 A sorted text report of every registered remote with its rate, timeout and counters, to paste into a bug report.
 
+**Parameters**
+
+None
+
+**Returns**
+
+`string` — a sorted text report of every registered remote with its rate, timeout and counters, to paste into a bug report
+
+**Example**
+
+```mint check id=api-net-dump plugins=replication name=KwNetDump
+--!strict
+@server
+className KwNetDump
+
+func Report()
+    print(Net.dump())
+end
+```
+
 ### stats {#stats}
 
 ```luau
@@ -41,6 +83,27 @@ Net.stats(): { [string]: Stats }
 ```
 
 Per remote: `calls`, `rejected`, `errors`.
+
+**Parameters**
+
+None
+
+**Returns**
+
+`{ [string]: Stats }` — per remote: `calls`, `rejected`, `errors`
+
+**Example**
+
+```mint check id=api-net-stats plugins=replication name=KwNetStats
+--!strict
+@server
+className KwNetStats
+
+func Report()
+    local all = Net.stats()
+    print(all)
+end
+```
 
 ## Used by generated code
 

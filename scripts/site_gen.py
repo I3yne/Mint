@@ -76,11 +76,12 @@ def page(title: str, source: str, body: list[str], outline: str | None = None, e
     return "\n".join(front + ["", lead, "", f"# {title}", ""] + body).rstrip("\n") + "\n"
 
 
-def fence(lang: str, text: str) -> list[str]:
+def fence(lang: str, text: str, meta: str | None = None) -> list[str]:
     ticks = "```"
     while ticks in text:
         ticks += "`"
-    return [f"{ticks}{lang}", *text.rstrip("\n").split("\n"), ticks, ""]
+    info = f"{ticks}{lang}" + (f" {meta}" if meta else "")
+    return [info, *text.rstrip("\n").split("\n"), ticks, ""]
 
 
 # ---------------------------------------------------------------------------
@@ -812,6 +813,8 @@ def runtime_pages(notes: dict) -> dict[str, str]:
         if entry.get("byName") is not reach[stem]:
             raise Stop(f"site/data/runtime-api.json: {stem}.byName is {json.dumps(entry.get('byName'))}, and a probe build of a file that names `{stem}` {'succeeds' if reach[stem] else 'reports MINT0320'}")
     pages: dict[str, str] = {}
+    totals = {"mint": 0, "run": 0, "hand": 0, "symbols": 0}
+    coverage: list[str] = []
     index = [
         "The runtime is a set of small Luau modules that `mint build` copies into `out/shared/Mint/` when a project uses them. This section lists every module and everything each one exports, read from the Luau sources (`runtime/*.luau` and the modules of the bundled plugins).",
         "",
@@ -846,6 +849,20 @@ def runtime_pages(notes: dict) -> dict[str, str]:
         relative = path.relative_to(ROOT).as_posix()
         slug = stem.lower()
         index.append(f"| [`{stem}`](./{slug}) | `{relative}` | {'yes' if reach[stem] else 'no'} | {len(user)} | {len(internal)} | {cell(entry['summary'])} |")
+        counts = {"mint": 0, "run": 0, "hand": 0}
+        for sym in user.values():
+            if not isinstance(sym, dict):
+                continue
+            if sym.get("exampleLang") == "mint":
+                counts["mint"] += 1
+            elif sym.get("exampleMeta") == "run":
+                counts["run"] += 1
+            elif sym.get("exampleMeta") == "hand":
+                counts["hand"] += 1
+        totals["mint"] += counts["mint"]; totals["run"] += counts["run"]; totals["hand"] += counts["hand"]
+        totals["symbols"] += len(user)
+        if user:
+            coverage.append(f"| [`{stem}`](./{slug}) | {len(user)} | {counts['mint']} | {counts['run']} | {counts['hand']} |")
         body = [esc(entry["summary"]), ""]
         if entry.get("text"):
             body += [esc(entry["text"]), ""]
@@ -856,6 +873,8 @@ def runtime_pages(notes: dict) -> dict[str, str]:
         if depends:
             facts.append("Requires: " + ", ".join(f"`{name}`" for name in depends) + ".")
         body += [" ".join(facts), ""]
+        if entry.get("notes"):
+            body += [entry["notes"], ""]
         types = [match[1] for match in map(EXPORT_TYPE.match, path.read_text(encoding="utf-8").split("\n")) if match]
         if types:
             body += ["Exported types: " + ", ".join(f"`{name}`" for name in types) + ".", ""]
@@ -863,12 +882,50 @@ def runtime_pages(notes: dict) -> dict[str, str]:
             body += ["## Documented functions", ""]
             for name, signature in exports:
                 if name in user:
-                    body += [f"### {name} {{#{name}}}", "", *fence("luau", signature), esc(user[name]), ""]
+                    sym = user[name]
+                    where = f"site/data/runtime-api.json: {stem}.{name}"
+                    missing = [key for key in ("text", "parameters", "returns", "exampleLang", "example") if not (isinstance(sym, dict) and sym.get(key))]
+                    if missing:
+                        raise Stop(f"{where} has no {', '.join(missing)}")
+                    meta = sym.get("exampleMeta", "")
+                    if sym["exampleLang"] == "mint":
+                        if not re.match(r"^(check|error|fragment)\b", meta):
+                            raise Stop(f"{where} has a `mint` example without a mode; write `exampleMeta` as `check ...` so the snippet harness builds it")
+                    elif sym["exampleLang"] == "luau":
+                        if meta not in ("hand", "run"):
+                            raise Stop(f"{where} has a `luau` example whose exampleMeta is {meta!r}; write `hand` (not executed) or `run` (Lune)")
+                    else:
+                        raise Stop(f"{where} has exampleLang {sym['exampleLang']!r}; write `mint` or `luau`")
+                    body += [f"### {name} {{#{name}}}", "", *fence("luau", signature), esc(sym["text"]), "",
+                             "**Parameters**", "", sym["parameters"], "",
+                             "**Returns**", "", sym["returns"], "",
+                             "**Example**", "", *fence(sym["exampleLang"], sym["example"], sym.get("exampleMeta") or None)]
+                    if sym.get("notes"):
+                        body += ["**Notes**", "", sym["notes"], ""]
         if internal:
             body += ["## Used by generated code", "", "Listed so that generated Luau can be read. Not a supported interface.", "", *fence("luau", "\n".join(signature for name, signature in exports if name in internal))]
         if not exports:
             body += [esc(entry.get("empty", "The module table is built in one expression; it has no separate export lines.")), ""]
         pages[f"reference/runtime/{slug}.md"] = page(stem, relative, body)
+    index += [
+        "",
+        "## Coverage",
+        "",
+        "Every documented symbol carries a description, its parameters, its returns and a short example. How an example is verified depends on what it is:",
+        "",
+        "- a `mint` example is a complete file the snippet harness **builds** (the same harness that checks every code block in these pages);",
+        "- a `luau` example marked `run` is executed by **Lune** from the repository root;",
+        "- a `luau` example marked `hand` is hand-written for shape: it is not executed, and the page says so.",
+        "",
+        "| Module | Documented | `mint` built | `luau` run | `luau` hand |",
+        "|---|---|---|---|---|",
+    ]
+    index += coverage
+    index += [
+        "",
+        f"**All {totals['symbols']} documented symbols carry an example: {totals['mint']} `mint` files built by the snippet harness, {totals['run']} executed under Lune, {totals['hand']} hand-written (not executed).** The gate fails when a documented symbol loses its description, its parameters, its returns or its example.",
+        "",
+    ]
     pages["reference/runtime/index.md"] = page("Runtime API", "runtime/*.luau, plugins/*/*.luau and site/data/runtime-api.json", index)
     return pages
 

@@ -6,8 +6,22 @@
       "summary": "Timers that share one Heartbeat connection.",
       "text": "Mint imports `Timer` when a `.mint` file names it. A timer fires on the first frame at or after its delay, never before it; deadlines are measured with `os.clock`, so a slow frame delays a callback and never makes it early. A repeating callback runs at most once per frame. Both functions return a handle with `Cancel()` and `Destroy()`.",
       "symbols": {
-        "after": "Calls `callback` once, `seconds` from now. Returns a handle; `handle:Cancel()` stops it.",
-        "every": "Calls `callback` every `seconds`, until the handle is cancelled."
+        "after": {
+          "text": "Calls `callback` once, `seconds` from now. Returns a handle; `handle:Cancel()` stops it.",
+          "parameters": "`seconds: number` — delay in seconds, at least 0. `callback: () -> ()` — called once, on the first frame at or after the deadline.",
+          "returns": "`Handle` with `Cancel()` and `Destroy()`",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-timer-after name=KwTimerAfter",
+          "example": "--!strict\nclassName KwTimerAfter\n\nfunc Arm()\n    Timer.after(2, function()\n        print(\"two seconds later\")\n    end)\nend"
+        },
+        "every": {
+          "text": "Calls `callback` every `seconds`, until the handle is cancelled.",
+          "parameters": "`seconds: number` — interval in seconds. `callback: () -> ()` — called every interval, at most once per frame.",
+          "returns": "`Handle` with `Cancel()` and `Destroy()`",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-timer-every name=KwTimerEvery",
+          "example": "--!strict\nclassName KwTimerEvery\n\nfunc Start()\n    Timer.every(1, function()\n        print(\"tick\")\n    end)\nend"
+        }
       },
       "internal": [
         "setTrace"
@@ -18,8 +32,22 @@
       "summary": "A damped spring for numbers, `Vector2` and `Vector3`.",
       "text": "Mint imports `Spring` when a `.mint` file names it. A spring has `Position`, `Target`, `Velocity`, `Stiffness` and `Damping`; set `Target` and call `spring:Step(dt)` every frame, which returns the new position. Long frames are integrated in smaller steps.",
       "symbols": {
-        "new": "A spring at rest at `initial`. `stiffness` must be positive and `damping` not negative; other values are an error.",
-        "critical": "A spring with the damping that reaches the target without overshoot: `2 * math.sqrt(stiffness)`."
+        "new": {
+          "text": "A spring at rest at `initial`. `stiffness` must be positive and `damping` not negative; other values are an error.",
+          "parameters": "`initial: T` — starting `Position` (number, `Vector2` or `Vector3`). `stiffness: number` — must be positive. `damping: number` — must not be negative.",
+          "returns": "`Spring<T>` — fields `Position`, `Target`, `Velocity`, `Stiffness`, `Damping`; `spring:Step(dt)` returns the new position",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-spring-new name=KwSpringDemo",
+          "example": "--!strict\nclassName KwSpringDemo\n\nvar Score: number = 0\n\nfunc Pull()\n    local spring = Spring.new(Score, 170, 18)\n    spring.Target = 100\n    print(spring.Position)\nend"
+        },
+        "critical": {
+          "text": "A spring with the damping that reaches the target without overshoot: `2 * math.sqrt(stiffness)`.",
+          "parameters": "`initial: T` — starting `Position`. `stiffness: number` — must be positive; the damping is set to `2 * math.sqrt(stiffness)`.",
+          "returns": "`Spring<T>` — as `new`",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-spring-critical name=KwSpringCritical",
+          "example": "--!strict\nclassName KwSpringCritical\n\nvar Score: number = 0\n\nfunc Pull()\n    local spring = Spring.critical(Score, 170)\n    spring.Target = 100\nend"
+        }
       },
       "internal": []
     },
@@ -28,20 +56,62 @@
       "summary": "One function that creates and plays a tween.",
       "text": "Mint imports `TweenHelper` when a `.mint` file names it.",
       "symbols": {
-        "play": "Creates a tween with `TweenService`, plays it and returns it. With a `maid`, the tween is cancelled when the maid is cleaned, for instance when the object is destroyed."
+        "play": {
+          "text": "Creates a tween with `TweenService`, plays it and returns it. With a `maid`, the tween is cancelled when the maid is cleaned, for instance when the object is destroyed.",
+          "parameters": "`instance: Instance` — what to tween. `info: TweenInfo` — easing, duration, direction. `goals: { [string]: any }` — property to target value. `maid: any?` — when given, the tween is cancelled on clean-up, for instance on `Destroy`.",
+          "returns": "`Tween` (the `TweenService` object)",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-tweenhelper-play name=KwTween",
+          "example": "--!strict\nclassName KwTween\n\nvar Part: BasePart = nil :: any\n\nfunc Fade()\n    TweenHelper.play(Part, TweenInfo.new(1), { Transparency = 1 })\nend"
+        }
       },
       "internal": []
     },
     "TableUtil": {
       "byName": false,
       "summary": "Table helpers: clone, merge, freeze, deep clone, deep freeze.",
-      "text": "**Not reachable by name from a `.mint` file in this version.** A build of a file that names it reports `MINT0320` (unknown name): the compiler imports `Timer`, `Spring`, `TweenHelper` and the modules of enabled plugins, and nothing else. The module exists in the runtime, so it is listed here; use Luau's `table.clone` and `table.freeze` directly.",
+      "text": "Use it from Luau code in the project (a plugin, a script in the Rojo tree, a test); a `.mint` file cannot name it — the build reports `MINT0320`. For the shallow cases plain Luau already has `table.clone` and `table.freeze`; this module adds `merge`, a cycle-safe `deepClone`, and a `deepFreeze` that freezes keys included.",
       "symbols": {
-        "clone": "A shallow copy (`table.clone`).",
-        "merge": "A shallow copy of `left` with the keys of `right` written over it.",
-        "freeze": "`table.freeze` on the table; returns it.",
-        "deepFreeze": "Freezes the table and every table reachable from it, keys included. Safe on cycles.",
-        "deepClone": "Copies the table and every table reachable from it. Cycles and shared tables keep their shape."
+        "clone": {
+          "text": "A shallow copy (`table.clone`).",
+          "parameters": "`source: { [any]: T }` — any table.",
+          "returns": "A shallow copy; `table.clone`",
+          "exampleLang": "luau",
+          "exampleMeta": "run",
+          "example": "local TableUtil = require(\"./runtime/TableUtil\")\nlocal source = { a = 1, b = 2 }\nlocal copy = TableUtil.clone(source)\nassert(copy ~= source and copy.a == 1 and copy.b == 2)"
+        },
+        "merge": {
+          "text": "A shallow copy of `left` with the keys of `right` written over it.",
+          "parameters": "`left: { [any]: T }` — the base. `right: { [any]: T }` — written over `left`.",
+          "returns": "A new table with the keys of `left` overlaid by `right`",
+          "exampleLang": "luau",
+          "exampleMeta": "run",
+          "example": "local TableUtil = require(\"./runtime/TableUtil\")\nlocal merged = TableUtil.merge({ a = 1, b = 2 }, { b = 3 })\nassert(merged.a == 1 and merged.b == 3)"
+        },
+        "freeze": {
+          "text": "`table.freeze` on the table; returns it.",
+          "parameters": "`source: T` — any table.",
+          "returns": "`source`, frozen with `table.freeze`",
+          "exampleLang": "luau",
+          "exampleMeta": "run",
+          "example": "local TableUtil = require(\"./runtime/TableUtil\")\nlocal frozen = TableUtil.freeze({ a = 1 })\nassert(table.isfrozen(frozen))"
+        },
+        "deepFreeze": {
+          "text": "Freezes the table and every table reachable from it, keys included. Safe on cycles.",
+          "parameters": "`source: T` — any table; nested tables included.",
+          "returns": "`source`, with every reachable table frozen, keys included",
+          "exampleLang": "luau",
+          "exampleMeta": "run",
+          "example": "local TableUtil = require(\"./runtime/TableUtil\")\nlocal nested = { outer = { inner = { leaf = true } } }\nTableUtil.deepFreeze(nested)\nassert(table.isfrozen(nested) and table.isfrozen(nested.outer) and table.isfrozen(nested.outer.inner))"
+        },
+        "deepClone": {
+          "text": "Copies the table and every table reachable from it. Cycles and shared tables keep their shape.",
+          "parameters": "`source: T` — any table; nested tables included. Cycles and shared tables keep their shape.",
+          "returns": "A deep copy; equal in shape, distinct in identity",
+          "exampleLang": "luau",
+          "exampleMeta": "run",
+          "example": "local TableUtil = require(\"./runtime/TableUtil\")\nlocal source = { name = \"root\" }\nsource.self = source\nlocal copy = TableUtil.deepClone(source)\nassert(copy.name == \"root\" and copy ~= source and copy.self == copy)"
+        }
       },
       "internal": []
     },
@@ -50,12 +120,56 @@
       "summary": "The root class: every Mint class without `extends` extends `Object`.",
       "text": "You do not call this module; you call these on your objects. `Class.is` and `Class.cast` are generated for every class with the same meaning.",
       "symbols": {
-        "Destroy": "Destroys the object: runs `_destroy`, disconnects its handlers and cleans its maid. Call it on every object you create; a second call does nothing.",
-        "HasTag": "Whether the object has the tag (`self:HasTag(\"Burning\")`).",
-        "AddTag": "Adds a tag. The class needs the `dynamic tags` header ([`MINT0730`](../errors#MINT0730)).",
-        "RemoveTag": "Removes a tag. The class needs the `dynamic tags` header.",
-        "is": "Whether `value` is an object of this class or of a class that extends it. In a method body, `value is Class` is the same test.",
-        "cast": "`value` when it is an object of this class, otherwise `nil`."
+        "Destroy": {
+          "text": "Destroys the object: runs `_destroy`, disconnects its handlers and cleans its maid. Call it on every object you create; a second call does nothing.",
+          "parameters": "`self` — the object to destroy.",
+          "returns": "Nothing",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-object-destroy project=kwobject name=KwDestroy",
+          "example": "--!strict\nclassName KwDestroy\n\nfunc Go()\n    local obj = KwDestroy.new()\n    obj:Destroy()\n    obj:Destroy()\nend",
+          "notes": "A second call does nothing. `_destroy`, handlers and the maid are cleaned."
+        },
+        "HasTag": {
+          "text": "Whether the object has the tag (`self:HasTag(\"Burning\")`).",
+          "parameters": "`self` — the object. `tag: string` — the tag to test.",
+          "returns": "`boolean`",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-object-hastag project=kwobject name=KwHasTag",
+          "example": "--!strict\nclassName KwHasTag\ntags Burning\n\nfunc Check(): boolean\n    return HasTag(\"Burning\")\nend"
+        },
+        "AddTag": {
+          "text": "Adds a tag. The class needs the `dynamic tags` header ([`MINT0730`](../errors#MINT0730)).",
+          "parameters": "`self` — the object. `tag: string` — the tag to add. The class needs the `dynamic tags` header.",
+          "returns": "Nothing",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-object-addtag project=kwobject name=KwAddTag",
+          "example": "--!strict\nclassName KwAddTag\ndynamic tags\n\nfunc Ignite()\n    AddTag(\"Burning\")\nend",
+          "notes": "Without `dynamic tags` the build reports [`MINT0730`](../errors#MINT0730)."
+        },
+        "RemoveTag": {
+          "text": "Removes a tag. The class needs the `dynamic tags` header.",
+          "parameters": "`self` — the object. `tag: string` — the tag to remove. The class needs the `dynamic tags` header.",
+          "returns": "Nothing",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-object-removetag project=kwobject name=KwRemoveTag",
+          "example": "--!strict\nclassName KwRemoveTag\ndynamic tags\n\nfunc Extinguish()\n    RemoveTag(\"Burning\")\nend"
+        },
+        "is": {
+          "text": "Whether `value` is an object of this class or of a class that extends it. In a method body, `value is Class` is the same test.",
+          "parameters": "`value: any` — what to test. In a method body, `value is Class` is the same test; the class also generates `Class.is(value)`.",
+          "returns": "`boolean` — true for the class and its subclasses",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-object-is project=kwobject2 name=KwIsDemo",
+          "example": "--!strict\nclassName KwIsDemo\n\nfunc Check(value: any): boolean\n    return KwIsDemo.is(value)\nend"
+        },
+        "cast": {
+          "text": "`value` when it is an object of this class, otherwise `nil`.",
+          "parameters": "`value: any` — what to cast. The class also generates `Class.cast(value)`.",
+          "returns": "`value` when it belongs to the class, otherwise `nil`",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-object-cast project=kwobject2 name=KwCastDemo",
+          "example": "--!strict\nclassName KwCastDemo\n\nfunc Check(value: any): boolean\n    local demo = KwCastDemo.cast(value)\n    return demo ~= nil\nend"
+        }
       },
       "internal": [
         "__index",
@@ -70,10 +184,39 @@
       "summary": "The start-up sequence, tracked tags and the leak report.",
       "text": "Mint imports the module when a `.mint` file names `Mint`. Besides the functions below, the table has the field `Mint.started` (a boolean) and the signal `Mint.Started`, which fires once when start-up has finished.",
       "symbols": {
-        "getTagged": "The live objects that carry a tag named in a `tracked tags` header.",
-        "onStarted": "Calls `callback` when start-up has finished, or at once (in a new thread) when it already has.",
-        "waitForRoot": "Waits at most `timeout` seconds for a child called `name` of `service`; returns whether it appeared. For your own scripts that need a bounded wait.",
-        "leakReport": "Debug builds: the objects that were created and never destroyed, each with its class and the traceback of its creation. See [Debugging](../../guide/debugging)."
+        "getTagged": {
+          "text": "The live objects that carry a tag named in a `tracked tags` header.",
+          "parameters": "`tag: string` — the tag to collect. Only tags a class declares with a `tracked tags` header are tracked.",
+          "returns": "`{ any }` — the live objects carrying the tag",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-mint-gettagged name=KwOrbCounter",
+          "example": "--!strict\nclassName KwOrbCounter\ntracked tags Burning\n\nstatic func CountBurning(): number\n    return #Mint.getTagged(\"Burning\")\nend"
+        },
+        "onStarted": {
+          "text": "Calls `callback` when start-up has finished, or at once (in a new thread) when it already has.",
+          "parameters": "`callback: () -> ()` — called when start-up has finished; at once, in a new thread, if it already has.",
+          "returns": "Nothing",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-mint-onstarted name=KwStarter",
+          "example": "--!strict\nclassName KwStarter\n\nfunc _init()\n    Mint.onStarted(function()\n        print(\"start-up finished\")\n    end)\nend"
+        },
+        "waitForRoot": {
+          "text": "Waits at most `timeout` seconds for a child called `name` of `service`; returns whether it appeared. For your own scripts that need a bounded wait.",
+          "parameters": "`service: Instance` — the parent to search. `name: string` — the child to wait for. `timeout: number` — seconds before giving up.",
+          "returns": "`boolean` — whether the child appeared in time",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-mint-waitforroot name=KwWaiter",
+          "example": "--!strict\nclassName KwWaiter\nservice Workspace\n\nfunc Wait(timeout: number): boolean\n    return Mint.waitForRoot(Workspace, \"Spawn\", timeout)\nend"
+        },
+        "leakReport": {
+          "text": "Debug builds: the objects that were created and never destroyed, each with its class and the traceback of its creation. See [Debugging](../../guide/debugging).",
+          "parameters": "None",
+          "returns": "`{ object: any, class: string, trace: string }` rows, in a list — the objects created and never destroyed, with creation traces",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-mint-leakreport name=KwLeak",
+          "example": "--!strict\nclassName KwLeak\n\nfunc Report()\n    local report = Mint.leakReport()\n    print(#report)\nend",
+          "notes": "Debug builds only; a release build carries no leak list."
+        }
       },
       "internal": [
         "trackObject",
@@ -177,11 +320,51 @@
       "summary": "Replicated fields: sends changed values from the server and applies them on clients.",
       "text": "Needs the `replication` plugin. The generated code and the bootstrap drive it; a `.mint` file cannot name it. The functions below are the ones the project's own probes and measurements call, from Luau, to look at what happened. See [Replicated fields](../../guide/replicated-fields).",
       "symbols": {
-        "stats": "Counters of this side: objects, batches, operations, values, dropped messages, audits, desyncs and, on the server, players tracked and still syncing.",
-        "report": "The traffic report of the current measurement window, as a table.",
-        "resetReport": "Starts a new measurement window. Live objects and traffic are not touched.",
-        "issues": "The last few problems this side logged, newest last, as strings.",
-        "flush": "Sends what is pending now instead of at the next scheduled time. For tests and administration."
+        "stats": {
+          "text": "Counters of this side: objects, batches, operations, values, dropped messages, audits, desyncs and, on the server, players tracked and still syncing.",
+          "parameters": "None.",
+          "returns": "`Stats` — a copy: `objects`, `batches`, `ops`, `values`, `droppedForSyncing`, `audits`, `desyncs`, `trackedPlayers`, `syncingPlayers`, `droppedWhileSyncing`, `classes` (per-class rows with live object counts, per-second rates, `flushMicros`, `applyMicros` and `elapsedSeconds`)",
+          "exampleLang": "luau",
+          "exampleMeta": "hand",
+          "example": "-- A server debug handler (or the command bar) reading the live counters:\nlocal Replication = require(game:GetService(\"ReplicatedStorage\").MintShared.Mint.Replication)\nlocal stats = Replication.stats()\nprint(stats.objects, stats.ops, stats.trackedPlayers)",
+          "notes": "`classes` measures this side: the server counts each player transmission, a client counts applied ops. Rates are the totals since the last `resetReport()` divided by the elapsed window. `objects` is a current gauge, not a counter. Not reachable from `.mint` source — wire it up from Luau. Hand-written: not executed by the gate."
+        },
+        "report": {
+          "text": "The traffic report of the current measurement window, as a table.",
+          "parameters": "None.",
+          "returns": "`{ [string]: any }` — the per-class rows of `Replication.stats().classes`",
+          "exampleLang": "luau",
+          "exampleMeta": "hand",
+          "example": "-- The per-class half of the stats:\nlocal Replication = require(game:GetService(\"ReplicatedStorage\").MintShared.Mint.Replication)\nfor name, row in Replication.report() do\n    print(name, row.objects, row.opsPerSecond)\nend",
+          "notes": "Same window semantics as `stats()`. Set `replicationReport = N` in `mint.config` to print these rows every N seconds in debug builds (0 disables). Hand-written: not executed by the gate."
+        },
+        "resetReport": {
+          "text": "Starts a new measurement window. Live objects and traffic are not touched.",
+          "parameters": "None.",
+          "returns": "Nothing",
+          "exampleLang": "luau",
+          "exampleMeta": "hand",
+          "example": "-- Start a fresh measurement window before a benchmark, without touching live objects or traffic:\nlocal Replication = require(game:GetService(\"ReplicatedStorage\").MintShared.Mint.Replication)\nReplication.resetReport()",
+          "notes": "Measures from the next call on; the previous window is dropped. Live objects, players and traffic are not affected. Hand-written: not executed by the gate."
+        },
+        "issues": {
+          "text": "The last few problems this side logged, newest last, as strings.",
+          "parameters": "None.",
+          "returns": "`{ string }` — up to the last three problems this side logged, newest last",
+          "exampleLang": "luau",
+          "exampleMeta": "hand",
+          "example": "-- When a client is stuck (for instance it cannot resolve a class):\nlocal Replication = require(game:GetService(\"ReplicatedStorage\").MintShared.Mint.Replication)\nfor _, issue in Replication.issues() do\n    warn(issue)\nend",
+          "notes": "Three lines is all it keeps, so a stuck client can name its cause after its Output has scrolled. It does not say the client recovered. Hand-written: not executed by the gate."
+        },
+        "flush": {
+          "text": "Sends what is pending now instead of at the next scheduled time. For tests and administration.",
+          "parameters": "None.",
+          "returns": "Nothing",
+          "exampleLang": "luau",
+          "exampleMeta": "hand",
+          "example": "-- Send what is pending right now (tests, administration commands):\nlocal Replication = require(game:GetService(\"ReplicatedStorage\").MintShared.Mint.Replication)\nReplication.flush()",
+          "notes": "Independent of the per-class Heartbeat schedule, which paces itself by accumulated Heartbeat delta. Destroying an object with an unsent create cancels the create; after a create was sent, destroy is still immediate. Hand-written: not executed by the gate."
+        }
       },
       "internal": [
         "mark",
@@ -209,7 +392,8 @@
         "isDebug",
         "setFolderName",
         "audit"
-      ]
+      ],
+      "notes": "Two limits are worth knowing before you read the numbers. **`@replicated(chunk = N)` on a class is accepted but not enforced** — the compiler records it and the snapshot sender uses the project-wide `replicationSnapshotChunk` instead (decision D114); configure the global limit, not the annotation. **Estimated bytes are not wire bytes** (numbers 8, boolean 1, strings length plus 4, Vector2 8, Vector3/Color3 12, CFrame 48, tables 4 plus recursive key/value estimates up to depth 8 — no framing, compression or engine overhead); compare against Roblox's Network stats, not against a budget. As one repo record for scale, a Round 4 Studio run (Windows, release, 40 synthetic enemies) measured about 155.94 operations per second and an estimated 6,237 bytes per second — one machine, one short window, and not a budget for your game (recorded in `docs/PROGRESS.md`). Explicit `Replication.flush()` is independent of the per-class Heartbeat schedule; per-class rates use accumulated Heartbeat delta. In Roblox, rate windows use `time()`; headless runs fall back to `os.clock`, so their per-second figures say nothing about Studio."
     },
     "Binding": {
       "byName": false,
@@ -229,9 +413,30 @@
       "summary": "The transport of `@remote` functions: remote instances, validation, rate limits, error isolation.",
       "text": "You call remotes through the generated facade (`Shop.Buy(...)`), not through this module. What is yours to use is the violation signal and the two reports.",
       "symbols": {
-        "Violation": "A signal: `Net.Violation:Connect(function(player, remote, reason) end)`. Fires on the server when a call is rejected (rate limit, invalid arguments). Mint never kicks or bans; the game decides.",
-        "stats": "Per remote: `calls`, `rejected`, `errors`.",
-        "dump": "A sorted text report of every registered remote with its rate, timeout and counters, to paste into a bug report."
+        "Violation": {
+          "text": "A signal: `Net.Violation:Connect(function(player, remote, reason) end)`. Fires on the server when a call is rejected (rate limit, invalid arguments). Mint never kicks or bans; the game decides.",
+          "parameters": "Connect with `Connect(function(player, remote, reason) end)` — fires on the server when a call is rejected (rate limit, invalid arguments).",
+          "returns": "A signal-like table with `Connect`; Mint never kicks or bans, the game decides",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-net-violation plugins=replication name=KwNetWatch",
+          "example": "--!strict\n@server\nclassName KwNetWatch\n\nfunc Watch()\n    Net.Violation:Connect(function(player, remote, reason)\n        print(\"rejected\", remote, reason)\n    end)\nend"
+        },
+        "stats": {
+          "text": "Per remote: `calls`, `rejected`, `errors`.",
+          "parameters": "None",
+          "returns": "`{ [string]: Stats }` — per remote: `calls`, `rejected`, `errors`",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-net-stats plugins=replication name=KwNetStats",
+          "example": "--!strict\n@server\nclassName KwNetStats\n\nfunc Report()\n    local all = Net.stats()\n    print(all)\nend"
+        },
+        "dump": {
+          "text": "A sorted text report of every registered remote with its rate, timeout and counters, to paste into a bug report.",
+          "parameters": "None",
+          "returns": "`string` — a sorted text report of every registered remote with its rate, timeout and counters, to paste into a bug report",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-net-dump plugins=replication name=KwNetDump",
+          "example": "--!strict\n@server\nclassName KwNetDump\n\nfunc Report()\n    print(Net.dump())\nend"
+        }
       },
       "internal": [
         "setDebug",
@@ -254,13 +459,65 @@
       "summary": "Named input actions on the client.",
       "text": "Bind an action to keys, mouse buttons or gamepad buttons, then handle it with `on Input.Attack(pressed: boolean)`. The signal fires `true` once per press and `false` once per press that ends; binding by itself fires nothing. See the [Input guide](../../guide/input).",
       "symbols": {
-        "bind": "Binds the action `name` to a list of `Enum.KeyCode` or `Enum.UserInputType` values; with `touchButton`, a touch button is created too.",
-        "rebind": "Replaces the inputs of an action. If the action is pressed, one release is fired first.",
-        "unbind": "Removes an action. If it is pressed, one release is fired first.",
-        "getBindings": "The inputs an action is bound to.",
-        "touchButton": "The touch button of an action, if it has one.",
-        "keyLabel": "A short text for a key, for button hints.",
-        "clear": "Removes every action."
+        "bind": {
+          "text": "Binds the action `name` to a list of `Enum.KeyCode` or `Enum.UserInputType` values; with `touchButton`, a touch button is created too.",
+          "parameters": "`name: string` — the action name. `inputs: { any }` — `Enum.KeyCode` or `Enum.UserInputType` values. `touchButton: boolean?` — also create a touch button; defaults off.",
+          "returns": "The action table",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-input-bind plugins=input name=KwInputBind",
+          "example": "--!strict\n@client\nclassName KwInputBind\n\nfunc Setup()\n    Input.bind(\"Jump\", { Enum.KeyCode.Space })\nend",
+          "notes": "Client only."
+        },
+        "rebind": {
+          "text": "Replaces the inputs of an action. If the action is pressed, one release is fired first.",
+          "parameters": "`name: string` — the action. `inputs: { any }` — the new inputs. `touchButton: boolean?` — also toggle the touch button.",
+          "returns": "The action table",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-input-rebind plugins=input name=KwInputRebind",
+          "example": "--!strict\n@client\nclassName KwInputRebind\n\nfunc Setup()\n    Input.bind(\"Jump\", { Enum.KeyCode.Space })\n    Input.rebind(\"Jump\", { Enum.KeyCode.W })\nend",
+          "notes": "If the action is pressed, one release is fired first."
+        },
+        "unbind": {
+          "text": "Removes an action. If it is pressed, one release is fired first.",
+          "parameters": "`name: string` — the action to remove.",
+          "returns": "Nothing",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-input-unbind plugins=input name=KwInputUnbind",
+          "example": "--!strict\n@client\nclassName KwInputUnbind\n\nfunc Setup()\n    Input.bind(\"Jump\", { Enum.KeyCode.Space })\n    Input.unbind(\"Jump\")\nend",
+          "notes": "If the action is pressed, one release is fired first."
+        },
+        "getBindings": {
+          "text": "The inputs an action is bound to.",
+          "parameters": "`name: string` — the action.",
+          "returns": "`{ any }` — the inputs the action is bound to",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-input-getbindings plugins=input name=KwInputBindings",
+          "example": "--!strict\n@client\nclassName KwInputBindings\n\nfunc Setup()\n    Input.bind(\"Jump\", { Enum.KeyCode.Space })\n    local keys = Input.getBindings(\"Jump\")\n    print(#keys)\nend"
+        },
+        "touchButton": {
+          "text": "The touch button of an action, if it has one.",
+          "parameters": "`name: string` — the action.",
+          "returns": "The touch button of the action, or `nil` when it has none",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-input-touchbutton plugins=input name=KwInputTouch",
+          "example": "--!strict\n@client\nclassName KwInputTouch\n\nfunc Setup()\n    Input.bind(\"Jump\", { Enum.KeyCode.Space }, true)\n    local button = Input.touchButton(\"Jump\")\n    print(button ~= nil)\nend"
+        },
+        "keyLabel": {
+          "text": "A short text for a key, for button hints.",
+          "parameters": "`key: any` — a key of an input.",
+          "returns": "`string` — a short text for the key, for button hints",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-input-keylabel plugins=input name=KwInputKeyLabel",
+          "example": "--!strict\n@client\nclassName KwInputKeyLabel\n\nfunc Setup()\n    print(Input.keyLabel(Enum.KeyCode.Space))\nend"
+        },
+        "clear": {
+          "text": "Removes every action.",
+          "parameters": "None",
+          "returns": "Nothing",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-input-clear plugins=input name=KwInputClear",
+          "example": "--!strict\n@client\nclassName KwInputClear\n\nfunc Setup()\n    Input.bind(\"Jump\", { Enum.KeyCode.Space })\n    Input.clear()\nend"
+        }
       },
       "internal": [
         "setTrace"
@@ -272,7 +529,14 @@
       "summary": "Creates an object for every Roblox instance that carries a tag, for classes with `@component(\"Tag\")`.",
       "text": "See [Components and composition](../../guide/components).",
       "symbols": {
-        "get": "The object of `class` that belongs to `instance`, or `nil`."
+        "get": {
+          "text": "The object of `class` that belongs to `instance`, or `nil`.",
+          "parameters": "`class: any` — the component class. `instance: Instance` — the tagged instance.",
+          "returns": "The object of `class` that belongs to `instance`, or `nil`",
+          "exampleLang": "mint",
+          "exampleMeta": "check id=api-componentservice-get plugins=component name=KwSpinnerGet",
+          "example": "--!strict\n@client\n@component(\"Spinner\")\nclassName KwSpinnerGet\n\nvar Part: Instance = nil :: any\n\nfunc _init(instance: Instance)\n    Part = instance\nend\n\nfunc Find(): any\n    return ComponentService.get(KwSpinnerGet, Part)\nend"
+        }
       },
       "internal": [
         "register",
