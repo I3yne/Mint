@@ -2554,3 +2554,34 @@ The ten steps of `mint packages sync`:
 
 **How to verify.** Red-first reproduction test (`owner_repro_new_dependency_installs_before_writing_mapping`) plus tests `a`–`j` in `crates/mint-cli/tests/packages_cli.rs` and `crates/mint-cli/tests/setup_cli.rs`, unit tests in `crates/mint-core/src/packages/` and `crates/mint-cli/src/packages.rs`, `scripts/check-site.sh`, and the full gate `bash scripts/check-all.sh`.
 
+## D205: Multi-line Mint declarations via token-stream scanning and source-line type/default aliases (Round 15 M1)
+
+**Question.** Observation 1 (`docs/ROUND15_FINDINGS.md`) proved that `skeleton.rs`, `parser.rs`, `plugins::annotation_args`, `data_file.rs`, and `interface_file.rs` sliced declarations by physical line (`line_stop` / `source.lines()`), causing continuation lines of valid Luau multi-line types, table literals, parameter lists, return types, annotations, `struct` fields, and `interface` signatures to fail with `MINT0101` and cascading `MINT0102` (`code outside func`). How should Mint parse and emit multi-line declarations across classes, `extends System`, `extends Component`, `struct`, and `interface` so that:
+1. every construct accepted by `luau-lsp 1.70.1` (`docs/ROUND15_SYNTAX.md` `S01`–`S25`, including top-level `const` and multi-return type packs `(T, U)`) is accepted;
+2. single-line generated Luau stays 100% byte-identical across all 27 existing golden files;
+3. multi-line generated Luau stays strictly line-preserving (`remap` empty in `.mintmap`), maps diagnostics inside multi-line types and expressions to their exact `.mint` line and column, and never emits duplicate `generated: true` diagnostics on line 1 when a multi-line type contains an error (`numebr`)?
+
+**Choices and reasons.**
+1. **Token-stream scanning with delimiter + continuation lookahead (`skeleton.rs`, `parser.rs`, `plugins/mod.rs`, `data_file.rs`, `interface_file.rs`, `salvage.rs`).**
+   - Tokenization continues to run through `full_moon`'s Luau lexer (`lexer.rs`), so multi-line strings (`[[...]]`, `` `...` ``) and comments (`--`, `--[[...]]`) are single tokens or trivia before delimiter counting begins; unbalanced `(`, `{`, `[` or `end` inside strings/comments never confuse bracket tracking.
+   - `advance_line` and `tok_line_end` advance to the line where a multi-line token *ends* (`span.end - 1`), not where it started (`span.start`), so multi-line long strings and interpolated strings inside `var`, `has`, `func`, and `local` declarations are never sliced mid-token.
+   - Declaration tails (`scan_var_tail`, `scan_type_tail`, `scan_return_type_tail`, `has`, `struct`, and top-level `local`/`const`/`type`/`export`) probe line-by-line until `delimiter_state` is balanced (`Ok(None)`), `full_moon` accepts the prefix statement/type, **and** the next line does not start with a Luau continuation token (`|`, `&`, `->`, `+`, `-`, `*`, `/`, `..`, `.`, `:`, `and`, `or`, `then`, `else`, `elseif`, etc.). Generic `<>` depth (accounting for `>>` / `>>>`) is also tracked before `=` in `type Name<\n T\n> = ...`.
+   - When a genuine delimiter is left unclosed before a top-level declaration boundary (`is_member_decl_start` at column 1 or `end` / EOF), the scanner stops and emits a single `MINT0101` pointing at the unclosed opener token with zero follow-up `MINT0102` cascade (`E01`–`E04`).
+2. **Two-representation types (compact schema strings + exact source byte ranges).**
+   - `ClassSchema` (`Field.type_name`, `Parameter.type_name`, `Method.returns`) stores `compact_text` (inter-token newlines collapsed to spaces) so `mint schema`, `@remote`/`@replicated` wire type checks, `component` requirement matching (`normalize_luau_type`), and completion see normalized single-line Luau types.
+   - `FieldDecl.{type_range, init_range}`, `FunctionDecl.{param_spans, return_range}`, `ParsedClass.signal_param_spans`, `DataMember.{type_range, default_range}`, and `InterfaceMember.{param_spans, return_range}` retain exact `Range<usize>` slices in `source` for codegen and `project_loader` cross-file reference spans.
+3. **Monotonic `EditBuilder` and source-line `__mint_*` aliases (`codegen.rs`, `codegen/system.rs`, `codegen/component.rs`, `data_file.rs`, `interface_file.rs`).**
+   - Single-line declarations (`!source[range].contains('\n')`) take the unchanged fast path (0 golden diffs).
+   - Multi-line declarations emit user types and expressions **once, verbatim (or line-preserving resolved) on their exact `.mint` lines** via `EditBuilder`:
+     - multi-line field types → `type __mint_fty_<field> = <verbatim>` + `__def_<field>()` / `__ready_<field>()` / `___sdef_<field>` / `__component_default_<field>`;
+     - multi-line signal parameter types → `type __mint_sig_<i>_<j> = <verbatim>`;
+     - multi-line function parameter types & defaults → `type __mint_mp_<fn>_<i> = <verbatim>` + `local function __mint_md_<fn>_<i>(...) return <resolved> end`;
+     - multi-line single return types → `type __mint_mr_<fn> = <verbatim>`;
+     - multi-line return type packs `(boolean, string)` / variadics `...T` (which Luau rejects in `type R = (A, B)` aliases, verified via `luau-lsp analyze`) → validated with `is_valid_luau_return_type` (`type __MintReturnCheck = () -> <ret>`) and emitted via a function-signature alias `type __mint_msig_<fn><__S> = (self: __S, ...) -> <verbatim ret>` (or non-generic for static/`System` functions) paired with `local ___chk_<fn>: __mint_msig_<fn><Internal> = <target>` in the epilogue;
+     - multi-line `struct` members → `type __mint_sty_<field> = <verbatim>` + `local function __mint_sdef_<field>(): __mint_sty_<field> return <verbatim> end`;
+     - `interface` files → `interface_file::emit_preserving_lines` wired into `build/emit_classes.rs`.
+   - Every generated epilogue surface (`export type`, `Class.new`, `type *Class`, `Struct.new`) references only the `__mint_*` alias names rather than repeating raw multi-line type text after `-- [mint] generated`. Consequently, a typo like `numebr` is checked by `luau-lsp` once at its exact 1-to-1 `.mint` line and column (`Place::Exact`), with **zero** `generated: true` duplicate findings on line 1.
+
+**How to verify.** `docs/ROUND15_SYNTAX.md` (`S01`–`S25`, `N01`–`N04`, `E01`–`E04`), `crates/mint-cli/tests/round15_red.rs` (`obs1_*`, `m1_*`), `crates/mint-cli/tests/round15_real.rs` (`obs1_*`, `m1_real_*` under `luau-lsp 1.70.1` + `rojo 7.7.0`), and `bash scripts/check-all.sh`.
+
+

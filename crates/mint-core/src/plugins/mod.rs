@@ -477,6 +477,8 @@ impl PluginSet {
                 name: "target".into(),
                 initializer: None,
                 inferred: false,
+                type_range: None,
+                init_range: None,
                 range: source.len()..source.len(),
                 synthetic: true,
             });
@@ -537,6 +539,8 @@ impl PluginSet {
                     name: added.name.clone(),
                     initializer: None,
                     inferred: false,
+                    type_range: None,
+                    init_range: None,
                     range: source.len()..source.len(),
                     synthetic: true,
                 });
@@ -801,7 +805,8 @@ impl PluginSet {
     }
 }
 
-/// Parse optional same-line annotation arguments, preserving their Luau spelling.
+/// Parse optional annotation arguments `( ... )` across one or more lines,
+/// preserving their Luau spelling.
 pub(crate) fn annotation_args(
     path: &Path,
     source: &str,
@@ -809,17 +814,32 @@ pub(crate) fn annotation_args(
     mut pos: usize,
     end: usize,
 ) -> Result<(String, usize)> {
-    if pos >= end || tokens[pos].text != "(" {
+    if pos >= end
+        || tokens[pos].text != "("
+        || (pos > 0 && tokens[pos].span.line != tokens[pos - 1].span.line)
+    {
         return Ok((String::new(), pos));
     }
     let open = pos;
-    let mut depth = 0usize;
+    let mut stack: Vec<&str> = Vec::new();
     while pos < end {
         match tokens[pos].text {
-            "(" => depth += 1,
-            ")" => {
-                depth -= 1;
-                if depth == 0 {
+            "(" => stack.push(")"),
+            "{" => stack.push("}"),
+            "[" => stack.push("]"),
+            ")" | "}" | "]" => {
+                if stack.pop() != Some(tokens[pos].text) {
+                    return Err(Diagnostic::error(
+                        "MINT0120",
+                        path,
+                        source,
+                        tokens[pos].span.clone(),
+                        "mismatched delimiter in annotation arguments",
+                        "match every '(', '{', and '[' inside the annotation",
+                    )
+                    .into());
+                }
+                if stack.is_empty() {
                     break;
                 }
             }
@@ -834,7 +854,7 @@ pub(crate) fn annotation_args(
             source,
             tokens[open].span.clone(),
             "unclosed annotation arguments",
-            "close the annotation parentheses on the same line",
+            "close the annotation parentheses with ')'",
         )
         .into());
     }

@@ -167,6 +167,35 @@ fn merge_blocks<'a>(
     let mut index = 0;
     while index < by_line.len() {
         let line = &by_line[index];
+        // Merge `@annotation(\n ... \n)` across lines while `(` is open.
+        if line.first().is_some_and(|first| first.text == "@")
+            && line.get(2).is_some_and(|open| open.text == "(")
+        {
+            let mut merged = line.clone();
+            let mut depth = 0i32;
+            for token in &merged[2..] {
+                match token.text {
+                    "(" | "{" | "[" => depth += 1,
+                    ")" | "}" | "]" => depth -= 1,
+                    _ => {}
+                }
+            }
+            let mut cursor = index + 1;
+            while depth > 0 && cursor < by_line.len() {
+                for &token in &by_line[cursor] {
+                    match token.text {
+                        "(" | "{" | "[" => depth += 1,
+                        ")" | "}" | "]" => depth -= 1,
+                        _ => {}
+                    }
+                    merged.push(token);
+                }
+                cursor += 1;
+            }
+            lines.push(HeaderLine::Raw(merged));
+            index = cursor;
+            continue;
+        }
         let is_block = matches!(line.first(), Some(first)
             if matches!(first.text, "service" | "package"))
             && line.get(1).is_some_and(|token| token.text == "{");
@@ -330,22 +359,25 @@ fn parse_header_uncached(
     let mut errors = Diagnostics::default();
     let mut declared: std::collections::BTreeMap<String, Span> = std::collections::BTreeMap::new();
     let lines = merge_blocks(path, source, by_line, &mut errors);
-    for line in lines {
-        let line = match line {
+    let mut line_idx = 0usize;
+    while line_idx < lines.len() {
+        let line = match &lines[line_idx] {
             HeaderLine::Raw(tokens) => {
                 if tokens.is_empty() {
+                    line_idx += 1;
                     continue;
                 }
-                tokens
+                tokens.clone()
             }
             HeaderLine::Block {
                 keyword,
                 names,
                 poisoned,
             } => {
-                if poisoned {
+                if *poisoned {
                     // The block reported its problems; the build fails on
                     // them, and nothing else can be learned from the line.
+                    line_idx += 1;
                     continue;
                 }
                 // Several declarations in one class are allowed; the names
@@ -355,29 +387,67 @@ fn parse_header_uncached(
                     path,
                     source,
                     keyword,
-                    names,
+                    names.clone(),
                     &mut declared,
                     &mut header,
                     &mut errors,
                 );
+                line_idx += 1;
                 continue;
             }
         };
+        line_idx += 1;
         let first = line[0].text;
+        let after_args = if first == "@"
+            && line.len() >= 3
+            && line[2].text == "("
+            && line[2].span.line == line[1].span.line
+        {
+            let mut depth = 0i32;
+            let mut pos = 2usize;
+            while pos < line.len() {
+                match line[pos].text {
+                    "(" | "{" | "[" => depth += 1,
+                    ")" | "}" | "]" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            pos += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                pos += 1;
+            }
+            pos
+        } else {
+            2
+        };
+        let next_starts_field = lines[line_idx..].iter().find_map(|hl| match hl {
+            HeaderLine::Raw(ts) if !ts.is_empty() => Some(
+                matches!(ts[0].text, "var" | "private" | "static" | "reactive")
+                    || (ts[0].text == "@" && ts.get(1).is_some_and(|t| t.text == "ready")),
+            ),
+            HeaderLine::Block { .. } => Some(false),
+            _ => None,
+        }) == Some(true);
         if first == "@"
             && line.len() >= 2
             && plugins.annotation(line[1].text).is_some_and(|annotation| {
                 // A `class_header` annotation only claims the header when the
                 // line carries no declaration after it; `@replicated var hp`
+                // (or a second `@replicated` on the line right above `var hp`)
                 // is a field annotation and belongs to the member parser.
                 annotation.target == "class"
                     || (annotation.class_header
-                        && !line.get(2).is_some_and(|token| {
+                        && !line.get(after_args).is_some_and(|token| {
                             matches!(
                                 token.text,
                                 "var" | "func" | "private" | "static" | "reactive" | "@"
                             )
-                        }))
+                        })
+                        && !(schema.annotations.iter().any(|a| a == line[1].text)
+                            && next_starts_field))
             })
         {
             let name = line[1].text;

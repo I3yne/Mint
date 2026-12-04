@@ -249,7 +249,7 @@ These checks run without Zed. `python3 scripts/zed_check.py` (in the local gate 
 | `generated` | the committed parser is what tree-sitter 0.25.10 generates from `grammar.js` | 6 files match |
 | `corpus` | each construct parses to the expected tree | 138 cases in 12 files |
 | `differential` | every `.mint` file in the repository parses with no error node and no missing node | 168 .mint files, 0 with ERROR or MISSING nodes |
-| `compiler` | the files of `differential` are files the compiler accepts, apart from a listed few | compiler accepts 164 files and 123 corpus cases; rejects 4 files and 15 corpus cases for the listed reasons |
+| `compiler` | the files of `differential` are files the compiler accepts, apart from a listed few | compiler accepts 164 files and 125 corpus cases; rejects 4 files and 13 corpus cases for the listed reasons |
 | `luau` | the repository's Luau files parse as a function body | 250 of 252 Luau and Lua files parse as a function body; 2 known gaps |
 | `negative` | broken input gives error nodes, and no crash or hang | 14 broken files give errors; 600 truncated or reversed inputs, 3000 nested parentheses, 2000 unclosed blocks and a 857 KB file parse without crash or hang |
 | `queries` | every query compiles against the grammar | patterns: brackets.scm 22, highlights.scm 66, indents.scm 18, outline.scm 15, overrides.scm 2 |

@@ -490,18 +490,28 @@ fn validate_members(
                                 !field.private
                                     && !field.is_static
                                     && field.name == req.name
-                                    && field.type_name.as_ref() == req.type_name.as_ref()
+                                    && crate::interface_file::normalize_luau_type(
+                                        field.type_name.as_deref(),
+                                    ) == crate::interface_file::normalize_luau_type(
+                                        req.type_name.as_deref(),
+                                    )
                             }),
                             RequirementKind::Func => schema.methods.iter().any(|method| {
                                 !matches!(method.kind, MethodKind::Private | MethodKind::Static)
                                     && method.name == req.name
-                                    && method.returns == req.returns
+                                    && crate::interface_file::normalize_luau_type(
+                                        method.returns.as_deref(),
+                                    ) == crate::interface_file::normalize_luau_type(
+                                        req.returns.as_deref(),
+                                    )
                                     && method.params.len() == req.params.len()
-                                    && method
-                                        .params
-                                        .iter()
-                                        .zip(&req.params)
-                                        .all(|(a, b)| a.type_name == b.type_name)
+                                    && method.params.iter().zip(&req.params).all(|(a, b)| {
+                                        crate::interface_file::normalize_luau_type(
+                                            a.type_name.as_deref(),
+                                        ) == crate::interface_file::normalize_luau_type(
+                                            b.type_name.as_deref(),
+                                        )
+                                    })
                             }),
                         }
                     });

@@ -292,3 +292,277 @@ fn obs6_mint_lsp_never_emits_sourcemap_popup_on_mint_test_workspace() {
     );
     assert_eq!(client.shutdown(), 0);
 }
+
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo"]
+fn m1_real_multiline_strict_across_class_system_component_struct_interface() {
+    let hit_struct = "\
+struct Hit
+    meta: {
+        crit: boolean,
+        tags: { string },
+    } = {
+        crit = false,
+        tags = {
+            \"slash\",
+        },
+    }
+    amount: number = 10
+end
+";
+    let damageable = "\
+interface Damageable
+    signal Damaged(
+        info: {
+            amount: number,
+            crit: boolean,
+        }
+    )
+    func Apply(
+        amount: number,
+        meta: {
+            crit: boolean,
+            tags: { string },
+        }
+    ): (
+        boolean,
+        number
+    )
+end
+";
+    let health_comp = "\
+extends Component
+className HealthComp
+
+requires var maxHp: {
+    base: number,
+    bonus: number,
+}
+requires func ClampHp(
+    raw: number
+): number
+
+var shield: {
+    current: number,
+    cap: number,
+} = {
+    current = 25,
+    cap = 50,
+}
+
+func Absorb(
+    incoming: number,
+    opts: {
+        pierce: boolean,
+    } = {
+        pierce = false,
+    }
+): (
+    number,
+    boolean
+)
+    if opts.pierce then
+        return ClampHp(incoming), false
+    end
+    return ClampHp(math.max(0, incoming - shield.current)), true
+end
+";
+    let combat_sys = "\
+extends System
+
+signal WaveChanged(
+    state: {
+        wave: number,
+        boss: boolean,
+    }
+)
+
+var state: {
+    wave: number,
+    boss: boolean,
+} = {
+    wave = 1,
+    boss = false,
+}
+
+func Advance(
+    step: number = 1,
+    overrideBoss: boolean = false
+): (
+    number,
+    boolean
+)
+    state = {
+        wave = state.wave + step,
+        boss = overrideBoss,
+    }
+    WaveChanged:Fire(state)
+    return state.wave, state.boss
+end
+";
+    let actor = "\
+use HealthComp
+implements Damageable
+
+signal Damaged(
+    info: {
+        amount: number,
+        crit: boolean,
+    }
+)
+
+var maxHp: {
+    base: number,
+    bonus: number,
+} = {
+    base = 100,
+    bonus = 20,
+}
+
+var hp: number = 120
+
+func _init(
+    initial: {
+        hp: number,
+    } = {
+        hp = 120,
+    }
+)
+    hp = initial.hp
+end
+
+func ClampHp(
+    raw: number
+): number
+    return math.clamp(raw, 0, maxHp.base + maxHp.bonus)
+end
+
+func Apply(
+    amount: number,
+    meta: {
+        crit: boolean,
+        tags: { string },
+    }
+): (
+    boolean,
+    number
+)
+    local left, _ = Absorb(amount, {
+        pierce = meta.crit,
+    })
+    hp = ClampHp(hp - left)
+    local pkt = Hit.new({
+        crit = meta.crit,
+        tags = meta.tags,
+    }, left)
+    Damaged:Fire({
+        amount = pkt.amount,
+        crit = pkt.meta.crit,
+    })
+    return hp > 0, hp
+end
+";
+    let (project, rojo) = real_project(
+        "r15-m1-real-all",
+        "plugins = component\n",
+        &[
+            ("Hit.mint", hit_struct),
+            ("Damageable.mint", damageable),
+            ("HealthComp.mint", health_comp),
+            ("CombatSys.mint", combat_sys),
+            ("Actor.mint", actor),
+        ],
+    );
+    build(&project.0);
+    let (code, diags) = check_json(&project.0, &rojo);
+    assert_eq!(
+        code,
+        Some(0),
+        "all valid multi-line constructs across struct/interface/component/System/Class must pass strict luau-lsp: {diags:?}"
+    );
+    assert!(
+        diags.is_empty(),
+        "expected zero diagnostics, got: {diags:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo"]
+fn m1_real_misspelled_types_report_exact_line_without_generated_duplicates() {
+    // Check that a misspelled type inside a multi-line struct, System, Component,
+    // and Class reports ONCE on the exact .mint line (not duplicated on line 1 as `generated: true`).
+    let bad_struct = "\
+struct BadStruct
+    cfg: {
+        ok: boolean,
+        broken: numebrStruct,
+    } = {
+        ok = true,
+        broken = 1,
+    }
+end
+";
+    let (project, rojo) = real_project("r15-m1-bad-struct", "", &[("BadStruct.mint", bad_struct)]);
+    build(&project.0);
+    let (code, diags) = check_json(&project.0, &rojo);
+    assert_eq!(code, Some(1));
+    let typo_diags: Vec<&Value> = diags
+        .iter()
+        .filter(|d| {
+            d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("numebrStruct"))
+        })
+        .collect();
+    assert_eq!(
+        typo_diags.len(),
+        1,
+        "struct multi-line typo must be reported once with zero generated epilogue duplicates: {diags:?}"
+    );
+    assert_eq!(typo_diags[0]["line"], 4);
+    assert_eq!(typo_diags[0]["generated"], json!(false));
+
+    let bad_sys = "\
+extends System
+func Check(
+    opts: {
+        badParam: numebrParam,
+    }
+): (
+    boolean,
+    numebrRet
+)
+    return true, opts.badParam
+end
+";
+    let (project2, rojo2) = real_project("r15-m1-bad-sys", "", &[("BadSys.mint", bad_sys)]);
+    build(&project2.0);
+    let (code2, diags2) = check_json(&project2.0, &rojo2);
+    assert_eq!(code2, Some(1));
+    let param_diags: Vec<&Value> = diags2
+        .iter()
+        .filter(|d| {
+            d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("numebrParam"))
+        })
+        .collect();
+    let ret_diags: Vec<&Value> = diags2
+        .iter()
+        .filter(|d| {
+            d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("numebrRet"))
+        })
+        .collect();
+    assert_eq!(param_diags.len(), 1, "param typo reported once: {diags2:?}");
+    assert_eq!(param_diags[0]["line"], 4);
+    assert_eq!(param_diags[0]["generated"], json!(false));
+    assert_eq!(
+        ret_diags.len(),
+        1,
+        "type-pack return typo reported once: {diags2:?}"
+    );
+    assert_eq!(ret_diags[0]["line"], 8);
+    assert_eq!(ret_diags[0]["generated"], json!(false));
+}

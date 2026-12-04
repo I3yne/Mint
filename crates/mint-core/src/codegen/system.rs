@@ -249,37 +249,105 @@ pub(super) fn emit_basic_with_types(
         }
         offset += text.len();
     }
-    for range in class.signal_ranges.iter().flatten() {
-        edits.push(Edit {
-            start: range.start,
-            end: range.end,
-            text: String::new(),
-            mapping: None,
-        });
+    for range in &class.annotation_ranges {
+        edits.push(super::erase_range_edit(source, range.clone()));
     }
+    let mut signal_type_strings = Vec::with_capacity(schema.signals.len());
+    for (sig_idx, signal) in schema.signals.iter().enumerate() {
+        let range = class.signal_ranges.get(sig_idx).and_then(|r| r.as_ref());
+        let pspans = class
+            .signal_param_spans
+            .get(sig_idx)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+        let (edit, types_str) = super::signal_edit_and_types(
+            source,
+            sig_idx,
+            &signal.name,
+            &signal.params,
+            range,
+            pspans,
+            true,
+        );
+        if let Some(edit) = edit {
+            edits.push(edit);
+        }
+        signal_type_strings.push(types_str);
+    }
+    let mut field_type_overrides = std::collections::BTreeMap::new();
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
-        let value = if let Some(value) = &decl.initializer {
-            let base = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
+        let resolved = if let Some(value) = &decl.initializer {
+            let (raw_val, base, init_line) = if let Some(ir) = &decl.init_range {
+                (
+                    &source[ir.clone()],
+                    ir.start,
+                    Span::new(source, ir.start, ir.start).line,
+                )
+            } else {
+                let b = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
+                (value.as_str(), b, field.line)
+            };
             let mut scoped_locals = locals.clone();
             scoped_locals.extend(file_locals_before(class, source, decl.range.start));
             let field_context = ResolveContext {
                 file_locals: &scoped_locals,
                 ..context
             };
-            resolve_expression(path, source, base, field.line, value, &field_context)?
+            Some(resolve_expression(
+                path,
+                source,
+                base,
+                init_line,
+                raw_val,
+                &field_context,
+            )?)
         } else {
-            "nil".to_owned()
+            None
         };
-        edits.push(Edit {
-            start: decl.range.start,
-            end: decl.range.end,
-            text: format!("{name}.{} = {value}", field.name),
-            mapping: None,
-        });
+        if !source[decl.range.clone()].contains('\n') {
+            let value = resolved.unwrap_or_else(|| "nil".to_owned());
+            edits.push(Edit {
+                start: decl.range.start,
+                end: decl.range.end,
+                text: format!("{name}.{} = {value}", field.name),
+                mapping: None,
+            });
+        } else {
+            let mut b = super::EditBuilder::new(decl.range.start);
+            let mut fty_alias = None;
+            if let Some(tr) = &decl.type_range {
+                let alias = format!("__mint_fty_{}", field.name);
+                b.advance_newlines(source, tr.start);
+                b.push_gen(tr.start, &format!("type {alias} = "));
+                b.push_verbatim(source, tr.clone());
+                b.push_gen(tr.end, "; ");
+                field_type_overrides.insert(field.name.clone(), alias.clone());
+                fty_alias = Some(alias);
+            }
+            if let (Some(ir), Some(res)) = (&decl.init_range, &resolved) {
+                b.advance_newlines(source, ir.start);
+                if let Some(alias) = fty_alias {
+                    let vname = format!("___sdef_{}", field.name);
+                    b.push_gen(ir.start, &format!("local {vname}: {alias} = "));
+                    b.push_resolved(source, ir.clone(), res);
+                    b.push_gen(ir.end, &format!("; {name}.{} = {vname}", field.name));
+                } else {
+                    b.push_gen(ir.start, &format!("{name}.{} = ", field.name));
+                    b.push_resolved(source, ir.clone(), res);
+                }
+            } else {
+                b.advance_newlines(source, decl.range.end);
+                b.push_gen(decl.range.end, &format!("{name}.{} = nil", field.name));
+            }
+            edits.push(b.finish(source, decl.range.end));
+        }
     }
     let mut connections = Vec::new();
     let mut lifecycle_handlers: Vec<(String, String)> = Vec::new();
     let mut scheduled_handlers: Vec<(String, String)> = Vec::new();
+    let mut fn_epilogues: std::collections::BTreeMap<String, super::MultilineFnEpilogue> =
+        std::collections::BTreeMap::new();
+    let mut epilogue_checks = String::new();
     for (handler_index, f) in class.functions.iter().enumerate() {
         let mut effective_params = f.params.clone();
         if f.handler {
@@ -597,8 +665,15 @@ pub(super) fn emit_basic_with_types(
                 }
                 None => {
                     let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
-                    let event =
-                        resolve_expression(path, source, base, f.line, &f.name, &function_context)?;
+                    let target_line = Span::new(source, base, base).line;
+                    let event = resolve_expression(
+                        path,
+                        source,
+                        base,
+                        target_line,
+                        &f.name,
+                        &function_context,
+                    )?;
                     let reactive_field = reactive
                         .iter()
                         .find(|field| reactive_signal_name(field) == f.name);
@@ -620,46 +695,79 @@ pub(super) fn emit_basic_with_types(
         } else {
             format!("{name}.{}", f.name)
         };
-        let returns = f
-            .returns
-            .as_ref()
-            .map(|s| format!(": {s}"))
-            .unwrap_or_default();
-        let mut defaults = String::new();
-        let mut search_offset = 0;
-        for (i, parameter) in f.params.iter().enumerate() {
-            if let Some(value) = &parameter.default {
-                let header = &source[f.header.clone()];
-                let found = header[search_offset..]
-                    .find(value)
-                    .map(|n| n + search_offset)
-                    .unwrap_or(0);
-                search_offset = found + value.len();
-                let resolved = resolve_expression(
-                    path,
-                    source,
-                    f.header.start + found,
-                    f.line,
-                    value,
-                    &function_context,
-                )?;
-                let arg = argument_name(&effective_params, i);
-                let ty = effective_params[i].type_name.as_deref().unwrap_or("any");
-                defaults.push_str(&format!(
-                    " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
-                    parameter.name
-                ));
+        if !source[f.header.clone()].contains('\n') {
+            let returns = f
+                .returns
+                .as_ref()
+                .map(|s| format!(": {s}"))
+                .unwrap_or_default();
+            let mut defaults = String::new();
+            let mut search_offset = 0;
+            for (i, parameter) in f.params.iter().enumerate() {
+                if let Some(value) = &parameter.default {
+                    let (raw_val, base, def_line) = if let Some(dr) =
+                        f.param_spans.get(i).and_then(|ps| ps.default_range.clone())
+                    {
+                        (
+                            &source[dr.clone()],
+                            dr.start,
+                            Span::new(source, dr.start, dr.start).line,
+                        )
+                    } else {
+                        let header = &source[f.header.clone()];
+                        let found = header[search_offset..]
+                            .find(value)
+                            .map(|n| n + search_offset)
+                            .unwrap_or(0);
+                        search_offset = found + value.len();
+                        (value.as_str(), f.header.start + found, f.line)
+                    };
+                    let resolved = resolve_expression(
+                        path,
+                        source,
+                        base,
+                        def_line,
+                        raw_val,
+                        &function_context,
+                    )?;
+                    let arg = argument_name(&effective_params, i);
+                    let ty = effective_params[i].type_name.as_deref().unwrap_or("any");
+                    defaults.push_str(&format!(
+                        " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
+                        parameter.name
+                    ));
+                }
+            }
+            edits.push(Edit {
+                start: f.header.start,
+                end: f.header.end,
+                text: format!(
+                    "function {target}({}){returns}{defaults}",
+                    signature_decl(&effective_params)
+                ),
+                mapping: None,
+            });
+        } else {
+            let (edit, fn_epi) = super::build_multiline_fn_header(
+                source,
+                handler_index,
+                f,
+                &effective_params,
+                &target,
+                None,
+                "",
+                |raw, base, def_line| {
+                    resolve_expression(path, source, base, def_line, raw, &function_context)
+                },
+            )?;
+            edits.push(edit);
+            if !f.handler {
+                if let Some(chk) = &fn_epi.epilogue_check {
+                    epilogue_checks.push_str(&format!("\n{}", chk.trim_end()));
+                }
+                fn_epilogues.insert(f.name.clone(), fn_epi);
             }
         }
-        edits.push(Edit {
-            start: f.header.start,
-            end: f.header.end,
-            text: format!(
-                "function {target}({}){returns}{defaults}",
-                signature_decl(&effective_params)
-            ),
-            mapping: None,
-        });
     }
     edits.sort_by_key(|edit| edit.start);
     if edits.windows(2).any(|w| w[0].end > w[1].start) {
@@ -779,9 +887,10 @@ pub(super) fn emit_basic_with_types(
         .zip(&class.fields)
         .filter(|(field, _)| !field.private)
     {
-        let ty = field
-            .type_name
-            .clone()
+        let ty = field_type_overrides
+            .get(&field.name)
+            .cloned()
+            .or_else(|| field.type_name.clone())
             .or_else(|| {
                 decl.initializer.as_deref().and_then(|value| {
                     infer_type(value, &class_names, &file_type_aliases(class, source))
@@ -799,13 +908,11 @@ pub(super) fn emit_basic_with_types(
             })?;
         members.push(format!("{}: {ty}", field.name));
     }
-    for signal in &schema.signals {
-        let types = signal
-            .params
-            .iter()
-            .map(parameter_type)
-            .collect::<Vec<_>>()
-            .join(", ");
+    for (sig_idx, signal) in schema.signals.iter().enumerate() {
+        let types = signal_type_strings
+            .get(sig_idx)
+            .map(String::as_str)
+            .unwrap_or("");
         members.push(format!("{}: __mint_Signal.Signal<{types}>", signal.name));
     }
     for method in schema
@@ -813,12 +920,16 @@ pub(super) fn emit_basic_with_types(
         .iter()
         .filter(|method| method.kind != MethodKind::Private)
     {
-        members.push(format!(
-            "{}: ({}) -> {}",
-            method.name,
-            param_decl(&method.params),
-            method.returns.as_deref().unwrap_or("()")
-        ));
+        if let Some(epi) = fn_epilogues.get(&method.name) {
+            members.push(epi.format_method(&method.name, None));
+        } else {
+            members.push(format!(
+                "{}: ({}) -> {}",
+                method.name,
+                param_decl(&method.params),
+                method.returns.as_deref().unwrap_or("()")
+            ));
+        }
     }
     let public = members.join(", ");
     let cleanup = if schema.uses_maid {
@@ -886,7 +997,7 @@ pub(super) fn emit_basic_with_types(
         .map(|(replicated, _)| format!("\n__mint_Rep.registerSingleton({}, {name})", replicated.id))
         .unwrap_or_default();
     let end = format!(
-        "\nexport type {name} = {{ {public} }}{alias_type}{cleanup}{lifecycle}{connections}{registration}{init}\nreturn {name} :: {name}\n"
+        "\nexport type {name} = {{ {public} }}{alias_type}{cleanup}{lifecycle}{connections}{registration}{init}{epilogue_checks}\nreturn {name} :: {name}\n"
     );
     out.push_str(&end);
     mapping.extend(std::iter::repeat_n(source.len(), end.len()));

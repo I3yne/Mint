@@ -268,6 +268,7 @@ pub fn index_project(
                     fields: vec![],
                     functions: vec![],
                     signal_ranges: vec![],
+                    signal_param_spans: vec![],
                     passthrough: vec![],
                     annotation_ranges: vec![],
                     requirement_ranges: vec![],
@@ -282,6 +283,7 @@ pub fn index_project(
                     fields: vec![],
                     functions: vec![],
                     signal_ranges: vec![],
+                    signal_param_spans: vec![],
                     passthrough: vec![],
                     annotation_ranges: vec![],
                     requirement_ranges: vec![],
@@ -979,7 +981,10 @@ pub fn index_project(
                 let schema = &class.header.schema;
                 let mut expressions: Vec<(&str, usize, usize)> = Vec::new();
                 for (field, metadata) in class.fields.iter().zip(&schema.fields) {
-                    if let Some(value) = field.initializer.as_deref() {
+                    if let Some(ir) = &field.init_range {
+                        let start_line = Span::new(&inputs[id].1, ir.start, ir.start).line;
+                        expressions.push((&inputs[id].1[ir.clone()], ir.start, start_line));
+                    } else if let Some(value) = field.initializer.as_deref() {
                         let at = field.range.start
                             + inputs[id].1[field.range.clone()].rfind(value).unwrap_or(0);
                         expressions.push((value, at, metadata.line));
@@ -988,8 +993,15 @@ pub fn index_project(
                 for function in &class.functions {
                     let header = &inputs[id].1[function.header.clone()];
                     let mut offset = 0;
-                    for parameter in &function.params {
-                        if let Some(value) = parameter.default.as_deref() {
+                    for (idx, parameter) in function.params.iter().enumerate() {
+                        if let Some(dr) = function
+                            .param_spans
+                            .get(idx)
+                            .and_then(|ps| ps.default_range.as_ref())
+                        {
+                            let start_line = Span::new(&inputs[id].1, dr.start, dr.start).line;
+                            expressions.push((&inputs[id].1[dr.clone()], dr.start, start_line));
+                        } else if let Some(value) = parameter.default.as_deref() {
                             let at = header[offset..]
                                 .find(value)
                                 .map(|n| n + offset)
@@ -1008,7 +1020,8 @@ pub fn index_project(
                         + inputs[id].1[handler.header.clone()]
                             .find(&handler.name)
                             .unwrap_or(0);
-                    expressions.push((&handler.name, at, handler.line));
+                    let at_line = Span::new(&inputs[id].1, at, at).line;
+                    expressions.push((&handler.name, at, at_line));
                 }
                 for (expression, base, line) in expressions {
                     let file_locals =
@@ -1032,6 +1045,16 @@ pub fn index_project(
                             {
                                 continue;
                             }
+                            let rel_line = reference.location.line.saturating_sub(line).max(1);
+                            let column = if rel_line == 1 {
+                                reference
+                                    .location
+                                    .column
+                                    .saturating_sub("return ".len())
+                                    .max(1)
+                            } else {
+                                reference.location.column.max(1)
+                            };
                             let target = if schema.is_system() && reference.name == schema.name {
                                 Some(id)
                             } else {
@@ -1039,12 +1062,8 @@ pub fn index_project(
                             };
                             if let Some(target) = target {
                                 if parsed[target].header.schema.is_component() {
-                                    let column = reference
-                                        .location
-                                        .column
-                                        .saturating_sub("return ".len())
-                                        .max(1);
-                                    let root = Span::at_line_column(&lowered.text, 1, column).start;
+                                    let root =
+                                        Span::at_line_column(&lowered.text, rel_line, column).start;
                                     if let Some(member) = system_instance_member(&words, root) {
                                         let start =
                                             base + lowered.original_offset(member.span.start);
@@ -1060,12 +1079,8 @@ pub fn index_project(
                                     }
                                 }
                                 if parsed[target].header.schema.is_system() {
-                                    let column = reference
-                                        .location
-                                        .column
-                                        .saturating_sub("return ".len())
-                                        .max(1);
-                                    let root = Span::at_line_column(&lowered.text, 1, column).start;
+                                    let root =
+                                        Span::at_line_column(&lowered.text, rel_line, column).start;
                                     if let Some(member) = system_instance_member(&words, root) {
                                         let start =
                                             base + lowered.original_offset(member.span.start);
@@ -1099,16 +1114,11 @@ pub fn index_project(
                                     Side::Server => "MINT0902",
                                     Side::Client => "MINT0901",
                                 };
-                                let column = reference
-                                    .location
-                                    .column
-                                    .saturating_sub("return ".len())
-                                    .max(1);
                                 return Err(Diagnostic::error(
                                     code,
                                     &inputs[id].0,
                                     &inputs[id].1,
-                                    lowered.original_span(&inputs[id].1, base, 1, column),
+                                    lowered.original_span(&inputs[id].1, base, rel_line, column),
                                     format!(
                                         "class '{}' is not visible on the {} side",
                                         reference.name,
@@ -1742,7 +1752,10 @@ pub fn index_project(
                 }
                 let mut expressions = Vec::new();
                 for (field, metadata) in class.fields.iter().zip(&schema.fields) {
-                    if let Some(value) = field.initializer.as_deref() {
+                    if let Some(ir) = &field.init_range {
+                        let start_line = Span::new(source, ir.start, ir.start).line;
+                        expressions.push((&source[ir.clone()], ir.start, start_line));
+                    } else if let Some(value) = field.initializer.as_deref() {
                         expressions.push((
                             value,
                             field.range.start
@@ -1752,13 +1765,22 @@ pub fn index_project(
                     }
                 }
                 for function in &class.functions {
-                    for value in function.params.iter().filter_map(|p| p.default.as_deref()) {
-                        expressions.push((
-                            value,
-                            function.header.start
-                                + source[function.header.clone()].find(value).unwrap_or(0),
-                            function.line,
-                        ));
+                    for (idx, param) in function.params.iter().enumerate() {
+                        if let Some(dr) = function
+                            .param_spans
+                            .get(idx)
+                            .and_then(|ps| ps.default_range.as_ref())
+                        {
+                            let start_line = Span::new(source, dr.start, dr.start).line;
+                            expressions.push((&source[dr.clone()], dr.start, start_line));
+                        } else if let Some(value) = param.default.as_deref() {
+                            expressions.push((
+                                value,
+                                function.header.start
+                                    + source[function.header.clone()].find(value).unwrap_or(0),
+                                function.line,
+                            ));
+                        }
                     }
                 }
                 for handler in class
@@ -1770,7 +1792,8 @@ pub fn index_project(
                         + source[handler.header.clone()]
                             .find(&handler.name)
                             .unwrap_or(0);
-                    expressions.push((&handler.name, at, handler.line));
+                    let at_line = Span::new(source, at, at).line;
+                    expressions.push((&handler.name, at, at_line));
                 }
                 for (value, base, line) in expressions {
                     let locals = crate::codegen::file_locals_before(class, source, base);
@@ -1787,14 +1810,19 @@ pub fn index_project(
                             {
                                 continue;
                             }
-                            let column = reference
-                                .location
-                                .column
-                                .saturating_sub("return ".len())
-                                .max(1);
+                            let rel_line = reference.location.line.saturating_sub(line).max(1);
+                            let column = if rel_line == 1 {
+                                reference
+                                    .location
+                                    .column
+                                    .saturating_sub("return ".len())
+                                    .max(1)
+                            } else {
+                                reference.location.column.max(1)
+                            };
                             event_candidates.push((
                                 reference.name,
-                                lowered.original_span(source, base, 1, column),
+                                lowered.original_span(source, base, rel_line, column),
                             ));
                         }
                     }
@@ -1802,14 +1830,19 @@ pub fn index_project(
                         && let Ok(refs) = direct_service_references(&body, &[], line)
                     {
                         for reference in refs {
-                            let column = reference
-                                .location
-                                .column
-                                .saturating_sub("return ".len())
-                                .max(1);
+                            let rel_line = reference.location.line.saturating_sub(line).max(1);
+                            let column = if rel_line == 1 {
+                                reference
+                                    .location
+                                    .column
+                                    .saturating_sub("return ".len())
+                                    .max(1)
+                            } else {
+                                reference.location.column.max(1)
+                            };
                             direct_candidates.push((
                                 reference.name,
-                                lowered.original_span(source, base, 1, column),
+                                lowered.original_span(source, base, rel_line, column),
                             ));
                         }
                     }
@@ -1820,14 +1853,19 @@ pub fn index_project(
                                 && !schema.fields.iter().any(|f| f.name == reference.name)
                                 && !schema.methods.iter().any(|m| m.name == reference.name)
                             {
-                                let column = reference
-                                    .location
-                                    .column
-                                    .saturating_sub("return ".len())
-                                    .max(1);
+                                let rel_line = reference.location.line.saturating_sub(line).max(1);
+                                let column = if rel_line == 1 {
+                                    reference
+                                        .location
+                                        .column
+                                        .saturating_sub("return ".len())
+                                        .max(1)
+                                } else {
+                                    reference.location.column.max(1)
+                                };
                                 candidates.push((
                                     reference.name,
-                                    lowered.original_span(source, base, 1, column),
+                                    lowered.original_span(source, base, rel_line, column),
                                 ));
                             }
                         }

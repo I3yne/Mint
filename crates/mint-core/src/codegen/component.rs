@@ -229,38 +229,104 @@ pub(super) fn emit_basic_with_types(
         offset += text.len();
     }
     for range in class
-        .requirement_ranges
+        .annotation_ranges
         .iter()
-        .chain(class.signal_ranges.iter().flatten())
+        .chain(class.requirement_ranges.iter())
     {
-        edits.push(Edit {
-            start: range.start,
-            end: range.end,
-            text: String::new(),
-            mapping: None,
-        });
+        edits.push(super::erase_range_edit(source, range.clone()));
     }
+    let mut signal_type_strings = Vec::with_capacity(schema.signals.len());
+    for (sig_idx, signal) in schema.signals.iter().enumerate() {
+        let range = class.signal_ranges.get(sig_idx).and_then(|r| r.as_ref());
+        let pspans = class
+            .signal_param_spans
+            .get(sig_idx)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+        let (edit, types_str) = super::signal_edit_and_types(
+            source,
+            sig_idx,
+            &signal.name,
+            &signal.params,
+            range,
+            pspans,
+            false,
+        );
+        if let Some(edit) = edit {
+            edits.push(edit);
+        }
+        signal_type_strings.push(types_str);
+    }
+    let mut field_type_overrides = std::collections::BTreeMap::new();
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
-        let value = if let Some(value) = &decl.initializer {
-            let base = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
-            let resolved = resolve_expression(path, source, base, field.line, value, &context)?;
-            mangle_expression(path, &resolved, schema, component_name)?
+        let resolved = if let Some(value) = &decl.initializer {
+            let (raw_val, base, init_line) = if let Some(ir) = &decl.init_range {
+                (
+                    &source[ir.clone()],
+                    ir.start,
+                    Span::new(source, ir.start, ir.start).line,
+                )
+            } else {
+                let b = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
+                (value.as_str(), b, field.line)
+            };
+            let r = resolve_expression(path, source, base, init_line, raw_val, &context)?;
+            Some(mangle_expression(path, &r, schema, component_name)?)
         } else {
-            "nil".to_owned()
+            None
         };
-        edits.push(Edit {
-            start: decl.range.start,
-            end: decl.range.end,
-            text: format!(
-                "local function __component_default_{}(self: any) return {} end",
-                field.name, value
-            ),
-            mapping: None,
-        });
+        if !source[decl.range.clone()].contains('\n') {
+            let value = resolved.unwrap_or_else(|| "nil".to_owned());
+            edits.push(Edit {
+                start: decl.range.start,
+                end: decl.range.end,
+                text: format!(
+                    "local function __component_default_{}(self: any) return {} end",
+                    field.name, value
+                ),
+                mapping: None,
+            });
+        } else {
+            let mut b = super::EditBuilder::new(decl.range.start);
+            let mut ret_annot = String::new();
+            if let Some(tr) = &decl.type_range {
+                let alias = format!("__mint_fty_{}", field.name);
+                b.advance_newlines(source, tr.start);
+                b.push_gen(tr.start, &format!("type {alias} = "));
+                b.push_verbatim(source, tr.clone());
+                b.push_gen(tr.end, "; ");
+                ret_annot = format!(": {alias}");
+                field_type_overrides.insert(field.name.clone(), alias);
+            }
+            if let (Some(ir), Some(res)) = (&decl.init_range, &resolved) {
+                b.advance_newlines(source, ir.start);
+                b.push_gen(
+                    ir.start,
+                    &format!(
+                        "local function __component_default_{}(self: any){ret_annot} return ",
+                        field.name
+                    ),
+                );
+                b.push_resolved(source, ir.clone(), res);
+                b.push_gen(ir.end, " end");
+            } else {
+                b.advance_newlines(source, decl.range.end);
+                b.push_gen(
+                    decl.range.end,
+                    &format!(
+                        "local function __component_default_{}(self: any) return nil end",
+                        field.name
+                    ),
+                );
+            }
+            edits.push(b.finish(source, decl.range.end));
+        }
     }
     let mut connections = Vec::new();
     let mut scheduled = Vec::new();
     let mut phases = Vec::new();
+    let mut fn_epilogues: std::collections::BTreeMap<String, super::MultilineFnEpilogue> =
+        std::collections::BTreeMap::new();
     for (function_index, f) in class.functions.iter().enumerate() {
         let params = f
             .params
@@ -385,40 +451,6 @@ pub(super) fn emit_basic_with_types(
                 }
             }
         }
-        let signature = signature_decl(&effective_params);
-        let comma = if signature.is_empty() { "" } else { ", " };
-        let ret = f
-            .returns
-            .as_ref()
-            .map(|s| format!(": {s}"))
-            .unwrap_or_default();
-        let mut defaults = String::new();
-        let mut search_offset = 0;
-        for (i, p) in f.params.iter().enumerate() {
-            if let Some(value) = &p.default {
-                let header = &source[f.header.clone()];
-                let found = header[search_offset..]
-                    .find(value)
-                    .map(|n| n + search_offset)
-                    .unwrap_or(0);
-                search_offset = found + value.len();
-                let resolved = resolve_expression(
-                    path,
-                    source,
-                    f.header.start + found,
-                    f.line,
-                    value,
-                    &context,
-                )?;
-                let resolved = mangle_expression(path, &resolved, schema, component_name)?;
-                let arg = argument_name(&f.params, i);
-                let ty = p.type_name.as_deref().unwrap_or("any");
-                defaults.push_str(&format!(
-                    " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
-                    p.name
-                ));
-            }
-        }
         let target = if is_phase {
             let callback = format!("__phase_{function_index}");
             phases.push((f.name.clone(), callback.clone()));
@@ -436,7 +468,9 @@ pub(super) fn emit_basic_with_types(
                 format!("self.{}", f.name)
             } else {
                 let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
-                let resolved = resolve_expression(path, source, base, f.line, &f.name, &context)?;
+                let target_line = Span::new(source, base, base).line;
+                let resolved =
+                    resolve_expression(path, source, base, target_line, &f.name, &context)?;
                 mangle_expression(path, &resolved, schema, component_name)?
             };
             let callback = if let Some(field) = schema
@@ -458,16 +492,76 @@ pub(super) fn emit_basic_with_types(
         } else {
             format!("__component.{}", f.name)
         };
-        edits.push(Edit {
-            start: f.header.start,
-            end: f.header.end,
-            text: if is_phase {
-                format!("function {target}({signature}){ret}{defaults}")
-            } else {
-                format!("function {target}(self: any{comma}{signature}){ret}{defaults}")
-            },
-            mapping: None,
-        });
+        if !source[f.header.clone()].contains('\n') {
+            let signature = signature_decl(&effective_params);
+            let comma = if signature.is_empty() { "" } else { ", " };
+            let ret = f
+                .returns
+                .as_ref()
+                .map(|s| format!(": {s}"))
+                .unwrap_or_default();
+            let mut defaults = String::new();
+            let mut search_offset = 0;
+            for (i, p) in f.params.iter().enumerate() {
+                if let Some(value) = &p.default {
+                    let (raw_val, base, def_line) = if let Some(dr) =
+                        f.param_spans.get(i).and_then(|ps| ps.default_range.clone())
+                    {
+                        (
+                            &source[dr.clone()],
+                            dr.start,
+                            Span::new(source, dr.start, dr.start).line,
+                        )
+                    } else {
+                        let header = &source[f.header.clone()];
+                        let found = header[search_offset..]
+                            .find(value)
+                            .map(|n| n + search_offset)
+                            .unwrap_or(0);
+                        search_offset = found + value.len();
+                        (value.as_str(), f.header.start + found, f.line)
+                    };
+                    let resolved =
+                        resolve_expression(path, source, base, def_line, raw_val, &context)?;
+                    let resolved = mangle_expression(path, &resolved, schema, component_name)?;
+                    let arg = argument_name(&f.params, i);
+                    let ty = p.type_name.as_deref().unwrap_or("any");
+                    defaults.push_str(&format!(
+                        " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
+                        p.name
+                    ));
+                }
+            }
+            edits.push(Edit {
+                start: f.header.start,
+                end: f.header.end,
+                text: if is_phase {
+                    format!("function {target}({signature}){ret}{defaults}")
+                } else {
+                    format!("function {target}(self: any{comma}{signature}){ret}{defaults}")
+                },
+                mapping: None,
+            });
+        } else {
+            let self_ty = if is_phase { None } else { Some("any") };
+            let (edit, fn_epi) = super::build_multiline_fn_header(
+                source,
+                function_index,
+                f,
+                &effective_params,
+                &target,
+                self_ty,
+                "",
+                |raw, base, def_line| {
+                    let resolved = resolve_expression(path, source, base, def_line, raw, &context)?;
+                    mangle_expression(path, &resolved, schema, component_name)
+                },
+            )?;
+            edits.push(edit);
+            if !f.handler {
+                fn_epilogues.insert(f.name.clone(), fn_epi);
+            }
+        }
     }
     edits.sort_by_key(|edit| edit.start);
     if edits.windows(2).any(|w| w[0].end > w[1].start) {
@@ -568,9 +662,10 @@ pub(super) fn emit_basic_with_types(
         .zip(&class.fields)
         .filter(|(field, _)| !field.private && !field.is_static)
     {
-        let ty = field
-            .type_name
-            .clone()
+        let ty = field_type_overrides
+            .get(&field.name)
+            .cloned()
+            .or_else(|| field.type_name.clone())
             .or_else(|| field.inferred_type.clone())
             .or_else(|| {
                 declaration
@@ -581,26 +676,28 @@ pub(super) fn emit_basic_with_types(
             .unwrap_or_else(|| "any".to_owned());
         public.push(format!("{}: {ty}", field.name));
     }
-    for signal in &schema.signals {
-        let params = signal
-            .params
-            .iter()
-            .map(|param| param.type_name.as_deref().unwrap_or("any"))
-            .collect::<Vec<_>>()
-            .join(", ");
+    for (sig_idx, signal) in schema.signals.iter().enumerate() {
+        let params = signal_type_strings
+            .get(sig_idx)
+            .map(String::as_str)
+            .unwrap_or("");
         public.push(format!("{}: __mint_Signal.Signal<{params}>", signal.name));
     }
     for method in schema.methods.iter().filter(|method| {
         matches!(method.kind, MethodKind::Public | MethodKind::Override)
             && !matches!(method.name.as_str(), "_init" | "_ready" | "_destroy")
     }) {
-        let args = param_decl(&method.params);
-        let comma = if args.is_empty() { "" } else { ", " };
-        public.push(format!(
-            "{}: (self: {type_name}{comma}{args}) -> {}",
-            method.name,
-            method.returns.as_deref().unwrap_or("()")
-        ));
+        if let Some(epi) = fn_epilogues.get(&method.name) {
+            public.push(epi.format_method(&method.name, Some(type_name)));
+        } else {
+            let args = param_decl(&method.params);
+            let comma = if args.is_empty() { "" } else { ", " };
+            public.push(format!(
+                "{}: (self: {type_name}{comma}{args}) -> {}",
+                method.name,
+                method.returns.as_deref().unwrap_or("()")
+            ));
+        }
     }
     let nested_types = components
         .iter()
