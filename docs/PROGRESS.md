@@ -2954,3 +2954,55 @@ Verification: `cargo test -p mint-core --lib complete` (14 tests: one-name form 
 **PR #3.** Title and body updated via REST (GraphQL `projectCards` deprecation still in effect). The body names the real CI state and the verification boundary. Merge is the owner's; the branch stays open.
 
 **Item order executed:** items 0, 1, 2, 3 (+ D191), Rojo pin tolerance (D192), item 4 (D193) — in the order given. Every item was gated to `/tmp/gate-*.log` with EXIT=0 before commit, and pushed immediately after.
+
+# Round 15 — Language ergonomics, multi-error diagnostics, Luau type/module integration, completion outside functions, and Zed experience (`docs/MINT_ROUND15_PLAN.md`)
+
+## R15 M0 Reproduce and classify (no fixes yet)
+- [x] M0.1 Reproduce Observations 1–6 and Caution 8 against real `mint`, `luau-lsp 1.70.1`, and `rojo 7.7.0`.
+- [x] M0.2 Record exact commands, LSP sequences, outputs, and classifications in `docs/ROUND15_FINDINGS.md` (with owner check `R15-06` for the external Zed Luau extension popup).
+- [x] M0.3 Add automated red-first reproduction tests (`crates/mint-cli/tests/round15_red.rs`, `crates/mint-cli/tests/round15_real.rs`) verified to fail for the expected reasons before fixes begin.
+- [x] M0.4 Pass `bash scripts/check-all.sh` (`EXIT=0`), commit M0, push, and open the Round 15 PR into `main`.
+
+## R15 M1 Multi-line syntax and span fidelity
+- [ ] M1.1 Delimiter-aware multi-line scanning across `var`/`const` types and initializers, `func`/`signal`/`on` parameter lists and return types, `@annotation(...)` arguments, `struct` fields (`data_file.rs`), and `interface` signatures (`interface_file.rs`).
+- [ ] M1.2 Preserve exact multi-line byte/line/column spans through `CodeWriter` source maps so `luau-lsp` diagnostics (`x: numebr` on line 4) land on the exact `.mint` token.
+- [ ] M1.3 Un-ignore M1 red tests and add unit/LSP/formatter/golden coverage (`round15_red::obs1_*`, `round15_real::obs1_*`).
+- [ ] M1.4 Update docs/decisions (`docs/LANGUAGE.md`, `docs/DECISIONS.md`) and pass `scripts/check-all.sh`.
+
+## R15 M2 Multi-error recovery and diagnostic aggregation
+- [ ] M2.1 Intra-file declaration recovery in `skeleton.rs`, `data_file.rs`, and `interface_file.rs` without cascading noise, capped cleanly (`MAX_ERRORS_PER_FILE`).
+- [ ] M2.2 Intra-file semantic/codegen error accumulation (`codegen::emit` / `project_loader`) so multiple field/signature/body errors in one file surface in a single pass.
+- [ ] M2.3 Ensure `mint check` (text + JSON) and `mint lsp` sort, deduplicate, and publish all collected errors deterministically; keep salvage compilation active when safe so valid peers retain `luau-lsp` diagnostics where possible.
+- [ ] M2.4 Un-ignore M2 red tests, add cascading-noise regression tests, update docs/decisions, and pass `scripts/check-all.sh`.
+
+## R15 M3 `extends System` clean Luau emission
+- [ ] M3.1 Eliminate false `Luau.LocalUnused` on generated System class aliases (`className != file_stem`) and map `service` declarations in Systems to their `.mint` source spans so genuine unused services/locals warn at their real line.
+- [ ] M3.2 Verify all System shapes (`className == stem`, `className != stem`, lifecycle hooks, `@server`/`@client`/`@shared`, `private func`, unused local/service) under `luau-lsp 1.70.1`.
+- [ ] M3.3 Wire M3 real-tool tests into `scripts/check-all.sh`, update goldens/snapshots if generated code changed, and pass `scripts/check-all.sh`.
+
+## R15 M4 Class types, module `require`s, and `script` resolution
+- [ ] M4.1 Export `export type <ClassName>` (in addition to `<file_stem>` compatibility where needed) in `codegen.rs` and `codegen/component.rs` so `type <ClassName> = <ClassName>.<ClassName>` resolves for every class and component regardless of filename or subfolder (`src/x/n.mint` with `className NClass`).
+- [ ] M4.2 Fix or diagnose `init.mint` Rojo path/module resolution so `RojoMap::module_require` never emits broken `Unknown require` paths, and support hover/go-to-definition on class type annotations where practical.
+- [ ] M4.3 Prove Caution 8 end-to-end with real `luau-lsp` + `rojo`: cross-class fields, parameters, returns, constructors, subfolder modules, and `extends` check real members (catching `arg:BogusParamMethod()`, never silently degrading to `any` or `*error-type*`).
+- [ ] M4.4 Wire `round15_real` into `scripts/check-all.sh`, update goldens/snapshots/decisions, and pass `scripts/check-all.sh`.
+
+## R15 M5 Sourcemap & workspace reliability (eliminating spurious popups and setup traps)
+- [ ] M5.1 Make unmapped/stale Rojo or missing-build workspace states unmistakable in `mint lsp`, `mint check`, and `mint doctor`, and optionally keep `.mint/lsp/sourcemap.json` / workspace config documented cleanly for external Luau tooling.
+- [ ] M5.2 Document the exact Zed configuration in `docs/ZED.md` and `docs/LSP.md` so Zed's standalone Luau extension does not emit `"Failed to load sourcemap.json..."` or `Unknown global 'script'` alongside `mint lsp`.
+- [ ] M5.3 Add automated lifecycle/diagnostic tests and pass `scripts/check-all.sh`.
+
+## R15 M6 Autocomplete outside functions (types, declarations, top-level Luau)
+- [ ] M6.1 Implement type-position completion in `mint_core::complete` (`var`/`const` types, `func`/`new`/`signal`/`on` param & return types, `type`/`export type` RHS, `struct` field types, `interface` method signatures, and `local x: ` inside bodies): Luau built-ins, project Mint classes/components/enums/structs/interfaces/type aliases (side-filtered), local `type` aliases, and curated Roblox types.
+- [ ] M6.2 Add `type` and `export` (and top-level Luau expression/statement keywords after `local name = `) to top-level completion, deduplicating cleanly with `luau-lsp`.
+- [ ] M6.3 Un-ignore `round15_red::obs3_*`, extend `complete_properties.rs` and `lsp_completion.rs`, and pass `scripts/check-all.sh`.
+
+## R15 M7 Zed extension & grammar audit
+- [ ] M7.1 Audit `zed/` (`highlights.scm`, `indents.scm`, `brackets.scm`, `outline.scm`, `config.toml`, `zed/src/lib.rs`, `zed/extension.toml`) for multi-line table types/literals, `type`/`export type`, `extends System`, and cross-class annotations.
+- [ ] M7.2 Verify WASM/tree-sitter/snippet gates (`scripts/check-zed-wasm.sh`, `zed_snippets`) and document whether `zed/extension.toml` `rev` needs a post-merge follow-up commit (`D194` pattern).
+- [ ] M7.3 Pass `scripts/check-all.sh`.
+
+## R15 M8 End-to-end verification, docs sync, and owner checklist
+- [ ] M8.1 Full end-to-end verification across multi-class fixtures (`src/x/n.mint`, `extends System`, multi-line types/literals, intentional errors, completions, hover, `mint check`, `mint lsp`, `luau-lsp`, `rojo`).
+- [ ] M8.2 Sync `docs/LANGUAGE.md`, `docs/LSP.md`, `docs/ZED.md`, `docs/ERRORS.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, and `docs/ROUND15_VERIFICATION.md` (`R15-01`..`R15-NN`).
+- [ ] M8.3 Final `scripts/check-all.sh` (`EXIT=0`), push to `arena/2610c88b-mint`, verify PR CI checks, and leave PR open for owner review.
+

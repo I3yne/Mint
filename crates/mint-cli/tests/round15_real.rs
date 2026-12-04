@@ -1,0 +1,294 @@
+//! Round 15 real-tool regression tests (`luau-lsp` 1.70.1 + `rojo` 7.7.0).
+//!
+//! Added in M0 to capture real-tool behaviour for Observations 1, 4, 5, 6 and
+//! Caution 8 before any fix lands; wired into `scripts/check-all.sh` as the
+//! fixes land in M1..M5.
+mod support;
+
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use support::{Client, TempProject, build};
+
+fn repository() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn program(name: &str, variable: &str) -> PathBuf {
+    let mut path = vec![repository().join("tools")];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .or_else(|| {
+            path.iter()
+                .map(|directory| directory.join(name))
+                .find(|candidate| candidate.is_file())
+        })
+        .unwrap_or_else(|| panic!("FAIL: no {name} in tools/ or on PATH; set {variable}"))
+}
+
+fn real_project(tag: &str, extra: &str, files: &[(&str, &str)]) -> (TempProject, PathBuf) {
+    let analyzer = program("luau-lsp", "MINT_SNIPPET_LUAU_LSP");
+    let rojo = program("rojo", "MINT_SNIPPET_ROJO");
+    let definitions = std::env::var_os("MINT_SNIPPET_DEFINITIONS").map_or_else(
+        || repository().join("spikes/analyze/globalTypes.d.luau"),
+        PathBuf::from,
+    );
+    assert!(
+        definitions.is_file(),
+        "FAIL: no definitions at {definitions:?}"
+    );
+    let project = TempProject::new(
+        tag,
+        &format!(
+            "analyzer = {}\ndefinitions = {}\ntypeStrict = true\n{extra}",
+            analyzer.display(),
+            definitions.display()
+        ),
+        files,
+    );
+    (project, rojo)
+}
+
+fn check_json(root: &Path, rojo: &Path) -> (Option<i32>, Vec<Value>) {
+    let mut path = vec![rojo.parent().expect("rojo parent").to_owned()];
+    path.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let output = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["check", "--message-format", "json"])
+        .current_dir(root)
+        .env("PATH", std::env::join_paths(path).expect("join PATH"))
+        .output()
+        .expect("mint check runs");
+    let parsed: Value = serde_json::from_slice(&output.stdout).expect("JSON output");
+    let list = parsed["diagnostics"]
+        .as_array()
+        .expect("diagnostics array")
+        .clone();
+    (output.status.code(), list)
+}
+
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo (red in M0 until M1)"]
+fn obs1_owner_numebr_typo_reports_only_luau_typo_not_mint0102() {
+    let hello = "\
+className Hello
+
+var Position: {
+    x: numebr,
+    y: number
+} = {
+    x = 2,
+    y = 6
+}
+
+func move(position: {
+    x: number,
+    y: number
+})
+    Position = position
+end
+";
+    let (project, rojo) = real_project("r15-real-obs1", "", &[("Hello.mint", hello)]);
+    build(&project.0);
+    let (code, diags) = check_json(&project.0, &rojo);
+    assert_eq!(code, Some(1), "typo `numebr` should fail strict check");
+    assert!(
+        !diags.iter().any(|d| d["code"] == "MINT0102"),
+        "must not emit MINT0102 on multi-line table type/literal: {diags:?}"
+    );
+    assert_eq!(
+        diags.len(),
+        1,
+        "only the `numebr` typo diagnostic should be reported: {diags:?}"
+    );
+    assert_eq!(diags[0]["code"], "Luau.TypeError");
+    assert_eq!(diags[0]["line"], 4);
+    assert!(
+        diags[0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("numebr")),
+        "diagnostic should name the `numebr` typo: {:?}",
+        diags[0]
+    );
+}
+
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo (red in M0 until M3/M4)"]
+fn obs4_system_with_distinct_class_name_has_no_unused_warning_while_real_unused_local_warns() {
+    let combat = "\
+className CombatSystem
+extends System
+var score: number = 0
+func Add(n: number)
+    local realUnused = 1
+    score += n
+end
+";
+    let (project, rojo) = real_project("r15-real-obs4", "", &[("CombatFile.mint", combat)]);
+    build(&project.0);
+    let (_, diags) = check_json(&project.0, &rojo);
+    assert!(
+        !diags.iter().any(|d| {
+            d["code"] == "Luau.LocalUnused"
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("CombatSystem"))
+        }),
+        "System className alias must not emit Luau.LocalUnused on line 1: {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|d| {
+            d["code"] == "Luau.LocalUnused"
+                && d["line"] == 5
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("realUnused"))
+        }),
+        "a genuine unused local inside the System must still warn: {diags:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo (red in M0 until M4)"]
+fn obs5_cross_class_reference_with_distinct_class_name_and_subfolder_resolves_strict_types_and_hover()
+ {
+    let n_class = "\
+className NClass
+var v: number = 1
+func Ping(): number
+    return v
+end
+";
+    let hero_file = "\
+className Hero
+var stamina: number = 100
+func Sprint()
+    stamina -= 10
+end
+";
+    let caller = "\
+className Caller
+var ref: NClass? = nil
+var leader: Hero? = nil
+func Test(arg: NClass)
+    local a = NClass.new()
+    local ok: number = a:Ping()
+    a:MisspelledPing()
+    arg:BogusParamMethod()
+    local h = Hero.new()
+    h:Sprint()
+    h:MisspelledSprint()
+    print(ok)
+end
+";
+    let (project, rojo) = real_project(
+        "r15-real-obs5",
+        "",
+        &[
+            ("x/n.mint", n_class),
+            ("HeroFile.mint", hero_file),
+            ("Caller.mint", caller),
+        ],
+    );
+    build(&project.0);
+    let (code, diags) = check_json(&project.0, &rojo);
+    assert_eq!(code, Some(1));
+    assert!(
+        !diags.iter().any(|d| {
+            d["message"].as_str().is_some_and(|m| {
+                m.contains("Unknown global 'script'") || m.contains("Unknown type")
+            })
+        }),
+        "cross-class references must not emit Unknown global 'script' or Unknown type: {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|d| {
+            d["line"] == 7
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("MisspelledPing"))
+        }),
+        "misspelled member on NClass must be caught under strict mode: {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|d| {
+            d["line"] == 8
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("BogusParamMethod"))
+        }),
+        "misspelled member on parameter typed as NClass must be caught under strict mode (Caution 8): {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|d| {
+            d["line"] == 11
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("MisspelledSprint"))
+        }),
+        "misspelled member on Hero must be caught under strict mode: {diags:?}"
+    );
+
+    let mut client = Client::start();
+    client.initialize(
+        json!({}),
+        json!({
+            "rojo": rojo.to_string_lossy(),
+            "debounceMs": 20,
+        }),
+    );
+    let caller_path = project.path("Caller.mint");
+    client.open(&caller_path, caller);
+    client.settle();
+    let hover = client.result(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": support::uri(&caller_path)},
+            "position": {"line": 4, "character": 10},
+        }),
+    );
+    let hover_text = hover["contents"]["value"].as_str().unwrap_or("");
+    assert!(
+        hover_text.contains("Ping") && !hover_text.contains("local a: any"),
+        "hover on `local a = NClass.new()` must show real class type, got: {hover:?}"
+    );
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo"]
+fn obs6_mint_lsp_never_emits_sourcemap_popup_on_mint_test_workspace() {
+    let main_src = "className Hello\nvar x: number = 1\n";
+    let (project, rojo) = real_project("Mint-Test", "", &[("Hello.mint", main_src)]);
+    build(&project.0);
+
+    let mut client = Client::start();
+    client.initialize(
+        json!({}),
+        json!({
+            "rojo": rojo.to_string_lossy(),
+            "debounceMs": 20,
+        }),
+    );
+    let hello_path = project.path("Hello.mint");
+    client.open(&hello_path, main_src);
+    client.settle();
+
+    let show_messages: Vec<String> = client
+        .notifications
+        .iter()
+        .filter(|n| n["method"] == "window/showMessage")
+        .filter_map(|n| n["params"]["message"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        !show_messages
+            .iter()
+            .any(|m| m.contains("Failed to load") || m.contains("Studio Plugin")),
+        "mint lsp must never emit the external Luau extension sourcemap popup: {show_messages:?}"
+    );
+    assert_eq!(client.shutdown(), 0);
+}
