@@ -450,17 +450,16 @@
       },
       "studio": {
         "state": "partly",
-        "note": "The owner verified the CLI with real Wally on their machine (Round 13, items 1 to 7: init with the wally choice, sync with live output, `--no-install` and `--check`, missing `wally`, MINT1608, ManualPackages survival, MINT0602) and Studio/Rojo passed (item 8) — the record does not say which Studio/Rojo probes ran, and no session that loads a game which requires a package is recorded. The D204 ten-step sync order and Wally-folder scan have not yet been owner-verified against real Wally.",
+        "note": "The owner verified the CLI with real Wally on their machine in Round 13 (items 1 to 7: init with the wally choice, sync with live output, `--no-install` and `--check`, missing `wally`, MINT1608, ManualPackages survival, MINT0602) and Studio/Rojo passed (item 8) — the record does not say which Studio/Rojo probes ran, and no session that loads a game which requires a package is recorded. In Round 14, on their machine with real Wally 0.3.2 after `cargo install`, the owner verified the full gate and items 1 to 9 of the D204 `mint packages sync` order and Wally-folder scan (new `knit` dependency with no `Packages` folder ran `wally install` first, wrote `mint-packages.json` with no `MINT1602`, and passed `mint check`; repeat sync ran `wally install` without asking; unrecognised hand-made file in `Packages/` defaulted `[y/N]` to No at a terminal and skipped the install non-interactively, preserving the file; manual `mint-packages.json` entry listed with the `declared as a manual package` label sorted first; `mint packages` and `mint doctor` reported without prompting; stale link file reported as unrecognised; `--no-install` and `--check` behaved as specified; clean and no-`wally.toml` projects ran nothing; answering `y` in a throwaway project ran `wally install` and removed the file as warned).",
         "sittings": [
           "round-13"
         ]
       },
       "neverVerified": [
-        "`mint packages sync` (D204 install-before-write order and Wally-folder scan prompt) with a real `wally install` at a terminal (tested with a fake `wally`; owner check R14-01)",
         "a Studio session that loads a project which requires a package (item 8 does not detail the Studio/Rojo probes)",
-        "Wally's registry and publishing (unreachable in this repository's environment; never exercised)"
+        "publishing to Wally's registry (never exercised; Wally's registry is unreachable in this repository's CI environment)"
       ],
-      "record": "docs/PROGRESS.md — \"Round 13 owner verification\" (owner's machine, items 1 to 8); \"Round 14 M1 record\" and \"Post-Round-14 mint packages sync correction (D204)\""
+      "record": "docs/PROGRESS.md — \"Round 13 owner verification\" (owner's machine, items 1 to 8) and \"Round 14 owner verification\" (owner's machine, real Wally 0.3.2, items 1 to 9); docs/DECISIONS.md D204"
     }
   ]
 }

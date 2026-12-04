@@ -1,7 +1,7 @@
 # Round 14 — documentation (packages, installer, services, keywords, API reference) plus the data-loss guard
 
-**Branch:** `arena/d6f23b91-mint` (new branch from `main` @ `9322e00`; new PR at the end; do not touch `main`; do not merge — the owner re-runs the gate on their machine and merges with a merge commit).
-**Resume point:** ROUND 14 COMPLETE — M0–M7 all landed, pushed, gate EXIT=0 for each (`/tmp/gate-item-m{1..7}.log`), CI green on the final head (`6a74a8e`, run `47208937843`, all five jobs). Closeout is in "Round 14 closeout (2026-12-04)" below. Merging is the owner's act (merge commit; never squash or rebase). Round 14 only; do not merge. M1 = D197, M2 = D198, M3 = D199, M4 = D200, M5 = D201, M6 = D202, M7 = D203; the full gate is the record for each.
+**Branch:** `arena/d6f23b91-mint` (new branch from `main` @ `9322e00`; PR #4; do not touch `main` directly; merge authorized by the owner on 2026-11-30 with a merge commit — exception only for PR #4).
+**Resume point:** Round 14 owner verification is complete on the CLI and D204 sync checks (owner's machine, real Wally 0.3.2, after `cargo install` of this branch; the full gate passed and sync checks 1 to 9 passed — see "Round 14 owner verification" below; web pages `R14-03` to `R14-07` are pending post-merge review and Thai mirrors stay `reviewed: false`). This docs-only commit records the owner verification before merging PR #4 with a merge commit; Round 15 does not start. M1 = D197, M2 = D198, M3 = D199, M4 = D200, M5 = D201, M6 = D202, M7 = D203, post-Round-14 sync correction = D204.
 
 Plan: `docs/MINT_ROUND14_PLAN.md` (on `main` @ `9322e00`). Rules: same operating rules as Round 13; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test.
 
@@ -189,6 +189,22 @@ Run `47215006635` (this branch, PR #4, the CI-record commit — docs only): **al
 ### Questions for the owner
 
 Only genuine ones: none blocking. One judgement call to confirm at merge: the `limits.md` claim was wrong in both locales and was fixed in M7 (one sentence) — if you want that fix split out, say so.
+
+## Round 14 owner verification (2026-11-30, owner's machine, real Wally 0.3.2, after `cargo install`)
+
+The owner installed this branch with `cargo install` on their machine and ran the full gate plus the real-Wally `0.3.2` sync checks. The full gate passed, and all nine sync checks passed:
+
+1. **New dependency (`knit`) in `wally.toml` with no `Packages` folder — pass.** `mint packages sync` ran `wally install` first, then wrote `mint-packages.json`; no `MINT1602`; `mint check` passed.
+2. **Running `mint packages sync` again — pass.** Ran `wally install` again without asking.
+3. **Unrecognised hand-made file in `Packages/` with no entry in `mint-packages.json` — pass.** Reported; `"run wally install anyway? [y/N]"` defaulted to No and the file survived; non-terminal: printed the warning, skipped the install, and the file survived.
+4. **With a `manual` entry in `mint-packages.json` for that file — pass.** The same file was listed with the `"declared as a manual package"` label, sorted first.
+5. **`mint packages` and `mint doctor` — pass.** Both showed the same findings without prompting.
+6. **Stale link file of a removed dependency — pass.** Reported as not recognised with the explanatory wording.
+7. **`--no-install` and `--check` — pass.** Behaved as specified.
+8. **Clean projects and projects without `wally.toml` — pass.** Not prompted and ran nothing.
+9. **Answering `y` in a throwaway project — pass.** Ran the install and the file was removed, as the warning says.
+
+**Not yet reviewed by the owner:** the web pages (`R14-03` to `R14-07`); they are checked after the merge and fixed in later docs commits if needed. Thai mirrors stay `reviewed: false`.
 
 # Round 13 — package support (Wally first, replaceable) and the read-only tool check (`mint setup`)
 
