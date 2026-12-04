@@ -262,7 +262,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             OptionSpec {
                 flag: "--check",
                 value: None,
-                description: "print what would change; write nothing; exit 1 if behind",
+                description: "scan and print what would change without prompting, installing, or writing; exit 1 if behind",
             },
             OptionSpec {
                 flag: "--remove-stale",
@@ -272,7 +272,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             OptionSpec {
                 flag: "--no-install",
                 value: None,
-                description: "skip the final `wally install` (the default is to run it)",
+                description: "skip running `wally install` (by default sync scans Wally folders and runs `wally install` before writing mint-packages.json; Wally deletes and recreates Packages/, ServerPackages/ and DevPackages/ on every run)",
             },
         ],
         examples: &[

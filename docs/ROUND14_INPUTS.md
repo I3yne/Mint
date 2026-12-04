@@ -10,7 +10,7 @@ Source: the owner's verification of Round 13 on the owner's machine, after `carg
 
 3. **`ServerPackages` is never mapped by Mint.** The user must write that mapping into `default.project.json` by hand, and nothing is created for it. (`mint packages` already says so.)
 
-## b) Code follow-up for Round 14, to implement first
+## b) Code follow-up for Round 14, to implement first — DONE (Round 14, M1, `docs/DECISIONS.md` D197)
 
 `mint packages sync` must not run `wally install` when the mapping file has a manual-source entry whose `$path` is inside `Packages`, `ServerPackages` or `DevPackages` (the MINT1608 case).
 
@@ -18,6 +18,8 @@ Source: the owner's verification of Round 13 on the owner's machine, after `carg
 - Not a terminal: do not run the install; print the warning; keep the exit-code rules.
 - `--no-install` and `--check` unchanged.
 - Tests with the fake wally.
+
+Implemented on this branch: shared `mint_core::packages::manual_wally_folder_entries` extracted from the MINT1608 predicate; the guard asks at a terminal (default No) and refuses anywhere else (exit codes unchanged); eleven end-to-end fake-wally cases in `crates/mint-cli/tests/packages_cli.rs` and twelve guard unit cases in `crates/mint-cli/src/packages.rs` (`packages::tests`), all green. The gate is the record for the milestone (see `docs/PROGRESS.md`).
 
 ## c) The docs list from the plan's section 5 (Round 13 plan, Deferred), as it stands
 

@@ -43,6 +43,7 @@ lastUpdated: false
 | Language server and editor extensions | ใช่ | ไม่เกี่ยวข้อง | ไม่เกี่ยวข้อง |
 | Project build: Rojo mapping, bootstrap scripts, registry | ใช่ | ใช่ | ใช่ |
 | Performance | ไม่เกี่ยวข้อง | บางส่วน | บางส่วน |
+| Packages: `mint-packages.json`, `mint packages`, `mint packages sync`, the Wally boundary | ใช่ | ใช่ | บางส่วน |
 
 ## การทดลองใน Studio {#studio-sittings}
 
@@ -56,6 +57,7 @@ lastUpdated: false
 | `round-3` | not stated in the record | Linux, Studio through Vinegar; two clients in debug, one in release | 2026-11-16 | docs/STUDIO_TODO.md, "Round 3 owner results": items S51, S52, S53, S54 to S58 and S60, with the arena example |
 | `round-4` | 0.745.0.7451137 | Windows; two clients in debug, one in release | not stated in the record | docs/STUDIO_TODO.md, "Round 4 Studio data actually obtained": four items passed; three failed on a counting error in the probe, which was fixed and not run again |
 | `round-9` | 0.748.0.7481526 | Linux, Studio through Vinegar; server only, no clients | 2026-11-28 | docs/STUDIO_TODO.md, "Round 9 Studio sitting": items S65 to S72 passed in a debug build and in a release build |
+| `round-13` | not stated in the record | the owner's machine; OS not stated in the record | 2026-12-03 | docs/PROGRESS.md, "Round 13 owner verification": items 1 to 8 passed on the binary installed with `cargo install` (init with the wally choice, sync with live output, --no-install and --check never run wally install, missing wally warns only, MINT1608 shown, ManualPackages survived wally install, MINT0602 printed the read-only snippet, non-terminal init unchanged; Zed completion in both declaration forms, hover on a package member, highlighting, `mint lsp` start; Studio/Rojo passed). The record does not say which Studio/Rojo probes ran |
 
 ## แยกตามความสามารถ {#feature-by-feature}
 
@@ -189,13 +191,13 @@ lastUpdated: false
 
 - **การทดสอบของชุดตรวจ: ใช่.** Protocol tests against the real `mint lsp`, some with the real luau-lsp; the Tree-sitter grammar against every `.mint` file of the repository; every Zed snippet compiled.
 - **Lune: ไม่เกี่ยวข้อง.** Not a runtime feature.
-- **Roblox Studio: ไม่เกี่ยวข้อง.** Not a Studio feature. In Zed, the owner went through items Z01 to Z10 on Zed 1.29.3 and Z11 to Z18 on Zed 1.30.2, on Linux; the legacy VS Code extension was tried on VS Code 1.144.1 on Windows and WSL (S14, S23, S34).
+- **Roblox Studio: ไม่เกี่ยวข้อง.** Not a Studio feature. In Zed, the owner went through items Z01 to Z10 on Zed 1.29.3 and Z11 to Z18 on Zed 1.30.2, on Linux; the legacy VS Code extension was tried on VS Code 1.144.1 on Windows and WSL (S14, S23, S34). In Round 13, on their machine with the installed binary, the owner additionally checked completion in both declaration forms, hover on a package member, highlighting and `mint lsp` start (2026-12-03, item 8).
 - **ยังไม่เคยตรวจสอบ:**
   - Zed on macOS or Windows, and other Zed versions
   - any LSP client other than Zed
   - memory and start-up time of the language server
   - a few Zed items recorded as partial or not seen: see docs/ZED.md
-- บันทึก: docs/ZED.md, "The sitting" and "Round 8 results"; docs/STUDIO_TODO.md S14, S23, S34
+- บันทึก: docs/ZED.md, "The sitting" and "Round 8 results"; docs/STUDIO_TODO.md S14, S23, S34; docs/PROGRESS.md, "Round 13 owner verification" (item 8)
 
 ### Project build: Rojo mapping, bootstrap scripts, registry {#project}
 
@@ -218,3 +220,13 @@ lastUpdated: false
   - a margin between Mint and hand-written Luau in a real game
   - `nativeScheduler` in a real game
 - บันทึก: docs/DECISIONS.md D023; docs/STUDIO_TODO.md S04, S05, Round 9 sitting
+
+### Packages: `mint-packages.json`, `mint packages`, `mint packages sync`, the Wally boundary {#packages}
+
+- **การทดสอบของชุดตรวจ: ใช่.** The strict mapping reader and writer (`parse` and `parse_for_sync`), realms and aliases, the ten-step `mint packages sync` order end to end against a fake `wally` (install-before-write order, top-level Wally-folder data-loss scan across `Packages`, `ServerPackages` and `DevPackages`, interactive `[y/N]` prompt and non-TTY skip, post-install link-file check, `mint packages` and `mint doctor` scan warnings), the MINT1601 to MINT1608 diagnostics, and `examples/packages` built in debug and release under both luau-lsp solvers (`scripts/check-examples.sh`). Real Wally is not available in this repository's environment.
+- **Lune: ใช่.** The `examples/packages` build runs headlessly in Lune in both modes (`lune run run.luau`, via `scripts/check-examples.sh`).
+- **Roblox Studio: บางส่วน.** The owner verified the CLI with real Wally on their machine in Round 13 (items 1 to 7: init with the wally choice, sync with live output, `--no-install` and `--check`, missing `wally`, MINT1608, ManualPackages survival, MINT0602) and Studio/Rojo passed (item 8) — the record does not say which Studio/Rojo probes ran, and no session that loads a game which requires a package is recorded. In Round 14, on their machine with real Wally 0.3.2 after `cargo install`, the owner verified the full gate and items 1 to 9 of the D204 `mint packages sync` order and Wally-folder scan (new `knit` dependency with no `Packages` folder ran `wally install` first, wrote `mint-packages.json` with no `MINT1602`, and passed `mint check`; repeat sync ran `wally install` without asking; unrecognised hand-made file in `Packages/` defaulted `[y/N]` to No at a terminal and skipped the install non-interactively, preserving the file; manual `mint-packages.json` entry listed with the `declared as a manual package` label sorted first; `mint packages` and `mint doctor` reported without prompting; stale link file reported as unrecognised; `--no-install` and `--check` behaved as specified; clean and no-`wally.toml` projects ran nothing; answering `y` in a throwaway project ran `wally install` and removed the file as warned). การทดลอง: `round-13`.
+- **ยังไม่เคยตรวจสอบ:**
+  - a Studio session that loads a project which requires a package (item 8 does not detail the Studio/Rojo probes)
+  - publishing to Wally's registry (never exercised; Wally's registry is unreachable in this repository's CI environment)
+- บันทึก: docs/PROGRESS.md — "Round 13 owner verification" (owner's machine, items 1 to 8) and "Round 14 owner verification" (owner's machine, real Wally 0.3.2, items 1 to 9); docs/DECISIONS.md D204

@@ -60,15 +60,18 @@ pub fn run(root: &Path) -> Result<(), String> {
             );
         }
     }
-    // MINT1608 (D195): manual-source entries inside the folders
-    // `wally install` deletes and recreates. One line, never an error —
-    // doctor's exit-code contract is unchanged; `mint packages` prints the
-    // full warning.
-    if let Ok(text) = std::fs::read_to_string(root.join(mint_core::packages::MAPPING_FILE_NAME)) {
+    // MINT1608 (D195) and top-level Wally-folder scan (D204): manual-source
+    // entries and any unrecognised files/folders inside the folders
+    // `wally install` deletes and recreates. Warning/note only — doctor's
+    // exit-code contract is unchanged and doctor never prompts.
+    let mapping_text =
+        std::fs::read_to_string(root.join(mint_core::packages::MAPPING_FILE_NAME)).ok();
+    crate::packages::warn_unrecognised_wally_folder_entries(&root, mapping_text.as_deref());
+    if let Some(text) = &mapping_text {
         let path = root.join(mint_core::packages::MAPPING_FILE_NAME);
-        if let Ok(mapping) = mint_core::packages::Mapping::parse(&root, &path, &text) {
+        if let Ok(mapping) = mint_core::packages::Mapping::parse_for_sync(&root, &path, text) {
             let warnings =
-                mint_core::packages::manual_wally_folder_warnings(&root, &path, &text, &mapping);
+                mint_core::packages::manual_wally_folder_warnings(&root, &path, text, &mapping);
             if !warnings.is_empty() {
                 println!(
                     "note: mint-packages.json has {} manual package(s) inside a folder `wally install` deletes and recreates; run `mint packages` for the details — move them to ManualPackages/",

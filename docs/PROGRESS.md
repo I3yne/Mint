@@ -1,3 +1,211 @@
+# Round 14 — documentation (packages, installer, services, keywords, API reference) plus the data-loss guard
+
+**Branch:** `arena/d6f23b91-mint` (new branch from `main` @ `9322e00`; PR #4; do not touch `main` directly; merge authorized by the owner on 2026-11-30 with a merge commit — exception only for PR #4).
+**Resume point:** Round 14 owner verification is complete on the CLI and D204 sync checks (owner's machine, real Wally 0.3.2, after `cargo install` of this branch; the full gate passed and sync checks 1 to 9 passed — see "Round 14 owner verification" below; web pages `R14-03` to `R14-07` are pending post-merge review and Thai mirrors stay `reviewed: false`). This docs-only commit records the owner verification before merging PR #4 with a merge commit; Round 15 does not start. M1 = D197, M2 = D198, M3 = D199, M4 = D200, M5 = D201, M6 = D202, M7 = D203, post-Round-14 sync correction = D204.
+
+Plan: `docs/MINT_ROUND14_PLAN.md` (on `main` @ `9322e00`). Rules: same operating rules as Round 13; the accepted red CI job is `Rust (windows-latest)` / `strict_luaurc` / `watch_brings_the_file_back_on_the_next_rebuild` — do not touch that test.
+
+**Known sandbox facts (2026-12-04):** crates.io unreachable (offline Git-source vendor via `MINT_SANDBOX_OFFLINE=1`, rebuilt this round; rust 1.97.0 marked fallback); GitHub/npm/PyPI reachable; Wally, its registry and rojo/luau-lsp/lune **cannot be used for real in this sandbox** (fixtures are hand-made; the owner's checks cover the real tool). The sandbox was reseeded before this round began; `.git/shallow` was the cause of an "unrelated histories" scare — fixed by `git fetch --unshallow origin main`, then the branch was fast-forwarded to `9322e00`.
+
+## Milestones
+
+- [x] **M0 — inventory + merge check** (`2887270`): Round 13 merge confirmed on `origin/main` (two parents), grammar rev `8c1e258f` reachable from `origin/main`, CI on `main` read from real output (merge commit: all five jobs green; plan-only head `9322e00`: four green, the accepted Windows red and only that test). Inventory in `docs/ROUND14_INVENTORY.md` (runtime surface from source: 17 modules, 36 documented symbols, 0 examples at round start; 63 keywords, 0 explained; services void; pages flagged).
+- [x] **M1 — data-loss guard** (`docs/DECISIONS.md` D197): `mint packages sync` does not run `wally install` silently when the mapping holds a manual entry inside a Wally-managed folder; interactive: warn + ask, default No; non-terminal: warn, skip, exit codes unchanged; `--no-install`/`--check` unchanged. Tests: 12 unit + 11 fake-wally end-to-end cases. Help text, CLI reference and `--no-install` flag row regenerated. Full gate green on this tree (see `/tmp/gate-item-m1.log`).
+- [x] **M2 — packages docs** (concept, Wally guide, ManualPackages guide, packages reference, three warning boxes, `examples/packages` built in the checks) — `examples/packages` README corrected, four new pages, Thai stubs, D198. Gate: `All enabled checks passed.` (EXIT=0, `/tmp/gate-item-m2.log`).
+- [x] **M3 — `mint init` and installer pages** (interactive questions, every flag, step-by-step `mint setup`, non-standard-place tools, PATH per shell, instruction drift check) — D199
+- [x] **M4 — services page + keyword reference** (every keyword explained, harness-checked example, "63 of 63") — D200
+- [x] **M5 — API reference with short examples** (parameters/returns/example per documented symbol; coverage "N of M"; notes incl. DECISIONS limits where they bite) — D201
+- [x] **M6 — checks + navigation + verified page** (runtime/keyword completeness enforced with selftest mutations, allowlist with reason, sidebar/nav/glossary/search verified, Round 13 owner verification merged into "what is verified") — D202
+- [x] **M7 — Thai mirrors** of the hand-written pages; generated references stay English
+- [x] **Post-Round-14 `mint packages sync` correction (`D204`)** — install-before-write 10-step order, top-level Wally-folder data-loss scan (`Packages`, `ServerPackages`, `DevPackages`), post-install link-file check, `mint packages` and `mint doctor` scan warnings, and EN + TH docs updated
+
+## Post-Round-14 `mint packages sync` correction (2026-11-30, D204)
+
+Owner reproduction and correction before merging Round 14 (`docs/DECISIONS.md` D204):
+
+- **Root cause verified in pre-fix code**: `packages::run_sync` wrote `mint-packages.json` before `run_wally_install`, and `dangerous_manual_entries` re-read the freshly written `mint-packages.json` via `Mapping::parse` (which checks `!root.join(&entry.path).exists()` → `MINT1602`). For any new Wally dependency (`knit` in `wally.toml`, no `Packages/knit.lua` yet), `dangerous_manual_entries` failed with `MINT1602`, printed `note: mint-packages.json could not be re-read after the sync, so wally install was not run.`, and left `mint-packages.json` pointing at a missing path so every subsequent `mint packages sync` failed at Step 1 with `MINT1602`.
+- **Red-before-green test evidence**: `test_a_owner_repro_new_dependency_runs_install_before_writing_mapping` (and `test_b`–`test_j`) added first in `crates/mint-cli/tests/packages_cli.rs` and run against unmodified Rust code — `test_a` reproduced the exact `error[MINT1602]: the path 'Packages/knit.lua' of package 'knit' does not exist` + `note: mint-packages.json could not be re-read after the sync, so wally install was not run.` failure.
+- **What landed (`D204`, superseding D196's order and extending D197)**:
+  - `crates/mint-core/src/packages/mapping.rs`: added `Mapping::parse_for_sync` (enforces `MINT1601` and `MINT1603`, skips `MINT1602`; `Mapping::parse` and `Mapping::load` unchanged for `build`, `check`, `lsp`, and `mint packages`).
+  - `crates/mint-core/src/packages/scan.rs` (re-exported from `packages/mod.rs`): `WallyAliases` (derived from `wally.toml` `[dependencies]`/`[server-dependencies]`/`[dev-dependencies]`), `scan_wally_folders` (non-recursive top-level entry name+type scan of `Packages`, `ServerPackages`, `DevPackages`; ignores `_Index` folder without entering it; recognises exact-case `<alias>.lua` and `.luau`; never opens files or enters subfolders; reuses `manual_wally_folder_entries` for `"declared as a manual package in mint-packages.json"` labels sorted first), and `check_wally_links` / `format_missing_links_note`.
+  - `crates/mint-cli/src/packages.rs` and `crates/mint-cli/src/doctor.rs`: implemented the 10-step `mint packages sync` order (install before write; interactive `run wally install anyway? [y/N]: ` default No and non-TTY skip; full D196 warning details on missing/failing `wally`; non-fatal Step 7 link-file `note:`; atomic write without post-write re-read gating; Rojo offer; D180 exit codes), plus non-prompting Step 4 warnings in `mint packages sync --check`, `mint packages`, and `mint doctor`.
+  - CLI help (`crates/mint-cli/src/cli.rs`), `site/data/reference.json`, `data/verification.json`, regenerated `site/pages/reference/cli.md` and `site/pages/project/verification.md`, EN + TH pages (`concepts/packages`, `guide/packages-with-wally`, `guide/packages-by-hand`, `reference/packages`, `start/init`, `reviewed: false`), `README.md`, `docs/PACKAGES_SPIKE.md`, `docs/MINT_ROUND13_PLAN.md`, `docs/MINT_ROUND14_PLAN.md`, and `docs/SITE_THAI_REVIEW.md` updated.
+- **Verification**: all unit and integration suites green (`mint-core` 356 lib tests, `mint-cli` 130 bin tests, `packages_cli` 43 tests including `test_a`–`test_j` + real PTY `y`/`n`/Enter + `chmod 0o000 _Index` and subfolders, `setup_cli` 12 tests), `site_gen.py --check` (28 pages current), `site_i18n.py --check` (57 translated, 0 stale), and full gate `bash scripts/check-all.sh > /tmp/gate.log 2>&1` (`All enabled checks passed.`, `EXIT=0`).
+
+## M7 record (2026-12-04)
+
+Plan §5. What landed:
+
+- **Ten mirrors, all stamped, all `reviewed: false`**: `start/init`, `concepts/packages`, `guide/packages-with-wally`, `guide/packages-by-hand`, `reference/keywords`, `reference/language`, `reference/packages`, `reference/plugin-config`, `reference/plugins-built-in`, `reference/services`. Translated against the English page as the source of truth: identical fence groupings/info strings, identical heading levels, numbers and identifiers in code blocks preserved verbatim (the keywords and language mirrors keep the checked blocks byte-identical to English). `package`, `annotation`, `plugin`, `Wally` kept in English per the glossary `keep` terms; the Thai `avoid` lists scanned clean across all ten.
+- **The mirrors surfaced one more untrue sentence in the English source**: `project/limits.md` said "`match` tests enums, booleans, `nil` and literals" — false (`MINT0811`; every case arm must be a qualified enum member; the D200 finding applies there too). Fixed in **both locales** in this milestone ("`match` matches one value against enum members; no patterns, no literals"), stamped.
+- **Checks**: `site_i18n.py --check` exit 0 — **57 translated, 0 not translated, 0 stale** (was 47 / 10 / 1); `--review` regenerates `docs/SITE_THAI_REVIEW.md` (57 translated total; 19 unreviewed). Built site: 84 English / 84 Thai pages, 15770 internal links, 2474 anchors; heading-anchor parity of the Thai pages against English passes; AI notice on every page. Three Thai headings matched to their glossary `navLabels` (`Language`, `Roblox services`, `Keywords and annotations`, `The built-in plugins`) so the mirror headings match the nav dictionary.
+- **Honesty**: the mirrors are natural Thai written this round against pages the owner has not read yet; nothing here is reviewed. `docs/DECISIONS.md` D203 records how each mirror was made and what is not verified (the owner's read of the Thai text is R14-03..R14-08 of plan §7).
+- **Full gate: `bash scripts/check-all.sh` → EXIT recorded in `/tmp/gate-item-m7.log` (see D203); the run covers the exact tree that follows this commit** (the ten mirrors + the `limits.md` honesty fix, both locales).
+
+
+## M6 record (2026-12-04)
+
+Plan §3.6 + §4. What landed:
+
+- **"What is verified" updated from the record, not from memory.** `data/verification.json` gains a `round-13` sitting (2026-12-03, owner's machine; the record does not state OS or which Studio/Rojo probes ran, and the sitting says so) and a new `packages` feature row (tests yes / Lune yes / Studio partly with `round-13` named; `neverVerified` lists the fake-wally-only guard test, the package-loading Studio session that was never run, Wally's registry/publishing, and a real-terminal guard run — owner check R14-01). The `editor` row gains Round 13 item 8 (completion both declaration forms, hover on a package member, highlighting, `mint lsp` start). README and both locale pages are regenerated by `site_gen.py` (28 pages current); the Thai page uses the existing Thai labels.
+- **AI notice on every page.** `site_check.py` B9 strengthened: from the two home pages to every built page in its locale (404 exempt); selftest gains the non-home mutation (`reference/runtime/timer.html` stripped of the notice fails B9).
+- **Explicit allowlist with a reason.** `site/data/runtime-api.json` gains enforced `internalReason`; the generator refuses to build when `internal` is non-empty without it; the runtime index renders "36 of 131 exported symbols are documented … The remaining 95 sit in an explicit allowlist (`internal` …): <reason>"; selftest gains the drop-`internalReason` mutation.
+- **"N of M documented" on both pages** (keywords 63 of 63 since M4; runtime 36 of 131 computed at generation).
+- **Drift checks** confirmed in place: tools page generated from `tools.rs` (M3), CLI reference generated; `site_gen.py --check` is the freshness gate; all ten R14 pages verified present in nav+sidebar (route match incl. `/reference/runtime/`) and the Thai `navLabels` (i18n-enforced); search needs no wiring (VitePress local provider).
+- **Broken links/anchors zero** (built: 84 + 84 pages, 15771 links, 2474 anchors); **AI notice on every page** (B9 all pages); glossary gains `package`, `annotation`, `Wally` (keep, Thai `avoid` lists); stale Thai `แพ็กเกจ` in `th/project/limits.md` corrected to `package` (the English changed in M3 — M7 owns the mirror).
+- **`examples/packages` stays in `check-examples.sh` only** (needs rojo + luau-lsp; CI has neither and the plan's bar for wiring it in is not met). Not claimed as CI. Command-output blocks logged as labelled by hand (real stand-in runs labelled; the rest "not run here"); no automated output-block comparer added — logged, per the plan's fallback.
+- **CI fix ships with this item:** the Docs site job gains pinned Lune v0.11.1 (the M5-head Docs site failure at `check-site.sh`; hypothesis — the `luau run` examples need Lune, CI did not install it). The real result is whatever the next run reports; the hypothesis is not asserted before then.
+
+**Full gate: `bash scripts/check-all.sh` → EXIT recorded in `/tmp/gate-item-m6.log` (see D202); the run covers the exact tree that follows this commit.**
+
+## M1 record (2026-12-04)
+
+The owner's Round 13 verification (recorded in `docs/ROUND14_INPUTS.md`, observation b): the real `wally install` that `mint packages sync` ran deleted a hand-placed package from `Packages/` immediately and unrecoverably. The guard now stands between the mapping and the install:
+
+- `mint-core`: `manual_wally_folder_entries` extracted (shared with the MINT1608 warnings; their behaviour and tests unchanged).
+- `mint-cli` (`packages.rs`): before the install spawns, the guard re-reads the mapping, lists every manual entry whose `$path` is inside `Packages/`, `ServerPackages/` or `DevPackages/`, and: interactive → prints the entries + asks `[y/N]` (default No; only y/yes proceeds); non-terminal → prints the same warning and skips; unreadable re-read → skip with a note. `--no-install`/`--check` never consult it. Exit codes unchanged in every path.
+- Help text of `mint packages sync` (command table) now says the install runs after a successful sync unless `--no-install`, and that Wally deletes and recreates those folders on every run. `site/data/reference.json`'s `--no-install` row and the CLI reference page regenerated from it.
+- `docs/DECISIONS.md` D197 (the full record incl. the re-read choice and the honesty constraints); `docs/ROUND14_INPUTS.md` item (b) marked done.
+- Tests: `cargo test -p mint-cli --test packages_cli` 43/43 green; `cargo test -p mint-cli --bin mint -- packages::tests` 18/18 green; `cargo test -p mint-core --lib packages` 55/55 green; `cargo clippy -j2 --workspace --all-targets -- -D warnings` clean (after fixing one `unused_mut` and one `unused_imports` the first gate run caught in the new code). **Full gate: `bash scripts/check-all.sh` → `All enabled checks passed.` (EXIT=0, `/tmp/gate-item-m1.log`), on the exact tree that follows this commit.**
+
+## M2 record (2026-11-30)
+
+Plan §3.1. Four new hand-written pages carry the content; the concept page is `concepts/packages` (what a package is; the `package` one-name and block forms; `mint-packages.json` every key; folders table `Packages`/`ServerPackages`/`DevPackages`/`ManualPackages`; realms; how generated Luau obtains the package — with the block filled by `site_snippets.py --write` from a real `examples/packages` build; the order of operations of `mint packages sync`; what runs when for every command; what a missing `wally` does). `guide/packages-with-wally` (from `mint init --packages wally` through `mint packages sync` to a class using a package; the stand-in-wally outputs are real runs, labelled; the failure modes with the exact `MINT1602` output verified in a scratch project). `guide/packages-by-hand` (a package not from a manager, in the spirit of Guide B of the plan; the example's `lib/` layout explained and the `ManualPackages` convention stated). `reference/packages` (mapping file model + strict reader, both commands, exit codes verified against `packages.rs`→`CliError`, MINT1601–1608 table linked to the generated catalog, the MINT0602 note quoted from `note_wally_rojo_gap`, the three warning boxes). **The three warning boxes of plan §3.1 appear on the concept page, both guides and the sync reference**, in the plan's wording with the owner's real-tool facts.
+
+Also: `examples/packages/README.md` no longer says "Mint never writes or runs it" (false since D196/D197) or "Until M4 lands" (landed Round 13); it now documents the hand-mapped `ServerPackages`, the Wally-deletion rules and the stale Round 13 references removed. `guide/use-luau-or-packages.md` Route D now links the two new guides (Thai counterpart updated line-for-line and re-stamped; still `reviewed: false`). `site/nav.json` sidebar/nav and Thai `navLabels` gained the four pages; Thai stubs generated (`generated: untranslated` / `reference`); `docs/SITE_THAI_REVIEW.md` records them as not translated, and the `use-luau-or-packages` re-stamp. `docs/DECISIONS.md` D198 (how the pages are produced, the honesty notes, what is checked and what M6 adds). `reference/packages.md` links the generated CLI reference (never duplicated). No gate-relevant behaviour changes.
+
+Rendered/built: `vitepress build` green (81 English / 81 Thai pages; 14401 links; 2168 anchors); `site_gen.py --check` 28 pages current; `site_snippets.py --check` clean (the two blocks that cannot compile in the snippet project because it has no `mint-packages.json` are `no-check` blocks with the reason stated in the block); `site_i18n.py --check` exit 0 (remaining reports are pre-existing: `project/limits.md` Thai stale since Round 11); `site_check.py --built` ok.
+
+**Full gate: `bash scripts/check-all.sh` → `All enabled checks passed.` (EXIT=0, `/tmp/gate-item-m2.log`), on the exact tree that follows this commit.**
+
+## M3 record (2026-11-30)
+
+Plan §3.2. Two pages, produced two different ways on purpose:
+
+- **`start/tools` (generated)** — `scripts/site_gen.py` gains a `tools` generator that parses `crates/mint-cli/src/tools.rs` strictly (rust-shape-aware; any missing `ToolSpec`/`InstallOption` aborts with `Stop`) and emits the pages from the same table `mint setup` renders: required/optional groups with versions, pins and needed-by commands, every install route verbatim (label, prerequisite, commands, source), the non-standard-place section with per-shell PATH lines, the Rojo tolerance window, and the golden `setup-json.json` embedded verbatim as a ```json fence (generated pages are exempt from `site_snippets.py`, so the generator embeds it itself). The usage wording the page quotes (`MISSING —`, `UNUSABLE —`, `Every tool Mint uses is present.`, `Installing what is missing (`, `Tools in a non-standard place.` and the PATH lines' shells) is asserted to occur in `setup.rs` on every generator run — reworded source fails the generator rather than publish a lie. `site_gen.py --check` stays the drift check; `site_selftest.py` gains the case `gen tools: an install route changes in tools.rs` (tools.rs + setup.rs + the golden file added to the copied tree; I18N-only run green). The page also carries a "A run, stage by stage" section with the three status-line shapes shown with variable parts in angle brackets, explicitly named as such.
+- **`start/init` (hand-written)** — from `crates/mint-cli/src/scaffold.rs` and `cli.rs`, every behavioural claim traceable: files written, both questions in order, `[y/N]` default-No, flags (`--packages none|wally`/`--manual-packages`/`--no-prompt`), the 15 s `wally init` timeout with all four outcomes, non-terminal defaults, byte-for-byte classic layout, cancellation leaving nothing behind, exit codes 0/2/3. Example outputs are real stand-in-`wally` runs, labelled as such. No firstrun-checked command block (the walk at first-project remains the tested path); the two pages link each other.
+- Sidebar/nav gain both pages (Thai `navLabels` in the glossary); Thai stubs generated (`untranslated` / `reference`); `th/start/index.md` and `th/start/first-project.md` updated line-for-line for the English edits (the Rojo/luau-lsp section now defers to the generated page; one sentence links the two new pages) and re-stamped (`reviewed: false`); `docs/SITE_THAI_REVIEW.md` records both. `start/index.md` no longer hand-copies install routes — it links the generated page.
+
+Also fixed this milestone: the tools-page golden JSON section first shipped as a `text file=…` excerpt fence, which `site_snippets.py` never checks on a generated page (dead syntax) — replaced by the inline embed. `site_selftest.py`'s copied tree was missing `setup.rs` and `tests/golden/setup-json.json`, which the tools generator needs; both added. `site_gen.py --only tools` passes; the gate shows 63 mutations (was 62).
+
+**Full gate: `bash scripts/check-all.sh` → `All enabled checks passed.` (EXIT=0, `/tmp/gate-item-m3.log`), on the exact tree that follows this commit.** `site_check.py --built`: 83 English / 83 Thai pages, 15136 links, 2242 anchors; `site_i18n.py --check` exit 0 (remaining reports are pre-existing).
+
+## M5 record (2026-11-30)
+
+Plan §3.5. The runtime API reference now documents every public item one by one, and the examples are enforced, not aspirational:
+
+- **Descriptions with parameters, returns and examples.** `site/data/runtime-api.json`'s `symbols` are objects now: `text`, `parameters`, `returns`, `exampleLang` (`mint`/`luau`), `exampleMeta` and `example` (plus optional `notes`). `scripts/site_gen.py` renders each documented export as signature, description, **Parameters**, **Returns**, **Example** and optional **Notes**, and **fails** when any of the four required fields is missing or an example carries no usable mode (a `mint` example without a `check`/`error`/`fragment` mode; a `luau` example whose mode is neither `run` nor `hand`). The index page gains a computed **Coverage** section.
+- **The examples are checked.** The snippet harness (`scripts/site_snippets.py`) no longer exempts generated pages wholesale: a block in a `generatedBy` page that *carries a mode* is compiled exactly like a hand-written page (mode-less blocks in generated pages stay exempt — they are proved by `site_gen.py --check`). New `luau` mode `run`: the block is written to a temporary file in the repository root and executed by Lune (`lune run`), exit 0 required. The gate compiles the 26 `mint` examples and runs the 5 Lune examples on every run.
+- **Coverage: 36 of 36 documented symbols.** 26 examples are `mint` files built by the harness (Timer 2, Spring 2, TweenHelper 1, Object 6, Mint 4, Net 3, Input 7, ComponentService 1); 5 are Lune-run (TableUtil's five, `require("./runtime/TableUtil")`); 5 are hand-written Luau (Replication's five: the module is not reachable by name from `.mint` source and loading it needs a fake service tree, so those examples show the call shape for debug wiring, are marked `hand` and are not executed — behaviour is covered by `tests/runtime/`). The index prints the counts, totalled from the JSON, not typed by hand.
+- **Notes where the limits bite (D109–D119 were the relevant range).** The Replication page carries a module-level block: `@replicated(chunk = N)` is accepted but **not enforced** — the sender uses the project-wide `replicationSnapshotChunk` (D114); estimated bytes are **not** wire bytes (the numbers are recorded); rate windows use `time()` in Roblox and `os.clock` in headless runs, whose per-second figures say nothing about Studio; and one repo record is quoted with its source — Round 4 Studio, Windows, release, 40 synthetic enemies, ≈155.94 ops/s and an estimated ≈6,237 bytes/s — labelled as one machine, one short window, not a budget (recorded in `docs/PROGRESS.md` Round 4). Per-function notes cover the idempotency of `Object.Destroy`, the release-before-unbind pairing of Input, the debug-only leak list, the MINT0730 hint on `AddTag`, and the flush/resetReport semantics.
+- **TableUtil's page no longer discourages use.** Its old text told readers to use `table.clone`/`table.freeze` directly; the module is now documented like any other, with the honest boundary stated: usable from Luau code in the project, not from `.mint` source (`MINT0320`).
+- **Selftest: 63 → 69 mutations**, each one made to fail its check: `gen runtime: a documented symbol loses its example` ("has no example"), `… loses its parameters`, `… loses its returns`, `… a mint example without a mode`, plus two snippet mutations proving the examples themselves are gated: a `mint check` example appended to the generated timer page that does not compile, and a `luau run` block asserting false. The pre-existing runtime cases still fail as before (59 → the runtime prefix now covers 11 cases).
+- Built/checks: `site_gen.py --check` 28 pages current; `site_snippets.py --check` clean (84 pages + README; 140 check, 5 run, 8 hand); `site_i18n.py --check` exit 0 (remaining reports are pre-existing); `site_check.py --sources` ok (168 files); `vitepress build` green (84 English / 84 Thai pages; 15769 links; 2472 anchors); `site_check.py --built` ok.
+
+**Full gate: `bash scripts/check-all.sh` → `All enabled checks passed.` (EXIT=0, `/tmp/gate-item-m5.log`), on the exact tree that follows this commit.**
+
+## M4 record (2026-11-30)
+
+Plan §3.3, §3.4. Two reference pages, both hand-written (nothing generates content), every claim sourced and every code block harness-checked:
+
+- **`reference/services.md` (Roblox services)** — what a `service` declaration is, the one-name and block forms (trailing comma, comments and the empty block verified to compile), which names are accepted and how Mint decides (the 344-name `data/sides.json`, an API-dump snapshot from 2026-10-27, read at compile time by `sides.rs`; 335 shared, 5 server-only, 4 client-only; only 6 Studio-verified lookups, labelled as such), the side rules with the exact `MINT0901`/`MINT0902`/`MINT0311` diagnostics as harness-checked `mint error=` + `text diagnostic=` pairs, the probable `MINT0320` unknown-name case with its possible-causes list, services vs packages, how completion behaves (D193, labelled as protocol-test-covered, not editor-verified), and an honest verified/not-verified section. Linked from the guide index (one bullet), the language reference headers row, the keywords page, and the sidebar/nav (Thai `navLabel` "service ของ Roblox"). The English title is "Roblox services" to avoid a Thai-stub title collision with the generated runtime `Services` module page (both want the title "Services"; nav labels are keyed by title).
+- **`reference/keywords.md` (rewritten)** — from a generated list into a hand-written reference: one `### \`word\` {#anchor}` per word with a one-paragraph explanation, a short harness-checked example (73 blocks on the page: 40 `check`, 33 `fragment`; the one `no-check` is `package`, with its reason) and a link to the teaching page where one exists (the Luau group defers depth to Coming from Luau). New gate check `scripts/site_keywords_check.py`: every word of `data/keywords.json` must have a section; the page may document nothing else; prints `63 of 63 keywords documented`. Wired into `check-site.sh`; selftest gains the two mutation cases (`keywords: a keyword is added to the shared list` — fails "no section for `brandnew`"; `keywords: the page documents a word that is not a keyword` — fails "documents `fleeb`"). The keywords generator is removed from `site_gen.py` (and its `keywordGroups` prose from `site/data/reference.json`); the two old `gen keywords` selftest cases are gone; the page links the teaching pages.
+- **Language-reference honesty fix:** the claim "`match` tests an enum, a boolean, `nil` or a literal" was wrong — the compiler rejects any case arm that is not a qualified enum member (`MINT0811`, verified in `body/prepass.rs` and by a live build). The sentence now states the real rule. The `@replicated` keyword-description is worded from the facade fact. `site/snippets.py` needed no change; `language.md` is a Thai stub, so nothing of the Thai tree needed an edit for it.
+- Thai: `th/guide/index.md` gained one Thai bullet and was re-stamped (`reviewed: false`, re-read pending). Both new pages are Thai stubs (`untranslated`); the keywords stub switched from `generated: reference` to `untranslated`. `docs/SITE_THAI_REVIEW.md` records both; M7 owns mirrors.
+- `site_check.py --built`: 84 English / 84 Thai pages, 15745 internal links, 2468 anchors; heading-anchor parity ok; sources ok (168 Markdown files); `site_gen.py --check` 28 pages current.
+
+Also found and fixed while probing: the docs claimed `match` over booleans compiles (it does not; arms are enum members), and the first draft of this milestone titled the services page "Services" — the Thai stub for it then silently retitled the unrelated runtime `Services` module stub to the new Thai nav label; caught by reading the `git diff` of `th/reference/runtime/services.md` before commit and fixed by retitling.
+
+**Full gate: `bash scripts/check-all.sh` → `All enabled checks passed.` (EXIT=0, `/tmp/gate-item-m4.log`), on the exact tree that follows this commit.**
+
+## Round 14 closeout (2026-12-04)
+
+Round 14 is landed end to end on this branch. Merging is the owner's act (merge commit; never squash or rebase — the Zed extension names the grammar by commit). Nothing in this round is owner-verified; every owner check below is listed, not performed.
+
+### Status table per milestone
+
+| Item | What | Commit | Proof |
+|---|---|---|---|
+| M0 | merge verification + inventory (`docs/ROUND14_INVENTORY.md`) | `2887270` | Round 13 merge confirmed on `origin/main` (two parents); grammar rev `8c1e258f` reachable; CI on `main` read from real output (merge: 5/5 green; plan-only head `9322e00`: Docs/Catalog/Zed/Ubuntu green, accepted Windows red only) |
+| M1 | `mint packages sync` data-loss guard (D197) | `86c257c` | gate EXIT=0 (`/tmp/gate-item-m1.log`); 12 unit + 11 fake-wally end-to-end tests; help text/CLI ref regenerated |
+| M2 | packages documentation (D198) | `86b66f6` | gate EXIT=0 (`/tmp/gate-item-m2.log`); 4 new pages; `examples/packages` built in checks; 3 warning boxes; Thai stubs |
+| M3 | `mint init` + installer pages (D199) | `21e2a7c` | gate EXIT=0 (`/tmp/gate-item-m3.log`); tools page generated from `tools.rs` with drift check; init page hand-written from source; Thai stubs |
+| M4 | services page + keyword reference (D200) | `f364031` | gate EXIT=0 (`/tmp/gate-item-m4.log`); `site_keywords_check.py` prints 63 of 63; services page sourced from `data/sides.json` (344 names; 6 Studio-verified, labelled) |
+| M5 | API reference, examples checked (D201) | `d6bcbb4` | gate EXIT=0 (`/tmp/gate-item-m5.log`); 36 documented symbols each with signature/description/parameters/returns/example; 26 mint-built, 5 Lune-run, 5 hand (labelled) |
+| M6 | checks, navigation, verified page (D202) | `5b05f9d` | gate EXIT=0 (`/tmp/gate-item-m6.log`); AI notice on every page (B9); runtime `internalReason` enforced; coverage "36 of 131" computed; Lune v0.11.1 pinned in the Docs site CI job |
+| M7 | Thai mirrors (D203) | `6a74a8e` | gate EXIT=0 (`/tmp/gate-item-m7.log`); i18n check 57 translated / 0 not / 0 stale; `reviewed: false`; `limits.md` match-arm honesty fix (EN+TH) |
+
+### M0 inventory summary
+
+At round start: 63 keywords with list-only stubs (0 explained, 0 examples); no services page; no API reference (runtime surface present but undocumented: 36 public symbols with **0 examples**); packages/Wally/`mint init`/`mint setup` scattered with false sentences; 29 stubs. Sources of the inventory: `docs/ROUND14_INVENTORY.md` (file-referenced). The M0 production-method decision (generated vs hand-written, with a completeness check for the latter) is recorded at the top of that file and in D198–D201.
+
+### The code change and its tests (M1, the only behaviour change)
+
+`mint packages sync` no longer runs `wally install` silently when `mint-packages.json` holds a `manual` entry whose `$path` sits inside `Packages`, `ServerPackages` or `DevPackages` (the MINT1608 case). Interactive: warn + ask `[y/N]` (default No); non-terminal: warn and skip; `--no-install`/`--check` unchanged; exit codes unchanged. Tests: 12 unit + 11 fake-wally end-to-end; full gate green. Help text and the generated CLI reference regenerated (D197, D196 boundary respected).
+
+### Pages added or rewritten
+
+New: `concepts/packages`, `guide/packages-with-wally`, `guide/packages-by-hand`, `reference/packages`, `start/init`, `start/tools` (generated), `reference/services`, `reference/keywords` (rewritten from a generated list into a hand-written explained reference), `reference/runtime/*` (regenerated; every documented symbol restructured to signature/description/Parameters/Returns/Example/Notes), runtime index (computed coverage + internalReason allowlist), `project/verification` (Round 13 sitting + packages row), `README.md` (regenerated table), Thai mirrors of all ten hand-written Round 14 pages. Rewritten: `reference/language.md` (false `match` claim fixed — M4 and again in M7 for `project/limits.md`), `guide/use-luau-or-packages.md` (links the new guides), `examples/packages/README.md`, `th/guide/index.md`, `th/start/index.md`, `th/start/first-project.md`, `th/guide/use-luau-or-packages.md`. `reference/packages.md` links the generated CLI reference and is never duplicated.
+
+### Checks added (each with a selftest mutation)
+
+- `scripts/site_keywords_check.py` — keyword list ↔ page section both directions; prints `63 of 63`; two mutations.
+- Snippet harness: generated pages with mode-bearing blocks are now compiled; new `luau run` mode executes blocks under Lune; runtime examples are gated (build or run); selftest 63 → 71 mutations in total.
+- `site_gen.py`: documented runtime symbols must carry text/parameters/returns/example (four new mutation cases); `internalReason` mandatory when `internal` is non-empty (mutation); tools generator with source-occurrence assertions + `gen tools:` mutation.
+- B9 AI-notice check strengthened from two home pages to **every** built page (404 exempt); mutation added.
+- Wired in: `site_keywords_check.py` and all of the above into `scripts/check-site.sh` / `check-all.sh`.
+
+### Coverage numbers
+
+- Keywords: **63 of 63** explained, each with a harness-checked example (printing `63 of 63 keywords documented`).
+- Runtime API: **36 of 131 exported symbols documented** (26 mint-built examples, 5 Lune-run, 5 hand-written/labelled, not executed). The remaining 95 are listed with signatures only in the explicit `internal` allowlist, with the enforced `internalReason`; page shows the count.
+- Thai: **57 pages translated, 0 not translated, 0 stale**; 27 reference pages kept in English; 19 unreviewed (none reviewed this round; the ten new mirrors start `reviewed: false`).
+- Built site: 84 English + 84 Thai pages; 15770 internal links, 2474 anchors; heading-anchor parity; AI notice on every page.
+
+### Cuts, with reasons
+
+- **Command-output auto-comparer** (plan §4 "if feasible, else log"): cut, logged in D202 — no output-block re-run/compare harness exists in the repo; building one is a new tool, not a docs change. Every output block in this round's pages is either a real run in this sandbox (labelled) or labelled "not run here".
+- **`examples/packages` in CI**: not wired in; `check-examples.sh` needs rojo and luau-lsp, which CI's Docs site job does not have; installing them is beyond what CI already provides (the plan's bar). Not claimed as CI. The example is built by the gate (and locally) instead. See D202.
+- **Thai depth first if short of budget**: not needed — the mirrors were done in full, including the two large reference mirrors. No other cuts. M1, the three warning boxes, the drift checks and the completeness checks all landed.
+
+### What could not be verified (in this sandbox)
+
+Real Wally (registry, publishing, `wally install` behaviour against the live service), Rojo against a real Studio session, luau-lsp against a real editor, Roblox Studio itself, Thai readers (no native-speaker review of any mirror), `cargo install --path crates/mint-cli --locked` (owner step), and the fake-wally guard test at a real terminal. CI on the final head is real and green (below) but is not the owner's gate re-run.
+
+### Real CI state of the final head (`793b801`)
+
+Run `47215006635` (this branch, PR #4, the CI-record commit — docs only): **all five jobs success** — Rust (ubuntu-latest), Rust (windows-latest) [the accepted red did not recur], Docs site, Catalog and extension, Zed extension. The two earlier docs-only heads were also green: `278e90a` (run `47212140425`, 5/5) and `6a74a8e` (content head, run `47208937843`, 5/5). The earlier Docs site failure (`47188215625`, run of the M5 head) is fixed by the Lune v0.11.1 install step shipped in M6 (`5b05f9d`); the fix was confirmed green on the M6 head (`47201957525`, 5/5), on the M7 head, on `278e90a` and on this head.
+
+### Owner checks (R14-01..R14-07, plan §7 — listed, not performed)
+
+1. `cargo install --path crates/mint-cli --locked`, then the gate with the log redirect, then the checks below.
+2. In a throwaway directory with real Wally: hand-made package in `Packages/`, manual entry in `mint-packages.json`; `mint packages sync` at a terminal must warn and ask (default No); non-interactively (`< /dev/null`) it must skip the install and warn.
+3. Follow the new Wally guide from scratch without AI help; note every place you got stuck.
+4. Read the three warning boxes (concept, both guides, sync reference): unmissable and correct?
+5. Read the install page next to `mint setup` output on your machine; try the PATH instructions for your shell.
+6. Browse the keyword reference, services page and API reference; check search finds them; spot-check five API examples by running them.
+7. Check the "what is verified" page against what you actually verified.
+
+### Questions for the owner
+
+Only genuine ones: none blocking. One judgement call to confirm at merge: the `limits.md` claim was wrong in both locales and was fixed in M7 (one sentence) — if you want that fix split out, say so.
+
+## Round 14 owner verification (2026-11-30, owner's machine, real Wally 0.3.2, after `cargo install`)
+
+The owner installed this branch with `cargo install` on their machine and ran the full gate plus the real-Wally `0.3.2` sync checks. The full gate passed, and all nine sync checks passed:
+
+1. **New dependency (`knit`) in `wally.toml` with no `Packages` folder — pass.** `mint packages sync` ran `wally install` first, then wrote `mint-packages.json`; no `MINT1602`; `mint check` passed.
+2. **Running `mint packages sync` again — pass.** Ran `wally install` again without asking.
+3. **Unrecognised hand-made file in `Packages/` with no entry in `mint-packages.json` — pass.** Reported; `"run wally install anyway? [y/N]"` defaulted to No and the file survived; non-terminal: printed the warning, skipped the install, and the file survived.
+4. **With a `manual` entry in `mint-packages.json` for that file — pass.** The same file was listed with the `"declared as a manual package"` label, sorted first.
+5. **`mint packages` and `mint doctor` — pass.** Both showed the same findings without prompting.
+6. **Stale link file of a removed dependency — pass.** Reported as not recognised with the explanatory wording.
+7. **`--no-install` and `--check` — pass.** Behaved as specified.
+8. **Clean projects and projects without `wally.toml` — pass.** Not prompted and ran nothing.
+9. **Answering `y` in a throwaway project — pass.** Ran the install and the file was removed, as the warning says.
+
+**Not yet reviewed by the owner:** the web pages (`R14-03` to `R14-07`); they are checked after the merge and fixed in later docs commits if needed. Thai mirrors stay `reviewed: false`.
+
 # Round 13 — package support (Wally first, replaceable) and the read-only tool check (`mint setup`)
 
 **Branch:** `arena/4281b7ae-mint` (new branch from the latest `main`; new PR at the end; do not touch `main`; never merge — the owner re-runs the gate on their machine and merges with a merge commit).

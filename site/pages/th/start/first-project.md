@@ -1,7 +1,7 @@
 ---
 translationOf: start/first-project.md
-sourceHash: 668b33ef3780b7d3
-reviewed: true
+sourceHash: 0c65c6fd630b4960
+reviewed: false
 ---
 
 # โปรเจกต์แรกของคุณ
@@ -27,6 +27,8 @@ cd my-game
 | `out/.luaurc` | ทำให้ luau-lsp ตรวจผลลัพธ์ในโหมด strict ถ้าไฟล์นี้หายไป การ build จะเขียนให้ใหม่ |
 | `definitions/globalTypes.d.luau` | นิยาม type ของ Roblox สำหรับ luau-lsp |
 | `.gitignore` | ไม่ให้ git ติดตามผลลัพธ์และแคช |
+
+หน้า [mint init โดยละเอียด](./init) อธิบายคำถามที่ถาม ทุก flag และทุกอย่างบนดิสก์ ส่วน [Install the tools](./tools) อธิบายเครื่องมือที่ขั้นตอนข้างล่างนี้ต้องใช้และวิธีหาเครื่องมือเหล่านั้น
 
 class ที่ถูกเขียนให้:
 

@@ -27,6 +27,7 @@ rm -f "$build_log"
 printf '\n== Docs site: generated pages, snippets, locale ==\n'
 if [[ -f scripts/site_gen.py ]]; then python3 scripts/site_gen.py --check; fi
 python3 scripts/site_snippets.py --check
+python3 scripts/site_keywords_check.py
 if [[ -f scripts/site_firstrun.py ]]; then python3 scripts/site_firstrun.py; fi
 python3 scripts/site_i18n.py --check
 python3 scripts/site_check.py --sources

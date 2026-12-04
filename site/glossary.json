@@ -328,6 +328,30 @@
       "policy": "translate",
       "thai": "Luau ที่สร้างขึ้น",
       "avoid": []
+    },
+    {
+      "term": "package",
+      "policy": "keep",
+      "avoid": [
+        "แพ็กเกจ",
+        "แพคเกจ"
+      ]
+    },
+    {
+      "term": "annotation",
+      "policy": "keep",
+      "avoid": [
+        "แอนโนเทชัน",
+        "แอนโนเทชั่น"
+      ]
+    },
+    {
+      "term": "Wally",
+      "policy": "keep",
+      "avoid": [
+        "วอลลี",
+        "วอลลี่"
+      ]
     }
   ],
   "navLabels": {
@@ -366,6 +390,7 @@
     "Performance notes": "บันทึกด้านประสิทธิภาพ",
     "Glossary": "อภิธานศัพท์",
     "Language": "ภาษา",
+    "Roblox services": "service ของ Roblox",
     "Keywords and annotations": "คำสงวนและ annotation",
     "Runtime API": "Runtime API",
     "Command line": "บรรทัดคำสั่ง",
@@ -391,6 +416,11 @@
     "How plugins work": "การทำงานของ plugin",
     "plugin.config": "plugin.config",
     "Built-in plugins": "plugin ในตัว",
-    "plugin": "plugin"
+    "plugin": "plugin",
+    "Packages": "Package",
+    "Use packages with Wally": "ใช้ Package ร่วมกับ Wally",
+    "Use a package not managed by a manager": "ใช้ Package ที่ไม่ได้มาจาก package manager",
+    "mint init in detail": "mint init โดยละเอียด",
+    "Install the tools": "ติดตั้งเครื่องมือที่จำเป็น"
   }
 }

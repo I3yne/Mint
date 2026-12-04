@@ -1,6 +1,6 @@
 ---
 translationOf: project/limits.md
-sourceHash: aa27a871c65bfb89
+sourceHash: 7045ffeaffa295e0
 reviewed: false
 ---
 
@@ -17,7 +17,7 @@ reviewed: false
 - **macro หรือ plugin ที่เปลี่ยนไวยากรณ์**
 - **Promise หรือ `async`/`await`** ฟังก์ชันของ Luau yield ได้
 - **การจัดเก็บแบบ data-oriented** (struct-of-arrays) อ็อบเจกต์เป็นตาราง
-- **release คำสัญญาเรื่องเวอร์ชัน หรือแพ็กเกจ** ไม่มีไฟล์โปรแกรมให้ดาวน์โหลด และไม่มี semantic versioning คุณ build `mint` จาก repository ที่ clone มา
+- **release คำสัญญาเรื่องเวอร์ชัน หรือpackage** ไม่มีไฟล์โปรแกรมให้ดาวน์โหลด และไม่มี semantic versioning คุณ build `mint` จาก repository ที่ clone มา
 - **ที่ในทะเบียน extension ของ Zed** extension ติดตั้งจาก repository ที่ clone มา
 - **ระบบป้องกันการโกง** Mint ตรวจรูปร่างของสิ่งที่ client ส่งมา ส่วนคำขอนั้นชอบธรรมหรือไม่เป็นเรื่องของเกม ดู[replication กับความปลอดภัย](../concepts/security)
 - **เฟรมเวิร์กของเกม** ไม่มีไลบรารี UI ไม่มีชั้นของ data store ไม่มีสายพานของ asset
@@ -29,7 +29,7 @@ reviewed: false
 - **component ไม่สามารถ** มีสมาชิกแบบ static, field ที่เป็น `@ready`, tag แบบ dynamic หรือ tracked หรือ field ที่ replicate และมี class ลูกไม่ได้ component ที่ต้องการ field ที่ replicate ของ host อ่านได้เฉพาะในรูปของค่าธรรมดา: ค่าที่เป็นตารางและการใช้ `self` เปล่า ๆ จะถูกปฏิเสธ เพราะ Mint พิสูจน์ไม่ได้ว่าไม่มีอะไรเขียนผ่านสิ่งเหล่านั้น
 - **อ็อบเจกต์ที่เป็นเจ้าของซึ่งมี `delegates`** ต้องมีตัวกำหนดค่าเริ่มต้นในรูป `Class.new(...)` เพื่อให้ Mint รู้ class
 - **view ที่ผูกไว้** (`@bind`) ต้องเป็น class ราก: ไม่มี class แม่ ไม่มี component ไม่ใช้ pool และ `_init` ของมันไม่รับพารามิเตอร์ การเขียนค่าแบบคำนวณคีย์ `self[key] = ...` ใน view จะถูกปฏิเสธ
-- **`match`** ทดสอบ enum, boolean, `nil` และค่า literal ไม่มี pattern
+- **`match`** จับคู่ค่าเดียวกับ enum members ไม่มี pattern ไม่มี literals
 - **การ narrow ด้วย `is`** ใช้ได้กับตัวแปร local หรือพารามิเตอร์ในเงื่อนไขของ `if` หรือ `elseif` และใช้ไม่ได้เมื่อกิ่งนั้นกำหนดค่าให้ตัวแปรนั้น
 - **method ไม่ใช่ค่า** และตัวแปร local ต้องไม่มีชื่อเดียวกับสมาชิก
 - **ชื่อ class เป็น global** ของทั้งโปรเจกต์ และต้องไม่ใช่ชื่อของ global ใน Roblox หรือ Luau

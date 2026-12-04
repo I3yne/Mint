@@ -26,6 +26,27 @@ Timer.after(seconds: number, callback: () -> ()): Handle
 
 Calls `callback` once, `seconds` from now. Returns a handle; `handle:Cancel()` stops it.
 
+**Parameters**
+
+`seconds: number` — delay in seconds, at least 0. `callback: () -> ()` — called once, on the first frame at or after the deadline.
+
+**Returns**
+
+`Handle` with `Cancel()` and `Destroy()`
+
+**Example**
+
+```mint check id=api-timer-after name=KwTimerAfter
+--!strict
+className KwTimerAfter
+
+func Arm()
+    Timer.after(2, function()
+        print("two seconds later")
+    end)
+end
+```
+
 ### every {#every}
 
 ```luau
@@ -33,6 +54,27 @@ Timer.every(seconds: number, callback: () -> ()): Handle
 ```
 
 Calls `callback` every `seconds`, until the handle is cancelled.
+
+**Parameters**
+
+`seconds: number` — interval in seconds. `callback: () -> ()` — called every interval, at most once per frame.
+
+**Returns**
+
+`Handle` with `Cancel()` and `Destroy()`
+
+**Example**
+
+```mint check id=api-timer-every name=KwTimerEvery
+--!strict
+className KwTimerEvery
+
+func Start()
+    Timer.every(1, function()
+        print("tick")
+    end)
+end
+```
 
 ## Used by generated code
 

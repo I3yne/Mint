@@ -24,6 +24,30 @@ Input.bind(name: string, inputs: { any }, touchButton: boolean?): any
 
 Binds the action `name` to a list of `Enum.KeyCode` or `Enum.UserInputType` values; with `touchButton`, a touch button is created too.
 
+**Parameters**
+
+`name: string` — the action name. `inputs: { any }` — `Enum.KeyCode` or `Enum.UserInputType` values. `touchButton: boolean?` — also create a touch button; defaults off.
+
+**Returns**
+
+The action table
+
+**Example**
+
+```mint check id=api-input-bind plugins=input name=KwInputBind
+--!strict
+@client
+className KwInputBind
+
+func Setup()
+    Input.bind("Jump", { Enum.KeyCode.Space })
+end
+```
+
+**Notes**
+
+Client only.
+
 ### rebind {#rebind}
 
 ```luau
@@ -31,6 +55,31 @@ Input.rebind(name: string, inputs: { any }, touchButton: boolean?): any
 ```
 
 Replaces the inputs of an action. If the action is pressed, one release is fired first.
+
+**Parameters**
+
+`name: string` — the action. `inputs: { any }` — the new inputs. `touchButton: boolean?` — also toggle the touch button.
+
+**Returns**
+
+The action table
+
+**Example**
+
+```mint check id=api-input-rebind plugins=input name=KwInputRebind
+--!strict
+@client
+className KwInputRebind
+
+func Setup()
+    Input.bind("Jump", { Enum.KeyCode.Space })
+    Input.rebind("Jump", { Enum.KeyCode.W })
+end
+```
+
+**Notes**
+
+If the action is pressed, one release is fired first.
 
 ### unbind {#unbind}
 
@@ -40,6 +89,31 @@ Input.unbind(name: string)
 
 Removes an action. If it is pressed, one release is fired first.
 
+**Parameters**
+
+`name: string` — the action to remove.
+
+**Returns**
+
+Nothing
+
+**Example**
+
+```mint check id=api-input-unbind plugins=input name=KwInputUnbind
+--!strict
+@client
+className KwInputUnbind
+
+func Setup()
+    Input.bind("Jump", { Enum.KeyCode.Space })
+    Input.unbind("Jump")
+end
+```
+
+**Notes**
+
+If the action is pressed, one release is fired first.
+
 ### getBindings {#getBindings}
 
 ```luau
@@ -47,6 +121,28 @@ Input.getBindings(name: string): { any }
 ```
 
 The inputs an action is bound to.
+
+**Parameters**
+
+`name: string` — the action.
+
+**Returns**
+
+`{ any }` — the inputs the action is bound to
+
+**Example**
+
+```mint check id=api-input-getbindings plugins=input name=KwInputBindings
+--!strict
+@client
+className KwInputBindings
+
+func Setup()
+    Input.bind("Jump", { Enum.KeyCode.Space })
+    local keys = Input.getBindings("Jump")
+    print(#keys)
+end
+```
 
 ### touchButton {#touchButton}
 
@@ -56,6 +152,28 @@ Input.touchButton(name: string): any
 
 The touch button of an action, if it has one.
 
+**Parameters**
+
+`name: string` — the action.
+
+**Returns**
+
+The touch button of the action, or `nil` when it has none
+
+**Example**
+
+```mint check id=api-input-touchbutton plugins=input name=KwInputTouch
+--!strict
+@client
+className KwInputTouch
+
+func Setup()
+    Input.bind("Jump", { Enum.KeyCode.Space }, true)
+    local button = Input.touchButton("Jump")
+    print(button ~= nil)
+end
+```
+
 ### keyLabel {#keyLabel}
 
 ```luau
@@ -64,6 +182,26 @@ Input.keyLabel(key: any): string
 
 A short text for a key, for button hints.
 
+**Parameters**
+
+`key: any` — a key of an input.
+
+**Returns**
+
+`string` — a short text for the key, for button hints
+
+**Example**
+
+```mint check id=api-input-keylabel plugins=input name=KwInputKeyLabel
+--!strict
+@client
+className KwInputKeyLabel
+
+func Setup()
+    print(Input.keyLabel(Enum.KeyCode.Space))
+end
+```
+
 ### clear {#clear}
 
 ```luau
@@ -71,6 +209,27 @@ Input.clear()
 ```
 
 Removes every action.
+
+**Parameters**
+
+None
+
+**Returns**
+
+Nothing
+
+**Example**
+
+```mint check id=api-input-clear plugins=input name=KwInputClear
+--!strict
+@client
+className KwInputClear
+
+func Setup()
+    Input.bind("Jump", { Enum.KeyCode.Space })
+    Input.clear()
+end
+```
 
 ## Used by generated code
 

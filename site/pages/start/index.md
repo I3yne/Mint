@@ -36,7 +36,7 @@ To update later: `git pull`, then the same `cargo install` line again. The runti
 
 ## Install Rojo and luau-lsp
 
-Both publish binaries on GitHub: [Rojo](https://github.com/rojo-rbx/rojo/releases) and [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp/releases). Put `rojo` and `luau-lsp` on your `PATH`, by hand or with a tool manager you already use. Install the Rojo plugin in Roblox Studio as Rojo's own documentation describes.
+[Install the tools](./tools) walks through every tool the commands need, how `mint setup` finds them on your machine, and the official install routes for each — generated from the same table `mint setup` prints from, with the source named for every route and none of them run in this sandbox. Install the Rojo plugin in Roblox Studio as Rojo's own documentation describes.
 
 Mint looks for the analyzer under the name in `analyzer` in `mint.config` (`luau-lsp` in a new project), so a program in another place can be named there.
 

@@ -28,8 +28,11 @@ Built HTML (`site/.vitepress/dist`):
      reported; a page above the limit fails;
   B8 a Thai page has the same heading anchors, in the same order, as its
      English page (`site_i18n.py --write` adds them to a translated page).
-  B9 both built home pages carry the AI-authorship notice in their locale
-     (Round 11, M4); it comes from the layout slot in site/.vitepress/theme.
+  B9 every built page carries the AI-authorship notice in its locale
+     (Round 11, M4); it comes from the layout slot in site/.vitepress/theme,
+     so a page without it means the layout was not applied. The not-found
+     page is exempt: it is not a content page. (Round 14 M6 strengthened
+     this from the two home pages to every page.)
 """
 from __future__ import annotations
 
@@ -228,13 +231,12 @@ class Checker:
                 right = have[at][1] if at < len(have) else "(none)"
                 self.fail(f"B8 {name}: heading {at + 1} has the anchor `{html.unescape(right)}`, the English page has `{html.unescape(left)}`; run `python3 scripts/site_i18n.py --write`")
         self.notes.append(f"built: heading anchors of {compared} Thai pages equal those of their English pages")
-        ai_notices = {
-            "index.html": "All of the code in this project was written by AI coding agents",
-            "th/index.html": "โค้ดทั้งหมดในโปรเจกต์นี้เขียนโดย AI coding agents",
-        }
-        for name, needle in ai_notices.items():
-            path = dist / name
-            if path.is_file() and needle not in texts.get(path, ""):
+        for path in files:
+            name = path.relative_to(dist).as_posix()
+            if name == "404.html":
+                continue
+            needle = "โค้ดทั้งหมดในโปรเจกต์นี้เขียนโดย AI coding agents" if name.startswith("th/") else "All of the code in this project was written by AI coding agents"
+            if needle not in texts[path]:
                 self.fail(f"B9 {name}: the AI-authorship notice is missing")
         sizes = sorted(((path.stat().st_size, path.relative_to(dist).as_posix()) for path in files), reverse=True)
         for size, name in sizes:

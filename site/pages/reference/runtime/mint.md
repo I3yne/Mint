@@ -26,6 +26,26 @@ Mint.getTagged(tag: string): {any}
 
 The live objects that carry a tag named in a `tracked tags` header.
 
+**Parameters**
+
+`tag: string` — the tag to collect. Only tags a class declares with a `tracked tags` header are tracked.
+
+**Returns**
+
+`{ any }` — the live objects carrying the tag
+
+**Example**
+
+```mint check id=api-mint-gettagged name=KwOrbCounter
+--!strict
+className KwOrbCounter
+tracked tags Burning
+
+static func CountBurning(): number
+    return #Mint.getTagged("Burning")
+end
+```
+
 ### leakReport {#leakReport}
 
 ```luau
@@ -33,6 +53,30 @@ Mint.leakReport(): {{ object: any, class: string, trace: string }}
 ```
 
 Debug builds: the objects that were created and never destroyed, each with its class and the traceback of its creation. See [Debugging](../../guide/debugging).
+
+**Parameters**
+
+None
+
+**Returns**
+
+`{ object: any, class: string, trace: string }` rows, in a list — the objects created and never destroyed, with creation traces
+
+**Example**
+
+```mint check id=api-mint-leakreport name=KwLeak
+--!strict
+className KwLeak
+
+func Report()
+    local report = Mint.leakReport()
+    print(#report)
+end
+```
+
+**Notes**
+
+Debug builds only; a release build carries no leak list.
 
 ### onStarted {#onStarted}
 
@@ -42,6 +86,27 @@ Mint.onStarted(callback: () -> ())
 
 Calls `callback` when start-up has finished, or at once (in a new thread) when it already has.
 
+**Parameters**
+
+`callback: () -> ()` — called when start-up has finished; at once, in a new thread, if it already has.
+
+**Returns**
+
+Nothing
+
+**Example**
+
+```mint check id=api-mint-onstarted name=KwStarter
+--!strict
+className KwStarter
+
+func _init()
+    Mint.onStarted(function()
+        print("start-up finished")
+    end)
+end
+```
+
 ### waitForRoot {#waitForRoot}
 
 ```luau
@@ -49,6 +114,26 @@ Mint.waitForRoot(service: Instance, name: string, timeout: number): boolean
 ```
 
 Waits at most `timeout` seconds for a child called `name` of `service`; returns whether it appeared. For your own scripts that need a bounded wait.
+
+**Parameters**
+
+`service: Instance` — the parent to search. `name: string` — the child to wait for. `timeout: number` — seconds before giving up.
+
+**Returns**
+
+`boolean` — whether the child appeared in time
+
+**Example**
+
+```mint check id=api-mint-waitforroot name=KwWaiter
+--!strict
+className KwWaiter
+service Workspace
+
+func Wait(timeout: number): boolean
+    return Mint.waitForRoot(Workspace, "Spawn", timeout)
+end
+```
 
 ## Used by generated code
 

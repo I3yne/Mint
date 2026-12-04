@@ -14,6 +14,8 @@ Needs the `replication` plugin. The generated code and the bootstrap drive it; a
 
 Source: `runtime/Replication.luau`. Reachable by name from a `.mint` file: **no** (a probe build). Requires: `Signal`, `Services`.
 
+Two limits are worth knowing before you read the numbers. **`@replicated(chunk = N)` on a class is accepted but not enforced** — the compiler records it and the snapshot sender uses the project-wide `replicationSnapshotChunk` instead (decision D114); configure the global limit, not the annotation. **Estimated bytes are not wire bytes** (numbers 8, boolean 1, strings length plus 4, Vector2 8, Vector3/Color3 12, CFrame 48, tables 4 plus recursive key/value estimates up to depth 8 — no framing, compression or engine overhead); compare against Roblox's Network stats, not against a budget. As one repo record for scale, a Round 4 Studio run (Windows, release, 40 synthetic enemies) measured about 155.94 operations per second and an estimated 6,237 bytes per second — one machine, one short window, and not a budget for your game (recorded in `docs/PROGRESS.md`). Explicit `Replication.flush()` is independent of the per-class Heartbeat schedule; per-class rates use accumulated Heartbeat delta. In Roblox, rate windows use `time()`; headless runs fall back to `os.clock`, so their per-second figures say nothing about Studio.
+
 Exported types: `ClassSpec`, `Stats`.
 
 ## Documented functions
@@ -26,6 +28,26 @@ Replication.flush()
 
 Sends what is pending now instead of at the next scheduled time. For tests and administration.
 
+**Parameters**
+
+None.
+
+**Returns**
+
+Nothing
+
+**Example**
+
+```luau hand
+-- Send what is pending right now (tests, administration commands):
+local Replication = require(game:GetService("ReplicatedStorage").MintShared.Mint.Replication)
+Replication.flush()
+```
+
+**Notes**
+
+Independent of the per-class Heartbeat schedule, which paces itself by accumulated Heartbeat delta. Destroying an object with an unsent create cancels the create; after a create was sent, destroy is still immediate. Hand-written: not executed by the gate.
+
 ### stats {#stats}
 
 ```luau
@@ -33,6 +55,27 @@ Replication.stats(): Stats
 ```
 
 Counters of this side: objects, batches, operations, values, dropped messages, audits, desyncs and, on the server, players tracked and still syncing.
+
+**Parameters**
+
+None.
+
+**Returns**
+
+`Stats` — a copy: `objects`, `batches`, `ops`, `values`, `droppedForSyncing`, `audits`, `desyncs`, `trackedPlayers`, `syncingPlayers`, `droppedWhileSyncing`, `classes` (per-class rows with live object counts, per-second rates, `flushMicros`, `applyMicros` and `elapsedSeconds`)
+
+**Example**
+
+```luau hand
+-- A server debug handler (or the command bar) reading the live counters:
+local Replication = require(game:GetService("ReplicatedStorage").MintShared.Mint.Replication)
+local stats = Replication.stats()
+print(stats.objects, stats.ops, stats.trackedPlayers)
+```
+
+**Notes**
+
+`classes` measures this side: the server counts each player transmission, a client counts applied ops. Rates are the totals since the last `resetReport()` divided by the elapsed window. `objects` is a current gauge, not a counter. Not reachable from `.mint` source — wire it up from Luau. Hand-written: not executed by the gate.
 
 ### report {#report}
 
@@ -42,6 +85,28 @@ Replication.report(): {[string]: any}
 
 The traffic report of the current measurement window, as a table.
 
+**Parameters**
+
+None.
+
+**Returns**
+
+`{ [string]: any }` — the per-class rows of `Replication.stats().classes`
+
+**Example**
+
+```luau hand
+-- The per-class half of the stats:
+local Replication = require(game:GetService("ReplicatedStorage").MintShared.Mint.Replication)
+for name, row in Replication.report() do
+    print(name, row.objects, row.opsPerSecond)
+end
+```
+
+**Notes**
+
+Same window semantics as `stats()`. Set `replicationReport = N` in `mint.config` to print these rows every N seconds in debug builds (0 disables). Hand-written: not executed by the gate.
+
 ### resetReport {#resetReport}
 
 ```luau
@@ -50,6 +115,26 @@ Replication.resetReport()
 
 Starts a new measurement window. Live objects and traffic are not touched.
 
+**Parameters**
+
+None.
+
+**Returns**
+
+Nothing
+
+**Example**
+
+```luau hand
+-- Start a fresh measurement window before a benchmark, without touching live objects or traffic:
+local Replication = require(game:GetService("ReplicatedStorage").MintShared.Mint.Replication)
+Replication.resetReport()
+```
+
+**Notes**
+
+Measures from the next call on; the previous window is dropped. Live objects, players and traffic are not affected. Hand-written: not executed by the gate.
+
 ### issues {#issues}
 
 ```luau
@@ -57,6 +142,28 @@ Replication.issues(): { string }
 ```
 
 The last few problems this side logged, newest last, as strings.
+
+**Parameters**
+
+None.
+
+**Returns**
+
+`{ string }` — up to the last three problems this side logged, newest last
+
+**Example**
+
+```luau hand
+-- When a client is stuck (for instance it cannot resolve a class):
+local Replication = require(game:GetService("ReplicatedStorage").MintShared.Mint.Replication)
+for _, issue in Replication.issues() do
+    warn(issue)
+end
+```
+
+**Notes**
+
+Three lines is all it keeps, so a stuck client can name its cause after its Output has scrolled. It does not say the client recovered. Hand-written: not executed by the gate.
 
 ## Used by generated code
 

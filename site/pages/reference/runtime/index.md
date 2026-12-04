@@ -38,3 +38,26 @@ The descriptions are hand-written; the lists of exports and the signatures are n
 | [`TweenHelper`](./tweenhelper) | `runtime/TweenHelper.luau` | yes | 1 | 0 | One function that creates and plays a tween. |
 | [`ComponentService`](./componentservice) | `plugins/component/ComponentService.luau` | yes | 1 | 2 | Creates an object for every Roblox instance that carries a tag, for classes with `@component("Tag")`. |
 | [`Input`](./input) | `plugins/input/Input.luau` | yes | 7 | 1 | Named input actions on the client. |
+
+## Coverage
+
+Every documented symbol carries a description, its parameters, its returns and a short example. How an example is verified depends on what it is:
+
+- a `mint` example is a complete file the snippet harness **builds** (the same harness that checks every code block in these pages);
+- a `luau` example marked `run` is executed by **Lune** from the repository root;
+- a `luau` example marked `hand` is hand-written for shape: it is not executed, and the page says so.
+
+| Module | Documented | `mint` built | `luau` run | `luau` hand |
+|---|---|---|---|---|
+| [`Mint`](./mint) | 4 | 4 | 0 | 0 |
+| [`Net`](./net) | 3 | 3 | 0 | 0 |
+| [`Object`](./object) | 6 | 6 | 0 | 0 |
+| [`Replication`](./replication) | 5 | 0 | 0 | 5 |
+| [`Spring`](./spring) | 2 | 2 | 0 | 0 |
+| [`TableUtil`](./tableutil) | 5 | 0 | 5 | 0 |
+| [`Timer`](./timer) | 2 | 2 | 0 | 0 |
+| [`TweenHelper`](./tweenhelper) | 1 | 1 | 0 | 0 |
+| [`ComponentService`](./componentservice) | 1 | 1 | 0 | 0 |
+| [`Input`](./input) | 7 | 7 | 0 | 0 |
+
+**36 of 131 exported symbols are documented — every one with an example: 26 `mint` files built by the snippet harness, 5 executed under Lune, 5 hand-written (not executed).** The remaining 95 sit in an explicit allowlist (`internal` in `site/data/runtime-api.json`): Used by generated code, the runtime's own wiring and the bootstrap: not a supported interface, changing without notice; nothing in the public reference depends on them, so they carry no description, parameters or example. They are listed with signatures only. None is silently missing: an export without an entry fails the gate.

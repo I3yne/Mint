@@ -154,9 +154,28 @@ impl Mapping {
         Mapping::parse(root, &path, &text).map(Some)
     }
 
-    /// Parse and validate the file text. Split out so tests and the sync
-    /// writer can feed text directly.
+    /// Parse and validate the file text, including on-disk `$path` existence
+    /// (`MINT1602`). Used by `build`, `check`, `lsp`, and `mint packages`.
     pub fn parse(root: &Path, path: &Path, text: &str) -> Result<Mapping, Diagnostics> {
+        Self::parse_inner(root, path, text, true)
+    }
+
+    /// Parse and validate the file text for `mint packages sync` (Step 3,
+    /// D204): validates JSON syntax, entry schema, duplicate keys, identifier
+    /// validity (`MINT1601`), and Roblox service-name clashes (`MINT1603`),
+    /// while skipping the on-disk `$path` existence check (`MINT1602`) because
+    /// `wally install` has not run yet and missing link files are checked in
+    /// Step 7 instead.
+    pub fn parse_for_sync(root: &Path, path: &Path, text: &str) -> Result<Mapping, Diagnostics> {
+        Self::parse_inner(root, path, text, false)
+    }
+
+    fn parse_inner(
+        root: &Path,
+        path: &Path,
+        text: &str,
+        check_existence: bool,
+    ) -> Result<Mapping, Diagnostics> {
         let mut errors = Diagnostics::default();
 
         // A located error for invalid JSON: serde_json knows the line.
@@ -244,7 +263,7 @@ impl Mapping {
                     format!("package alias '{alias}' is also a Roblox service name"),
                 ));
             }
-            if !root.join(&entry.path).exists() {
+            if check_existence && !root.join(&entry.path).exists() {
                 errors.push(coded_error(
                     "MINT1602",
                     path,
@@ -344,6 +363,35 @@ pub fn validate_class_clash(
     errors
 }
 
+/// The manual entries of the mapping whose `$path` lives inside a folder
+/// `wally install` deletes and recreates on every run (`Packages/`,
+/// `ServerPackages/`, `DevPackages/`) — the MINT1608 case, as `(alias,
+/// $path)` pairs in mapping order. Wally-source entries are exempt —
+/// `mint packages sync` writes `Packages/<alias>.lua` itself. `mint
+/// packages sync` consults this before it runs `wally install` (the
+/// data-loss guard): if these is non-empty, the install is not run without
+/// an explicit yes at a terminal.
+pub fn manual_wally_folder_entries(mapping: &Mapping) -> Vec<(String, String)> {
+    let mut entries = Vec::new();
+    for (alias, entry) in &mapping.entries {
+        if entry.source != EntrySource::Manual {
+            continue;
+        }
+        let Some(folder) = entry
+            .path
+            .split(['/', '\\'])
+            .find(|part| !part.is_empty() && *part != ".")
+        else {
+            continue;
+        };
+        if !crate::packages::folders::WALLY_MANAGED_DIRS.contains(&folder) {
+            continue;
+        }
+        entries.push((alias.clone(), entry.path.clone()));
+    }
+    entries
+}
+
 /// The MINT1608 warnings (D195): `manual` entries of the mapping whose
 /// `$path` lives inside a folder `wally install` deletes and recreates on
 /// every run (`Packages/`, `ServerPackages/`, `DevPackages/`). A warning,
@@ -360,30 +408,20 @@ pub fn manual_wally_folder_warnings(
 ) -> Vec<Diagnostic> {
     let wally_manifest = root.join("wally.toml").is_file();
     let mut warnings = Vec::new();
-    for (alias, entry) in &mapping.entries {
-        if entry.source != EntrySource::Manual {
-            continue;
-        }
-        let Some(folder) = entry
-            .path
+    for (alias, path_value) in manual_wally_folder_entries(mapping) {
+        let folder = path_value
             .split(['/', '\\'])
             .find(|part| !part.is_empty() && *part != ".")
-        else {
-            continue;
-        };
-        if !crate::packages::folders::WALLY_MANAGED_DIRS.contains(&folder) {
-            continue;
-        }
-        let offset = find_key_offset(text, alias).unwrap_or(0);
+            .unwrap_or("")
+            .to_owned();
+        let offset = find_key_offset(text, &alias).unwrap_or(0);
         let message = if wally_manifest {
             format!(
-                "package '{alias}' is a manual entry whose $path '{}' is inside '{folder}/'; Wally deletes that folder's contents when `wally install` runs, so the package may be lost",
-                entry.path
+                "package '{alias}' is a manual entry whose $path '{path_value}' is inside '{folder}/'; Wally deletes that folder's contents when `wally install` runs, so the package may be lost"
             )
         } else {
             format!(
-                "package '{alias}' is a manual entry whose $path '{}' is inside '{folder}/'; this project has no wally.toml, so the risk applies only if Wally is ever run here",
-                entry.path
+                "package '{alias}' is a manual entry whose $path '{path_value}' is inside '{folder}/'; this project has no wally.toml, so the risk applies only if Wally is ever run here"
             )
         };
         let mut diagnostic = Diagnostic::error(
@@ -1089,6 +1127,34 @@ mod tests {
             diagnostic.related[0].contains("src/Promise.mint:2:1"),
             "{diagnostic:?}"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parse_for_sync_skips_mint1602_while_keeping_mint1601_and_mint1603() {
+        let root = temp_root("parse-for-sync");
+        // No Packages/ directory on disk: `parse` reports MINT1602, whereas
+        // `parse_for_sync` succeeds so sync can merge before `wally install`.
+        let err = Mapping::parse(&root, Path::new("mint-packages.json"), VALID).unwrap_err();
+        assert!(err.0.iter().any(|d| d.code == "MINT1602"), "{err:?}");
+
+        let ok = Mapping::parse_for_sync(&root, Path::new("mint-packages.json"), VALID)
+            .expect("parse_for_sync allows missing link paths");
+        assert!(ok.entries.contains_key("Promise"));
+
+        // Invalid JSON and service clashes still fail under `parse_for_sync`.
+        let bad_json =
+            Mapping::parse_for_sync(&root, Path::new("mint-packages.json"), "{ bad").unwrap_err();
+        assert_eq!(bad_json.0[0].code, "MINT1601");
+
+        let service_clash = Mapping::parse_for_sync(
+            &root,
+            Path::new("mint-packages.json"),
+            "{\"Players\":{\"$path\":\"Packages/Players.lua\",\"from\":\"Players\",\"source\":\"wally\"}}\n",
+        )
+        .unwrap_err();
+        assert!(service_clash.0.iter().any(|d| d.code == "MINT1603"));
+
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -23,3 +23,24 @@ TweenHelper.play(instance: Instance, info: TweenInfo, goals: {[string]: any}, ma
 ```
 
 Creates a tween with `TweenService`, plays it and returns it. With a `maid`, the tween is cancelled when the maid is cleaned, for instance when the object is destroyed.
+
+**Parameters**
+
+`instance: Instance` — what to tween. `info: TweenInfo` — easing, duration, direction. `goals: { [string]: any }` — property to target value. `maid: any?` — when given, the tween is cancelled on clean-up, for instance on `Destroy`.
+
+**Returns**
+
+`Tween` (the `TweenService` object)
+
+**Example**
+
+```mint check id=api-tweenhelper-play name=KwTween
+--!strict
+className KwTween
+
+var Part: BasePart = nil :: any
+
+func Fade()
+    TweenHelper.play(Part, TweenInfo.new(1), { Transparency = 1 })
+end
+```

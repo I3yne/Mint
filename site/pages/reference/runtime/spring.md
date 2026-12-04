@@ -26,6 +26,29 @@ Spring.new<T>(initial: T, stiffness: number, damping: number): Spring<T>
 
 A spring at rest at `initial`. `stiffness` must be positive and `damping` not negative; other values are an error.
 
+**Parameters**
+
+`initial: T` — starting `Position` (number, `Vector2` or `Vector3`). `stiffness: number` — must be positive. `damping: number` — must not be negative.
+
+**Returns**
+
+`Spring<T>` — fields `Position`, `Target`, `Velocity`, `Stiffness`, `Damping`; `spring:Step(dt)` returns the new position
+
+**Example**
+
+```mint check id=api-spring-new name=KwSpringDemo
+--!strict
+className KwSpringDemo
+
+var Score: number = 0
+
+func Pull()
+    local spring = Spring.new(Score, 170, 18)
+    spring.Target = 100
+    print(spring.Position)
+end
+```
+
 ### critical {#critical}
 
 ```luau
@@ -33,3 +56,25 @@ Spring.critical<T>(initial: T, stiffness: number): Spring<T>
 ```
 
 A spring with the damping that reaches the target without overshoot: `2 * math.sqrt(stiffness)`.
+
+**Parameters**
+
+`initial: T` — starting `Position`. `stiffness: number` — must be positive; the damping is set to `2 * math.sqrt(stiffness)`.
+
+**Returns**
+
+`Spring<T>` — as `new`
+
+**Example**
+
+```mint check id=api-spring-critical name=KwSpringCritical
+--!strict
+className KwSpringCritical
+
+var Score: number = 0
+
+func Pull()
+    local spring = Spring.critical(Score, 170)
+    spring.Target = 100
+end
+```

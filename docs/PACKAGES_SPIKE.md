@@ -307,7 +307,7 @@ Complete inventory (grep: `Command::new` over `crates/`, non-test code; 2026-11-
 
 No other process is spawned. `build` spawns nothing. Cargo/rustc are **never** started by
 a Mint command (only to build Mint itself). `git` is never started. ~~`wally` is **not**
-started by anything this round~~ — **superseded 2026-12-03 by the owner's Round 13 design change (item C, D196):** `mint packages sync` runs `wally install` LAST once the sync itself succeeded (never under `--check`, never with `--no-install`, never without a `wally.toml` and a working `wally`, warning-only on failure); it still only reads `wally.toml` for the mapping itself. Everything above this line is the spike's record as written on 2026-12-01. For `mint setup` (M5) this gives:
+started by anything this round~~ — ~~**superseded 2026-12-03 by the owner's Round 13 design change (item C, D196):** `mint packages sync` runs `wally install` LAST once the sync itself succeeded~~ — **superseded again 2026-11-30 by the owner's post-Round-14 correction (D204):** `mint packages sync` runs a non-recursive top-level scan of `Packages`, `ServerPackages`, and `DevPackages`, runs `wally install` **before** writing `mint-packages.json` (every time except under `--check`, `--no-install`, no `wally.toml`, missing `wally`, or when the data-loss scan says no), checks user-facing `<alias>.lua` / `.luau` link files without entering `_Index/`, and then writes `mint-packages.json` atomically. Everything above this line is the spike's record as written on 2026-12-01. For `mint setup` (M5) this gives:
 
 - **required**: `luau-lsp`, `rojo` (both are on the path of `mint check`/`mint lsp`;
   without them those commands fail; `doctor` already treats them as required).
@@ -522,3 +522,13 @@ pending).
   project file `rojo sourcemap` was run on).
 - The block form itself (not implemented; P5 scopes it).
 - The sync algorithm (designed here, implemented in M2/M4).
+
+## Addendum (2026-11-30, D204): Wally disk layout re-verification & `mint packages sync` order
+
+Re-checked against `UpliftGames/wally` (`main` @ `009558bc417f0901b1de3015e5c3f89afed1a933` and `v0.3.2` @ `8fcb1d862fe490909fa21d392b1a6c5cccafdfa8`) and the owner's observations on real `wally install` (`docs/PROGRESS.md` Round 13 verification item 4, `docs/ROUND14_INPUTS.md` (a)(2), and the post-Round-14 `knit` reproduction):
+
+1. **Index folder (`_Index`)**: `src/installation.rs` (`InstallationContext::new`, lines 36–42) joins `"_Index"` (exact case) inside `Packages`, `ServerPackages`, and `DevPackages`. Mint ignores `_Index` when it is a folder and never reads or enters it.
+2. **User-facing link files**: `src/manifest.rs` (lines 15–31), `src/resolution.rs` (lines 81–108), and `src/installation.rs` (`write_root_package_links`, lines 99–144) write `<alias>.lua` at the top level of `Packages` (`[dependencies]`), `ServerPackages` (`[server-dependencies]`), and `DevPackages` (`[dev-dependencies]`); Mint recognises both `<alias>.lua` and `<alias>.luau` (exact case).
+3. **Nothing else inside those three folders**: `wally.lock` is written in the project root (`src/commands/install.rs` line 66); inside the three folders Wally creates only `_Index/` and `<alias>.lua`.
+4. **Zero-dependency and missing-folder behavior**: `InstallationContext::clean` (`src/installation.rs` lines 58–73) runs unconditionally before `install()` and calls `fs::remove_dir_all` on `Packages`, `ServerPackages`, and `DevPackages`, ignoring `ErrorKind::NotFound` when folders do not exist (so hand-placed files are deleted even when `wally.toml` has 0 dependencies). In Wally source (`src/resolution.rs` lines 37–45 and `minimal.snap`), empty dependency tables leave the corresponding folders uncreated after `clean()`, whereas the owner observed `Packages/` deleted and recreated in practice; Mint's user-facing messages follow the owner's observation while scanning all existing folders even when `wally.toml` has 0 dependencies.
+

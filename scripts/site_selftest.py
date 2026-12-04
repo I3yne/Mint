@@ -32,10 +32,10 @@ from site_lib import ROOT, find_mint  # noqa: E402
 COPY = [
     "scripts/mint_bin.py",  # site_lib imports it; the copy needs it too (D187)
     "scripts/site_lib.py", "scripts/site_gen.py", "scripts/site_snippets.py", "scripts/site_i18n.py",
-    "scripts/site_check.py", "scripts/site_firstrun.py",
+    "scripts/site_check.py", "scripts/site_firstrun.py", "scripts/site_keywords_check.py",
     "data", "runtime", "plugins", "examples", "README.md",
-    "crates/mint-cli/src/main.rs", "crates/mint-cli/src/lsp/server.rs",
-    "crates/mint-core/src/config.rs", "crates/mint-core/src/plugins/mod.rs",
+    "crates/mint-cli/src/main.rs", "crates/mint-cli/src/lsp/server.rs", "crates/mint-cli/src/tools.rs", "crates/mint-cli/src/setup.rs",
+    "crates/mint-core/src/config.rs", "crates/mint-core/src/plugins/mod.rs", "crates/mint-cli/tests/golden/setup-json.json",
     "site/nav.json", "site/glossary.json", "site/data", "site/pages", "site/.vitepress/source-hash.mjs",
     "site/.vitepress/dist",
 ]
@@ -68,6 +68,7 @@ SOURCES = "sources"
 BUILT = "built"
 SNIPPETS = "snippets"
 FIRSTRUN = "firstrun"
+KEYWORDS = "keywords"
 
 
 def first_html(root: Path, relative: str) -> Path:
@@ -84,11 +85,15 @@ def cases() -> list[tuple[str, str, str, object]]:
     def keywords_new(root):
         edit_json(root / "data/keywords.json", lambda data: data["headers"].append("brandnew"))
 
-    def keywords_group(root):
-        edit_json(root / "data/keywords.json", lambda data: data.__setitem__("operators", ["??"]))
+    def keywords_extra(root):
+        page = root / "site/pages/reference/keywords.md"
+        page.write_text(page.read_text(encoding="utf-8") + "\n### `fleeb` {#fleeb}\n\nNot a keyword.\n", encoding="utf-8")
 
     def cli_exit(root):
         edit(root / "crates/mint-cli/src/main.rs", "const INTERNAL_ERROR: u8 = 3;", "const INTERNAL_ERROR: u8 = 4;")
+
+    def tools_route(root):
+        edit(root / "crates/mint-cli/src/tools.rs", "Rokit (the Rojo docs list this route first)", "Rokit (the Rojo docs list this route last)")
 
     def cli_ghost(root):
         edit_json(root / "site/data/reference.json", lambda data: data["cli"]["commands"].__setitem__("deploy", "Deploys."))
@@ -123,11 +128,32 @@ def cases() -> list[tuple[str, str, str, object]]:
     def runtime_signature(root):
         edit(root / "runtime/Timer.luau", "function Timer.after(seconds: number,", "function Timer.after(delay: number,")
 
+    def runtime_allowlist_reason(root):
+        edit_json(root / "site/data/runtime-api.json", lambda data: data.pop("internalReason"))
+
     def runtime_reach(root):
         edit_json(root / "site/data/runtime-api.json", lambda data: data["modules"]["TableUtil"].__setitem__("byName", True))
 
     def runtime_module(root):
         (root / "runtime/Brand.luau").write_text("local Brand = {}\nfunction Brand.new()\nend\nreturn Brand\n", encoding="utf-8")
+
+    def runtime_example_gone(root):
+        edit_json(root / "site/data/runtime-api.json", lambda data: data["modules"]["Timer"]["symbols"]["after"].pop("example"))
+
+    def runtime_params_gone(root):
+        edit_json(root / "site/data/runtime-api.json", lambda data: data["modules"]["Timer"]["symbols"]["after"].pop("parameters"))
+
+    def runtime_returns_gone(root):
+        edit_json(root / "site/data/runtime-api.json", lambda data: data["modules"]["Timer"]["symbols"]["after"].pop("returns"))
+
+    def runtime_example_mode(root):
+        edit_json(root / "site/data/runtime-api.json", lambda data: data["modules"]["Timer"]["symbols"]["after"].__setitem__("exampleMeta", "call it by hand"))
+
+    def runtime_example_broken(root):
+        append(root / "site/pages/reference/runtime/timer.md", "\n```mint check id=api-mutation name=KwMutation\nclassName KwMutation\nfunc Run(\n```\n")
+
+    def runtime_example_lune_broken(root):
+        append(root / "site/pages/reference/runtime/tableutil.md", "\n```luau run\nassert(false)\n```\n")
 
     def verification_schema(root):
         edit_json(root / "data/verification.json", lambda data: data["features"][0]["studio"].__setitem__("state", "probably"))
@@ -286,6 +312,9 @@ def cases() -> list[tuple[str, str, str, object]]:
     def built_ai_notice(root):
         edit(first_html(root, "index.html"), "All of the code in this project was written by AI coding agents", "a tool")
 
+    def built_ai_notice_page(root):
+        edit(first_html(root, "reference/runtime/timer.html"), "All of the code in this project was written by AI coding agents", "a tool")
+
     def readme_ai_notice(root):
         edit(root / "README.md", "All of the code in this project was written by AI coding agents", "a tool")
 
@@ -310,8 +339,9 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("firstrun: the file list shown is not what the build wrote", FIRSTRUN, "out", firstrun_tree),
         ("gen errors: a title changes in data/errors.json", GEN, "stale: site/pages/reference/errors.md", errors_title),
         ("gen lints: a default level changes in data/lints.json", GEN, "stale: site/pages/reference/lints.md", lints_default),
-        ("gen keywords: a keyword is added", GEN, "stale: site/pages/reference/keywords.md", keywords_new),
-        ("gen keywords: a group without text", GEN, "keywordGroups has no text for the group `operators`", keywords_group),
+        ("keywords: a keyword is added to the shared list", KEYWORDS, "no section for `brandnew`", keywords_new),
+        ("keywords: the page documents a word that is not a keyword", KEYWORDS, "documents `fleeb`", keywords_extra),
+        ("gen tools: an install route changes in tools.rs", GEN, "stale: site/pages/start/tools.md", tools_route),
         ("gen cli: an exit code changes in main.rs", GEN, "stale: site/pages/reference/cli.md", cli_exit),
         ("gen cli: text for a command that does not exist", GEN, "describes `mint deploy`", cli_ghost),
         ("gen cli: a flag without text", GEN, "no text for `--watch`", cli_flag),
@@ -324,6 +354,13 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("gen runtime: a module gains an export", GEN, "Timer.brandNew is exported", runtime_new),
         ("gen runtime: a module loses an export", GEN, "Spring.critical has an entry", runtime_gone),
         ("gen runtime: a signature changes", GEN, "stale: site/pages/reference/runtime/timer.md", runtime_signature),
+        ("gen runtime: a documented symbol loses its example", GEN, "has no example", runtime_example_gone),
+        ("gen runtime: a documented symbol loses its parameters", GEN, "has no parameters", runtime_params_gone),
+        ("gen runtime: a documented symbol loses its returns", GEN, "has no returns", runtime_returns_gone),
+        ("gen runtime: the undocumented-exports allowlist loses its reason", GEN, "internalReason", runtime_allowlist_reason),
+        ("gen runtime: a mint example without a mode", GEN, "without a mode", runtime_example_mode),
+        ("snippets: a runtime-API example that does not compile", SNIPPETS, "runtime/timer.md", runtime_example_broken),
+        ("snippets: a runtime-API example that fails under Lune", SNIPPETS, "runtime/tableutil.md", runtime_example_lune_broken),
         ("gen runtime: byName differs from the probe build", GEN, "TableUtil.byName is true", runtime_reach),
         ("gen runtime: a new module", GEN, "no entry for the module `Brand`", runtime_module),
         ("gen verification: a state outside the schema", GEN, "`studio` must be", verification_schema),
@@ -366,6 +403,7 @@ def cases() -> list[tuple[str, str, str, object]]:
         ("built B7: a page above the size limit", BUILT, "B7", built_size),
         ("built B8: a Thai heading with another anchor than the English one", BUILT, "B8", built_heading),
         ("built B9: the built home page loses the AI-authorship notice", BUILT, "B9", built_ai_notice),
+        ("built B9: a non-home page loses the AI-authorship notice", BUILT, "reference/runtime/timer.html", built_ai_notice_page),
     ]
 
 
@@ -376,10 +414,11 @@ COMMANDS = {
     SNIPPETS: ["scripts/site_snippets.py", "--check"],
     BUILT: ["scripts/site_check.py", "--built"],
     FIRSTRUN: ["scripts/site_firstrun.py"],
+    KEYWORDS: ["scripts/site_keywords_check.py"],
 }
 # Which generators a `gen` case has to run (the whole set takes several seconds).
-ONLY = [("errors", "errors,lints"), ("lints", "errors,lints"), ("keywords", "keywords"), ("cli", "cli"), ("config", "config"),
-        ("plugins", "plugins"), ("lsp", "lsp"), ("schema", "schema"), ("runtime", "runtime"), ("verification", "verification"), ("gen:", "lints")]
+ONLY = [("errors", "errors,lints"), ("lints", "errors,lints"), ("cli", "cli"), ("config", "config"),
+        ("plugins", "plugins"), ("lsp", "lsp"), ("tools", "tools"), ("schema", "schema"), ("runtime", "runtime"), ("verification", "verification"), ("gen:", "lints")]
 
 
 def snapshot(root: Path) -> dict[Path, bytes]:

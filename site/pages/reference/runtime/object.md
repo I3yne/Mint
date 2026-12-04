@@ -26,6 +26,25 @@ Object.is(value: any): boolean
 
 Whether `value` is an object of this class or of a class that extends it. In a method body, `value is Class` is the same test.
 
+**Parameters**
+
+`value: any` — what to test. In a method body, `value is Class` is the same test; the class also generates `Class.is(value)`.
+
+**Returns**
+
+`boolean` — true for the class and its subclasses
+
+**Example**
+
+```mint check id=api-object-is project=kwobject2 name=KwIsDemo
+--!strict
+className KwIsDemo
+
+func Check(value: any): boolean
+    return KwIsDemo.is(value)
+end
+```
+
 ### cast {#cast}
 
 ```luau
@@ -33,6 +52,26 @@ Object.cast(value: any): Object?
 ```
 
 `value` when it is an object of this class, otherwise `nil`.
+
+**Parameters**
+
+`value: any` — what to cast. The class also generates `Class.cast(value)`.
+
+**Returns**
+
+`value` when it belongs to the class, otherwise `nil`
+
+**Example**
+
+```mint check id=api-object-cast project=kwobject2 name=KwCastDemo
+--!strict
+className KwCastDemo
+
+func Check(value: any): boolean
+    local demo = KwCastDemo.cast(value)
+    return demo ~= nil
+end
+```
 
 ### HasTag {#HasTag}
 
@@ -42,6 +81,26 @@ Object.HasTag(self: any, tag: string): boolean
 
 Whether the object has the tag (`self:HasTag("Burning")`).
 
+**Parameters**
+
+`self` — the object. `tag: string` — the tag to test.
+
+**Returns**
+
+`boolean`
+
+**Example**
+
+```mint check id=api-object-hastag project=kwobject name=KwHasTag
+--!strict
+className KwHasTag
+tags Burning
+
+func Check(): boolean
+    return HasTag("Burning")
+end
+```
+
 ### AddTag {#AddTag}
 
 ```luau
@@ -49,6 +108,30 @@ Object.AddTag(self: any, tag: string)
 ```
 
 Adds a tag. The class needs the `dynamic tags` header ([`MINT0730`](../errors#MINT0730)).
+
+**Parameters**
+
+`self` — the object. `tag: string` — the tag to add. The class needs the `dynamic tags` header.
+
+**Returns**
+
+Nothing
+
+**Example**
+
+```mint check id=api-object-addtag project=kwobject name=KwAddTag
+--!strict
+className KwAddTag
+dynamic tags
+
+func Ignite()
+    AddTag("Burning")
+end
+```
+
+**Notes**
+
+Without `dynamic tags` the build reports [`MINT0730`](../errors#MINT0730).
 
 ### RemoveTag {#RemoveTag}
 
@@ -58,6 +141,26 @@ Object.RemoveTag(self: any, tag: string)
 
 Removes a tag. The class needs the `dynamic tags` header.
 
+**Parameters**
+
+`self` — the object. `tag: string` — the tag to remove. The class needs the `dynamic tags` header.
+
+**Returns**
+
+Nothing
+
+**Example**
+
+```mint check id=api-object-removetag project=kwobject name=KwRemoveTag
+--!strict
+className KwRemoveTag
+dynamic tags
+
+func Extinguish()
+    RemoveTag("Burning")
+end
+```
+
 ### Destroy {#Destroy}
 
 ```luau
@@ -65,6 +168,31 @@ Object.Destroy(self: any)
 ```
 
 Destroys the object: runs `_destroy`, disconnects its handlers and cleans its maid. Call it on every object you create; a second call does nothing.
+
+**Parameters**
+
+`self` — the object to destroy.
+
+**Returns**
+
+Nothing
+
+**Example**
+
+```mint check id=api-object-destroy project=kwobject name=KwDestroy
+--!strict
+className KwDestroy
+
+func Go()
+    local obj = KwDestroy.new()
+    obj:Destroy()
+    obj:Destroy()
+end
+```
+
+**Notes**
+
+A second call does nothing. `_destroy`, handlers and the maid are cleaned.
 
 ## Used by generated code
 

@@ -22,6 +22,8 @@ cd my-game
 | `definitions/globalTypes.d.luau` | Roblox's type definitions, for luau-lsp |
 | `.gitignore` | ignores the output and the cache |
 
+The [mint init in detail](./init) page covers the questions it asked, the flags and everything on disk; [Install the tools](./tools) explains the tools the steps below need and how to get them.
+
 The class it wrote:
 
 ```mint check name=Hello project=first firstrun-same=src/Hello.mint

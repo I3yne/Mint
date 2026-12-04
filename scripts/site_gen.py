@@ -11,11 +11,11 @@ when a committed page differs from what the sources say now.
 |------------------------------|--------------------------------------------------------------------|
 | reference/errors.md          | data/errors.json, data/lints.json                                  |
 | reference/lints.md           | data/lints.json, data/errors.json (certainty)                      |
-| reference/keywords.md        | data/keywords.json                                                 |
 | reference/cli.md             | the built `mint --help` and `mint <command> --help`; main.rs codes |
 | reference/config.md          | data/default.config, crates/mint-core/src/config.rs                |
 | reference/plugins.md         | crates/mint-core/src/plugins/mod.rs, plugins/*/plugin.config       |
 | reference/lsp.md             | crates/mint-cli/src/lsp/server.rs (`Options`)                      |
+| start/tools.md               | crates/mint-cli/src/tools.rs (the table `mint setup` prints from)  |
 | reference/schema.md          | the built `mint schema` on a file of examples/                     |
 | reference/runtime/*.md       | runtime/*.luau, plugins/*/*.luau, runtime/manifest.json            |
 | project/verification.md      | data/verification.json                                             |
@@ -76,15 +76,16 @@ def page(title: str, source: str, body: list[str], outline: str | None = None, e
     return "\n".join(front + ["", lead, "", f"# {title}", ""] + body).rstrip("\n") + "\n"
 
 
-def fence(lang: str, text: str) -> list[str]:
+def fence(lang: str, text: str, meta: str | None = None) -> list[str]:
     ticks = "```"
     while ticks in text:
         ticks += "`"
-    return [f"{ticks}{lang}", *text.rstrip("\n").split("\n"), ticks, ""]
+    info = f"{ticks}{lang}" + (f" {meta}" if meta else "")
+    return [info, *text.rstrip("\n").split("\n"), ticks, ""]
 
 
 # ---------------------------------------------------------------------------
-# Errors, lints, keywords
+# Errors and lints
 # ---------------------------------------------------------------------------
 def errors_page(notes: dict) -> str:
     entries = load_json(ROOT / "data/errors.json")
@@ -186,30 +187,6 @@ def lints_page(notes: dict) -> str:
             body += [f"### {lint['name']} {{#{lint['name']}}}", "", f"[`{lint['code']}`](./errors#{lint['code']}), category `{lint['category']}`, default `{lint['default']}`. {esc(lint['rationale'])}", ""]
             body += fence("ini", f"lint.{lint['name']} = {'allow' if lint['default'] != 'allow' else 'warn'}")
     return page("Lints", "data/lints.json and data/errors.json", body)
-
-
-def keywords_page(notes: dict) -> str:
-    data = load_json(ROOT / "data/keywords.json")
-    groups = notes["keywordGroups"]
-    listed = [name for name, value in data.items() if isinstance(value, list)]
-    for name in listed:
-        if name not in groups:
-            raise Stop(f"site/data/reference.json: keywordGroups has no text for the group `{name}` of data/keywords.json")
-    for name in groups:
-        if name not in listed:
-            raise Stop(f"site/data/reference.json: keywordGroups describes `{name}`, which data/keywords.json does not have")
-    body = [
-        "The words Mint adds to Luau, from the list the compiler, the editor grammars and this site's highlighter share (`data/keywords.json`).",
-        "",
-        f"**Mint's keywords are contextual.** {esc(data['note'])} `local on = 1` and `string.match(...)` inside a method are ordinary Luau.",
-        "",
-    ]
-    for name in listed:
-        prefix = "@" if "nnotation" in name else ""
-        words = ", ".join(f"`{prefix}{word}`" for word in data[name])
-        body += [f"## {groups[name]['title']}", "", esc(groups[name]["text"]), "", words, ""]
-    body += ["See the [language reference](./language) for what each one does."]
-    return page("Keywords and annotations", "data/keywords.json", body)
 
 
 # ---------------------------------------------------------------------------
@@ -581,6 +558,185 @@ def schema_page(notes: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Install the tools (from crates/mint-cli/src/tools.rs — the table
+# `mint setup` prints from, so the page cannot drift from the command)
+# ---------------------------------------------------------------------------
+RUST_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def rust_unescape(raw: str, where: str) -> str:
+    value = raw.replace('\\"', '"').replace("\\\\", "\\")
+    if re.search(r"\\(?![\"\\])", value):
+        raise Stop(f"crates/mint-cli/src/tools.rs: unsupported Rust escape in {where}: {raw!r}")
+    return value
+
+
+def rust_strings(section: str) -> list[str]:
+    return [rust_unescape(m.group(1), section[:60]) for m in RUST_STRING.finditer(section)]
+
+
+def parse_install_options(section: str, tool: str) -> list[dict]:
+    options: list[dict] = []
+    for part in re.split(r"InstallOption \{", section)[1:]:
+        end = part.find("\n            },")
+        if end != -1:
+            part = part[:end]
+        label = re.search(r'label: "((?:[^"\\]|\\.)*)"', part)
+        prerequisite = re.search(r"prerequisite: Prerequisite::(None|Rokit|Cargo)", part)
+        lines = re.search(r"lines: &\[(.*?)\]", part, re.S)
+        source = re.search(r'source: "((?:[^"\\]|\\.)*)"', part)
+        if not (label and prerequisite and lines and source):
+            raise Stop(f"crates/mint-cli/src/tools.rs: an InstallOption of `{tool}` does not parse; refusing to publish stale instructions")
+        options.append({
+            "label": rust_unescape(label.group(1), f"the label of a route of {tool}"),
+            "prerequisite": prerequisite.group(1),
+            "lines": rust_strings(lines.group(1)),
+            "source": rust_unescape(source.group(1), f"the source of a route of {tool}"),
+        })
+    if section.count("InstallOption {") != len(options):
+        raise Stop(f"crates/mint-cli/src/tools.rs: an InstallOption of `{tool}` was not parsed; refusing to publish stale instructions")
+    return options
+
+
+def parse_rust_tools(text: str) -> list[dict]:
+    chunks = text.split("    ToolSpec {")[1:]
+    if not chunks:
+        raise Stop("crates/mint-cli/src/tools.rs: no ToolSpec found; the parser no longer matches the file")
+    tools = []
+    for chunk in chunks:
+        end = chunk.find("\n    },")
+        if end == -1:
+            raise Stop("crates/mint-cli/src/tools.rs: a ToolSpec block is not terminated as expected; refusing to publish stale instructions")
+        block = chunk[:end]
+        name = re.search(r'name: "((?:[^"\\]|\\.)*)"', block)
+        required = re.search(r"required: (true|false)", block)
+        commands = re.search(r"commands: &\[(.*?)\]", block, re.S)
+        pinned = re.search(r'pinned: (None|Some\("([^"]*)"\))', block)
+        install = re.search(r"install: &\[", block)
+        if not (name and required and commands and pinned and install):
+            raise Stop("crates/mint-cli/src/tools.rs: a ToolSpec does not parse; the parser no longer matches the file")
+        tools.append({
+            "name": rust_unescape(name.group(1), "a tool name"),
+            "required": required.group(1) == "true",
+            "commands": rust_strings(commands.group(1)),
+            "pinned": pinned.group(2),
+            "install": parse_install_options(block[install.end():], rust_unescape(name.group(1), "a tool name")),
+        })
+    return tools
+
+
+def setup_assertions(source: str) -> None:
+    """The PATH lines and the usage wording this page quotes must appear in `mint setup`."""
+    setup = (ROOT / "crates/mint-cli/src/setup.rs").read_text(encoding="utf-8")
+    quoted = [
+        "bash (~/.bashrc):",
+        "zsh (~/.zshrc):",
+        "fish (config.fish):",
+        "PowerShell ($PROFILE):",
+        "fish_add_path ~/tools/bin",
+        "StartupFiles/zshrc",
+        "about_Profiles",
+        "Nothing is installed, downloaded or written by this command.",
+        "mint setup — read-only check of the tools Mint uses.",
+        "MISSING — needed by:",
+        "UNUSABLE — `",
+        "Every tool Mint uses is present.",
+        "Installing what is missing (",
+        "no install route is documented for this tool in this output",
+        "Tools in a non-standard place. Mint finds tools like this today, and nothing else:",
+    ]
+    for line in quoted:
+        if line not in setup:
+            raise Stop(f"crates/mint-cli/src/setup.rs no longer contains {line!r}; update the generator and the page together")
+
+
+def tools_page(notes: dict) -> str:
+    tools = parse_rust_tools((ROOT / "crates/mint-cli/src/tools.rs").read_text(encoding="utf-8"))
+    setup_assertions("")
+    text = notes["setup"]
+    required_rows = [t for t in tools if t["required"]]
+    optional_rows = [t for t in tools if not t["required"]]
+
+    def table(rows: list[dict]) -> list[str]:
+        lines = ["| Tool | Needed by | Pinned by `mint doctor` |", "|---|---|---|"]
+        for tool in rows:
+            pin = f"`{tool['pinned']}`" if tool["pinned"] else "—"
+            lines.append(f"| `{tool['name']}` | {cell(', '.join(tool['commands']))} | {pin} |")
+        return lines
+
+    body = [
+        esc(text["intro"]),
+        "",
+        "```sh",
+        "mint setup",
+        "```",
+        "",
+        esc(text["readonly"]),
+        "",
+        "## How it decides {#how-it-decides}",
+        "",
+        *[f"- {esc(item)}" for item in text["semantics"]],
+        "",
+        "The exit codes: `0` when every required tool was found, `1` when one is missing or unusable, `2` for a usage error (this command takes no project directory).",
+        "",
+        "## A run, stage by stage {#a-run-stage-by-stage}",
+        "",
+        esc(text["walk"]),
+        "",
+        "```text",
+        "  luau-lsp: 1.70.1 — <path> — needed by: check, lsp, doctor",
+        "  wally: MISSING — needed by: (nothing; installing Roblox packages; Mint never runs it)",
+        "  wally: UNUSABLE — `wally --version` failed: <reason> — needed by: (nothing; installing Roblox packages; Mint never runs it)",
+        "```",
+        "",
+        f"## The required tools ({len(required_rows)})",
+        "",
+        *table(required_rows),
+        "",
+        f"## The optional tools ({len(optional_rows)})",
+        "",
+        *table(optional_rows),
+        "",
+        "## The install routes {#the-install-routes}",
+        "",
+        esc(text["routes_lead"]),
+        "",
+    ]
+    for tool in tools:
+        pin = f"; `mint doctor` pins `{tool['pinned']}`" if tool["pinned"] else ""
+        body += [f"### `{tool['name']}`", "",
+                 f"Needed by: {esc(', '.join(tool['commands']))}{pin}.", ""]
+        for route in tool["install"]:
+            prerequisite = route["prerequisite"]
+            need = "no prerequisite" if prerequisite == "None" else f"needs `{prerequisite.lower()}` to be found first"
+            body += [f"**{esc(route['label'])}** ({need})", "", *fence("sh", "\n".join(route["lines"])),
+                     f"source: {esc(route['source'])}", ""]
+    body += [
+        "## Tools in a non-standard place {#tools-in-a-non-standard-place}",
+        "",
+        esc(text["nonstandard"]),
+        "",
+        *text["path_lines"],
+        "",
+        "## The pins and the Rojo tolerance {#the-pins-and-the-rojo-tolerance}",
+        "",
+        esc(text["pins"]),
+        "",
+        "## The JSON output (for editors) {#the-json-output}",
+        "",
+        esc(text["json"]),
+        "",
+        *fence("json", (ROOT / "crates/mint-cli/tests/golden/setup-json.json").read_text(encoding="utf-8")),
+        "## What the owner has verified {#what-the-owner-has-verified}",
+        "",
+        esc(text["verified"]),
+        "",
+        text["see_also"],
+    ]
+    return page("Install the tools", "crates/mint-cli/src/tools.rs, and the golden file for the JSON section", body)
+
+
+# ---------------------------------------------------------------------------
 # Runtime API
 # ---------------------------------------------------------------------------
 FUNCTION = re.compile(r"^function (\w+)([.:])(\w+)(<[^>]*>)?(\(.*)$")
@@ -643,6 +799,10 @@ def runtime_reach(api: dict) -> dict[str, bool]:
 
 def runtime_pages(notes: dict) -> dict[str, str]:
     api = load_json(SITE / "data/runtime-api.json")
+    allow_reason = (api.get("internalReason") or "").strip()
+    total_internal = sum(len(module.get("internal", [])) for module in api["modules"].values())
+    if total_internal and not allow_reason:
+        raise Stop("site/data/runtime-api.json: `internalReason` is missing or empty; the `internal` lists are the explicit allowlist of intentionally undocumented exports, and every one needs a stated reason")
     manifest = load_json(ROOT / "runtime/manifest.json")["modules"]
     files = sorted((ROOT / "runtime").glob("*.luau")) + sorted((ROOT / "plugins").glob("*/*.luau"))
     stems = [path.stem for path in files]
@@ -657,6 +817,8 @@ def runtime_pages(notes: dict) -> dict[str, str]:
         if entry.get("byName") is not reach[stem]:
             raise Stop(f"site/data/runtime-api.json: {stem}.byName is {json.dumps(entry.get('byName'))}, and a probe build of a file that names `{stem}` {'succeeds' if reach[stem] else 'reports MINT0320'}")
     pages: dict[str, str] = {}
+    totals = {"mint": 0, "run": 0, "hand": 0, "symbols": 0, "internal": 0}
+    coverage: list[str] = []
     index = [
         "The runtime is a set of small Luau modules that `mint build` copies into `out/shared/Mint/` when a project uses them. This section lists every module and everything each one exports, read from the Luau sources (`runtime/*.luau` and the modules of the bundled plugins).",
         "",
@@ -691,6 +853,21 @@ def runtime_pages(notes: dict) -> dict[str, str]:
         relative = path.relative_to(ROOT).as_posix()
         slug = stem.lower()
         index.append(f"| [`{stem}`](./{slug}) | `{relative}` | {'yes' if reach[stem] else 'no'} | {len(user)} | {len(internal)} | {cell(entry['summary'])} |")
+        counts = {"mint": 0, "run": 0, "hand": 0}
+        for sym in user.values():
+            if not isinstance(sym, dict):
+                continue
+            if sym.get("exampleLang") == "mint":
+                counts["mint"] += 1
+            elif sym.get("exampleMeta") == "run":
+                counts["run"] += 1
+            elif sym.get("exampleMeta") == "hand":
+                counts["hand"] += 1
+        totals["mint"] += counts["mint"]; totals["run"] += counts["run"]; totals["hand"] += counts["hand"]
+        totals["symbols"] += len(user)
+        totals["internal"] += len(internal)
+        if user:
+            coverage.append(f"| [`{stem}`](./{slug}) | {len(user)} | {counts['mint']} | {counts['run']} | {counts['hand']} |")
         body = [esc(entry["summary"]), ""]
         if entry.get("text"):
             body += [esc(entry["text"]), ""]
@@ -701,6 +878,8 @@ def runtime_pages(notes: dict) -> dict[str, str]:
         if depends:
             facts.append("Requires: " + ", ".join(f"`{name}`" for name in depends) + ".")
         body += [" ".join(facts), ""]
+        if entry.get("notes"):
+            body += [entry["notes"], ""]
         types = [match[1] for match in map(EXPORT_TYPE.match, path.read_text(encoding="utf-8").split("\n")) if match]
         if types:
             body += ["Exported types: " + ", ".join(f"`{name}`" for name in types) + ".", ""]
@@ -708,12 +887,50 @@ def runtime_pages(notes: dict) -> dict[str, str]:
             body += ["## Documented functions", ""]
             for name, signature in exports:
                 if name in user:
-                    body += [f"### {name} {{#{name}}}", "", *fence("luau", signature), esc(user[name]), ""]
+                    sym = user[name]
+                    where = f"site/data/runtime-api.json: {stem}.{name}"
+                    missing = [key for key in ("text", "parameters", "returns", "exampleLang", "example") if not (isinstance(sym, dict) and sym.get(key))]
+                    if missing:
+                        raise Stop(f"{where} has no {', '.join(missing)}")
+                    meta = sym.get("exampleMeta", "")
+                    if sym["exampleLang"] == "mint":
+                        if not re.match(r"^(check|error|fragment)\b", meta):
+                            raise Stop(f"{where} has a `mint` example without a mode; write `exampleMeta` as `check ...` so the snippet harness builds it")
+                    elif sym["exampleLang"] == "luau":
+                        if meta not in ("hand", "run"):
+                            raise Stop(f"{where} has a `luau` example whose exampleMeta is {meta!r}; write `hand` (not executed) or `run` (Lune)")
+                    else:
+                        raise Stop(f"{where} has exampleLang {sym['exampleLang']!r}; write `mint` or `luau`")
+                    body += [f"### {name} {{#{name}}}", "", *fence("luau", signature), esc(sym["text"]), "",
+                             "**Parameters**", "", sym["parameters"], "",
+                             "**Returns**", "", sym["returns"], "",
+                             "**Example**", "", *fence(sym["exampleLang"], sym["example"], sym.get("exampleMeta") or None)]
+                    if sym.get("notes"):
+                        body += ["**Notes**", "", sym["notes"], ""]
         if internal:
             body += ["## Used by generated code", "", "Listed so that generated Luau can be read. Not a supported interface.", "", *fence("luau", "\n".join(signature for name, signature in exports if name in internal))]
         if not exports:
             body += [esc(entry.get("empty", "The module table is built in one expression; it has no separate export lines.")), ""]
         pages[f"reference/runtime/{slug}.md"] = page(stem, relative, body)
+    index += [
+        "",
+        "## Coverage",
+        "",
+        "Every documented symbol carries a description, its parameters, its returns and a short example. How an example is verified depends on what it is:",
+        "",
+        "- a `mint` example is a complete file the snippet harness **builds** (the same harness that checks every code block in these pages);",
+        "- a `luau` example marked `run` is executed by **Lune** from the repository root;",
+        "- a `luau` example marked `hand` is hand-written for shape: it is not executed, and the page says so.",
+        "",
+        "| Module | Documented | `mint` built | `luau` run | `luau` hand |",
+        "|---|---|---|---|---|",
+    ]
+    index += coverage
+    index += [
+        "",
+        f"**{totals['symbols']} of {totals['symbols'] + totals['internal']} exported symbols are documented — every one with an example: {totals['mint']} `mint` files built by the snippet harness, {totals['run']} executed under Lune, {totals['hand']} hand-written (not executed).** The remaining {totals['internal']} sit in an explicit allowlist (`internal` in `site/data/runtime-api.json`): {allow_reason} They are listed with signatures only. None is silently missing: an export without an entry fails the gate.",
+        "",
+    ]
     pages["reference/runtime/index.md"] = page("Runtime API", "runtime/*.luau, plugins/*/*.luau and site/data/runtime-api.json", index)
     return pages
 
@@ -901,11 +1118,11 @@ def readme_table() -> tuple[Path, str] | None:
 SINGLE = {
     "errors": ("reference/errors.md", errors_page),
     "lints": ("reference/lints.md", lints_page),
-    "keywords": ("reference/keywords.md", keywords_page),
     "cli": ("reference/cli.md", cli_page),
     "config": ("reference/config.md", config_page),
     "plugins": ("reference/plugins.md", plugins_page),
     "lsp": ("reference/lsp.md", lsp_page),
+    "tools": ("start/tools.md", tools_page),
     "schema": ("reference/schema.md", schema_page),
 }
 GENERATORS = [*SINGLE, "runtime", "verification"]
