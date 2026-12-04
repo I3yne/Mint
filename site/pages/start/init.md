@@ -14,7 +14,7 @@
 | `out/.luaurc` | the out directory needs it; a build writes it back when it goes missing |
 | `definitions/globalTypes.d.luau` | Roblox's type definitions, for luau-lsp |
 | `.gitignore` | ignores `/out/*` (except `out/.luaurc`), `/.mint/` and Roblox build artifacts |
-| `Packages/.gitkeep` | only when the package choice maps `Packages` (see [packages](../guide/packages-with-wally)) |
+| `Packages/.gitkeep` | only when the package choice maps `Packages` (see [packages](../guide/packages-with-wally); on the first `mint packages sync`, `.gitkeep` is flagged by the top-level Wally-folder scan as not recognised as Wally output — answer `y` at the prompt or remove `Packages/.gitkeep` first) |
 | `ManualPackages/.gitkeep` | only when you answered yes (or passed `--manual-packages`) |
 
 Every file that already exists makes the run stop with `already exists; refusing to overwrite` and nothing is written.

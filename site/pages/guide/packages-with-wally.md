@@ -1,9 +1,9 @@
 # Use packages with Wally
 
-From nothing to a class that uses a Wally-managed package, on a project that started as `mint init`. You need [Wally](https://github.com/UpliftGames/wally) (a package manager for Roblox projects) and Mint. Everything in this guide was checked as far as it can be without running Wally here; the two places the guide shows output from a **stand-in** (`wally` that prints a line and writes nothing) are labelled, and `wally install` itself was never run in this sandbox — the owner ran it on their machine (see the [verification status](../project/verification) page).
+From nothing to a class that uses a Wally-managed package, on a project that started as `mint init`. You need [Wally](https://github.com/UpliftGames/wally) (a package manager for Roblox projects) and Mint. Everything in this guide was checked as far as it can be without running real Wally here; the places where the guide shows output from a **stand-in** (fake `wally` script in a temporary `PATH`) are labelled, and real `wally install` was not run here (see the [verification status](../project/verification) page).
 
 ::: warning
-**`wally install` deletes and recreates `Packages/`, `ServerPackages/` and `DevPackages/`.** Anything inside them, including files put there by hand, is removed immediately and cannot be recovered. Put hand-made packages in `ManualPackages/` instead. Mint warns (MINT1608, and the guard inside `mint packages sync`), but Mint cannot stop the user from running `wally install` themselves.
+**`wally install` deletes and recreates `Packages/`, `ServerPackages/` and `DevPackages/`.** Anything inside them, including files put there by hand, is removed immediately and cannot be recovered. Put hand-made packages in `ManualPackages/` instead. Mint warns via `MINT1608` and scans those three folders on disk by top-level entry name and type in `mint packages sync`, `mint packages`, and `mint doctor`, but Mint cannot stop the user from running `wally install` themselves.
 :::
 
 ## 1. Create the project with Wally wired up
@@ -16,7 +16,7 @@ cd my-game
 What that does (the same run works without flags and answers the question interactively):
 
 - creates the project (as any `mint init`), with `wally.toml` written by `wally init` (Mint runs `wally init` under a 15-second timeout; if it cannot run or does not finish, Mint writes Wally's own placeholder manifest instead — the output says which two keys to edit);
-- maps `Packages` in the fresh `default.project.json` automatically, creates `Packages/` with a `.gitkeep`, so the mapped `$path` exists before the first install;
+- maps `Packages` in the fresh `default.project.json` automatically and creates `Packages/` with a `.gitkeep`, so the mapped `$path` exists before the first install (note: `.gitkeep` is not a Wally link file or `_Index/`, so on the first `mint packages sync` Mint's top-level scan lists `.gitkeep` as not recognised as Wally output and asks `run wally install anyway? [y/N]` at a terminal — answer `y` or remove `Packages/.gitkeep` first);
 - asks `Create a ManualPackages folder?` (default **No**) — Wally needs no question for `Packages`;
 - never creates or maps `ServerPackages/` or `DevPackages/`.
 
@@ -53,24 +53,23 @@ Promise = "evaera/promise@2.0.1"
 mint packages sync
 ```
 
-The sync:
+`mint packages sync` runs the install and mapping steps in one command:
 
-1. reads `wally.toml` (the strict reader: a manifest it cannot parse stops the sync, prints the problem and writes nothing);
-2. writes `mint-packages.json` — here, one `Promise` entry with `source = "wally"`;
-3. at a terminal: offers to write the Rojo mapping for the folders the configured project does not map yet (the same gaps `mint check` reports as MINT0602);
-4. runs `wally install` **last** — after the mapping exists on disk — so the packages match the manifest;
-5. with `--no-install`, skips step 4 entirely (the mapping is still written and the roles are unchanged); `--check` never starts anything.
+1. reads `wally.toml` (the strict reader: a manifest it cannot parse stops the sync, prints the problem, and runs and writes nothing) and checks any existing `mint-packages.json` without failing on missing link paths (`MINT1602`);
+2. scans `Packages/`, `ServerPackages/`, and `DevPackages/` by top-level entry name and type only (ignoring `_Index/` without entering it, and recognising `<alias>.lua` and `<alias>.luau` matching `wally.toml`), asking `run wally install anyway? [y/N]` at a terminal (default **No**) or skipping install non-interactively if any unrecognised entry is present;
+3. runs `wally install` **before** writing `mint-packages.json` (skipped under `--no-install` and `--check`, or when `wally` is missing), then checks that each mapped `<alias>.lua` or `<alias>.luau` link file exists on disk (never looking inside `_Index/`);
+4. writes `mint-packages.json` atomically — here, one `Promise` entry with `source = "wally"`;
+5. at a terminal: offers to write the Rojo mapping for the folders the configured project does not map yet (the same gaps `mint check` reports as MINT0602).
 
-The output is a real run with the same stand-in `wally` (labels as such):
+The output below is a real run of this binary with a fake `wally` script on `PATH` that creates `Packages/Promise.lua` (real `wally install` was not run here):
 
 ```text
+installing 1 package (stand-in wally)
 added Promise
 mint-packages.json written (added 1, removed 0).
-fake-wally install ran in .../my-game
-installing 1 package (stand-in)
 ```
 
-With the real Wally, step 4 prints Wally's own output, and Wally fetches the packages from the registry (this may take longer). The mapping file then points at the files Wally created — the example below is the layout Wally produces, here with hand-made stand-ins in `examples/packages/` (not from a real install):
+With the real Wally (not run here), step 3 streams Wally's own output live while Wally fetches packages into `Packages/_Index/` and writes the top-level link file `Packages/Promise.lua`, and step 4 then writes `mint-packages.json` pointing at that link file — the example below is the layout Wally produces, here with hand-made stand-ins in `examples/packages/` (not from a real install):
 
 ```json
 {
@@ -84,17 +83,16 @@ With the real Wally, step 4 prints Wally's own output, and Wally fetches the pac
 ```
 
 ::: warning
-**After `mint packages sync --no-install`, a later plain `mint packages sync` prints an error-style notice telling you to run `wally install` yourself.** It appears because the mapping file now names `Packages/Promise.lua`, and until Wally ran, that file does not exist. The sync fails with `MINT1602` and its note says to run `wally install` first:
+**With `mint packages sync --no-install`, `mint-packages.json` is written without running `wally install`.** When link files do not exist on disk yet, Step 7 prints a non-fatal `note:` listing them (real run of this binary with a fake `wally` on `PATH` that was not invoked because of `--no-install`):
 
 ```text
-error[MINT1602]: the path 'Packages/Promise.lua' of package 'Promise' does not exist
- --> /path/to/project/mint-packages.json:2:3
-
-error: 1 error reported
-note: every problem above is a missing path; if you use Wally, run `wally install` first, then `mint packages sync` again.
+note: some Wally link files were not found on disk (run `wally install` to create them):
+  Promise -> Promise.lua (or Promise.luau) in Packages/
+added Promise
+mint-packages.json written (added 1, removed 0).
 ```
 
-That output is from a real run of this binary in a scratch project with a stand-in `wally`. This is not an error in the sync and not a broken project: running `wally install` by hand has exactly the same effect as letting the sync do it (and the same deletion rules — see the box above).
+Until `Packages/Promise.lua` exists on disk, `mint build` (when a class declares `Promise`), `mint check`, `mint lsp`, and `mint packages` report `MINT1602`. Running a plain `mint packages sync` afterwards (or running `wally install` yourself, with the deletion rules in the box at the top) installs the link files cleanly without failing on `MINT1602`.
 :::
 
 The sync also drops dev dependencies without mapping them, with one line saying how many were skipped. Server dependencies are mapped to entries with `realm = "server"`.

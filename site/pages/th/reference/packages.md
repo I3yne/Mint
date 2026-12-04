@@ -1,6 +1,6 @@
 ---
 translationOf: reference/packages.md
-sourceHash: 78410b3dd63a905c
+sourceHash: 236419c81d00bb5b
 reviewed: false
 ---
 
@@ -9,7 +9,7 @@ reviewed: false
 `mint-packages.json`, การ integration กับ Wally และ flow ของ manual-package อธิบายเต็มทุกอย่าง หน้า concept คือ [Packages](../concepts/packages); สอง walkthrough คือ [packages กับ Wally](../guide/packages-with-wally) และ [package ที่ไม่ได้มาจาก manager](../guide/packages-by-hand) ทุกอย่างในหน้านี้ถูกตรวจสอบกับ source (`crates/mint-core/src/packages/`) และ ในส่วนที่แสดง output ตรวจสอบกับการรันจริงของ binary นี้ — stand-ins มีป้ายบอก
 
 ::: warning
-**`wally install` ลบและสร้าง `Packages/`, `ServerPackages/` และ `DevPackages/` ขึ้นมาใหม่** ทุกอย่างที่อยู่ข้างใน รวมถึงไฟล์ที่วางด้วยมือ จะถูกลบออกทันทีและกู้คืนไม่ได้ วาง package ที่ทำด้วยมือไว้ใน `ManualPackages/` (หรือโฟลเดอร์อื่นที่ Wally ไม่ได้เป็นเจ้าของ) Mint เตือน (MINT1608 และ guard ใน `mint packages sync`) แต่ Mint ห้ามผู้ใช้รัน `wally install` เองไม่ได้
+**`wally install` ลบและสร้าง `Packages/`, `ServerPackages/` และ `DevPackages/` ขึ้นมาใหม่** ทุกอย่างที่อยู่ข้างใน รวมถึงไฟล์ที่วางด้วยมือ จะถูกลบออกทันทีและกู้คืนไม่ได้ วาง package ที่ทำด้วยมือไว้ใน `ManualPackages/` (หรือโฟลเดอร์อื่นที่ Wally ไม่ได้เป็นเจ้าของ) Mint เตือนผ่าน `MINT1608` และสแกนทั้งสามโฟลเดอร์บน disk จากชื่อและชนิดของ entry ระดับบนสุดใน `mint packages sync`, `mint packages` และ `mint doctor` แต่ Mint ห้ามผู้ใช้รัน `wally install` เองไม่ได้
 :::
 
 ## ไฟล์ mapping {#the-mapping-file}
@@ -30,30 +30,29 @@ reader เป็นแบบ strict และปฏิเสธไฟล์ (ไ
 
 ## `mint packages` {#mint-packages}
 
-พิมพ์ทุก entry ของไฟล์ mapping (alias, `$path`, realm, dev flag, origin) ปัญหาที่ reader พบจะถูกพิมพ์เป็น diagnostics พร้อม exit code `1` output อ่านเฉพาะไฟล์ mapping — ไม่เกี่ยวกับ manifest ไม่เกี่ยวกับเครือข่าย exit code คือ `0` ในทุกกรณีอื่น รวมถึงกรณีที่ไม่มีไฟล์
+พิมพ์ทุก entry ของไฟล์ mapping (alias, `$path`, realm, dev flag, origin) ปัญหาที่ strict reader พบ (`MINT1601`, `MINT1602`, `MINT1603`) จะถูกพิมพ์เป็น diagnostics พร้อม exit code `1` เมื่อมี `wally.toml` และ parse ได้สะอาด `mint packages` (และ `mint doctor`) จะรันการสแกนระดับบนสุดแบบไม่ recursive บน `Packages/`, `ServerPackages/` และ `DevPackages/` และพิมพ์ warning ไปยัง standard error โดยไม่ถามคำถามหากพบ entry ที่ไม่ถูกรู้จักว่าเป็น output ของ Wally โดยยังคง `MINT1602` และ `MINT1608` ไว้ตามเดิม คำสั่งนี้ไม่ติดต่อเครือข่ายและไม่รัน `wally install` เลย exit code คือ `0` ในทุกกรณีอื่น รวมถึงกรณีที่ยังไม่มี `mint-packages.json`
 
 ## `mint packages sync` {#the-data-loss-guard-mint-packages-sync}
 
-Sync **เพิ่ม** อย่างเดียว ตามลำดับ:
+`mint packages sync` ติดตั้ง Wally packages บน disk และ **เพิ่ม** (หรือเมื่อใช้ `--remove-stale` จึงลบ manager entries ที่ stale) ใน `mint-packages.json` ตามลำดับสิบขั้นตอนเป๊ะ ๆ:
 
-1. อ่าน manifest และไฟล์ mapping; พิมพ์ทุกปัญหา; หยุดที่ failure ใด ๆ (ไม่มีอะไรถูกเขียน);
-2. คำนวณสิ่งที่ manager ต้องการ โดย realm มาจากตาราง realm ใน manifest;
-3. เพิ่ม entries สำหรับ dependencies ที่ไฟล์ขาด — รายงาน dev dependencies ทุกที่และไม่ map พวกมันเลย;
-4. เก็บทุกอย่างที่เหลือไว้: การแก้ของคุณ (`$path`, realm, dev flag), alias ที่เปลี่ยนชื่อ (รู้จักโดย `from`), manual entries (ไม่ถูกแตะเลย), entries ที่ stale (รายงาน เก็บไว้ — ลบเฉพาะด้วย `--remove-stale`) และ conflict เมื่อ manager ต้องการ alias ที่ไฟล์ map ไว้แล้ว (รายงาน ไม่มี overwrite);
-5. เขียนไฟล์แบบ atomic;
-6. ที่ terminal เสนอให้เขียน Rojo mapping สำหรับ realm folders ที่โปรเจกต์ที่ตั้งค่าไว้ยังไม่ map (gap เดียวกับที่ `mint check` รายงานเป็น MINT0602) — `shared` → `ReplicatedStorage`, `server` → `ServerScriptService` และตั้งใจไม่มีตัวเลือก client; เฉพาะ yes เท่านั้นที่เปลี่ยนไฟล์ และ members ถูกแทรกเข้าไปใน text เดิม (ลำดับ key และ formatting ถูกรักษาไว้);
-7. รัน `wally install` **เป็นลำดับสุดท้าย** — หลังจาก mapping อยู่บน disk แล้ว — เพื่อให้ packages บน disk ตรงกับ manifest
-
-`--check` เป็น read-only ทุกประการ: มันพิมพ์สิ่งที่จะทำ ไม่เขียนอะไร ไม่รัน install เลย และ exit `1` เมื่อไฟล์ล้าหลัง manifest (สำหรับ CI) `--no-install` เขียน mapping แต่ไม่รัน install เลย หากไม่มี `wally.toml` ก็ไม่มีอะไรให้ sync (คำสั่งบอกแบบนั้น); หากไม่มี `wally` ที่ใช้งานได้ sync ทำทุกอย่างยกเว้น install และพิมพ์ notice หนึ่งบรรทัดที่ระบุชื่อ `mint setup`
-
-data-loss guard ทำงานอยู่ข้างในขั้นตอน install: เมื่อไฟล์ mapping ถือ manual entry ที่อยู่ใน `Packages/`, `ServerPackages/` หรือ `DevPackages/` sync ธรรมดาที่ terminal จะถามก่อนรัน `wally install` (ค่าเริ่มต้น **No**; เฉพาะ `y`/`yes` เท่านั้นที่ทำต่อ) และในสถานการณ์ที่ไม่ใช่ terminal มันจะพิมพ์ warning และข้าม install `--no-install` และ `--check` ข้าม guard ทั้งหมด (ไม่มีอะไรถูก install) guard ไม่เคยเปลี่ยน exit code
+1. **ค้นหา root ของโปรเจกต์และตรวจ `mint.config`** หยุดด้วย exit `2` หากไม่อยู่ในโปรเจกต์ Mint
+2. **อ่าน `wally.toml`** ถ้าไม่มี ให้ข้ามข้อ 4 ถึง 7 (ไม่สแกนโฟลเดอร์ ไม่รัน `wally install` ไม่ตรวจ link files) คง manual entries ใน `mint-packages.json` ไว้เหมือนเดิม และระบุว่าไม่มี `wally.toml` จึงไม่มีอะไรถูกติดตั้ง ถ้ามีและถูกต้อง จะคำนวณชุด alias แยกตามสาม realm ในหน่วยความจำ (`[dependencies]` → `Packages`, `[server-dependencies]` → `ServerPackages`, `[dev-dependencies]` → `DevPackages`; ชุดว่างถือว่าถูกต้อง) ถ้าไม่ถูกต้อง (`MINT1607`) จะหยุดด้วย exit `1` และไม่เขียนอะไร
+3. **อ่าน `mint-packages.json` ที่มีอยู่ (ถ้ามี)** ตรวจไวยากรณ์ JSON, schema, คีย์ซ้ำ, กฎ identifier (`MINT1601`) และการชนชื่อ Roblox service (`MINT1603`) ผ่าน `Mapping::parse_for_sync` โดยข้ามการตรวจ link-path ที่หายไป (`MINT1602` ซึ่งตรวจในข้อ 7) หากอ่านไม่ได้หรือไม่ถูกต้อง จะหยุด **ก่อน** การสแกนหรือติดตั้งใด ๆ และรายงานว่า sync ไม่สามารถ merge เข้า `mint-packages.json` ได้และไม่มีอะไรถูกรันหรือเขียน
+4. **การสแกนป้องกันข้อมูลสูญหายระดับบนสุดในโฟลเดอร์ Wally** แสดงรายการระดับบนสุดของ `Packages/`, `ServerPackages/` และ `DevPackages/` แบบไม่ recursive หากมีอยู่บน disk โดยตรวจเฉพาะชื่อและชนิดของ entry เท่านั้น (ไม่เปิดอ่านไฟล์และไม่เข้าไปใน `_Index/` หรือโฟลเดอร์ย่อยใด ๆ) ข้าม `_Index` (ตัวพิมพ์ตรงเป๊ะ) เมื่อเป็นโฟลเดอร์; ยอมรับไฟล์ `<alias>.lua` และ `<alias>.luau` เมื่อ `<alias>` ตรงตัวพิมพ์กับคีย์ในตาราง `wally.toml` ของโฟลเดอร์นั้น (รวมถึง `[dev-dependencies]` สำหรับ `DevPackages`) แสดงรายการอื่นทั้งหมดตามโฟลเดอร์ ชื่อ entry และชนิด (`file`, `folder`, `symlink`, `other`) ว่า `"not recognised as Wally output"` โดยใช้การตรวจจับ `MINT1608` เดิมเพื่อติดป้าย `"declared as a manual package in mint-packages.json"` พร้อมระบุว่า `"not recognised as Wally output"` อธิบายเฉพาะสิ่งที่ Mint รู้จักจากชื่อและชนิดของ entry โดยไม่เปิดอ่านไฟล์ และไฟล์ `.lua` หรือ `.luau` ที่ไม่รู้จักอาจเป็น link file ที่ค้างจาก dependency ที่ถูกลบออกจาก `wally.toml` (หรือ `Packages/.gitkeep` ที่สร้างโดย `mint init --packages wally`) ไม่ย้าย คัดลอก หรือลบสิ่งใดเลย
+5. **จัดการผลการสแกน** เมื่อพบรายการที่ไม่รู้จัก จะพิมพ์แยกตามโฟลเดอร์ (รายการที่มีป้ายขึ้นก่อน) ระบุว่า `wally install` ลบและสร้างทั้งสามโฟลเดอร์ใหม่และ Mint ห้ามการรัน `wally install` ด้วยมือในภายหลังไม่ได้ พร้อมแนะนำ `ManualPackages/` (หรือโฟลเดอร์อื่นนอกเหนือจากของ Wally) ที่ interactive terminal (`stdin` และ `stdout` เป็น terminal ทั้งคู่ โดยไม่มี `--check` หรือ `--no-install`) จะถาม `run wally install anyway? [y/N]: ` (ค่าเริ่มต้น **No**); ในโหมด non-interactive จะพิมพ์คำเตือนเดียวกันและข้ามการติดตั้ง หากตอบ No หรือข้าม จะไปต่อที่ข้อ 7 โดยไม่ติดตั้ง
+6. **รัน `wally install`** รัน `wally install` ในไดเรกทอรีที่มี `wally.toml` ทุกครั้ง เว้นแต่ใช้ `--check`, `--no-install`, ไม่มี `wally.toml`, ไม่มี `wally` หรือข้อ 5 ข้ามไป (แสดง output สด, `stdin` เป็น null, ส่งต่อ Ctrl-C ผ่าน process group) หาก `wally` หายไป เริ่มไม่ได้ หรือจบด้วยรหัสที่ไม่ใช่ศูนย์ จะพิมพ์ warning พร้อมคำสั่ง, working directory, executable หรือ lookup ที่ใช้, `PATH` ที่ค้นหา, output ของ Wally, หมายเหตุว่าความล้มเหลวนี้ไม่ได้พิสูจน์ว่า Wally หายไป และคำแนะนำให้รัน `wally install` เอง — โดยไม่ทำให้ `sync` ล้มเหลว
+7. **ตรวจ link files** ตรวจว่ามี `<alias>.lua` หรือ `<alias>.luau` อยู่ใน `Packages/` หรือ `ServerPackages/` สำหรับแต่ละ Wally dependency ที่ถูก map หรือไม่ (โดยไม่ดูข้างใน `_Index/` เลย) link files ที่หายไปไม่ทำให้ `sync` ล้มเหลว แต่จะแสดงใน `note:` พร้อมระบุ alias, ไฟล์ที่คาดหวัง, โฟลเดอร์ และเตือนให้รัน `wally install` ทั้งนี้ `mint build`, `mint check`, `mint lsp` และ `mint packages` ยังคงรายงาน `MINT1602`
+8. **เขียน `mint-packages.json` แบบ atomic** คง manual entries, การเปลี่ยนชื่อโดยผู้พัฒนา (จับคู่ด้วย `from`), การแก้ `$path`/`realm`/`dev` และ entries ที่ stale (เว้นแต่ใส่ `--remove-stale`) ไม่เขียนทับ conflicts และดรอป `[dev-dependencies]` พร้อมบรรทัดบอกจำนวน ไม่มีการอ่านซ้ำหลังเขียนไฟล์ที่จะกั้นการติดตั้งหรือทำให้ `sync` ล้มเหลวเพราะ link files หาย
+9. **ข้อเสนอ Rojo mapping** ที่ terminal เมื่อมีสิ่งที่จะ map และไม่มี conflict จะเสนอแทรก mappings ของ `Packages` / `ManualPackages` ที่ยังขาดในโปรเจกต์ Rojo ที่ตั้งค่าไว้ (`shared` → `ReplicatedStorage`, `server` → `ServerScriptService`, แสดงตัวอย่างก่อนถาม `[y/N]` โดยรักษาลำดับคีย์และ formatting เดิม)
+10. **สรุปและ exit code** พิมพ์สรุปและจบตาม D180 (`--check` รันข้อ 1 ถึง 4 และ 7 แบบ read-only ไม่ถาม ไม่รัน `wally` ไม่เขียนไฟล์ อาจพิมพ์คำเตือนจากข้อ 4 และจบด้วย exit `1` เมื่อข้อมูลล้าหลัง รวมถึงเมื่อใช้คู่กับ `--no-install`)
 
 ::: warning
-**Mint ไม่สร้างและไม่ map `ServerPackages/` (หรือ `DevPackages/`) เลย** ถ้าโปรเจกต์ของคุณมี server dependency คุณต้องเขียน Rojo mapping สำหรับ `ServerPackages` ใน `default.project.json` ด้วยตัวเอง `mint packages` พิมพ์ snippet แบบ read-only และ `mint check` ก็พิมพ์เช่นกันเมื่อมันรายงาน MINT0602 Client packages ไม่มีใน Wally: dependencies เป็น shared (`Packages/`) หรือ server (`ServerPackages/`); dev dependencies ไม่ถูก sync เลย
+**Mint ไม่สร้างและไม่ map `ServerPackages/` (หรือ `DevPackages/`) เลย** ถ้าโปรเจกต์ของคุณมี server dependency คุณต้องเขียน Rojo mapping สำหรับ `ServerPackages` ใน `default.project.json` ด้วยตัวเอง `mint packages` พิมพ์ snippet แบบ read-only และ `mint check` ก็พิมพ์เช่นกันเมื่อมันรายงาน MINT0602 ทั้งนี้ `mint packages sync` ยังคงสแกน `ServerPackages/` และ `DevPackages/` ในข้อ 4 และตรวจ link files `<alias>.lua` / `.luau` ใน `ServerPackages/` ในข้อ 7 Client packages ไม่มีใน Wally: dependencies เป็น shared (`Packages/`) หรือ server (`ServerPackages/`); dev dependencies ไม่ถูก sync เลย
 :::
 
 ::: warning
-**หลัง `mint packages sync --no-install` การรัน `mint packages sync` ธรรมดาในภายหลังจะพิมพ์ notice รูปแบบ error บอกให้คุณรัน `wally install` เอง** มันปรากฏเพราะไฟล์ mapping ตอนนี้อ้างถึง `Packages/Promise.lua` และบนโปรเจกต์ใหม่ไฟล์นั้นยังไม่มีอยู่ — sync ล้มเหลวด้วย `MINT1602` และ note ของมันบอกให้รัน `wally install` ก่อน นี่ไม่ใช่ error ของ sync และไม่ได้หมายความว่าโปรเจกต์ของคุณเสีย การรัน `wally install` ด้วยมือมีผลเหมือนกับปล่อยให้ sync รันให้ทุกประการ (พร้อมกฎการลบข้างบน); จากนั้น entries จะ resolve และ notice ก็หายไป
+**หลัง `mint packages sync --no-install` ไฟล์ `mint-packages.json` จะถูกเขียนก่อนที่ Wally จะสร้าง link files บน disk** ระหว่างการรัน `--no-install` นั้น Step 7 จะพิมพ์ `note:` แบบไม่ทำให้ล้มเหลวเพื่อแสดงรายการ link files `<alias>.lua` (หรือ `.luau`) ที่ยังไม่มีและเตือนให้รัน `wally install` จนกว่า link files เหล่านั้นจะมีอยู่ `mint build` (เมื่อมี class ที่ declare package นั้น), `mint check`, `mint lsp` และ `mint packages` จะรายงาน `MINT1602` การรัน `mint packages sync` ธรรมดาตามหลัง (หรือรัน `wally install` เอง พร้อมกฎการลบในกล่องแรกด้านบน) จะติดตั้ง link files ได้สะอาดโดยไม่ล้มเหลวด้วย `MINT1602`
 :::
 
 ## รหัสของตระกูล packages {#the-codes-of-the-packages-family}
@@ -94,7 +93,7 @@ manual entry ที่ `$path` ชี้เข้าไปในโฟลเด�
 
 ## Source layout บน disk หลัง `wally install` {#source-layout-on-disk-after-wally-install}
 
-จาก installer source ของ Wally (`UpliftGames/wally`, `src/installation.rs`, อ่านเมื่อ 2026-12-01 — Wally ไม่เคยถูกรันใน sandbox นี้): แต่ละ realm มี `_Index/<scope>_<name>@<version>/<name>/` พร้อมเนื้อหาของ package; realm roots ถือ proxies ตามชื่อ dependency key, ไฟล์ `.lua` (ไม่ใช่ `.luau`) ในรูป `return require(script.Parent._Index["<scope>_<name>@<version>"]["<name>"])` link files ใต้ `examples/packages/Packages/` และ `ServerPackages/` ของโปรเจกต์ตัวอย่างคือ stand-ins ที่ทำด้วยมือใน layout นี้เป๊ะ ๆ
+จาก installer source ของ Wally (`UpliftGames/wally`, `v0.3.2` / `main` `src/installation.rs`, `src/manifest.rs`, `src/resolution.rs`, อ่านเมื่อ 2026-12-01 และตรวจทานซ้ำ — ไม่ได้รัน Wally จริงที่นี่) และการสังเกตของ owner จากการรัน `wally install` จริง: `wally install` ลบและสร้าง `Packages/`, `ServerPackages/` และ `DevPackages/` ขึ้นมาใหม่ (หมายเหตุ: `src/resolution.rs` และ `minimal.snap` ของ Wally ไม่สร้าง realm folder เมื่อตาราง dependency ของมันว่างเปล่า ในขณะที่ owner สังเกตเห็น `Packages/` ถูกลบและสร้างใหม่ในการใช้งานจริง; ข้อความที่แสดงต่อผู้ใช้ของ Mint ยึดตามการสังเกตของ owner) แต่ละ realm ที่มีข้อมูลจะมี `_Index/<scope>_<name>@<version>/<name>/` (ตัวพิมพ์ `_Index` ตรงเป๊ะ และ Mint ไม่เคยเข้าไปอ่านหรือตรวจข้างใน) เก็บเนื้อหาจริงของ package และมี link files ระดับบนสุด `<alias>.lua` (`[dependencies]` → `Packages`, `[server-dependencies]` → `ServerPackages`, `[dev-dependencies]` → `DevPackages`; ทั้งนี้ Mint ยอมรับ `<alias>.luau` ด้วย) ในรูป `return require(script.Parent._Index["<scope>_<name>@<version>"]["<name>"])` ส่วน `wally.lock` จะถูกเขียนที่ root ของโปรเจกต์ และ Wally ไม่สร้างสิ่งอื่นใดในสามโฟลเดอร์นั้น link files ใต้ `examples/packages/Packages/` และ `ServerPackages/` ของโปรเจกต์ตัวอย่างคือ stand-ins ที่ทำด้วยมือใน layout นี้
 
 ## Exit codes {#exit-codes}
 

@@ -1,15 +1,15 @@
 ---
 translationOf: guide/packages-with-wally.md
-sourceHash: 01b0555e0bce3fc1
+sourceHash: 5f5cbc8c752db424
 reviewed: false
 ---
 
 # ใช้ packages กับ Wally
 
-จากศูนย์สู่ class ที่ใช้ package ที่ Wally จัดการ บนโปรเจกต์ที่เริ่มจาก `mint init` คุณต้องมี [Wally](https://github.com/UpliftGames/wally) (package manager สำหรับโปรเจกต์ Roblox) และ Mint ทุกอย่างในคู่มือนี้ถูกตรวจสอบเท่าที่ตรวจได้โดยไม่รัน Wally จริงที่นี่; สองจุดที่คู่มือแสดง output จาก **stand-in** (`wally` ที่พิมพ์บรรทัดหนึ่งและไม่เขียนอะไร) มีการติดป้ายไว้ และ `wally install` ไม่เคยถูกรันใน sandbox นี้เลย — owner รันมันบนเครื่องของเขา (ดูหน้า [สถานะการตรวจสอบ](../project/verification))
+จากศูนย์สู่ class ที่ใช้ package ที่ Wally จัดการ บนโปรเจกต์ที่เริ่มจาก `mint init` คุณต้องมี [Wally](https://github.com/UpliftGames/wally) (package manager สำหรับโปรเจกต์ Roblox) และ Mint ทุกอย่างในคู่มือนี้ถูกตรวจสอบเท่าที่ตรวจได้โดยไม่รัน Wally จริงที่นี่; จุดที่คู่มือแสดง output จาก **stand-in** (สคริปต์ `wally` จำลองใน `PATH` ชั่วคราว) มีการติดป้ายไว้ และไม่ได้รัน `wally install` จริงที่นี่ (ดูหน้า [สถานะการตรวจสอบ](../project/verification))
 
 ::: warning
-**`wally install` ลบและสร้าง `Packages/`, `ServerPackages/` และ `DevPackages/` ขึ้นมาใหม่** ทุกอย่างที่อยู่ข้างใน รวมถึงไฟล์ที่วางด้วยมือ จะถูกลบออกทันทีและกู้คืนไม่ได้ วาง package ที่ทำด้วยมือไว้ใน `ManualPackages/` แทน Mint เตือน (MINT1608 และ guard ข้างใน `mint packages sync`) แต่ Mint ห้ามผู้ใช้รัน `wally install` เองไม่ได้
+**`wally install` ลบและสร้าง `Packages/`, `ServerPackages/` และ `DevPackages/` ขึ้นมาใหม่** ทุกอย่างที่อยู่ข้างใน รวมถึงไฟล์ที่วางด้วยมือ จะถูกลบออกทันทีและกู้คืนไม่ได้ วาง package ที่ทำด้วยมือไว้ใน `ManualPackages/` แทน Mint เตือนผ่าน `MINT1608` และสแกนทั้งสามโฟลเดอร์บน disk จากชื่อและชนิดของ entry ระดับบนสุดใน `mint packages sync`, `mint packages` และ `mint doctor` แต่ Mint ห้ามผู้ใช้รัน `wally install` เองไม่ได้
 :::
 
 ## 1. สร้างโปรเจกต์พร้อม Wally ตั้งไว้ {#_1-create-the-project-with-wally-wired-up}
@@ -22,7 +22,7 @@ cd my-game
 สิ่งที่มันทำ (การรันเดียวกันใช้ได้โดยไม่มีธง และตอบคำถามแบบโต้ตอบ):
 
 - สร้างโปรเจกต์ (เหมือน `mint init` ทุกอย่าง) โดยมี `wally.toml` ที่ `wally init` เขียน (Mint รัน `wally init` ภายใต้ timeout 15 วินาที; ถ้ามันรันไม่ได้หรือไม่เสร็จ Mint เขียน placeholder manifest ของ Wally เองแทน — output บอกว่าต้องแก้สองคีย์ใด);
-- map `Packages` ใน `default.project.json` ใหม่ให้อัตโนมัติ สร้าง `Packages/` พร้อม `.gitkeep` เพื่อให้ `$path` ที่ถูก map มีอยู่จริงก่อนการ install ครั้งแรก;
+- map `Packages` ใน `default.project.json` ใหม่ให้อัตโนมัติ และสร้าง `Packages/` พร้อม `.gitkeep` เพื่อให้ `$path` ที่ถูก map มีอยู่จริงก่อนการ install ครั้งแรก (หมายเหตุ: `.gitkeep` ไม่ใช่ link file ของ Wally หรือ `_Index/` ดังนั้นในการรัน `mint packages sync` ครั้งแรก การสแกนระดับบนสุดของ Mint จะแสดง `.gitkeep` ว่าไม่ถูกรู้จักว่าเป็น output ของ Wally และถาม `run wally install anyway? [y/N]` ที่ terminal — ตอบ `y` หรือลบ `Packages/.gitkeep` ก่อน);
 - ถาม `Create a ManualPackages folder?` (ค่าเริ่มต้น **No**) — Wally ไม่ต้องมีคำถามสำหรับ `Packages`;
 - ไม่สร้างและไม่ map `ServerPackages/` หรือ `DevPackages/`
 
@@ -59,24 +59,23 @@ Promise = "evaera/promise@2.0.1"
 mint packages sync
 ```
 
-sync จะ:
+`mint packages sync` รันขั้นตอนติดตั้งและเขียน mapping ในคำสั่งเดียว:
 
-1. อ่าน `wally.toml` (strict reader: manifest ที่ parse ไม่ได้ทำให้ sync หยุด พิมพ์ปัญหา และไม่เขียนอะไร);
-2. เขียน `mint-packages.json` — ที่นี่คือ entry `Promise` หนึ่งอัน โดยมี `source = "wally"`;
-3. ที่ terminal: เสนอให้เขียน Rojo mapping สำหรับโฟลเดอร์ที่โปรเจกต์ที่ตั้งค่าไว้ยังไม่ map (gap เดียวกับที่ `mint check` รายงานเป็น MINT0602);
-4. รัน `wally install` **เป็นลำดับสุดท้าย** — หลังจาก mapping มีอยู่บน disk แล้ว — เพื่อให้ packages ตรงกับ manifest;
-5. เมื่อใช้ `--no-install` ข้ามข้อ 4 ทั้งหมด (mapping ยังถูกเขียนและบทบาทของแต่ละส่วนไม่เปลี่ยน); `--check` ไม่เริ่มอะไรเลย
+1. อ่าน `wally.toml` (strict reader: manifest ที่ parse ไม่ได้ทำให้ sync หยุด พิมพ์ปัญหา และไม่รันหรือเขียนอะไร) และตรวจ `mint-packages.json` ที่มีอยู่โดยไม่ล้มเหลวกับ link paths ที่ยังไม่มี (`MINT1602`);
+2. สแกน `Packages/`, `ServerPackages/` และ `DevPackages/` จากชื่อและชนิดของ entry ระดับบนสุดเท่านั้น (ข้าม `_Index/` โดยไม่เข้าไปอ่านข้างใน และยอมรับ `<alias>.lua` และ `<alias>.luau` ที่ตรงกับ `wally.toml`) โดยถาม `run wally install anyway? [y/N]` ที่ terminal (ค่าเริ่มต้น **No**) หรือข้ามการติดตั้งในโหมด non-interactive หากพบ entry ที่ไม่รู้จัก;
+3. รัน `wally install` **ก่อน** เขียน `mint-packages.json` (ข้ามเมื่อใช้ `--no-install` และ `--check` หรือเมื่อไม่มี `wally`) จากนั้นตรวจว่า link file `<alias>.lua` หรือ `<alias>.luau` ที่ถูก map มีอยู่บน disk (โดยไม่ดูข้างใน `_Index/` เลย);
+4. เขียน `mint-packages.json` แบบ atomic — ที่นี่คือ entry `Promise` หนึ่งอัน โดยมี `source = "wally"`;
+5. ที่ terminal: เสนอให้เขียน Rojo mapping สำหรับโฟลเดอร์ที่โปรเจกต์ที่ตั้งค่าไว้ยังไม่ map (gap เดียวกับที่ `mint check` รายงานเป็น MINT0602)
 
-output เป็นการรันจริงด้วย `wally` stand-in ตัวเดิม (ติดป้ายไว้ตามนั้น):
+output ด้านล่างเป็นการรันจริงของ binary นี้ด้วยสคริปต์ `wally` จำลองบน `PATH` ที่สร้าง `Packages/Promise.lua` (ไม่ได้รัน `wally install` จริงที่นี่):
 
 ```text
+installing 1 package (stand-in wally)
 added Promise
 mint-packages.json written (added 1, removed 0).
-fake-wally install ran in .../my-game
-installing 1 package (stand-in)
 ```
 
-ด้วย Wally จริง ข้อ 4 จะพิมพ์ output ของ Wally เอง และ Wally จะดึง packages จาก registry (อาจใช้เวลานานกว่า) จากนั้นไฟล์ mapping จะชี้ไปยังไฟล์ที่ Wally สร้าง — ตัวอย่างด้านล่างคือ layout ที่ Wally สร้าง ในที่นี้ด้วย stand-in ที่ทำด้วยมือใน `examples/packages/` (ไม่ได้มาจาก install จริง):
+ด้วย Wally จริง (ไม่ได้รันที่นี่) ข้อ 3 จะสตรีม output ของ Wally สดขณะดึง packages ลงใน `Packages/_Index/` และเขียน link file ระดับบนสุด `Packages/Promise.lua` จากนั้นข้อ 4 จะเขียน `mint-packages.json` ให้ชี้ไปยัง link file นั้น — ตัวอย่างด้านล่างคือ layout ที่ Wally สร้าง ในที่นี้ด้วย stand-in ที่ทำด้วยมือใน `examples/packages/` (ไม่ได้มาจาก install จริง):
 
 ```json
 {
@@ -90,17 +89,16 @@ installing 1 package (stand-in)
 ```
 
 ::: warning
-**หลัง `mint packages sync --no-install` การรัน `mint packages sync` ธรรมดาในภายหลังจะพิมพ์ notice รูปแบบ error บอกให้คุณรัน `wally install` เอง** มันปรากฏเพราะไฟล์ mapping อ้างถึง `Packages/Promise.lua` และจนกว่า Wally จะรัน ไฟล์นั้นไม่มีอยู่จริง sync ล้มเหลวด้วย `MINT1602` และ note ของมันบอกให้รัน `wally install` ก่อน:
+**เมื่อใช้ `mint packages sync --no-install` ไฟล์ `mint-packages.json` จะถูกเขียนโดยไม่รัน `wally install`** เมื่อ link files ยังไม่มีอยู่บน disk Step 7 จะพิมพ์ `note:` แบบไม่ทำให้ล้มเหลวเพื่อแสดงรายการไฟล์เหล่านั้น (การรันจริงของ binary นี้ด้วย `wally` จำลองบน `PATH` ที่ไม่ถูกเรียกเพราะ `--no-install`):
 
 ```text
-error[MINT1602]: the path 'Packages/Promise.lua' of package 'Promise' does not exist
- --> /path/to/project/mint-packages.json:2:3
-
-error: 1 error reported
-note: every problem above is a missing path; if you use Wally, run `wally install` first, then `mint packages sync` again.
+note: some Wally link files were not found on disk (run `wally install` to create them):
+  Promise -> Promise.lua (or Promise.luau) in Packages/
+added Promise
+mint-packages.json written (added 1, removed 0).
 ```
 
-output นั้นมาจากการรันจริงของ binary นี้ใน scratch project ด้วย `wally` แบบ stand-in นี่ไม่ใช่ error ของ sync และไม่ใช่โปรเจกต์ที่เสีย: การรัน `wally install` ด้วยมือมีผลเหมือนกับปล่อยให้ sync รันให้ทุกประการ (และกฎการลบแบบเดียวกัน — ดูกล่องข้างบน)
+จนกว่า `Packages/Promise.lua` จะมีอยู่บน disk ทั้ง `mint build` (เมื่อมี class ที่ declare `Promise`), `mint check`, `mint lsp` และ `mint packages` จะรายงาน `MINT1602` การรัน `mint packages sync` ธรรมดาตามหลัง (หรือรัน `wally install` เอง พร้อมกฎการลบในกล่องด้านบนสุด) จะติดตั้ง link files ได้สะอาดโดยไม่ล้มเหลวด้วย `MINT1602`
 :::
 
 sync ยังดรอป dev dependencies โดยไม่ map พวกมัน พร้อมบรรทัดเดียวบอกจำนวนที่ถูกข้าม server dependencies ถูก map เป็น entry ที่มี `realm = "server"`

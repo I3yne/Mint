@@ -14,6 +14,7 @@
 
 pub mod folders;
 pub mod mapping;
+pub mod scan;
 pub mod source;
 pub mod sync;
 pub mod toml;
@@ -25,6 +26,11 @@ pub use folders::{
 pub use mapping::{
     ClassNameSite, EntrySource, MANUAL_SOURCE, MAPPING_FILE_NAME, Mapping, PackageEntry, Realm,
     manual_wally_folder_entries, manual_wally_folder_warnings, validate_class_clash,
+};
+pub use scan::{
+    FolderFindings, MissingWallyLink, ScanEntryKind, UnrecognisedEntry, WALLY_INDEX_DIR,
+    WallyAliases, WallyFolderScan, check_wally_links, format_missing_links_note,
+    scan_wally_folders,
 };
 pub use source::{PackageSource, SourceDependency, desired_from_source, supported_sources};
 pub use sync::{DesiredDependency, SyncAction, SyncReport, plan_sync};

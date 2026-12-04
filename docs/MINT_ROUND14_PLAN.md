@@ -91,3 +91,12 @@ A GUI or the Mint-Studio app; other package managers (only the boundary exists);
 ## 8. Process
 
 Sub-checklist per milestone in `docs/PROGRESS.md`; targeted tests between steps; one full gate per milestone (log redirect, EXIT recorded); commit and push after every step; never stop for a blocker (reorder or simplify, log it); loop until every milestone is done or cut for a logged reason. Stop with CI green (apart from the accepted Windows test) and report; do not merge. Closeout sections: status table per milestone with commit and proof; M0 inventory summary; the code change and its tests; pages added or rewritten; checks added; coverage numbers (keywords explained, API items documented of total); cuts and their reasons; what could not be verified; real CI state of the final head; owner checks R14-01..; questions for the owner (only genuine ones).
+
+## Addendum (2026-11-30, post-Round-14 correction, D204)
+
+Owner correction applied on the Round 14 branch before merge (`docs/DECISIONS.md` D204), superseding the install-last order in §3.1 above and broadening the §2 M1 guard:
+
+1. **Install-before-write 10-step order**: `mint packages sync` reads `wally.toml`, validates any existing `mint-packages.json` via `Mapping::parse_for_sync` (enforcing `MINT1601` / `MINT1603` while skipping `MINT1602`), non-recursively scans `Packages`, `ServerPackages`, and `DevPackages` on disk (ignoring `_Index` without entering it, recognising exact-case `<alias>.lua` and `<alias>.luau` per realm table, and labelling `MINT1608` manual entries), prompts `run wally install anyway? [y/N]: ` on an interactive terminal or skips install non-interactively when unrecognised entries exist, runs `wally install` **before** writing `mint-packages.json`, checks expected `<alias>.lua` / `.luau` link files (printing a non-fatal `note:` when missing), writes `mint-packages.json` atomically without post-write re-read gating, offers the Rojo mapping, and exits per D180.
+2. **Read-only scan warnings**: `mint packages sync --check`, `mint packages`, and `mint doctor` report the same top-level folder scan findings as a warning without prompting, while keeping `MINT1602` and `MINT1608`.
+3. **Warning boxes updated**: all three boxed warnings in §3.1 remain on `concepts/packages`, `guide/packages-with-wally`, `guide/packages-by-hand`, and `reference/packages`, updated to reflect the 10-step order and the Step 7 link-file `note:` under `--no-install` (a follow-up plain `mint packages sync` now installs cleanly without failing on `MINT1602`).
+

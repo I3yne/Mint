@@ -1,6 +1,6 @@
 ---
 translationOf: concepts/packages.md
-sourceHash: 6912bd209102a818
+sourceHash: ff9b8be2b72ce2e9
 reviewed: false
 ---
 
@@ -9,7 +9,7 @@ reviewed: false
 package คือ Luau module ที่ class `.mint` ใช้ โดย source ของมันอยู่ข้างนอก tree `src/` ของคุณ ใน Mint packages มาจาก **package manager** (วันนี้: [Wally](https://github.com/UpliftGames/wally)) หรือ **ด้วยมือ** และทั้งสองแบบถูกบันทึกไว้ในไฟล์เดียว: `mint-packages.json` หน้านี้อธิบาย model ทั้งสองคู่มือแบบ how-to คือ [ใช้ packages กับ Wally](../guide/packages-with-wally) และ [package ที่ไม่ได้มาจาก manager](../guide/packages-by-hand); รูปแบบไฟล์และรหัส error อยู่ใน [ข้อมูลอ้างอิง packages](../reference/packages)
 
 ::: warning
-**`wally install` ลบและสร้าง `Packages/`, `ServerPackages/` และ `DevPackages/` ขึ้นมาใหม่** ทุกอย่างที่อยู่ข้างใน รวมถึงไฟล์ที่วางด้วยมือ จะถูกลบออกทันทีและกู้คืนไม่ได้ วาง package ที่ทำด้วยมือไว้ใน `ManualPackages/` (หรือโฟลเดอร์อื่นที่ Wally ไม่ได้เป็นเจ้าของ) Mint เตือน (MINT1608 และ guard ใน `mint packages sync`) แต่ Mint ห้ามผู้ใช้รัน `wally install` เองไม่ได้
+**`wally install` ลบและสร้าง `Packages/`, `ServerPackages/` และ `DevPackages/` ขึ้นมาใหม่** ทุกอย่างที่อยู่ข้างใน รวมถึงไฟล์ที่วางด้วยมือ จะถูกลบออกทันทีและกู้คืนไม่ได้ วาง package ที่ทำด้วยมือไว้ใน `ManualPackages/` (หรือโฟลเดอร์อื่นที่ Wally ไม่ได้เป็นเจ้าของ) Mint เตือนผ่าน `MINT1608` และสแกนทั้งสามโฟลเดอร์บน disk จากชื่อและชนิดของ entry ระดับบนสุดใน `mint packages sync`, `mint packages` และ `mint doctor` แต่ Mint ห้ามผู้ใช้รัน `wally install` เองไม่ได้
 :::
 
 ## การ declare package {#declaring-a-package}
@@ -88,28 +88,33 @@ Wally dependencies คือ `[dependencies]` (shared — มีอยู่ท�
 | `mint build` | ไฟล์ mapping | ไม่มีอะไรเกี่ยวกับ package | ไม่เคย |
 | `mint check` | ไฟล์ mapping | ไม่มีอะไร | ไม่เคย |
 | `mint lsp` | ไฟล์ mapping | ไม่มีอะไร | ไม่เคย |
-| `mint doctor` | ไฟล์ mapping (หนึ่งบรรทัด) | ไม่มีอะไร | ไม่เคย |
+| `mint doctor` | `wally.toml`, ไฟล์ mapping และโฟลเดอร์ Wally ระดับบนสุด (warnings เท่านั้น) | ไม่มีอะไร | ไม่เคย |
 | `mint setup` | ไม่มีอะไรของคุณ | ไม่มีอะไร | ไม่เคย |
-| `mint packages` | ไฟล์ mapping | ไม่มีอะไร | ไม่เคย |
-| `mint packages sync` | ไฟล์ mapping และ `wally.toml` | ไฟล์ mapping (แบบ atomic) และด้วยคำตอบ yes ของคุณกับ project ของ Rojo | **ใช่ เป็นลำดับสุดท้าย หลังจาก sync สำเร็จ** — เว้นแต่ `--check`, `--no-install` หรือ [data-loss guard](../reference/packages#the-data-loss-guard-mint-packages-sync) ปฏิเสธ |
-| `mint packages sync --check` | ไฟล์ mapping และ `wally.toml` | ไม่มีอะไร | ไม่เคย (`--check` เป็น read-only ทุกประการ) |
+| `mint packages` | `wally.toml`, ไฟล์ mapping และโฟลเดอร์ Wally ระดับบนสุด (warnings เท่านั้น) | ไม่มีอะไร | ไม่เคย |
+| `mint packages sync` | `wally.toml`, ไฟล์ mapping และโฟลเดอร์ Wally ระดับบนสุด | ไฟล์ mapping (แบบ atomic) และด้วยคำตอบ yes ของคุณกับ project ของ Rojo | **ใช่ ทุกครั้งก่อนเขียน `mint-packages.json`** — เว้นแต่ `--check`, `--no-install`, ไม่มี `wally.toml`, ไม่มี `wally` บน `PATH` หรือ [data-loss scan](../reference/packages#the-data-loss-guard-mint-packages-sync) ตอบ no |
+| `mint packages sync --check` | `wally.toml`, ไฟล์ mapping และโฟลเดอร์ Wally ระดับบนสุด | ไม่มีอะไร | ไม่เคย (`--check` เป็น read-only ทุกประการ) |
 
-เมื่อ `wally` หายไปจาก `PATH` (หรือไม่ตอบ `--version`) sync ยังทำทุกอย่างยกเว้น install และพิมพ์ notice หนึ่งบรรทัดที่ระบุชื่อ `mint setup` — เครื่องมือที่หายไปไม่เคยเป็น error สำหรับ sync
+เมื่อ `wally` หายไปจาก `PATH`, เริ่มทำงานไม่ได้ หรือจบด้วยรหัสที่ไม่ใช่ศูนย์ `mint packages sync` จะพิมพ์ warning พร้อมคำสั่ง, working directory, lookup หรือ executable ที่ใช้, `PATH` ที่ค้นหา, output ของ Wally, หมายเหตุว่าความล้มเหลวนี้ไม่ได้พิสูจน์ว่า Wally หายไปจากเครื่อง และคำแนะนำให้รัน `wally install` เอง — จากนั้นยังคงเขียน `mint-packages.json` โดยไม่เปลี่ยน exit code
 
 ## ลำดับขั้นตอนใน `mint packages sync` {#order-of-operations-in-mint-packages-sync}
 
-1. อ่าน `wally.toml` และไฟล์ mapping; พิมพ์ทุกปัญหาและหยุดที่ failure ใด ๆ;
-2. คำนวณสิ่งที่ manager ต้องการ; รายงาน dev dependencies (ไม่ map);
-3. เขียน `mint-packages.json` (แบบ atomic; การแก้ของคุณถูกเก็บไว้);
-4. เสนอให้เขียน Rojo mapping สำหรับ `Packages/` และ `ManualPackages/` (ที่ terminal เท่านั้น; gap เดียวกับที่ `mint check` รายงานเป็น MINT0602);
-5. รัน `wally install` **เป็นลำดับสุดท้าย** — หลังจาก mapping มีอยู่บน disk แล้ว — เว้นแต่ `--check`, `--no-install`, ไม่มี terminal สำหรับคำถามของ successor guard ของข้อ 4 หรือไม่มี `wally` ที่ใช้งานได้
+1. ค้นหา root ของโปรเจกต์และตรวจสอบ `mint.config`;
+2. อ่าน `wally.toml` (ถ้าไม่มี ให้ข้ามข้อ 4 ถึง 7 จัดการ manual entries ตามปกติ และระบุว่าไม่มี `wally.toml` จึงไม่มีอะไรถูกติดตั้ง);
+3. อ่าน `mint-packages.json` ที่มีอยู่โดยข้ามการตรวจ link-path ที่หายไป (`MINT1602`) — ถ้าไฟล์อ่านไม่ได้หรือไม่ถูกต้องเชิงโครงสร้าง (`MINT1601`, `MINT1603`) ให้หยุด **ก่อน** การสแกนหรือการติดตั้งใด ๆ และบอกว่า sync ไม่สามารถ merge เข้าไปได้และไม่มีอะไรถูกรันหรือเขียน;
+4. สแกน `Packages/`, `ServerPackages/` และ `DevPackages/` แบบไม่ recursive จากชื่อและชนิดของ entry ระดับบนสุดเท่านั้น: ข้าม `_Index/` โดยไม่เข้าไปอ่านข้างใน ยอมรับ `<alias>.lua` และ `<alias>.luau` แบบตรงตัวพิมพ์ใหญ่-เล็กตามตาราง `wally.toml` ของ realm นั้น ไม่เปิดอ่านไฟล์หรือเข้าไปในโฟลเดอร์ย่อย และติดป้าย entries ที่ declare เป็น `manual` ใน `mint-packages.json` (`MINT1608`);
+5. หากพบ entries ที่ไม่รู้จัก ให้พิมพ์เตือนแยกตามโฟลเดอร์ (รายการที่มีป้ายขึ้นก่อน) ระบุว่า Mint ห้ามการรัน `wally install` ด้วยมือในภายหลังไม่ได้ แนะนำ `ManualPackages/` และถาม `run wally install anyway? [y/N]` ที่ interactive terminal (ค่าเริ่มต้น **No**) หรือข้ามการติดตั้งในโหมด non-interactive;
+6. รัน `wally install` ในไดเรกทอรีของ `wally.toml` (ข้ามเมื่อใช้ `--check`, `--no-install` หรือเลือก No ในข้อ 5; เป็นเพียง warning หากล้มเหลว);
+7. ตรวจว่ามี `<alias>.lua` หรือ `<alias>.luau` สำหรับแต่ละ Wally dependency ที่ถูก map หรือไม่ (โดยไม่ดูข้างใน `_Index/` เลย) และแสดง link files ที่หายไปใน `note:` แบบไม่ทำให้ล้มเหลว;
+8. merge และเขียน `mint-packages.json` แบบ atomic (คง manual entries, การเปลี่ยนชื่อ และการแก้ `$path` ไว้);
+9. เสนอให้เขียน Rojo mapping สำหรับ `Packages/` และ `ManualPackages/` (ที่ terminal เท่านั้น; gap เดียวกับที่ `mint check` รายงานเป็น `MINT0602`);
+10. พิมพ์สรุปและจบด้วยรหัสตาม D180 (`--check` รันข้อ 1 ถึง 4 และ 7 แบบ read-only ไม่ถาม ไม่รัน `wally` ไม่เขียนไฟล์ และจบด้วยรหัส `1` เมื่อข้อมูลล้าหลัง)
 
 ::: warning
-**Mint ไม่สร้างและไม่ map `ServerPackages/` (หรือ `DevPackages/`) เลย** ถ้าโปรเจกต์ของคุณมี server dependency คุณต้องเขียน Rojo mapping สำหรับ `ServerPackages` ใน `default.project.json` ด้วยมือ `mint packages` พิมพ์ snippet แบบ read-only ที่ตรงเป๊ะ และ `mint check` ก็พิมพ์เช่นกันเมื่อมันรายงาน MINT0602 class ฝั่ง server ใช้ package ได้เมื่อ mapping มีอยู่แล้ว; class ที่อยู่ผิดฝั่งใช้ไม่ได้
+**Mint ไม่สร้างและไม่ map `ServerPackages/` (หรือ `DevPackages/`) เลย** ถ้าโปรเจกต์ของคุณมี server dependency คุณต้องเขียน Rojo mapping สำหรับ `ServerPackages` ใน `default.project.json` ด้วยมือ `mint packages` พิมพ์ snippet แบบ read-only ที่ตรงเป๊ะ และ `mint check` ก็พิมพ์เช่นกันเมื่อมันรายงาน MINT0602 ทั้งนี้ `mint packages sync` ยังคงสแกน `ServerPackages/` และ `DevPackages/` เพื่อหา entries ที่ไม่รู้จักก่อนรัน `wally install` และตรวจ link files `<alias>.lua` / `.luau` ใน `ServerPackages/` class ฝั่ง server ใช้ package ได้เมื่อ Rojo mapping มีอยู่แล้ว; class ที่อยู่ผิดฝั่งใช้ไม่ได้
 :::
 
 ::: warning
-**หลัง `mint packages sync --no-install` การรัน `mint packages sync` ธรรมดาในภายหลังจะพิมพ์ notice รูปแบบ error บอกให้คุณรัน `wally install` เอง** มันปรากฏเพราะไฟล์ mapping ตอนนี้อ้างถึง `Packages/Promise.lua` และบนโปรเจกต์ใหม่ไฟล์นั้นยังไม่มีอยู่ — sync ล้มเหลวด้วย `MINT1602` และ note ของมันบอกให้รัน `wally install` ก่อน นี่ไม่ใช่ error ของ sync และไม่ได้หมายความว่าโปรเจกต์ของคุณเสีย การรัน `wally install` ด้วยมือมีผลเหมือนกับปล่อยให้ sync รันให้ทุกประการ (พร้อมกฎการลบข้างบน); จากนั้น entries จะ resolve และ notice ก็หายไป
+**หลัง `mint packages sync --no-install` ไฟล์ `mint-packages.json` จะถูกเขียนก่อนที่ Wally จะสร้าง link files บน disk** ระหว่างการรัน `--no-install` นั้น Step 7 จะพิมพ์ `note:` แบบไม่ทำให้ล้มเหลวเพื่อแสดงรายการ link files `<alias>.lua` (หรือ `.luau`) ที่ยังไม่มีและเตือนให้รัน `wally install` จนกว่า link files เหล่านั้นจะมีอยู่ `mint build` (เมื่อมี class ที่ declare package นั้น), `mint check`, `mint lsp` และ `mint packages` จะรายงาน `MINT1602` การรัน `mint packages sync` ธรรมดาตามหลัง (หรือรัน `wally install` เอง พร้อมกฎการลบในกล่องแรกด้านบน) จะติดตั้ง link files ได้สะอาดโดยไม่ล้มเหลวด้วย `MINT1602`
 :::
 
 ดูเพิ่มเติม: [ทัวร์พร้อม Wally](../guide/packages-with-wally), [ทัวร์ package ที่ทำด้วยมือ](../guide/packages-by-hand), [ข้อมูลอ้างอิง packages](../reference/packages) และ [Rewriter's guide (Route D)](../guide/use-luau-or-packages)

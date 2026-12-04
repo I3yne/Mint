@@ -750,14 +750,80 @@ fn sync_is_non_interactive_and_never_prompts() {
     }
 }
 
+#[test]
+fn cross_platform_d204_scan_link_note_and_doctor() {
+    // Runs on both Unix and Windows CI without needing a shell fake `wally`.
+    // 1) --no-install writes mint-packages.json and emits the Step 7 link note.
+    let p1 = Project::new("xp-no-install");
+    p1.write(
+        "wally.toml",
+        "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nknit = \"sleitnick/knit@1.7.0\"\n",
+    );
+    let out1 = p1.run(&["packages", "sync", "--no-install"]);
+    let stdout1 = text(&out1.stdout);
+    assert_eq!(out1.status.code(), Some(0), "{}", text(&out1.stderr));
+    assert!(
+        stdout1.contains("note:")
+            && stdout1.contains("knit")
+            && stdout1.contains("knit.lua")
+            && stdout1.contains("Packages"),
+        "{stdout1}"
+    );
+    assert!(p1.exists("mint-packages.json"));
+
+    // 2) Step 4 scan across all 3 folders + manual label + `mint packages` + `mint doctor`.
+    let p2 = Project::new("xp-scan");
+    p2.write(
+        "wally.toml",
+        "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@2.0.1\"\n\n[dev-dependencies]\nTestEz = \"roblox/testez@0.4.1\"\n",
+    );
+    p2.write(
+        "Packages/_Index/evaera_promise@2.0.1/init.lua",
+        "return {}\n",
+    );
+    p2.write("Packages/Promise.luau", "return {}\n");
+    p2.write("DevPackages/TestEz.lua", "return {}\n");
+    p2.write("ServerPackages/HandMade.lua", "return {}\n");
+    p2.write(
+        "mint-packages.json",
+        "{\n  \"HandMade\": {\n    \"$path\": \"ServerPackages/HandMade.lua\",\n    \"source\": \"manual\"\n  }\n}\n",
+    );
+    let out2 = p2.run(&["packages", "sync"]);
+    let err2 = text(&out2.stderr);
+    assert_eq!(out2.status.code(), Some(0), "{err2}");
+    assert!(err2.contains("ServerPackages/"), "{err2}");
+    assert!(
+        err2.contains("HandMade.lua (file; not recognised as Wally output; declared as a manual package in mint-packages.json)"),
+        "{err2}"
+    );
+    assert!(!err2.contains("Promise.luau"), "{err2}");
+    assert!(!err2.contains("TestEz.lua"), "{err2}");
+
+    let list2 = p2.run(&["packages"]);
+    assert!(
+        text(&list2.stderr).contains("HandMade.lua"),
+        "{}",
+        text(&list2.stderr)
+    );
+
+    let doc2 = p2.run(&["doctor"]);
+    assert!(
+        text(&doc2.stderr).contains("HandMade.lua"),
+        "{}",
+        text(&doc2.stderr)
+    );
+}
+
 // ---------------------------------------------------------------------------
-// Round 13 item C: `mint packages sync` runs `wally install` LAST (D196).
-// The fixtures here create a fake `wally` in a private directory and put
-// exactly that directory on PATH — the tests never see a real wally and
-// never touch the network. Unix-only (the fake is a shell script).
+// D204 (superseding the D196 order and extending D197):
+// `mint packages sync` scans Wally-managed folders (`Packages`,
+// `ServerPackages`, `DevPackages`) and runs `wally install` BEFORE writing
+// `mint-packages.json`. Fake `wally` lives in a private temp directory on PATH
+// and never touches the network.
 #[cfg(unix)]
 mod wally_install {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn mint_with_env(args: &[&str], cwd: &Path, envs: &[(&str, &str)]) -> Output {
         let mut command = Command::new(env!("CARGO_BIN_EXE_mint"));
@@ -768,16 +834,48 @@ mod wally_install {
         command.output().expect("run mint")
     }
 
+    /// Fake `wally` that records at the exact moment `wally install` is invoked:
+    /// - whether `mint-packages.json` exists (`mapping-existed: yes|no`),
+    /// - if it exists, copies its exact bytes to `$WALLY_SEEN_MAPPING`,
+    /// - optionally cleans `Packages`/`ServerPackages`/`DevPackages` (`WALLY_CLEAN=1`),
+    /// - optionally creates space-separated relative files (`WALLY_CREATE_LINKS`),
+    /// - echoes stdout/stderr lines and exits `${WALLY_EXIT:-0}`.
     fn fake_wally(root: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let bin = root.join("fake-bin");
         fs::create_dir_all(&bin).expect("fake bin dir");
         let script = bin.join("wally");
-        fs::write(
-            &script,
-            "#!/bin/sh\n             if [ \"$1\" = \"--version\" ]; then echo 'wally 0.3.2'; exit 0; fi\n             if [ \"$1\" = \"install\" ]; then\n             \techo \"fake-wally install ran in $PWD\" >> \"$WALLY_MARKER\"\n             \tif [ -f mint-packages.json ]; then echo 'mapping-existed: yes' >> \"$WALLY_MARKER\"; else echo 'mapping-existed: no' >> \"$WALLY_MARKER\"; fi\n             \techo 'Installing 1 packages (fake)'\n             \techo 'fake-wally stderr line' >&2\n             \texit \"${WALLY_EXIT:-0}\"\n             fi\n             exit 2\n",
-        )
-        .expect("fake wally");
+        let body = r#"#!/bin/sh
+export PATH="$PATH:/usr/bin:/bin"
+if [ "$1" = "--version" ]; then
+    echo 'wally 0.3.2'
+    exit 0
+fi
+if [ "$1" = "install" ]; then
+    echo "fake-wally install ran in $PWD" >> "$WALLY_MARKER"
+    if [ -f mint-packages.json ]; then
+        echo "mapping-existed: yes" >> "$WALLY_MARKER"
+        if [ -n "$WALLY_SEEN_MAPPING" ]; then
+            cp mint-packages.json "$WALLY_SEEN_MAPPING"
+        fi
+    else
+        echo "mapping-existed: no" >> "$WALLY_MARKER"
+    fi
+    if [ "${WALLY_CLEAN:-0}" = "1" ]; then
+        rm -rf Packages ServerPackages DevPackages
+    fi
+    if [ -n "$WALLY_CREATE_LINKS" ]; then
+        for rel in $WALLY_CREATE_LINKS; do
+            mkdir -p "$(dirname "$rel")"
+            printf 'return require("fake-link")\n' > "$rel"
+        done
+    fi
+    echo 'Installing 1 packages (fake)'
+    echo 'fake-wally stderr line' >&2
+    exit "${WALLY_EXIT:-0}"
+fi
+exit 2
+"#;
+        fs::write(&script, body).expect("fake wally");
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod fake wally");
         bin
     }
@@ -787,8 +885,20 @@ mod wally_install {
     }
 
     #[test]
-    fn sync_runs_wally_install_last_and_the_mapping_already_exists() {
-        let project = Project::new("install-last").wally(PROMISE_DEP, "", "");
+    fn test_a_owner_repro_new_dependency_runs_install_before_writing_mapping() {
+        // Owner's reproduction: fresh project, new ordinary dependency (knit) in
+        // wally.toml, NO Packages folder on disk, fake wally creates
+        // Packages/knit.lua. Install must run FIRST (when mint-packages.json
+        // does not exist yet), then mint-packages.json is written, with no
+        // MINT1602 error and exit 0.
+        let project = Project::new("owner-repro-knit");
+        project.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nknit = \"sleitnick/knit@1.7.0\"\n",
+        );
+        assert!(!project.exists("Packages"));
+        assert!(!project.exists("mint-packages.json"));
+
         let fake = fake_wally(project.dir.path());
         let marker = marker(&project);
         let output = mint_with_env(
@@ -797,267 +907,956 @@ mod wally_install {
             &[
                 ("PATH", fake.to_str().expect("utf8 fake bin")),
                 ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+                ("WALLY_CREATE_LINKS", "Packages/knit.lua"),
+            ],
+        );
+        let stdout = text(&output.stdout);
+        let stderr = text(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "stdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(!stderr.contains("MINT1602"), "stderr:\n{stderr}");
+        assert!(!stdout.contains("MINT1602"), "stdout:\n{stdout}");
+        assert!(
+            !stderr.contains("could not be re-read"),
+            "stderr:\n{stderr}"
+        );
+
+        let log = text(&fs::read(&marker).unwrap_or_default());
+        assert!(
+            log.contains("fake-wally install ran in"),
+            "wally install must run; log:\n{log}\nstderr:\n{stderr}"
+        );
+        assert!(
+            log.contains("mapping-existed: no"),
+            "wally install must run BEFORE mint-packages.json is written: {log}"
+        );
+        assert!(project.exists("Packages/knit.lua"));
+        let mapping = project.read("mint-packages.json");
+        assert!(mapping.contains("\"knit\""), "{mapping}");
+        assert!(
+            mapping.contains("\"$path\": \"Packages/knit.lua\""),
+            "{mapping}"
+        );
+        assert!(stdout.contains("Installing 1 packages (fake)"), "{stdout}");
+        assert!(stderr.contains("fake-wally stderr line"), "{stderr}");
+    }
+
+    #[test]
+    fn test_b_link_file_already_present_still_runs_install_before_writing_mapping() {
+        let project = Project::new("install-every-time").wally(PROMISE_DEP, "", "");
+        // Pre-populate mint-packages.json with Promise only, then add knit to
+        // wally.toml AND pre-create Packages/knit.lua so all link files exist
+        // before sync runs.
+        project.write(
+            "mint-packages.json",
+            "{\n  \"Promise\": {\n    \"$path\": \"Packages/Promise.lua\",\n    \"from\": \"Promise\",\n    \"realm\": \"shared\",\n    \"source\": \"wally\"\n  }\n}\n",
+        );
+        let before_bytes = project.read("mint-packages.json");
+        project.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@2.0.1\"\nknit = \"sleitnick/knit@1.7.0\"\n",
+        );
+        project.write("Packages/knit.lua", "return require(\"link\")\n");
+
+        let fake = fake_wally(project.dir.path());
+        let marker = marker(&project);
+        let seen_mapping = project.dir.path().join("seen-mapping.json");
+        let output = mint_with_env(
+            &["packages", "sync"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8")),
+                ("WALLY_SEEN_MAPPING", seen_mapping.to_str().expect("utf8")),
             ],
         );
         assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
         let log = text(&fs::read(&marker).unwrap_or_default());
-        assert!(
-            log.contains("fake-wally install ran in"),
-            "the install must run: {log}"
+        assert!(log.contains("mapping-existed: yes"), "{log}");
+        assert_eq!(
+            fs::read_to_string(&seen_mapping).expect("seen mapping"),
+            before_bytes,
+            "at the moment wally install ran, mint-packages.json still held its pre-sync bytes"
         );
-        assert!(
-            log.contains("mapping-existed: yes"),
-            "mint-packages.json must exist before `wally install` runs (LAST): {log}"
+        let after_bytes = project.read("mint-packages.json");
+        assert!(after_bytes.contains("\"knit\""), "{after_bytes}");
+        assert_ne!(after_bytes, before_bytes);
+
+        // Second run with nothing behind and link files present: install STILL runs.
+        let _ = fs::remove_file(&marker);
+        let output2 = mint_with_env(
+            &["packages", "sync"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8")),
+            ],
         );
-        assert!(
-            log.contains(project.dir.path().to_str().expect("utf8 project")),
-            "the install must run in the project: {log}"
-        );
-        let stdout = text(&output.stdout);
-        assert!(stdout.contains("mint-packages.json written"), "{stdout}");
-        assert!(stdout.contains("Installing 1 packages (fake)"), "{stdout}");
-        // stdin is not inherited; the live stderr line streams through.
-        assert!(text(&output.stderr).contains("fake-wally stderr line"));
+        assert_eq!(output2.status.code(), Some(0), "{}", text(&output2.stderr));
+        assert!(marker.exists(), "wally install must still run every time");
     }
 
     #[test]
-    fn a_failing_install_is_a_warning_with_the_full_output_and_exit_0() {
-        let project = Project::new("install-fails").wally(PROMISE_DEP, "", "");
+    fn test_c_missing_or_misnamed_link_after_install_notes_without_failing_and_build_reports_mint1602()
+     {
+        let project = Project::new("missing-after-install");
+        project.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nknit = \"sleitnick/knit@1.7.0\"\n",
+        );
+        project.write(
+            "src/UseKnit.mint",
+            "--!strict\nclassName UseKnit\npackage knit\n",
+        );
         let fake = fake_wally(project.dir.path());
         let marker = marker(&project);
+        // Fake wally creates a differently-named file so Packages/knit.lua is missing.
         let output = mint_with_env(
             &["packages", "sync"],
             project.dir.path(),
             &[
-                ("PATH", fake.to_str().expect("utf8 fake bin")),
-                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
-                ("WALLY_EXIT", "3"),
+                ("PATH", fake.to_str().expect("utf8")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8")),
+                ("WALLY_CREATE_LINKS", "Packages/other_name.lua"),
             ],
         );
+        let stdout = text(&output.stdout);
+        let stderr = text(&output.stderr);
         assert_eq!(
             output.status.code(),
             Some(0),
-            "a failing install must not change the exit code: {}",
-            text(&output.stderr)
+            "stdout:\n{stdout}\nstderr:\n{stderr}"
         );
-        let stderr = text(&output.stderr);
-        assert!(stderr.contains("warning"), "{stderr}");
-        assert!(stderr.contains("exit code 3"), "{stderr}");
-        // The full detail list: every line the install printed is replayed.
-        assert!(stderr.contains("Installing 1 packages (fake)"), "{stderr}");
-        assert!(stderr.contains("fake-wally stderr line"), "{stderr}");
-        // The sync itself still wrote the mapping.
+        assert!(
+            stdout.contains("note:")
+                && stdout.contains("knit")
+                && stdout.contains("knit.lua")
+                && stdout.contains("Packages"),
+            "expected link-file note in stdout:\n{stdout}"
+        );
         assert!(project.exists("mint-packages.json"));
-        let stdout = text(&output.stdout);
-        assert!(stdout.contains("mint-packages.json written"), "{stdout}");
-    }
 
-    #[test]
-    fn check_never_runs_the_install() {
-        let project = Project::new("install-check").wally(PROMISE_DEP, "", "");
-        let fake = fake_wally(project.dir.path());
-        let marker = marker(&project);
-        let output = mint_with_env(
-            &["packages", "sync", "--check"],
+        // `mint packages` and `mint build` (and `mint check`) still report MINT1602.
+        let list_out = project.run(&["packages"]);
+        assert_eq!(list_out.status.code(), Some(1));
+        assert!(
+            text(&list_out.stderr).contains("MINT1602"),
+            "{}",
+            text(&list_out.stderr)
+        );
+
+        let build_out = project.run(&["build"]);
+        assert_eq!(build_out.status.code(), Some(1));
+        assert!(
+            text(&build_out.stderr).contains("MINT1602"),
+            "{}",
+            text(&build_out.stderr)
+        );
+
+        // Recognised `.luau` link file also satisfies Step 7 without a missing-link note.
+        let _ = fs::remove_file(project.dir.path().join("Packages/other_name.lua"));
+        project.write("Packages/knit.luau", "return {}\n");
+        let output_luau = mint_with_env(
+            &["packages", "sync"],
             project.dir.path(),
             &[
-                ("PATH", fake.to_str().expect("utf8 fake bin")),
-                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+                ("PATH", fake.to_str().expect("utf8")),
+                ("WALLY_MARKER", marker.to_str().expect("utf8")),
             ],
         );
-        // Behind (no mapping file yet): findings exit, and no install ran.
-        assert_eq!(output.status.code(), Some(1), "{}", text(&output.stdout));
-        assert!(!marker.exists(), "--check must not run `wally install`");
+        assert_eq!(
+            output_luau.status.code(),
+            Some(0),
+            "{}",
+            text(&output_luau.stderr)
+        );
+        assert!(
+            !text(&output_luau.stdout).contains("not found on disk"),
+            "Packages/knit.luau must satisfy the link-file check:\n{}",
+            text(&output_luau.stdout)
+        );
     }
 
     #[test]
-    fn no_install_flag_skips_the_install() {
-        let project = Project::new("install-off").wally(PROMISE_DEP, "", "");
-        let fake = fake_wally(project.dir.path());
-        let marker = marker(&project);
-        let output = mint_with_env(
+    fn test_d_no_install_check_missing_wally_and_failing_wally() {
+        // 1) --no-install on fresh project: nothing runs, mapping written, note printed;
+        //    later plain sync runs install and succeeds without MINT1602.
+        let p_no_install = Project::new("d-no-install");
+        p_no_install.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@2.0.1\"\n",
+        );
+        let fake = fake_wally(p_no_install.dir.path());
+        let m1 = marker(&p_no_install);
+        let out1 = mint_with_env(
             &["packages", "sync", "--no-install"],
-            project.dir.path(),
+            p_no_install.dir.path(),
             &[
-                ("PATH", fake.to_str().expect("utf8 fake bin")),
-                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+                ("PATH", fake.to_str().expect("utf8")),
+                ("WALLY_MARKER", m1.to_str().expect("utf8")),
+                ("WALLY_CREATE_LINKS", "Packages/Promise.lua"),
             ],
         );
-        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-        assert!(!marker.exists(), "--no-install must skip `wally install`");
-        assert!(project.exists("mint-packages.json"));
-    }
-
-    fn dangerous_manual_mapping(alias: &str, path: &str) -> String {
-        format!(
-            "{{\n  \"{alias}\": {{\n    \"$path\": \"{path}\",\n    \"source\": \"manual\"\n  }}\n}}\n"
-        )
-    }
-
-    fn project_with_manual_in(folder: &str) -> Project {
-        // A Wally manifest with no dependencies (so the sync itself is a
-        // no-op, not that it matters here) and a hand-made package inside a
-        // folder `wally install` deletes and recreates — the owner's case
-        // from the Round 13 verification (MINT1608).
-        let project = Project::new("guard").wally("", "", "");
-        project.write(&format!("{folder}/Hand-made.lua"), "return nil\n");
-        project.write(
-            "mint-packages.json",
-            &dangerous_manual_mapping("HandMade", &format!("{folder}/Hand-made.lua")),
+        assert_eq!(out1.status.code(), Some(0), "{}", text(&out1.stderr));
+        assert!(!m1.exists(), "--no-install must not run wally");
+        assert!(p_no_install.exists("mint-packages.json"));
+        let stdout1 = text(&out1.stdout);
+        assert!(
+            stdout1.contains("note:")
+                && stdout1.contains("Promise")
+                && stdout1.contains("Promise.lua")
+                && stdout1.contains("Packages")
+                && stdout1.contains("wally install"),
+            "stdout1:\n{stdout1}"
         );
-        project
+        // Follow-up plain sync installs cleanly without failing on MINT1602.
+        let out_followup = mint_with_env(
+            &["packages", "sync"],
+            p_no_install.dir.path(),
+            &[
+                ("PATH", fake.to_str().expect("utf8")),
+                ("WALLY_MARKER", m1.to_str().expect("utf8")),
+                ("WALLY_CREATE_LINKS", "Packages/Promise.lua"),
+            ],
+        );
+        assert_eq!(
+            out_followup.status.code(),
+            Some(0),
+            "{}",
+            text(&out_followup.stderr)
+        );
+        assert!(
+            m1.exists(),
+            "plain sync after --no-install must run wally install"
+        );
+        assert!(!text(&out_followup.stderr).contains("MINT1602"));
+
+        // 2) --check (and --check --no-install): nothing written, nothing run, no prompt.
+        let p_check = Project::new("d-check");
+        p_check.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@2.0.1\"\n",
+        );
+        p_check.write("Packages/HandMade.lua", "return 1\n");
+        let fake_c = fake_wally(p_check.dir.path());
+        let mc = marker(&p_check);
+        for args in [
+            &["packages", "sync", "--check"][..],
+            &["packages", "sync", "--check", "--no-install"][..],
+        ] {
+            let out_c = mint_with_env(
+                args,
+                p_check.dir.path(),
+                &[
+                    ("PATH", fake_c.to_str().expect("utf8")),
+                    ("WALLY_MARKER", mc.to_str().expect("utf8")),
+                ],
+            );
+            assert_eq!(
+                out_c.status.code(),
+                Some(1),
+                "{args:?}: {}",
+                text(&out_c.stdout)
+            );
+            assert!(!mc.exists(), "--check must not run wally install");
+            assert!(
+                !p_check.exists("mint-packages.json"),
+                "--check must write nothing"
+            );
+            assert!(
+                !text(&out_c.stderr).contains("[y/N]"),
+                "--check must never prompt"
+            );
+        }
+
+        // 3) wally not on PATH: warning with D196 details, mapping written, link note, exit 0.
+        let p_missing = Project::new("d-missing-wally");
+        p_missing.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@2.0.1\"\n",
+        );
+        let empty_bin = p_missing.dir.path().join("empty-bin");
+        fs::create_dir_all(&empty_bin).expect("empty bin");
+        let out_m = mint_with_env(
+            &["packages", "sync"],
+            p_missing.dir.path(),
+            &[("PATH", empty_bin.to_str().expect("utf8"))],
+        );
+        let stdout_m = text(&out_m.stdout);
+        let stderr_m = text(&out_m.stderr);
+        assert_eq!(out_m.status.code(), Some(0), "stderr:\n{stderr_m}");
+        assert!(stderr_m.contains("warning:"), "stderr:\n{stderr_m}");
+        assert!(stderr_m.contains("wally install"), "stderr:\n{stderr_m}");
+        assert!(
+            stderr_m.contains(empty_bin.to_str().expect("utf8")),
+            "warning must name the PATH searched:\n{stderr_m}"
+        );
+        assert!(
+            stderr_m.contains("does not prove"),
+            "warning must state this does not prove Wally is missing:\n{stderr_m}"
+        );
+        assert!(
+            stderr_m.contains("yourself"),
+            "warning must say to run wally install yourself:\n{stderr_m}"
+        );
+        assert!(p_missing.exists("mint-packages.json"));
+        assert!(
+            stdout_m.contains("note:") && stdout_m.contains("Promise.lua"),
+            "stdout:\n{stdout_m}"
+        );
+
+        // 4) wally install exits non-zero: warning with Wally's output, mapping written, exit 0.
+        let p_fail = Project::new("d-failing-wally");
+        p_fail.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@2.0.1\"\n",
+        );
+        let fake_f = fake_wally(p_fail.dir.path());
+        let mf = marker(&p_fail);
+        let out_f = mint_with_env(
+            &["packages", "sync"],
+            p_fail.dir.path(),
+            &[
+                ("PATH", fake_f.to_str().expect("utf8")),
+                ("WALLY_MARKER", mf.to_str().expect("utf8")),
+                ("WALLY_EXIT", "3"),
+            ],
+        );
+        let stderr_f = text(&out_f.stderr);
+        assert_eq!(out_f.status.code(), Some(0), "stderr:\n{stderr_f}");
+        assert!(stderr_f.contains("warning:"), "{stderr_f}");
+        assert!(stderr_f.contains("exit code 3"), "{stderr_f}");
+        assert!(
+            stderr_f.contains("Installing 1 packages (fake)"),
+            "{stderr_f}"
+        );
+        assert!(stderr_f.contains("fake-wally stderr line"), "{stderr_f}");
+        assert!(stderr_f.contains("yourself"), "{stderr_f}");
+        assert!(p_fail.exists("mint-packages.json"));
     }
 
     #[test]
-    fn guard_skips_the_install_for_all_three_folders() {
-        for folder in ["Packages", "ServerPackages", "DevPackages"] {
-            let project = project_with_manual_in(folder);
+    fn test_e_scan_cases_across_all_three_folders() {
+        let manifest = "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nSharedA = \"a/a@1.0.0\"\nSharedB = \"b/b@1.0.0\"\n\n[server-dependencies]\nServerA = \"a/sa@1.0.0\"\nServerB = \"b/sb@1.0.0\"\n\n[dev-dependencies]\nDevA = \"a/da@1.0.0\"\nDevB = \"b/db@1.0.0\"\n";
+
+        // (1) No folders on disk -> no finding, no prompt, install runs.
+        {
+            let project = Project::new("e1-no-folders");
+            project.write("wally.toml", manifest);
             let fake = fake_wally(project.dir.path());
-            let marker = marker(&project);
-            let output = mint_with_env(
+            let m = marker(&project);
+            let out = mint_with_env(
                 &["packages", "sync"],
                 project.dir.path(),
                 &[
-                    ("PATH", fake.to_str().expect("utf8 fake bin")),
-                    ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+                    ("PATH", fake.to_str().unwrap()),
+                    ("WALLY_MARKER", m.to_str().unwrap()),
                 ],
             );
-            let stderr = text(&output.stderr);
-            assert_eq!(output.status.code(), Some(0), "{folder}: {stderr}");
+            assert_eq!(out.status.code(), Some(0));
+            assert!(m.exists(), "install must run when no folders exist");
+            assert!(!text(&out.stderr).contains("not recognised"));
+        }
+
+        // (2) Only `_Index` and recognised `.lua` and `.luau` link files in all 3 folders -> no finding.
+        {
+            let project = Project::new("e2-recognised-only");
+            project.write("wally.toml", manifest);
+            for (folder, a, b) in [
+                ("Packages", "SharedA", "SharedB"),
+                ("ServerPackages", "ServerA", "ServerB"),
+                ("DevPackages", "DevA", "DevB"),
+            ] {
+                project.write(
+                    &format!("{folder}/_Index/pkg@1.0.0/init.lua"),
+                    "return {}\n",
+                );
+                project.write(&format!("{folder}/{a}.lua"), "return {}\n");
+                project.write(&format!("{folder}/{b}.luau"), "return {}\n");
+            }
+            let fake = fake_wally(project.dir.path());
+            let m = marker(&project);
+            let out = mint_with_env(
+                &["packages", "sync"],
+                project.dir.path(),
+                &[
+                    ("PATH", fake.to_str().unwrap()),
+                    ("WALLY_MARKER", m.to_str().unwrap()),
+                ],
+            );
+            let stderr = text(&out.stderr);
+            assert_eq!(out.status.code(), Some(0), "{stderr}");
             assert!(
-                !marker.exists(),
-                "{folder}: `wally install` must not run non-interactively: {stderr}"
+                m.exists(),
+                "install must run when only _Index and recognised links exist: {stderr}"
+            );
+            assert!(!stderr.contains("not recognised"), "{stderr}");
+        }
+
+        // (3) Hand-made .lua, hand-made .luau, other extension, and folder — each separately in each of the 3 folders.
+        for folder in ["Packages", "ServerPackages", "DevPackages"] {
+            for (entry_name, is_dir, expected_kind) in [
+                ("HandMade.lua", false, "file"),
+                ("HandMade.luau", false, "file"),
+                ("notes.txt", false, "file"),
+                ("MySubPkg", true, "folder"),
+            ] {
+                let project = Project::new(&format!("e3-{folder}-{entry_name}"));
+                project.write("wally.toml", manifest);
+                if is_dir {
+                    project.write(&format!("{folder}/{entry_name}/inside.luau"), "return {}\n");
+                } else {
+                    project.write(&format!("{folder}/{entry_name}"), "return {}\n");
+                }
+                let fake = fake_wally(project.dir.path());
+                let m = marker(&project);
+                let out = mint_with_env(
+                    &["packages", "sync"],
+                    project.dir.path(),
+                    &[
+                        ("PATH", fake.to_str().unwrap()),
+                        ("WALLY_MARKER", m.to_str().unwrap()),
+                    ],
+                );
+                let stderr = text(&out.stderr);
+                assert_eq!(
+                    out.status.code(),
+                    Some(0),
+                    "{folder}/{entry_name}: {stderr}"
+                );
+                assert!(
+                    !m.exists(),
+                    "{folder}/{entry_name}: install must be skipped"
+                );
+                assert!(stderr.contains(folder), "{stderr}");
+                assert!(stderr.contains(entry_name), "{stderr}");
+                assert!(stderr.contains(expected_kind), "{stderr}");
+            }
+        }
+
+        // (4) .lua file whose alias is not in wally.toml: listed with removed-dependency wording.
+        // (5) Same name with different letter case (`shareda.lua` vs `SharedA`, `_index` vs `_Index`): listed.
+        for folder in ["Packages", "ServerPackages", "DevPackages"] {
+            let wrong_case = match folder {
+                "Packages" => "shareda.lua",
+                "ServerPackages" => "servera.lua",
+                _ => "deva.lua",
+            };
+            let project = Project::new(&format!("e4-e5-{folder}"));
+            project.write("wally.toml", manifest);
+            project.write(&format!("{folder}/OldRemoved.lua"), "return {}\n");
+            project.write(&format!("{folder}/{wrong_case}"), "return {}\n");
+            project.write(&format!("{folder}/_index/foo.lua"), "return {}\n");
+            let fake = fake_wally(project.dir.path());
+            let m = marker(&project);
+            let out = mint_with_env(
+                &["packages", "sync"],
+                project.dir.path(),
+                &[
+                    ("PATH", fake.to_str().unwrap()),
+                    ("WALLY_MARKER", m.to_str().unwrap()),
+                ],
+            );
+            let stderr = text(&out.stderr);
+            assert!(!m.exists());
+            assert!(stderr.contains("OldRemoved.lua"), "{stderr}");
+            assert!(stderr.contains(wrong_case), "{stderr}");
+            assert!(stderr.contains("_index"), "{stderr}");
+            assert!(
+                stderr.contains("removed from wally.toml"),
+                "must mention removed-dependency possibility:\n{stderr}"
+            );
+        }
+
+        // (6) Contents of `_Index` never read: chmod 000 on Unix neither fails nor reports `_Index`.
+        for folder in ["Packages", "ServerPackages", "DevPackages"] {
+            let project = Project::new(&format!("e6-unreadable-index-{folder}"));
+            project.write("wally.toml", manifest);
+            let idx = project.dir.path().join(folder).join("_Index");
+            fs::create_dir_all(idx.join("secret")).unwrap();
+            fs::write(idx.join("secret/hidden.lua"), "return {}\n").unwrap();
+            fs::set_permissions(&idx, fs::Permissions::from_mode(0o000)).unwrap();
+
+            let fake = fake_wally(project.dir.path());
+            let m = marker(&project);
+            let out = mint_with_env(
+                &["packages", "sync"],
+                project.dir.path(),
+                &[
+                    ("PATH", fake.to_str().unwrap()),
+                    ("WALLY_MARKER", m.to_str().unwrap()),
+                ],
+            );
+            // Restore permissions so Temp::drop can clean up.
+            fs::set_permissions(&idx, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let stderr = text(&out.stderr);
+            assert_eq!(out.status.code(), Some(0), "{stderr}");
+            assert!(
+                m.exists(),
+                "unreadable _Index must not block install: {stderr}"
+            );
+            assert!(!stderr.contains("_Index"), "{stderr}");
+        }
+
+        // (7) Subfolders are listed by name and never entered (even if chmod 000).
+        {
+            let project = Project::new("e7-subfolder-never-entered");
+            project.write("wally.toml", manifest);
+            let sub = project.dir.path().join("Packages/OpaqueFolder");
+            fs::create_dir_all(&sub).unwrap();
+            fs::write(sub.join("DoNotListMe.lua"), "return {}\n").unwrap();
+            fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
+
+            let fake = fake_wally(project.dir.path());
+            let m = marker(&project);
+            let out = mint_with_env(
+                &["packages", "sync"],
+                project.dir.path(),
+                &[
+                    ("PATH", fake.to_str().unwrap()),
+                    ("WALLY_MARKER", m.to_str().unwrap()),
+                ],
+            );
+            fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let stderr = text(&out.stderr);
+            assert_eq!(out.status.code(), Some(0), "{stderr}");
+            assert!(!m.exists());
+            assert!(
+                stderr.contains("OpaqueFolder") && stderr.contains("folder"),
+                "{stderr}"
             );
             assert!(
-                stderr.contains("manual package inside a folder"),
-                "{folder}: {stderr}"
+                !stderr.contains("DoNotListMe"),
+                "must never enter subfolder:\n{stderr}"
             );
-            assert!(stderr.contains(folder), "{folder}: {stderr}");
+        }
+
+        // (8) Manual entry in mint-packages.json gets "declared as a manual package in mint-packages.json"
+        //     and sorts before unlabelled entries; same file without an entry is still listed.
+        {
+            let project = Project::new("e8-manual-label");
+            project.write("wally.toml", manifest);
+            project.write("Packages/AlphaUnlabelled.lua", "return 1\n");
+            project.write("Packages/ZetaManual.lua", "return 2\n");
+            project.write(
+                "mint-packages.json",
+                "{\n  \"Zeta\": {\n    \"$path\": \"Packages/ZetaManual.lua\",\n    \"source\": \"manual\"\n  }\n}\n",
+            );
+            let fake = fake_wally(project.dir.path());
+            let m = marker(&project);
+            let out = mint_with_env(
+                &["packages", "sync"],
+                project.dir.path(),
+                &[
+                    ("PATH", fake.to_str().unwrap()),
+                    ("WALLY_MARKER", m.to_str().unwrap()),
+                ],
+            );
+            let stderr = text(&out.stderr);
+            assert!(!m.exists());
             assert!(
-                stderr.contains("deletes and recreates"),
-                "{folder}: {stderr}"
+                stderr.contains("declared as a manual package in mint-packages.json"),
+                "{stderr}"
             );
-            assert!(stderr.contains("was not run"), "{folder}: {stderr}");
-            assert!(stderr.contains("ManualPackages"), "{folder}: {stderr}");
+            assert!(stderr.contains("AlphaUnlabelled.lua"), "{stderr}");
+            let pos_labelled = stderr.find("ZetaManual.lua").expect("labelled present");
+            let pos_unlabelled = stderr
+                .find("AlphaUnlabelled.lua")
+                .expect("unlabelled present");
             assert!(
-                stderr.contains("cannot prevent a later manual `wally install`"),
-                "{folder}: {stderr}"
+                pos_labelled < pos_unlabelled,
+                "labelled entries must appear before unlabelled ones:\n{stderr}"
             );
-            // The sync itself still ran and the mapping file is untouched.
-            assert!(project.exists("mint-packages.json"));
         }
     }
 
     #[test]
-    fn guard_does_not_fire_for_wally_source_entries() {
-        // A wally-source entry inside Packages/ is exactly what sync itself
-        // writes; the guard must not touch it.
-        let project = Project::new("guard-wally-source").wally(PROMISE_DEP, "", "");
-        let fake = fake_wally(project.dir.path());
-        let marker = marker(&project);
-        let output = mint_with_env(
-            &["packages", "sync"],
-            project.dir.path(),
-            &[
-                ("PATH", fake.to_str().expect("utf8 fake bin")),
-                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
-            ],
-        );
-        let stderr = text(&output.stderr);
-        assert_eq!(output.status.code(), Some(0), "{stderr}");
-        assert!(marker.exists(), "the install must still run: {stderr}");
-        assert!(!stderr.contains("was not run"), "{stderr}");
-    }
-
-    #[test]
-    fn guard_does_not_fire_for_a_manual_entry_in_manual_packages() {
-        let project = Project::new("guard-manual-packages").wally("", "", "");
-        project.write("ManualPackages/Hand-made.lua", "return nil\n");
+    fn test_f_non_terminal_and_interactive_pty_prompt_preserve_or_install_as_answered() {
+        let project = Project::new("f-file-survives");
         project.write(
-            "mint-packages.json",
-            &dangerous_manual_mapping("HandMade", "ManualPackages/Hand-made.lua"),
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@2.0.1\"\n",
         );
+        let precious = b"-- hand-made precious module bytes 0123456789\nreturn { ok = true }\n";
+        fs::create_dir_all(project.dir.path().join("Packages")).unwrap();
+        fs::write(project.dir.path().join("Packages/Precious.luau"), precious).unwrap();
+
         let fake = fake_wally(project.dir.path());
-        let marker = marker(&project);
-        let output = mint_with_env(
+        let m = marker(&project);
+        // WALLY_CLEAN=1 makes fake wally `rm -rf Packages` if invoked!
+        let out = mint_with_env(
             &["packages", "sync"],
             project.dir.path(),
             &[
-                ("PATH", fake.to_str().expect("utf8 fake bin")),
-                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+                ("PATH", fake.to_str().unwrap()),
+                ("WALLY_MARKER", m.to_str().unwrap()),
+                ("WALLY_CLEAN", "1"),
+                ("WALLY_CREATE_LINKS", "Packages/Promise.lua"),
             ],
         );
-        let stderr = text(&output.stderr);
-        assert_eq!(output.status.code(), Some(0), "{stderr}");
-        assert!(marker.exists(), "the install must still run: {stderr}");
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        assert!(!m.exists(), "destructive wally install must not run");
+        assert_eq!(
+            fs::read(project.dir.path().join("Packages/Precious.luau")).expect("file survived"),
+            precious,
+            "hand-placed file bytes must survive untouched"
+        );
+        assert!(
+            stderr.contains("cannot prevent a later manual `wally install`"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("ManualPackages"), "{stderr}");
+
+        // End-to-end interactive PTY verification via python3 when available:
+        // Enter (default No) and `n` keep Precious.luau intact; `y` runs install.
+        let python = Path::new("/usr/bin/python3");
+        if python.is_file() {
+            let run_in_pty = |reply: &str| -> String {
+                let py_script = r#"
+import os, pty, select, subprocess, sys
+cwd, mint_bin, fake_path, marker_path, reply = sys.argv[1:6]
+master, slave = pty.openpty()
+env = os.environ.copy()
+env["PATH"] = fake_path
+env["WALLY_MARKER"] = marker_path
+env["WALLY_CLEAN"] = "1"
+env["WALLY_CREATE_LINKS"] = "Packages/Promise.lua"
+env["NO_COLOR"] = "1"
+proc = subprocess.Popen([mint_bin, "packages", "sync"], cwd=cwd, stdin=slave, stdout=slave, stderr=slave, env=env, close_fds=True)
+os.close(slave)
+buf = b""
+sent = False
+while True:
+    r, _, _ = select.select([master], [], [], 0.2)
+    if r:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        buf += chunk
+        if (not sent) and b"run wally install anyway? [y/N]:" in buf:
+            os.write(master, (reply + "\n").encode())
+            sent = True
+    elif proc.poll() is not None:
+        break
+proc.wait(timeout=5)
+os.close(master)
+sys.stdout.write(f"EXIT={proc.returncode}\n" + buf.decode("utf-8", "replace"))
+"#;
+                let out = Command::new(python)
+                    .arg("-c")
+                    .arg(py_script)
+                    .arg(project.dir.path())
+                    .arg(env!("CARGO_BIN_EXE_mint"))
+                    .arg(&fake)
+                    .arg(&m)
+                    .arg(reply)
+                    .output()
+                    .expect("run python pty");
+                text(&out.stdout)
+            };
+
+            // 1) Enter (default No): file bytes survive, install skipped.
+            let pty_enter = run_in_pty("");
+            assert!(pty_enter.contains("EXIT=0"), "{pty_enter}");
+            assert!(
+                pty_enter.contains("run wally install anyway? [y/N]:"),
+                "{pty_enter}"
+            );
+            assert!(!m.exists(), "Enter must default to No: {pty_enter}");
+            assert_eq!(
+                fs::read(project.dir.path().join("Packages/Precious.luau")).unwrap(),
+                precious
+            );
+
+            // 2) Explicit `n`: file bytes survive, install skipped.
+            let pty_n = run_in_pty("n");
+            assert!(pty_n.contains("EXIT=0"), "{pty_n}");
+            assert!(!m.exists(), "`n` must skip install: {pty_n}");
+            assert_eq!(
+                fs::read(project.dir.path().join("Packages/Precious.luau")).unwrap(),
+                precious
+            );
+
+            // 3) Explicit `y`: user confirms -> wally install runs!
+            let pty_y = run_in_pty("y");
+            assert!(pty_y.contains("EXIT=0"), "{pty_y}");
+            assert!(m.exists(), "`y` must run wally install: {pty_y}");
+            assert!(project.exists("Packages/Promise.lua"));
+        }
     }
 
     #[test]
-    fn no_install_flag_wins_over_the_guard() {
-        // `--no-install` behaviour is unchanged: the flag is honoured before
-        // the guard is ever consulted, and the mapping is still written.
-        let project = project_with_manual_in("Packages");
+    fn test_g_no_wally_toml_and_empty_wally_toml() {
+        // 1) No wally.toml: no scan, no install, no prompt; says no wally.toml so nothing was installed.
+        let p_none = Project::new("g-no-wally-toml");
+        p_none.write("Packages/Untouched.lua", "return 1\n");
+        p_none.write("lib/Greeter.luau", "return {}\n");
+        p_none.write(
+            "mint-packages.json",
+            "{\n  \"Greeter\": {\n    \"$path\": \"lib/Greeter.luau\",\n    \"source\": \"manual\"\n  }\n}\n",
+        );
+        let fake = fake_wally(p_none.dir.path());
+        let m_none = marker(&p_none);
+        let out_none = mint_with_env(
+            &["packages", "sync"],
+            p_none.dir.path(),
+            &[
+                ("PATH", fake.to_str().unwrap()),
+                ("WALLY_MARKER", m_none.to_str().unwrap()),
+                ("WALLY_CLEAN", "1"),
+            ],
+        );
+        let stdout_none = text(&out_none.stdout);
+        let stderr_none = text(&out_none.stderr);
+        assert_eq!(out_none.status.code(), Some(0), "{stderr_none}");
+        assert!(!m_none.exists(), "no wally.toml -> no install");
+        assert!(
+            !stderr_none.contains("not recognised"),
+            "no wally.toml -> no scan: {stderr_none}"
+        );
+        assert!(
+            stdout_none.contains("no wally.toml") && stdout_none.contains("nothing was installed"),
+            "must state no wally.toml so nothing was installed:\n{stdout_none}"
+        );
+        assert!(p_none.exists("Packages/Untouched.lua"));
+
+        // 2) wally.toml with NO dependencies + hand-made file in Packages/ ->
+        //    Wally's `clean()` deletes all three folders even with 0 dependencies,
+        //    so scan MUST report findings and skip install!
+        let p_empty_deps = Project::new("g-empty-wally-toml");
+        p_empty_deps.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n",
+        );
+        let bytes = b"return 'keep'\n";
+        fs::create_dir_all(p_empty_deps.dir.path().join("Packages")).unwrap();
+        fs::write(p_empty_deps.dir.path().join("Packages/HandMade.lua"), bytes).unwrap();
+        let fake2 = fake_wally(p_empty_deps.dir.path());
+        let m2 = marker(&p_empty_deps);
+        let out_empty = mint_with_env(
+            &["packages", "sync"],
+            p_empty_deps.dir.path(),
+            &[
+                ("PATH", fake2.to_str().unwrap()),
+                ("WALLY_MARKER", m2.to_str().unwrap()),
+                ("WALLY_CLEAN", "1"),
+            ],
+        );
+        let stderr_empty = text(&out_empty.stderr);
+        assert_eq!(out_empty.status.code(), Some(0), "{stderr_empty}");
+        assert!(
+            !m2.exists(),
+            "must skip install because clean() would delete HandMade.lua"
+        );
+        assert!(stderr_empty.contains("HandMade.lua"), "{stderr_empty}");
+        assert_eq!(
+            fs::read(p_empty_deps.dir.path().join("Packages/HandMade.lua")).unwrap(),
+            bytes
+        );
+    }
+
+    #[test]
+    fn test_h_mint1601_stops_before_scan_and_install() {
+        let project = Project::new("h-mint1601-before-scan");
+        project.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@2.0.1\"\n",
+        );
+        project.write("Packages/ShouldNotBeScanned.lua", "return 1\n");
+        project.write("mint-packages.json", "{ broken json\n");
+
         let fake = fake_wally(project.dir.path());
-        let marker = marker(&project);
-        let output = mint_with_env(
+        let m = marker(&project);
+        let out = mint_with_env(
+            &["packages", "sync"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().unwrap()),
+                ("WALLY_MARKER", m.to_str().unwrap()),
+            ],
+        );
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("MINT1601"), "{stderr}");
+        assert!(
+            stderr.contains("cannot merge") && stderr.contains("nothing was run or written"),
+            "must explain why it stopped:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("ShouldNotBeScanned.lua"),
+            "must stop before Step 4 scan:\n{stderr}"
+        );
+        assert!(!m.exists(), "must stop before Step 6 install");
+        assert_eq!(project.read("mint-packages.json"), "{ broken json\n");
+
+        // Unreadable mint-packages.json (chmod 000 on Unix) also stops at Step 3
+        // before Step 4 scan or Step 6 install, with exit code 2 (D180 OS error).
+        let mapping_file = project.dir.path().join("mint-packages.json");
+        fs::write(&mapping_file, "{}\n").unwrap();
+        fs::set_permissions(&mapping_file, fs::Permissions::from_mode(0o000)).unwrap();
+        let out_unreadable = mint_with_env(
+            &["packages", "sync"],
+            project.dir.path(),
+            &[
+                ("PATH", fake.to_str().unwrap()),
+                ("WALLY_MARKER", m.to_str().unwrap()),
+            ],
+        );
+        fs::set_permissions(&mapping_file, fs::Permissions::from_mode(0o644)).unwrap();
+        let err_unreadable = text(&out_unreadable.stderr);
+        assert_eq!(out_unreadable.status.code(), Some(2), "{err_unreadable}");
+        assert!(
+            err_unreadable.contains("cannot merge")
+                && err_unreadable.contains("nothing was run or written"),
+            "{err_unreadable}"
+        );
+        assert!(
+            !err_unreadable.contains("ShouldNotBeScanned.lua"),
+            "{err_unreadable}"
+        );
+        assert!(!m.exists());
+    }
+
+    #[test]
+    fn test_i_server_and_dev_dependencies_link_check_and_scan() {
+        let project = Project::new("i-server-and-dev");
+        project.write(
+            "wally.toml",
+            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[server-dependencies]\nFastSpawn = \"example/fastspawn@1.2.0\"\n\n[dev-dependencies]\nTestEz = \"roblox/testez@0.4.1\"\n",
+        );
+        // Recognised dev link in DevPackages -> no scan finding; missing FastSpawn -> Step 7 note.
+        project.write("DevPackages/TestEz.lua", "return {}\n");
+        let fake = fake_wally(project.dir.path());
+        let m = marker(&project);
+        let out = mint_with_env(
             &["packages", "sync", "--no-install"],
             project.dir.path(),
             &[
-                ("PATH", fake.to_str().expect("utf8 fake bin")),
-                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
+                ("PATH", fake.to_str().unwrap()),
+                ("WALLY_MARKER", m.to_str().unwrap()),
             ],
         );
-        assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
-        assert!(!marker.exists());
-        assert!(project.exists("mint-packages.json"));
-    }
-
-    #[test]
-    fn check_flag_with_a_dangerous_entry_stays_check_only() {
-        // `--check` prints what would change and exits with the findings
-        // code; the guard is not reached and no install runs.
-        let project = project_with_manual_in("Packages");
-        // A real dependency the file lacks, so --check is behind (exit 1).
-        project.write(
-            "wally.toml",
-            "[package]\nname = \"example/test\"\nversion = \"0.1.0\"\nrealm = \"shared\"\n\n[dependencies]\nPromise = \"evaera/promise@4.0.0\"\n",
-        );
-        project.write("Packages/Promise.lua", "return require(\"link\")\n");
-        let fake = fake_wally(project.dir.path());
-        let marker = marker(&project);
-        let output = mint_with_env(
-            &["packages", "sync", "--check"],
-            project.dir.path(),
-            &[
-                ("PATH", fake.to_str().expect("utf8 fake bin")),
-                ("WALLY_MARKER", marker.to_str().expect("utf8 marker")),
-            ],
-        );
-        assert_eq!(output.status.code(), Some(1), "{}", text(&output.stdout));
-        assert!(!marker.exists(), "--check must not run `wally install`");
-    }
-
-    #[test]
-    fn a_missing_wally_is_a_note_and_never_breaks_the_sync() {
-        let project = Project::new("install-missing").wally(PROMISE_DEP, "", "");
-        let empty = project.dir.path().join("empty-bin");
-        fs::create_dir_all(&empty).expect("empty bin dir");
-        let output = mint_with_env(
-            &["packages", "sync"],
-            project.dir.path(),
-            &[("PATH", empty.to_str().expect("utf8 empty bin"))],
-        );
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "a missing wally must not change the exit code: {}",
-            text(&output.stderr)
+        let stdout = text(&out.stdout);
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        assert!(
+            !stderr.contains("not recognised"),
+            "TestEz.lua is recognised in DevPackages: {stderr}"
         );
         assert!(
-            text(&output.stdout).contains("`wally install` was not run"),
-            "{}",
-            text(&output.stdout)
+            stdout
+                .contains("1 dev-dependencies were not mapped (Mint does not support DevPackages)"),
+            "{stdout}"
         );
-        assert!(project.exists("mint-packages.json"));
+        assert!(
+            stdout.contains("FastSpawn")
+                && stdout.contains("FastSpawn.lua")
+                && stdout.contains("ServerPackages"),
+            "ServerPackages missing link must be noted:\n{stdout}"
+        );
+        let mapping = project.read("mint-packages.json");
+        assert!(mapping.contains("\"FastSpawn\""));
+        assert!(!mapping.contains("TestEz"));
+    }
+
+    #[test]
+    fn test_j_packages_list_and_doctor_report_findings_without_prompting_and_stay_quiet_when_clean()
+    {
+        let project = Project::new("j-list-and-doctor").wally(PROMISE_DEP, "", "");
+        project.write("default.project.json", MAPPED_PROJECT);
+        project.write("definitions/globalTypes.d.luau", "declare game: any\n");
+        project.write(
+            "mint.config",
+            "project = default.project.json\ndefinitions = definitions/globalTypes.d.luau\nanalyzer = luau-lsp\n",
+        );
+        project.write("src/Hello.mint", "--!strict\nclassName Hello\n");
+        project.write(
+            "Packages/_Index/evaera_promise@2.0.1/promise/init.lua",
+            "return {}\n",
+        );
+
+        let bin = fake_wally(project.dir.path());
+        for (name, ver) in [("luau-lsp", "1.70.1"), ("rojo", "Rojo 7.7.1")] {
+            let p = bin.join(name);
+            fs::write(&p, format!("#!/bin/sh\necho '{ver}'\n")).unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let sync_out = mint_with_env(
+            &["packages", "sync"],
+            project.dir.path(),
+            &[
+                ("PATH", bin.to_str().unwrap()),
+                ("WALLY_MARKER", marker(&project).to_str().unwrap()),
+            ],
+        );
+        assert_eq!(sync_out.status.code(), Some(0));
+
+        // Clean project -> neither `mint packages` nor `mint doctor` prints scan warnings.
+        let clean_list = mint_with_env(
+            &["packages"],
+            project.dir.path(),
+            &[("PATH", bin.to_str().unwrap())],
+        );
+        assert_eq!(clean_list.status.code(), Some(0));
+        assert_eq!(
+            text(&clean_list.stderr),
+            "",
+            "clean list stderr must be empty"
+        );
+
+        let clean_doc = mint_with_env(
+            &["doctor"],
+            project.dir.path(),
+            &[("PATH", bin.to_str().unwrap())],
+        );
+        assert_eq!(
+            clean_doc.status.code(),
+            Some(0),
+            "{}",
+            text(&clean_doc.stderr)
+        );
+        assert_eq!(
+            text(&clean_doc.stderr),
+            "",
+            "clean doctor stderr must be empty"
+        );
+
+        // Add an unrecognised file in Packages/ -> both `mint packages` and `mint doctor` warn without prompting.
+        project.write("Packages/StrayHandMade.luau", "return {}\n");
+
+        let dirty_list = mint_with_env(
+            &["packages"],
+            project.dir.path(),
+            &[("PATH", bin.to_str().unwrap())],
+        );
+        let list_err = text(&dirty_list.stderr);
+        assert_eq!(dirty_list.status.code(), Some(0), "{list_err}");
+        assert!(
+            list_err.contains("StrayHandMade.luau") && list_err.contains("file"),
+            "{list_err}"
+        );
+        assert!(!list_err.contains("[y/N]"), "{list_err}");
+
+        let dirty_doc = mint_with_env(
+            &["doctor"],
+            project.dir.path(),
+            &[("PATH", bin.to_str().unwrap())],
+        );
+        let doc_err = text(&dirty_doc.stderr);
+        assert_eq!(dirty_doc.status.code(), Some(0), "{doc_err}");
+        assert!(
+            doc_err.contains("StrayHandMade.luau") && doc_err.contains("file"),
+            "{doc_err}"
+        );
+        assert!(!doc_err.contains("[y/N]"), "{doc_err}");
     }
 }

@@ -1,6 +1,6 @@
 ---
 translationOf: guide/packages-by-hand.md
-sourceHash: 3b6fa8dbd97e8fef
+sourceHash: e8613a44521f5eac
 reviewed: false
 ---
 
@@ -11,7 +11,7 @@ reviewed: false
 ตัวอย่างที่ทำงานได้จริงของเรื่องนี้คือ package `Greeter` ใน `examples/packages/`: module ที่ทำด้วยมือหนึ่งตัวใต้ `lib/` ใช้โดย class ทั้งสองฝั่ง คู่มือนี้สร้างมันขึ้นมาใหม่จากศูนย์
 
 ::: warning
-**`wally install` ลบและสร้าง `Packages/`, `ServerPackages/` และ `DevPackages/` ขึ้นมาใหม่** ทุกอย่างที่อยู่ข้างใน รวมถึงไฟล์ที่วางไว้ด้วยมือ จะถูกลบออกทันทีและกู้คืนไม่ได้ วาง package ที่ทำด้วยมือไว้ในโฟลเดอร์ของคุณเอง (`ManualPackages/`, `lib/`, ที่ใดก็ตามที่ Wally ไม่ได้เป็นเจ้าของ) Mint เตือน (MINT1608 และ guard ใน `mint packages sync`) แต่ Mint ห้ามผู้ใช้รัน `wally install` เองไม่ได้
+**`wally install` ลบและสร้าง `Packages/`, `ServerPackages/` และ `DevPackages/` ขึ้นมาใหม่** ทุกอย่างที่อยู่ข้างใน รวมถึงไฟล์ที่วางไว้ด้วยมือ จะถูกลบออกทันทีและกู้คืนไม่ได้ วาง package ที่ทำด้วยมือไว้ในโฟลเดอร์ของคุณเอง (`ManualPackages/`, `lib/`, ที่ใดก็ตามที่ Wally ไม่ได้เป็นเจ้าของ) Mint เตือนผ่าน `MINT1608` และสแกนทั้งสามโฟลเดอร์บน disk จากชื่อและชนิดของ entry ระดับบนสุดใน `mint packages sync`, `mint packages` และ `mint doctor` (แม้ก่อนที่ไฟล์จะถูกเพิ่มลงใน `mint-packages.json`) แต่ Mint ห้ามผู้ใช้รัน `wally install` เองไม่ได้
 :::
 
 ## 1. เขียนหรือ vendor module {#_1-write-or-vendor-the-module}
@@ -61,7 +61,7 @@ return Greeter
 }
 ```
 
-กฎที่ใช้กับ entry ที่เขียนด้วยมือตรงกับ entry ที่ sync มาทุกประการ: alias เป็น identifier ที่ถูกต้อง, `$path` มีอยู่จริงสัมพัทธ์กับ root ของโปรเจกต์, key คือ `$path`, `source`, `realm`, `dev`, `from` (manual entry ไม่มี `from`) และ key ที่ไม่รู้จักคือ error แบบ locate ได้ ([MINT1601](../reference/errors#MINT1601)/[MINT1602](../reference/errors#MINT1602)) ถ้าคุณเขียนมือ entry *ข้างใน* `Packages/` หรือ `ServerPackages/` `mint packages sync` จะเตือนที่ terminal เกี่ยวกับ entry ที่อยู่ในโฟลเดอร์ที่ Wally ลบ (guard เดียวกัน, MINT1608) — ย้ายไฟล์ไปแทน; ไม่คุ้มกับการเตือนทุกครั้งที่ sync
+กฎที่ใช้กับ entry ที่เขียนด้วยมือตรงกับ entry ที่ sync มาทุกประการ: alias เป็น identifier ที่ถูกต้อง, `$path` มีอยู่จริงสัมพัทธ์กับ root ของโปรเจกต์, key คือ `$path`, `source`, `realm`, `dev`, `from` (manual entry ไม่มี `from`) และ key ที่ไม่รู้จักคือ error แบบ locate ได้ ([MINT1601](../reference/errors#MINT1601)/[MINT1602](../reference/errors#MINT1602)) ถ้าคุณวางไฟล์หรือโฟลเดอร์ใด ๆ ข้างใน `Packages/`, `ServerPackages/` หรือ `DevPackages/` ในโปรเจกต์ที่มี `wally.toml` คำสั่ง `mint packages sync` จะแจ้งในขั้นตอนการสแกนโฟลเดอร์ระดับบนสุดของ Step 4 (พร้อมติดป้าย `declared as a manual package in mint-packages.json` เมื่อมันมี manual entry แบบ `MINT1608` ด้วย) และถามก่อนรัน `wally install` ที่ terminal หรือข้ามการติดตั้งในโหมด non-interactive — ย้ายไฟล์ไปยัง `ManualPackages/` แทน
 
 ## 4. ใช้มันใน class {#_4-use-it-in-a-class}
 
@@ -86,7 +86,7 @@ mint check
 ถ้าขั้นตอนภายหลังเพิ่ม Wally เข้าโปรเจกต์นี้ (`mint init --packages wally` ใช้ได้เฉพาะโปรเจกต์ใหม่): รัน `wally init` เอง เพิ่ม dependencies ของคุณใน `wally.toml` แล้วรัน `mint packages sync` sync จะเพิ่ม entry ของ manager ไว้ข้าง ๆ manual entry ของคุณ และเก็บทุกอย่างที่คุณเขียนไว้: manual entry จะไม่ถูกแตะต้อง และ alias ที่ manager ต้องการแต่ไฟล์ map ไว้แล้วคือ conflict ที่ถูกรายงาน — ไม่มีอะไรถูก overwrite
 
 ::: warning
-**หลัง `mint packages sync --no-install` การรัน `mint packages sync` ธรรมดาในภายหลังจะพิมพ์ notice รูปแบบ error บอกให้คุณรัน `wally install` เอง** มันปรากฏเพราะ mapping อ้างถึง path `Packages/...` ที่ไม่มีอยู่จริงจนกว่า Wally จะรัน sync ล้มเหลวด้วย `MINT1602` และมี note บอกให้รัน `wally install` ก่อน นี่ไม่ใช่ error ของ sync และไม่ใช่โปรเจกต์ที่เสีย: การรัน `wally install` ด้วยมือมีผลเหมือนกับปล่อยให้ sync รันให้ทุกประการ (และมีกฎการลบแบบเดียวกัน — ดูกล่องข้างบน)
+**หลัง `mint packages sync --no-install` ไฟล์ `mint-packages.json` จะถูกเขียนก่อนที่ Wally จะสร้าง link files บน disk** ระหว่างการรัน `--no-install` นั้น Step 7 จะพิมพ์ `note:` แบบไม่ทำให้ล้มเหลวเพื่อแสดงรายการ link files `<alias>.lua` (หรือ `.luau`) ที่ยังไม่มีและเตือนให้รัน `wally install` จนกว่า link files เหล่านั้นจะมีอยู่ `mint build` (เมื่อมี class ที่ declare package นั้น), `mint check`, `mint lsp` และ `mint packages` จะรายงาน `MINT1602` การรัน `mint packages sync` ธรรมดาตามหลัง (หรือรัน `wally install` เอง พร้อมกฎการลบในกล่องด้านบนสุด) จะติดตั้ง link files ได้สะอาดโดยไม่ล้มเหลวด้วย `MINT1602` หากโปรเจกต์ไม่มี `wally.toml` คำสั่ง `mint packages sync` จะข้ามการสแกน การติดตั้ง และการตรวจ link files และระบุว่าไม่มี `wally.toml` จึงไม่มีอะไรถูกติดตั้ง
 :::
 
 ดูเพิ่มเติม: [ใช้ packages กับ Wally](./packages-with-wally), [หน้า concept ของ packages](../concepts/packages) และ [ข้อมูลอ้างอิง packages](../reference/packages)

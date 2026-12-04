@@ -1,6 +1,6 @@
 ---
 translationOf: start/init.md
-sourceHash: 44727578cdbcc0c4
+sourceHash: 72c0322a845a98be
 reviewed: false
 ---
 
@@ -20,7 +20,7 @@ reviewed: false
 | `out/.luaurc` | ไดเรกทอรี out ต้องมีไฟล์นี้; การ build เขียนมันกลับมาเมื่อมันหายไป |
 | `definitions/globalTypes.d.luau` | type definitions ของ Roblox สำหรับ luau-lsp |
 | `.gitignore` | ละเว้น `/out/*` (ยกเว้น `out/.luaurc`), `/.mint/` และ build artifacts ของ Roblox |
-| `Packages/.gitkeep` | เฉพาะเมื่อ choice ของ package map `Packages` (ดู [packages](../guide/packages-with-wally)) |
+| `Packages/.gitkeep` | เฉพาะเมื่อ choice ของ package map `Packages` (ดู [packages](../guide/packages-with-wally); ในการรัน `mint packages sync` ครั้งแรก `.gitkeep` จะถูกแจ้งโดยการสแกนโฟลเดอร์ Wally ระดับบนสุดว่าไม่ถูกรู้จักว่าเป็น output ของ Wally — ตอบ `y` ที่คำถามหรือลบ `Packages/.gitkeep` ก่อน) |
 | `ManualPackages/.gitkeep` | เฉพาะเมื่อคุณตอบ yes (หรือส่ง `--manual-packages`) |
 
 ถ้าไฟล์ใดที่มีอยู่แล้วทำให้การรันหยุดด้วย `already exists; refusing to overwrite` และจะไม่มีอะไรถูกเขียน

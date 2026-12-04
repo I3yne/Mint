@@ -8,62 +8,60 @@ Translated: 57. Reviewed: 38. Not translated (shown in English with a notice): 0
 
 | Thai page | English source | State | English changed since | Last English change |
 |---|---|---|---|---|
-| `site/pages/th/concepts/compilation.md` | `site/pages/concepts/compilation.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/concepts/glossary.md` | `site/pages/concepts/glossary.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/concepts/index.md` | `site/pages/concepts/index.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/concepts/lifecycle.md` | `site/pages/concepts/lifecycle.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/concepts/packages.md` | `site/pages/concepts/packages.md` | NOT reviewed | no | 2026-12-03 |
-| `site/pages/th/concepts/performance.md` | `site/pages/concepts/performance.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/concepts/plugins.md` | `site/pages/concepts/plugins.md` | NOT reviewed | no | 2026-12-01 |
-| `site/pages/th/concepts/replication.md` | `site/pages/concepts/replication.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/concepts/security.md` | `site/pages/concepts/security.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/examples/arena.md` | `site/pages/examples/arena.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/examples/basic.md` | `site/pages/examples/basic.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/examples/combat.md` | `site/pages/examples/combat.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/examples/explain.md` | `site/pages/examples/explain.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/examples/index.md` | `site/pages/examples/index.md` | NOT reviewed | no | 2026-12-01 |
-| `site/pages/th/examples/plugin.md` | `site/pages/examples/plugin.md` | NOT reviewed | no | 2026-12-01 |
-| `site/pages/th/examples/replication-measure.md` | `site/pages/examples/replication-measure.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/examples/shop.md` | `site/pages/examples/shop.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/classes.md` | `site/pages/guide/classes.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/components.md` | `site/pages/guide/components.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/debugging.md` | `site/pages/guide/debugging.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/editor.md` | `site/pages/guide/editor.md` | reviewed | no | 2026-11-30 |
-| `site/pages/th/guide/from-gdscript.md` | `site/pages/guide/from-gdscript.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/from-luau.md` | `site/pages/guide/from-luau.md` | reviewed | no | 2026-11-29 |
+| `site/pages/th/concepts/compilation.md` | `site/pages/concepts/compilation.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/concepts/glossary.md` | `site/pages/concepts/glossary.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/concepts/index.md` | `site/pages/concepts/index.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/concepts/lifecycle.md` | `site/pages/concepts/lifecycle.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/concepts/packages.md` | `site/pages/concepts/packages.md` | NOT reviewed | no | not committed |
+| `site/pages/th/concepts/performance.md` | `site/pages/concepts/performance.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/concepts/plugins.md` | `site/pages/concepts/plugins.md` | NOT reviewed | no | 2026-12-03 |
+| `site/pages/th/concepts/replication.md` | `site/pages/concepts/replication.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/concepts/security.md` | `site/pages/concepts/security.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/examples/arena.md` | `site/pages/examples/arena.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/examples/basic.md` | `site/pages/examples/basic.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/examples/combat.md` | `site/pages/examples/combat.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/examples/explain.md` | `site/pages/examples/explain.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/examples/index.md` | `site/pages/examples/index.md` | NOT reviewed | no | 2026-12-03 |
+| `site/pages/th/examples/plugin.md` | `site/pages/examples/plugin.md` | NOT reviewed | no | 2026-12-03 |
+| `site/pages/th/examples/replication-measure.md` | `site/pages/examples/replication-measure.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/examples/shop.md` | `site/pages/examples/shop.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/classes.md` | `site/pages/guide/classes.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/components.md` | `site/pages/guide/components.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/debugging.md` | `site/pages/guide/debugging.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/editor.md` | `site/pages/guide/editor.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/from-gdscript.md` | `site/pages/guide/from-gdscript.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/from-luau.md` | `site/pages/guide/from-luau.md` | reviewed | no | 2026-12-03 |
 | `site/pages/th/guide/index.md` | `site/pages/guide/index.md` | NOT reviewed | no | 2026-12-03 |
-| `site/pages/th/guide/input.md` | `site/pages/guide/input.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/lints.md` | `site/pages/guide/lints.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/packages-by-hand.md` | `site/pages/guide/packages-by-hand.md` | NOT reviewed | no | 2026-12-03 |
-| `site/pages/th/guide/packages-with-wally.md` | `site/pages/guide/packages-with-wally.md` | NOT reviewed | no | 2026-12-03 |
-| `site/pages/th/guide/pooling.md` | `site/pages/guide/pooling.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/remotes.md` | `site/pages/guide/remotes.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/replicated-fields.md` | `site/pages/guide/replicated-fields.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/signals.md` | `site/pages/guide/signals.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/systems.md` | `site/pages/guide/systems.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/tags.md` | `site/pages/guide/tags.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/timers.md` | `site/pages/guide/timers.md` | reviewed | no | 2026-11-29 |
+| `site/pages/th/guide/input.md` | `site/pages/guide/input.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/lints.md` | `site/pages/guide/lints.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/packages-by-hand.md` | `site/pages/guide/packages-by-hand.md` | NOT reviewed | no | not committed |
+| `site/pages/th/guide/packages-with-wally.md` | `site/pages/guide/packages-with-wally.md` | NOT reviewed | no | not committed |
+| `site/pages/th/guide/pooling.md` | `site/pages/guide/pooling.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/remotes.md` | `site/pages/guide/remotes.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/replicated-fields.md` | `site/pages/guide/replicated-fields.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/signals.md` | `site/pages/guide/signals.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/systems.md` | `site/pages/guide/systems.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/tags.md` | `site/pages/guide/tags.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/timers.md` | `site/pages/guide/timers.md` | reviewed | no | 2026-12-03 |
 | `site/pages/th/guide/use-luau-or-packages.md` | `site/pages/guide/use-luau-or-packages.md` | NOT reviewed | no | 2026-12-03 |
-| `site/pages/th/guide/views.md` | `site/pages/guide/views.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/guide/write-a-plugin.md` | `site/pages/guide/write-a-plugin.md` | NOT reviewed | no | 2026-12-01 |
-| `site/pages/th/index.md` | `site/pages/index.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/project/contributing.md` | `site/pages/project/contributing.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/project/decisions.md` | `site/pages/project/decisions.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/project/index.md` | `site/pages/project/index.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/project/license.md` | `site/pages/project/license.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/project/limits.md` | `site/pages/project/limits.md` | NOT reviewed | no | 2026-11-30 |
-| `site/pages/th/reference/index.md` | `site/pages/reference/index.md` | reviewed | no | 2026-11-29 |
+| `site/pages/th/guide/views.md` | `site/pages/guide/views.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/guide/write-a-plugin.md` | `site/pages/guide/write-a-plugin.md` | NOT reviewed | no | 2026-12-03 |
+| `site/pages/th/index.md` | `site/pages/index.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/project/contributing.md` | `site/pages/project/contributing.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/project/decisions.md` | `site/pages/project/decisions.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/project/index.md` | `site/pages/project/index.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/project/license.md` | `site/pages/project/license.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/project/limits.md` | `site/pages/project/limits.md` | NOT reviewed | no | 2026-12-03 |
+| `site/pages/th/reference/index.md` | `site/pages/reference/index.md` | reviewed | no | 2026-12-03 |
 | `site/pages/th/reference/keywords.md` | `site/pages/reference/keywords.md` | NOT reviewed | no | 2026-12-03 |
 | `site/pages/th/reference/language.md` | `site/pages/reference/language.md` | NOT reviewed | no | 2026-12-03 |
-| `site/pages/th/reference/packages.md` | `site/pages/reference/packages.md` | NOT reviewed | no | 2026-12-03 |
-| `site/pages/th/reference/plugin-config.md` | `site/pages/reference/plugin-config.md` | NOT reviewed | no | 2026-12-01 |
-| `site/pages/th/reference/plugins-built-in.md` | `site/pages/reference/plugins-built-in.md` | NOT reviewed | no | 2026-12-01 |
-| `site/pages/th/reference/services.md` | `site/pages/reference/services.md` | NOT reviewed | no | 2026-12-03 |
+| `site/pages/th/reference/packages.md` | `site/pages/reference/packages.md` | NOT reviewed | no | not committed |
+| `site/pages/th/reference/plugin-config.md` | `site/pages/reference/plugin-config.md` | NOT reviewed | no | 2026-12-03 |
+| `site/pages/th/reference/plugins-built-in.md` | `site/pages/reference/plugins-built-in.md` | NOT reviewed | no | 2026-12-03 |
+| `site/pages/th/reference/services.md` | `site/pages/reference/services.md` | NOT reviewed | no | not committed |
 | `site/pages/th/start/first-project.md` | `site/pages/start/first-project.md` | NOT reviewed | no | 2026-12-03 |
 | `site/pages/th/start/index.md` | `site/pages/start/index.md` | NOT reviewed | no | 2026-12-03 |
-| `site/pages/th/start/init.md` | `site/pages/start/init.md` | NOT reviewed | no | 2026-12-03 |
-| `site/pages/th/start/layout.md` | `site/pages/start/layout.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/start/studio.md` | `site/pages/start/studio.md` | reviewed | no | 2026-11-29 |
-| `site/pages/th/start/troubleshooting.md` | `site/pages/start/troubleshooting.md` | reviewed | no | 2026-11-29 |
-
-> 2026-12-04 (Round 14, M7): the ten remaining hand-written English pages are now translated — `concepts/packages`, `guide/packages-with-wally`, `guide/packages-by-hand`, `reference/keywords`, `reference/language`, `reference/packages`, `reference/plugin-config`, `reference/plugins-built-in`, `reference/services`, `start/init` — plus `project/limits.md` re-synced (its English changed in M3; one sentence corrected for honesty, matching the M4 fix to `reference/language.md`). All start `reviewed: false`; generated reference pages stay English by decision (D167). `site_i18n.py --check`: 57 translated, 0 not translated, 0 stale; heading anchors, code blocks and numbers match the English pages. The keywords and language mirrors are the bulk of this milestone; they were translated as faithful, plain Thai.
+| `site/pages/th/start/init.md` | `site/pages/start/init.md` | NOT reviewed | no | not committed |
+| `site/pages/th/start/layout.md` | `site/pages/start/layout.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/start/studio.md` | `site/pages/start/studio.md` | reviewed | no | 2026-12-03 |
+| `site/pages/th/start/troubleshooting.md` | `site/pages/start/troubleshooting.md` | reviewed | no | 2026-12-03 |
