@@ -27,6 +27,7 @@ const EVENT: u8 = 23;
 const FIELD: u8 = 5;
 const ENUM: u8 = 13;
 const STRUCT: u8 = 22;
+const TYPE_PARAMETER: u8 = 25;
 
 fn kind(kind: ItemKind) -> u8 {
     match kind {
@@ -43,6 +44,7 @@ fn kind(kind: ItemKind) -> u8 {
         ItemKind::Field => FIELD,
         ItemKind::Enum => ENUM,
         ItemKind::Struct => STRUCT,
+        ItemKind::Type => TYPE_PARAMETER,
     }
 }
 

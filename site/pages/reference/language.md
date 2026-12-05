@@ -38,6 +38,34 @@ Mint's keywords are contextual: they have their meaning only at the beginning of
 
 Start a file with `--!strict`. Mint has no type checker of its own; luau-lsp checks the generated Luau, and it checks a file without a mode comment in nonstrict mode, where most mistakes with `nil` are not reported. See [Strictness and lints](../guide/lints).
 
+### Multi-line declarations and class types
+
+Declarations (`var` type annotations and initializers, `func`, `signal` and `on` parameter lists and return types, `type` and `export type` aliases, `local` statements, and `struct` and `interface` members) may span multiple lines wherever Luau accepts them, and generated Luau preserves source line numbers:
+
+```mint check id=multiline-decls
+--!strict
+className Waypoint
+
+var Position: {
+    x: number,
+    y: number,
+} = {
+    x = 0,
+    y = 0,
+}
+
+func Move(
+    target: {
+        x: number,
+        y: number,
+    }
+)
+    Position = target
+end
+```
+
+Every class and component exports its public Luau structural type under its declared `className` (`export type Waypoint = { ... }`, plus `export type <FileStem> = <ClassName>` when `className` differs from the file stem), so other Mint files can use `Waypoint` directly as a field, parameter, or return type. A file named `init.mint` compiles to `<dir>/init.luau` following Rojo and Luau's directory-module convention (`<dir>.mint` and `<dir>/init.mint` on the same side report [`MINT0101`](./errors#MINT0101)).
+
 ## Headers
 
 | Header | Meaning |

@@ -1,7 +1,7 @@
 ---
 translationOf: guide/editor.md
-sourceHash: 47a415011c454612
-reviewed: true
+sourceHash: 6cfbcc34474c4289
+reviewed: false
 ---
 
 # ตั้งค่า editor
@@ -18,10 +18,10 @@ Mint มี language server คือ `mint lsp` ซึ่งใช้ได้�
 | ไปยังนิยาม: class และสมาชิก ข้ามไฟล์ | Mint |
 | ไปยังนิยาม: ตัวแปร local และพารามิเตอร์ | luau-lsp ผ่าน Mint |
 | โครงร่าง (outline) ของไฟล์ | Mint |
-| completion ของ annotation คำสงวน และชื่อหลัง `extends`, `use`, `on` และคำทำนองเดียวกัน | Mint |
+| completion ของ annotation คำสงวน ชื่อ type (`var a: `, พารามิเตอร์/ค่าที่คืน, `type Name = `, `local b: `) และชื่อหลัง `extends`, `use`, `on` และคำทำนองเดียวกัน | Mint |
 | completion ภายในเนื้อหาของฟังก์ชัน: สมาชิก ตัวแปร local และ global | luau-lsp ผ่าน Mint |
 | signature help และ inlay hint | luau-lsp ผ่าน Mint |
-| completion ของ type, rename, references, การจัดรูปแบบ และ code action | ยังไม่ได้ทำ |
+| rename, references, การจัดรูปแบบ และ code action | ยังไม่ได้ทำ |
 
 [ข้อมูลอ้างอิงของ language server](../reference/lsp) มีรายละเอียดและตัวเลือก
 
@@ -90,9 +90,10 @@ repository มี extension ของ VS Code ตัวเก่าอยู่�
 ## สิ่งที่ต้องระวัง {#watch-for}
 
 - **"Type checking is paused."** ขณะที่ไฟล์ใดก็ตามของโปรเจกต์มีข้อผิดพลาดของ Mint จะไม่มีการสร้างอะไรใหม่ luau-lsp จึงตรวจไฟล์ที่เปลี่ยนไปไม่ได้ ไฟล์เหล่านั้นจะแสดงบรรทัดข้อมูลหนึ่งบรรทัดแทนข้อผิดพลาดของ type ให้แก้ข้อผิดพลาดของ Mint
+- **"Failed to load sourcemap.json for workspace '...' ... Studio Plugin".** ถ้าติดตั้ง Luau extension แยกต่างหากของ Zed ไว้ แล้วเปิดไฟล์ `.luau` (เช่น `out/*.luau`) Zed จะรัน `luau-lsp` แยกอีกตัวที่มองหา `sourcemap.json` ที่รากของโปรเจกต์ (`mint lsp` เก็บ sourcemap ของตัวเองไว้ที่ `.mint/lsp/sourcemap.json`) ใน `.zed/settings.json` ให้ตั้งค่า `"languages": { "Luau": { "language_servers": ["!luau-lsp", "..."] } }` หรือชี้ `lsp.luau-lsp.settings.luau-lsp.sourcemap.sourcemapFile` ไปที่ `".mint/lsp/sourcemap.json"`
 - **completion ภายในฟังก์ชันต้องการโปรเจกต์ที่คอมไพล์ผ่าน** ยกเว้นบรรทัดที่คุณกำลังพิมพ์
 - **hover แสดง type ไม่ใช่เอกสาร** สำหรับ API ของ Roblox
-- **ข้อผิดพลาดในการประกาศจะบังข้อผิดพลาดอื่น** คำสงวนที่สะกดผิดหรือสมาชิกที่ซ้ำกันจะถูกรายงานเพียงรายการเดียวจนกว่าจะแก้ เพราะตรวจฟังก์ชันใดไม่ได้เลยถ้าไม่มีการประกาศ
+- **เครื่องหมายวงเล็บหรือสตริงที่ไม่ได้ปิดจะหยุดการอ่านส่วนที่เหลือของไฟล์** ข้อผิดพลาดของการประกาศและเนื้อหาฟังก์ชันที่เป็นอิสระต่อกันในไฟล์เดียวกันจะถูกรายงานพร้อมกัน แต่ `{`, `(` หรือสตริงที่ไม่ได้ปิดจะหยุดการอ่านส่วนที่เหลือของไฟล์นั้นจนกว่าจะปิดให้ครบ
 - **ใน Zed เมนู completion ไม่ได้เปิดเองเสมอไป** หลังเว้นวรรค กด `ctrl-space` เพื่อเปิด
 
 ## ตรวจสอบแล้ว {#verified}

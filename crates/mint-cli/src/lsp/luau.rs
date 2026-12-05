@@ -28,8 +28,11 @@ use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, SyncSender};
 use std::time::{Duration, Instant};
+
+static NEXT_SOURCEMAP_TMP: AtomicU64 = AtomicU64::new(0);
 
 /// A forwarded request that luau-lsp has not answered after this long is
 /// answered with nothing.
@@ -218,11 +221,16 @@ impl Preparer {
                 ));
                 return Some(sync);
             }
+            let temp_sourcemap = sourcemap.with_file_name(format!(
+                "sourcemap.json.tmp.{}.{}",
+                std::process::id(),
+                NEXT_SOURCEMAP_TMP.fetch_add(1, Ordering::Relaxed)
+            ));
             let ran = Command::new(rojo)
                 .arg("sourcemap")
                 .arg(&project)
                 .arg("--output")
-                .arg(&sourcemap)
+                .arg(&temp_sourcemap)
                 .current_dir(root)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -230,16 +238,26 @@ impl Preparer {
                 .output();
             match ran {
                 Ok(output) if output.status.success() => {
-                    self.sourcemap_key = Some(key);
-                    sync.sourcemap_changed = true;
+                    if let Err(error) = std::fs::rename(&temp_sourcemap, &sourcemap) {
+                        let _ = std::fs::remove_file(&temp_sourcemap);
+                        sync.blocked = Some(format!(
+                            "Mint: type checking is off: cannot write {}: {error}",
+                            mint_core::paths::display_path(&sourcemap)
+                        ));
+                    } else {
+                        self.sourcemap_key = Some(key);
+                        sync.sourcemap_changed = true;
+                    }
                 }
                 Ok(output) => {
+                    let _ = std::fs::remove_file(&temp_sourcemap);
                     sync.blocked = Some(format!(
                         "Mint: type checking is off: `rojo sourcemap` failed: {}",
                         String::from_utf8_lossy(&output.stderr).trim()
                     ));
                 }
                 Err(error) => {
+                    let _ = std::fs::remove_file(&temp_sourcemap);
                     sync.blocked = Some(format!(
                         "Mint: type checking is off: cannot run `{rojo} sourcemap` ({error}). luau-lsp needs the Rojo sourcemap to find modules; install Rojo or set `rojo` in the server options. Mint's own diagnostics are not affected."
                     ));
@@ -993,10 +1011,24 @@ fn map_findings(
     let generated = std::str::from_utf8(check.output(output)?).ok()?;
     let pair = Pair::new(&map, &source.text, generated);
     let shown = mint_core::paths::display_path(output.strip_prefix(&check.out).unwrap_or(output));
+    let file_stem = source
+        .path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("");
     let mut findings = Vec::new();
     for diagnostic in raw {
         let (code, message) = code_and_message(diagnostic);
         let (line, column) = generated_position(&pair, &diagnostic["range"]["start"], luau);
+        if let Some(alias) = mint_core::codegen::filtered_alias_unused_artefact(
+            file_stem, generated, line, column, &code, &message,
+        ) {
+            trace!(
+                "filtered translation-artefact diagnostic on {}: {code} for System className alias '{alias}' ({shown}:{line}:{column})",
+                trace::shown(&source.path, Some(&check.out))
+            );
+            continue;
+        }
         let exact = exact_range(&pair, &diagnostic["range"], luau, editor);
         let mut data = json!({"luau": {"file": shown, "line": line, "column": column}});
         let (range, text) = match exact {
@@ -1161,15 +1193,26 @@ impl Server {
     /// shown while its text is the text they were mapped for; while luau-lsp
     /// is still working on newer text the last ones stay, so that they do
     /// not blink on every pause in typing.
-    fn luau_refresh(&mut self, root: &Path) {
+    pub(super) fn luau_refresh(&mut self, root: &Path) {
         let Some(project) = self.projects.get(root) else {
             return;
         };
+        if self.options.luau_diagnostics == super::server::LuauDiagnostics::BuildOnly {
+            if let Some(project) = self.projects.get_mut(root) {
+                project.luau_findings = BTreeMap::new();
+            }
+            return;
+        }
         let mut findings: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
         for doc in project.luau.open.values() {
             let Some((path, list, mapped_for)) = &doc.mapped else {
                 continue;
             };
+            if self.options.luau_diagnostics == super::server::LuauDiagnostics::OnSave
+                && self.documents.values().any(|d| d.path == *path && d.dirty)
+            {
+                continue;
+            }
             let current = self.source_text(path).map(|text| hash_of(text.as_bytes()));
             if !doc.answered || current == Some(*mapped_for) {
                 findings
@@ -1214,14 +1257,37 @@ impl Server {
             .iter()
             .filter(|diagnostic| diagnostic.severity == mint_core::diagnostics::Severity::Error)
             .collect();
-        let (message, count) = if last.failed {
+        let (message, count, related_errors) = if last.failed {
             let Some(first) = errors.first() else {
                 return Vec::new();
             };
             let first_file = super::convert::file_of(first, root);
+            let related_errors: Vec<Value> = if self.client.related_information {
+                errors
+                    .iter()
+                    .take(5)
+                    .map(|diag| {
+                        let path = super::convert::file_of(diag, root);
+                        let line = diag.span.line.saturating_sub(1);
+                        let col = diag.span.column.saturating_sub(1) as u64;
+                        json!({
+                            "location": {
+                                "uri": text::path_to_uri(&path),
+                                "range": {
+                                    "start": text::position(line, col),
+                                    "end": text::position(line, col),
+                                },
+                            },
+                            "message": format!("[{}] {}", diag.code, diag.message),
+                        })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             (
                 format!(
-                    "type checking is paused: Mint reports {} in this project (the first is at {}:{}), so there is no generated Luau for luau-lsp to check. Type errors are not shown for this file until the project compiles again.",
+                    "Luau type checking is paused: Mint reports {} in this project (the first is at {}:{}: [{}] {}), so there is no generated Luau for luau-lsp to check. Type errors are not shown for this file until the project compiles again.",
                     if errors.len() == 1 {
                         "1 error".to_owned()
                     } else {
@@ -1231,8 +1297,11 @@ impl Server {
                         first_file.strip_prefix(root).unwrap_or(&first_file)
                     ),
                     first.span.line,
+                    first.code,
+                    first.message,
                 ),
                 errors.len(),
+                related_errors,
             )
         } else if let Some(reason) = &proxy.blocked {
             // The reason as it was shown once, without its "Mint: " prefix.
@@ -1241,6 +1310,7 @@ impl Server {
             (
                 format!("{reason}{stop} Type errors are not shown for this file until then."),
                 0,
+                Vec::new(),
             )
         } else {
             return Vec::new();
@@ -1263,23 +1333,36 @@ impl Server {
             if covered {
                 continue;
             }
-            let first_line = text.lines().next().unwrap_or("");
-            notes.push((
-                document.path.clone(),
-                json!({
-                    "range": text::range(&text, 1, 1, first_line.chars().count(), self.encoding),
-                    "severity": 3,
-                    "code": PAUSED_CODE,
-                    "source": "mint",
-                    "message": message,
-                    "data": {
-                        "certainty": "definite",
-                        "applicability": "none",
-                        "causes": [],
-                        "errors": count,
-                    },
-                }),
-            ));
+            let (anchor_line, anchor_col, anchor_width) = text
+                .lines()
+                .enumerate()
+                .find(|(_, line)| !line.trim().is_empty())
+                .map(|(idx, line)| {
+                    let lead = line.chars().take_while(|c| c.is_whitespace()).count();
+                    let trimmed_len = line.trim_end().chars().count().saturating_sub(lead).max(1);
+                    (idx + 1, lead + 1, trimmed_len)
+                })
+                .unwrap_or_else(|| {
+                    let first_line = text.lines().next().unwrap_or("");
+                    (1, 1, first_line.chars().count())
+                });
+            let mut note = json!({
+                "range": text::range(&text, anchor_line, anchor_col, anchor_width, self.encoding),
+                "severity": 3,
+                "code": PAUSED_CODE,
+                "source": "mint",
+                "message": message,
+                "data": {
+                    "certainty": "definite",
+                    "applicability": "none",
+                    "causes": [],
+                    "errors": count,
+                },
+            });
+            if !related_errors.is_empty() {
+                note["relatedInformation"] = json!(related_errors);
+            }
+            notes.push((document.path.clone(), note));
         }
         notes
     }

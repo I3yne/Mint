@@ -30,6 +30,30 @@ const COMPILER_STACK: usize = 256 * 1024 * 1024;
 /// for the longest is let go.
 const KEPT_WITHOUT_DOCUMENTS: usize = 2;
 
+/// When `mint lsp` delivers diagnostics reported by `luau-lsp`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LuauDiagnostics {
+    /// Deliver `luau-lsp` diagnostics on unsaved edits as well as saves.
+    Live,
+    /// Deliver `luau-lsp` diagnostics on opened/saved files; withhold on dirty
+    /// unsaved buffers until `didSave` (default).
+    #[default]
+    OnSave,
+    /// Suppress `luau-lsp` diagnostics in `mint lsp`; only `mint check` /
+    /// `mint build` report them.
+    BuildOnly,
+}
+
+impl LuauDiagnostics {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Live => "live",
+            Self::OnSave => "on-save",
+            Self::BuildOnly => "build-only",
+        }
+    }
+}
+
 /// Settings from `initializationOptions`.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -41,6 +65,8 @@ pub struct Options {
     pub build_on_save: bool,
     /// Start luau-lsp for type checking, hover and go-to-definition.
     pub luau: bool,
+    /// Deliver luau-lsp diagnostics on save, live, or only in CLI builds.
+    pub luau_diagnostics: LuauDiagnostics,
     /// Ask a second luau-lsp for completion inside function bodies (D153).
     pub body_completion: bool,
     /// Answer inlay hint requests with luau-lsp's hints (D157).
@@ -58,6 +84,7 @@ impl Default for Options {
             on_change_all: false,
             build_on_save: false,
             luau: true,
+            luau_diagnostics: LuauDiagnostics::OnSave,
             body_completion: true,
             inlay_hints: true,
             rojo: "rojo".to_owned(),
@@ -67,6 +94,24 @@ impl Default for Options {
 }
 
 impl Options {
+    fn validate_luau_diagnostics(value: Option<&Value>) -> Option<String> {
+        let value = value?;
+        match value.get("luauDiagnostics") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(mode))
+                if matches!(mode.as_str(), "live" | "on-save" | "build-only") =>
+            {
+                None
+            }
+            Some(Value::String(other)) => Some(format!(
+                "Mint: unknown initializationOptions.luauDiagnostics value {other:?}; expected \"live\", \"on-save\" or \"build-only\" (using default \"on-save\")"
+            )),
+            Some(other) => Some(format!(
+                "Mint: invalid initializationOptions.luauDiagnostics value {other}; expected \"live\", \"on-save\" or \"build-only\" (using default \"on-save\")"
+            )),
+        }
+    }
+
     /// Unknown keys and values of the wrong type are ignored: an editor
     /// configuration written for a newer server must not stop this one.
     fn from_json(value: Option<&Value>) -> Self {
@@ -85,6 +130,13 @@ impl Options {
         }
         if let Some(luau) = value.get("luauLsp").and_then(Value::as_bool) {
             options.luau = luau;
+        }
+        if let Some(mode) = value.get("luauDiagnostics").and_then(Value::as_str) {
+            options.luau_diagnostics = match mode {
+                "live" => LuauDiagnostics::Live,
+                "build-only" => LuauDiagnostics::BuildOnly,
+                _ => LuauDiagnostics::OnSave,
+            };
         }
         if let Some(body) = value.get("bodyCompletion").and_then(Value::as_bool) {
             options.body_completion = body;
@@ -220,7 +272,9 @@ pub(super) struct Document {
     pub(super) root: Option<PathBuf>,
     pub(super) version: Value,
     pub(super) text: String,
-    /// Changed since it was opened or last saved.
+    /// Hash of the normalised text when opened or last saved.
+    pub(super) saved_hash: u64,
+    /// Changed since it was opened or last saved (`hash != saved_hash`).
     pub(super) dirty: bool,
 }
 
@@ -269,7 +323,7 @@ pub struct Server {
     lifecycle: Lifecycle,
     pub(super) encoding: Encoding,
     pub(super) options: Options,
-    client: Client,
+    pub(super) client: Client,
     /// The editor takes snippets in completion items.
     pub(super) snippets: bool,
     watch_registration: bool,
@@ -758,6 +812,7 @@ impl Server {
 
     fn debug_state(&self) -> Value {
         json!({
+            "luauDiagnostics": self.options.luau_diagnostics.as_str(),
             "documents": self.documents.len(),
             "projects": self.projects.iter().map(|(root, project)| json!({
                 "root": mint_core::paths::display_path(root),
@@ -808,6 +863,13 @@ impl Server {
                 .map_or_else(|| "none".to_owned(), Value::to_string),
         );
         self.lifecycle = Lifecycle::Running;
+        if let Some(warning) =
+            Options::validate_luau_diagnostics(params.get("initializationOptions"))
+        {
+            trace!("{warning}");
+            self.show_once(LOG_WARNING, &warning);
+            self.log(LOG_WARNING, &warning);
+        }
         self.snippets =
             capabilities["textDocument"]["completion"]["completionItem"]["snippetSupport"]
                 .as_bool()
@@ -1108,6 +1170,7 @@ impl Server {
                 ),
             );
         }
+        let saved_hash = super::luau::hash_of(mint_core::paths::normalise_text(text).as_bytes());
         self.documents.insert(
             uri.to_owned(),
             Document {
@@ -1115,6 +1178,7 @@ impl Server {
                 root: root.clone(),
                 version: document["version"].clone(),
                 text: text.to_owned(),
+                saved_hash,
                 dirty: false,
             },
         );
@@ -1168,7 +1232,9 @@ impl Server {
             .unwrap_or_default();
         let applied = text::apply_changes(&mut document.text, &changes, encoding);
         document.version = params["textDocument"]["version"].clone();
-        document.dirty = true;
+        let current_hash =
+            super::luau::hash_of(mint_core::paths::normalise_text(&document.text).as_bytes());
+        document.dirty = current_hash != document.saved_hash;
         trace!(
             "didChange {} version {}",
             trace::shown(&document.path, document.root.as_deref()),
@@ -1199,18 +1265,24 @@ impl Server {
         let Some(document) = self.documents.get_mut(uri) else {
             return;
         };
+        let saved_text = params["text"].as_str().map(str::to_owned);
+        if let Some(ref text) = saved_text {
+            document.text.clone_from(text);
+        }
+        document.saved_hash =
+            super::luau::hash_of(mint_core::paths::normalise_text(&document.text).as_bytes());
         document.dirty = false;
         let (path, root) = (document.path.clone(), document.root.clone());
         trace!("didSave {}", trace::shown(&path, root.as_deref()));
-        if let Some(text) = params["text"].as_str() {
-            document.text = text.to_owned();
-            if let Some(root) = &root {
-                let text = text.to_owned();
-                self.set_buffer(root, &path, Some(text));
-            }
+        if let Some(text) = saved_text
+            && let Some(root) = &root
+        {
+            self.set_buffer(root, &path, Some(text));
         }
         match root {
             Some(root) => {
+                self.luau_refresh(&root);
+                self.publish_changes(&root);
                 let build = self.options.build_on_save;
                 self.project(&root).build |= build;
                 self.schedule(&root, true, Duration::ZERO);

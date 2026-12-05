@@ -503,8 +503,746 @@ pub(crate) fn project(ctx: &mut BuildContext) -> Result<()> {
         }
     }
     check_packages(ctx, &mut errors);
+    check_init_module_collisions(ctx, &mut errors);
     ctx.parents = parents;
+    check_native_member_and_service_accesses(ctx, &mut errors);
     errors.finish()
+}
+
+fn check_init_module_collisions(ctx: &BuildContext, errors: &mut Diagnostics) {
+    let mut seen_nodes = BTreeMap::<String, (usize, bool)>::new();
+    for id in 0..ctx.parsed.len() {
+        let out_path = ctx.output_path(id);
+        let Ok(rel) = out_path.strip_prefix(&ctx.out) else {
+            continue;
+        };
+        let is_init = rel.file_name().and_then(|n| n.to_str()) == Some("init.luau");
+        let node = if is_init {
+            rel.parent().unwrap_or(Path::new("")).to_path_buf()
+        } else {
+            rel.with_extension("")
+        };
+        let key = crate::paths::display_path(&node).to_lowercase();
+        if is_init && key == "shared/mint" {
+            let (path, source) = &ctx.inputs[id];
+            errors.push(Diagnostic::error(
+                "MINT0101",
+                path,
+                source,
+                Span::new(source, 0, 0),
+                "source output collides with generated shared/Mint runtime folder",
+                "rename or move this source file",
+            ));
+            continue;
+        }
+        if let Some(&(prev_id, prev_is_init)) = seen_nodes.get(&key)
+            && (is_init || prev_is_init)
+        {
+            let (path, source) = &ctx.inputs[id];
+            let prev_rel = ctx
+                .output_path(prev_id)
+                .strip_prefix(&ctx.out)
+                .map(crate::paths::display_path)
+                .unwrap_or_default();
+            errors.push(Diagnostic::error(
+                "MINT0101",
+                path,
+                source,
+                Span::new(source, 0, 0),
+                format!(
+                    "module output '{}' collides with '{prev_rel}': '<dir>/init.luau' and '<dir>.luau' resolve to the same module",
+                    crate::paths::display_path(rel),
+                ),
+                "rename one of the source files",
+            ));
+        } else {
+            seen_nodes.insert(key, (id, is_init));
+        }
+    }
+}
+
+fn reactive_signal_name(field: &str) -> String {
+    let mut chars = field.chars();
+    format!(
+        "{}{}Changed",
+        chars
+            .next()
+            .map(|c| c.to_ascii_uppercase())
+            .unwrap_or_default(),
+        chars.as_str()
+    )
+}
+
+fn collect_component_instance_members(
+    ctx: &BuildContext,
+    comp_id: usize,
+    visited: &mut std::collections::BTreeSet<usize>,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    if !visited.insert(comp_id) {
+        return;
+    }
+    let schema = &ctx.parsed[comp_id].header.schema;
+    for field in schema.fields.iter().filter(|f| !f.is_static && !f.private) {
+        out.insert(field.name.clone());
+        if field.reactive {
+            out.insert(reactive_signal_name(&field.name));
+        }
+    }
+    for signal in &schema.signals {
+        out.insert(signal.name.clone());
+    }
+    for method in schema.methods.iter().filter(|m| {
+        !matches!(
+            m.kind,
+            crate::schema::MethodKind::Static | crate::schema::MethodKind::Private
+        )
+    }) {
+        out.insert(method.name.clone());
+    }
+    for sub in ctx.index.components_from(comp_id) {
+        collect_component_instance_members(ctx, sub, visited, out);
+    }
+}
+
+fn collect_component_module_methods(
+    ctx: &BuildContext,
+    comp_id: usize,
+    visited: &mut std::collections::BTreeSet<usize>,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    if !visited.insert(comp_id) {
+        return;
+    }
+    let schema = &ctx.parsed[comp_id].header.schema;
+    for method in schema.methods.iter().filter(|m| {
+        matches!(
+            m.kind,
+            crate::schema::MethodKind::Public | crate::schema::MethodKind::Override
+        ) && !matches!(m.name.as_str(), "_init" | "_ready" | "_destroy")
+    }) {
+        out.insert(method.name.clone());
+    }
+    for sub in ctx.index.components_from(comp_id) {
+        collect_component_module_methods(ctx, sub, visited, out);
+    }
+}
+
+fn hierarchy_complete(ctx: &BuildContext, start_id: usize) -> bool {
+    let mut visited = std::collections::BTreeSet::new();
+    let mut cur = Some(start_id);
+    while let Some(id) = cur {
+        if !visited.insert(id) {
+            return false;
+        }
+        let class = &ctx.parsed[id];
+        let schema = &class.header.schema;
+        if !schema.parent.is_empty()
+            && schema.parent != "Object"
+            && !schema.is_system()
+            && !schema.is_component()
+            && ctx.parents[id].is_none()
+        {
+            return false;
+        }
+        if ctx.index.components_from(id).count() != schema.components.len() {
+            return false;
+        }
+        cur = ctx.parents[id];
+    }
+    true
+}
+
+fn system_member_set(
+    ctx: &BuildContext,
+    target_id: usize,
+    same_file: bool,
+) -> std::collections::BTreeSet<String> {
+    let schema = &ctx.parsed[target_id].header.schema;
+    let mut members = std::collections::BTreeSet::new();
+    for field in &schema.fields {
+        if same_file || !field.private {
+            members.insert(field.name.clone());
+        }
+        if field.reactive {
+            members.insert(reactive_signal_name(&field.name));
+        }
+    }
+    for signal in &schema.signals {
+        members.insert(signal.name.clone());
+    }
+    for method in &schema.methods {
+        if same_file || !matches!(method.kind, crate::schema::MethodKind::Private) {
+            members.insert(method.name.clone());
+        }
+    }
+    if same_file {
+        members.extend(["maid", "_init", "_ready"].into_iter().map(str::to_owned));
+    }
+    if ctx
+        .replicated
+        .for_class(schema.class_name.as_deref().unwrap_or(&schema.name))
+        .is_some()
+    {
+        members.extend(["onReady", "isReady"].into_iter().map(str::to_owned));
+    }
+    members
+}
+
+fn class_module_member_set(
+    ctx: &BuildContext,
+    target_id: usize,
+    same_file: bool,
+) -> std::collections::BTreeSet<String> {
+    let mut members: std::collections::BTreeSet<String> = [
+        "new",
+        "is",
+        "cast",
+        "Destroy",
+        "HasTag",
+        "AddTag",
+        "RemoveTag",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let mut visited = std::collections::BTreeSet::new();
+    let mut cur = Some(target_id);
+    while let Some(anc) = cur {
+        if !visited.insert(anc) {
+            break;
+        }
+        let is_own = anc == target_id;
+        let schema = &ctx.parsed[anc].header.schema;
+        for field in schema.fields.iter().filter(|f| f.is_static) {
+            if (is_own && same_file) || !field.private {
+                members.insert(field.name.clone());
+            }
+        }
+        for owned in &schema.owned_fields {
+            members.extend(owned.delegates.iter().cloned());
+        }
+        for method in &schema.methods {
+            match method.kind {
+                crate::schema::MethodKind::Public
+                | crate::schema::MethodKind::Override
+                | crate::schema::MethodKind::Static => {
+                    members.insert(method.name.clone());
+                }
+                crate::schema::MethodKind::Private if is_own && same_file => {
+                    members.insert(method.name.clone());
+                }
+                _ => {}
+            }
+        }
+        let mut comp_visited = std::collections::BTreeSet::new();
+        for comp_id in ctx.index.components_from(anc) {
+            collect_component_module_methods(ctx, comp_id, &mut comp_visited, &mut members);
+        }
+        cur = ctx.parents[anc];
+    }
+    members
+}
+
+fn self_instance_member_set(
+    ctx: &BuildContext,
+    host_id: usize,
+) -> (
+    std::collections::BTreeSet<String>,
+    std::collections::BTreeSet<String>,
+) {
+    let mut members: std::collections::BTreeSet<String> =
+        ["maid", "Destroy", "HasTag", "AddTag", "RemoveTag"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    let mut parent_privates = std::collections::BTreeSet::new();
+    let mut visited = std::collections::BTreeSet::new();
+    let mut cur = Some(host_id);
+    while let Some(anc) = cur {
+        if !visited.insert(anc) {
+            break;
+        }
+        let is_own = anc == host_id;
+        let schema = &ctx.parsed[anc].header.schema;
+        if schema.annotation_args.contains_key("bind")
+            || schema.annotations.iter().any(|a| a == "bind")
+        {
+            members.insert("target".to_owned());
+        }
+        for field in schema.fields.iter().filter(|f| !f.is_static) {
+            if is_own || !field.private {
+                members.insert(field.name.clone());
+                if field.reactive {
+                    members.insert(reactive_signal_name(&field.name));
+                }
+            } else {
+                parent_privates.insert(field.name.clone());
+            }
+        }
+        for signal in &schema.signals {
+            members.insert(signal.name.clone());
+        }
+        for owned in &schema.owned_fields {
+            members.insert(owned.name.clone());
+            members.extend(owned.delegates.iter().cloned());
+        }
+        for method in schema
+            .methods
+            .iter()
+            .filter(|m| !matches!(m.kind, crate::schema::MethodKind::Static))
+        {
+            if is_own || !matches!(method.kind, crate::schema::MethodKind::Private) {
+                members.insert(method.name.clone());
+            } else {
+                parent_privates.insert(method.name.clone());
+            }
+        }
+        let mut comp_visited = std::collections::BTreeSet::new();
+        for comp_id in ctx.index.components_from(anc) {
+            collect_component_instance_members(ctx, comp_id, &mut comp_visited, &mut members);
+        }
+        cur = ctx.parents[anc];
+    }
+    (members, parent_privates)
+}
+
+fn caller_shadow_names(ctx: &BuildContext, caller_id: usize) -> std::collections::BTreeSet<String> {
+    let class = &ctx.parsed[caller_id];
+    let mut names = std::collections::BTreeSet::new();
+    names.extend(class.header.services.iter().cloned());
+    names.extend(class.header.packages.iter().cloned());
+    let mut visited = std::collections::BTreeSet::new();
+    let mut cur = Some(caller_id);
+    while let Some(anc) = cur {
+        if !visited.insert(anc) {
+            break;
+        }
+        let is_own = anc == caller_id;
+        let schema = &ctx.parsed[anc].header.schema;
+        for field in &schema.fields {
+            if is_own || !field.private {
+                names.insert(field.name.clone());
+                if field.reactive {
+                    names.insert(reactive_signal_name(&field.name));
+                }
+            }
+        }
+        for signal in &schema.signals {
+            names.insert(signal.name.clone());
+        }
+        for owned in &schema.owned_fields {
+            names.insert(owned.name.clone());
+            names.extend(owned.delegates.iter().cloned());
+        }
+        for method in &schema.methods {
+            if is_own || !matches!(method.kind, crate::schema::MethodKind::Private) {
+                names.insert(method.name.clone());
+            }
+        }
+        let mut comp_visited = std::collections::BTreeSet::new();
+        for comp_id in ctx.index.components_from(anc) {
+            collect_component_instance_members(ctx, comp_id, &mut comp_visited, &mut names);
+        }
+        cur = ctx.parents[anc];
+    }
+    names
+}
+
+fn check_native_member_and_service_accesses(ctx: &BuildContext, errors: &mut Diagnostics) {
+    use crate::complete::probe::MARKER;
+    use crate::parser::FileKind;
+
+    let mut enum_variants: std::collections::BTreeMap<usize, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    let mut enum_lists: Vec<(usize, String, Vec<String>)> = Vec::new();
+    let mut valid_structs: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    for (id, class) in ctx.parsed.iter().enumerate() {
+        let (path, source) = &ctx.inputs[id];
+        match class.header.kind {
+            FileKind::Enum => {
+                if let Ok((data, data_errors)) = crate::data_file::parse_recovering(path, source)
+                    && data_errors.0.is_empty()
+                {
+                    let ordered: Vec<String> = data.members.into_iter().map(|m| m.name).collect();
+                    enum_variants.insert(id, ordered.iter().cloned().collect());
+                    enum_lists.push((id, data.name, ordered));
+                }
+            }
+            FileKind::Struct => {
+                if let Ok((_, data_errors)) = crate::data_file::parse_recovering(path, source)
+                    && data_errors.0.is_empty()
+                {
+                    valid_structs.insert(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for (id, class) in ctx.parsed.iter().enumerate() {
+        if class.header.kind != FileKind::Class {
+            continue;
+        }
+        let (path, source) = &ctx.inputs[id];
+        let schema = &class.header.schema;
+        let shadows = caller_shadow_names(ctx, id);
+        let check_self_class =
+            !schema.is_system() && !schema.is_component() && hierarchy_complete(ctx, id);
+        let (self_members, parent_privates) = if check_self_class {
+            self_instance_member_set(ctx, id)
+        } else {
+            Default::default()
+        };
+
+        let mut check_snippet =
+            |accesses: Vec<crate::body::FreeMemberAccess>,
+             services: Vec<crate::body::DirectServiceLiteral>,
+             file_locals: &[String],
+             allow_self: bool,
+             map_span: &dyn Fn(crate::body::SourceLocation, usize) -> Span| {
+                let game_shadowed =
+                    shadows.contains("game") || file_locals.iter().any(|name| name == "game");
+                if !game_shadowed {
+                    for svc in services {
+                        if svc.name.contains(MARKER) || crate::sides::is_service(&svc.name) {
+                            continue;
+                        }
+                        let hint = crate::diagnostics::did_you_mean(
+                            &svc.name,
+                            crate::sides::service_names(),
+                        )
+                        .map(|s| format!("; did you mean '{s}'?"))
+                        .unwrap_or_default();
+                        let span = map_span(svc.literal_location, svc.literal_len.max(1));
+                        errors.push(Diagnostic::error(
+                            "MINT0320",
+                            path,
+                            source,
+                            span,
+                            format!("unknown Roblox service '{}'{hint}", svc.name),
+                            "",
+                        ));
+                    }
+                }
+
+                for access in accesses {
+                    if access.receiver == MARKER
+                        || access.member == MARKER
+                        || access.receiver.contains(MARKER)
+                        || access.member.contains(MARKER)
+                        || access.member.starts_with("__")
+                    {
+                        continue;
+                    }
+                    if access.receiver == "self" {
+                        if !allow_self || !check_self_class {
+                            continue;
+                        }
+                        if self_members.contains(&access.member)
+                            || parent_privates.contains(&access.member)
+                        {
+                            continue;
+                        }
+                        let hint = crate::diagnostics::did_you_mean(
+                            &access.member,
+                            self_members.iter().map(String::as_str),
+                        )
+                        .map(|s| format!("; did you mean '{s}'?"))
+                        .unwrap_or_default();
+                        let span = map_span(access.member_location, access.member.len());
+                        let sep = if access.is_colon { ':' } else { '.' };
+                        errors.push(Diagnostic::error(
+                            "MINT0320",
+                            path,
+                            source,
+                            span,
+                            format!("unknown member 'self{sep}{}'{hint}", access.member),
+                            "",
+                        ));
+                        continue;
+                    }
+
+                    if file_locals.iter().any(|local| local == &access.receiver) {
+                        continue;
+                    }
+                    let own_class_name = schema.class_name.as_deref().unwrap_or(&schema.name);
+                    let is_self_type_ref = access.receiver == own_class_name
+                        || (schema.is_system() && access.receiver == schema.name);
+                    if !is_self_type_ref && shadows.contains(&access.receiver) {
+                        continue;
+                    }
+                    let target_id = if is_self_type_ref {
+                        Some(id)
+                    } else {
+                        ctx.index.resolve(&access.receiver, &schema.side)
+                    };
+                    let Some(target_id) = target_id else {
+                        continue;
+                    };
+                    let target = &ctx.parsed[target_id];
+                    let target_side = target.header.schema.side;
+                    if target_side != crate::config::Side::Shared && target_side != schema.side {
+                        continue;
+                    }
+
+                    match target.header.kind {
+                        FileKind::Enum => {
+                            let Some(variants) = enum_variants.get(&target_id) else {
+                                continue;
+                            };
+                            if !access.is_colon && variants.contains(&access.member) {
+                                continue;
+                            }
+                            let hint = crate::diagnostics::did_you_mean(
+                                &access.member,
+                                variants.iter().map(String::as_str),
+                            )
+                            .map(|s| format!("; did you mean '{s}'?"))
+                            .unwrap_or_default();
+                            let span = map_span(access.member_location, access.member.len());
+                            errors.push(Diagnostic::error(
+                                "MINT0320",
+                                path,
+                                source,
+                                span,
+                                format!(
+                                    "unknown enum variant '{}.{}'{hint}",
+                                    access.receiver, access.member
+                                ),
+                                "",
+                            ));
+                        }
+                        FileKind::Struct => {
+                            if !valid_structs.contains(&target_id) {
+                                continue;
+                            }
+                            let allowed = ["new", "clone"];
+                            if !access.is_colon && allowed.contains(&access.member.as_str()) {
+                                continue;
+                            }
+                            let hint = crate::diagnostics::did_you_mean(&access.member, allowed)
+                                .map(|s| format!("; did you mean '{s}'?"))
+                                .unwrap_or_default();
+                            let span = map_span(access.member_location, access.member.len());
+                            errors.push(Diagnostic::error(
+                                "MINT0320",
+                                path,
+                                source,
+                                span,
+                                format!(
+                                    "unknown member '{}.{}'{hint}",
+                                    access.receiver, access.member
+                                ),
+                                "",
+                            ));
+                        }
+                        FileKind::Class if target.header.schema.is_system() => {
+                            if matches!(access.member.as_str(), "new" | "Destroy") {
+                                continue;
+                            }
+                            let valid = system_member_set(ctx, target_id, target_id == id);
+                            if valid.contains(&access.member) {
+                                continue;
+                            }
+                            let hint = crate::diagnostics::did_you_mean(
+                                &access.member,
+                                valid.iter().map(String::as_str),
+                            )
+                            .map(|s| format!("; did you mean '{s}'?"))
+                            .unwrap_or_default();
+                            let span = map_span(access.member_location, access.member.len());
+                            let sep = if access.is_colon { ':' } else { '.' };
+                            errors.push(Diagnostic::error(
+                                "MINT0320",
+                                path,
+                                source,
+                                span,
+                                format!(
+                                    "unknown System member '{}{sep}{}'{hint}",
+                                    access.receiver, access.member
+                                ),
+                                "",
+                            ));
+                        }
+                        FileKind::Class if !target.header.schema.is_component() => {
+                            if !hierarchy_complete(ctx, target_id) {
+                                continue;
+                            }
+                            let valid = class_module_member_set(ctx, target_id, target_id == id);
+                            if valid.contains(&access.member) {
+                                continue;
+                            }
+                            let hint = crate::diagnostics::did_you_mean(
+                                &access.member,
+                                valid.iter().map(String::as_str),
+                            )
+                            .map(|s| format!("; did you mean '{s}'?"))
+                            .unwrap_or_default();
+                            let span = map_span(access.member_location, access.member.len());
+                            let sep = if access.is_colon { ':' } else { '.' };
+                            errors.push(Diagnostic::error(
+                                "MINT0320",
+                                path,
+                                source,
+                                span,
+                                format!(
+                                    "unknown member '{}{sep}{}'{hint}",
+                                    access.receiver, access.member
+                                ),
+                                "",
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+            };
+
+        let side_enums: Vec<(String, Vec<String>)> = enum_lists
+            .iter()
+            .filter(|(eid, _, _)| {
+                let eside = ctx.parsed[*eid].header.schema.side;
+                eside == crate::config::Side::Shared || eside == schema.side
+            })
+            .map(|(_, name, members)| (name.clone(), members.clone()))
+            .collect();
+
+        let mut match_errors = Diagnostics::default();
+        for function in &class.functions {
+            let locals = crate::codegen::file_locals_before(class, source, function.header.start);
+            let original = &source[function.body.clone()];
+            let Ok(preliminary) =
+                crate::body::prepass::transform(path, original, source, function.body.start)
+            else {
+                continue;
+            };
+            let params: Vec<crate::body::ParamSpec> = function
+                .params
+                .iter()
+                .map(|p| crate::body::ParamSpec {
+                    name: p.name.clone(),
+                    source_location: None,
+                })
+                .collect();
+            let mut shadowed: std::collections::BTreeSet<String> = locals
+                .iter()
+                .cloned()
+                .chain(shadows.iter().cloned())
+                .collect();
+            if let Ok(bound) =
+                crate::body::bound_names(&format!("\n{}", preliminary.text), &params, function.line)
+            {
+                shadowed.extend(bound);
+            }
+            let active_enums: Vec<(String, Vec<String>)> = side_enums
+                .iter()
+                .filter(|(name, _)| !shadowed.contains(name))
+                .cloned()
+                .collect();
+            let lowered = match crate::body::prepass::transform_with_enums(
+                path,
+                original,
+                source,
+                function.body.start,
+                &active_enums,
+                false,
+            ) {
+                Ok(lowered) => lowered,
+                Err(match_err) => {
+                    match_errors.extend(match_err);
+                    continue;
+                }
+            };
+            let body = format!("\n{}", lowered.text);
+            let Ok((accesses, services)) =
+                crate::body::free_member_and_service_accesses(&body, &params, function.line)
+            else {
+                continue;
+            };
+            let allow_self = !matches!(function.kind, crate::schema::MethodKind::Static);
+            check_snippet(accesses, services, &locals, allow_self, &|loc, width| {
+                let s = lowered.original_span(
+                    source,
+                    function.body.start,
+                    loc.line.saturating_sub(function.line).max(1),
+                    loc.column,
+                );
+                Span::new(source, s.start, (s.start + width).min(source.len()))
+            });
+        }
+
+        let mut expressions = Vec::new();
+        for (field, metadata) in class.fields.iter().zip(&schema.fields) {
+            if let Some(ir) = &field.init_range {
+                let start_line = Span::new(source, ir.start, ir.start).line;
+                expressions.push((&source[ir.clone()], ir.start, start_line));
+            } else if let Some(value) = field.initializer.as_deref() {
+                expressions.push((
+                    value,
+                    field.range.start + source[field.range.clone()].rfind(value).unwrap_or(0),
+                    metadata.line,
+                ));
+            }
+        }
+        for function in &class.functions {
+            for (idx, param) in function.params.iter().enumerate() {
+                if let Some(dr) = function
+                    .param_spans
+                    .get(idx)
+                    .and_then(|ps| ps.default_range.as_ref())
+                {
+                    let start_line = Span::new(source, dr.start, dr.start).line;
+                    expressions.push((&source[dr.clone()], dr.start, start_line));
+                } else if let Some(value) = param.default.as_deref() {
+                    expressions.push((
+                        value,
+                        function.header.start
+                            + source[function.header.clone()].find(value).unwrap_or(0),
+                        function.line,
+                    ));
+                }
+            }
+        }
+        for (value, base, line) in expressions {
+            let locals = crate::codegen::file_locals_before(class, source, base);
+            let Ok(lowered) = crate::body::prepass::transform(path, value, source, base) else {
+                continue;
+            };
+            let body = format!("\nreturn {}", lowered.text);
+            let Ok((accesses, services)) =
+                crate::body::free_member_and_service_accesses(&body, &[], line)
+            else {
+                continue;
+            };
+            check_snippet(accesses, services, &locals, false, &|loc, width| {
+                let rel_line = loc.line.saturating_sub(line).max(1);
+                let column = if rel_line == 1 {
+                    loc.column.saturating_sub("return ".len()).max(1)
+                } else {
+                    loc.column.max(1)
+                };
+                let s = lowered.original_span(source, base, rel_line, column);
+                Span::new(source, s.start, (s.start + width).min(source.len()))
+            });
+        }
+
+        for range in &class.passthrough {
+            let locals = crate::codegen::file_locals_before(class, source, range.start);
+            let declaration = &source[range.clone()];
+            let Ok((accesses, services)) =
+                crate::body::free_member_and_service_accesses(&format!("\n{declaration}"), &[], 1)
+            else {
+                continue;
+            };
+            check_snippet(accesses, services, &locals, false, &|loc, width| {
+                let local_span =
+                    Span::at_line_column(declaration, loc.line.saturating_sub(1), loc.column);
+                let start = range.start + local_span.start;
+                Span::new(source, start, (start + width).min(source.len()))
+            });
+        }
+        errors.extend(match_errors);
+    }
 }
 
 #[cfg(test)]

@@ -9,8 +9,6 @@
     "Annotation with a string and a table argument": "MINT0120",
     "Annotation before a handler and a signal": "MINT0120",
     "Side annotation stays with the file, member annotation with the member": "MINT0121",
-    "A field value that continues on the next lines": "MINT0102",
-    "A parameter list split over lines": "MINT0101",
     "A variadic method": "MINT0101",
     "An enum with no members": "MINT0101",
     "An annotation with nothing after it": "MINT0101",

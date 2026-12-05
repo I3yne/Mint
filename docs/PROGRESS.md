@@ -2954,3 +2954,55 @@ Verification: `cargo test -p mint-core --lib complete` (14 tests: one-name form 
 **PR #3.** Title and body updated via REST (GraphQL `projectCards` deprecation still in effect). The body names the real CI state and the verification boundary. Merge is the owner's; the branch stays open.
 
 **Item order executed:** items 0, 1, 2, 3 (+ D191), Rojo pin tolerance (D192), item 4 (D193) — in the order given. Every item was gated to `/tmp/gate-*.log` with EXIT=0 before commit, and pushed immediately after.
+
+# Round 15 — Language ergonomics, multi-error diagnostics, Luau type/module integration, completion outside functions, and Zed experience (`docs/MINT_ROUND15_PLAN.md`)
+
+## R15 M0 Reproduce and classify (no fixes yet)
+- [x] M0.1 Reproduce Observations 1–6 and Caution 8 against real `mint`, `luau-lsp 1.70.1`, and `rojo 7.7.0`.
+- [x] M0.2 Record exact commands, LSP sequences, outputs, and classifications in `docs/ROUND15_FINDINGS.md` (with owner check `R15-06` for the external Zed Luau extension popup).
+- [x] M0.3 Add automated red-first reproduction tests (`crates/mint-cli/tests/round15_red.rs`, `crates/mint-cli/tests/round15_real.rs`) verified to fail for the expected reasons before fixes begin.
+- [x] M0.4 Pass `bash scripts/check-all.sh` (`EXIT=0`), commit M0, push, and open the Round 15 PR into `main`.
+
+## R15 M1 Multi-line constructs everywhere Luau allows them
+- [x] M1.1 Measure ground-truth Luau acceptance (`luau-lsp analyze`) vs Mint before/after across all multi-line constructs and Mint Luau-text positions, recorded in `docs/ROUND15_SYNTAX.md` (`S01`–`S25`, `N01`–`N04`, `E01`–`E04`).
+- [x] M1.2 Delimiter/string/comment-aware multi-line scanning across `skeleton.rs`, `parser.rs`, `plugins/mod.rs`, `data_file.rs`, `interface_file.rs`, `salvage.rs`, `project_loader.rs`, and `codegen.rs` (`codegen/system.rs`, `codegen/component.rs`) with **line-preserving** generated Luau (`EditBuilder` + `__mint_*` aliases, `D205`) so source maps and runtime tracebacks keep exact line numbers.
+- [x] M1.3 Genuine syntax errors (unclosed brace/paren) emit one clear, accurately placed error with no follow-up cascade (`m1_e01_e04_*`); owner's `numebr` typo reports only the Luau typo diagnostic at line 4 with zero `generated: true` duplicates (`obs1_owner_numebr_typo_reports_only_luau_typo_not_mint0102`, `m1_real_misspelled_types_report_exact_line_without_generated_duplicates`).
+- [x] M1.4 Un-ignore M1 red tests, add tests covering every `ROUND15_SYNTAX.md` table row, record `D205` in `docs/DECISIONS.md`, and pass `scripts/check-all.sh`.
+
+## R15 M2 Show every independent error at once
+- [x] M2.1 Intra-file declaration-boundary recovery in `skeleton.rs`, `parser.rs`, `data_file.rs`, and `interface_file.rs` (one mistake = one error; explicit stop-early cases recorded in `docs/ROUND15_FINDINGS.md` and `D206`).
+- [x] M2.2 Intra-file semantic/codegen error collection across `project_loader.rs`, `codegen.rs`, `codegen/system.rs`, and `codegen/component.rs` so multiple independent header/field/signature/body errors in one file surface in a single pass of `mint check` and `mint lsp` without false `MINT0320` cascades on partially-parsed classes (`D206`).
+- [x] M2.3 Ensure the `type-checking-paused` notice anchors on the first non-empty line (never hidden on a blank line 1), explicitly states that Luau type checking is paused and why (`[CODE] MESSAGE`), and attaches `relatedInformation` links when supported by the client.
+- [x] M2.4 Un-ignore `obs2_*`, add multi-error LSP + `mint check --message-format json` tests (`m2_single_file_mixed_*`, `m2_semantic_only_*`, `m2_struct_and_interface_*`, `m2_lsp_paused_notice_*`), record `D206` in `docs/DECISIONS.md`, and pass `scripts/check-all.sh`.
+
+## R15 M3 Mint-native diagnostics, routed Luau diagnostics, and `luauDiagnostics` setting
+- [x] M3.1 Fast Mint-native checks on unsaved text without a build for what Mint knows with certainty (`definite`/`probable`/`possible`), recording implemented vs left-out candidates in `docs/DECISIONS.md` (`D207`: closed-world `Enum.<Variant>`, `Struct.<Member>`, `System.<Member>`, `Class.<Member>`, `self.<member>`/`self:<Method>()`, and direct `game:GetService("<Literal>")` via `MINT0320`, with full lexical/member shadowing and completion-probe `MARKER` exemption).
+- [x] M3.2 Label `luau-lsp` diagnostics with `source` (`"luau-lsp"`) and route delivery via `luauDiagnostics` (`"on-save"` default with `saved_hash` dirty tracking, `"live"`, `"build-only"`) in `initializationOptions`; validate invalid values cleanly via warning + trace fallback without crashing (`D207`).
+- [x] M3.3 Narrow false-positive filter for proven translation artefacts (`extends System` unused `className` alias prologue `Luau.LocalUnused`, `Observation 4`), logged to the trace file when fired, documented in the false-positive filter table in `docs/LSP.md`, and tested alongside near-misses (`round15_red.rs::m3_false_positive_filter_*` and `round15_real.rs::obs4_*`).
+- [x] M3.4 Document `luauDiagnostics` and filter rules in `docs/LSP.md`, `docs/ZED.md`, and `site/pages/reference/lsp.md` (`site_gen.py`), and pass `scripts/check-all.sh`.
+
+## R15 M4 Types for classes
+- [x] M4.1 Line-preserving `export type <ClassName>` (plus `<file_stem>` alias and self-scope binding when `className != file_stem`) for classes and components (`codegen.rs`, `codegen/component.rs`), and Rojo/Lune `init.mint` module-node path resolution + collision validation (`rojo.rs`, `build/mod.rs`, `build/validate.rs`, `D208`).
+- [x] M4.2 Verified with real `luau-lsp 1.70.1`, `rojo 7.7.0`, and `lune 0.11.1` under `--!strict`: misspelled members caught on instances and typed parameters/fields (`Caution 8`), hover shows real class type (`NClass`), zero `Unknown global 'script'` or `Unknown type`, and Lune runtime execution passes (`obs5_*`, `m4_real_*`).
+- [x] M4.3 Existing 34 snapshot projects / 162 `.mint` files verified byte-identical (`check-snapshot.sh`), full `round15_real` suite wired into `scripts/check-all.sh`, `D208` recorded in `docs/DECISIONS.md`, and `scripts/check-all.sh` passed.
+
+## R15 M5 The sourcemap popup
+- [x] M5.1 Confirm `mint lsp` sourcemap startup/path/timing/cwd cannot trigger `RobloxLanguageServer.cpp`'s popup, harden `Preparer::prepare` with atomic temp+rename writes (`D209`), and add regression coverage (`round15_red::m5_*`, `round15_real::m5_real_*`).
+- [x] M5.2 Document the external Zed Luau extension root cause, exact symptom, and Zed settings/steps that prevent it in `docs/ZED.md`, `docs/LSP.md`, and `site/pages/guide/editor.md` (+ Thai mirror `site/pages/th/guide/editor.md`, `reviewed: false`), paired with owner check `R15-06`.
+- [x] M5.3 Pass `scripts/check-all.sh`.
+
+## R15 M6 Completion outside functions
+- [x] M6.1 Type-annotation completion after `var name:`, `requires var name:`, parameter/return types (including mid-line before `)`/`,`), `type`/`export type` declarations, body `local name:`, and flat `A | ` unions (`ItemKind::Type` mapped to `TYPE_PARAMETER`), offering Luau built-ins (`10`), file-local `type` aliases, visible Mint project types, wire-serializable types on `@replicated`/`@remote` (`Player` first on server remotes), and `907` bare Roblox types deterministically generated in `data/roblox-types.json` by intersecting `spikes/roblox/API-Dump.json` with `spikes/analyze/globalTypes.d.luau` (`D210`).
+- [x] M6.2 Verified every offered item compiles in place across `49` line beginnings and `5,715` compiled projects (`complete_properties.rs`, `0` failures), suppressed body-probe triggers on `local`/`const`/`for` header lines (`complete/probe.rs`), never offered duplicate/colliding declarations, inserted only bare names, and passed `round15_red::{obs3_*,m6_*}` + `lsp_completion.rs` with zero changes to `mint lsp` start-up.
+- [x] M6.3 Documented new completion contexts and bare-type scope in `docs/LSP.md`, `docs/ZED.md` (with owner check `R15-07`), and `site/pages/guide/editor.md` (+ Thai mirror `site/pages/th/guide/editor.md`, `reviewed: false`), and passed `scripts/check-all.sh`.
+
+## R15 M7 Direction document (`docs/LSP_DIRECTION.md`)
+- [x] M7.1 Wrote concise, evidence-backed `docs/LSP_DIRECTION.md` (`D211`) comparing (a) relying on live `luau-lsp`, (b) Mint-native checks & completion + routed `luau-lsp` (`on-save` default), and (c) a Mint-owned Luau type checker, stating what Round 15 completed (`D205`–`D210`), what remains open under Option (b), and what could not be measured headless.
+- [x] M7.2 Passed `scripts/check-all.sh`.
+
+## R15 M8 Consistency and closeout
+- [x] M8.1 Regenerated and verified all generated data tables (`scripts/gen-data.py`), site reference pages (`scripts/site_gen.py --check`), panic allowlist (`scripts/check-panic-allowlist.py --check`), snapshot golden manifest (`scripts/check-snapshot.sh`), Zed grammar/extension checks (`scripts/zed_check.py`), and hand-written docs + Thai mirrors (`docs/LANGUAGE.md`, `docs/LSP.md`, `docs/ZED.md`, `docs/LSP_DIRECTION.md`, `site/pages/guide/editor.md`, `site/pages/reference/language.md`, and `site/pages/th/...` with `reviewed: false`).
+- [x] M8.2 Final full gate (`scripts/check-all.sh`, `EXIT=0`), CI verified green across all 5 jobs on PR #5, completed `docs/PROGRESS.md` (`M0`–`M8`), `docs/DECISIONS.md` (`D205`–`D211`), and PR #5 closeout summary (with owner checks `R15-01`–`R15-08`), leaving PR #5 open for owner merge.
+
+**Milestone commits executed in order:** M0 (`2ba4f24`), M1 (`983284c`, `D205`), M2 (`ce492cc`, `D206`), M3 (`6600748`, `D207`), M4 (`e7d7ec0`, `D208`), M5 (`7ba0253`, `D209`), M6 (`d33270c`, `D210`), M7 (`4299b02`, `D211`), and M8 (final consistency & closeout). Every milestone passed `bash scripts/check-all.sh` (`EXIT=0`) before commit and push.
+

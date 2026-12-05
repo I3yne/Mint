@@ -64,6 +64,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
         "onChange": "all",
         "buildOnSave": false,
         "luauLsp": true,
+        "luauDiagnostics": "on-save",
         "bodyCompletion": true,
         "inlayHints": true,
         "rojo": "rojo"
@@ -76,7 +77,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 - `binary.path`: the `mint` program to run. Without it the extension looks for `mint` on the `PATH` of the project's shell environment.
 - `binary.arguments`: replaces the default arguments, which are `lsp`.
 - `binary.env`: an object of environment variables, added on top of the project's shell environment. Useful when `rojo` is not on the `PATH` Zed sees: set `PATH` here.
-- `initialization_options`: passed to the server unchanged. The server reads these eight keys and ignores any other:
+- `initialization_options`: passed to the server unchanged. The server reads these nine keys and ignores any other:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -84,6 +85,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 | `onChange` | not set | `"all"` also shows `compile` and `post-compile` lints for unsaved text |
 | `buildOnSave` | `false` | run `mint build` (write `out/`) after a save that compiles |
 | `luauLsp` | `true` | start luau-lsp |
+| `luauDiagnostics` | `"on-save"` | when diagnostics from `luau-lsp` (`source: "luau-lsp"`) are shown: `"on-save"` (withhold on unsaved edits until save; Mint's own errors still show as you type), `"live"` (show on unsaved edits too), or `"build-only"` (report only in `mint check` and `mint build`); an invalid value warns once and falls back to `"on-save"` |
 | `bodyCompletion` | `true` | ask luau-lsp for completion and signature help inside function bodies (a second luau-lsp process per project, started at the first such request) |
 | `inlayHints` | `true` | answer Zed's requests for inlay hints with luau-lsp's hints (Zed asks only when its own `inlay_hints` setting is on; see [Inlay hints](#inlay-hints)) |
 | `rojo` | `"rojo"` | the Rojo program, for `rojo sourcemap` |
@@ -102,6 +104,52 @@ Zed does not show signature help by itself. Press `ctrl-i` inside the brackets o
 ```
 
 `"show_signature_help_after_edits": true` shows it after a bracket pair is inserted or a completion is accepted. Zed does not ask for signature help while the completion menu is open. What the server answers is in [LSP.md](LSP.md#signature-help). Seen in Zed 1.30.2 (item Z16).
+
+### Avoiding the Luau extension's `sourcemap.json` popup
+
+If Zed's separate **Luau** extension is installed and you open any `.luau` file in a Mint project (for example a generated file under `out/` or a library under `vendor/`), Zed starts a standalone `luau-lsp` directly for the workspace folder alongside `mint-lsp`. By default, `luau-lsp` looks for `sourcemap.json` in the workspace root (`autogenerate = false`) and shows a popup:
+
+```
+Failed to load sourcemap.json for workspace '<Folder>'. You can use the Studio Plugin for DataModel info instead
+```
+
+This message does not come from `mint lsp`: `mint lsp` names its internal workspace `mint`, writes its Rojo sourcemap atomically to `.mint/lsp/sourcemap.json`, and never forwards child `window/showMessage` popups (`D209`).
+
+To avoid the popup in a Mint workspace, add one of the two blocks below to the project's `.zed/settings.json` (or your global Zed settings):
+
+1. **Disable standalone `luau-lsp` on `.luau` files in the Mint project** (`mint-lsp` continues running its own managed `luau-lsp` for `.mint` files):
+
+```json
+{
+  "languages": {
+    "Luau": {
+      "language_servers": ["!luau-lsp", "..."]
+    }
+  }
+}
+```
+
+2. **Or keep standalone `luau-lsp` for `.luau` files and point it at Mint's sourcemap** (after `mint build` or opening a `.mint` file has created `.mint/lsp/sourcemap.json`):
+
+```json
+{
+  "lsp": {
+    "luau-lsp": {
+      "settings": {
+        "luau-lsp": {
+          "sourcemap": {
+            "enabled": true,
+            "autogenerate": false,
+            "sourcemapFile": ".mint/lsp/sourcemap.json"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Verification in a live Zed installation with the Luau extension installed is tracked as owner check **[R15-06](#round-15-owner-checks)**.
 
 ## Snippets
 
@@ -199,14 +247,14 @@ To turn hints off for Mint while they stay on for other languages, set `"inlay_h
 ## Limits
 
 - **Inlay hints are off in Zed by default**, and they are shown in function bodies and top-level `local` statements only ([Inlay hints](#inlay-hints)).
-- **Completion inside a function needs luau-lsp, Rojo, a built `out/`, and a project that compiles apart from the line being typed.** Then members after `.` and `:`, locals, parameters and globals come from luau-lsp ([LSP.md](LSP.md#inside-function-bodies)). Without one of them the menu holds Mint's own names only (the class's members, the project's classes). The first menu in a project takes about two seconds: a second luau-lsp process starts then. Types (`var a: `) are not completed. Seen in Zed 1.30.2 (items Z12 to Z15). After `extends ` and `use ` Zed 1.30.2 does not open the menu by itself; press `ctrl-space`. Inside a function Zed adds its own fuzzy matches to the list (typing `He` showed `Heal` and also `where`, `shared`, `while`).
+- **Completion inside a function needs luau-lsp, Rojo, a built `out/`, and a project that compiles apart from the line being typed.** Then members after `.` and `:`, locals, parameters and globals come from luau-lsp ([LSP.md](LSP.md#inside-function-bodies)). Without one of them the menu holds Mint's own names only (the class's members, the project's classes). The first menu in a project takes about two seconds: a second luau-lsp process starts then. Bare type names (`var a: `, parameter/return colons, `type Name = `, `local b: `) and top-level `type` / `export` keywords come directly from Mint without luau-lsp ([LSP.md](LSP.md#completion)). Seen in Zed 1.30.2 (items Z12 to Z15; type completion added in Round 15, owner check `R15-07`). After `extends `, `use `, or `var a: ` Zed 1.30.2 does not open the menu by itself until a letter is typed or `ctrl-space` is pressed. Inside a function Zed adds its own fuzzy matches to the list (typing `He` showed `Heal` and also `where`, `shared`, `while`).
 - **Hover shows types, not descriptions, for the Roblox API.** luau-lsp is started without a documentation file ([Logs](#logs)).
 - **Hover and go-to-definition need luau-lsp and an up-to-date `out/`.** Run `mint build` after adding a file. Hover answers for names inside function bodies and for a parameter's name on the `func` line (not for a parameter with a default value, the function's name, or a type on that line); go-to-definition on a type name in the `func` line works. Hover on a keyword (`if`, `end`, `return`, ...) answers nothing.
-- **Errors in declarations: the first one in a file.** Every function reports its own errors, so two unknown names in two functions of one file show as two errors. An error in the declarations (a misspelled keyword such as `clName`, a duplicate member) is reported alone until it is fixed, because no function can be checked without the class's member list.
+- **Unclosed delimiters stop scanning inside a file.** Recovering parsers report independent header, declaration, semantic, and function-body errors in one pass (`D206`), whereas an unclosed `{`, `(`, `[`, or string stops scanning of the rest of that file until closed.
 - **Type errors are shown for open tabs, and are paused while the project does not compile.** A file whose text has not changed since the project last compiled keeps its type errors, also when its tab was closed and opened again in between. Any other open file shows one information entry on line 1, `type checking is paused: ...`, instead. A single click in the project panel opens a preview tab, which the next click replaces; the replaced file is then closed and its type errors leave the diagnostics list until it is opened again. See [LSP.md](LSP.md#while-the-project-does-not-compile).
 - **Colours depend on the theme.** The extension names 27 kinds of token (keyword, type, property, and so on); a theme that has no colour for a kind leaves it plain.
 - **Indentation of `interface` members.** The extension indents the members of an `interface` like those of an `enum` or `struct`. Three files in this repository write them at the margin; Zed will indent new lines there.
-- **The grammar accepts more than the compiler.** The grammar does not know about line breaks, so some text the compiler rejects is highlighted without any red mark from the grammar (for example a parameter list split over two lines, or a `func` with `...`). The compiler's diagnostic still appears.
+- **The grammar accepts more than the compiler.** The grammar does not know about line breaks, so some text the compiler rejects is highlighted without any red mark from the grammar (for example a `func` with `...`, or an `enum` with no members). The compiler's diagnostic still appears.
 - **After some broken lines the outline loses the next function.** After an unclosed string, a missing type, or a keyword with nothing after it, the following `func ... end` may be missing from the outline until the line is fixed.
 - **The legacy VS Code extension has features this one does not**: schema-driven completion, semantic field colours.
 
@@ -249,7 +297,7 @@ These checks run without Zed. `python3 scripts/zed_check.py` (in the local gate 
 | `generated` | the committed parser is what tree-sitter 0.25.10 generates from `grammar.js` | 6 files match |
 | `corpus` | each construct parses to the expected tree | 138 cases in 12 files |
 | `differential` | every `.mint` file in the repository parses with no error node and no missing node | 168 .mint files, 0 with ERROR or MISSING nodes |
-| `compiler` | the files of `differential` are files the compiler accepts, apart from a listed few | compiler accepts 164 files and 123 corpus cases; rejects 4 files and 15 corpus cases for the listed reasons |
+| `compiler` | the files of `differential` are files the compiler accepts, apart from a listed few | compiler accepts 164 files and 125 corpus cases; rejects 4 files and 13 corpus cases for the listed reasons |
 | `luau` | the repository's Luau files parse as a function body | 250 of 252 Luau and Lua files parse as a function body; 2 known gaps |
 | `negative` | broken input gives error nodes, and no crash or hang | 14 broken files give errors; 600 truncated or reversed inputs, 3000 nested parentheses, 2000 unclosed blocks and a 857 KB file parse without crash or hang |
 | `queries` | every query compiles against the grammar | patterns: brackets.scm 22, highlights.scm 66, indents.scm 18, outline.scm 15, overrides.scm 2 |
@@ -670,3 +718,34 @@ One sitting by the owner on **Zed 1.30.2**, Arch-based Linux (CachyOS, kernel 7.
 - *Why did it wait?* **Not established.** `settle` returned only after 5 seconds with no message from the server and had no upper limit, so a server that keeps sending would hold it for ever. It is as possible that it was not stuck: with the output sent to a file, `expect` printed nothing for over two minutes, and nearly all of that time is spent in `settle`; line 579 is reached about 10 to 15 seconds after the start. Three full runs here (one with the script as it was, two with the new one) took 2 min 18 s or 2 min 19 s and none waited.
 
 What was changed: `expect` works on a private copy that is removed afterwards (also after Ctrl-C and when the terminal is closed) and never touches the sitting project; a wait has a limit (90 s for silence, 60 s for an answer) and its message names the step, the last message sent and the last ones received; the steps are printed to the terminal while they run; `prepare`, `add`, `remove`, `analyzer`, `trace`, `hints` and `expect` end with the state of the project, with a `NOTE` line for a broken file or a missing analyzer and the command that undoes it. The `sitting-state` check runs an `expect` that is interrupted and one whose server never falls silent, and compares every file of the project before and after.
+
+## Round 15 owner checks
+
+Run `cargo install --path crates/mint-cli --locked` and `bash scripts/check-all.sh > /tmp/gate.log 2>&1; echo "EXIT=$status"` on the local machine first, then verify in live Zed:
+
+- **R15-01 (Multi-line declarations and unclosed brace):** Paste a multi-line `var Position: { x: number, y: number } = { x = 2, y = 6 }` and multi-line `func Move(position: { x: number, y: number })` into a `.mint` file in Zed: confirm zero diagnostics for valid code, confirm `x: numebr` reports only the Luau unknown-type diagnostic on the `numebr` line (after save under default `on-save`), and confirm deleting a closing `}` reports a single error at the opening `{` with matching hover text.
+  - **Status:** Verified automatically (`round15_red::{obs1_*,m1_*}`, `round15_real::{obs1_*,m1_real_*}`); **owner check pending in live Zed**.
+- **R15-02 (Multiple independent errors shown at once):** Introduce two or three unrelated declaration/semantic/body errors on different lines of one `.mint` file (for example a bad declaration keyword, a duplicate `var`, and an unknown member in a `func` body): confirm all of them appear red simultaneously in Zed without fixing them one by one, and confirm `type-checking-paused` explains why Luau checking is paused when active.
+  - **Status:** Verified automatically (`round15_red::{obs2_*,m2_*}`); **owner check pending in live Zed**.
+- **R15-03 (`luauDiagnostics` routing — `on-save`, `live`, `build-only`, and invalid value):**
+  1. With default settings (`"on-save"`), type a Luau type mismatch (`local n: number = "bad"`) without saving: confirm Mint-native errors still fire live while the `luau-lsp` mismatch waits until Ctrl-S.
+  2. Set `"luauDiagnostics": "live"` in `lsp.mint-lsp.initialization_options`: confirm `luau-lsp` diagnostics appear while typing without saving.
+  3. Set `"luauDiagnostics": "build-only"`: confirm `luau-lsp` diagnostics stay suppressed in Zed even after save while `mint check` still reports them.
+  4. Set `"luauDiagnostics": "bogus"`: confirm `Server Logs` warns cleanly and falls back to `"on-save"` without crashing.
+  - **Status:** Verified automatically (`round15_red::m3_*`); **owner check pending in live Zed**.
+- **R15-04 (`extends System` unused warning suppressed, real unused local kept):** Open a System file whose `className` differs from its filename (`src/CombatFile.mint` with `className CombatSystem` and `extends System`), build, and save: confirm no yellow `Variable 'CombatSystem' is never used` warning appears on line 1, while adding an unused `local unused = 1` inside a `func` still warns.
+  - **Status:** Verified automatically with real `luau-lsp 1.70.1` (`round15_real::obs4_*`, `round15_red::m3_false_positive_filter_*`); **owner check pending in live Zed**.
+- **R15-05 (Cross-class reference types, strict member checks, and hover):** In a `--!strict` class referring to another class (including one in a subfolder or with `className != file_stem`), build and open in Zed: confirm no `Unknown global 'script'` or `Unknown type` appears, calling a misspelled method on an instance or typed parameter is flagged, and hovering a variable of that class shows its structural type.
+  - **Status:** Verified automatically with real `luau-lsp 1.70.1`, `rojo 7.7.0`, and `lune 0.11.1` (`round15_real::{obs5_*,m4_real_*}`); **owner check pending in live Zed**.
+- **R15-06 (External Luau extension `sourcemap.json` popup):** In a Zed installation that also has Zed's standalone **Luau** extension installed, open a Mint project folder (for example `Mint-Test`, after `mint build`, with no `sourcemap.json` at the folder root):
+  1. Open only `.mint` files: confirm `mint-lsp` runs cleanly with no `Failed to load sourcemap.json` popup.
+  2. Open a generated `.luau` file under `out/` without `.zed/settings.json`: confirm Zed's standalone Luau extension triggers `Failed to load sourcemap.json for workspace '<Folder>'. You can use the Studio Plugin for DataModel info instead`.
+  3. Add one of the two `.zed/settings.json` snippets from [Avoiding the Luau extension's `sourcemap.json` popup](#avoiding-the-luau-extensions-sourcemapjson-popup), restart language servers (or reopen the project), and confirm the popup no longer appears while `mint-lsp` diagnostics, hover, and completion on `.mint` files remain intact.
+  - **Status:** Protocol reproduction and `mint lsp` non-emission verified automatically (`round15_real::{obs6_*,m5_real_*}`); **owner check pending in live Zed**.
+- **R15-07 (Completion outside functions and in type annotations):** In `Trainee.mint` in Zed:
+  1. On a blank line between members, press `ctrl-space` (or type `ty` / `ex`): confirm `type` and `export` appear alongside `var`, `func`, `signal`, and typing `export ` + `ctrl-space` offers `type`.
+  2. Type `var target: ` and press `ctrl-space` (or type `Ve` / `Me`): confirm Luau built-in types (`number`, `string`, `boolean`, ...), Mint classes (`Mentor`), and Roblox types (`Vector3`, `Part`, `Frame`, ...) are offered and insert only the bare type name; repeat inside `func Move(where: ` and `func Move(where: Vector3): `, and inside a function body at `local next: ` while confirming `if where.` inside a function body still offers `Vector3` members.
+  - **Status:** Verified over LSP JSON-RPC (`round15_red::obs3_*`, `round15_red::m6_*`, and `complete_properties`); **owner check pending in live Zed**.
+- **R15-08 (Core editor regression check):** Confirm `mint lsp` starts cleanly in Zed and existing hover, go-to-definition (across files and on locals/parameters), document outline, snippets, signature help, and inlay hints continue to work as in Round 8 (`Z01`–`Z18`).
+  - **Status:** Automated LSP and Zed extension suites green (`lsp_*`, `zed_extension`, `zed_check.py`); **owner check pending in live Zed**.
+

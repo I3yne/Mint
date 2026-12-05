@@ -92,6 +92,7 @@ pub(super) fn emit_basic_with_types(
     if schema.uses_maid {
         fields.push("maid".to_owned());
     }
+    let mut system_errors = Diagnostics::default();
     let reactive = schema
         .fields
         .iter()
@@ -113,7 +114,7 @@ pub(super) fn emit_basic_with_types(
                 "number" | "string" | "boolean" | "Vector2" | "Vector3"
             ) || enums.iter().any(|(name, _)| name == ty.trim())
         }) {
-            return Err(err(
+            system_errors.extend(err(
                 path,
                 source,
                 Span::line(source, field.line),
@@ -121,6 +122,7 @@ pub(super) fn emit_basic_with_types(
                 format!("reactive field '{}' has an unsupported type", field.name),
                 "use number, string, boolean, Vector2, Vector3, or a supported enum",
             ));
+            continue;
         }
         if let Some(ty) = ty.filter(|ty| enums.iter().any(|(name, _)| name == ty.trim())) {
             enum_reactive.push((field.name.clone(), ty.to_owned()));
@@ -144,16 +146,16 @@ pub(super) fn emit_basic_with_types(
     if let Some(alias) = alias {
         reserved_bindings.push(alias.to_owned());
     }
-    if let Some(conflicting) = file_locals(class, source)
+    for conflicting in file_locals(class, source)
         .into_iter()
-        .find(|local| reserved_bindings.contains(local) || local.starts_with("__mint_"))
+        .filter(|local| reserved_bindings.contains(local) || local.starts_with("__mint_"))
     {
         let token = tokenize(path, source)?.into_iter().find(|token| {
             !token.trivia
                 && token.text == conflicting
                 && token.span.start >= class.header.member_offset
         });
-        return Err(err(
+        system_errors.extend(err(
             path,
             source,
             token.map(|token| token.span).unwrap_or_default(),
@@ -207,7 +209,7 @@ pub(super) fn emit_basic_with_types(
             if let Err(errors) =
                 resolve_body_with_methods(&body, &fields, &methods, &[], line.saturating_sub(1))
             {
-                return Err(Diagnostics(
+                system_errors.extend(Diagnostics(
                     errors
                         .into_iter()
                         .map(|diagnostic| {
@@ -249,203 +251,250 @@ pub(super) fn emit_basic_with_types(
         }
         offset += text.len();
     }
-    for range in class.signal_ranges.iter().flatten() {
-        edits.push(Edit {
-            start: range.start,
-            end: range.end,
-            text: String::new(),
-            mapping: None,
-        });
+    for range in &class.annotation_ranges {
+        edits.push(super::erase_range_edit(source, range.clone()));
     }
+    let mut signal_type_strings = Vec::with_capacity(schema.signals.len());
+    for (sig_idx, signal) in schema.signals.iter().enumerate() {
+        let range = class.signal_ranges.get(sig_idx).and_then(|r| r.as_ref());
+        let pspans = class
+            .signal_param_spans
+            .get(sig_idx)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+        let (edit, types_str) = super::signal_edit_and_types(
+            source,
+            sig_idx,
+            &signal.name,
+            &signal.params,
+            range,
+            pspans,
+            true,
+        );
+        if let Some(edit) = edit {
+            edits.push(edit);
+        }
+        signal_type_strings.push(types_str);
+    }
+    let mut field_type_overrides = std::collections::BTreeMap::new();
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
-        let value = if let Some(value) = &decl.initializer {
-            let base = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
+        let resolved = if let Some(value) = &decl.initializer {
+            let (raw_val, base, init_line) = if let Some(ir) = &decl.init_range {
+                (
+                    &source[ir.clone()],
+                    ir.start,
+                    Span::new(source, ir.start, ir.start).line,
+                )
+            } else {
+                let b = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
+                (value.as_str(), b, field.line)
+            };
             let mut scoped_locals = locals.clone();
             scoped_locals.extend(file_locals_before(class, source, decl.range.start));
             let field_context = ResolveContext {
                 file_locals: &scoped_locals,
                 ..context
             };
-            resolve_expression(path, source, base, field.line, value, &field_context)?
+            match resolve_expression(path, source, base, init_line, raw_val, &field_context) {
+                Ok(r) => Some(r),
+                Err(e) => {
+                    system_errors.extend(e);
+                    Some("nil".to_owned())
+                }
+            }
         } else {
-            "nil".to_owned()
+            None
         };
-        edits.push(Edit {
-            start: decl.range.start,
-            end: decl.range.end,
-            text: format!("{name}.{} = {value}", field.name),
-            mapping: None,
-        });
+        if !source[decl.range.clone()].contains('\n') {
+            let value = resolved.unwrap_or_else(|| "nil".to_owned());
+            edits.push(Edit {
+                start: decl.range.start,
+                end: decl.range.end,
+                text: format!("{name}.{} = {value}", field.name),
+                mapping: None,
+            });
+        } else {
+            let mut b = super::EditBuilder::new(decl.range.start);
+            let mut fty_alias = None;
+            if let Some(tr) = &decl.type_range {
+                let alias = format!("__mint_fty_{}", field.name);
+                b.advance_newlines(source, tr.start);
+                b.push_gen(tr.start, &format!("type {alias} = "));
+                b.push_verbatim(source, tr.clone());
+                b.push_gen(tr.end, "; ");
+                field_type_overrides.insert(field.name.clone(), alias.clone());
+                fty_alias = Some(alias);
+            }
+            if let (Some(ir), Some(res)) = (&decl.init_range, &resolved) {
+                b.advance_newlines(source, ir.start);
+                if let Some(alias) = fty_alias {
+                    let vname = format!("___sdef_{}", field.name);
+                    b.push_gen(ir.start, &format!("local {vname}: {alias} = "));
+                    b.push_resolved(source, ir.clone(), res);
+                    b.push_gen(ir.end, &format!("; {name}.{} = {vname}", field.name));
+                } else {
+                    b.push_gen(ir.start, &format!("{name}.{} = ", field.name));
+                    b.push_resolved(source, ir.clone(), res);
+                }
+            } else {
+                b.advance_newlines(source, decl.range.end);
+                b.push_gen(decl.range.end, &format!("{name}.{} = nil", field.name));
+            }
+            edits.push(b.finish(source, decl.range.end));
+        }
     }
     let mut connections = Vec::new();
     let mut lifecycle_handlers: Vec<(String, String)> = Vec::new();
     let mut scheduled_handlers: Vec<(String, String)> = Vec::new();
+    let mut fn_epilogues: std::collections::BTreeMap<String, super::MultilineFnEpilogue> =
+        std::collections::BTreeMap::new();
+    let mut epilogue_checks = String::new();
     for (handler_index, f) in class.functions.iter().enumerate() {
-        let mut effective_params = f.params.clone();
-        if f.handler {
-            if let Some(signal) = schema.signals.iter().find(|signal| signal.name == f.name) {
-                for (parameter, original) in effective_params.iter_mut().zip(&signal.params) {
-                    if parameter.type_name.is_none() {
-                        parameter.type_name = original.type_name.clone();
-                    }
-                }
-            }
-            let event_name = f.name.as_str();
-            if crate::schedule::event_kind(event_name)
-                == Some(crate::schedule::EventKind::RunService)
-            {
-                for (parameter, ty) in effective_params
-                    .iter_mut()
-                    .zip(crate::schedule::event_parameter_types(event_name))
-                {
-                    if parameter.type_name.is_none() {
-                        parameter.type_name = Some(ty);
-                    }
-                }
-            }
-        }
-        let mut scoped_locals = locals.clone();
-        scoped_locals.extend(file_locals_before(class, source, f.header.start));
-        let function_context = ResolveContext {
-            file_locals: &scoped_locals,
-            ..context
-        };
-        let signature_tokens = tokenize(path, &source[f.header.clone()])?;
-        let params = f
-            .params
-            .iter()
-            .map(|p| ParamSpec {
-                name: p.name.clone(),
-                source_location: signature_tokens
-                    .iter()
-                    .find(|token| !token.trivia && token.text == p.name)
-                    .map(|token| {
-                        let span = Span::new(
-                            source,
-                            f.header.start + token.span.start,
-                            f.header.start + token.span.end,
-                        );
-                        SourceLocation {
-                            line: span.line,
-                            column: span.column,
+        let outcome: Result<()> = (|| {
+            let mut effective_params = f.params.clone();
+            if f.handler {
+                if let Some(signal) = schema.signals.iter().find(|signal| signal.name == f.name) {
+                    for (parameter, original) in effective_params.iter_mut().zip(&signal.params) {
+                        if parameter.type_name.is_none() {
+                            parameter.type_name = original.type_name.clone();
                         }
-                    }),
-            })
-            .collect::<Vec<_>>();
-        let body_source = &source[f.body.clone()];
-        let preliminary = prepass::transform(path, body_source, source, f.body.start)?;
-        let mut shadowed = file_locals_before(class, source, f.header.start);
-        if let Ok(bound) =
-            crate::body::bound_names(&format!("\n{}", preliminary.text), &params, f.line)
-        {
-            shadowed.extend(bound);
-        }
-        let visible_enums = enums
-            .iter()
-            .filter(|(name, _)| !shadowed.contains(name))
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut lowered = prepass::transform_with_enums(
-            path,
-            body_source,
-            source,
-            f.body.start,
-            &visible_enums,
-            debug,
-        )?;
-        let visible_types = visible_narrow_types(class, source, f.header.start, narrow_types);
-        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &params, &visible_types);
-        lowered.append_edits(narrowing);
-        let wrapped = format!("\n{}", lowered.text);
-        let (output, body_edits) = resolve_body_with_context_edits(
-            &wrapped,
-            &function_context,
-            &params,
-            f.line,
-        )
-        .map_err(|errors| {
-            Diagnostics(
-                errors
-                    .into_iter()
-                    .map(|d| {
-                        Diagnostic::error(
-                            d.code,
-                            path,
-                            source,
-                            if d.location.line <= f.line {
-                                Span::at_line_column(source, d.location.line, d.location.column)
-                            } else {
-                                lowered.original_span(
-                                    source,
-                                    f.body.start,
-                                    d.location.line - f.line,
-                                    d.location.column,
-                                )
-                            },
-                            d.message,
-                            "use a valid System member or local name",
-                        )
-                    })
-                    .collect(),
-            )
-        })?;
-        let prefix = format!(
-            "{}local function __mint_body({}) ",
-            "\n".repeat(f.line.saturating_sub(1)),
-            f.params
+                    }
+                }
+                let event_name = f.name.as_str();
+                if crate::schedule::event_kind(event_name)
+                    == Some(crate::schedule::EventKind::RunService)
+                {
+                    for (parameter, ty) in effective_params
+                        .iter_mut()
+                        .zip(crate::schedule::event_parameter_types(event_name))
+                    {
+                        if parameter.type_name.is_none() {
+                            parameter.type_name = Some(ty);
+                        }
+                    }
+                }
+            }
+            let mut scoped_locals = locals.clone();
+            scoped_locals.extend(file_locals_before(class, source, f.header.start));
+            let function_context = ResolveContext {
+                file_locals: &scoped_locals,
+                ..context
+            };
+            let signature_tokens = tokenize(path, &source[f.header.clone()])?;
+            let params = f
+                .params
                 .iter()
-                .map(|p| p.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        let body = output
-            .strip_prefix(&prefix)
-            .and_then(|s| s.strip_suffix("\nend\n"))
-            .and_then(|s| s.strip_prefix('\n'))
-            .invariant("resolver wrapper");
-        let mut mapping = (0..lowered.text.len())
-            .map(|offset| f.body.start + lowered.original_offset(offset))
-            .collect::<Vec<_>>();
-        for edit in body_edits.iter().rev() {
-            let start = edit.start - 1;
-            let end = edit.end - 1;
-            mapping.splice(
-                start..end,
-                std::iter::repeat_n(
-                    f.body.start + lowered.original_offset(start),
-                    edit.replacement.len(),
-                ),
-            );
-        }
-        assert_eq!(body.len(), mapping.len());
-        let mut inserts = crate::body::reactive::instrument_for_root(
-            body,
-            &reactive,
-            &enum_reactive,
-            debug,
-            name,
-        )
-        .map_err(|(offset, dynamic)| {
-            err(
+                .map(|p| ParamSpec {
+                    name: p.name.clone(),
+                    source_location: signature_tokens
+                        .iter()
+                        .find(|token| !token.trivia && token.text == p.name)
+                        .map(|token| {
+                            let span = Span::new(
+                                source,
+                                f.header.start + token.span.start,
+                                f.header.start + token.span.end,
+                            );
+                            SourceLocation {
+                                line: span.line,
+                                column: span.column,
+                            }
+                        }),
+                })
+                .collect::<Vec<_>>();
+            let body_source = &source[f.body.clone()];
+            let preliminary = prepass::transform(path, body_source, source, f.body.start)?;
+            let mut shadowed = file_locals_before(class, source, f.header.start);
+            if let Ok(bound) =
+                crate::body::bound_names(&format!("\n{}", preliminary.text), &params, f.line)
+            {
+                shadowed.extend(bound);
+            }
+            let visible_enums = enums
+                .iter()
+                .filter(|(name, _)| !shadowed.contains(name))
+                .cloned()
+                .collect::<Vec<_>>();
+            let mut lowered = prepass::transform_with_enums(
                 path,
+                body_source,
                 source,
-                Span::new(
-                    source,
-                    mapping.get(offset).copied().unwrap_or(f.body.start),
-                    mapping.get(offset).copied().unwrap_or(f.body.start) + 1,
-                ),
-                if dynamic { "MINT0722" } else { "MINT0720" },
-                "unsupported reactive System assignment",
-                "use separate named field assignments",
-            )
-        })?;
-        if let Some(alias) = alias {
-            let alias_inserts = crate::body::reactive::instrument_for_root(
+                f.body.start,
+                &visible_enums,
+                debug,
+            )?;
+            let visible_types = visible_narrow_types(class, source, f.header.start, narrow_types);
+            let (narrowing, _) =
+                crate::body::spike::narrowing_edits(&lowered, &params, &visible_types);
+            lowered.append_edits(narrowing);
+            let wrapped = format!("\n{}", lowered.text);
+            let (output, body_edits) =
+                resolve_body_with_context_edits(&wrapped, &function_context, &params, f.line)
+                    .map_err(|errors| {
+                        Diagnostics(
+                            errors
+                                .into_iter()
+                                .map(|d| {
+                                    Diagnostic::error(
+                                        d.code,
+                                        path,
+                                        source,
+                                        if d.location.line <= f.line {
+                                            Span::at_line_column(
+                                                source,
+                                                d.location.line,
+                                                d.location.column,
+                                            )
+                                        } else {
+                                            lowered.original_span(
+                                                source,
+                                                f.body.start,
+                                                d.location.line - f.line,
+                                                d.location.column,
+                                            )
+                                        },
+                                        d.message,
+                                        "use a valid System member or local name",
+                                    )
+                                })
+                                .collect(),
+                        )
+                    })?;
+            let prefix = format!(
+                "{}local function __mint_body({}) ",
+                "\n".repeat(f.line.saturating_sub(1)),
+                f.params
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            let body = output
+                .strip_prefix(&prefix)
+                .and_then(|s| s.strip_suffix("\nend\n"))
+                .and_then(|s| s.strip_prefix('\n'))
+                .invariant("resolver wrapper");
+            let mut mapping = (0..lowered.text.len())
+                .map(|offset| f.body.start + lowered.original_offset(offset))
+                .collect::<Vec<_>>();
+            for edit in body_edits.iter().rev() {
+                let start = edit.start - 1;
+                let end = edit.end - 1;
+                mapping.splice(
+                    start..end,
+                    std::iter::repeat_n(
+                        f.body.start + lowered.original_offset(start),
+                        edit.replacement.len(),
+                    ),
+                );
+            }
+            assert_eq!(body.len(), mapping.len());
+            let mut inserts = crate::body::reactive::instrument_for_root(
                 body,
                 &reactive,
                 &enum_reactive,
                 debug,
-                alias,
+                name,
             )
             .map_err(|(offset, dynamic)| {
                 err(
@@ -461,206 +510,308 @@ pub(super) fn emit_basic_with_types(
                     "use separate named field assignments",
                 )
             })?;
-            inserts.extend(alias_inserts);
-        }
-        if let Some((replicated, _)) = replication {
-            let names = replicated
-                .fields
-                .iter()
-                .map(|field| field.name.clone())
-                .collect::<Vec<_>>();
-            let mut roots = vec![name.as_str()];
             if let Some(alias) = alias {
-                roots.push(alias);
+                let alias_inserts = crate::body::reactive::instrument_for_root(
+                    body,
+                    &reactive,
+                    &enum_reactive,
+                    debug,
+                    alias,
+                )
+                .map_err(|(offset, dynamic)| {
+                    err(
+                        path,
+                        source,
+                        Span::new(
+                            source,
+                            mapping.get(offset).copied().unwrap_or(f.body.start),
+                            mapping.get(offset).copied().unwrap_or(f.body.start) + 1,
+                        ),
+                        if dynamic { "MINT0722" } else { "MINT0720" },
+                        "unsupported reactive System assignment",
+                        "use separate named field assignments",
+                    )
+                })?;
+                inserts.extend(alias_inserts);
             }
-            let (marks, misuse) =
-                crate::body::replication::explicit_marks_for_roots(body, &names, &roots);
-            if let Some(offset) = misuse {
-                let at = mapping.get(offset).copied().unwrap_or(f.body.start);
-                return Err(err(
-                    path,
-                    source,
-                    Span::new(source, at, at + 1),
-                    "MINT1208",
-                    "`replicate(...)` takes one replicated field of this System",
-                    "write `replicate(items)` for a replicated field",
-                ));
-            }
-            for (field, start, end) in marks {
-                let bit = replicated
+            if let Some((replicated, _)) = replication {
+                let names = replicated
                     .fields
                     .iter()
-                    .find(|known| known.name == field)
-                    .invariant("a replicated write names a field of the replication manifest")
-                    .index;
-                inserts.push(crate::body::reactive::Insertion {
-                    offset: start,
-                    replace_end: Some(end),
-                    text: format!("do ({name} :: any).__mint_repmark({name}, {bit}) end"),
-                });
-            }
-            inserts.extend(system_replication_inserts(
-                body,
-                name,
-                replicated,
-                path,
-                source,
-                &mapping,
-                f.body.start,
-            )?);
-            if let Some(alias) = alias {
-                inserts.extend(system_replication_inserts(
-                    body,
-                    alias,
-                    replicated,
-                    path,
-                    source,
-                    &mapping,
-                    f.body.start,
-                )?);
-            }
-        }
-        let source_locals = file_locals_before(class, source, f.header.start);
-        for system in reactive_systems {
-            if f.params
-                .iter()
-                .any(|parameter| parameter.name == system.name)
-                || source_locals.iter().any(|local| local == system.name)
-                || fields
-                    .iter()
-                    .chain(&methods)
-                    .chain(&private)
-                    .any(|member| member == system.name)
-            {
-                continue;
-            }
-            let extra = crate::body::reactive::instrument_for_root(
-                body,
-                &system.fields,
-                &system.enum_fields,
-                debug,
-                system.name,
-            )
-            .map_err(|(offset, dynamic)| {
-                err(
-                    path,
-                    source,
-                    Span::new(
+                    .map(|field| field.name.clone())
+                    .collect::<Vec<_>>();
+                let mut roots = vec![name.as_str()];
+                if let Some(alias) = alias {
+                    roots.push(alias);
+                }
+                let (marks, misuse) =
+                    crate::body::replication::explicit_marks_for_roots(body, &names, &roots);
+                if let Some(offset) = misuse {
+                    let at = mapping.get(offset).copied().unwrap_or(f.body.start);
+                    return Err(err(
+                        path,
                         source,
-                        mapping.get(offset).copied().unwrap_or(f.body.start),
-                        mapping.get(offset).copied().unwrap_or(f.body.start) + 1,
-                    ),
-                    if dynamic { "MINT0722" } else { "MINT0720" },
-                    "unsupported reactive System assignment",
-                    "use separate named field assignments",
-                )
-            })?;
-            inserts.extend(extra);
-            if let Some(replicated) = system.replicated {
-                inserts.extend(system_replication_inserts(
-                    body,
-                    system.name,
-                    replicated,
-                    path,
-                    source,
-                    &mapping,
-                    f.body.start,
-                )?);
-            }
-        }
-        sort_instrumentation(&mut inserts);
-        let mut body_text = body.to_owned();
-        for insertion in inserts.iter().rev() {
-            let mapped = mapping.get(insertion.offset).copied().unwrap_or(f.body.end);
-            let end = insertion.replace_end.unwrap_or(insertion.offset);
-            body_text.replace_range(insertion.offset..end, &insertion.text);
-            mapping.splice(
-                insertion.offset..end,
-                std::iter::repeat_n(mapped, insertion.text.len()),
-            );
-        }
-        edits.push(Edit {
-            start: f.body.start,
-            end: f.body.end,
-            text: body_text,
-            mapping: Some(mapping),
-        });
-        let target = if f.handler {
-            let handler = format!("__mint_handler_{handler_index}");
-            let event_name = f.name.as_str();
-            match crate::schedule::event_kind(event_name) {
-                Some(crate::schedule::EventKind::Phase) => {
-                    lifecycle_handlers.push((event_name.to_owned(), handler.clone()))
-                }
-                Some(crate::schedule::EventKind::RunService) => {
-                    scheduled_handlers.push((event_name.to_owned(), handler.clone()))
-                }
-                None => {
-                    let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
-                    let event =
-                        resolve_expression(path, source, base, f.line, &f.name, &function_context)?;
-                    let reactive_field = reactive
-                        .iter()
-                        .find(|field| reactive_signal_name(field) == f.name);
-                    let callback = if let Some(field) = reactive_field {
-                        format!(
-                            "{name}.__reactive_{field} = true; local __ok, __error = pcall({name}.{handler}, ...); {name}.__reactive_{field} = nil; if not __ok then error(__error, 0) end"
-                        )
-                    } else {
-                        format!("{name}.{handler}(...)")
-                    };
-                    connections.push(format!(
-                        "{name}.maid:Connect(({event} :: any), function(...) {callback} end)"
+                        Span::new(source, at, at + 1),
+                        "MINT1208",
+                        "`replicate(...)` takes one replicated field of this System",
+                        "write `replicate(items)` for a replicated field",
                     ));
                 }
-            }
-            format!("{name}.{handler}")
-        } else if f.kind == MethodKind::Private {
-            f.name.clone()
-        } else {
-            format!("{name}.{}", f.name)
-        };
-        let returns = f
-            .returns
-            .as_ref()
-            .map(|s| format!(": {s}"))
-            .unwrap_or_default();
-        let mut defaults = String::new();
-        let mut search_offset = 0;
-        for (i, parameter) in f.params.iter().enumerate() {
-            if let Some(value) = &parameter.default {
-                let header = &source[f.header.clone()];
-                let found = header[search_offset..]
-                    .find(value)
-                    .map(|n| n + search_offset)
-                    .unwrap_or(0);
-                search_offset = found + value.len();
-                let resolved = resolve_expression(
+                for (field, start, end) in marks {
+                    let bit = replicated
+                        .fields
+                        .iter()
+                        .find(|known| known.name == field)
+                        .invariant("a replicated write names a field of the replication manifest")
+                        .index;
+                    inserts.push(crate::body::reactive::Insertion {
+                        offset: start,
+                        replace_end: Some(end),
+                        text: format!("do ({name} :: any).__mint_repmark({name}, {bit}) end"),
+                    });
+                }
+                inserts.extend(system_replication_inserts(
+                    body,
+                    name,
+                    replicated,
                     path,
                     source,
-                    f.header.start + found,
-                    f.line,
-                    value,
-                    &function_context,
-                )?;
-                let arg = argument_name(&effective_params, i);
-                let ty = effective_params[i].type_name.as_deref().unwrap_or("any");
-                defaults.push_str(&format!(
-                    " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
-                    parameter.name
-                ));
+                    &mapping,
+                    f.body.start,
+                )?);
+                if let Some(alias) = alias {
+                    inserts.extend(system_replication_inserts(
+                        body,
+                        alias,
+                        replicated,
+                        path,
+                        source,
+                        &mapping,
+                        f.body.start,
+                    )?);
+                }
             }
+            let source_locals = file_locals_before(class, source, f.header.start);
+            for system in reactive_systems {
+                if f.params
+                    .iter()
+                    .any(|parameter| parameter.name == system.name)
+                    || source_locals.iter().any(|local| local == system.name)
+                    || fields
+                        .iter()
+                        .chain(&methods)
+                        .chain(&private)
+                        .any(|member| member == system.name)
+                {
+                    continue;
+                }
+                let extra = crate::body::reactive::instrument_for_root(
+                    body,
+                    &system.fields,
+                    &system.enum_fields,
+                    debug,
+                    system.name,
+                )
+                .map_err(|(offset, dynamic)| {
+                    err(
+                        path,
+                        source,
+                        Span::new(
+                            source,
+                            mapping.get(offset).copied().unwrap_or(f.body.start),
+                            mapping.get(offset).copied().unwrap_or(f.body.start) + 1,
+                        ),
+                        if dynamic { "MINT0722" } else { "MINT0720" },
+                        "unsupported reactive System assignment",
+                        "use separate named field assignments",
+                    )
+                })?;
+                inserts.extend(extra);
+                if let Some(replicated) = system.replicated {
+                    inserts.extend(system_replication_inserts(
+                        body,
+                        system.name,
+                        replicated,
+                        path,
+                        source,
+                        &mapping,
+                        f.body.start,
+                    )?);
+                }
+            }
+            sort_instrumentation(&mut inserts);
+            let mut body_text = body.to_owned();
+            for insertion in inserts.iter().rev() {
+                let mapped = mapping.get(insertion.offset).copied().unwrap_or(f.body.end);
+                let end = insertion.replace_end.unwrap_or(insertion.offset);
+                body_text.replace_range(insertion.offset..end, &insertion.text);
+                mapping.splice(
+                    insertion.offset..end,
+                    std::iter::repeat_n(mapped, insertion.text.len()),
+                );
+            }
+            edits.push(Edit {
+                start: f.body.start,
+                end: f.body.end,
+                text: body_text,
+                mapping: Some(mapping),
+            });
+            let target = if f.handler {
+                let handler = format!("__mint_handler_{handler_index}");
+                let event_name = f.name.as_str();
+                match crate::schedule::event_kind(event_name) {
+                    Some(crate::schedule::EventKind::Phase) => {
+                        lifecycle_handlers.push((event_name.to_owned(), handler.clone()))
+                    }
+                    Some(crate::schedule::EventKind::RunService) => {
+                        scheduled_handlers.push((event_name.to_owned(), handler.clone()))
+                    }
+                    None => {
+                        let base =
+                            f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
+                        let target_line = Span::new(source, base, base).line;
+                        let event = resolve_expression(
+                            path,
+                            source,
+                            base,
+                            target_line,
+                            &f.name,
+                            &function_context,
+                        )?;
+                        let reactive_field = reactive
+                            .iter()
+                            .find(|field| reactive_signal_name(field) == f.name);
+                        let callback = if let Some(field) = reactive_field {
+                            format!(
+                                "{name}.__reactive_{field} = true; local __ok, __error = pcall({name}.{handler}, ...); {name}.__reactive_{field} = nil; if not __ok then error(__error, 0) end"
+                            )
+                        } else {
+                            format!("{name}.{handler}(...)")
+                        };
+                        connections.push(format!(
+                            "{name}.maid:Connect(({event} :: any), function(...) {callback} end)"
+                        ));
+                    }
+                }
+                format!("{name}.{handler}")
+            } else if f.kind == MethodKind::Private {
+                f.name.clone()
+            } else {
+                format!("{name}.{}", f.name)
+            };
+            if !source[f.header.clone()].contains('\n') {
+                let returns = f
+                    .returns
+                    .as_ref()
+                    .map(|s| format!(": {s}"))
+                    .unwrap_or_default();
+                let mut defaults = String::new();
+                let mut search_offset = 0;
+                for (i, parameter) in f.params.iter().enumerate() {
+                    if let Some(value) = &parameter.default {
+                        let (raw_val, base, def_line) = if let Some(dr) =
+                            f.param_spans.get(i).and_then(|ps| ps.default_range.clone())
+                        {
+                            (
+                                &source[dr.clone()],
+                                dr.start,
+                                Span::new(source, dr.start, dr.start).line,
+                            )
+                        } else {
+                            let header = &source[f.header.clone()];
+                            let found = header[search_offset..]
+                                .find(value)
+                                .map(|n| n + search_offset)
+                                .unwrap_or(0);
+                            search_offset = found + value.len();
+                            (value.as_str(), f.header.start + found, f.line)
+                        };
+                        let resolved = resolve_expression(
+                            path,
+                            source,
+                            base,
+                            def_line,
+                            raw_val,
+                            &function_context,
+                        )?;
+                        let arg = argument_name(&effective_params, i);
+                        let ty = effective_params[i].type_name.as_deref().unwrap_or("any");
+                        defaults.push_str(&format!(
+                        " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
+                        parameter.name
+                    ));
+                    }
+                }
+                edits.push(Edit {
+                    start: f.header.start,
+                    end: f.header.end,
+                    text: format!(
+                        "function {target}({}){returns}{defaults}",
+                        signature_decl(&effective_params)
+                    ),
+                    mapping: None,
+                });
+            } else {
+                let (edit, fn_epi) = super::build_multiline_fn_header(
+                    source,
+                    handler_index,
+                    f,
+                    &effective_params,
+                    &target,
+                    None,
+                    "",
+                    |raw, base, def_line| {
+                        resolve_expression(path, source, base, def_line, raw, &function_context)
+                    },
+                )?;
+                edits.push(edit);
+                if !f.handler {
+                    if let Some(chk) = &fn_epi.epilogue_check {
+                        epilogue_checks.push_str(&format!("\n{}", chk.trim_end()));
+                    }
+                    fn_epilogues.insert(f.name.clone(), fn_epi);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = outcome {
+            system_errors.extend(e);
         }
-        edits.push(Edit {
-            start: f.header.start,
-            end: f.header.end,
-            text: format!(
-                "function {target}({}){returns}{defaults}",
-                signature_decl(&effective_params)
-            ),
-            mapping: None,
-        });
     }
+    let class_names = imports
+        .iter()
+        .map(|import| import.name)
+        .chain(std::iter::once(name.as_str()))
+        .collect::<Vec<_>>();
+    let mut members = Vec::new();
+    for (field, decl) in schema
+        .fields
+        .iter()
+        .zip(&class.fields)
+        .filter(|(field, _)| !field.private)
+    {
+        let ty = field_type_overrides
+            .get(&field.name)
+            .cloned()
+            .or_else(|| field.type_name.clone())
+            .or_else(|| {
+                decl.initializer.as_deref().and_then(|value| {
+                    infer_type(value, &class_names, &file_type_aliases(class, source))
+                })
+            });
+        match ty {
+            Some(ty) => members.push(format!("{}: {ty}", field.name)),
+            None => system_errors.extend(err(
+                path,
+                source,
+                Span::new(source, decl.range.start, decl.range.end),
+                "MINT0401",
+                format!("cannot infer type of '{}'", field.name),
+                "write an explicit type annotation",
+            )),
+        }
+    }
+    system_errors.finish()?;
     edits.sort_by_key(|edit| edit.start);
     if edits.windows(2).any(|w| w[0].end > w[1].start) {
         return Err(err(
@@ -767,45 +918,11 @@ pub(super) fn emit_basic_with_types(
     let init = init_target.map(|target| format!(
         "\ndo local __mint_init = coroutine.create({target}); local __mint_ok, __mint_error = coroutine.resume(__mint_init); if not __mint_ok then error(__mint_error, 0) end; if coroutine.status(__mint_init) ~= \"dead\" then coroutine.close(__mint_init); error(\"System {name}._init must not yield\", 0) end end"
     )).unwrap_or_default();
-    let mut members = Vec::new();
-    let class_names = imports
-        .iter()
-        .map(|import| import.name)
-        .chain(std::iter::once(name.as_str()))
-        .collect::<Vec<_>>();
-    for (field, decl) in schema
-        .fields
-        .iter()
-        .zip(&class.fields)
-        .filter(|(field, _)| !field.private)
-    {
-        let ty = field
-            .type_name
-            .clone()
-            .or_else(|| {
-                decl.initializer.as_deref().and_then(|value| {
-                    infer_type(value, &class_names, &file_type_aliases(class, source))
-                })
-            })
-            .ok_or_else(|| {
-                err(
-                    path,
-                    source,
-                    Span::new(source, decl.range.start, decl.range.end),
-                    "MINT0401",
-                    format!("cannot infer type of '{}'", field.name),
-                    "write an explicit type annotation",
-                )
-            })?;
-        members.push(format!("{}: {ty}", field.name));
-    }
-    for signal in &schema.signals {
-        let types = signal
-            .params
-            .iter()
-            .map(parameter_type)
-            .collect::<Vec<_>>()
-            .join(", ");
+    for (sig_idx, signal) in schema.signals.iter().enumerate() {
+        let types = signal_type_strings
+            .get(sig_idx)
+            .map(String::as_str)
+            .unwrap_or("");
         members.push(format!("{}: __mint_Signal.Signal<{types}>", signal.name));
     }
     for method in schema
@@ -813,12 +930,16 @@ pub(super) fn emit_basic_with_types(
         .iter()
         .filter(|method| method.kind != MethodKind::Private)
     {
-        members.push(format!(
-            "{}: ({}) -> {}",
-            method.name,
-            param_decl(&method.params),
-            method.returns.as_deref().unwrap_or("()")
-        ));
+        if let Some(epi) = fn_epilogues.get(&method.name) {
+            members.push(epi.format_method(&method.name, None));
+        } else {
+            members.push(format!(
+                "{}: ({}) -> {}",
+                method.name,
+                param_decl(&method.params),
+                method.returns.as_deref().unwrap_or("()")
+            ));
+        }
     }
     let public = members.join(", ");
     let cleanup = if schema.uses_maid {
@@ -886,11 +1007,47 @@ pub(super) fn emit_basic_with_types(
         .map(|(replicated, _)| format!("\n__mint_Rep.registerSingleton({}, {name})", replicated.id))
         .unwrap_or_default();
     let end = format!(
-        "\nexport type {name} = {{ {public} }}{alias_type}{cleanup}{lifecycle}{connections}{registration}{init}\nreturn {name} :: {name}\n"
+        "\nexport type {name} = {{ {public} }}{alias_type}{cleanup}{lifecycle}{connections}{registration}{init}{epilogue_checks}\nreturn {name} :: {name}\n"
     );
     out.push_str(&end);
     mapping.extend(std::iter::repeat_n(source.len(), end.len()));
     Ok((out, mapping))
+}
+
+/// Returns `Some(alias)` when a `luau-lsp` diagnostic is the narrow
+/// `Luau.LocalUnused` translation artefact on the compiler-emitted
+/// `local <alias> = <file_stem>; ` prologue of an `extends System` file whose
+/// `className` differs from its file stem (Round 15 M0 Observation 4 / M3).
+pub fn filtered_alias_unused_artefact<'a>(
+    file_stem: &str,
+    generated_text: &str,
+    luau_line: usize,
+    luau_column: usize,
+    code: &str,
+    message: &'a str,
+) -> Option<&'a str> {
+    if code != "Luau.LocalUnused" {
+        return None;
+    }
+    let alias = message
+        .strip_prefix("Variable '")?
+        .strip_suffix("' is never used; prefix with '_' to silence")?;
+    if alias.is_empty() || alias == file_stem {
+        return None;
+    }
+    let prologue_line = 1 + generated_text
+        .lines()
+        .take_while(|line| line.trim_start().starts_with("--!"))
+        .count();
+    if luau_line != prologue_line {
+        return None;
+    }
+    let gen_line = generated_text.lines().nth(prologue_line - 1)?;
+    let prefix = format!("local {file_stem} = {{}} :: any; local ");
+    let needle = format!("{prefix}{alias} = {file_stem}; ");
+    let at = gen_line.find(&needle)?;
+    let expected_column = gen_line[..at].chars().count() + prefix.chars().count() + 1;
+    (luau_column == expected_column).then_some(alias)
 }
 
 #[cfg(test)]

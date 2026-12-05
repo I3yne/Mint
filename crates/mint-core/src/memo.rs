@@ -9,7 +9,7 @@
 //! change a diagnostic. With no memo installed every function here computes
 //! directly, which is what the unit tests of the individual stages do.
 use crate::config::Side;
-use crate::diagnostics::{Diagnostic, Result};
+use crate::diagnostics::{Diagnostic, Diagnostics, Result};
 use crate::parser::Header;
 use crate::skeleton::ParsedClass;
 use std::cell::RefCell;
@@ -26,8 +26,9 @@ pub struct Cancelled;
 struct Parsed {
     source: String,
     side: Option<Side>,
-    header: Option<Result<Header>>,
-    class: Option<Result<ParsedClass>>,
+    plugin_count: usize,
+    header: Option<Result<(Header, Diagnostics)>>,
+    class: Option<Result<(ParsedClass, Diagnostics)>>,
 }
 
 /// One compiled class, as `emit_classes` produced it.
@@ -135,6 +136,7 @@ fn parsed_entry<'a>(
     path: &Path,
     source: &str,
     side: Option<Side>,
+    plugin_count: usize,
 ) -> &'a mut Parsed {
     let entry = memo
         .parsed
@@ -142,13 +144,15 @@ fn parsed_entry<'a>(
         .or_insert_with(|| Parsed {
             source: source.to_owned(),
             side,
+            plugin_count,
             header: None,
             class: None,
         });
-    if entry.source != source || entry.side != side {
+    if entry.source != source || entry.side != side || entry.plugin_count != plugin_count {
         *entry = Parsed {
             source: source.to_owned(),
             side,
+            plugin_count,
             header: None,
             class: None,
         };
@@ -156,33 +160,47 @@ fn parsed_entry<'a>(
     entry
 }
 
-/// `parser::parse_header_with_plugins`, remembered per file text.
+/// `parser::parse_header_recovering`, remembered per file text and plugin count.
 pub(crate) fn header(
     path: &Path,
     source: &str,
     side: Option<Side>,
-    compute: impl FnOnce() -> Result<Header>,
-) -> Result<Header> {
-    if let Some(Some(found)) = with(|memo| parsed_entry(memo, path, source, side).header.clone()) {
+    plugin_count: usize,
+    compute: impl FnOnce() -> Result<(Header, Diagnostics)>,
+) -> Result<(Header, Diagnostics)> {
+    if let Some(Some(found)) = with(|memo| {
+        parsed_entry(memo, path, source, side, plugin_count)
+            .header
+            .clone()
+    }) {
         return found;
     }
     let computed = compute();
-    with(|memo| parsed_entry(memo, path, source, side).header = Some(computed.clone()));
+    with(|memo| {
+        parsed_entry(memo, path, source, side, plugin_count).header = Some(computed.clone());
+    });
     computed
 }
 
-/// `skeleton::parse_class_with_plugins`, remembered per file text.
+/// `skeleton::parse_class_recovering`, remembered per file text and plugin count.
 pub(crate) fn class(
     path: &Path,
     source: &str,
     side: Option<Side>,
-    compute: impl FnOnce() -> Result<ParsedClass>,
-) -> Result<ParsedClass> {
-    if let Some(Some(found)) = with(|memo| parsed_entry(memo, path, source, side).class.clone()) {
+    plugin_count: usize,
+    compute: impl FnOnce() -> Result<(ParsedClass, Diagnostics)>,
+) -> Result<(ParsedClass, Diagnostics)> {
+    if let Some(Some(found)) = with(|memo| {
+        parsed_entry(memo, path, source, side, plugin_count)
+            .class
+            .clone()
+    }) {
         return found;
     }
     let computed = compute();
-    with(|memo| parsed_entry(memo, path, source, side).class = Some(computed.clone()));
+    with(|memo| {
+        parsed_entry(memo, path, source, side, plugin_count).class = Some(computed.clone());
+    });
     computed
 }
 

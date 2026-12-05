@@ -30,6 +30,9 @@ fn service_map() -> &'static BTreeMap<String, Vec<String>> {
 pub fn is_service(name: &str) -> bool {
     service_map().contains_key(name)
 }
+pub fn service_names() -> impl Iterator<Item = &'static str> {
+    service_map().keys().map(String::as_str)
+}
 pub fn required_side(name: &str) -> Option<Side> {
     let sides = service_map().get(name)?;
     if sides.contains(&"server".to_owned()) && !sides.contains(&"client".to_owned()) {
